@@ -155,13 +155,15 @@ data class OrderSummaryDto(
  * Table DTO
  *
  * Minimal table info for payment source display.
+ * El SERVIDOR manda la mesa entera (Prisma `Table`) y su nombre visible es `number` («5», «Bar 1»);
+ * no existe `name`. Leer `name` dejaba el «Origen» de todo cobro de mesa en «Pago rápido».
  */
 data class TableDto(
     @SerializedName("id")
     val id: String,
 
-    @SerializedName("name")
-    val name: String
+    @SerializedName("number")
+    val number: String?
 )
 
 /**
@@ -284,7 +286,7 @@ fun PaymentDto.toDomain(): Payment {
         processedBy = staff,
         createdAt = timestamp,
         status = paymentStatus,
-        tableName = order?.table?.name,
+        tableName = order?.table?.number,
         // Multi-merchant refund fields
         merchantAccountId = merchantAccountId,
         blumonSerialNumber = blumonSerialNumber,

@@ -7,6 +7,9 @@ import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+/** ABIERTA = verde; CERRADA = gris (toca abrirla); ATENCION = naranja (algo espera: cierre por confirmar, revisión, otra caja). */
+enum class TonoDeCaja { ABIERTA, CERRADA, ATENCION }
+
 /** Sólo presenta hechos existentes. Nunca calcula ventas, esperado ni diferencia. */
 data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summary: LocalShiftSummary) {
     val hasLocalClose get() = session.closeOperationId != null
@@ -18,6 +21,14 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         hasLocalClose -> "Cierre pendiente"
         canAdopt -> "Apertura vinculada a otra caja"
         else -> "Caja abierta"
+    }
+    /** El color y el ícono del título (franja del inicio y pantalla Caja). Sigue las mismas ramas que [title]. */
+    val tono: TonoDeCaja get() = when {
+        !hasLocalClose && session.localStatus == "CLOSED" -> TonoDeCaja.ATENCION
+        session.closeStatus == "REVIEW" || session.openingStatus == "REVIEW" -> TonoDeCaja.ATENCION
+        session.closeStatus == "CONFIRMED" -> TonoDeCaja.CERRADA
+        hasLocalClose || canAdopt -> TonoDeCaja.ATENCION
+        else -> TonoDeCaja.ABIERTA
     }
     private val ignoredCount: Boolean get() = runCatching {
         val evidence = JsonParser.parseString(session.closeEvidenceJson).asJsonObject

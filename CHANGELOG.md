@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Changed**
+- **Caja · la franja del inicio y la pantalla «Caja» vuelven a verse ordenadas**: la franja dice el estado con su ícono (verde abierta, gris cerrada, naranja si algo espera), una línea de ayuda («Toca para abrir la caja») y una flecha, como la de antes. Las tarjetas apagadas del inicio ya no tapan su ícono: el motivo («Abre la caja primero», «Plan Pro», «Registra tu entrada») va abajo, bajo el nombre; el número de mensajes sigue arriba. En «Caja», todo va en una tarjeta: ícono y título, los montos como renglones (concepto a la izquierda, monto a la derecha) bajo «ÚLTIMA CAJA» si está cerrada, «Abrir nueva caja» en verde y «Cerrar caja» en rojo. No cambia ningún texto, botón ni lo que hacen.
+
 ---
 
 ## [2.22.5] - 2026-11-27

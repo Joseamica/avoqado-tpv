@@ -1,21 +1,36 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.shift.data.repository.LocalShiftPage
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -52,43 +67,74 @@ fun LocalCajaContent(
     var printing by remember(caja.session.localSessionId) { mutableStateOf(false) }
     var detailsExpanded by rememberSaveable(caja.session.localSessionId) { mutableStateOf(false) }
     val needsReview = caja.session.closeStatus == "REVIEW" || caja.session.openingStatus == "REVIEW"
+    val isOpen = caja.session.localStatus == "OPEN"
     LazyColumn(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(16.dp)) {
         item {
-            if (offline) Text("Sin conexión · guardado en este aparato", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(caja.title, style = MaterialTheme.typography.titleLarge)
-            caja.notice?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
-            caja.knownLines.dropLast(1).forEach {
-                Text(it, modifier = Modifier.padding(top = 8.dp))
+          CajaCard {
+            if (offline) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                Icon(Icons.Default.CloudOff, contentDescription = null, tint = MaterialTheme.avoqadoColors.offlineOrange,
+                    modifier = Modifier.size(16.dp))
+                Text("Sin conexión · guardado en este aparato", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.avoqadoColors.offlineOrange, modifier = Modifier.padding(start = 6.dp))
             }
-            if (caja.session.localStatus == "OPEN") {
-                Button(onClick = onClose, enabled = canClose, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cerrar caja") }
+            val (icon, tint) = caja.tono.iconoYColor()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
+                Text(caja.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(start = 10.dp))
+            }
+            caja.notice?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+            HorizontalDivider(Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.outline)
+            // Cerrada, los montos son de la caja que se cerró, no de una nueva: se dice para que «$0.00» no se lea como el fondo de hoy.
+            if (!isOpen) Text("ÚLTIMA CAJA", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            caja.knownLines.dropLast(1).forEach { CajaLineRow(it) }
+            Spacer(Modifier.height(20.dp))
+            if (isOpen) {
+                Button(onClick = onClose, enabled = canClose, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError)) { Text("Cerrar caja") }
             } else if (needsDone) {
                 Button(onClick = onDone, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Listo") }
             } else {
                 // D24: sin permiso ya no queda en gris: pide el PIN de un cajero o gerente (ShiftViewModel.openShift).
-                Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Abrir nueva caja") }
+                Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary)) { Text("Abrir nueva caja") }
             }
-            if (caja.canAdopt) OutlinedButton(onClick = onAdopt, modifier = Modifier.fillMaxWidth()) {
+            if (caja.canAdopt) OutlinedButton(onClick = onAdopt, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Text("Usar la caja vinculada para nuevas ventas")
             }
-            if (!canOpen && caja.session.localStatus != "OPEN" && !needsDone) Text(TEXTO_PIN_PARA_ABRIR,
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (needsReview) OutlinedButton(onClick = { onReview(caja.session.localSessionId, 0) }, modifier = Modifier.fillMaxWidth()) {
+            if (!canOpen && !isOpen && !needsDone) Text(TEXTO_PIN_PARA_ABRIR,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            if (needsReview) OutlinedButton(onClick = { onReview(caja.session.localSessionId, 0) },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Text("Revisar registros pendientes")
             }
-            TextButton(onClick = { detailsExpanded = !detailsExpanded }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            TextButton(onClick = { detailsExpanded = !detailsExpanded }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp)
                 .semantics { stateDescription = if (detailsExpanded) "Expandido" else "Contraído" }) {
                 Text(if (detailsExpanded) "Ocultar detalles" else "Ver detalles")
                 Icon(if (detailsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
             }
-            if (detailsExpanded) {
-                Text(caja.description)
+          }
+        }
+        if (detailsExpanded) item {
+          CajaCard {
+                Text(caja.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
                 val metrics = financialShift?.financialDisplayLines()
-                if (metrics == null) Text(caja.knownLines.last()) else {
-                    Text("Totales confirmados", style = MaterialTheme.typography.titleSmall)
-                    metrics.forEach { (label, value) -> Text("$label: $value") }
-                    Text("Efectivo esperado y diferencia: pendientes del corte")
+                if (metrics == null) Text(caja.knownLines.last(), style = MaterialTheme.typography.bodyMedium) else {
+                    Text("TOTALES CONFIRMADOS", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+                    metrics.forEach { (label, value) -> CajaLineRow("$label: $value") }
+                    Text("Efectivo esperado y diferencia: pendientes del corte", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 }
+                Spacer(Modifier.height(12.dp))
                 if (!needsReview) OutlinedButton(onClick = { onReview(caja.session.localSessionId, 0) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Revisar registros pendientes")
                 }
@@ -106,7 +152,9 @@ fun LocalCajaContent(
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text(if (printing) "Imprimiendo…" else "Imprimir resumen provisional") }
                 TextButton(onClick = { onHistory(0) }) { Text("Historial de este aparato") }
-            }
+          }
+        }
+        if (printError != null || (printing && !detailsExpanded)) item {
             printError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (printing && !detailsExpanded) Text("Imprimiendo resumen provisional…")
         }
@@ -133,6 +181,44 @@ fun LocalCajaContent(
                 TextButton(enabled = page.offset + page.sessions.size < page.total, onClick = { onHistory(page.offset + 20) }) { Text("Siguiente") }
             } }
         }
+    }
+}
+
+/** Ícono y color del título de la caja: el mismo en la franja del inicio y en la pantalla Caja. */
+@Composable
+fun TonoDeCaja.iconoYColor(): Pair<ImageVector, Color> = when (this) {
+    TonoDeCaja.ABIERTA -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.tertiary
+    TonoDeCaja.CERRADA -> Icons.Default.Lock to MaterialTheme.colorScheme.onSurfaceVariant
+    TonoDeCaja.ATENCION -> Icons.Default.Warning to MaterialTheme.avoqadoColors.statusWarning
+}
+
+/** La tarjeta de la pantalla Caja: mismo fondo, borde y radio que las tarjetas del inicio. */
+@Composable
+private fun CajaCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) { Column(Modifier.padding(20.dp), content = content) }
+}
+
+/**
+ * «Fondo capturado: $50.00» se pinta como renglón: concepto a la izquierda y monto a la derecha. Para lectores de pantalla (y las
+ * pruebas) el renglón se sigue leyendo como el texto completo. Un texto sin «: » («Cierre sin conteo») va solo.
+ */
+@Composable
+private fun CajaLineRow(line: String) {
+    val cut = line.indexOf(": ")
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp).clearAndSetSemantics { text = AnnotatedString(line) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (cut < 0) line else line.substring(0, cut), style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (cut >= 0) Text(line.substring(cut + 2), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

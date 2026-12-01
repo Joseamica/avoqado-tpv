@@ -16,6 +16,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import com.jaac.avoqado_tpv.features.shift.presentation.iconoYColor
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -84,13 +86,7 @@ fun ShiftStatusBanner(
 ) {
     // Determine which UI to show based on online/offline and cached state
     when {
-        localCaja != null -> Card(modifier.fillMaxWidth().clickable(onClick = onClick)) {
-            Column(Modifier.padding(12.dp)) {
-                Text(localCaja.title, style = MaterialTheme.typography.titleSmall)
-                if (isOffline) Text("Sin conexión · guardado en este aparato", style = MaterialTheme.typography.bodySmall)
-                localCaja.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-        }
+        localCaja != null -> LocalCajaBanner(localCaja, isOffline, onClick, modifier)
         shift?.financialTotalsKnown == false -> Card(modifier.fillMaxWidth().clickable(onClick = onClick)) {
             Column(Modifier.padding(12.dp)) {
                 Text(if (shift.status != ShiftStatus.OPEN) "Cierre pendiente de confirmar" else
@@ -120,6 +116,45 @@ fun ShiftStatusBanner(
                 onClick = onClick,
                 modifier = modifier
             )
+        }
+    }
+}
+
+/**
+ * La franja de la caja del aparato: mismo formato que [OnlineShiftBanner] (ícono de estado, título, una línea de ayuda, flecha),
+ * con los textos que ya da [CajaLocalPresentation]. Cerrada y sin aviso dice «Toca para abrir la caja».
+ */
+@Composable
+private fun LocalCajaBanner(
+    caja: com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation,
+    isOffline: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val (icon, tint) = caja.tono.iconoYColor()
+    val lines = listOfNotNull(
+        "Sin conexión · guardado en este aparato".takeIf { isOffline },
+        caja.notice ?: if (caja.tono == com.jaac.avoqado_tpv.features.shift.presentation.TonoDeCaja.CERRADA)
+            "Toca para abrir la caja" else caja.knownLines.firstOrNull(),
+    )
+    Card(
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(caja.title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+                    color = MaterialTheme.colorScheme.onSurface)
+                lines.forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                }
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
     }
 }

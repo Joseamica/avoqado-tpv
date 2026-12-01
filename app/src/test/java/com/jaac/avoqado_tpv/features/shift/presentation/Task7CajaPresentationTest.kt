@@ -24,6 +24,16 @@ class Task7CajaPresentationTest {
             .isEqualTo("Caja cerrada")
     }
 
+    @Test fun `el tono sigue al titulo - verde abierta, gris cerrada, naranja si algo espera`() {
+        val closed = row.copy(localStatus = "CLOSED", closeOperationId = "closeA")
+        assertThat(ui().tono).isEqualTo(TonoDeCaja.ABIERTA)
+        assertThat(ui(closed.copy(closeStatus = "CONFIRMED")).tono).isEqualTo(TonoDeCaja.CERRADA)
+        assertThat(ui(closed.copy(closeStatus = "PENDING")).tono).isEqualTo(TonoDeCaja.ATENCION)
+        assertThat(ui(closed.copy(closeStatus = "REVIEW")).tono).isEqualTo(TonoDeCaja.ATENCION)
+        assertThat(ui(row.copy(localStatus = "CLOSED")).tono).isEqualTo(TonoDeCaja.ATENCION) // cerrada en otro aparato
+        assertThat(ui(row.copy(openingDisposition = "ADOPTED")).tono).isEqualTo(TonoDeCaja.ATENCION)
+    }
+
     @Test fun `confirmed opening needs no technical explanation in the first view`() {
         val p = ui(row.copy(openingStatus = "CONFIRMED"))
         assertThat(p.notice).isNull()

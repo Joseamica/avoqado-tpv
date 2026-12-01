@@ -175,43 +175,66 @@ private fun ActionButtonItem(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp) // ⭐ Flat design
     ) {
-        Box(
+        // En una tarjeta apagada la insignia es el MOTIVO («Abre la caja primero», «Plan Pro»): va abajo, bajo el nombre, porque en la
+        // PAX (tarjeta de ~126 dp útiles) arriba a la derecha tapaba el ícono. Encendida, la insignia es un número y se queda arriba.
+        val reason = badge.takeIf { !enabled }
+        val countBadge = badge.takeIf { enabled }
+        val extraLines = listOfNotNull(subtitle, reason).size
+        // Column y no Box: el ícono y los textos se apilan, así nunca se enciman aunque el texto sea largo.
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                // Con renglón de abajo (recuadro «Pedidos por pagar») el relleno es 12/14 para que quepa en el 1.5:1.
-                .then(if (subtitle != null) Modifier.padding(horizontal = 14.dp, vertical = 12.dp) else Modifier.padding(16.dp))
+                // Con renglón de abajo el relleno es 12/14 para que quepa en el 1.5:1.
+                .then(if (extraLines > 0) Modifier.padding(horizontal = 14.dp, vertical = 12.dp) else Modifier.padding(16.dp)),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Icon (Top-Left)
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                modifier = Modifier
-                    .size(iconSize)
-                    .align(Alignment.TopStart),
-                tint = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(if (extraLines > 1) 28.dp else iconSize),
+                    tint = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                if (countBadge != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = countBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                fontSize = 10.sp
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
-            )
+            }
 
-            // Text (Bottom-Left)
             val textColor = if (enabled) {
                 MaterialTheme.colorScheme.onSurface
             } else {
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             }
-            Column(modifier = Modifier.align(Alignment.BottomStart)) {
+            Column {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                         fontSize = 15.sp,
-                        lineHeight = if (subtitle != null) 17.25.sp else androidx.compose.ui.unit.TextUnit.Unspecified
+                        lineHeight = if (extraLines > 0) 17.25.sp else androidx.compose.ui.unit.TextUnit.Unspecified
                     ),
                     color = textColor,
                     textAlign = TextAlign.Start,
-                    maxLines = 2,
+                    maxLines = if (reason != null || extraLines > 1) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle != null) {
@@ -228,23 +251,20 @@ private fun ActionButtonItem(
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-            }
-
-            // Badge overlay (Top-Right)
-            if (badge != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                    modifier = Modifier.align(Alignment.TopEnd)
-                ) {
+                if (reason != null) {
+                    // El motivo se lee completo (no al 38 % como lo apagado): es lo que dice qué hacer. Sin ícono para que
+                    // «Abre la caja primero» quepa en un renglón de la PAX; si no cabe, baja a un segundo en vez de cortarse.
                     Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                            fontSize = 10.sp
+                        text = reason,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            fontSize = 12.sp,
+                            lineHeight = 14.4.sp
                         ),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (extraLines > 1) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
             }

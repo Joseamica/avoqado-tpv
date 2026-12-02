@@ -26,7 +26,7 @@ import java.time.Instant
 import javax.crypto.SecretKey
 
 /**
- * La ÚNICA forma de armar el motor fuera del módulo, una vez por proceso. Fija Blumon (ClienteBlumon + EnvioUnico con los
+ * La ÚNICA forma de armar el motor fuera del módulo: un motor por libreta. Fija Blumon (ClienteBlumon + EnvioUnico con los
  * endpoints del ambiente de [identidad]), la misma identidad para el motor y para Blumon, los relojes de producción, el
  * catálogo de rechazos, la libreta, `SystemClock.elapsedRealtime` (el mismo reloj que la libreta) y un `fondo` propio
  * supervisado. La libreta: la que llega en [libreta] (v4: la de `Libreta.sobre`, en la base de la app) o, sin ella, la de
@@ -68,7 +68,8 @@ public fun crearMotorDeCobro(
  * v4 (r3-lector-B #4): los reportes `PENDIENTE` de [libreta] al SERVIDOR sin armar el motor: sin Blumon, sin lector y sin la
  * afiliación (cada reporte trae su `venueId`). Las mismas reglas del SERVIDOR que [crearMotorDeCobro]: lo inválido truena antes
  * de abrir la red. Regresa cuántos reportes intentó, entregados o no: un 404, un 503 o sin red cuentan y se quedan `PENDIENTE`.
- * Sólo la llama `MotorDelProceso`, sin motor armado y bajo su `Mutex`: en el proceso nunca hay dos entregas a la vez.
+ * Sólo la llama `MotorDelProceso`, sin motor armado y bajo su `Mutex`: en el proceso nunca hay dos entregas a la vez. Con un
+ * motor armado en [libreta] truena antes de la red (revisión M2).
  */
 public suspend fun entregarReportesSinMotor(
     libreta: Libreta,
@@ -77,6 +78,7 @@ public suspend fun entregarReportesSinMotor(
     credencialDelServidor: CredencialDelServidor,
     pinDelServidor: CertificatePinner?,
 ): Int {
+    libreta.exigirSinMotor()
     revisarElServidor(ambiente, urlDelServidor, pinDelServidor)
     val cola = ColaDeResultados(libreta, ReversoDelServidorHttp(urlDelServidor, credencialDelServidor, pinDelServidor))
     return cola.entregarPendientes().size

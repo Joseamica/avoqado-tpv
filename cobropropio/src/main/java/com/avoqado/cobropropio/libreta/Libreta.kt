@@ -129,6 +129,15 @@ public class Libreta private constructor(
         check(dueno.compareAndSet(false, true)) { "la libreta ya tiene un motor dueño" }
     }
 
+    /**
+     * v4 (revisión M2): lo que sólo corre SIN motor ([recuperarSinMotor] y `entregarReportesSinMotor`) truena con un motor
+     * armado en esta libreta, antes de escribir o de abrir la red. No es atómico con [tomarDueno]: el `Mutex` de
+     * `MotorDelProceso` pone en fila el armado del motor y estas llamadas.
+     */
+    internal fun exigirSinMotor() {
+        check(!dueno.get()) { "la libreta ya tiene un motor dueño: esto sólo corre sin motor" }
+    }
+
     /** Sólo una VENTA: una cancelación entra por [anotarCancelacion], que veta una segunda cancelación viva. */
     internal fun anotar(i: IntentoEntity): Boolean {
         require(i.operacion == Operacion.VENTA) { "una cancelación se anota con anotarCancelacion" }
@@ -471,9 +480,13 @@ public class Libreta private constructor(
     /**
      * v4 (r1 #7): la misma recuperación local que [recuperarAlArrancar], sin motor y sin entregar reportes; cada final llama al
      * gancho. Sólo la llama `MotorDelProceso`, mientras el motor no se haya armado en este proceso: sin motor no hay intentos
-     * vivos (con uno armado, cerraría los suyos). Escribe la base: llámala fuera del hilo principal.
+     * vivos. Con uno armado cerraría los suyos, así que truena sin escribir ([exigirSinMotor]). Escribe la base: llámala fuera
+     * del hilo principal.
      */
-    public fun recuperarSinMotor(): List<AttemptId> = recuperarAlArrancar { emptyList() }
+    public fun recuperarSinMotor(): List<AttemptId> {
+        exigirSinMotor()
+        return recuperarAlArrancar { emptyList() }
+    }
 
     /**
      * R1-5 (a): un intento de ESTE proceso que una falla dejó a medio camino después de salir se cierra como el de un proceso

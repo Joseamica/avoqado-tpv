@@ -292,6 +292,26 @@ class ColaDeResultadosTest {
         assertTrue(runBlocking { cola.entregarPendientes() }.isEmpty())
     }
 
+    /** v4, revisión M2: con un motor armado en la libreta, los reportes «sin motor» truenan antes de la red (nunca dos entregas). */
+    @Test fun `los reportes sin motor truenan con un motor armado`() {
+        val web = MockWebServer().apply { arrancarEnIpv4() }
+        try {
+            val jwt = object : CredencialDelServidor {
+                override fun vigente() = "jwt-de-prueba"
+                override suspend fun renovar(rechazado: String, espera: kotlin.time.Duration): String? = null
+            }
+            val id = conReporte()
+            libreta.tomarDueno()
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { entregarReportesSinMotor(libreta, Ambiente.SANDBOX, web.baseLiteral(), jwt, null) }
+            }
+            assertEquals("no abrió la red", 0, web.requestCount)
+            assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
+        } finally {
+            web.shutdown()
+        }
+    }
+
     @Test fun `401 en resultado deja pendiente y la siguiente vuelta entrega`() {
         // Con el HTTP real: el token vencido de la terminal nunca deja un REVERSADA confirmado sin llegar al SERVIDOR.
         val web = MockWebServer().apply { arrancarEnIpv4() }

@@ -27,6 +27,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento.RECHAZADO
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -290,6 +291,19 @@ class LibretaAlTerminarTest {
         assertEquals(EstadoDelReverso.NO_CONCLUYENTE, c.reverso)
         assertEquals(EstadoDelReporte.NO_APLICA, c.reporte)
         assertEquals("nada más que cerrar", emptyList<AttemptId>(), l.recuperarSinMotor())
+    }
+
+    // l, revisión M2: con un motor armado, sus vivos no van en la lista y su venta ENVIADO saldría NO_SE. Truena sin escribir.
+    @Test fun `recuperarSinMotor con un motor armado truena y no escribe nada`() {
+        val otro = libreta(proceso = "otro-proceso")
+        val deOtro = venta().also { assertTrue(otro.anotar(it)) }
+        val l = libreta()
+        l.tomarDueno()
+        val viva = enviada(l)
+        assertEquals(ninguna, llamadasDe { assertThrows(IllegalStateException::class.java) { l.recuperarSinMotor() } })
+        assertEquals("la venta viva del motor sigue ENVIADO", ENVIADO, l.buscar(viva.id())!!.estado)
+        assertEquals("la de otro proceso sigue ANOTADO", ANOTADO, l.buscar(deOtro.id())!!.estado)
+        assertEquals("sin marcas del gancho", emptyList<MarcaDePrueba>(), dao.marcas())
     }
 
     // m

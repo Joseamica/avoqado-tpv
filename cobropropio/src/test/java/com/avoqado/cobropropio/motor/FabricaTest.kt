@@ -2,6 +2,7 @@ package com.avoqado.cobropropio.motor
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
@@ -12,6 +13,8 @@ import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.libreta.AlTerminarUnaVenta
+import com.avoqado.cobropropio.libreta.BaseAjenaDePrueba
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -61,9 +64,10 @@ class FabricaTest {
         ambiente: Ambiente = Ambiente.SANDBOX,
         url: String = "https://api.ejemplo.invalid/",
         pinner: CertificatePinner? = null,
+        libreta: Libreta? = null,
     ) = crearMotorDeCobro(
         contexto, identidad.copy(ambiente = ambiente), lector, red, CredencialDelCliente("usuario-de-prueba", "clave-de-prueba"),
-        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"),
+        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta,
     )
 
     @After fun cerrar() = Libreta.abrir(context).cerrar()
@@ -118,6 +122,29 @@ class FabricaTest {
         assertEquals("ninguna rechazada tocó la base", 0, accesos)
         crear(contexto = contando)
         assertTrue("la que sí se arma abre la libreta por ese contexto", accesos > 0)
+    }
+
+    /**
+     * Revisión M3 de la tarea 3 (la costura de la tarea 5): la libreta que llega ([Libreta.sobre], en la base de la app) es la
+     * del motor y la de su cola, y la fábrica no abre `cobro_propio.db`: cero accesos a la base o a su directorio, como en C2.
+     */
+    @Test fun `la fabrica usa la libreta que recibe y no abre la suya`() {
+        val base = Room.inMemoryDatabaseBuilder(context, BaseAjenaDePrueba::class.java).allowMainThreadQueries().build()
+        try {
+            val x = Libreta.sobre(base, base.dao(), AlTerminarUnaVenta { _, _ -> })
+            var accesos = 0
+            val contando = object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = context.applicationContext.also { accesos++ }
+                override fun getNoBackupFilesDir(): File = context.noBackupFilesDir.also { accesos++ }
+                override fun getDatabasePath(name: String): File = context.getDatabasePath(name).also { accesos++ }
+            }
+            val m = crear(contexto = contando, libreta = x)
+            assertSame(x, m.libreta)
+            assertSame("la cola escribe en la misma libreta", x, m.cola.campo("libreta"))
+            assertEquals("no abrió cobro_propio.db", 0, accesos)
+        } finally {
+            base.close()
+        }
     }
 
     /**

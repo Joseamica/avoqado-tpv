@@ -1428,14 +1428,14 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `D14 Codex r2 1 y 3 con cupon nada cambia, manda el total del servidor aunque este lejos`() = runTest {
         coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
-            Result.success(ordenDelServidor(total = BigDecimal("5.00"), saldo = BigDecimal("5.00")))
+            Result.success(ordenDelServidor(total = BigDecimal("5.00"), saldo = BigDecimal("4.00")))
         val vm = viewModel()
         vm.addProduct(producto())
         conCupon(vm)
 
         val payload = vm.prepareForPayment().getOrThrow()
 
-        assertEquals("con cupón, como antes de D14", "5.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        assertEquals("con cupón, el total del servidor, como antes de D14", "5.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
         vm.viewModelScope.cancel()
     }
 }

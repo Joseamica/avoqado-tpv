@@ -1310,7 +1310,7 @@ class CheckoutViewModel @Inject constructor(
         // allá quedó en $0 (si no, la cuenta se quedaba debiendo $0.01 con la pantalla diciendo «completada»).
         // hz:5fad4f26:D14: sin cupón pasa lo mismo (descuento del cliente que el dueño cambió con el carrito abierto, descuento libre,
         // precio): la terminal cobraba $134.99 de una orden de $135.00. Ahí manda lo que la orden debe (`remainingBalance`) sólo si está a
-        // un centavo de la pantalla y los dos dicen lo mismo de «gratis»; en cualquier otro caso, lo de la pantalla, como antes (Codex D14
+        // un centavo de la pantalla y no es un $0 que la pantalla no ve; en cualquier otro caso, lo de la pantalla, como antes (Codex D14
         // r2: un saldo lejano sólo sale de un reintento sobre una orden que otro cambió, y ahí no se adivina). La pantalla de pago ya
         // enseña este importe antes de cobrar.
         val totalDelServidor = if (current.couponCode != null) {
@@ -1863,7 +1863,7 @@ const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Rei
 
 /**
  * hz:5fad4f26:D14 · Lo que se cobra de una orden recién creada SIN cupón: lo que el SERVIDOR dice que la orden debe, si está a un centavo o
- * menos de lo que calculó la terminal (lo único que el SERVIDOR acepta) y los dos dicen lo mismo de «gratis». Si no, `null` y se cobra lo
+ * menos de lo que calculó la terminal (lo único que el SERVIDOR acepta) y no es un $0 que la pantalla no ve. Si no, `null` y se cobra lo
  * de la pantalla, exactamente como antes: un saldo lejano, o $0 contra una pantalla que cobra, sólo sale de un reintento sobre una orden
  * que otro cambió o pagó, o de una respuesta rara, y nunca se anuncia como cortesía por eso.
  */
@@ -1871,6 +1871,8 @@ internal fun totalDelServidorParaCobrar(totalDelServidor: BigDecimal, totalDeLaP
     val centavos = runCatching { totalDelServidor.setScale(2, java.math.RoundingMode.HALF_UP).movePointRight(2).longValueExact() }
         .getOrNull() ?: return null
     val cerca = centavos >= 0 && kotlin.math.abs(centavos - totalDeLaPantallaCents) <= 1
-    val mismoGratis = (centavos == 0L) == (totalDeLaPantallaCents == 0)
-    return totalDelServidor.takeIf { cerca && mismoGratis }
+    // $0 del SERVIDOR contra una pantalla que cobra puede ser una orden que otro ya pagó: ahí no se anuncia cortesía (Codex D14 r2 #2).
+    // Al revés ($0.01 del SERVIDOR contra una pantalla en $0) la orden sí lo debe y se cobra, como con cupón (D5).
+    val ceroQueLaPantallaNoVe = centavos == 0L && totalDeLaPantallaCents != 0
+    return totalDelServidor.takeIf { cerca && !ceroQueLaPantallaNoVe }
 }

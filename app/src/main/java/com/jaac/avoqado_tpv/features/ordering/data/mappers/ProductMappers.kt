@@ -109,7 +109,8 @@ fun ModifierDto.toDomain(type: ModifierType): ProductModifier {
         priceAdjustment = BigDecimal(priceAdjustment.toString()),
         type = type,
         required = false,  // Individual modifiers are not required, groups can be
-        displayOrder = displayOrder
+        displayOrder = displayOrder,
+        maxQuantity = maxQuantity
     )
 }
 
@@ -136,7 +137,9 @@ fun ModifierGroupDto.toDomain(): ModifierGroup {
         required = required,
         displayOrder = displayOrder,
         minSelections = minSelections,
-        maxSelections = maxSelections
+        maxSelections = maxSelections,
+        allowMultiple = allowMultiple,
+        allowRepeat = allowRepeat
     )
 }
 

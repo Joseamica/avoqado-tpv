@@ -221,7 +221,11 @@ data class ProductModifier(
     @SerializedName(value = "required", alternate = ["e"])
     val required: Boolean = false,  // If true, customer MUST select one option from group
     @SerializedName(value = "displayOrder", alternate = ["f"])
-    val displayOrder: Int = 0
+    val displayOrder: Int = 0,
+    // Cuántas veces se puede elegir ESTA opción en un grupo que deja repetir (`Modifier.maxQuantity` del SERVIDOR); null = hasta el
+    // máximo del grupo. Nació después de la v43: no tiene nombre de R8 que leer.
+    @SerializedName("maxQuantity")
+    val maxQuantity: Int? = null
 ) {
     val formattedPrice: String
         get() = when {
@@ -269,13 +273,20 @@ data class ModifierGroup(
     @SerializedName(value = "minSelections", alternate = ["g"])
     val minSelections: Int? = null,  // null = use 'required' logic (0 or 1)
     @SerializedName(value = "maxSelections", alternate = ["h"])
-    val maxSelections: Int? = null   // null = unlimited
+    val maxSelections: Int? = null,  // null = unlimited
+    // Del SERVIDOR (`ModifierGroup.allowMultiple` y `allowRepeat`): con los dos, la misma opción se elige varias veces (− n +).
+    // Nacieron después de la v43 (sin nombre de R8). Un catálogo guardado antes los lee en false: cada opción una vez, como siempre.
+    @SerializedName("allowMultiple")
+    val allowMultiple: Boolean = false,
+    @SerializedName("allowRepeat")
+    val allowRepeat: Boolean = false
 ) {
     /**
-     * Effective minimum selections considering both 'required' and 'minSelections'
+     * Lo que hay que elegir para poder agregar el producto. Como el POS de ANDROID (`ProductDetailPanel.kt`): sólo un grupo
+     * obligatorio exige su mínimo (sin mínimo, 1); un grupo opcional nunca bloquea aunque traiga mínimo (hz:5fad4f26:D9).
      */
     val effectiveMinSelections: Int
-        get() = minSelections ?: if (required) 1 else 0
+        get() = if (required) minSelections ?: 1 else 0
 
     /**
      * Effective maximum selections (null = unlimited)

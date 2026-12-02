@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,8 +18,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -42,6 +45,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.features.checkout.domain.alternarExtra
+import com.jaac.avoqado_tpv.features.checkout.domain.dejaRepetir
+import com.jaac.avoqado_tpv.features.checkout.domain.elegidasEnElGrupo
+import com.jaac.avoqado_tpv.features.checkout.domain.faltaElegir
+import com.jaac.avoqado_tpv.features.checkout.domain.puedeSumar
+import com.jaac.avoqado_tpv.features.checkout.domain.restarExtra
+import com.jaac.avoqado_tpv.features.checkout.domain.sumarExtra
+import com.jaac.avoqado_tpv.features.checkout.domain.vecesElegida
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
@@ -57,8 +68,12 @@ import java.math.BigDecimal
  *   then a list of options. SINGLE_CHOICE uses radio buttons, MULTIPLE_CHOICE
  *   uses checkboxes. Max-selections enforced silently (extra taps are no-ops
  *   when the cap is hit on MULTIPLE_CHOICE; SINGLE_CHOICE always replaces).
- * - Bottom: "Agregar al carrito $X.XX" — disabled until all required groups
- *   have their `effectiveMinSelections` met.
+ * - hz:5fad4f26:D9: a group with «repetir» (`dejaRepetir`) shows − n + on each
+ *   option instead of a checkbox, like the ANDROID POS: the same option can be
+ *   picked again up to its `maxQuantity` and the group's max. Rules live in
+ *   `SeleccionDeExtras.kt`.
+ * - Bottom: "Agregar al carrito $X.XX" — disabled until every required group
+ *   has its `effectiveMinSelections` met (an optional group never blocks).
  *
  * The price ticks up as the operator selects priced modifiers so they see
  * the running total before committing.
@@ -70,19 +85,13 @@ fun ProductDetailSheet(
     onAddToCart: (List<SelectedModifier>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Map of group id → set of selected modifier ids. We track by ID so a
-    // group's selection survives if its modifier list reorders.
-    var selections by remember(product.id) {
-        mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    // Una entrada por cada vez que se eligió una opción («Verde ×2» = dos entradas): así entra al carrito y así viaja al SERVIDOR.
+    var elegidos by remember(product.id) {
+        mutableStateOf<List<SelectedModifier>>(emptyList())
     }
 
     val basePriceCents = product.price.multiply(BigDecimal(100)).toInt()
-    val modifierTotalCents = product.modifierGroups.sumOf { group ->
-        val ids = selections[group.id].orEmpty()
-        group.modifiers
-            .filter { it.id in ids }
-            .sumOf { it.priceAdjustment.multiply(BigDecimal(100)).toInt() }
-    }
+    val modifierTotalCents = elegidos.sumOf { it.priceInCents }
     val totalCents = basePriceCents + modifierTotalCents
     val formattedTotal = "$${String.format(java.util.Locale.US, "%.2f", totalCents / 100.0)}"
 
@@ -93,9 +102,7 @@ fun ProductDetailSheet(
 
     // First group whose required-min hasn't been met. Powers both the
     // disabled-state button label and the auto-scroll behavior.
-    val firstUnmetIndex = orderedGroups.indexOfFirst { group ->
-        (selections[group.id]?.size ?: 0) < group.effectiveMinSelections
-    }
+    val firstUnmetIndex = orderedGroups.indexOfFirst { group -> faltaElegir(group, elegidos) }
     val firstUnmet: ModifierGroup? = orderedGroups.getOrNull(firstUnmetIndex)
     val canAdd = firstUnmet == null
 
@@ -155,10 +162,10 @@ fun ProductDetailSheet(
             itemsIndexed(items = orderedGroups, key = { _, g -> g.id }) { _, group ->
                 ModifierGroupSection(
                     group = group,
-                    selectedIds = selections[group.id].orEmpty(),
-                    onToggle = { modifierId ->
-                        selections = selections.toggle(group, modifierId)
-                    },
+                    elegidos = elegidos,
+                    onToggle = { mod -> elegidos = alternarExtra(elegidos, group, mod) },
+                    onSumar = { mod -> elegidos = sumarExtra(elegidos, group, mod) },
+                    onRestar = { mod -> elegidos = restarExtra(elegidos, group, mod) },
                 )
             }
         }
@@ -171,7 +178,7 @@ fun ProductDetailSheet(
         Button(
             onClick = {
                 if (canAdd) {
-                    onAddToCart(buildSelectedList(product, selections))
+                    onAddToCart(elegidos)
                 } else if (firstUnmetIndex >= 0) {
                     scrollScope.launch { listState.animateScrollToItem(firstUnmetIndex) }
                 }
@@ -230,8 +237,10 @@ fun ProductDetailSheet(
 @Composable
 private fun ModifierGroupSection(
     group: ModifierGroup,
-    selectedIds: Set<String>,
-    onToggle: (String) -> Unit,
+    elegidos: List<SelectedModifier>,
+    onToggle: (ProductModifier) -> Unit,
+    onSumar: (ProductModifier) -> Unit,
+    onRestar: (ProductModifier) -> Unit,
 ) {
     Column(modifier = Modifier.padding(vertical = 12.dp)) {
         Row(
@@ -246,7 +255,7 @@ private fun ModifierGroupSection(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (group.effectiveMinSelections > 0) {
-                val have = selectedIds.size
+                val have = elegidasEnElGrupo(elegidos, group)
                 val need = group.effectiveMinSelections
                 val unmet = have < need
                 Text(
@@ -267,13 +276,78 @@ private fun ModifierGroupSection(
         group.modifiers
             .sortedBy { it.displayOrder }
             .forEach { mod ->
-                ModifierRow(
-                    modifier = mod,
-                    selected = mod.id in selectedIds,
-                    type = group.type,
-                    onClick = { onToggle(mod.id) },
-                )
+                if (group.dejaRepetir) {
+                    FilaConContador(
+                        modifier = mod,
+                        veces = vecesElegida(elegidos, group, mod),
+                        puedeSumar = puedeSumar(elegidos, group, mod),
+                        onSumar = { onSumar(mod) },
+                        onRestar = { onRestar(mod) },
+                    )
+                } else {
+                    ModifierRow(
+                        modifier = mod,
+                        selected = vecesElegida(elegidos, group, mod) > 0,
+                        type = group.type,
+                        onClick = { onToggle(mod) },
+                    )
+                }
             }
+    }
+}
+
+/**
+ * Una opción de un grupo que deja repetir, como la del POS de ANDROID: nombre, precio y «− n +». Tocar la fila suma una vez; el «+»
+ * se apaga al llegar al máximo del grupo o al de la opción, y el «−» quita una.
+ */
+@Composable
+private fun FilaConContador(
+    modifier: ProductModifier,
+    veces: Int,
+    puedeSumar: Boolean,
+    onSumar: () -> Unit,
+    onRestar: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = puedeSumar, onClick = onSumar)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = modifier.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (veces > 0) FontWeight.SemiBold else null,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        // signum y no `!= ZERO`: un extra gratis llega del SERVIDOR como 0.0 y con `!=` saldría «-$0.00».
+        if (modifier.priceAdjustment.signum() != 0) {
+            Text(
+                text = modifier.formattedPrice,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onRestar, enabled = veces > 0) {
+                Icon(Icons.Filled.Remove, contentDescription = "Uno menos de ${modifier.name}", modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = veces.toString(),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (veces > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            IconButton(onClick = onSumar, enabled = puedeSumar) {
+                Icon(Icons.Filled.Add, contentDescription = "Uno más de ${modifier.name}", modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }
 
@@ -314,57 +388,57 @@ private fun ModifierRow(
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Selection helpers
-// ─────────────────────────────────────────────────────────────────────────
-
-private fun Map<String, Set<String>>.toggle(
-    group: ModifierGroup,
-    modifierId: String,
-): Map<String, Set<String>> {
-    val current = this[group.id].orEmpty()
-    val next = when (group.type) {
-        ModifierType.SINGLE_CHOICE -> {
-            // Radio behavior: tapping replaces the selection. Tapping the
-            // already-selected one clears it unless the group is required.
-            if (modifierId in current) {
-                if (group.effectiveMinSelections > 0) current else emptySet()
-            } else {
-                setOf(modifierId)
-            }
-        }
-        ModifierType.MULTIPLE_CHOICE -> {
-            if (modifierId in current) {
-                current - modifierId
-            } else {
-                val max = group.effectiveMaxSelections
-                if (max != null && current.size >= max) current else current + modifierId
-            }
-        }
-    }
-    return this.toMutableMap().also { it[group.id] = next }
-}
-
-private fun buildSelectedList(
-    product: Product,
-    selections: Map<String, Set<String>>,
-): List<SelectedModifier> = product.modifierGroups.flatMap { group ->
-    val ids = selections[group.id].orEmpty()
-    group.modifiers
-        .filter { it.id in ids }
-        .map { mod ->
-            SelectedModifier(
-                groupId = group.id,
-                groupName = group.name,
-                modifierId = mod.id,
-                modifierName = mod.name,
-                priceInCents = mod.priceAdjustment.multiply(BigDecimal(100)).toInt(),
-            )
-        }
-}
-
-// ─────────────────────────────────────────────────────────────────────────
 // Preview
 // ─────────────────────────────────────────────────────────────────────────
+
+// hz:5fad4f26:D9: «Salsas» obligatorio con una sola opción repetible y mínimo 2 (el caso que dejaba sin vender) + un grupo opcional
+// con mínimo, que ya no bloquea.
+@Preview(name = "Extras — repetir (Salsas mín. 2)", widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun ProductDetailRepetirPreview() {
+    AvoqadoTheme {
+        ProductDetailSheet(
+            product = Product(
+                id = "p-2",
+                name = "Tacos al pastor",
+                sku = "t-001",
+                price = BigDecimal("50.00"),
+                categoryId = "c-1",
+                categoryName = "Tacos",
+                description = null,
+                emoji = "",
+                imageUrl = null,
+                available = true,
+                modifierGroups = listOf(
+                    ModifierGroup(
+                        id = "g1",
+                        name = "Salsas",
+                        type = ModifierType.MULTIPLE_CHOICE,
+                        required = true,
+                        minSelections = 2,
+                        allowMultiple = true,
+                        allowRepeat = true,
+                        modifiers = listOf(
+                            ProductModifier("m1", "Verde", BigDecimal("10.00"), ModifierType.MULTIPLE_CHOICE, maxQuantity = 3),
+                        ),
+                    ),
+                    ModifierGroup(
+                        id = "g2",
+                        name = "Extras",
+                        type = ModifierType.MULTIPLE_CHOICE,
+                        minSelections = 2,
+                        modifiers = listOf(
+                            ProductModifier("m2", "Queso", BigDecimal("15.00"), ModifierType.MULTIPLE_CHOICE),
+                            ProductModifier("m3", "Cebolla", BigDecimal.ZERO, ModifierType.MULTIPLE_CHOICE),
+                        ),
+                    ),
+                ),
+            ),
+            onClose = {},
+            onAddToCart = {},
+        )
+    }
+}
 
 @Preview(name = "Modifier sheet — hamburguesa", widthDp = 360, heightDp = 640, showBackground = true)
 @Composable

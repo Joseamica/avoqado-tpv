@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Fixed**
+- **[PAX/Nexgo] «Cobrar»: los extras que se repiten ya se pueden vender** (hz:5fad4f26:D9): un grupo con «repetir» del dashboard (p. ej. «Salsas» obligatorio con sólo «Verde» y mínimo 2) dejaba a la cajera en «Selecciona Salsas» porque cada opción contaba una sola vez. Ahora la hoja del producto lee `allowMultiple`, `allowRepeat` y el `maxQuantity` de cada opción y, como el POS de ANDROID, enseña − n + en cada opción hasta su tope y el máximo del grupo. «Verde ×2» viaja con el id repetido y se cobra dos veces (pantalla, orden, venta sin red y ticket); el carrito lo muestra «2x Verde». Además, el mínimo de un grupo **opcional** ya no bloquea el botón (también en el kiosco).
+
 ### **Changed**
 - **Caja · la franja del inicio y la pantalla «Caja» vuelven a verse ordenadas**: la franja dice el estado con su ícono (verde abierta, gris cerrada, naranja si algo espera), una línea de ayuda («Toca para abrir la caja») y una flecha, como la de antes. Las tarjetas apagadas del inicio ya no tapan su ícono: el motivo («Abre la caja primero», «Plan Pro», «Registra tu entrada») va abajo, bajo el nombre; el número de mensajes sigue arriba. En «Caja», todo va en una tarjeta: ícono y título, los montos como renglones (concepto a la izquierda, monto a la derecha) bajo «ÚLTIMA CAJA» si está cerrada, «Abrir nueva caja» en verde y «Cerrar caja» en rojo. No cambia ningún texto, botón ni lo que hacen.
 

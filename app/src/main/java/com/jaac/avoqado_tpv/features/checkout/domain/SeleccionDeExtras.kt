@@ -1,0 +1,96 @@
+package com.jaac.avoqado_tpv.features.checkout.domain
+
+import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
+import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
+import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
+import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
+import java.math.BigDecimal
+
+/*
+ * hz:5fad4f26:D9. Lo que se elige en la hoja de extras de «Cobrar» (`ProductDetailSheet`): una lista con un [SelectedModifier] por
+ * vez que se elige, igual que el POS de ANDROID y WINDOWS (`SeleccionDeExtras.kt` de avoqado-android, encargo a508f4).
+ *
+ * En un grupo con «repetir» la misma opción se elige varias veces («Verde ×2» = dos entradas con el mismo id). Así viaja al SERVIDOR
+ * (`modifierIds` con el id repetido, en línea y sin red), que la cobra a su precio cada vez y guarda un renglón por vez; nada nuevo
+ * en el contrato. Cada vez cuenta para el mínimo y el máximo del grupo, como Square: 2 de Verde + 1 de Roja = 3.
+ */
+
+/** ¿Este grupo enseña − n + en cada opción? Sólo si deja elegir varias y el negocio prendió «repetir», como en ANDROID. */
+val ModifierGroup.dejaRepetir: Boolean get() = allowMultiple && allowRepeat
+
+/** Cuántas veces se eligió algo en ESTE grupo (cuenta para su mínimo y su máximo). */
+fun elegidasEnElGrupo(actuales: List<SelectedModifier>, grupo: ModifierGroup): Int = actuales.count { it.groupId == grupo.id }
+
+/** Cuántas veces está elegida esta opción en ESTE grupo. */
+fun vecesElegida(actuales: List<SelectedModifier>, grupo: ModifierGroup, extra: ProductModifier): Int =
+    actuales.count { it.groupId == grupo.id && it.modifierId == extra.id }
+
+/**
+ * ¿Cabe una vez más? El máximo del grupo (si tiene) y el de la opción (`maxQuantity`, si tiene) mandan los dos. En un grupo que no
+ * repite, cada opción va una sola vez.
+ */
+fun puedeSumar(actuales: List<SelectedModifier>, grupo: ModifierGroup, extra: ProductModifier): Boolean {
+    val topeDelGrupo = grupo.effectiveMaxSelections
+    if (topeDelGrupo != null && elegidasEnElGrupo(actuales, grupo) >= topeDelGrupo) return false
+    val veces = vecesElegida(actuales, grupo, extra)
+    if (!grupo.dejaRepetir) return veces == 0
+    val topeDeLaOpcion = extra.maxQuantity
+    return topeDeLaOpcion == null || veces < topeDeLaOpcion
+}
+
+/** Una vez más de esta opción, al final de la lista; si ya no cabe, la lista queda igual. */
+fun sumarExtra(actuales: List<SelectedModifier>, grupo: ModifierGroup, extra: ProductModifier): List<SelectedModifier> =
+    if (puedeSumar(actuales, grupo, extra)) actuales + extra.elegidoEn(grupo) else actuales
+
+/** Una vez menos: quita la ÚLTIMA vez que se eligió esta opción en este grupo. */
+fun restarExtra(actuales: List<SelectedModifier>, grupo: ModifierGroup, extra: ProductModifier): List<SelectedModifier> {
+    val i = actuales.indexOfLast { it.groupId == grupo.id && it.modifierId == extra.id }
+    return if (i < 0) actuales else actuales.toMutableList().also { it.removeAt(i) }
+}
+
+/**
+ * Casilla o radio de un grupo que NO repite (la regla de siempre de la hoja): en el radio, tocar otra opción la cambia y tocar la
+ * elegida la quita salvo que el grupo la exija; en la casilla, tocar la elegida la quita y una nueva entra si cabe en el máximo.
+ */
+fun alternarExtra(actuales: List<SelectedModifier>, grupo: ModifierGroup, extra: ProductModifier): List<SelectedModifier> {
+    val elegida = vecesElegida(actuales, grupo, extra) > 0
+    val sinEsta = actuales.filterNot { it.groupId == grupo.id && it.modifierId == extra.id }
+    return when (grupo.type) {
+        ModifierType.SINGLE_CHOICE -> when {
+            !elegida -> actuales.filterNot { it.groupId == grupo.id } + extra.elegidoEn(grupo)
+            grupo.effectiveMinSelections > 0 -> actuales
+            else -> sinEsta
+        }
+        ModifierType.MULTIPLE_CHOICE -> when {
+            elegida -> sinEsta
+            else -> {
+                val tope = grupo.effectiveMaxSelections
+                if (tope != null && elegidasEnElGrupo(actuales, grupo) >= tope) actuales else actuales + extra.elegidoEn(grupo)
+            }
+        }
+    }
+}
+
+/** ¿A este grupo le falta elegir para poder agregar el producto? */
+fun faltaElegir(grupo: ModifierGroup, actuales: List<SelectedModifier>): Boolean =
+    elegidasEnElGrupo(actuales, grupo) < grupo.effectiveMinSelections
+
+/**
+ * Cómo se lee en el carrito: la misma opción una vez con su número delante («2x Verde»), en el orden en que apareció por primera
+ * vez, igual que ANDROID. Con «x» y no «×»: las impresoras en PC850/PC437 no tienen «×». Sin repetidos, la lista sale igual.
+ */
+fun juntarExtrasRepetidos(nombres: List<String>): List<String> {
+    if (nombres.size < 2) return nombres
+    val cuantos = LinkedHashMap<String, Int>()
+    nombres.forEach { cuantos[it] = (cuantos[it] ?: 0) + 1 }
+    if (cuantos.size == nombres.size) return nombres
+    return cuantos.map { (nombre, n) -> if (n > 1) "${n}x $nombre" else nombre }
+}
+
+private fun ProductModifier.elegidoEn(grupo: ModifierGroup) = SelectedModifier(
+    groupId = grupo.id,
+    groupName = grupo.name,
+    modifierId = id,
+    modifierName = name,
+    priceInCents = priceAdjustment.multiply(BigDecimal(100)).toInt(),
+)

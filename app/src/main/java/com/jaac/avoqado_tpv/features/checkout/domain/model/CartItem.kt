@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.checkout.domain.model
 
 import androidx.compose.runtime.Immutable
+import com.jaac.avoqado_tpv.features.checkout.domain.juntarExtrasRepetidos
 import java.util.UUID
 
 /**
@@ -66,10 +67,10 @@ data class CartItem(
             (effectiveUnitPriceCents + selectedModifiers.sumOf { it.priceInCents }) * quantity
         }
 
-    /** "Salsa picante, Sin cebolla" — for inline UI display under the name. */
+    /** "Salsa picante, Sin cebolla" — for inline UI display under the name. A repeated extra reads "2x Verde" (hz:5fad4f26:D9). */
     val modifiersSummary: String?
         get() {
-            val names = selectedModifiers.map { it.modifierName }
+            val names = juntarExtrasRepetidos(selectedModifiers.map { it.modifierName })
             return if (names.isEmpty()) null else names.joinToString(", ")
         }
 

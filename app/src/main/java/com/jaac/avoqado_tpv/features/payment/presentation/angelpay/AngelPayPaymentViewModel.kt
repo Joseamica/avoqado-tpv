@@ -196,6 +196,9 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val modulesRepository: com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository? = null,
     // 🧾 Tienda híbrida (P4): con el cobro de un folio registrado, lo acepta y prueba la comanda de apoyo. Hilt siempre la da.
     private val despuesDeCobrarFolio: com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio? = null,
+    // 🧾 D15: la cuenta cobrada para el ticket de la Nexgo (los mismos renglones que imprime la PAX). Hilt siempre la da;
+    // null en pruebas viejas = el ticket sale sin renglones, como antes.
+    private val orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<AngelPayPaymentState>(AngelPayPaymentState.Idle)
@@ -5622,6 +5625,8 @@ class AngelPayPaymentViewModel @Inject constructor(
         val exito = _state.value as? AngelPayPaymentState.Success
         // D50: de qué NEGOCIO es este cobro; sin él, el ticket sale sin razón social ni RFC.
         val negocioDelCobro = cachedVenueId
+        // D15: de qué CUENTA es este cobro (null en Pago rápido): sus renglones van en el ticket de la Nexgo.
+        val cuentaDelCobro = exito?.orderId
         viewModelScope.launch {
             if (venta != null && exito?.isCash == true) {
                 if (!canPrintReceipt) {
@@ -5681,6 +5686,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                         // receipt URL surfaces as text instead).
                         val venueZone = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
                         val fiscal = secureStorage.datosFiscalesDelTicket(negocioDelCobro) // D50: sólo los del negocio del cobro
+                        val cuenta = cuentaParaElTicket(cuentaDelCobro, negocioDelCobro) // D15
                         val ticket = angelPayTicketBuilder.buildPaymentTicket(
                             amount = receipt.baseAmount,
                             tipAmount = receipt.tipAmount,
@@ -5699,6 +5705,8 @@ class AngelPayPaymentViewModel @Inject constructor(
                             receiptUrl = receipt.receiptUrl,
                             appVersionName = BuildConfig.VERSION_NAME,
                             autofacturaAvailable = receipt.autofacturaAvailable,
+                            orderItems = cuenta?.items,
+                            discountAmount = cuenta?.discountAmount ?: BigDecimal.ZERO,
                             isCash = state?.isCash == true,
                         )
                         // 🖨️ A6 (SDK 1.0.16): `printTicket` RETURNS `kotlin.Result`
@@ -5725,6 +5733,25 @@ class AngelPayPaymentViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * D15 (hz:5fad4f26:D15): la cuenta cobrada, para que el ticket de la Nexgo lleve sus productos, extras, notas y descuento
+     * con los precios guardados en el SERVIDOR (lo mismo que la PAX lee en `loadOrderData`). Nunca toca el cobro: si no hay
+     * cuenta (Pago rápido), el SERVIDOR no contesta (franja «sin servidor») o tarda más de [TOPE_CUENTA_DEL_TICKET_MS], el
+     * ticket sale como antes, con sus importes. Si la cuenta trae un pago parcial, `TotalesDelCobro` no desglosa el descuento.
+     */
+    private suspend fun cuentaParaElTicket(orderId: String?, venueId: String?): com.jaac.avoqado_tpv.features.ordering.domain.Order? {
+        val repo = orderRepository ?: return null
+        if (orderId.isNullOrBlank() || venueId.isNullOrBlank()) return null
+        if (connectionStateManager.servidorMudo()) {
+            Timber.i("🖨️ [AngelPay] D15: sin servidor; el ticket sale sin los renglones de la cuenta")
+            return null
+        }
+        val cuenta = withTimeoutOrNull(TOPE_CUENTA_DEL_TICKET_MS) { repo.getOrder(venueId, orderId).getOrNull() }
+            ?.takeIf { it.id == orderId }
+        Timber.i("🖨️ [AngelPay] D15: renglones de la cuenta para el ticket=${cuenta?.items?.size ?: "sin cuenta"}")
+        return cuenta
     }
 
     // ── Crypto (B4Bit) ────────────────────────────────────────────────
@@ -6428,6 +6455,12 @@ class AngelPayPaymentViewModel @Inject constructor(
     }
 
     companion object {
+        /**
+         * D15: cuánto espera «Imprimir» la cuenta cobrada antes de sacar el ticket sin sus renglones. La lectura normal tarda
+         * menos de 1 s; con red lenta (3 s por respuesta) cabe; más que esto y el papel sale con sus importes, como antes.
+         */
+        const val TOPE_CUENTA_DEL_TICKET_MS = 5_000L
+
         /** D4: lo que dice el recibo cuando la cola ya subió la venta que estaba «EN COLA». */
         const val MENSAJE_REGISTRADO = "Ya quedó registrado en Avoqado."
 

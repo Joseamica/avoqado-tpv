@@ -1306,4 +1306,74 @@ class CheckoutVentaSinRedTest {
         assertEquals("DESC10", vm.cartState.value.couponCode)
         vm.viewModelScope.cancel()
     }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:5fad4f26:D14 · el SERVIDOR acepta un centavo de diferencia y guarda SU total: ése es el que se cobra, con o sin cupón
+    // ─────────────────────────────────────────────────────────────────────
+
+    private fun descuentoFijo(pesos: String) = com.jaac.avoqado_tpv.features.ordering.domain.Discount(
+        id = "desc-fijo", name = "Fijo", type = com.jaac.avoqado_tpv.features.ordering.domain.DiscountType.FIXED,
+        value = BigDecimal(pesos), scope = com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope.ORDER, conditions = null,
+        active = true, requiresAuthorization = false,
+    )
+
+    @Test fun `D14 descuento fijo que el dueno cambio por un centavo se cobra con el total que guardo el servidor`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(orden().copy(total = BigDecimal("135.00")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 14000))
+        vm.applyOrderDiscount(descuentoFijo("5.01"))
+        assertEquals("la pantalla muestra lo que calculó la terminal", 13499, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("$payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("se cobra lo que la orden debe", "135.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 descuento libre con un centavo de diferencia tambien cobra el total del servidor`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(orden().copy(total = BigDecimal("44.99")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(500, "Rebaja")
+        assertEquals(4500, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertEquals("44.99", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 un total del servidor a mas de un centavo no se usa y nunca vuelve gratis una venta`() = runTest {
+        // El SERVIDOR rechaza más de un centavo de diferencia: un total lejano sólo puede ser una respuesta rara (p. ej. sin `total`,
+        // que Gson deja en 0). Se cobra lo de la pantalla, como antes, y la venta nunca se anuncia como cortesía.
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(orden().copy(total = BigDecimal.ZERO))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 14000))
+        vm.applyOrderDiscount(descuentoFijo("5.01"))
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("una venta de \$134.99 no es cortesía: $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("134.99", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 un carrito en cero que el servidor dejo en un centavo se cobra`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(orden().copy(total = BigDecimal("0.01")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 500))
+        vm.applyOrderDiscount(descuentoFijo("5.00"))
+        assertEquals(0, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("$payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("0.01", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
 }

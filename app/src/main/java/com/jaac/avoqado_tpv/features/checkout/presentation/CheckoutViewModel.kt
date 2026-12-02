@@ -1306,9 +1306,12 @@ class CheckoutViewModel @Inject constructor(
         // Persist the referral right before we hand off to PaymentScreen. Failures are swallowed: the cart already has the discount
         // applied, so blocking the charge over a transient backend failure would punish the customer for a backend hiccup.
         capturarReferido(orderId = order.id)
-        // D5 (Codex r1 #7): con cupón manda el total del SERVIDOR, que acepta un centavo de redondeo: ése se cobra, y sólo es cortesía si
-        // allá quedó en $0 (si no, la cuenta se quedaba debiendo $0.01 con la pantalla diciendo «completada»).
-        val totalDelServidor = order.total.takeIf { current.couponCode != null }
+        // D5 (Codex r1 #7) y hz:5fad4f26:D14: manda el total del SERVIDOR, que acepta un centavo de diferencia y guarda EL SUYO (cupón,
+        // descuento de catálogo que el dueño cambió con el carrito abierto, descuento libre, precio): ése se cobra, y sólo es cortesía si
+        // allá quedó en $0. Antes, sin cupón, la terminal cobraba $134.99 de una orden de $135.00. La pantalla de pago ya enseña este
+        // importe antes de cobrar. Más de un centavo lo rechaza el SERVIDOR: un total así sólo sale de una respuesta rara (sin `total`,
+        // Gson lo deja en 0) y no se usa, para no anunciar como cortesía una venta que se debe.
+        val totalDelServidor = totalDelServidorParaCobrar(order.total, current.totalCents)
         val gratis = totalDelServidor?.let { it.signum() == 0 } ?: (current.totalCents == 0)
         val importe = totalDelServidor?.toPlainString() ?: amountPesos
         return Result.success(
@@ -1851,3 +1854,14 @@ private fun Discount.toSaved(): SavedDiscount = SavedDiscount(
 
 /** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
+
+/**
+ * hz:5fad4f26:D14 · El total que se cobra de una orden recién creada: el del SERVIDOR (lo que la orden debe) si está a un centavo o menos
+ * de lo que calculó la terminal, que es lo único que el SERVIDOR acepta. Más lejos sólo sale de una respuesta rara (sin `total`, Gson lo
+ * deja en 0): `null` y se cobra lo de la pantalla, como antes, para nunca anunciar como cortesía una venta que se debe.
+ */
+internal fun totalDelServidorParaCobrar(totalDelServidor: BigDecimal, totalDeLaPantallaCents: Int): BigDecimal? {
+    val centavos = runCatching { totalDelServidor.setScale(2, java.math.RoundingMode.HALF_UP).movePointRight(2).longValueExact() }
+        .getOrNull() ?: return null
+    return totalDelServidor.takeIf { centavos >= 0 && kotlin.math.abs(centavos - totalDeLaPantallaCents) <= 1 }
+}

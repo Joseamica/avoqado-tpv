@@ -282,7 +282,9 @@ internal class CobroConElMotor(
  * La regla de los 30 s (V20), sola: la usan [CobroConElMotor.cobrar] y la guarda de `showUnresolvedAuthorization()` (Task 7), con el
  * MISMO [reloj] del folio. Lee la fila del motor una vez por segundo; cada lectura corre aparte y se espera a lo más 1 s (si no
  * contestó, la siguiente vuelta espera a ESA misma: a lo más una en vuelo). Decide con la tabla; al límite de dinero sin decisión,
- * «No se pudo terminar el cobro.». Mientras el límite sea `null` manda el plazo de preparación: a `tLlamada + 60 s` corta con
+ * «No se pudo terminar el cobro.», pero nunca sin haber intentado una lectura: si se entra con el límite ya pasado (una reentrada
+ * tardía, o el flujo vivo y callado tras `Autorizando`), lee una vez, a lo más 1 s. Mientras el límite sea `null` manda el plazo
+ * de preparación: a `tLlamada + 60 s` corta con
  * [cortar] (sin [cortar], sólo fija `tCorte`). `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
  * arrancar este folio. Con «Cobrado», `agendarPasada`; con «No se cobró» no escribe nada (el final o el compromiso ya soltaron la
  * fila de la app en la transacción del motor, E2).
@@ -319,6 +321,7 @@ private suspend fun porLaFila(
     val folio = reloj.folio
     var enviadoEnMs: Long? = null // de la última lectura que contestó: el mismo reloj del motor y de la pantalla
     var lectura: Deferred<Result<IntentoEntity?>>? = null
+    var leyo = false // la primera vuelta lee aunque el límite ya haya pasado: una reentrada tardía ve lo que ya se guardó
     while (true) {
         if (tardio.isCompleted) return cobrado(aprobadoDelEvento(tardio.await(), folio), agendarPasada)
         var ahora = relojMonotonico()
@@ -329,9 +332,11 @@ private suspend fun porLaFila(
             ahora = relojMonotonico()
             if (reloj.tCorte == null) reloj.tCorte = ahora
         }
-        val limite = reloj.limite(enviadoEnMs)
-        if (limite != null && ahora >= limite) return FinalDelMotor.NoSePudo(antesDelBanco = false)
-        val fin = minOf(ahora + LECTURA_MS, limite ?: (reloj.tLlamada + PLAZO_MS))
+        // Sin límite de dinero manda el plazo de preparación, que aquí siempre está en el futuro.
+        val tope = reloj.limite(enviadoEnMs) ?: (reloj.tLlamada + PLAZO_MS)
+        if (leyo && ahora >= tope) return FinalDelMotor.NoSePudo(antesDelBanco = false)
+        leyo = true
+        val fin = if (tope > ahora) minOf(ahora + LECTURA_MS, tope) else ahora + LECTURA_MS
         val enVuelo = lectura ?: alcanceDeLaApp.async(io) { runCatching { libreta.buscar(folio) } }
         lectura = enVuelo
         val contesto = withTimeoutOrNull(fin - ahora) { enVuelo.await() }
@@ -346,7 +351,7 @@ private suspend fun porLaFila(
                 }
             }
         }
-        val resto = fin - relojMonotonico()
+        val resto = minOf(fin, reloj.limite(enviadoEnMs) ?: fin) - relojMonotonico()
         if (resto > 0) withTimeoutOrNull(resto) { tardio.await() }
     }
 }

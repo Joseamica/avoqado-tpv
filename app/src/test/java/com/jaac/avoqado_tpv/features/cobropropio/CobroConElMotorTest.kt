@@ -682,6 +682,33 @@ class CobroConElMotorTest {
         assertEquals(61_000L, ahora())
     }
 
+    @Test fun `x2 una reentrada despues del limite lee la fila una vez antes de rendirse`() = runTest(prueba) {
+        val reloj = RelojDelCobro(solicitud.id, 0).apply { tAutorizando = 0 } // límite: 60 s
+        escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0) }
+        delay(70_000)
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), salida(reloj, flujoTerminado = false))
+        assertEquals(70_000L, ahora()) // sin esperar otro segundo
+        assertEquals(1, lecturas.get())
+        aprobar() // lo que ya se guardó manda aunque el límite haya pasado
+        assertEquals(FinalDelMotor.Cobrado(AprobadoDelMotor(tarjeta, "AUT123", folio, 4_321_000)), salida(reloj, flujoTerminado = false))
+        assertEquals(70_000L, ahora())
+    }
+
+    @Test fun `z el flujo callado tras Autorizando lee la fila al limite y APROBADO es cobrado`() = runTest(prueba) {
+        guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); aprobar(); awaitCancellation() } // el aviso nunca sale
+        assertEquals(FinalDelMotor.Cobrado(AprobadoDelMotor(tarjeta, "AUT123", folio, 4_321_000)), enMarcha().await())
+        assertEquals(60_000L, ahora())
+        assertEquals(1, pasadas.size)
+    }
+
+    @Test fun `z2 el flujo callado tras Autorizando con la fila ENVIADO no se pudo terminar al limite`() = runTest(prueba) {
+        guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); awaitCancellation() }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
+        assertEquals(60_000L, ahora())
+        assertEquals(1, lecturas.get())
+        assertEquals(STATE_KERNEL_ACTIVO, app().state)
+    }
+
     @Test fun `un Aprobado tardio del mismo folio dentro de la espera es cobrado`() = runTest(prueba) {
         escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0) }
         val reloj = RelojDelCobro(solicitud.id, 0).apply { tAutorizando = 0 }

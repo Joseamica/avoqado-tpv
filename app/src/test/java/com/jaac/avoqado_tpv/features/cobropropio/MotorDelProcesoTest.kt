@@ -169,6 +169,20 @@ class MotorDelProcesoTest {
         assertEquals(1, creaciones)
     }
 
+    @Test fun `c2 si la fabrica lanza un Error tampoco se vuelve a intentar`() = runTest {
+        val m = motorDelProceso().apply {
+            fabrica = { _, _, _ ->
+                creaciones++
+                throw UnsatisfiedLinkError("x")
+            }
+        }
+
+        assertNull(m.motor(AF))
+        assertNull(m.motor(AF))
+
+        assertEquals(1, creaciones)
+    }
+
     @Test fun `d si recuperar truena en la vuelta el motor sigue servible`() = runTest {
         cache = cfg(true)
         coEvery { motorDoble.recuperar() } throws IllegalStateException("prueba")
@@ -426,6 +440,8 @@ class MotorDelProcesoTest {
     }
 
     @Test fun `q2 un encolado perdido se vuelve a pedir`() = runTest {
+        // Cada pasada encadena una espera de ESPERA_MS + MARGEN_MS: pedirlas más seguido haría crecer la cadena sin tope.
+        assertTrue(ESPERA_ENTRE_PASADAS > LedgerApprovalRecovery.ESPERA_MS + LedgerApprovalRecovery.MARGEN_MS)
         val aprobado = folio()
         insertar(delMotor(aprobado, System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
         val pedidos = mutableListOf<Long>()
@@ -436,12 +452,57 @@ class MotorDelProcesoTest {
         runCurrent()
         advanceTimeBy(250_000)
         runCurrent()
-        assertEquals(listOf(0L, 120_000L, 240_000L), pedidos)
+        assertEquals(listOf(0L, 180_000L), pedidos)
 
+        // Ya registrada, la consulta sale vacía y no se pide otra (sin esto habría una a los 360 s).
         db.openHelper.writableDatabase.execSQL("UPDATE payment_attempts SET state = 'REGISTRADO' WHERE attempt_id = ?", arrayOf(aprobado))
         advanceTimeBy(500_000)
         runCurrent()
-        assertEquals(listOf(0L, 120_000L, 240_000L), pedidos)
+        assertEquals(listOf(0L, 180_000L), pedidos)
+    }
+
+    @Test fun `q3 un folio nuevo no adelanta la pasada`() = runTest {
+        insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
+        val pedidos = mutableListOf<Long>()
+        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } answers { pedidos += testScheduler.currentTime }
+        val m = motorDelProceso()
+
+        m.arrancar()
+        runCurrent()
+        advanceTimeBy(60_000)
+        insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
+        runCurrent()
+        advanceTimeBy(119_999)
+        runCurrent()
+        assertEquals(listOf(0L), pedidos)
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(0L, 180_000L), pedidos)
+    }
+
+    @Test fun `q4 si pedir la pasada lanza, la vuelta siguiente la vuelve a pedir`() = runTest {
+        insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
+        val intentos = mutableListOf<Long>()
+        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } answers {
+            intentos += testScheduler.currentTime
+            if (intentos.size == 1) throw IllegalStateException("prueba")
+        }
+        val m = motorDelProceso()
+
+        m.arrancar()
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(listOf(0L, 5_000L), intentos)
+
+        // Los 3 min cuentan desde la que sí se encoló.
+        advanceTimeBy(179_999)
+        runCurrent()
+        assertEquals(listOf(0L, 5_000L), intentos)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf(0L, 5_000L, 185_000L), intentos)
     }
 
     @Test fun `r el origen es el de la URL que usa la app`() = runTest {

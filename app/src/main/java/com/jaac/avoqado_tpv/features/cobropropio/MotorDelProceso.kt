@@ -104,8 +104,8 @@ class MotorDelProceso @Inject constructor(
     /** De la vuelta: lo último que `commit()` confirmó en ESTE proceso. */
     private var confirmado: DuenoDelLector? = null
 
-    /** De la vuelta: folio → cuándo se pidió su última pasada (por [reloj]). */
-    private val pasadasPedidas = HashMap<String, Long>()
+    /** De la vuelta: cuándo encoló su última pasada de aprobados, de cualquier folio (por [reloj]); `null` = nunca. */
+    private var ultimaPasada: Long? = null
 
     /** La del proceso: la que recibe el motor y la que recupera sin él. */
     fun libreta(): Libreta = libretaDelProceso
@@ -143,7 +143,8 @@ class MotorDelProceso @Inject constructor(
                 return null
             }
             fabrica(identidad, libretaDelProceso, origen).also { Timber.w("🧾 [Motor] armado | synchronous=%d", firmeza) }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // También un `Error` (`UnsatisfiedLinkError`, `ExceptionInInitializerError`): falla para siempre y no llega a la venta.
             Timber.w("🧾 [Motor] no se arma: %s", e.javaClass.simpleName)
             return null
         }
@@ -240,24 +241,24 @@ class MotorDelProceso @Inject constructor(
     private fun corriendo(f: FilaSinPareja) = f.attempt_id in enCurso && System.currentTimeMillis() - f.created_at < DIEZ_MINUTOS
 
     /**
-     * El respaldo del aviso de `resolucionesTardias`: si una venta del motor aprobada y sin registrar nunca se pidió, o se pidió
-     * hace 2 min o más, pide UNA pasada de la recuperación de aprobados. `runApprovalFollowUp` no acusa el encolado: uno perdido
-     * se vuelve a pedir a los 2 min, mientras la fila siga sin registrar.
+     * El respaldo del aviso de `resolucionesTardias`: mientras haya ventas del motor aprobadas y sin registrar, pide UNA pasada de
+     * la recuperación de aprobados si la última que encoló la vuelta, de cualquier folio, fue hace [ESPERA_ENTRE_PASADAS] o más
+     * (o nunca). `runApprovalFollowUp` no acusa el encolado: uno perdido se vuelve a pedir a los 3 min; uno que lanzó no se
+     * anota, y la vuelta siguiente lo vuelve a pedir.
      */
     internal suspend fun pedirPasadaDeAprobados() {
-        val folios = db.paymentAttemptDao().filasDelMotorAprobadasSinRegistrar(MARCA_DEL_MOTOR)
         val ahora = reloj()
-        pasadasPedidas.keys.retainAll(folios.toSet())
-        val toca = folios.filter { f -> pasadasPedidas[f]?.let { ahora - it >= DOS_MINUTOS } ?: true }
-        if (toca.isEmpty()) return
-        pedirLaPasada()
-        toca.forEach { pasadasPedidas[it] = ahora }
+        val ultima = ultimaPasada
+        if (ultima != null && ahora - ultima < ESPERA_ENTRE_PASADAS) return
+        if (db.paymentAttemptDao().filasDelMotorAprobadasSinRegistrar(MARCA_DEL_MOTOR).isEmpty()) return
+        if (pedirLaPasada()) ultimaPasada = ahora
     }
 
-    private fun pedirLaPasada() {
+    /** `true` si `runApprovalFollowUp` no lanzó. */
+    private fun pedirLaPasada(): Boolean =
         runCatching { LedgerSweepScheduler.runApprovalFollowUp(contexto, LedgerApprovalRecovery.ESPERA_MS + LedgerApprovalRecovery.MARGEN_MS) }
             .onFailure { Timber.w("🧾 [Motor] no se pudo pedir la pasada de aprobados (%s)", it.javaClass.simpleName) }
-    }
+            .isSuccess
 }
 
 /**
@@ -278,7 +279,9 @@ private const val FULL = 2
 private const val ESPERA_SIN_CACHE = 5_000L
 private const val ESPERA_CON_CACHE = 60_000L
 private const val DIEZ_MINUTOS = 10 * 60_000L
-private const val DOS_MINUTOS = 2 * 60_000L
+
+/** Mayor que `LedgerApprovalRecovery.ESPERA_MS + MARGEN_MS` (135 s): así la cadena `APPEND_OR_REPLACE` de las pasadas no crece. */
+internal const val ESPERA_ENTRE_PASADAS = 3 * 60_000L
 
 /** Los estados de la app que el barrido puede cerrar: los mismos de `filasDelMotorSinFila`. */
 private val VIVOS = listOf(STATE_PREPARANDO, STATE_KERNEL_ACTIVO, STATE_AUTORIZANDO, STATE_INDETERMINADO)

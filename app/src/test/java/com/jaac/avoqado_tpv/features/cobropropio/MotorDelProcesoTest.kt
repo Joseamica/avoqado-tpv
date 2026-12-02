@@ -49,6 +49,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -250,27 +251,49 @@ class MotorDelProcesoTest {
 
     // ---------------------------------------------------------------- v4
 
-    @Test fun `k la vuelta espera a la cache para vender, no para cerrar`() = runTest {
+    @Test fun `k la vuelta espera a la cache para vender, no para cerrar, y su espera es 5 s sin cache y 60 s con ella`() = runTest {
         espiarLaLibreta()
         val m = motorDelProceso()
         val libreta = m.libreta()
 
+        // Sin caché: cierra sin vender, cada 5 s.
         m.arrancar()
         runCurrent()
         verify(exactly = 1) { libreta.recuperarSinMotor() }
-        assertEquals(0, creaciones)
-
-        advanceTimeBy(5_000)
+        advanceTimeBy(4_999)
+        runCurrent()
+        verify(exactly = 1) { libreta.recuperarSinMotor() }
+        advanceTimeBy(1)
         runCurrent()
         verify(exactly = 2) { libreta.recuperarSinMotor() }
         assertEquals(0, creaciones)
 
-        cache = cfg(true)
+        // Con caché y sin afiliación: cada 60 s.
+        cache = cfg(false)
         advanceTimeBy(5_000)
+        runCurrent()
+        verify(exactly = 3) { libreta.recuperarSinMotor() }
+        advanceTimeBy(59_999)
+        runCurrent()
+        verify(exactly = 3) { libreta.recuperarSinMotor() }
+        advanceTimeBy(1)
+        runCurrent()
+        verify(exactly = 4) { libreta.recuperarSinMotor() }
+        assertEquals(0, creaciones)
+
+        // Con caché y con afiliación: arma y recupera con el motor, también cada 60 s.
+        cache = cfg(true)
+        advanceTimeBy(60_000)
         runCurrent()
         assertEquals(1, creaciones)
         coVerify(exactly = 1) { motorDoble.recuperar() }
-        verify(exactly = 2) { libreta.recuperarSinMotor() }
+        advanceTimeBy(59_999)
+        runCurrent()
+        coVerify(exactly = 1) { motorDoble.recuperar() }
+        advanceTimeBy(1)
+        runCurrent()
+        coVerify(exactly = 2) { motorDoble.recuperar() }
+        verify(exactly = 4) { libreta.recuperarSinMotor() }
     }
 
     @Test fun `l un recuperar que lanza se reintenta`() = runTest {
@@ -503,7 +526,7 @@ class MotorDelProcesoTest {
         // Un commit que no entra se reintenta en cada vuelta hasta que entra.
         respuesta = false
         cache = cfg(true)
-        advanceTimeBy(5_000)
+        advanceTimeBy(60_000)
         runCurrent()
         advanceTimeBy(60_000)
         runCurrent()
@@ -544,21 +567,41 @@ class MotorDelProcesoTest {
 
         m.arrancar()
         runCurrent()
-        advanceTimeBy(10_000)
+        advanceTimeBy(120_000)
         runCurrent()
-        val sinMotor = listOf("recuperar 0", "entregar 0", "recuperar 5000", "entregar 5000", "recuperar 10000", "entregar 10000")
+        val sinMotor = listOf("recuperar 0", "entregar 0", "recuperar 60000", "entregar 60000", "recuperar 120000", "entregar 120000")
         assertEquals(sinMotor, pasos)
         assertEquals(0, creaciones)
 
         // Con el motor armado recupera el motor, y la entrega sin motor ya no corre.
         cache = cfg(true)
-        advanceTimeBy(5_000)
+        advanceTimeBy(60_000)
         runCurrent()
         advanceTimeBy(60_000)
         runCurrent()
         assertEquals(1, creaciones)
         coVerify(exactly = 2) { motorDoble.recuperar() }
         assertEquals(sinMotor, pasos)
+    }
+
+    @Test fun `v sin reportes pendientes la entrega por defecto no arma nada ni pide nada`() = runTest {
+        // Sin `motorDelProceso()`: ése cambia la entrega por un doble y aquí se prueba la de verdad.
+        val conLaEntregaDeVerdad = { url: String ->
+            MotorDelProceso(context, aparato, config, db, marca, TokenDeLaTerminal(mockk(relaxed = true)), lector, url)
+        }
+        val servidor = MockWebServer()
+        servidor.start()
+        try {
+            val m = conLaEntregaDeVerdad(servidor.url("/api/v1/").toString())
+            assertEquals(0, m.entregarSinMotor(m.libreta()))
+            assertEquals(0, servidor.requestCount)
+        } finally {
+            servidor.shutdown()
+        }
+
+        // Con una URL sin esquema, armar el cliente HTTP truena: regresar 0 prueba que no se armó nada.
+        val sinEsquema = conLaEntregaDeVerdad("sin-esquema")
+        assertEquals(0, sinEsquema.entregarSinMotor(sinEsquema.libreta()))
     }
 
     // ---------------------------------------------------------------- fixtures

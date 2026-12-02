@@ -80,8 +80,9 @@ class MotorDelProceso @Inject constructor(
             tokenDeLaTerminal, null, llaveDeHuellas(contexto.noBackupFilesDir), libreta,
         )
     }
+    /** Sin reportes pendientes no arma nada (ni la cola ni su cliente HTTP): la vuelta pasa por aquí en toda la flota. */
     internal var entregarSinMotor: suspend (Libreta) -> Int = { libreta ->
-        entregarReportesSinMotor(libreta, ambiente, origen, tokenDeLaTerminal, null)
+        if (libreta.pendientesDeReporte().isEmpty()) 0 else entregarReportesSinMotor(libreta, ambiente, origen, tokenDeLaTerminal, null)
     }
     internal var synchronous: () -> Int = { synchronousDelDisco(db) }
 
@@ -157,22 +158,25 @@ class MotorDelProceso @Inject constructor(
     /** El de [alcance] (IO; en las pruebas, el del reloj virtual): armar nunca corre en el hilo principal. */
     private fun despachador() = alcance.coroutineContext[ContinuationInterceptor] ?: Dispatchers.IO
 
-    /** La vuelta, UNA vez por proceso (`AvoqadoTPVApplication.onCreate`). La primera corre al momento. */
+    /**
+     * La vuelta, UNA vez por proceso (`AvoqadoTPVApplication.onCreate`). La primera corre al momento; después espera 5 s mientras
+     * la caché del `/config` esté vacía y 60 s en cuanto llega, con o sin afiliación.
+     */
     fun arrancar() {
         if (!arrancada.compareAndSet(false, true)) return
         alcance.launch {
             while (true) {
-                val af = vuelta()
-                delay(if (af == null) ESPERA_SIN_AFILIACION else ESPERA_CON_AFILIACION)
+                val conCache = vuelta()
+                delay(if (conCache) ESPERA_CON_CACHE else ESPERA_SIN_CACHE)
             }
         }
     }
 
     /**
-     * Regresa la afiliación que vio, para su espera. Nunca lanza (una excepción en [alcance] tumbaría la app): un paso que lanza
-     * no detiene a los demás y se reintenta en la siguiente.
+     * Regresa si ya había caché del `/config`, para su espera. Nunca lanza (una excepción en [alcance] tumbaría la app): un paso
+     * que lanza no detiene a los demás y se reintenta en la siguiente.
      */
-    private suspend fun vuelta(): AfiliacionDelMotor? {
+    private suspend fun vuelta(): Boolean {
         val cfg = runCatching { config.getCachedConfig() }.getOrNull()
         val af = runCatching { afiliacionDelMotor(cfg) }.getOrNull()
         paso("la marca del lector") { if (cfg != null) anotarElLector(if (af != null) DuenoDelLector.MOTOR else DuenoDelLector.SDK) }
@@ -191,7 +195,7 @@ class MotorDelProceso @Inject constructor(
         }
         paso("barrer") { barrerSinFila() }
         paso("aprobados") { pedirPasadaDeAprobados() }
-        return af
+        return cfg != null
     }
 
     private inline fun paso(nombre: String, bloque: () -> Unit) {
@@ -271,8 +275,8 @@ internal fun synchronousDelDisco(db: RoomDatabase): Int {
 internal fun discoFirme(db: RoomDatabase): Boolean = synchronousDelDisco(db) >= FULL
 
 private const val FULL = 2
-private const val ESPERA_SIN_AFILIACION = 5_000L
-private const val ESPERA_CON_AFILIACION = 60_000L
+private const val ESPERA_SIN_CACHE = 5_000L
+private const val ESPERA_CON_CACHE = 60_000L
 private const val DIEZ_MINUTOS = 10 * 60_000L
 private const val DOS_MINUTOS = 2 * 60_000L
 

@@ -77,7 +77,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import timber.log.Timber
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -123,6 +125,9 @@ class CobroConElMotorTest {
     private val lecturas = AtomicInteger()
     @Volatile private var bloqueo: CountDownLatch? = null
 
+    /** Se abre con la primera `Libreta.buscar` ya contada: en t la lectura corre en un hilo real y se cuenta cuando ya entró. */
+    private val entro = CountDownLatch(1)
+
     @Before fun abrir() {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
             .allowMainThreadQueries().setQueryExecutor(Executor { it.run() }).setTransactionExecutor(Executor { it.run() }).build()
@@ -132,6 +137,7 @@ class CobroConElMotorTest {
         val contada = object : LibretaDao by base {
             override fun buscar(id: String): IntentoEntity? {
                 lecturas.incrementAndGet()
+                entro.countDown()
                 bloqueo?.await(30, TimeUnit.SECONDS)
                 return base.buscar(id)
             }
@@ -221,7 +227,7 @@ class CobroConElMotorTest {
         async { c.cobrar(solicitud, reloj) { pintados += it } }
 
     private suspend fun salida(reloj: RelojDelCobro, flujoTerminado: Boolean) =
-        salidaPorLaFilaDelMotor(libreta, reloj, flujoTerminado, tardias, alcance, { pasadas += ahora() }, ::ahora, io = prueba)
+        salidaPorLaFilaDelMotor(libreta, reloj, flujoTerminado, tardias, alcance, { pasadas += ahora() }, ::ahora, cortar = null, io = prueba)
 
     /** E3 y E4 corren en el alcance de la app: se espera a que terminen, con su tiempo virtual. */
     private suspend fun alTerminarElAlcance() = alcance.coroutineContext.job.children.toList().joinAll()
@@ -346,6 +352,31 @@ class CobroConElMotorTest {
         assertNull(delEvento.datos.operacion)
         val deLaFila = salida(RelojDelCobro(solicitud.id, ahora()), flujoTerminado = true) as FinalDelMotor.Cobrado
         assertEquals(delEvento.datos, deLaFila.datos)
+    }
+
+    @Test fun `n lo que se traga una excepcion deja rastro con su clase y sin su mensaje`() = runTest(prueba) {
+        val rastro = CopyOnWriteArrayList<String>()
+        val arbol = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { rastro += message }
+        }
+        every { lector.soltarFolio(solicitud.id) } throws IllegalStateException("secreto") // E4
+        guion { anotar(); emit(EventoDeCobro.PideTarjeta); enviar(); emit(EventoDeCobro.Autorizando); aprobar(); emit(aprobado()) }
+        val c = cobro(agendar = { throw IllegalArgumentException("secreto") }) // la pasada de registro
+        Timber.plant(arbol)
+        try {
+            val final = async { c.cobrar(solicitud, RelojDelCobro(solicitud.id, ahora())) { throw UnsupportedOperationException("secreto") } }
+            assertTrue(final.await() is FinalDelMotor.Cobrado) // el final no cambia: sólo queda el rastro
+            alTerminarElAlcance()
+        } finally {
+            Timber.uproot(arbol)
+        }
+        val delMotor = rastro.filter { "[Motor]" in it }
+        for (clase in listOf("UnsupportedOperationException", "IllegalArgumentException", "IllegalStateException")) {
+            assertTrue("falta $clase en $delMotor", delMotor.any { clase in it && "folio=…${folio.takeLast(4)}" in it })
+        }
+        // Ni el mensaje ni la excepción (Timber pegaría su traza, que lo trae), y del folio sólo los últimos 4.
+        assertTrue(rastro.none { "secreto" in it })
+        assertTrue(delMotor.none { folio in it })
     }
 
     @Test fun `d rechazado da la leyenda del banco`() = runTest(prueba) {
@@ -607,6 +638,7 @@ class CobroConElMotorTest {
         }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha(cobro(io = Dispatchers.IO)).await())
         assertTrue(ahora() in 61_000L..63_000L) // tAutorizando (2 s) + 60 s, ± 1 s
+        assertTrue(entro.await(5, TimeUnit.SECONDS)) // la lectura corre en un hilo real: se cuenta cuando ya entró
         assertEquals(1, lecturas.get()) // una sola lectura en vuelo
     }
 

@@ -197,13 +197,13 @@ internal class CobroConElMotor(
             val e = llegada.getOrNull() ?: return salida(s, reloj, flujoTerminado = llegada.exceptionOrNull() == null)
             when (e) {
                 is EventoDeCobro.Iniciado -> Unit
-                EventoDeCobro.PideTarjeta -> paso(alPaso, PasoDelMotor.PideTarjeta)
+                EventoDeCobro.PideTarjeta -> paso(alPaso, folio, PasoDelMotor.PideTarjeta)
                 EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco -> {
                     if (reloj.tAutorizando == null) {
                         reloj.tAutorizando = relojMonotonico()
                         Timber.w("🧾 [Motor] venta lista para el banco | folio=…%s", folio.takeLast(4))
                     }
-                    paso(alPaso, PasoDelMotor.Autorizando)
+                    paso(alPaso, folio, PasoDelMotor.Autorizando)
                 }
                 // El motor publica después del commit: el final ya está guardado.
                 is EventoDeCobro.Aprobado -> return cobrado(aprobadoDelEvento(e, s.id), agendarPasada)
@@ -212,7 +212,7 @@ internal class CobroConElMotor(
                 is EventoDeCobro.NoSalioAlBanco -> return negativo(folio, FinalDelMotor.NoSeCobro, antesDelBanco = true)
                 EventoDeCobro.ContratoDistinto -> {
                     // r1 #2: ese folio es de otra venta y su fila no se lee; E3 sólo suelta la de la app.
-                    enLaApp { ledger.markKernelRefused(folio, "motor_contrato_distinto") }
+                    enLaApp(folio, "E3 no soltó la fila de la app") { ledger.markKernelRefused(folio, "motor_contrato_distinto") }
                     return FinalDelMotor.NoSePudo(antesDelBanco = true)
                 }
                 is EventoDeCobro.PorConfirmar, is EventoDeCobro.Cancelada -> return salida(s, reloj, flujoTerminado = true)
@@ -239,13 +239,15 @@ internal class CobroConElMotor(
      * E4, al salir: el regreso del lector se escribe sólo con evidencia (el folio se soltó antes de leer, o el informe de ESTE folio
      * dice que el lector cerró). Sin ella, la marca vence sola al tope del ledger. Nunca toca `isCharging`.
      */
-    private fun soltarElLector(folio: AttemptId, informe: Deferred<Informe>, colector: Job) = enLaApp {
-        val cerro = try {
-            cerroElLector(folio, informe)
-        } finally {
-            colector.cancel()
+    private fun soltarElLector(folio: AttemptId, informe: Deferred<Informe>, colector: Job) {
+        enLaApp(folio.valor, "E4 no escribió el regreso del lector") {
+            val cerro = try {
+                cerroElLector(folio, informe)
+            } finally {
+                colector.cancel()
+            }
+            if (cerro) ledger.marcarSdkRegreso(folio.valor)
         }
-        if (cerro) ledger.marcarSdkRegreso(folio.valor)
     }
 
     private suspend fun cerroElLector(folio: AttemptId, informe: Deferred<Informe>): Boolean {
@@ -272,9 +274,17 @@ internal class CobroConElMotor(
         return false
     }
 
-    /** E3 y E4: en el alcance de la app (hijas suyas), fuera del hilo de la pantalla, sin cancelarse y sin lanzar nunca. */
-    private fun enLaApp(bloque: suspend () -> Unit) {
-        alcanceDeLaApp.launch(io) { withContext(NonCancellable) { runCatching { bloque() } } }
+    /**
+     * E3 y E4: en el alcance de la app (hijas suyas), fuera del hilo de la pantalla, sin cancelarse y sin lanzar nunca. Si lanza,
+     * queda [que] con la clase de la excepción y nunca su mensaje: el de la PAX o del ledger podría traer datos de la tarjeta.
+     */
+    private fun enLaApp(folio: String, que: String, bloque: suspend () -> Unit) {
+        alcanceDeLaApp.launch(io) {
+            withContext(NonCancellable) {
+                runCatching { bloque() }
+                    .onFailure { Timber.w("🧾 [Motor] %s | folio=…%s | %s", que, folio.takeLast(4), it.javaClass.simpleName) }
+            }
+        }
     }
 }
 
@@ -285,7 +295,8 @@ internal class CobroConElMotor(
  * «No se pudo terminar el cobro.», pero nunca sin haber intentado una lectura: si se entra con el límite ya pasado (una reentrada
  * tardía, o el flujo vivo y callado tras `Autorizando`), lee una vez, a lo más 1 s. Mientras el límite sea `null` manda el plazo
  * de preparación: a `tLlamada + 60 s` corta con
- * [cortar] (sin [cortar], sólo fija `tCorte`). `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
+ * [cortar] (con `cortar = null`, sólo fija `tCorte`; sin default a propósito: cada llamada decide, y la guarda de Task 7 pasa
+ * el suyo). `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
  * arrancar este folio. Con «Cobrado», `agendarPasada`; con «No se cobró» no escribe nada (el final o el compromiso ya soltaron la
  * fila de la app en la transacción del motor, E2).
  */
@@ -297,7 +308,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
     alcanceDeLaApp: CoroutineScope,
     agendarPasada: () -> Unit,
     relojMonotonico: () -> Long,
-    cortar: (suspend () -> ResultadoDelCorte?)? = null,
+    cortar: (suspend () -> ResultadoDelCorte?)?,
     io: CoroutineDispatcher = Dispatchers.IO,
 ): FinalDelMotor = coroutineScope {
     // Un `Aprobado` tardío del mismo folio dentro de la espera también es «Cobrado».
@@ -371,9 +382,11 @@ private fun decidir(fila: IntentoEntity?, flujoTerminado: Boolean, folio: Attemp
     else -> null
 }
 
-/** r1 #6: con «Cobrado», la pasada de registro; si lanza, el cobro sigue siendo «Cobrado». */
+/** r1 #6: con «Cobrado», la pasada de registro; si lanza, el cobro sigue siendo «Cobrado» y queda su clase (nunca el mensaje). */
 private fun cobrado(datos: AprobadoDelMotor, agendarPasada: () -> Unit): FinalDelMotor {
-    runCatching { agendarPasada() }
+    runCatching { agendarPasada() }.onFailure {
+        Timber.w("🧾 [Motor] la pasada de registro no se agendó | folio=…%s | %s", datos.referencia.takeLast(4), it.javaClass.simpleName)
+    }
     return FinalDelMotor.Cobrado(datos)
 }
 
@@ -398,7 +411,9 @@ private suspend fun cortarConTope(
     return withTimeoutOrNull(CORTE_MS) { corte.await() }
 }
 
-/** La pantalla nunca se detiene por quien la escucha. */
-private fun paso(alPaso: (PasoDelMotor) -> Unit, p: PasoDelMotor) {
-    runCatching { alPaso(p) }
+/** La pantalla nunca se detiene por quien la escucha; si lanza, queda su clase (nunca el mensaje). */
+private fun paso(alPaso: (PasoDelMotor) -> Unit, folio: String, p: PasoDelMotor) {
+    runCatching { alPaso(p) }.onFailure {
+        Timber.w("🧾 [Motor] quien escucha %s lanzó | folio=…%s | %s", p, folio.takeLast(4), it.javaClass.simpleName)
+    }
 }

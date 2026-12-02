@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.checkout.domain
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
+import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
 import java.math.BigDecimal
 
@@ -76,15 +77,38 @@ fun faltaElegir(grupo: ModifierGroup, actuales: List<SelectedModifier>): Boolean
     elegidasEnElGrupo(actuales, grupo) < grupo.effectiveMinSelections
 
 /**
- * Cómo se lee en el carrito: la misma opción una vez con su número delante («2x Verde»), en el orden en que apareció por primera
- * vez, igual que ANDROID. Con «x» y no «×»: las impresoras en PC850/PC437 no tienen «×». Sin repetidos, la lista sale igual.
+ * ¿Pide elegir más veces de las que esta hoja deja? Cuenta como la hoja (y como `seleccionesPosibles` del SERVIDOR): radio = 1,
+ * casillas = una vez cada opción, repetir = hasta el `maxQuantity` de cada una (sin tope si alguna no lo tiene); el máximo del grupo
+ * manda sobre todo. Pasa con un catálogo guardado por una versión anterior, que no trae «repetir» (Codex r1 #5): la hoja lo dice en
+ * vez de dejar a la cajera en «Selecciona …» sin salida.
  */
-fun juntarExtrasRepetidos(nombres: List<String>): List<String> {
-    if (nombres.size < 2) return nombres
-    val cuantos = LinkedHashMap<String, Int>()
-    nombres.forEach { cuantos[it] = (cuantos[it] ?: 0) + 1 }
-    if (cuantos.size == nombres.size) return nombres
-    return cuantos.map { (nombre, n) -> if (n > 1) "${n}x $nombre" else nombre }
+fun minimoInalcanzable(grupo: ModifierGroup): Boolean {
+    val posibles = when {
+        grupo.modifiers.isEmpty() -> 0
+        grupo.type == ModifierType.SINGLE_CHOICE -> 1
+        !grupo.dejaRepetir -> grupo.modifiers.size
+        grupo.modifiers.any { it.maxQuantity == null } -> Int.MAX_VALUE
+        else -> grupo.modifiers.sumOf { it.maxQuantity ?: 0 }
+    }
+    val tope = grupo.effectiveMaxSelections?.let { minOf(it, posibles) } ?: posibles
+    return grupo.effectiveMinSelections > tope
+}
+
+/** El producto que la hoja abierta debe enseñar: el del catálogo pintado ahora (si llegó uno nuevo), o el que se abrió. */
+fun productoVigente(abierto: Product, catalogo: List<Product>): Product = catalogo.firstOrNull { it.id == abierto.id } ?: abierto
+
+/**
+ * Cómo se lee en el carrito: la misma opción del mismo grupo una vez con su número delante («2x Verde»), en el orden en que apareció
+ * por primera vez, igual que ANDROID. Se junta por grupo + opción, no por nombre: «Verde» de dos grupos son dos elecciones (Codex r1
+ * #6). Con «x» y no «×»: las impresoras en PC850/PC437 no tienen «×». Sin repetidos, la lista sale igual.
+ */
+fun juntarExtrasRepetidos(extras: List<SelectedModifier>): List<String> {
+    val cuantos = LinkedHashMap<Pair<String, String>, Pair<String, Int>>()
+    extras.forEach { e ->
+        val llave = e.groupId to e.modifierId
+        cuantos[llave] = e.modifierName to ((cuantos[llave]?.second ?: 0) + 1)
+    }
+    return cuantos.values.map { (nombre, n) -> if (n > 1) "${n}x $nombre" else nombre }
 }
 
 private fun ProductModifier.elegidoEn(grupo: ModifierGroup) = SelectedModifier(

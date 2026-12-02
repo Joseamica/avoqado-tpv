@@ -239,8 +239,9 @@ data class ModifierGroupDto(
     val maxSelections: Int? = null,  // Maximum selections allowed (null = no limit)
 
     // Repetir la misma opción («Verde ×2»): el SERVIDOR los manda en cada grupo. Un servidor viejo no: false, cada opción una vez.
+    // `allowMultiple` es nullable para distinguir «no vino» de «false» (Gson deja null un Boolean? que falta).
     @SerializedName("allowMultiple")
-    val allowMultiple: Boolean = false,
+    val allowMultiple: Boolean? = null,
 
     @SerializedName("allowRepeat")
     val allowRepeat: Boolean = false

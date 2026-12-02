@@ -282,11 +282,12 @@ data class ModifierGroup(
     val allowRepeat: Boolean = false
 ) {
     /**
-     * Lo que hay que elegir para poder agregar el producto. Como el POS de ANDROID (`ProductDetailPanel.kt`): sólo un grupo
-     * obligatorio exige su mínimo (sin mínimo, 1); un grupo opcional nunca bloquea aunque traiga mínimo (hz:5fad4f26:D9).
+     * Lo que hay que elegir para poder agregar el producto (hz:5fad4f26:D9). Sólo un grupo obligatorio exige su mínimo, y siempre
+     * al menos 1 aunque tenga guardado 0 (lo mismo que pide el SERVIDOR en `minimoExigido`); un grupo opcional nunca bloquea aunque
+     * traiga mínimo, como el POS de ANDROID. Lo leen la hoja de Cobrar, los atajos y el kiosco.
      */
     val effectiveMinSelections: Int
-        get() = if (required) minSelections ?: 1 else 0
+        get() = if (required) maxOf(1, minSelections ?: 1) else 0
 
     /**
      * Effective maximum selections (null = unlimited)

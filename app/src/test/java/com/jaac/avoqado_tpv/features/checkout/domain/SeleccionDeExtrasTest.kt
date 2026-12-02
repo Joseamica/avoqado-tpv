@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
+import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
 import org.junit.Test
 import java.math.BigDecimal
@@ -121,5 +122,53 @@ class SeleccionDeExtrasTest {
         assertThat(dos.sumOf { it.priceInCents }).isEqualTo(2000)
         assertThat(renglon.totalPriceCents).isEqualTo((5000 + 2000) * 3)
         assertThat(renglon.modifiersSummary).isEqualTo("2x Verde")
+    }
+
+    // Codex r1 #1: el SERVIDOR acepta un grupo obligatorio con mínimo 0 guardado; la TPV lo leía como «no hay que elegir».
+    @Test fun `grupo obligatorio con minimo 0 guardado pide al menos una`() {
+        val grupo = salsas(verde, min = 0)
+
+        assertThat(grupo.effectiveMinSelections).isEqualTo(1)
+        assertThat(faltaElegir(grupo, emptyList())).isTrue()
+    }
+
+    // Codex r1 #5: el catálogo guardado por la versión anterior no trae «repetir»; con una sola opción, el mínimo 2 no se alcanza.
+    @Test fun `minimo que no se alcanza con las opciones de la copia guardada`() {
+        val copiaVieja = salsas(verde, repetir = false).copy(allowMultiple = false)
+        val unaVezCadaUna = salsas(verde, extra("m-verde-2", "Verde 2", "0"), repetir = false)
+        val verdeHasta1 = salsas(extra("m-verde", "Verde", "10.00", maxQuantity = 1))
+        val radioConMinimo2 = salsas(verde, roja).copy(type = ModifierType.SINGLE_CHOICE, allowMultiple = false, allowRepeat = false)
+
+        assertThat(minimoInalcanzable(copiaVieja)).isTrue()
+        assertThat(minimoInalcanzable(verdeHasta1)).isTrue()
+        assertThat(minimoInalcanzable(radioConMinimo2)).isTrue()
+        assertThat(minimoInalcanzable(salsas(verde))).isFalse()
+        assertThat(minimoInalcanzable(unaVezCadaUna)).isFalse()
+        assertThat(minimoInalcanzable(salsas(verde, required = false))).isFalse()
+    }
+
+    // Codex r1 #5: si el catálogo nuevo llega con la hoja abierta, la hoja usa el producto nuevo.
+    @Test fun `la hoja abierta toma el producto del catalogo nuevo`() {
+        val tacos = Product(
+            id = "p-1", name = "Tacos", sku = "t", price = BigDecimal("50"), categoryId = "c", categoryName = "Tacos",
+            description = null, emoji = "", imageUrl = null, available = true, modifierGroups = listOf(salsas(verde, repetir = false)),
+        )
+        val nuevo = tacos.copy(modifierGroups = listOf(salsas(verde)))
+
+        assertThat(productoVigente(tacos, listOf(nuevo))).isEqualTo(nuevo)
+        assertThat(productoVigente(tacos, emptyList())).isEqualTo(tacos)
+    }
+
+    // Codex r1 #6: «Verde» de dos grupos distintos son dos elecciones, no «2x Verde».
+    @Test fun `opciones con el mismo nombre en grupos distintos no se juntan en el carrito`() {
+        val delTaco = SelectedModifier("g-taco", "Salsa del taco", "m-verde-1", "Verde", 0)
+        val aparte = SelectedModifier("g-aparte", "Salsa aparte", "m-verde-2", "Verde", 0)
+
+        fun resumen(vararg extras: SelectedModifier) = CartItem(
+            type = CartItemType.ProductItem("p-1"), name = "Tacos", unitPriceCents = 5000, selectedModifiers = extras.toList(),
+        ).modifiersSummary
+
+        assertThat(resumen(delTaco, aparte)).isEqualTo("Verde, Verde")
+        assertThat(resumen(delTaco, aparte, delTaco)).isEqualTo("2x Verde, Verde")
     }
 }

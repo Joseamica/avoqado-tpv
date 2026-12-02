@@ -4,8 +4,10 @@ import com.google.common.truth.Truth.assertThat
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.mappers.toDomain
 import com.jaac.avoqado_tpv.core.data.local.mappers.toEntity
+import com.jaac.avoqado_tpv.features.checkout.domain.alternarExtra
 import com.jaac.avoqado_tpv.features.checkout.domain.dejaRepetir
 import com.jaac.avoqado_tpv.features.ordering.data.mappers.toDomain
+import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import org.junit.Test
 import java.math.BigDecimal
@@ -42,6 +44,30 @@ class GrupoQueRepiteDtoTest {
 
         assertThat(viejo.dejaRepetir).isFalse()
         assertThat(viejo.modifiers.single().maxQuantity).isNull()
+    }
+
+    // Codex r1 #4: el SERVIDOR no manda `type`; un grupo de una sola opción («Leche», allowMultiple=false) se leía como casillas.
+    @Test fun `seleccion unica del servidor se lee como radio y elegir otra reemplaza a la anterior`() {
+        val leche = grupo(
+            """{"id":"g-leche","name":"Leche","required":true,"allowMultiple":false,"allowRepeat":false,"minSelections":1,
+               "maxSelections":null,"displayOrder":0,"modifiers":[
+                 {"id":"m-entera","name":"Entera","price":"0","displayOrder":0},
+                 {"id":"m-deslac","name":"Deslactosada","price":"5","displayOrder":1}]}""",
+        )
+        val entera = leche.modifiers[0]
+        val deslactosada = leche.modifiers[1]
+
+        assertThat(leche.type).isEqualTo(ModifierType.SINGLE_CHOICE)
+        val elegidos = alternarExtra(alternarExtra(emptyList(), leche, entera), leche, deslactosada)
+        assertThat(elegidos.map { it.modifierId }).containsExactly("m-deslac")
+    }
+
+    @Test fun `varias del servidor se lee como casillas y sin el dato se queda la regla de antes`() {
+        assertThat(grupo(delServidor).type).isEqualTo(ModifierType.MULTIPLE_CHOICE)
+        val sinDato = grupo("""{"id":"g","name":"Salsas","required":false,"displayOrder":0,"modifiers":[]}""")
+        assertThat(sinDato.type).isEqualTo(ModifierType.MULTIPLE_CHOICE)
+        val conTipo = grupo("""{"id":"g","name":"Término","type":"SINGLE_CHOICE","required":true,"displayOrder":0,"modifiers":[]}""")
+        assertThat(conTipo.type).isEqualTo(ModifierType.SINGLE_CHOICE)
     }
 
     @Test fun `el catalogo guardado para vender sin red conserva repetir y el tope`() {

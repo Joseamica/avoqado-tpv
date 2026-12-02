@@ -70,7 +70,7 @@ data class CartItem(
     /** "Salsa picante, Sin cebolla" — for inline UI display under the name. A repeated extra reads "2x Verde" (hz:5fad4f26:D9). */
     val modifiersSummary: String?
         get() {
-            val names = juntarExtrasRepetidos(selectedModifiers.map { it.modifierName })
+            val names = juntarExtrasRepetidos(selectedModifiers)
             return if (names.isEmpty()) null else names.joinToString(", ")
         }
 

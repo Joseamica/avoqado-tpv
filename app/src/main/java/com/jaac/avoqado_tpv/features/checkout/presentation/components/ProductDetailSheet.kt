@@ -49,6 +49,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.alternarExtra
 import com.jaac.avoqado_tpv.features.checkout.domain.dejaRepetir
 import com.jaac.avoqado_tpv.features.checkout.domain.elegidasEnElGrupo
 import com.jaac.avoqado_tpv.features.checkout.domain.faltaElegir
+import com.jaac.avoqado_tpv.features.checkout.domain.minimoInalcanzable
 import com.jaac.avoqado_tpv.features.checkout.domain.puedeSumar
 import com.jaac.avoqado_tpv.features.checkout.domain.restarExtra
 import com.jaac.avoqado_tpv.features.checkout.domain.sumarExtra
@@ -86,7 +87,8 @@ fun ProductDetailSheet(
     modifier: Modifier = Modifier,
 ) {
     // Una entrada por cada vez que se eligió una opción («Verde ×2» = dos entradas): así entra al carrito y así viaja al SERVIDOR.
-    var elegidos by remember(product.id) {
+    // Se reinicia si llega un catálogo con otros grupos para este producto (Codex r1 #5): lo elegido podría no existir ya.
+    var elegidos by remember(product.id, product.modifierGroups) {
         mutableStateOf<List<SelectedModifier>>(emptyList())
     }
 
@@ -96,7 +98,7 @@ fun ProductDetailSheet(
     val formattedTotal = "$${String.format(java.util.Locale.US, "%.2f", totalCents / 100.0)}"
 
     // Groups sorted by displayOrder — same order the UI renders them.
-    val orderedGroups = remember(product.id) {
+    val orderedGroups = remember(product.modifierGroups) {
         product.modifierGroups.sortedBy { it.displayOrder }
     }
 
@@ -216,7 +218,11 @@ fun ProductDetailSheet(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = "Selecciona ${firstUnmet?.name.orEmpty()}",
+                        text = if (firstUnmet != null && minimoInalcanzable(firstUnmet)) {
+                            "Actualiza el catálogo"
+                        } else {
+                            "Selecciona ${firstUnmet?.name.orEmpty()}"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -269,6 +275,17 @@ private fun ModifierGroupSection(
                     },
                 )
             }
+        }
+
+        // Codex r1 #5: con la copia guardada del catálogo (p. ej. de antes de «repetir») este grupo no se puede completar.
+        if (minimoInalcanzable(group)) {
+            Text(
+                text = "Con el catálogo guardado en esta terminal no se puede completar «${group.name}». " +
+                    "Cierra esta ventana, toca Refrescar productos con internet y vuelve a abrir el producto.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
 
         Spacer(modifier = Modifier.height(4.dp))

@@ -1469,6 +1469,26 @@ class CheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    // Codex r1 #1: un grupo obligatorio con mínimo 0 guardado pide al menos una; el atajo no puede meterlo directo al carrito.
+    @Test
+    fun `atajo con un grupo obligatorio de minimo 0 abre la hoja`() = runTest {
+        val salsas = ModifierGroup(
+            id = "g-salsas", name = "Salsas", type = ModifierType.MULTIPLE_CHOICE, required = true, minSelections = 0,
+            modifiers = listOf(ProductModifier("m-1", "Verde", BigDecimal.ZERO, ModifierType.MULTIPLE_CHOICE)),
+        )
+        coEvery { productRepository.getProducts("venue-1", any()) } returns
+            Result.success(listOf(fakeProduct(id = "p-tacos", name = "Tacos").copy(modifierGroups = listOf(salsas))))
+        val viewModel = createViewModel()
+
+        val hoja = viewModel.addShortcutToCart(
+            MosaicShortcut(id = "s-1", venueId = "venue-1", productId = "p-tacos", position = 0, label = "Tacos"),
+        )
+
+        assertEquals("p-tacos", hoja?.id)
+        assertTrue(viewModel.cartState.value.isEmpty)
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun `atajo con un grupo obligatorio sigue abriendo la hoja`() = runTest {
         val salsas = ModifierGroup(

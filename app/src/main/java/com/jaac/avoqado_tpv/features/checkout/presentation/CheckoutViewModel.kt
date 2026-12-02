@@ -1306,12 +1306,13 @@ class CheckoutViewModel @Inject constructor(
         // Persist the referral right before we hand off to PaymentScreen. Failures are swallowed: the cart already has the discount
         // applied, so blocking the charge over a transient backend failure would punish the customer for a backend hiccup.
         capturarReferido(orderId = order.id)
-        // D5 (Codex r1 #7) y hz:5fad4f26:D14: manda el total del SERVIDOR, que acepta un centavo de diferencia y guarda EL SUYO (cupón,
-        // descuento de catálogo que el dueño cambió con el carrito abierto, descuento libre, precio): ése se cobra, y sólo es cortesía si
-        // allá quedó en $0. Antes, sin cupón, la terminal cobraba $134.99 de una orden de $135.00. La pantalla de pago ya enseña este
-        // importe antes de cobrar. Más de un centavo lo rechaza el SERVIDOR: un total así sólo sale de una respuesta rara (sin `total`,
-        // Gson lo deja en 0) y no se usa, para no anunciar como cortesía una venta que se debe.
-        val totalDelServidor = totalDelServidorParaCobrar(order.total, current.totalCents)
+        // D5 (Codex r1 #7) y hz:5fad4f26:D14: manda lo que la orden del SERVIDOR debe, que acepta un centavo de diferencia y guarda SU
+        // total (cupón, descuento del cliente que el dueño cambió con el carrito abierto, descuento libre, precio): eso se cobra, y sólo es
+        // cortesía si allá no se debe nada. Antes, sin cupón, la terminal cobraba $134.99 de una orden de $135.00. La pantalla de pago ya
+        // enseña este importe antes de cobrar. Es el saldo (`remainingBalance`), no el total: en una orden nueva son iguales, y en el
+        // reintento con la misma llave el saldo no cuenta lo que ya se pagó (Codex D14 r1 #1 y #3). Más de un centavo lo rechaza el
+        // SERVIDOR: un saldo así no se usa y se cobra lo de la pantalla, como antes.
+        val totalDelServidor = totalDelServidorParaCobrar(order.remainingBalance, current.totalCents)
         val gratis = totalDelServidor?.let { it.signum() == 0 } ?: (current.totalCents == 0)
         val importe = totalDelServidor?.toPlainString() ?: amountPesos
         return Result.success(
@@ -1856,9 +1857,9 @@ private fun Discount.toSaved(): SavedDiscount = SavedDiscount(
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
 
 /**
- * hz:5fad4f26:D14 · El total que se cobra de una orden recién creada: el del SERVIDOR (lo que la orden debe) si está a un centavo o menos
- * de lo que calculó la terminal, que es lo único que el SERVIDOR acepta. Más lejos sólo sale de una respuesta rara (sin `total`, Gson lo
- * deja en 0): `null` y se cobra lo de la pantalla, como antes, para nunca anunciar como cortesía una venta que se debe.
+ * hz:5fad4f26:D14 · Lo que se cobra de una orden recién creada: lo que el SERVIDOR dice que la orden debe, si está a un centavo o menos de
+ * lo que calculó la terminal, que es lo único que el SERVIDOR acepta. Más lejos sólo sale de un reintento sobre una orden que alguien ya
+ * abonó o de una respuesta rara: `null` y se cobra lo de la pantalla, como antes, para nunca anunciar como cortesía una venta que se debe.
  */
 internal fun totalDelServidorParaCobrar(totalDelServidor: BigDecimal, totalDeLaPantallaCents: Int): BigDecimal? {
     val centavos = runCatching { totalDelServidor.setScale(2, java.math.RoundingMode.HALF_UP).movePointRight(2).longValueExact() }

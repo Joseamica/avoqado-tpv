@@ -22,8 +22,8 @@ import com.pax.jemv.clcommon.ByteArray as PaxBytes
 /**
  * La PAX de verdad (bloque 4-L · L-c): la secuencia que ya leyó una tarjeta en esta PAX el 6-nov (el laboratorio viejo,
  * `46a3ba37`), con el importe REAL, sin la lista de AID de chip y sólo el lector sin contacto. Corre en el hilo de
- * [LectorPax], salvo [pararSondeo]. Los parámetros EMV salen de los assets del AAR de Blumon que trae ESTE APK
- * (el de su sabor; `EmvParamsManager`), nunca de la app de la terminal. No escribe nada.
+ * [LectorPax], salvo [pararSondeo] y el reintento de [LectorPax.cerrarPendiente]. Los parámetros EMV salen de los assets
+ * del AAR de Blumon que trae ESTE APK (el de su sabor; `EmvParamsManager`), nunca de la app de la terminal. No escribe nada.
  *
  * Privacidad: en una `debug` (sin R8) las bibliotecas de PAX y de Blumon sí escriben datos de la tarjeta
  * (`ClssPayWaveProcess.getTlv`, `ClssPayPassProcess.getTlv`, `DeviceImplNeptune.iccCommand`, con `LogUtils.IS_DEBUG` fijo en

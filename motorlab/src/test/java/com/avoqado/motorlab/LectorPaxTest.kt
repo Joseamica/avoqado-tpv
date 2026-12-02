@@ -274,6 +274,79 @@ class LectorPaxTest {
         )
     }
 
+    /** a: el cierre que falló sale en el reintento de fuera de una lectura; ya no queda pendiente y la siguiente no lo reintenta. */
+    @Test fun `cierre pendiente que ahora sale`() {
+        val pax = PaxDeMentira().apply { fallaAlParar = true }
+        val lector = lector(pax)
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        assertEquals(Cierre.SIN_ACREDITAR, lector.informes.value!!.cierre)
+        pax.fallaAlParar = false
+        pax.llamadas.clear()
+        assertEquals(CierrePendiente.ACREDITADO, lector.cerrarPendiente())
+        assertEquals(listOf("pararSondeo", "cerrarPicc"), pax.pasos())
+        pax.llamadas.clear()
+        assertEquals(CierrePendiente.NO_SE_ABRIO, lector.cerrarPendiente())
+        assertEquals(emptyList<String>(), pax.llamadas)
+        assertTrue(lector.siguienteFolio(AttemptId.nuevo()))
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        assertEquals(listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc"), pax.pasos())
+        assertEquals(Cierre.ACREDITADO, lector.informes.value!!.cierre)
+    }
+
+    /** b: si el reintento vuelve a fallar, sigue pendiente: la siguiente lectura lo reintenta antes de preparar. */
+    @Test fun `cierre pendiente que vuelve a fallar`() {
+        val pax = PaxDeMentira().apply { fallaAlCerrar = true }
+        val lector = lector(pax)
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        pax.llamadas.clear()
+        assertEquals(CierrePendiente.SIN_ACREDITAR, lector.cerrarPendiente())
+        assertEquals(listOf("pararSondeo", "cerrarPicc"), pax.pasos())
+        pax.llamadas.clear()
+        assertTrue(lector.siguienteFolio(AttemptId.nuevo()))
+        assertEquals(ResultadoDeLectura.Cortada(SIN_CODIGO), lector.leerYa())
+        assertEquals(Causa.CIERRE_PENDIENTE, lector.informes.value!!.causa)
+        assertEquals(listOf("pararSondeo", "cerrarPicc"), pax.pasos())
+    }
+
+    /**
+     * c: con un dueño vivo, apuntado o leyendo, contesta `OCUPADO` sin tocar la PAX, haya o no un cierre pendiente (el `leer` de
+     * ese dueño lo reintenta antes de preparar). Nunca `NO_SE_ABRIO` con un turno vivo.
+     */
+    @Test fun `con una lectura en curso no toca la PAX`() {
+        val pax = PaxDeMentira().apply { fallaAlCerrar = true }
+        val lector = lector(pax)
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida) // queda un cierre pendiente
+        assertTrue(lector.siguienteFolio(AttemptId.nuevo())) // B apuntado, todavía sin leer
+        pax.llamadas.clear()
+        assertEquals(CierrePendiente.OCUPADO, lector.cerrarPendiente())
+        assertEquals(emptyList<String>(), pax.llamadas)
+        // Sin nada pendiente y con el sondeo de otra lectura activo.
+        val enSondeo = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val sana = PaxDeMentira().apply { sondeo = { enSondeo.countDown(); seguir.await(5, TimeUnit.SECONDS); Sondeo.TARJETA } }
+        val leyendo = lector(sana)
+        val r = leyendo.leerMientras {
+            esperar(enSondeo)
+            assertEquals(CierrePendiente.OCUPADO, leyendo.cerrarPendiente())
+            assertEquals(listOf("preparar 2550", "sondear 30000"), sana.pasos())
+            seguir.countDown()
+        }
+        assertTrue(r is ResultadoDeLectura.Leida)
+        assertEquals(listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc"), sana.pasos())
+    }
+
+    /** d: sin dueño y sin cierre pendiente (recién nacido, o tras un cierre acreditado), `NO_SE_ABRIO` sin tocar la PAX. */
+    @Test fun `sin nada pendiente`() {
+        val pax = PaxDeMentira()
+        val lector = LectorPax(pax, conRed)
+        assertEquals(CierrePendiente.NO_SE_ABRIO, lector.cerrarPendiente())
+        assertTrue(lector.siguienteFolio(folio))
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        pax.llamadas.clear()
+        assertEquals(CierrePendiente.NO_SE_ABRIO, lector.cerrarPendiente())
+        assertEquals(emptyList<String>(), pax.llamadas)
+    }
+
     /** Ninguna de estas salidas entrega una tarjeta, y cada una dice por qué (con el código de la PAX cuando lo hay). */
     @Test fun `las salidas sin lectura no entregan tarjeta y dicen por que`() {
         val sondeoYCierre = listOf("preparar 2550", "sondear 30000", "pararSondeo", "cerrarPicc")

@@ -64,6 +64,10 @@ class AvoqadoTPVApplication : Application(), Configuration.Provider, CameraXConf
     @Inject
     lateinit var ledgerRecoveryTrigger: com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerRecoveryTrigger
 
+    /** SDK propio: la vuelta del motor de cobro propio. Sin la bandera del SERVIDOR no vende; cierra y entrega lo que quedó. */
+    @Inject
+    lateinit var motorDelProceso: com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
+
     /** WiFi sin salida (30-sep-2026): si el proceso murió a mitad de un reinicio del WiFi, se prende al arrancar. */
     @Inject
     lateinit var controlDeWifi: com.jaac.avoqado_tpv.core.util.ControlDeWifi
@@ -112,6 +116,9 @@ class AvoqadoTPVApplication : Application(), Configuration.Provider, CameraXConf
 
         // Checkpoint 2 · N4: la libreta avisa al nacer una incertidumbre; sin esto sólo cubren el barrido y la reconexión.
         runCatching { ledgerRecoveryTrigger.instalar() }.onFailure { timber.log.Timber.e(it, "No se pudo instalar el hook de recuperación por servidor") }
+
+        // SDK propio: la vuelta del motor (una vez por proceso; la primera vuelta corre al momento, en Dispatchers.IO).
+        motorDelProceso.arrancar()
 
         // Proceso muerto a mitad de un reinicio del WiFi: se prende YA, sin esperar al primer heartbeat de
         // ConnectionViewModel (en la N86 eran ~27 s sin WiFi al volver a abrir la app).

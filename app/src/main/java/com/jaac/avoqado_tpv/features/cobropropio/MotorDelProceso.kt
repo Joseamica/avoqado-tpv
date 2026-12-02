@@ -1,0 +1,280 @@
+package com.jaac.avoqado_tpv.features.cobropropio
+
+import android.content.Context
+import android.os.SystemClock
+import androidx.room.RoomDatabase
+import com.avoqado.cobropropio.blumon.CredencialDelCliente
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.EventoDeCobro
+import com.avoqado.cobropropio.dominio.Identidad
+import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.crearMotorDeCobro
+import com.avoqado.cobropropio.motor.entregarReportesSinMotor
+import com.avoqado.motorlab.LectorPax
+import com.avoqado.motorlab.PaxDeLaTerminal
+import com.avoqado.motorlab.RedDelLaboratorio
+import com.avoqado.motorlab.llaveDeHuellas
+import com.example.clean_lib_services.shared_tools.constants.ApiConstants
+import com.jaac.avoqado_tpv.BuildConfig
+import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
+import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.payment.data.ledger.FilaSinPareja
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_AUTORIZANDO
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_DESCARTADA
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_INDETERMINADO
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_KERNEL_ACTIVO
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_PREPARANDO
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import timber.log.Timber
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.ContinuationInterceptor
+
+/**
+ * El motor propio del PROCESO (v4, Task 5). Una sola [Libreta] sobre la base de la app y un solo motor, que se arma la primera
+ * vez que la bandera del SERVIDOR trae una afiliación. Su vuelta, con o sin motor, cierra lo que quedó abierto y entrega los
+ * reportes, barre las ventas que el motor nunca anotó, pide la pasada de los aprobados sin registrar y anota quién usará el
+ * lector en el siguiente arranque. Nunca vende: armar sólo construye el lector; qué venta va por el motor lo decide quien cobra.
+ */
+@Singleton
+class MotorDelProceso @Inject constructor(
+    @ApplicationContext private val contexto: Context,
+    private val deviceInfoManager: DeviceInfoManager,
+    private val config: TerminalConfigRepository,
+    private val db: AvoqadoDatabase,
+    private val marcaDelFinal: MarcaDelFinal,
+    private val tokenDeLaTerminal: TokenDeLaTerminal,
+    private val lectorDelProceso: LectorDelProceso,
+    /** La URL de la API que usa la app de verdad (`NetworkModule.provideBaseUrl()`): el motor sólo toma su origen. */
+    private val urlBase: String,
+) {
+    /** Los folios de las ventas del motor que corren en este proceso; el alta y la baja son de quien cobra. */
+    val enCurso: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    internal val red: Red by lazy { RedDelLaboratorio(contexto) }
+    internal val lector: LectorPax by lazy { LectorPax(PaxDeLaTerminal(contexto), red) }
+
+    internal var alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal var fabrica: (Identidad, Libreta, String) -> MotorDeCobro = { identidad, libreta, url ->
+        crearMotorDeCobro(
+            contexto, identidad, lector, red, CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE), url,
+            tokenDeLaTerminal, null, llaveDeHuellas(contexto.noBackupFilesDir), libreta,
+        )
+    }
+    internal var entregarSinMotor: suspend (Libreta) -> Int = { libreta ->
+        entregarReportesSinMotor(libreta, ambiente, origen, tokenDeLaTerminal, null)
+    }
+    internal var synchronous: () -> Int = { synchronousDelDisco(db) }
+
+    /** Monotónico: sólo mide cuándo se pidió la última pasada de cada aprobado. */
+    internal var reloj: () -> Long = SystemClock::elapsedRealtime
+
+    private val produccion = BuildConfig.BLUMON_ENV == "PROD"
+    private val ambiente = if (produccion) Ambiente.PRODUCCION else Ambiente.SANDBOX
+    private val origen by lazy { origenDelServidor(urlBase) }
+    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), marcaDelFinal) }
+
+    /** Pone en fila armar el motor, `recuperarSinMotor` y la entrega sin motor (`exigirSinMotor` no es atómico con el armado). */
+    private val candado = Mutex()
+    private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
+    private var fallo = false
+
+    private val arrancada = AtomicBoolean(false)
+
+    /** De la vuelta: lo último que `commit()` confirmó en ESTE proceso. */
+    private var confirmado: DuenoDelLector? = null
+
+    /** De la vuelta: folio → cuándo se pidió su última pasada (por [reloj]). */
+    private val pasadasPedidas = HashMap<String, Long>()
+
+    /** La del proceso: la que recibe el motor y la que recupera sin él. */
+    fun libreta(): Libreta = libretaDelProceso
+
+    /**
+     * El motor de este proceso: lo arma la primera vez (bajo [candado]) y después lo regresa sólo para la MISMA afiliación;
+     * cambiar de caja pide reiniciar la app. `null` si la afiliación no pasaría `POST /fast` o si ya falló una vez en el
+     * proceso (sin identidad, sin disco firme o una fábrica que lanzó). Nunca recupera: eso es de la vuelta.
+     */
+    suspend fun motor(af: AfiliacionDelMotor): MotorDeCobro? = withContext(despachador()) {
+        candado.withLock {
+            armado?.let { (conQue, m) -> return@withLock m.takeIf { conQue == af } }
+            if (fallo) return@withLock null
+            if (!seRegistraEnFast(af)) {
+                Timber.i("🧾 [Motor] no se arma: la afiliación no pasaría POST /fast")
+                return@withLock null
+            }
+            armar(af).also { if (it == null) fallo = true }
+        }
+    }
+
+    /** Bajo [candado]. `null` = no se pudo: no se vuelve a intentar en este proceso. */
+    private fun armar(af: AfiliacionDelMotor): MotorDeCobro? {
+        val m = try {
+            val identidad = identidadDelMotor(
+                af, deviceInfoManager.getSerialNumber(), config.getCachedConfig()?.terminal?.model, BuildConfig.VERSION_NAME, produccion,
+            )
+            if (identidad == null) {
+                Timber.w("🧾 [Motor] no se arma: la serie del aparato o el posId no tienen forma")
+                return null
+            }
+            val firmeza = synchronous()
+            if (firmeza < FULL) {
+                Timber.w("🧾 [Motor] no se arma: el disco no es firme | synchronous=%d", firmeza)
+                return null
+            }
+            fabrica(identidad, libretaDelProceso, origen).also { Timber.w("🧾 [Motor] armado | synchronous=%d", firmeza) }
+        } catch (e: Exception) {
+            Timber.w("🧾 [Motor] no se arma: %s", e.javaClass.simpleName)
+            return null
+        }
+        armado = af to m
+        // Suscrito antes de regresar el motor. El colector no bloquea: sólo agenda.
+        alcance.launch(start = CoroutineStart.UNDISPATCHED) {
+            m.resolucionesTardias.collect { (_, evento) -> if (evento is EventoDeCobro.Aprobado) pedirLaPasada() }
+        }
+        return m
+    }
+
+    /** El de [alcance] (IO; en las pruebas, el del reloj virtual): armar nunca corre en el hilo principal. */
+    private fun despachador() = alcance.coroutineContext[ContinuationInterceptor] ?: Dispatchers.IO
+
+    /** La vuelta, UNA vez por proceso (`AvoqadoTPVApplication.onCreate`). La primera corre al momento. */
+    fun arrancar() {
+        if (!arrancada.compareAndSet(false, true)) return
+        alcance.launch {
+            while (true) {
+                val af = vuelta()
+                delay(if (af == null) ESPERA_SIN_AFILIACION else ESPERA_CON_AFILIACION)
+            }
+        }
+    }
+
+    /**
+     * Regresa la afiliación que vio, para su espera. Nunca lanza (una excepción en [alcance] tumbaría la app): un paso que lanza
+     * no detiene a los demás y se reintenta en la siguiente.
+     */
+    private suspend fun vuelta(): AfiliacionDelMotor? {
+        val cfg = runCatching { config.getCachedConfig() }.getOrNull()
+        val af = runCatching { afiliacionDelMotor(cfg) }.getOrNull()
+        paso("la marca del lector") { if (cfg != null) anotarElLector(if (af != null) DuenoDelLector.MOTOR else DuenoDelLector.SDK) }
+        paso("armar") { if (af != null) motor(af) }
+        paso("recuperar") {
+            // Sin motor no hay intentos vivos: `recuperarSinMotor` cierra TODO lo abierto. Por eso nunca con el motor armado ni
+            // mientras se arma, y la pregunta va dentro del candado.
+            val m = candado.withLock {
+                armado?.second ?: run {
+                    libretaDelProceso.recuperarSinMotor()
+                    entregarSinMotor(libretaDelProceso)
+                    null
+                }
+            }
+            m?.recuperar()
+        }
+        paso("barrer") { barrerSinFila() }
+        paso("aprobados") { pedirPasadaDeAprobados() }
+        return af
+    }
+
+    private inline fun paso(nombre: String, bloque: () -> Unit) {
+        runCatching(bloque).onFailure {
+            if (it is CancellationException) throw it
+            Timber.w("🧾 [Motor] vuelta: %s falló (%s)", nombre, it.javaClass.simpleName)
+        }
+    }
+
+    /** Paso 0 (dirección B): la marca del lector para el SIGUIENTE arranque; el dueño de este proceso no cambia. */
+    private fun anotarElLector(deseado: DuenoDelLector) {
+        if (deseado == confirmado) return
+        if (lectorDelProceso.anotarParaElSiguiente(deseado)) {
+            confirmado = deseado
+            Timber.i("🔐 [Lector] el siguiente arranque será del %s", deseado)
+        } else {
+            Timber.w("🔐 [Lector] la marca del siguiente arranque no se guardó (%s): se reintenta en la siguiente vuelta", deseado)
+        }
+    }
+
+    /**
+     * V22: las ventas del motor abiertas en la app que el motor nunca anotó (sin fila en `intentos`) quedan `DESCARTADA` con
+     * `motor_sin_fila`. Las que corren en este proceso ([enCurso]) se respetan sólo si tienen menos de 10 min. Cada una se
+     * relee en su propia transacción: si la libreta ya tiene su fila, o es ilegible, no se toca.
+     */
+    internal suspend fun barrerSinFila() {
+        val dao = db.paymentAttemptDao()
+        for (f in dao.filasDelMotorSinFila(MARCA_DEL_MOTOR)) {
+            if (corriendo(f)) continue
+            runCatching {
+                db.runInTransaction(Callable {
+                    libretaDelProceso.buscar(AttemptId(f.attempt_id)) == null && !corriendo(f) &&
+                        dao.casWithErrorAhora(f.attempt_id, VIVOS, STATE_DESCARTADA, System.currentTimeMillis(), "motor_sin_fila") == 1
+                })
+            }
+                .onSuccess { if (it) Timber.w("🧾 [Motor] cerrada: el motor nunca la anotó | folio=…%s", f.attempt_id.takeLast(4)) }
+                .onFailure { Timber.w("🧾 [Motor] barrido: no se tocó (%s) | folio=…%s", it.javaClass.simpleName, f.attempt_id.takeLast(4)) }
+        }
+    }
+
+    /** Corre en este proceso y todavía no lleva 10 min: un alta perdida nunca la aparta más que el barrido viejo. */
+    private fun corriendo(f: FilaSinPareja) = f.attempt_id in enCurso && System.currentTimeMillis() - f.created_at < DIEZ_MINUTOS
+
+    /**
+     * El respaldo del aviso de `resolucionesTardias`: si una venta del motor aprobada y sin registrar nunca se pidió, o se pidió
+     * hace 2 min o más, pide UNA pasada de la recuperación de aprobados. `runApprovalFollowUp` no acusa el encolado: uno perdido
+     * se vuelve a pedir a los 2 min, mientras la fila siga sin registrar.
+     */
+    internal suspend fun pedirPasadaDeAprobados() {
+        val folios = db.paymentAttemptDao().filasDelMotorAprobadasSinRegistrar(MARCA_DEL_MOTOR)
+        val ahora = reloj()
+        pasadasPedidas.keys.retainAll(folios.toSet())
+        val toca = folios.filter { f -> pasadasPedidas[f]?.let { ahora - it >= DOS_MINUTOS } ?: true }
+        if (toca.isEmpty()) return
+        pedirLaPasada()
+        toca.forEach { pasadasPedidas[it] = ahora }
+    }
+
+    private fun pedirLaPasada() {
+        runCatching { LedgerSweepScheduler.runApprovalFollowUp(contexto, LedgerApprovalRecovery.ESPERA_MS + LedgerApprovalRecovery.MARGEN_MS) }
+            .onFailure { Timber.w("🧾 [Motor] no se pudo pedir la pasada de aprobados (%s)", it.javaClass.simpleName) }
+    }
+}
+
+/**
+ * V14: pide `synchronous=FULL` en la conexión que escribe y regresa el valor que quedó, leído DENTRO de una transacción (en WAL,
+ * una lectura suelta puede ir a otra conexión del pool, con su propio valor). 2 = FULL, 3 = EXTRA.
+ */
+internal fun synchronousDelDisco(db: RoomDatabase): Int {
+    db.openHelper.writableDatabase.query("PRAGMA synchronous=FULL").use { it.moveToFirst() }
+    return db.runInTransaction(Callable {
+        db.openHelper.writableDatabase.query("PRAGMA synchronous").use { if (it.moveToFirst()) it.getInt(0) else -1 }
+    })
+}
+
+/** El disco del motor es firme: `synchronous` FULL o más en la conexión que escribe. */
+internal fun discoFirme(db: RoomDatabase): Boolean = synchronousDelDisco(db) >= FULL
+
+private const val FULL = 2
+private const val ESPERA_SIN_AFILIACION = 5_000L
+private const val ESPERA_CON_AFILIACION = 60_000L
+private const val DIEZ_MINUTOS = 10 * 60_000L
+private const val DOS_MINUTOS = 2 * 60_000L
+
+/** Los estados de la app que el barrido puede cerrar: los mismos de `filasDelMotorSinFila`. */
+private val VIVOS = listOf(STATE_PREPARANDO, STATE_KERNEL_ACTIVO, STATE_AUTORIZANDO, STATE_INDETERMINADO)

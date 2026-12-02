@@ -1410,4 +1410,32 @@ class CheckoutVentaSinRedTest {
         assertTrue("no se abre otro cobro sobre una orden pagada: $payload", payload is PaymentNavigationPayload.CompletedFreeCart)
         vm.viewModelScope.cancel()
     }
+
+    @Test fun `D14 Codex r2 2 sin cupon, saldo en cero contra una pantalla que cobra, se cobra lo de la pantalla como antes`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(total = BigDecimal("0.01"), saldo = BigDecimal.ZERO))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 100))
+        vm.applyOrderDiscount(descuentoFijo("0.99"))
+        assertEquals(1, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("nunca se anuncia cortesía por un saldo en \$0 que la pantalla no ve: $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("0.01", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 Codex r2 1 y 3 con cupon nada cambia, manda el total del servidor aunque este lejos`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(total = BigDecimal("5.00"), saldo = BigDecimal("5.00")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conCupon(vm)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertEquals("con cupón, como antes de D14", "5.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
 }

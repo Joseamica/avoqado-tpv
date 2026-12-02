@@ -147,16 +147,49 @@ class SeleccionDeExtrasTest {
         assertThat(minimoInalcanzable(salsas(verde, required = false))).isFalse()
     }
 
-    // Codex r1 #5: si el catálogo nuevo llega con la hoja abierta, la hoja usa el producto nuevo.
-    @Test fun `la hoja abierta toma el producto del catalogo nuevo`() {
-        val tacos = Product(
-            id = "p-1", name = "Tacos", sku = "t", price = BigDecimal("50"), categoryId = "c", categoryName = "Tacos",
-            description = null, emoji = "", imageUrl = null, available = true, modifierGroups = listOf(salsas(verde, repetir = false)),
-        )
-        val nuevo = tacos.copy(modifierGroups = listOf(salsas(verde)))
+    // Codex r2 #1 y #2: la hoja abierta NO cambia de producto sola. Sólo se cierra (y avisa) si llega un catálogo en el que ESE
+    // producto cambió de grupos, de precio o de disponibilidad respecto al que se abrió; si no, se queda con lo elegido.
+    private val tacos = Product(
+        id = "p-1", name = "Tacos", sku = "t", price = BigDecimal("50"), categoryId = "c", categoryName = "Tacos",
+        description = null, emoji = "", imageUrl = null, available = true, modifierGroups = listOf(salsas(verde, repetir = false)),
+    )
 
-        assertThat(productoVigente(tacos, listOf(nuevo))).isEqualTo(nuevo)
-        assertThat(productoVigente(tacos, emptyList())).isEqualTo(tacos)
+    @Test fun `el mismo catalogo otra vez no cierra la hoja aunque traiga otra hora`() {
+        val refresco = tacos.copy(catalogAt = "2026-12-02T10:00:00Z")
+
+        assertThat(productoCambio(tacos, listOf(tacos), listOf(refresco))).isFalse()
+        assertThat(productoCambio(tacos, listOf(tacos), listOf(tacos.copy(price = BigDecimal("50.00"))))).isFalse()
+    }
+
+    @Test fun `el producto escaneado mas nuevo que el catalogo pintado no se cambia por la copia vieja`() {
+        val escaneado = tacos.copy(modifierGroups = listOf(salsas(verde)))
+
+        assertThat(productoCambio(escaneado, listOf(tacos), listOf(tacos))).isFalse()
+        assertThat(productoCambio(escaneado, listOf(tacos), listOf(escaneado))).isFalse()
+    }
+
+    @Test fun `un catalogo nuevo con otros grupos, otro precio, agotado o sin el producto cierra la hoja`() {
+        val conOtroGrupo = tacos.copy(modifierGroups = listOf(salsas(verde), salsas(roja).copy(id = "g-extra", name = "Extra")))
+
+        assertThat(productoCambio(tacos, listOf(tacos), listOf(conOtroGrupo))).isTrue()
+        assertThat(productoCambio(tacos, listOf(tacos), listOf(tacos.copy(price = BigDecimal("55"))))).isTrue()
+        assertThat(productoCambio(tacos, listOf(tacos), listOf(tacos.copy(available = false)))).isTrue()
+        assertThat(productoCambio(tacos, listOf(tacos), emptyList())).isTrue()
+    }
+
+    // Codex r2 #3: el botón no actualiza nada, sólo baja a las instrucciones.
+    @Test fun `el boton de un grupo que no se puede completar dice ver como actualizar`() {
+        val copiaVieja = salsas(verde, repetir = false).copy(allowMultiple = false)
+
+        assertThat(textoDelBotonPendiente(copiaVieja)).isEqualTo("Ver cómo actualizar")
+        assertThat(textoDelBotonPendiente(salsas(verde))).isEqualTo("Selecciona Salsas")
+    }
+
+    // r2 #4 (opcional): un extra gratis llega del SERVIDOR como 0.0; con `==` salía «-$0.00» en la hoja y en el ticket.
+    @Test fun `un extra gratis con escala no sale con signo menos`() {
+        assertThat(extra("m-entera", "Entera", "0.0").formattedPrice).isEqualTo("Gratis")
+        assertThat(extra("m-entera", "Entera", "0.00").formattedPrice).isEqualTo("Gratis")
+        assertThat(verde.formattedPrice).isEqualTo("+$10.00")
     }
 
     // Codex r1 #6: «Verde» de dos grupos distintos son dos elecciones, no «2x Verde».

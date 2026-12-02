@@ -94,8 +94,23 @@ fun minimoInalcanzable(grupo: ModifierGroup): Boolean {
     return grupo.effectiveMinSelections > tope
 }
 
-/** El producto que la hoja abierta debe enseñar: el del catálogo pintado ahora (si llegó uno nuevo), o el que se abrió. */
-fun productoVigente(abierto: Product, catalogo: List<Product>): Product = catalogo.firstOrNull { it.id == abierto.id } ?: abierto
+/**
+ * ¿Hay que cerrar la hoja abierta? Sólo si el catálogo pintado cambió ESTE producto desde que se abrió (Codex r2 #1 y #2) y quedó
+ * distinto del que se abrió: otros grupos, otro precio, agotado o ya no está. La hoja nunca cambia de producto sola: el abierto
+ * puede ser más nuevo que el catálogo pintado (escaneado con internet), y cambiarlo vendería la copia vieja o borraría lo elegido.
+ * La hora del catálogo (`catalogAt`) no cuenta: cambia en cada refresco aunque el producto sea el mismo.
+ */
+fun productoCambio(abierto: Product, catalogoAlAbrir: List<Product>, catalogoAhora: List<Product>): Boolean {
+    val antes = catalogoAlAbrir.firstOrNull { it.id == abierto.id }?.firma()
+    val ahora = catalogoAhora.firstOrNull { it.id == abierto.id }?.firma()
+    return ahora != antes && ahora != abierto.firma()
+}
+
+private fun Product.firma() = Triple(price.stripTrailingZeros(), modifierGroups, available)
+
+/** El botón de la hoja mientras falta elegir: si el grupo no se puede completar, baja a las instrucciones (no actualiza nada). */
+fun textoDelBotonPendiente(grupo: ModifierGroup): String =
+    if (minimoInalcanzable(grupo)) "Ver cómo actualizar" else "Selecciona ${grupo.name}"
 
 /**
  * Cómo se lee en el carrito: la misma opción del mismo grupo una vez con su número delante («2x Verde»), en el orden en que apareció

@@ -66,7 +66,7 @@ import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.textoDelErrorParaElCajero
-import com.jaac.avoqado_tpv.features.checkout.domain.productoVigente
+import com.jaac.avoqado_tpv.features.checkout.domain.productoCambio
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.MosaicConfigView
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.NoteDialog
@@ -638,9 +638,17 @@ fun CheckoutScreen(
 
     // Modifier selection sheet — opens when an product with modifier groups
     // is tapped (from grid, search, or barcode scan).
-    productForModifiers?.let { abierto ->
-        // hz:5fad4f26:D9 (Codex r1 #5): si llega el catálogo nuevo con la hoja abierta, la hoja enseña y vende el producto nuevo.
-        val product = productoVigente(abierto, products)
+    productForModifiers?.let { product ->
+        // hz:5fad4f26:D9 (Codex r2 #1 y #2): la hoja vende el producto que se abrió (el escaneado puede ser más nuevo que el catálogo
+        // pintado) y nunca lo cambia ni borra lo elegido sola. Si llega un catálogo en el que ESTE producto cambió (grupos, precio,
+        // disponibilidad o ya no está), se cierra y lo dice.
+        val catalogoAlAbrir = remember(product) { products }
+        LaunchedEffect(product, products) {
+            if (productoCambio(product, catalogoAlAbrir, products)) {
+                productForModifiers = null
+                scope.launch { snackbarHostState.showSnackbar("El producto cambió: ábrelo otra vez") }
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { productForModifiers = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),

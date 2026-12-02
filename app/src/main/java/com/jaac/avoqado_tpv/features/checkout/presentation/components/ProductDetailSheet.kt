@@ -53,6 +53,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.minimoInalcanzable
 import com.jaac.avoqado_tpv.features.checkout.domain.puedeSumar
 import com.jaac.avoqado_tpv.features.checkout.domain.restarExtra
 import com.jaac.avoqado_tpv.features.checkout.domain.sumarExtra
+import com.jaac.avoqado_tpv.features.checkout.domain.textoDelBotonPendiente
 import com.jaac.avoqado_tpv.features.checkout.domain.vecesElegida
 import com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
@@ -87,8 +88,8 @@ fun ProductDetailSheet(
     modifier: Modifier = Modifier,
 ) {
     // Una entrada por cada vez que se eligió una opción («Verde ×2» = dos entradas): así entra al carrito y así viaja al SERVIDOR.
-    // Se reinicia si llega un catálogo con otros grupos para este producto (Codex r1 #5): lo elegido podría no existir ya.
-    var elegidos by remember(product.id, product.modifierGroups) {
+    // La hoja nunca cambia de producto sola: si el catálogo lo cambia, `CheckoutScreen` la cierra y avisa (Codex r2 #1 y #2).
+    var elegidos by remember(product.id) {
         mutableStateOf<List<SelectedModifier>>(emptyList())
     }
 
@@ -98,7 +99,7 @@ fun ProductDetailSheet(
     val formattedTotal = "$${String.format(java.util.Locale.US, "%.2f", totalCents / 100.0)}"
 
     // Groups sorted by displayOrder — same order the UI renders them.
-    val orderedGroups = remember(product.modifierGroups) {
+    val orderedGroups = remember(product.id) {
         product.modifierGroups.sortedBy { it.displayOrder }
     }
 
@@ -218,11 +219,7 @@ fun ProductDetailSheet(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = if (firstUnmet != null && minimoInalcanzable(firstUnmet)) {
-                            "Actualiza el catálogo"
-                        } else {
-                            "Selecciona ${firstUnmet?.name.orEmpty()}"
-                        },
+                        text = firstUnmet?.let(::textoDelBotonPendiente).orEmpty(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -393,7 +390,8 @@ private fun ModifierRow(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        if (modifier.priceAdjustment != BigDecimal.ZERO) {
+        // Como ANDROID: un extra gratis no enseña precio. signum y no `!= ZERO`: del SERVIDOR llega 0.0 y salía «-$0.00».
+        if (modifier.priceAdjustment.signum() != 0) {
             Text(
                 text = modifier.formattedPrice,
                 style = MaterialTheme.typography.bodyMedium,

@@ -229,7 +229,8 @@ data class ProductModifier(
 ) {
     val formattedPrice: String
         get() = when {
-            priceAdjustment == BigDecimal.ZERO -> "Gratis"
+            // signum y no `==`: un extra gratis llega del SERVIDOR como 0.0 o 0.00 y con `==` salía «-$0.00» (hoja y ticket).
+            priceAdjustment.signum() == 0 -> "Gratis"
             priceAdjustment > BigDecimal.ZERO -> String.format(java.util.Locale.US, "+$%.2f", priceAdjustment)
             else -> String.format(java.util.Locale.US, "-$%.2f", priceAdjustment.abs())  // Discount (rare)
         }

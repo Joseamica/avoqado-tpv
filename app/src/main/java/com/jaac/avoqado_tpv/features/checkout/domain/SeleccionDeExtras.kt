@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
 import com.jaac.avoqado_tpv.features.ordering.domain.Product
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
 import java.math.BigDecimal
+import java.time.Instant
 
 /*
  * hz:5fad4f26:D9. Lo que se elige en la hoja de extras de «Cobrar» (`ProductDetailSheet`): una lista con un [SelectedModifier] por
@@ -107,6 +108,24 @@ fun productoCambio(abierto: Product, catalogoAlAbrir: List<Product>, catalogoAho
 }
 
 private fun Product.firma() = Triple(price.stripTrailingZeros(), modifierGroups, available)
+
+/**
+ * ¿La hoja ya no puede vender lo que tiene? Se revisa al abrir, cada vez que cambia el catálogo y al tocar «Agregar al carrito».
+ * Dos casos: el de [productoCambio] (el catálogo cambió ESTE producto con la hoja abierta) y el de Codex r3 #1: la hoja se abrió con
+ * una copia más VIEJA que la del catálogo (un resultado de búsqueda tocado justo cuando llegó el catálogo nuevo) y son distintas.
+ * «Más vieja» se mide con `catalogAt`, la hora del SERVIDOR: un producto escaneado más nuevo que el catálogo pintado no se toca. Sin
+ * hora en el catálogo no se sabe cuál es más nueva y la hoja se queda.
+ */
+fun hojaVencida(abierto: Product, catalogoAlAbrir: List<Product>, catalogoAhora: List<Product>): Boolean {
+    if (productoCambio(abierto, catalogoAlAbrir, catalogoAhora)) return true
+    val copia = catalogoAhora.firstOrNull { it.id == abierto.id } ?: return false
+    if (copia.firma() == abierto.firma()) return false
+    val horaDeLaCopia = instante(copia.catalogAt) ?: return false
+    val horaDeLaHoja = instante(abierto.catalogAt) ?: return true
+    return horaDeLaCopia.isAfter(horaDeLaHoja)
+}
+
+private fun instante(iso: String?): Instant? = iso?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
 /** El botón de la hoja mientras falta elegir: si el grupo no se puede completar, baja a las instrucciones (no actualiza nada). */
 fun textoDelBotonPendiente(grupo: ModifierGroup): String =

@@ -66,7 +66,7 @@ import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
 import com.jaac.avoqado_tpv.features.checkout.domain.textoDelErrorParaElCajero
-import com.jaac.avoqado_tpv.features.checkout.domain.productoCambio
+import com.jaac.avoqado_tpv.features.checkout.domain.hojaVencida
 import com.jaac.avoqado_tpv.features.checkout.domain.model.PaymentNavigationPayload
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.MosaicConfigView
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.NoteDialog
@@ -641,13 +641,15 @@ fun CheckoutScreen(
     productForModifiers?.let { product ->
         // hz:5fad4f26:D9 (Codex r2 #1 y #2): la hoja vende el producto que se abrió (el escaneado puede ser más nuevo que el catálogo
         // pintado) y nunca lo cambia ni borra lo elegido sola. Si llega un catálogo en el que ESTE producto cambió (grupos, precio,
-        // disponibilidad o ya no está), se cierra y lo dice.
+        // disponibilidad o ya no está), o si se abrió con una copia más vieja que la del catálogo (Codex r3 #1), se cierra y lo dice:
+        // al abrir, cada vez que cambia el catálogo y otra vez al tocar «Agregar al carrito».
         val catalogoAlAbrir = remember(product) { products }
+        val cerrarPorqueCambio: () -> Unit = {
+            productForModifiers = null
+            scope.launch { snackbarHostState.showSnackbar("El producto cambió: ábrelo otra vez") }
+        }
         LaunchedEffect(product, products) {
-            if (productoCambio(product, catalogoAlAbrir, products)) {
-                productForModifiers = null
-                scope.launch { snackbarHostState.showSnackbar("El producto cambió: ábrelo otra vez") }
-            }
+            if (hojaVencida(product, catalogoAlAbrir, products)) cerrarPorqueCambio()
         }
         ModalBottomSheet(
             onDismissRequest = { productForModifiers = null },
@@ -659,8 +661,13 @@ fun CheckoutScreen(
                 product = product,
                 onClose = { productForModifiers = null },
                 onAddToCart = { selectedModifiers ->
-                    viewModel.addProduct(product, modifiers = selectedModifiers)
-                    productForModifiers = null
+                    // El catálogo de ESTE instante, no el de la última recomposición: pudo llegar uno nuevo entre el cuadro y el toque.
+                    if (hojaVencida(product, catalogoAlAbrir, viewModel.products.value)) {
+                        cerrarPorqueCambio()
+                    } else {
+                        viewModel.addProduct(product, modifiers = selectedModifiers)
+                        productForModifiers = null
+                    }
                 },
             )
         }

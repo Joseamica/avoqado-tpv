@@ -177,6 +177,30 @@ class SeleccionDeExtrasTest {
         assertThat(productoCambio(tacos, listOf(tacos), emptyList())).isTrue()
     }
 
+    // Codex r3 #1: la cajera toca un resultado de búsqueda (de la lista de antes) justo cuando llega el catálogo con un grupo
+    // obligatorio nuevo: el catálogo «al abrir» ya es el nuevo, así que la regla de r2 no lo ve. Se compara contra la copia más
+    // NUEVA (por `catalogAt`): al abrir y al tocar «Agregar al carrito».
+    @Test fun `una hoja abierta con una copia mas vieja que la del catalogo esta vencida`() {
+        val deLaBusqueda = tacos.copy(catalogAt = "2026-12-02T10:00:00Z")
+        val conObligatorioNuevo = tacos.copy(
+            catalogAt = "2026-12-02T10:05:00Z",
+            modifierGroups = tacos.modifierGroups + salsas(roja).copy(id = "g-nuevo", name = "Tortilla"),
+        )
+
+        assertThat(hojaVencida(deLaBusqueda, listOf(conObligatorioNuevo), listOf(conObligatorioNuevo))).isTrue()
+    }
+
+    @Test fun `una hoja con la copia mas nueva o igual no esta vencida`() {
+        val escaneado = tacos.copy(catalogAt = "2026-12-02T10:05:00Z", modifierGroups = listOf(salsas(verde)))
+        val pintadoViejo = tacos.copy(catalogAt = "2026-12-02T10:00:00Z")
+        val mismoRefrescado = tacos.copy(catalogAt = "2026-12-02T10:09:00Z")
+
+        assertThat(hojaVencida(escaneado, listOf(pintadoViejo), listOf(pintadoViejo))).isFalse()
+        assertThat(hojaVencida(pintadoViejo, listOf(mismoRefrescado), listOf(mismoRefrescado))).isFalse()
+        assertThat(hojaVencida(escaneado, listOf(tacos), listOf(tacos))).isFalse() // sin hora en el catálogo: no se sabe, no se cierra
+        assertThat(hojaVencida(tacos, listOf(tacos), emptyList())).isTrue() // la regla de r2 sigue: ya no está
+    }
+
     // Codex r2 #3: el botón no actualiza nada, sólo baja a las instrucciones.
     @Test fun `el boton de un grupo que no se puede completar dice ver como actualizar`() {
         val copiaVieja = salsas(verde, repetir = false).copy(allowMultiple = false)

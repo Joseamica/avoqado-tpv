@@ -29,6 +29,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { jniLibs { useLegacyPackaging = true } }
+    // El lector de la PAX vive en una carpeta que también compila :app, contra el AAR de Blumon de cada sabor.
+    sourceSets["main"].java.srcDir("src/lector/java")
 }
 
 dependencies {
@@ -54,4 +56,5 @@ dependencies {
 // PrivacidadTest lee los fuentes como TEXTO: sin declararlos, un cambio que no mueve el bytecode saldría verde del caché.
 tasks.withType<Test>().configureEach {
     inputs.dir("src/main/java").withPropertyName("guardaFuentes").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/lector/java").withPropertyName("guardaFuentesDelLector").withPathSensitivity(PathSensitivity.RELATIVE)
 }

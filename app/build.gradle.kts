@@ -363,6 +363,9 @@ android {
         // against the canonical schema. Required by AvoqadoDatabaseMigrationTest.
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
+        // El lector de la PAX del motor propio (SDK propio), compilado contra el AAR de Blumon de cada sabor.
+        getByName("main") { java.srcDir("../motorlab/src/lector/java") }
+
         getByName("tutorialEmu") {
             // Reuse sandbox-specific implementation files for tutorial emulator builds.
             java.srcDirs("src/sandbox/java")
@@ -559,6 +562,8 @@ dependencies {
     implementation(project(":sdk"))  // PAX SDK (PosApi) + Neptune API
     implementation(project(":commonlib"))  // Common utilities
     implementation(project(":emv"))  // EMV kernel logic
+    // SDK propio: el motor de cobro propio. Inerte fuera de la PAX y sin la bandera del SERVIDOR.
+    implementation(project(":cobropropio"))
 
     // ⭐ SANDBOX FLAVOR: Blumon SDK AAR files (Sandbox environment)
     // 🔴 SDK de sandbox actualizado a la 1.6.1.2 (2026-08-28). La pareja anterior

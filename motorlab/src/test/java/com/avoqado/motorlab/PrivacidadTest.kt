@@ -34,9 +34,9 @@ class PrivacidadTest {
         }
 
     @Test fun `src main no escribe al log ni ensena datos de la tarjeta`() {
-        val raiz = File("src/main/java")
-        assertTrue("no encontró los fuentes de src/main", raiz.walk().count { it.extension == "kt" } >= 4)
-        assertEquals(emptyList<String>(), hallazgos(raiz))
+        val raices = listOf(File("src/main/java"), File("src/lector/java"))
+        assertTrue("no encontró los fuentes de src/main y src/lector", raices.sumOf { r -> r.walk().count { it.extension == "kt" } } >= 4)
+        assertEquals(emptyList<String>(), raices.flatMap { hallazgos(it) })
     }
 
     /** D14: las bibliotecas de PAX (`emv`, `commonlib`) escriben datos de la tarjeta al registro del aparato si este interruptor está prendido. */

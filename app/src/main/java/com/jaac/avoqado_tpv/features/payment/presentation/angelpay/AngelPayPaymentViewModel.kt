@@ -5705,8 +5705,6 @@ class AngelPayPaymentViewModel @Inject constructor(
                             receiptUrl = receipt.receiptUrl,
                             appVersionName = BuildConfig.VERSION_NAME,
                             autofacturaAvailable = receipt.autofacturaAvailable,
-                            orderItems = cuenta?.items,
-                            discountAmount = cuenta?.discountAmount ?: BigDecimal.ZERO,
                             isCash = state?.isCash == true,
                         )
                         // 🖨️ A6 (SDK 1.0.16): `printTicket` RETURNS `kotlin.Result`

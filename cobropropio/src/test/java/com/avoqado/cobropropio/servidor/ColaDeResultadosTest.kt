@@ -18,12 +18,15 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.motor.entregarReportesSinMotor
 import kotlinx.coroutines.runBlocking
+import okhttp3.CertificatePinner
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -169,8 +172,9 @@ class ColaDeResultadosTest {
                 else -> EstadoDelReporte.ENTREGADO
             } to a.estado
             is AcuseDelResultado.Conflicto -> EstadoDelReporte.ENTREGADO to a.estadoGuardado
-            AcuseDelResultado.NoEncontrado, is AcuseDelResultado.Final -> EstadoDelReporte.CONCILIAR to null
-            AcuseDelResultado.Reintentar -> EstadoDelReporte.PENDIENTE to null
+            is AcuseDelResultado.Final -> EstadoDelReporte.CONCILIAR to null
+            // v4 (K8): un 404 deja el reporte en el barrido, como un reintento.
+            AcuseDelResultado.NoEncontrado, AcuseDelResultado.Reintentar -> EstadoDelReporte.PENDIENTE to null
         }
         val filas = listOf<Pair<String, () -> AttemptId>>(
             "NO_SE_COBRO + CONFIRMADO" to { conReporte() },
@@ -189,22 +193,23 @@ class ColaDeResultadosTest {
 
     // ---- V = vínculo efectivo durable ----
 
-    @Test fun `404 vinculado queda conciliar`() {
+    /** v4 (K8, contrato de activación 3): un folio que el SERVIDOR todavía no conoce nunca sale del barrido por un 404. */
+    @Test fun `404 vinculado queda pendiente`() {
         val f = entregar(conReporte(), AcuseDelResultado.NoEncontrado)
-        assertEquals(EstadoDelReporte.CONCILIAR, f.reporte)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
         assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
         assertNull(f.estadoEnServidor)
     }
 
-    @Test fun `404 sin vinculo queda final`() {
+    @Test fun `404 sin vinculo queda pendiente`() {
         val f = entregar(conReporte(origen = Origen.LOCAL_SIN_SOLICITUD), AcuseDelResultado.NoEncontrado)
-        assertEquals(EstadoDelReporte.FINAL_SIN_ENTREGAR, f.reporte)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
         assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
     }
 
-    @Test fun `404 local con permiso acreditado queda conciliar`() {
+    @Test fun `404 local con permiso acreditado queda pendiente`() {
         val f = entregar(conReporte(origen = Origen.LOCAL_SIN_SOLICITUD, permiso = true), AcuseDelResultado.NoEncontrado)
-        assertEquals(EstadoDelReporte.CONCILIAR, f.reporte)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
     }
 
     @Test fun `final con vinculo queda conciliar y nunca final`() {
@@ -218,6 +223,56 @@ class ColaDeResultadosTest {
     @Test fun `final sin vinculo queda final sin entregar`() {
         val f = entregar(conReporte(origen = Origen.LOCAL_SIN_SOLICITUD), AcuseDelResultado.Final(403, "TERMINAL_IDENTITY_REQUIRED"))
         assertEquals(EstadoDelReporte.FINAL_SIN_ENTREGAR, f.reporte)
+    }
+
+    /** v4 (i): el 404 deja la fila en el barrido; un 4xx final sigue como hoy; con 200 la siguiente vuelta, entregado. */
+    @Test fun `un 404 no saca el reporte del barrido`() {
+        val id = conReporte()
+        servidor.acuses += AcuseDelResultado.NoEncontrado
+        assertEquals(mapOf(id to AcuseDelResultado.NoEncontrado), runBlocking { cola.entregarPendientes() })
+        assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
+        assertEquals(listOf(id), libreta.pendientesDeReporte().map { AttemptId(it.attemptId) })
+
+        assertEquals("un 400 con vínculo, como hoy", EstadoDelReporte.CONCILIAR, entregar(conReporte(), AcuseDelResultado.Final(400, null)).reporte)
+
+        servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSED)
+        assertEquals(mapOf(id to guardado(EstadoDelReversoEnServidor.REVERSED)), runBlocking { cola.entregarPendientes() })
+        assertEquals(EstadoDelReporte.ENTREGADO, libreta.buscar(id)!!.reporte)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, libreta.buscar(id)!!.estado)
+    }
+
+    /** v4 (n, r3-lector-B #4): sin motor armado los reportes salen igual, con el HTTP real; lo inválido truena antes de la red. */
+    @Test fun `los reportes salen sin motor`() {
+        val web = MockWebServer().apply { arrancarEnIpv4() }
+        try {
+            val jwt = object : CredencialDelServidor {
+                override fun vigente() = "jwt-de-prueba"
+                override suspend fun renovar(rechazado: String, espera: kotlin.time.Duration): String? = null
+            }
+            fun sinMotor(ambiente: Ambiente = Ambiente.SANDBOX, pines: CertificatePinner? = null) =
+                runBlocking { entregarReportesSinMotor(libreta, ambiente, web.baseLiteral(), jwt, pines) }
+
+            val entregado = conReporte()
+            web.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"success":true,"attemptId":"${entregado.valor}","estado":"reversed","eventLogId":"cevt1"}"""),
+            )
+            assertEquals(1, sinMotor())
+            assertEquals(EstadoDelReporte.ENTREGADO, libreta.buscar(entregado)!!.reporte)
+
+            val pendiente = conReporte()
+            web.enqueue(MockResponse().setResponseCode(503))
+            assertEquals("el SERVIDOR contestó: cuenta aunque no se entregó", 1, sinMotor())
+            assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(pendiente)!!.reporte)
+
+            val pines = CertificatePinner.Builder().add("127.0.0.1", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build()
+            assertThrows(IllegalArgumentException::class.java) { sinMotor(pines = pines) }
+            assertThrows(IllegalArgumentException::class.java) { sinMotor(ambiente = Ambiente.PRODUCCION) }
+            assertEquals("lo inválido no abrió la red", 2, web.requestCount)
+            assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(pendiente)!!.reporte)
+        } finally {
+            web.shutdown()
+        }
     }
 
     // ---- la cola ----

@@ -23,7 +23,9 @@ internal data class ResultadoDeEntrega(val acuse: AcuseDelResultado?, val fila: 
  * La cola durable de `/resultado`: la obligación vive en la libreta (`reporte = PENDIENTE`), y cada acuse se aplica con el CAS
  * de [Libreta.aplicarAcuse] en una transacción por id (r3 R3-09). El acuse cierra el reporte y guarda lo que dijo el SERVIDOR;
  * nunca cambia el estado del intento (bloque S, D-4). La cola no tiene reloj: `reversadoEn` sale de la fila. La app sólo la
- * construye para dársela al motor; entregar es del motor (`MotorDeCobro.recuperar`), r2 familia A.
+ * construye para dársela al motor; entregar es del motor (`MotorDeCobro.recuperar`), r2 familia A. v4 (r3-lector-B #4): una
+ * segunda entrada, `entregarReportesSinMotor`, que sólo corre sin motor armado y bajo el `Mutex` de `MotorDelProceso`: en el
+ * proceso nunca hay dos entregas a la vez.
  */
 internal class ColaDeResultados(
     private val libreta: Libreta,
@@ -54,10 +56,12 @@ internal class ColaDeResultados(
                     )
                 }
                 is AcuseDelResultado.Conflicto -> aplicar(acuse.estadoGuardado, EstadoDelReporte.ENTREGADO)
-                // r5/r6 R4-08: con vínculo efectivo un 404/400/401/403 puede ser sesión o sucursal cambiada ⇒ CONCILIAR, nunca FINAL.
-                AcuseDelResultado.NoEncontrado, is AcuseDelResultado.Final ->
+                // r5/r6 R4-08: con vínculo efectivo un 400/401/403 puede ser sesión o sucursal cambiada ⇒ CONCILIAR, nunca FINAL.
+                is AcuseDelResultado.Final ->
                     aplicar(null, if (vinculoEfectivo(f)) EstadoDelReporte.CONCILIAR else EstadoDelReporte.FINAL_SIN_ENTREGAR)
-                AcuseDelResultado.Reintentar -> null
+                // v4 (contrato de activación 3): un folio que el SERVIDOR todavía no conoce nunca sale del barrido por un 404; se
+                // queda PENDIENTE, como un reintento, para todo origen. Costo conocido (E6): un 404 permanente es un POST por vuelta.
+                AcuseDelResultado.NoEncontrado, AcuseDelResultado.Reintentar -> null
             } ?: libreta.buscar(id)
         }
         return ResultadoDeEntrega(acuse, aplicada)

@@ -2,6 +2,7 @@ package com.avoqado.cobropropio.libreta
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.dominio.AttemptId
@@ -77,21 +78,50 @@ public data class SaludDeLaLibreta(
  * las filas de un proceso muerto ya no pueden reversar (los datos de la tarjeta vivían en su RAM) y [recuperarAlArrancar]
  * les cierra el envío.
  *
- * r2 familia A: la única entrada pública es [abrir] (una por archivo en el proceso), y por fuera del módulo sólo se lee
- * ([buscar], [pendientesDeReporte], [salud]). Toda escritura, el constructor y [cerrar] son `internal`: ninguna fila cambia sin pasar
- * por el motor, y nadie cierra ni reabre la libreta debajo de un motor vivo.
+ * r2 familia A: las entradas públicas son [abrir] (una por archivo en el proceso) y, desde la v4, [sobre] (la libreta sobre la
+ * base de la app; `MotorDelProceso` guarda una por proceso). Por fuera del módulo sólo se lee ([buscar], [pendientesDeReporte],
+ * [salud]), salvo [recuperarSinMotor], que sólo llama `MotorDelProceso` sin motor armado. Toda otra escritura, los constructores
+ * y [cerrar] son `internal`: ninguna fila cambia sin pasar por el motor, y nadie cierra ni reabre la libreta debajo de un motor
+ * vivo.
+ *
+ * v4: cada final de una VENTA ([FINALES_DE_VENTA]) y cada compromiso de reversarla llaman a su [AlTerminarUnaVenta] DENTRO de la
+ * misma transacción (la libreta de [abrir] no trae gancho).
  */
-public class Libreta internal constructor(
+public class Libreta private constructor(
     /** A3: con la base, cualquiera escribe una fila sin el motor; `@JvmSynthetic` la esconde también de Java. */
-    @get:JvmSynthetic internal val db: LibretaDatabase,
+    @get:JvmSynthetic internal val db: RoomDatabase,
+    /** El DAO de la libreta en esa base (el de su [LibretaDatabase], o el de la base de la app con [sobre]); escondido igual que [db]. */
+    @get:JvmSynthetic internal val dao: LibretaDao,
     private val ahora: () -> Long,
-    private val relojDePared: () -> Instant = Instant::now,
+    private val relojDePared: () -> Instant,
     /** Sólo las pruebas lo cambian, para simular otro proceso. */
-    internal val procesoId: String = PROCESO_ID,
+    internal val procesoId: String,
     /** Sólo las pruebas lo usan: corre DENTRO de cada transacción de escritura, antes del commit. */
-    private val antesDelCommit: (operacion: String) -> Unit = {},
+    private val antesDelCommit: (operacion: String) -> Unit,
+    /** v4: corre DENTRO de la transacción que lleva una venta a su final o la compromete a reversarse (ver [avisar]). */
+    private val alTerminar: AlTerminarUnaVenta,
+    /** Sólo la libreta que abrió su propia base la cierra; la de [sobre] vive en la base de la app. */
+    private val cierraLaBase: Boolean,
 ) {
-    private val dao = db.dao()
+    /** La de hoy, sobre su propia base ([abrir] y las pruebas), sin gancho: mismo orden y mismos valores por defecto. */
+    internal constructor(
+        db: LibretaDatabase,
+        ahora: () -> Long,
+        relojDePared: () -> Instant = Instant::now,
+        procesoId: String = PROCESO_ID,
+        antesDelCommit: (operacion: String) -> Unit = {},
+    ) : this(db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, AlTerminarUnaVenta { _, _ -> }, cierraLaBase = true)
+
+    /** Sobre una base ajena, con su gancho (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
+    internal constructor(
+        db: RoomDatabase,
+        dao: LibretaDao,
+        ahora: () -> Long,
+        alTerminar: AlTerminarUnaVenta,
+        antesDelCommit: (operacion: String) -> Unit = {},
+        procesoId: String = PROCESO_ID,
+    ) : this(db, dao, ahora, Instant::now, procesoId, antesDelCommit, alTerminar, cierraLaBase = false)
+
     private val dueno = AtomicBoolean(false)
 
     /** El motor lo llama en su constructor: un segundo motor sobre la misma libreta truena. */
@@ -197,7 +227,8 @@ public class Libreta internal constructor(
             f == null -> {
                 // T9: también una cancelación sin fila (sin original leída, con importe 0: nunca sale).
                 val t = ahora()
-                dao.insertar(vetada(i).copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t).also(::validar)) != -1L
+                val n = vetada(i).copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t).also(::validar)
+                (dao.insertar(n) != -1L).also { if (it) avisar(null, n) }
             }
             f.estado == EstadoDelIntento.ANOTADO -> guardar(f, vetada(f)).let { true }
             else -> f.estado == EstadoDelIntento.NO_SALIO
@@ -438,6 +469,13 @@ public class Libreta internal constructor(
     }
 
     /**
+     * v4 (r1 #7): la misma recuperación local que [recuperarAlArrancar], sin motor y sin entregar reportes; cada final llama al
+     * gancho. Sólo la llama `MotorDelProceso`, mientras el motor no se haya armado en este proceso: sin motor no hay intentos
+     * vivos (con uno armado, cerraría los suyos). Escribe la base: llámala fuera del hilo principal.
+     */
+    public fun recuperarSinMotor(): List<AttemptId> = recuperarAlArrancar { emptyList() }
+
+    /**
      * R1-5 (a): un intento de ESTE proceso que una falla dejó a medio camino después de salir se cierra como el de un proceso
      * muerto (ver [recuperarAlArrancar]), en UNA transacción. Regresa la fila como quedó.
      */
@@ -464,10 +502,10 @@ public class Libreta internal constructor(
         return if (n == f) null else n
     }
 
-    /** Cierra la base y la saca de las abiertas del proceso: un [abrir] después abre otra. */
+    /** La saca de las abiertas del proceso (un [abrir] después abre otra) y cierra la base si es suya; la de [sobre] es de la app. */
     internal fun cerrar() {
         synchronized(ABIERTAS) { ABIERTAS.values.remove(this) }
-        db.close()
+        if (cierraLaBase) db.close()
     }
 
     private fun <T> escribir(operacion: String, bloque: () -> T): T =
@@ -538,7 +576,19 @@ public class Libreta internal constructor(
         check(previa.contadorUsado == null || previa.contadorUsado == n.contadorUsado) { "contadorUsado se fija una vez" }
         check(previa.huellaLectura == null || previa.huellaLectura == n.huellaLectura) { "huellaLectura se fija una vez" }
         check(dao.actualizar(n) == 1) { "la fila no existe" }
+        avisar(previa, n)
         return n
+    }
+
+    /**
+     * v4: el gancho, DENTRO de la transacción de la escritura y con la fila ya escrita, cuando una VENTA llega a un final
+     * ([FINALES_DE_VENTA], al cambiar de estado) o se compromete a reversarla (su reverso deja `NINGUNO`, r2 #2). Lo que lance
+     * no se atrapa: sale de [escribir] y la transacción entera se revierte.
+     */
+    private fun avisar(previa: IntentoEntity?, nueva: IntentoEntity) {
+        val llegaAUnFinal = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
+        val seComprometeAReversar = previa?.reverso == EstadoDelReverso.NINGUNO && nueva.reverso != EstadoDelReverso.NINGUNO
+        if (nueva.operacion == Operacion.VENTA && (llegaAUnFinal || seComprometeAReversar)) alTerminar.alTerminar(previa, nueva)
     }
 
     private fun esVentaAprobada(o: IntentoEntity) =
@@ -603,6 +653,15 @@ public class Libreta internal constructor(
 
         /** La libreta de producción: el archivo fijo `cobro_propio.db` en `noBackupFilesDir` de la aplicación. */
         public fun abrir(context: Context): Libreta = abrir(context, "cobro_propio.db")
+
+        /**
+         * v4: la libreta del motor sobre la base de la APP ([db], con las tablas de [IntentoEntity] y [ContadorEntity], y su [dao]).
+         * Cada escritura es una transacción de esa base y [alTerminar] corre dentro de ella. El reloj es el de [abrir]
+         * (`SystemClock.elapsedRealtime`). La base es de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
+         * registro por base, así que la guarda quien la construye (`MotorDelProceso`).
+         */
+        public fun sobre(db: RoomDatabase, dao: LibretaDao, alTerminar: AlTerminarUnaVenta): Libreta =
+            Libreta(db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, alTerminar, cierraLaBase = false)
 
         /**
          * Una por archivo en todo el proceso: un segundo `abrir` del mismo archivo regresa LA MISMA (y su `ahora`). El directorio

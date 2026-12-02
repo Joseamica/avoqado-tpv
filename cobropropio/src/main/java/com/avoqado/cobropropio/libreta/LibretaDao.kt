@@ -15,29 +15,32 @@ private const val CERRADA = """estado IN ('APROBADO', 'RECHAZADO', 'NO_SALIO', '
     AND NOT (reverso = 'NO_CONCLUYENTE' AND pudoEntrar = 1 AND reporte = 'NO_APLICA')
     AND reporte IN ('NO_APLICA', 'PENDIENTE', 'ENTREGADO', 'CONCILIAR', 'FINAL_SIN_ENTREGAR')"""
 
-/** Sólo lo usa [Libreta], siempre dentro de sus transacciones. */
+/**
+ * Sólo lo usa [Libreta], siempre dentro de sus transacciones. v4: es público porque la app lo pone en SU base (`Libreta.sobre`,
+ * sus tablas de [IntentoEntity] y [ContadorEntity]); aun así, toda fila cambia por el motor.
+ */
 @Dao
-internal interface LibretaDao {
+public interface LibretaDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    fun insertar(i: IntentoEntity): Long
+    public fun insertar(i: IntentoEntity): Long
 
     @Update
-    fun actualizar(i: IntentoEntity): Int
+    public fun actualizar(i: IntentoEntity): Int
 
     @Query("SELECT * FROM intentos WHERE attemptId = :id")
-    fun buscar(id: String): IntentoEntity?
+    public fun buscar(id: String): IntentoEntity?
 
     @Query("SELECT * FROM intentos WHERE operacion = 'CANCELACION' AND operacionOriginal = :original")
-    fun cancelacionesDe(original: String): List<IntentoEntity>
+    public fun cancelacionesDe(original: String): List<IntentoEntity>
 
     /** Ronda 2 · S: ¿alguna OTRA fila (venta o cancelación, de cualquier venta) ya trae esa lectura? */
     @Query("SELECT EXISTS(SELECT 1 FROM intentos WHERE huellaLectura = :huella AND attemptId != :salvo)")
-    fun existeLectura(huella: String, salvo: String): Boolean
+    public fun existeLectura(huella: String, salvo: String): Boolean
 
     /** Sólo los `rowid`: cada fila se lee después, aparte, por `Libreta.legible` (I3). */
     @Query("SELECT rowid FROM intentos WHERE reporte = 'PENDIENTE' ORDER BY rowid")
-    fun rowidsPendientesDeReporte(): List<Long>
+    public fun rowidsPendientesDeReporte(): List<Long>
 
     @Query(
         // Un ENVIADO cuenta, igual que un reverso abierto, sólo hasta su t0 + techo (r1 R1-5 b); el motor pasa el techo del
@@ -45,25 +48,25 @@ internal interface LibretaDao {
         """SELECT EXISTS(SELECT 1 FROM intentos WHERE procesoId = :proceso AND enviadoEnMs + :techo > :ahora AND
         (estado = 'ENVIADO' OR reverso IN ('COMPROMETIDO', 'RECLAMADO', 'NO_CONCLUYENTE')))""",
     )
-    fun hayQuePuedenNecesitarReverso(proceso: String, ahora: Long, techo: Long): Boolean
+    public fun hayQuePuedenNecesitarReverso(proceso: String, ahora: Long, techo: Long): Boolean
 
     /**
      * De otro proceso, o de éste sin intento vivo (r1 R1-5 c), que no esté [CERRADA]. Con valores conocidos es el mismo filtro
      * de antes; un valor desconocido entra, y `Libreta.legible` lo salta (I3).
      */
     @Query("SELECT rowid FROM intentos WHERE (procesoId != :proceso OR attemptId NOT IN (:vivos)) AND NOT ($CERRADA) ORDER BY rowid")
-    fun rowidsPorRecuperar(proceso: String, vivos: List<String>): List<Long>
+    public fun rowidsPorRecuperar(proceso: String, vivos: List<String>): List<Long>
 
     /** Para `Libreta.salud()`: los avisos `PENDIENTE` y todo lo que no está [CERRADA] (también un valor desconocido). */
     @Query("SELECT rowid FROM intentos WHERE reporte = 'PENDIENTE' OR NOT ($CERRADA) ORDER BY rowid")
-    fun rowidsConTrabajoAbierto(): List<Long>
+    public fun rowidsConTrabajoAbierto(): List<Long>
 
     @Query("SELECT * FROM intentos WHERE rowid = :rowid")
-    fun porRowid(rowid: Long): IntentoEntity?
+    public fun porRowid(rowid: Long): IntentoEntity?
 
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")
-    fun contador(base: String): ContadorEntity?
+    public fun contador(base: String): ContadorEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun guardarContador(c: ContadorEntity)
+    public fun guardarContador(c: ContadorEntity)
 }

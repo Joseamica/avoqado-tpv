@@ -214,7 +214,7 @@ class LibretaTest {
 
     @Test fun `reservar contador respeta ultimo de Blumon mas uno`() {
         val l = libreta()
-        l.db.dao().guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), 90))
+        l.dao.guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), 90))
         assertEquals(101L, l.reservarContador(ksn, 100))
     }
 
@@ -244,12 +244,12 @@ class LibretaTest {
     @Test fun `salto que pasa del maximo da CONTADOR_AGOTADO`() {
         val l = libreta()
         assertNull(l.reservarContador(ksn, Dukpt.CONTADOR_MAXIMO - 100L))
-        assertNull(l.db.dao().contador(Dukpt.baseCanonica(ksn)))
+        assertNull(l.dao.contador(Dukpt.baseCanonica(ksn)))
     }
 
     @Test fun `contador agotado da null`() {
         val l = libreta()
-        l.db.dao().guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), Dukpt.CONTADOR_MAXIMO.toLong()))
+        l.dao.guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), Dukpt.CONTADOR_MAXIMO.toLong()))
         assertEquals(Dukpt.CONTADOR_MAXIMO.toLong(), l.reservarContador(ksn, 1))
         assertNull(l.reservarContador(ksn, 1))
         assertNull(l.reservarContador(ksn, -1))
@@ -849,7 +849,7 @@ class LibretaTest {
 
     /** Mete la fila directo en la tabla, sin las revisiones de la libreta: el CAS de envío tiene que volver a revisar. */
     private fun insertarDirecto(l: Libreta, i: IntentoEntity) {
-        assertTrue(l.db.dao().insertar(i.copy(procesoId = Libreta.PROCESO_ID)) != -1L)
+        assertTrue(l.dao.insertar(i.copy(procesoId = Libreta.PROCESO_ID)) != -1L)
     }
 
     @Test fun `anotar no acepta una cancelacion`() {

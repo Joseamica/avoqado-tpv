@@ -171,7 +171,8 @@ class GuardasTest {
         // que no se lee truena, para que una forma que nadie pensó no se cuele.
         val publico = Regex("""^(?:@.*?\s+)?public\b""")
         val declaracion = Regex(
-            """^(?:@.*?\s+)?public\b[^(=:{]*?\b(?:class|interface|object|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)?(\w+)""",
+            // v4: `fun interface` antes que `fun`; si no, el nombre leído sería «interface».
+            """^(?:@.*?\s+)?public\b[^(=:{]*?\b(?:fun\s+interface|class|interface|object|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:\w+\.)?(\w+)""",
         )
         // C3 (Codex b1 r1): «de primer nivel» es por profundidad, no por columna: una declaración con sangría fuera de toda llave
         // y paréntesis también cuenta.
@@ -188,9 +189,17 @@ class GuardasTest {
                 "Libreta", "SaludDeLaLibreta", "FilaIlegible", "IntentoEntity", "EstadoDelIntento", "EstadoDelReverso",
                 "EstadoDelReporte", "ResultadoParaReportar", "OrigenDeLaAprobacion", "EstadoDelReversoEnServidor",
                 "CredencialDelCliente", "CredencialDelServidor",
+                // v4 (Task 3): la libreta del motor sobre la base de la app, su gancho y los reportes sin motor.
+                "AlTerminarUnaVenta", "FINALES_DE_VENTA", "LibretaDao", "ContadorEntity", "entregarReportesSinMotor",
             ),
             publicas,
         )
+    }
+
+    /** v4 (k): `Libreta.sobre` y `Libreta.recuperarSinMotor` son miembros (la lista de arriba sólo lee el primer nivel). */
+    @Test fun `la guardia ve sobre y recuperarSinMotor como miembros`() {
+        assertTrue("Libreta.sobre", "sobre" in publicos(Class.forName("com.avoqado.cobropropio.libreta.Libreta\$Companion")))
+        assertTrue("Libreta.recuperarSinMotor", "recuperarSinMotor" in publicos(Class.forName("com.avoqado.cobropropio.libreta.Libreta")))
     }
 
     /**

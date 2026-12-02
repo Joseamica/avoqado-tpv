@@ -1,4 +1,4 @@
-// SDK propio de cobro (fase 2): la PAX habla directo con Blumon. Módulo INERTE: :app no depende de él.
+// SDK propio de cobro (fase 2): la PAX habla directo con Blumon. :app depende de él (hito 1 v4), inerte sin la bandera del SERVIDOR.
 plugins {
     id("com.android.library")
     alias(libs.plugins.kotlin.android)
@@ -49,6 +49,8 @@ dependencies {
     implementation("androidx.room:room-ktx:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1")
     ksp("androidx.room:room-compiler:2.7.0")
+    // v4: LibretaAlTerminarTest monta la libreta sobre una base AJENA (la de la app, en chico): Room la genera para las pruebas.
+    kspTest("androidx.room:room-compiler:2.7.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")

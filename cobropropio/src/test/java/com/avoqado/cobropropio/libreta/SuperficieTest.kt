@@ -20,8 +20,9 @@ class SuperficieTest {
     private fun publicas(c: Class<*>) =
         c.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name }.map { it.name.substringBefore('-') }.toSet()
 
+    /** v4: además, `recuperarSinMotor` (sólo `MotorDelProceso` la llama, sin motor armado). */
     @Test fun `la libreta y la cola solo dejan leer por fuera del motor`() {
-        assertEquals(setOf("buscar", "pendientesDeReporte", "salud"), publicas(Libreta::class.java))
+        assertEquals(setOf("buscar", "pendientesDeReporte", "salud", "recuperarSinMotor"), publicas(Libreta::class.java))
         assertEquals(emptySet<String>(), publicas(ColaDeResultados::class.java))
     }
 
@@ -34,13 +35,14 @@ class SuperficieTest {
     }
 
     /**
-     * R3-5: la base y el DAO de Room tampoco salen del módulo (con ellos se escribe una fila sin el motor). Un `internal` de
-     * Kotlin sale público en el bytecode y el módulo no trae kotlin-reflect: se lee la declaración en el fuente.
+     * R3-5: la base de Room de la libreta no sale del módulo (con ella se escribe una fila sin el motor). Un `internal` de
+     * Kotlin sale público en el bytecode y el módulo no trae kotlin-reflect: se lee la declaración en el fuente. v4: el DAO
+     * sí es público, porque la app lo pone en SU base (`Libreta.sobre`).
      */
-    @Test fun `la base y el dao de la libreta no salen del modulo`() {
+    @Test fun `la base de la libreta no sale del modulo y el dao es publico`() {
         val libreta = File("src/main/java/com/avoqado/cobropropio/libreta")
         assertTrue(File(libreta, "LibretaDatabase.kt").readLines().any { it.startsWith("internal abstract class LibretaDatabase") })
-        assertTrue(File(libreta, "LibretaDao.kt").readLines().any { it.startsWith("internal interface LibretaDao") })
+        assertTrue(File(libreta, "LibretaDao.kt").readLines().any { it.startsWith("public interface LibretaDao") })
     }
 
     /** R2-1: la recuperación exige la lista de vivos; sin valor por defecto nadie la llama «vacía» por descuido. */

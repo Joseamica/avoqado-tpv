@@ -162,6 +162,9 @@ class CheckoutVentaSinRedTest {
         catalogAt = "2026-10-20T15:00:00.000Z",
     )
 
+    /** La orden como la contesta el SERVIDOR al crearla: lo que debe (`remainingBalance`) es su total. */
+    private fun ordenDelServidor(total: BigDecimal, saldo: BigDecimal = total) = orden().copy(total = total, remainingBalance = saldo)
+
     private fun orden(id: String = "ord-1", numero: String = "T-001") = Order(
         id = id, orderNumber = numero, venueId = "venue-1", tableId = null, tableName = null, covers = 1, waiterId = "staff-1",
         waiterName = "María", status = OrderStatus.OPEN, kitchenStatus = KitchenStatus.PENDING, paymentStatus = PaymentStatus.PENDING,
@@ -1150,7 +1153,7 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `P1 un cupon valido baja el total y viaja con su codigo, sin id de catalogo`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
-        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden().copy(total = java.math.BigDecimal("45.00")))
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(ordenDelServidor(BigDecimal("45.00")))
         val vm = viewModel()
         vm.addProduct(producto())
         conCupon(vm)
@@ -1192,7 +1195,7 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `P1 puros importes con cupon no salen como cobro rapido, porque ahi nunca contaria`() = runTest {
         val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
-        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(orden().copy(total = java.math.BigDecimal("45.00")))
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns Result.success(ordenDelServidor(BigDecimal("45.00")))
         val vm = viewModel()
         vm.addCustomAmount("Otro importe", 5000)
         conCupon(vm)
@@ -1281,7 +1284,7 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `Codex r1 7 con cupon la cortesia la decide el total del servidor, no el de la pantalla`() = runTest {
         coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
-            Result.success(orden().copy(total = java.math.BigDecimal("0.01")))
+            Result.success(ordenDelServidor(BigDecimal("0.01")))
         val vm = viewModel()
         vm.addProduct(producto(centavos = 100))
         conCupon(vm, cuponDiez(valor = 100))
@@ -1304,6 +1307,135 @@ class CheckoutVentaSinRedTest {
         connectionStateManager.setInternetConnected(false)
         assertEquals(TEXTO_CUPON_SIN_RED, vm.createPayLaterOrder().exceptionOrNull()?.message)
         assertEquals("DESC10", vm.cartState.value.couponCode)
+        vm.viewModelScope.cancel()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // hz:5fad4f26:D14 · el SERVIDOR acepta un centavo de diferencia y guarda SU total: ése es el que se cobra, con o sin cupón
+    // ─────────────────────────────────────────────────────────────────────
+
+    private fun descuentoFijo(pesos: String) = com.jaac.avoqado_tpv.features.ordering.domain.Discount(
+        id = "desc-fijo", name = "Fijo", type = com.jaac.avoqado_tpv.features.ordering.domain.DiscountType.FIXED,
+        value = BigDecimal(pesos), scope = com.jaac.avoqado_tpv.features.ordering.domain.DiscountScope.ORDER, conditions = null,
+        active = true, requiresAuthorization = false,
+    )
+
+    @Test fun `D14 descuento fijo que el dueno cambio por un centavo se cobra con el total que guardo el servidor`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("135.00")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 14000))
+        vm.applyOrderDiscount(descuentoFijo("5.01"))
+        assertEquals("la pantalla muestra lo que calculó la terminal", 13499, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("$payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("se cobra lo que la orden debe", "135.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 descuento libre con un centavo de diferencia tambien cobra el total del servidor`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("44.99")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(500, "Rebaja")
+        assertEquals(4500, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertEquals("44.99", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 un saldo del servidor a mas de un centavo no se usa y nunca vuelve gratis una venta`() = runTest {
+        // El SERVIDOR rechaza más de un centavo de diferencia: un saldo lejano sólo puede ser una respuesta rara o un reintento sobre una
+        // orden ya abonada. Se cobra lo de la pantalla, como antes, y la venta nunca se anuncia como cortesía.
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(BigDecimal.ZERO))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 14000))
+        vm.applyOrderDiscount(descuentoFijo("5.01"))
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("una venta de \$134.99 no es cortesía: $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("134.99", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 un carrito en cero que el servidor dejo en un centavo se cobra`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("0.01")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 500))
+        vm.applyOrderDiscount(descuentoFijo("5.00"))
+        assertEquals(0, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("$payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("0.01", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 Codex r1 1 sin total en la respuesta se cobra el saldo, no se anuncia cortesia`() = runTest {
+        // Una respuesta sin `total` (Gson lo deja en 0) pero con el saldo: manda lo que la orden debe.
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(total = BigDecimal.ZERO, saldo = BigDecimal("0.01")))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 100))
+        vm.applyOrderDiscount(descuentoFijo("0.99"))
+        assertEquals(1, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("$payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("0.01", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 Codex r1 2 el reintento sobre una orden que ya no debe nada no vuelve a cobrarla`() = runTest {
+        // Se perdió la respuesta y un encargado la liquidó en el panel: el reintento (misma llave) recibe la orden con saldo $0.
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(total = BigDecimal("0.51"), saldo = BigDecimal.ZERO))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 500))
+        vm.applyOrderDiscount(descuentoFijo("5.00"))
+        assertEquals(0, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("no se abre otro cobro sobre una orden pagada: $payload", payload is PaymentNavigationPayload.CompletedFreeCart)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 Codex r2 2 sin cupon, saldo en cero contra una pantalla que cobra, se cobra lo de la pantalla como antes`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(total = BigDecimal("0.01"), saldo = BigDecimal.ZERO))
+        val vm = viewModel()
+        vm.addProduct(producto(centavos = 100))
+        vm.applyOrderDiscount(descuentoFijo("0.99"))
+        assertEquals(1, vm.cartState.value.totalCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("nunca se anuncia cortesía por un saldo en \$0 que la pantalla no ve: $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("0.01", (payload as PaymentNavigationPayload.Order).amountPesosString)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `D14 Codex r2 1 y 3 con cupon nada cambia, manda el total del servidor aunque este lejos`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(ordenDelServidor(total = BigDecimal("5.00"), saldo = BigDecimal("4.00")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conCupon(vm)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertEquals("con cupón, el total del servidor, como antes de D14", "5.00", (payload as PaymentNavigationPayload.Order).amountPesosString)
         vm.viewModelScope.cancel()
     }
 }

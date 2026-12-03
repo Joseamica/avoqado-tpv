@@ -56,7 +56,7 @@ AngelPay is a **completely separate** payment flow from Blumon. Never mix them.
 
 | | **Blumon (PAX)** | **AngelPay (Nexgo)** |
 |---|---|---|
-| Integration | Embedded SDK (native .so) | App-to-app Intent |
+| Integration | Embedded SDK (native .so) | Embedded SDK (AAR vendoreado; ya NO es app-to-app) |
 | ViewModel | `PaymentViewModel` (sandbox/production) | `AngelPayPaymentViewModel` (main/) |
 | Screen | `PaymentScreen` | `AngelPayPaymentScreen` |
 | Route | `NavRoute.Payment` | `NavRoute.AngelPayPayment` |
@@ -67,7 +67,8 @@ AngelPay is a **completely separate** payment flow from Blumon. Never mix them.
 - NEVER modify `PaymentViewModel` for AngelPay changes — use `AngelPayPaymentViewModel`
 - Payment routing uses `BuildConfig.ENABLE_PAX_SDK`, NOT `Build.MODEL` (hardware detection failed on Nexgo)
 - AngelPay doesn't return card details (maskedPan, brand, entryMode) — recorded as UNKNOWN
-- QA creds auto-provisioned in `AvoqadoTPVApplication.onCreate()` when `ENABLE_PAX_SDK=false`
+- QA creds are NOT auto-provisioned anymore (verified 9-oct-2026: nothing in `AvoqadoTPVApplication.onCreate()`). QA accounts: root
+  memory `angelpay-qa-cuentas-demo-multicomercio`
 
 Before working on AngelPay, read: `docs/ANGELPAY_INTEGRATION.md`
 
@@ -214,7 +215,8 @@ val formatter = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX"))
 
 ## PAX A910S Target Device (UI Priority)
 
-**Only device in production.** All UI must be tested against PAX A910S dimensions.
+**Production fleet: PAX A910S (Blumon) AND Nexgo N86 (AngelPay)** — corrected 9-oct-2026 (this line used to say the PAX was the
+only device). All UI must be tested against PAX A910S dimensions, and checked on the Nexgo when the screen is shared.
 
 | Spec | Value |
 |------|-------|

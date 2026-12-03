@@ -15,9 +15,10 @@ Esto **no** cambia la regla de "un compile de un solo proyecto se corre siempre,
 esté saturada": eso decide **si** compilas (siempre sí), esto decide **cómo** — esperando turno en
 vez de encimarte. Van a pelo: lint, formato, un test suelto, `--version`.
 
-En ESTE repo el trabajo NO se manda al Alienware (no tiene Java ni Xcode): el script sólo hace la
-fila local, que es justo lo que hace falta aquí. Detalle: `Avoqado/CLAUDE.md` → "Verificación repartida".
-
+Desde el 27-oct la TPV va a **la nube** (Hetzner, con el Java 17 de las pruebas del CI) y el APK regresa a la Mac ya
+firmado. **No pongas `env JAVA_HOME=…` ni rutas de la Mac (`/Users/…`, `/Library/…`) en el comando**: con eso no
+puede salir a la nube y se queda en la Mac. Sin `JAVA_HOME`, el lado de la Mac también usa el 17. Para compilar o
+firmar un release con el 23, `AVQ_DESTINO=mac` delante. Detalle: `../docs/agentes/verificacion.md` («La nube»).
 
 > **Reglas de entorno** — sesiones de IA en paralelo, y cuándo verificar según la carga de la
 > máquina — están en el `CLAUDE.md` del workspace (`../CLAUDE.md`), que auto-carga junto con este
@@ -37,8 +38,8 @@ behind a paywall.
 - **Dashboard display/CTA map:** `avoqado-web-dashboard/src/config/plan-catalog.ts`
   (`TierId`, `PLAN_TIERS`, `getTierForFeature()` → FeatureGate upsell).
 - **Enforcement status:** ✅ only **avoqado-web-dashboard** enforces tiers today.
-  ⚠️ **avoqado-ios** and **avoqado-android** have NO tier gating yet — **start adding it now**,
-  mirroring the backend feature codes by exact name. Treat tier codes like permissions: mirrored
+  ⚠️ **avoqado-android** and **avoqado-ios** ALREADY have partial plan gating (`PlanManager`/`PlanGate`; verified 9-oct-2026)
+  — reuse it, never build a second system; they mirror the backend feature codes by exact name. Treat tier codes like permissions: mirrored
   across backend + every client by exact name — a mismatch fails silently.
 - **Activación (regla completa en `../CLAUDE.md`):** esta app **lee** el estado del switch; solo se construye aquí si se
   toca durante el turno desde el piso. Apagado se ve y se explica, nunca desaparece en silencio.
@@ -106,7 +107,9 @@ When Blumon TPV SDK behavior is suspect, check Crashlytics first, then verify th
 ## Commands
 
 ```bash
-export JAVA_HOME=$(/usr/libexec/java_home -v 23)  # Required
+export JAVA_HOME=$(/usr/libexec/java_home -v 23)  # Required to BUILD/sign (assemble*). Unit TESTS need 17 instead:
+# JAVA_HOME=$(/usr/libexec/java_home -v 17) — Robolectric 4.11.1 can't read Java 23 bytecode (383 false failures, 29-sep);
+# same as CI. Memory: pruebas-tpv-con-jdk-17-no-23.
 
 ./gradlew installSandboxDebug       # Dev build (90% of the time)
 ./gradlew assembleProductionRelease  # Production APK
@@ -267,41 +270,5 @@ See `.claude/rules/testing-and-adb.md` for full checklist. Minimum:
 - [ ] Room migrations created for @Entity changes
 - [ ] Variant files synced (sandbox/ + production/)
 
-## 🔴 CRITICAL — Keep the Avoqado MCP in sync
-
-The Avoqado MCP (`avoqado-server/scripts/mcp/`) is a **first-class interface**: it exposes
-the platform's data and actions to AI agents (internal ops today, customer-facing tomorrow).
-It must never fall behind the platform.
-
-**Whenever you add or change a feature, Prisma model, service, endpoint, permission, or any
-capability the MCP should expose, you MUST add or update the matching MCP tool in
-`avoqado-server/scripts/mcp/` as part of the SAME change — never "later".** A capability that
-exists but isn't reachable through the MCP is unfinished. Treat the MCP like permissions: kept
-in lockstep, never an afterthought.
-
-## 🔴 CRITICAL — Keep the sales presentation in sync
-
-The partner sales presentation (`~/Documents/Programming/Avoqado-HQ/operations/marketing/platform-presentation/`)
-is the canonical "what Avoqado does" document — third parties sell from it. It must never fall
-behind the platform.
-
-**Whenever you add, change, or remove a customer-visible capability (feature, module, product,
-payment method, supported sector, tier packaging), you MUST update BOTH deliverables as part of
-the SAME change — never "later":** the full deck (`avoqado-presentacion.html`) AND the one-pager
-(`avoqado-one-pager.html`), then regenerate both PDFs following that folder's `README.md`.
-Updating only one of the two is an incomplete change. Internal refactors and bugfixes with no
-customer-visible impact are exempt.
-
----
-
-## Fetching Asana task attachments / screenshots
-
-When given an Asana task URL, you **can** see its screenshots and attachments — don't claim you can't.
-
-- `mcp__asana__*` reads task text/comments but **not** files; the `mcp__claude_ai_Asana__` connector is often unauthorized. Don't stop there — use the Asana Personal Access Token directly (it's what powers the `asana` MCP server):
-  1. Read the token (use it, **never print or commit the value**): key `ASANA_ACCESS_TOKEN` under `mcpServers.asana.env` in `~/.claude.json`. Example:
-     `TOKEN=$(python3 -c "import json,os; print(json.load(open(os.path.expanduser('~/.claude.json')))['mcpServers']['asana']['env']['ASANA_ACCESS_TOKEN'])")`
-  2. List attachments + signed URLs (task GID = the long number after `/task/` in the URL):
-     `curl -s -H "Authorization: Bearer $TOKEN" "https://app.asana.com/api/1.0/tasks/<GID>/attachments?opt_fields=name,download_url,created_at"`
-  3. `curl` each `download_url` (pre-signed, needs no auth) to a temp file in the scratchpad, then Read the image. Inline description images are attachments too, so this returns all of them — not just the ones embedded in the text.
-- If slide/screenshot text is unreadable after Read downscales a large image, crop it into regions with PIL and upscale (LANCZOS) before re-reading.
+> Reglas del workspace que aplican aquí también (MCP en sync, presentación de ventas, adjuntos de Asana, tier, sin red…):
+> `../AGENTS.md` y `../CLAUDE.md`, que cargan siempre al abrir desde `Avoqado/`. Copias quitadas el 9-oct-2026 (fase 2b).

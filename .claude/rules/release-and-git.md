@@ -187,10 +187,14 @@ After each implementation, proactively recommend bump type with justification.
 
 Every new TPV feature MUST have permissions:
 
-1. **Backend**: Add to `avoqado-server/src/lib/permissions.ts` (`PERMISSION_CATEGORIES` + `DEFAULT_PERMISSIONS`)
+1. **Backend**: follow the full checklist in `avoqado-server/.claude/rules/permissions-policy.md` («Adding a new permission»):
+   `INDIVIDUAL_PERMISSIONS_BY_RESOURCE` + `DEFAULT_PERMISSIONS` (+ `PERMISSION_DEPENDENCIES` if needed) in
+   `avoqado-server/src/lib/permissions.ts`, then `npm run audit:permissions`. (`PERMISSION_CATEGORIES` is a dashboard
+   concept, not a server export — corrected 9-oct-2026.)
 2. **Backend**: Use `checkPermission()` middleware on endpoint
 3. **TPV**: Validate with `PermissionsRepository.hasPermission()` before showing UI
-4. **Dashboard**: Permission appears automatically in RolePermissions.tsx
+4. **Dashboard**: the permission only shows in the role editor if it is in `INDIVIDUAL_PERMISSIONS_BY_RESOURCE` — it does NOT appear
+   on its own
 
 Naming: `tpv-{resource}:{action}` (e.g., `tpv-payments:refund`, `tpv-shifts:create`)
 

@@ -34,6 +34,14 @@ Los reintentos de transporte y de registro conservan sus respectivas llaves; rep
 autoriza repetir la llamada al SDK. (Incidente del 2026-08-10: un 409 leído como «no se cobró» produjo
 un cobro doble.)
 
+**El webhook del procesador SÍ es evidencia** (founder, 21 y 23-sep; memorias root
+`webhook-del-banco-antes-que-preguntarle-al-cajero` y `webhook-angelpay-llega-en-segundos-y-el-silencio-si-informa`;
+añadido aquí el 9-oct-2026 porque esta regla no lo mencionaba): un RECHAZO del webhook correlacionado con la
+solicitud la libera; y en un comercio con webhook COMPROBADO (cada uno de sus últimos 10 cobros con tarjeta tiene su
+aviso), si al reabrir la terminal el webhook no llega en 10 s, se libera sola y un aviso tardío se muestra como
+«ese cobro SÍ pasó». Sin webhook comprobado (p. ej. ESTOCOLMO/Doña Simona), el silencio no prueba nada y aplica
+todo lo de arriba. Detalle del lado que arbitra: `avoqado-server/.claude/rules/cobro-remoto-pos-a-tpv.md`.
+
 Dentro de esa condición, las prioridades del founder (10-sep), en este orden:
 
 1. **Que el cobro pase sin demoras evitables**, también con internet lento o intermitente, cuando el

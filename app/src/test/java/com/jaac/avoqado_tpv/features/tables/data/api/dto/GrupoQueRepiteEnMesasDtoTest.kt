@@ -43,7 +43,7 @@ class GrupoQueRepiteEnMesasDtoTest {
     }
 
     @Test fun `allowMultiple false es radio aunque el servidor no mande type`() {
-        val grupo = mesas(catalogo("""{"id":"g1","name":"Término","required":true,"allowMultiple":false,"modifiers":[{"id":"m1","name":"Medio"}]}"""))
+        val grupo = mesas(catalogo("""{"id":"g1","name":"Término","required":true,"allowMultiple":false,"modifiers":[{"id":"m1","name":"Medio","price":0}]}"""))
             .single().modifierGroups.single()
         assertThat(grupo.isSingleChoice).isTrue()
         assertThat(indicacionDelGrupo(grupo)).isNull()

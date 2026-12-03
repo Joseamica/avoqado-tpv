@@ -154,7 +154,7 @@ app/src/production/ # Production-specific (same files, different SDK URLs)
 12. **Release build**: apksigner v2 (not jarsigner), save to iCloud, send to Blumon. -> `release-and-git.md`
 13. **Version bumps**: "Can user do something new?" Yes=MINOR, No=PATCH. -> `release-and-git.md`
 14. **Cross-repo**: Backend deploys in minutes, TPV takes 3-5 days. Backend ALWAYS supports old versions. -> `release-and-git.md`
-15. **Git**: Never commit without permission. No `Co-Authored-By`. -> `release-and-git.md`
+15. **Git**: lo terminado y sellado se une a `main` sin preguntar; el release, sólo con el «publica» del founder. No `Co-Authored-By`. -> `release-and-git.md`
 16. **ADB monitoring**: Mandatory after every change. Log capture for testing. -> `testing-and-adb.md`
 17. **Unit tests**: 220 tests, 0 failures. Run before commits and after refactors. -> [unit testing guide](docs/UNIT_TESTING_GUIDE.md)
 18. **Timezone**: Never use `ZoneId.systemDefault()`. Use `VenueTimeZone.get(secureStorage)` or `ZoneId.of("America/Mexico_City")`. -> `critical-warnings.md`

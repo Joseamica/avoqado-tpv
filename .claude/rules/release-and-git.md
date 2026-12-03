@@ -217,7 +217,9 @@ Timeline: Day 1 deploy backend+dashboard, Day 1 send APK to Blumon, Day 3-5 APK 
 
 ## Git Policy
 
-**Never commit, push, or make git changes without explicit user permission.**
+**Commits y unir: manda `AGENTS.md` de la raíz del workspace («Árbol, git y base»).** Lo tuyo terminado y sellado se commitea y se une a `main` sin preguntar: en la TPV `main` es la
+base, no producción. Lo que llega a las terminales es el APK de `/avoqado:release-production`, y eso sólo con el «publica» del
+founder.
 
 ### Commit Format
 

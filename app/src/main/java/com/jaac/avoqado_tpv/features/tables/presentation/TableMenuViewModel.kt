@@ -96,6 +96,7 @@ class TableMenuViewModel @Inject constructor(
                             avisoCatalogo = null,
                         )
                     }
+                    refrescarMenuGuardado(vId)
                 },
                 onFailure = { e ->
                     if (e is CancellationException) throw e
@@ -157,6 +158,24 @@ class TableMenuViewModel @Inject constructor(
         emptyList()
     }
 
+    /**
+     * hz:5fad4f26:D12 (Codex r1 #1): con red, Mesas también pone al día el menú guardado en la terminal. Sin esto, la copia guardada
+     * podía seguir con las reglas de antes (p. ej. «Salsas» con mínimo 1 y sin «repetir») después de que Mesas ya enseñó las nuevas, y
+     * al quedarse sin red el mesero mandaba un grupo incompleto que el SERVIDOR cobra tal cual. En segundo plano y sin bloquear la
+     * pantalla; si falla, la copia queda como estaba (`CatalogoGuardado.refrescar` sólo escribe con una respuesta buena).
+     */
+    private fun refrescarMenuGuardado(venueId: String) {
+        viewModelScope.launch {
+            try {
+                catalogoGuardado.refrescar(venueId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "⚠️ [TableMenu] No se pudo poner al día el menú guardado")
+            }
+        }
+    }
+
     fun selectCategory(categoryId: String?) {
         _uiState.update { it.copy(selectedCategoryId = categoryId) }
     }
@@ -197,7 +216,11 @@ internal fun ProductoGuardado.aMenuDeMesas(): MenuProduct = MenuProduct(
     color = categoriaColor,
     active = true,
     modifierGroups = grupos.map { g ->
-        MenuModifierGroup(id = g.id, name = g.nombre, type = g.tipo, required = g.obligatorio, modifiers = g.extras.map { MenuModifier(it.id, it.nombre, it.precio) })
+        MenuModifierGroup(
+            id = g.id, name = g.nombre, type = g.tipo, required = g.obligatorio,
+            modifiers = g.extras.map { MenuModifier(it.id, it.nombre, it.precio, it.tope) },
+            minSelections = g.minimo, maxSelections = g.maximo, allowMultiple = g.varias, allowRepeat = g.repetir,
+        )
     },
     familia = familia,
 )

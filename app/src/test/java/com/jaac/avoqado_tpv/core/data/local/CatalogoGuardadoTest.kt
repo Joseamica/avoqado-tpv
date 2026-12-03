@@ -196,6 +196,27 @@ class CatalogoGuardadoTest {
         assertThat(disponibles.single().familia?.groupId).isEqualTo("g-playera")
     }
 
+    @Test fun `D12 un grupo con repetir guardado en la terminal llega a Mesas sin red con su minimo y sus topes`() = runTest {
+        val verde = com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier(
+            id = "m-verde", name = "Verde", priceAdjustment = BigDecimal("10.00"),
+            type = com.jaac.avoqado_tpv.features.ordering.domain.ModifierType.MULTIPLE_CHOICE, maxQuantity = 3,
+        )
+        val salsas = com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup(
+            id = "g-salsas", name = "Salsas", modifiers = listOf(verde),
+            type = com.jaac.avoqado_tpv.features.ordering.domain.ModifierType.MULTIPLE_CHOICE,
+            required = true, minSelections = 2, maxSelections = 4, allowMultiple = true, allowRepeat = true,
+        )
+        guardar("v1", playera("S", "Playera básica").copy(modifierGroups = listOf(salsas)))
+
+        val grupo = catalogo.disponibles("v1").single().grupos.single()
+
+        assertThat(grupo.minimo).isEqualTo(2)
+        assertThat(grupo.maximo).isEqualTo(4)
+        assertThat(grupo.varias).isTrue()
+        assertThat(grupo.repetir).isTrue()
+        assertThat(grupo.extras.single().tope).isEqualTo(3)
+    }
+
     private fun productoJson(id: String, gtin: String) = """{
         "id":"$id","name":"Agua $id","description":null,"price":25.0,"type":"SIMPLE","sku":"SKU-$id","gtin":$gtin,
         "categoryId":"cat1","active":true,"displayOrder":1,"trackInventory":false,"inventoryMethod":null,"imageUrl":null,

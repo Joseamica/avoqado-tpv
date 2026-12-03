@@ -1821,9 +1821,18 @@ internal fun ProductCatalogDto.toMenuProduct(): MenuProduct = MenuProduct(
         MenuModifierGroup(
             id = group.id,
             name = group.name,
-            type = group.type,
+            // hz:5fad4f26:D12: como «Cobrar» (D9 r1 #4): con `allowMultiple`, false = radio y true = casillas; sin él, el `type` de antes.
+            type = when (group.allowMultiple) {
+                true -> "MULTIPLE_CHOICE"
+                false -> "SINGLE_CHOICE"
+                null -> group.type
+            },
             required = group.required,
-            modifiers = group.modifiers.orEmpty().map { MenuModifier(id = it.id, name = it.name, price = it.price) },
+            modifiers = group.modifiers.orEmpty().map { MenuModifier(id = it.id, name = it.name, price = it.price, maxQuantity = it.maxQuantity) },
+            minSelections = group.minSelections,
+            maxSelections = group.maxSelections,
+            allowMultiple = group.allowMultiple ?: false,
+            allowRepeat = group.allowRepeat,
         )
     },
     familia = datosDeFamiliaDeDto(productGroupId, productGroupName, productGroupImageUrl, variantOptions),

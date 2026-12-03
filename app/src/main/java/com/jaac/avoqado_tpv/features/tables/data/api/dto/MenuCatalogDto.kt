@@ -48,6 +48,12 @@ data class ModifierGroupCatalogDto(
     @SerializedName("required") val required: Boolean = false,
     @SerializedName("displayOrder") val displayOrder: Int = 0,
     @SerializedName("modifiers") val modifiers: List<ModifierCatalogDto>? = null,
+    // hz:5fad4f26:D12: las reglas del grupo, como las lee «Cobrar» (`ModifierGroupDto`). El SERVIDOR no manda `type`: manda
+    // `allowMultiple`, nullable para distinguir «no vino» (servidor viejo: se queda `type`) de «false» (radio).
+    @SerializedName("minSelections") val minSelections: Int? = null,
+    @SerializedName("maxSelections") val maxSelections: Int? = null,
+    @SerializedName("allowMultiple") val allowMultiple: Boolean? = null,
+    @SerializedName("allowRepeat") val allowRepeat: Boolean = false,
 )
 
 data class ModifierCatalogDto(
@@ -55,6 +61,8 @@ data class ModifierCatalogDto(
     @SerializedName("name") val name: String,
     @SerializedName("price") val price: BigDecimal = BigDecimal.ZERO,
     @SerializedName("displayOrder") val displayOrder: Int = 0,
+    /** Tope de veces de esta opción en un grupo que repite (hz:5fad4f26:D12); null = sin tope propio. */
+    @SerializedName("maxQuantity") val maxQuantity: Int? = null,
 )
 
 /** `{ message, data, correlationId }` — `getProductsHandler` reexportado tal cual bajo `/tpv`. */

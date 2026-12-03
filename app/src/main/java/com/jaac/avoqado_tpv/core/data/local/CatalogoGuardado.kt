@@ -60,7 +60,11 @@ class CatalogoGuardado @Inject constructor(
                             nombre = g.name,
                             tipo = g.type.name,
                             obligatorio = g.required,
-                            extras = g.modifiers.sortedBy { it.displayOrder }.map { ProductoGuardado.Extra(it.id, it.name, it.priceAdjustment) },
+                            extras = g.modifiers.sortedBy { it.displayOrder }.map { ProductoGuardado.Extra(it.id, it.name, it.priceAdjustment, it.maxQuantity) },
+                            minimo = g.minSelections,
+                            maximo = g.maxSelections,
+                            varias = g.allowMultiple,
+                            repetir = g.allowRepeat,
                         )
                     },
                     familia = p.familia,
@@ -87,6 +91,18 @@ data class ProductoGuardado(
     val grupos: List<Grupo>,
     val familia: DatosDeFamilia?,
 ) {
-    data class Grupo(val id: String, val nombre: String, val tipo: String, val obligatorio: Boolean, val extras: List<Extra>)
-    data class Extra(val id: String, val nombre: String, val precio: BigDecimal)
+    // hz:5fad4f26:D12: también las reglas del grupo (mínimo, máximo, repetir) y el tope de cada opción, para que Mesas sin red pida lo
+    // mismo que con red. Un catálogo guardado por una versión anterior las lee vacías (sin repetir): la hoja lo dice si no alcanza.
+    data class Grupo(
+        val id: String,
+        val nombre: String,
+        val tipo: String,
+        val obligatorio: Boolean,
+        val extras: List<Extra>,
+        val minimo: Int? = null,
+        val maximo: Int? = null,
+        val varias: Boolean = false,
+        val repetir: Boolean = false,
+    )
+    data class Extra(val id: String, val nombre: String, val precio: BigDecimal, val tope: Int? = null)
 }

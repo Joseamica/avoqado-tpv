@@ -54,8 +54,37 @@ class TableMenuViewModelTest {
         tableSession = tableSession,
         pendingCart = pendingCart,
         deviceInfoManager = deviceInfoManager,
-        catalogoGuardado = io.mockk.mockk<com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado>().also { io.mockk.coEvery { it.disponibles(any()) } returns emptyList() },
+        catalogoGuardado = catalogoGuardado,
     )
+
+    private val catalogoGuardado = io.mockk.mockk<com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado>().also {
+        io.mockk.coEvery { it.disponibles(any()) } returns emptyList()
+        io.mockk.coEvery { it.refrescar(any()) } returns Result.success(emptyList())
+    }
+
+    // hz:5fad4f26:D12 (Codex r1 #1): con red, Mesas también pone al día el menú guardado, para que sin red no venda con reglas viejas.
+    @Test
+    fun D12_con_red_pone_al_dia_el_menu_guardado_y_sin_red_no() = runTest {
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(MenuProduct(id = "p1", name = "Café", price = BigDecimal("45.00"))))
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        createViewModel()
+        io.mockk.coVerify(exactly = 1) { catalogoGuardado.refrescar(venueId) }
+
+        coEvery { repository.getProducts(venueId) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.getCategories(venueId) } returns Result.failure(IOException("sin red"))
+        createViewModel()
+        io.mockk.coVerify(exactly = 1) { catalogoGuardado.refrescar(venueId) }
+    }
+
+    @Test
+    fun D12_si_poner_al_dia_el_menu_guardado_falla_la_pantalla_sigue_igual() = runTest {
+        io.mockk.coEvery { catalogoGuardado.refrescar(any()) } throws IllegalStateException("Room ocupado")
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(MenuProduct(id = "p1", name = "Café", price = BigDecimal("45.00"))))
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        assertThat(vm.uiState.value.products).hasSize(1)
+        assertThat(vm.uiState.value.errorMessage).isNull()
+    }
 
     @Test
     fun load_exitoso_llena_productos_y_categorias() = runTest {

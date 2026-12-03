@@ -109,7 +109,8 @@ fun ModifierDto.toDomain(type: ModifierType): ProductModifier {
         priceAdjustment = BigDecimal(priceAdjustment.toString()),
         type = type,
         required = false,  // Individual modifiers are not required, groups can be
-        displayOrder = displayOrder
+        displayOrder = displayOrder,
+        maxQuantity = maxQuantity
     )
 }
 
@@ -122,10 +123,13 @@ fun ModifierDto.toDomain(type: ModifierType): ProductModifier {
  * - maxSelections: Maximum allowed (e.g., 3 means can pick up to 3)
  */
 fun ModifierGroupDto.toDomain(): ModifierGroup {
-    val modifierType = when (type?.uppercase()) {  // ✅ Safe null check
-        "SINGLE_CHOICE" -> ModifierType.SINGLE_CHOICE
-        "MULTIPLE_CHOICE" -> ModifierType.MULTIPLE_CHOICE
-        else -> ModifierType.MULTIPLE_CHOICE  // Default fallback (also handles null)
+    // El SERVIDOR no manda `type`: manda `allowMultiple` (hz:5fad4f26:D9). Con él, false = radio (elegir otra reemplaza) y true =
+    // casillas. Sin él (servidor o datos viejos), la regla de antes: `type`, y si tampoco viene, casillas.
+    val varias = allowMultiple
+    val modifierType = when {
+        varias != null -> if (varias) ModifierType.MULTIPLE_CHOICE else ModifierType.SINGLE_CHOICE
+        type?.uppercase() == "SINGLE_CHOICE" -> ModifierType.SINGLE_CHOICE
+        else -> ModifierType.MULTIPLE_CHOICE
     }
 
     return ModifierGroup(
@@ -136,7 +140,9 @@ fun ModifierGroupDto.toDomain(): ModifierGroup {
         required = required,
         displayOrder = displayOrder,
         minSelections = minSelections,
-        maxSelections = maxSelections
+        maxSelections = maxSelections,
+        allowMultiple = allowMultiple ?: false,
+        allowRepeat = allowRepeat
     )
 }
 

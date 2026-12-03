@@ -36,6 +36,15 @@ data class MenuModifierGroup(
     val type: String? = null,
     val required: Boolean = false,
     val modifiers: List<MenuModifier> = emptyList(),
+    /**
+     * Reglas del grupo (hz:5fad4f26:D12), las mismas que lee «Cobrar»: el mínimo (sólo cuenta si es obligatorio), el máximo (null = sin
+     * tope) y «repetir» (`allowMultiple` + `allowRepeat`: la misma opción varias veces, − n +). Un SERVIDOR o un menú guardado viejo no
+     * las trae: sin mínimo de más, sin tope y sin repetir, como antes. La regla vive en `domain/SeleccionDeExtrasDeMesas.kt`.
+     */
+    val minSelections: Int? = null,
+    val maxSelections: Int? = null,
+    val allowMultiple: Boolean = false,
+    val allowRepeat: Boolean = false,
 ) {
     val isSingleChoice: Boolean get() = type == "SINGLE_CHOICE"
 }
@@ -44,6 +53,8 @@ data class MenuModifier(
     val id: String,
     val name: String,
     val price: BigDecimal = BigDecimal.ZERO,
+    /** Tope de veces de ESTA opción en un grupo que repite; null = hasta el máximo del grupo (o servidor viejo). */
+    val maxQuantity: Int? = null,
 )
 
 /** `GET /tpv/venues/{venueId}/categories` — filtro de categorías del grid. */

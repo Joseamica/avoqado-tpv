@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jaac.avoqado_tpv.features.kiosk.domain.model.KioskProduct
+import com.jaac.avoqado_tpv.features.ordering.domain.ModifierGroup
 import com.jaac.avoqado_tpv.features.ordering.domain.ModifierType
 import com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier
 import java.math.BigDecimal
@@ -237,9 +238,7 @@ fun KioskModifierDialog(
                                                 FilterChip(
                                                     selected = isSelected,
                                                     onClick = {
-                                                        selectedModifiers = selectedModifiers.toMutableMap().apply {
-                                                            put(group.id, modifier)
-                                                        }
+                                                        selectedModifiers = alternarOpcionUnica(selectedModifiers, group, modifier)
                                                     },
                                                     label = {
                                                         ModifierChipContent(
@@ -419,6 +418,23 @@ fun KioskModifierDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * Toque en una opción de un grupo de opción única (la llave del mapa es el id del grupo): otra opción reemplaza a la elegida, y el
+ * segundo toque en la elegida la quita si el grupo es opcional (hz:5fad4f26:D9, Codex r2 #4: estos grupos antes eran casillas).
+ */
+internal fun alternarOpcionUnica(
+    selecciones: Map<String, ProductModifier>,
+    grupo: ModifierGroup,
+    opcion: ProductModifier,
+): Map<String, ProductModifier> {
+    val yaElegida = selecciones[grupo.id]?.id == opcion.id
+    return when {
+        !yaElegida -> selecciones + (grupo.id to opcion)
+        grupo.effectiveMinSelections == 0 -> selecciones - grupo.id
+        else -> selecciones
     }
 }
 

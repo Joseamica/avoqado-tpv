@@ -1,0 +1,47 @@
+package com.jaac.avoqado_tpv.features.cobropropio
+
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
+import java.math.BigDecimal
+
+/** Los únicos textos nuevos de la pantalla de cobro con el lector del motor (Global Constraints, «Pantallas»). */
+internal object TextosDelMotor {
+    const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el cobro."
+    const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
+    const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
+    const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
+    const val SIN_DEVOLUCIONES = "Esta terminal no hace devoluciones con tarjeta."
+}
+
+/** Lo que pinta la barrera de `startPayment` cuando no deja reservar. */
+internal data class SalidaDeLaBarrera(val mensaje: String, val canRetry: Boolean, val unresolvedAttemptId: String?)
+
+/**
+ * r1 #1: una venta del motor que retiene el aparato nunca abre la pantalla de recuperación (la cierran E2/E6, no una persona):
+ * dice que el cobro anterior se está terminando y deja reintentar. Cualquier otra fila, lo de hoy.
+ */
+internal suspend fun salidaDeLaBarrera(
+    retenida: PaymentAttemptEntity?,
+    puedeConciliar: (PaymentAttemptEntity) -> Boolean,
+    motivoDeHoy: suspend () -> String,
+): SalidaDeLaBarrera =
+    if (retenida?.esDelMotor() == true) {
+        SalidaDeLaBarrera(TextosDelMotor.SE_ESTA_TERMINANDO, canRetry = true, unresolvedAttemptId = null)
+    } else {
+        SalidaDeLaBarrera(motivoDeHoy(), canRetry = false, unresolvedAttemptId = retenida?.takeIf(puedeConciliar)?.attemptId)
+    }
+
+/** La venta del motor de UN folio en el ViewModel: su reloj (K1), su solicitud, el motor que la cobra y su cobro. */
+internal class VentaDelMotor(
+    val reloj: RelojDelCobro,
+    val solicitud: SolicitudDeVenta,
+    val motor: MotorDeCobro,
+    val cobro: CobroConElMotor,
+)
+
+/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos. */
+internal fun solicitudDelMotor(folio: String, venueId: String, total: String): SolicitudDeVenta =
+    SolicitudDeVenta(AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD)

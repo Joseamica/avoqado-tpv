@@ -68,6 +68,10 @@ class AvoqadoTPVApplication : Application(), Configuration.Provider, CameraXConf
     @Inject
     lateinit var motorDelProceso: com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 
+    /** Dirección B (v4, Task 7): quién usa el lector en este proceso, el SDK o el motor; se fija una vez al arrancar. */
+    @Inject
+    lateinit var lectorDelProceso: com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
+
     /** WiFi sin salida (30-sep-2026): si el proceso murió a mitad de un reinicio del WiFi, se prende al arrancar. */
     @Inject
     lateinit var controlDeWifi: com.jaac.avoqado_tpv.core.util.ControlDeWifi
@@ -110,6 +114,10 @@ class AvoqadoTPVApplication : Application(), Configuration.Provider, CameraXConf
 
         // ✅ Initialize critical components only (startup optimization)
         initializeTimber()
+
+        // Dirección B (v4, Task 7): el dueño del lector se fija aquí, antes de la vuelta del motor y de que nadie llame a
+        // InitializationManager. Su lectura escribe «🔐 [Lector] dueño del proceso: …».
+        lectorDelProceso.dueno
 
         // 🔒 I-1: un proceso nuevo tampoco restaura la pantalla del SDK de AngelPay con su cobro adentro.
         registerActivityLifecycleCallbacks(PantallaDelSdkNoSeRestaura())

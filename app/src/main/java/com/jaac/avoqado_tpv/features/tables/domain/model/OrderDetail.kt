@@ -158,9 +158,12 @@ data class OrderDetailItem(
 )
 
 data class OrderDetailModifier(
-    /** El id del RENGLÓN (`OrderItemModifier`): cada vez que se eligió una opción es un renglón distinto. */
+    /**
+     * Con `flattenOrderModifiers` del SERVIDOR (lo que contestan las rutas /tpv de la cuenta) es el id de la OPCIÓN del menú: «Verde ×2»
+     * son dos renglones con el mismo `id`. Sin aplanar es el id del renglón (`OrderItemModifier`) y la opción viene en [modifierId].
+     */
     val id: String = "",
-    /** La opción del menú (hz:5fad4f26:D12): «Verde ×2» son dos renglones con el mismo `modifierId`. Null con un SERVIDOR que no lo mande. */
+    /** La opción del menú cuando la respuesta no viene aplanada (hz:5fad4f26:D12); null si viene aplanada. */
     val modifierId: String? = null,
     val name: String = "",
     val price: BigDecimal = BigDecimal.ZERO,

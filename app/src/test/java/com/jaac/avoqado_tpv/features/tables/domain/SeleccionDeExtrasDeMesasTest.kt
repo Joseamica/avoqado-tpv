@@ -124,6 +124,19 @@ class SeleccionDeExtrasDeMesasTest {
         assertThat(etiquetaDeExtras(carrito.map { it.id to it.name })).isEqualTo("Grande, 2x Verde")
     }
 
+    @Test fun `lo enviado se junta por la opcion del menu - dos Verde de grupos distintos no son 2x Verde`() {
+        // Aplanado por el SERVIDOR (`flattenOrderModifiers`): `id` es la opción del menú.
+        val salsa = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier(id = "m-verde-salsa", name = "Verde")
+        val guarnicion = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier(id = "m-verde-guarn", name = "Verde")
+        assertThat(etiquetaDeExtrasEnviados(listOf(salsa, guarnicion))).isEqualTo("Verde, Verde")
+        assertThat(etiquetaDeExtrasEnviados(listOf(salsa, salsa))).isEqualTo("2x Verde")
+        // Sin aplanar: `id` es el renglón y la opción viene en `modifierId`.
+        val renglon1 = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier(id = "r1", modifierId = "m-verde-salsa", name = "Verde")
+        val renglon2 = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier(id = "r2", modifierId = "m-verde-salsa", name = "Verde")
+        assertThat(etiquetaDeExtrasEnviados(listOf(renglon1, renglon2))).isEqualTo("2x Verde")
+        assertThat(etiquetaDeExtrasEnviados(emptyList())).isNull()
+    }
+
     @Test fun `la etiqueta sin repetidos sale igual que antes`() {
         assertThat(etiquetaDeExtras(listOf("a" to "Queso", "b" to "Tocino"))).isEqualTo("Queso, Tocino")
         assertThat(etiquetaDeExtras(emptyList())).isNull()

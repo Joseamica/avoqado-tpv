@@ -72,6 +72,7 @@ import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -709,7 +710,7 @@ private fun SentItemRow(item: OrderDetailItem) {
         name = item.productName ?: "Artículo",
         quantity = item.quantity,
         total = item.total,
-        modifiersLabel = etiquetaDeExtras(item.modifiers.map { (it.modifierId ?: it.name) to it.name }),
+        modifiersLabel = etiquetaDeExtrasEnviados(item.modifiers),
         trailingBadge = if (item.isCortesia) "Cortesía" to MaterialTheme.avoqadoColors.statusInfo else null,
     )
 }

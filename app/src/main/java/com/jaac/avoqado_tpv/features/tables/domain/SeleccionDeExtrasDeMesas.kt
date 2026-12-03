@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.domain
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
 
 /*
  * hz:5fad4f26:D12. Lo que el MESERO elige en la hoja de extras de Mesas: una lista con una entrada por VEZ que se elige, con la misma
@@ -122,3 +123,10 @@ fun etiquetaDeExtras(extras: List<Pair<String, String>>): String? {
     extras.forEach { (id, nombre) -> cuantos[id] = nombre to ((cuantos[id]?.second ?: 0) + 1) }
     return cuantos.values.joinToString { (nombre, n) -> if (n > 1) "${n}x $nombre" else nombre }
 }
+
+/**
+ * Los extras de un renglón YA enviado, como los contesta el SERVIDOR (Codex r1 #2): se juntan por la opción del menú (`modifierId` sin
+ * aplanar, o `id` aplanado), nunca por nombre: un «Verde» de Salsas y otro de Guarniciones son dos opciones y salen «Verde, Verde».
+ */
+fun etiquetaDeExtrasEnviados(extras: List<OrderDetailModifier>): String? =
+    etiquetaDeExtras(extras.map { (it.modifierId ?: it.id.ifBlank { it.name }) to it.name })

@@ -76,6 +76,18 @@ import com.jaac.avoqado_tpv.core.presentation.components.variantes.textoDePrecio
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
+import com.jaac.avoqado_tpv.features.tables.domain.alCarrito
+import com.jaac.avoqado_tpv.features.tables.domain.alternarExtra
+import com.jaac.avoqado_tpv.features.tables.domain.dejaRepetir
+import com.jaac.avoqado_tpv.features.tables.domain.faltaElegir
+import com.jaac.avoqado_tpv.features.tables.domain.minimoExigido
+import com.jaac.avoqado_tpv.features.tables.domain.minimoInalcanzable
+import com.jaac.avoqado_tpv.features.tables.domain.puedeSumar
+import com.jaac.avoqado_tpv.features.tables.domain.restarExtra
+import com.jaac.avoqado_tpv.features.tables.domain.sumarExtra
+import com.jaac.avoqado_tpv.features.tables.domain.textoDelBoton
+import com.jaac.avoqado_tpv.features.tables.domain.vecesElegida
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuCategory
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
@@ -91,7 +103,8 @@ import java.math.RoundingMode
  * Producto SIN modificadores → un tap lo agrega (agrupa cantidad con el
  * mismo producto ya en el carrito). Producto CON modificadores → abre el
  * sheet de selección (cantidad + grupos, "Agregar" deshabilitado hasta que
- * todo grupo `required` tenga selección).
+ * cada grupo obligatorio tenga su mínimo; en un grupo con «repetir», − n + por
+ * opción: `domain/SeleccionDeExtrasDeMesas.kt`, hz:5fad4f26:D12).
  *
  * Una FAMILIA de variantes (talla/color) sale como UN solo botón («3 variantes», «desde $199.00»): tocarlo abre la hoja de tallas
  * y la variante elegida sigue el camino de arriba (con extras ⇒ su sheet de selección; si no ⇒ se agrega).
@@ -457,24 +470,10 @@ private fun ModifierPickerSheet(
     onConfirm: (quantity: Int, selected: List<PendingRoundCart.Modifier>) -> Unit,
 ) {
     var quantity by rememberSaveable(product.id) { mutableStateOf(1) }
-    // groupId -> set de modifierIds seleccionados
-    val selections = remember(product.id) { mutableStateOf(mapOf<String, Set<String>>()) }
-
-    fun toggle(group: MenuModifierGroup, modifierId: String) {
-        val current = selections.value[group.id].orEmpty()
-        val next = if (group.isSingleChoice) {
-            setOf(modifierId)
-        } else if (modifierId in current) {
-            current - modifierId
-        } else {
-            current + modifierId
-        }
-        selections.value = selections.value + (group.id to next)
-    }
-
-    val allRequiredSatisfied = product.modifierGroups.filter { it.required }.all { group ->
-        selections.value[group.id].orEmpty().isNotEmpty()
-    }
+    // hz:5fad4f26:D12: una entrada por VEZ que se elige (la misma regla que «Cobrar» y ANDROID): «Verde ×2» son dos entradas.
+    var elegidos by remember(product.id) { mutableStateOf(emptyList<ExtraElegido>()) }
+    val rotuloDelBoton = textoDelBoton(product.modifierGroups, elegidos)
+    val completo = product.modifierGroups.none { faltaElegir(it, elegidos) }
 
     // 🔴 Bug real encontrado EN HARDWARE (Task 7, PAX A910S): un producto con
     // varios grupos de modificadores (p.ej. "Extras" + "Aderezos" + un grupo
@@ -537,7 +536,17 @@ private fun ModifierPickerSheet(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    val selectedIds = selections.value[group.id].orEmpty()
+                    indicacionDelGrupo(group)?.let { indicacion ->
+                        Text(text = indicacion, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (faltaElegir(group, elegidos) && minimoInalcanzable(group)) {
+                        // Menú guardado por una versión anterior (sin «repetir»): pide más de lo que esta hoja deja elegir.
+                        Text(
+                            text = "El menú de esta terminal no deja completar ${group.name}. Con internet, sal y vuelve a «Agregar productos» para traer el menú nuevo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     group.modifiers.forEach { mod ->
                         Row(
                             modifier = Modifier
@@ -545,18 +554,49 @@ private fun ModifierPickerSheet(
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (group.isSingleChoice) {
-                                RadioButton(selected = mod.id in selectedIds, onClick = { toggle(group, mod.id) })
-                            } else {
-                                Checkbox(checked = mod.id in selectedIds, onCheckedChange = { toggle(group, mod.id) })
+                            val veces = vecesElegida(elegidos, group, mod)
+                            if (!group.dejaRepetir) {
+                                if (group.isSingleChoice) {
+                                    RadioButton(selected = veces > 0, onClick = { elegidos = alternarExtra(elegidos, group, mod) })
+                                } else {
+                                    Checkbox(checked = veces > 0, onCheckedChange = { elegidos = alternarExtra(elegidos, group, mod) })
+                                }
                             }
                             Text(text = mod.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            if (mod.price != BigDecimal.ZERO) {
+                            if (mod.price.signum() != 0) {
                                 Text(
                                     text = "+$${mod.price.setScale(2, RoundingMode.HALF_UP).toPlainString()}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                            if (group.dejaRepetir) {
+                                // − n +: la misma opción varias veces, hasta su tope y el máximo del grupo.
+                                Spacer(Modifier.padding(start = Spacing.Space2))
+                                FilledIconButton(
+                                    onClick = { elegidos = restarExtra(elegidos, group, mod) },
+                                    enabled = veces > 0,
+                                    modifier = Modifier.size(40.dp),
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                ) { Icon(Icons.Default.Remove, contentDescription = "Una ${mod.name} menos") }
+                                Text(
+                                    text = "$veces",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = Spacing.Space2).semantics { contentDescription = "${mod.name}: $veces" },
+                                )
+                                FilledIconButton(
+                                    onClick = { elegidos = sumarExtra(elegidos, group, mod) },
+                                    enabled = puedeSumar(elegidos, group, mod),
+                                    modifier = Modifier.size(40.dp),
+                                    colors = IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                ) { Icon(Icons.Default.Add, contentDescription = "Una ${mod.name} más") }
                             }
                         }
                     }
@@ -570,20 +610,33 @@ private fun ModifierPickerSheet(
                     .padding(top = Spacing.Space2, bottom = Spacing.Space6),
             ) {
                 Button(
-                    onClick = {
-                        val selected = product.modifierGroups.flatMap { group ->
-                            val ids = selections.value[group.id].orEmpty()
-                            group.modifiers.filter { it.id in ids }
-                        }.map { PendingRoundCart.Modifier(id = it.id, name = it.name, price = it.price) }
-                        onConfirm(quantity, selected)
-                    },
-                    enabled = allRequiredSatisfied,
+                    onClick = { onConfirm(quantity, alCarrito(product.modifierGroups, elegidos)) },
+                    enabled = completo,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Agregar")
+                    Text(rotuloDelBoton)
                 }
             }
         }
+    }
+}
+
+/**
+ * La indicación bajo el nombre del grupo (hz:5fad4f26:D12): cuántas pide y cuántas deja, en una línea. `null` si no hay nada que decir
+ * (el radio de siempre, o un grupo sin mínimo ni máximo).
+ */
+internal fun indicacionDelGrupo(grupo: MenuModifierGroup): String? {
+    val minimo = minimoExigido(grupo)
+    val maximo = grupo.maxSelections
+    val repite = if (grupo.dejaRepetir) " (puedes repetir)" else ""
+    return when {
+        grupo.isSingleChoice && !grupo.dejaRepetir -> null
+        minimo > 0 && maximo != null && maximo == minimo -> "Elige $minimo$repite"
+        minimo > 0 && maximo != null -> "Elige de $minimo a $maximo$repite"
+        minimo > 1 -> "Elige al menos $minimo$repite"
+        maximo != null -> "Hasta $maximo$repite"
+        grupo.dejaRepetir -> "Puedes repetir"
+        else -> null
     }
 }
 

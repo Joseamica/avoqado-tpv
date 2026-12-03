@@ -158,7 +158,10 @@ data class OrderDetailItem(
 )
 
 data class OrderDetailModifier(
+    /** El id del RENGLÓN (`OrderItemModifier`): cada vez que se eligió una opción es un renglón distinto. */
     val id: String = "",
+    /** La opción del menú (hz:5fad4f26:D12): «Verde ×2» son dos renglones con el mismo `modifierId`. Null con un SERVIDOR que no lo mande. */
+    val modifierId: String? = null,
     val name: String = "",
     val price: BigDecimal = BigDecimal.ZERO,
 )

@@ -197,7 +197,11 @@ internal fun ProductoGuardado.aMenuDeMesas(): MenuProduct = MenuProduct(
     color = categoriaColor,
     active = true,
     modifierGroups = grupos.map { g ->
-        MenuModifierGroup(id = g.id, name = g.nombre, type = g.tipo, required = g.obligatorio, modifiers = g.extras.map { MenuModifier(it.id, it.nombre, it.precio) })
+        MenuModifierGroup(
+            id = g.id, name = g.nombre, type = g.tipo, required = g.obligatorio,
+            modifiers = g.extras.map { MenuModifier(it.id, it.nombre, it.precio, it.tope) },
+            minSelections = g.minimo, maxSelections = g.maximo, allowMultiple = g.varias, allowRepeat = g.repetir,
+        )
     },
     familia = familia,
 )

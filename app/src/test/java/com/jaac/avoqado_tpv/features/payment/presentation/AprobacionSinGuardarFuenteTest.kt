@@ -62,8 +62,15 @@ class AprobacionSinGuardarFuenteTest {
     @Test
     fun `P1 Codex r2-3 el primer Aprobado ya sale con el aviso - chip y contactless`() {
         for ((nombre, archivo) in variantes) {
+            // Ronda 1, A (SDK propio): el éxito de hoy vive en UNA función, `pintarCobroAprobado`, que llaman el chip, el sin contacto
+            // y el motor. La publicación con la libreta aparece una sola vez, dentro de esa función.
             val veces = archivo.readText().split("_state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(").size - 1
-            assertEquals("[$nombre] el éxito del chip y el del contactless no pasan por la libreta", 2, veces)
+            assertEquals("[$nombre] el éxito se publica fuera de pintarCobroAprobado o sin la libreta", 1, veces)
+            val exito = entre(fuente(archivo), "private fun pintarCobroAprobado(", "\n    }\n", nombre)
+            assertTrue("[$nombre] pintarCobroAprobado no publica el éxito con la libreta",
+                exito.contains("_state.value = exitoConAvisoDeLaLibreta(PaymentState.Success("))
+            assertEquals("[$nombre] el chip, el sin contacto y el motor no pasan todos por pintarCobroAprobado", 4,
+                archivo.readText().split("pintarCobroAprobado(").size - 1)
             // Codex r3 #4: que la función de verdad pregunte a la libreta y ponga el aviso (no sólo que se llame).
             val cuerpo = entre(fuente(archivo), "private fun exitoConAvisoDeLaLibreta(", "\n\n", nombre)
             assertTrue("[$nombre] exitoConAvisoDeLaLibreta no pregunta a la libreta",

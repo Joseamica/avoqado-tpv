@@ -1218,6 +1218,42 @@ class PaymentViewModel @Inject constructor(
             buildApprovalNotSavedState(exito, referencia.orEmpty()) ?: exito
         else exito
 
+    /**
+     * 🧾 SDK propio (ronda 1, A): el éxito de hoy, el mismo para el SDK (chip y sin contacto) y para el motor. [importe] es el
+     * subtotal: el SDK pasa el de la venta (`getAmountForFlow()`) y el motor el de su solicitud.
+     */
+    private fun pintarCobroAprobado(
+        importe: String,
+        autorizacion: String?,
+        referencia: String?,
+        saleData: Any?,
+        entryMode: CardEntryMode,
+        operacion: Int?,
+        aprobadoDelMotor: AprobadoDelMotor? = null,
+    ) {
+        // 🔒 Claim BEFORE publishing Success. The collector runs on another thread: if it
+        // observed Success while this flag was still false it would take the
+        // `!recordingInFlight` branch, declare the terminal free mid-record, and never be
+        // woken again to correct it. Claiming first on this same thread makes that race
+        // impossible — @Volatile alone gives visibility, not ordering.
+        recordingInFlight = true
+
+        // ✅ FIX: Display total (subtotal + tip) in Success screen
+        _state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(
+            authCode = autorizacion ?: "",
+            amount = calculateTotal(importe, getTipForFlow()),
+            tipAmount = getTipForFlow()
+        ), referencia)
+
+        // ⭐ NEW: Record payment to backend (in background)
+        handlePaymentSuccess(
+            saleData = saleData,
+            entryMode = entryMode,
+            blumonOperationNumber = operacion, // 💸 Pass for refunds without webhook
+            aprobadoDelMotor = aprobadoDelMotor,
+        )
+    }
+
     /** 🧾 SDK propio (ronda 1, A): la salida de hoy cuando la autorización no trajo venta, la misma para el SDK y para el motor. */
     private fun pintarAutorizacionFallida(mensaje: String?) {
         _state.value = PaymentState.Error(
@@ -4517,25 +4553,14 @@ class PaymentViewModel @Inject constructor(
 
                 Timber.i("🎉 PAYMENT APPROVED WITH ONLINE AUTHORIZATION!")
 
-                // 🔒 Claim BEFORE publishing Success. The collector runs on another thread: if it
-                // observed Success while this flag was still false it would take the
-                // `!recordingInFlight` branch, declare the terminal free mid-record, and never be
-                // woken again to correct it. Claiming first on this same thread makes that race
-                // impossible — @Volatile alone gives visibility, not ordering.
-                recordingInFlight = true
-
-                // ✅ FIX: Display total (subtotal + tip) in Success screen
-                _state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(
-                    authCode = saleData.authorization ?: "",
-                    amount = calculateTotal(getAmountForFlow(), getTipForFlow()),
-                    tipAmount = getTipForFlow()
-                ), saleData.reference)
-
-                // ⭐ NEW: Record payment to backend (in background)
-                handlePaymentSuccess(
+                // 🔒 La salida de hoy (ronda 1, A): reserva el registro, publica «Cobrado» y registra (en background).
+                pintarCobroAprobado(
+                    importe = getAmountForFlow(),
+                    autorizacion = saleData.authorization,
+                    referencia = saleData.reference,
                     saleData = saleData,
                     entryMode = CardEntryMode.CHIP,
-                    blumonOperationNumber = operationNumber, // 💸 Pass for refunds without webhook
+                    operacion = operationNumber, // 💸 Pass for refunds without webhook
                 )
 
             } catch (cancelled: CancellationException) {
@@ -4873,7 +4898,8 @@ class PaymentViewModel @Inject constructor(
         val solicitud = solicitudDelMotor(folio, currentVenueId, total)
         val cobro = fabricaDelCobro(motor)
         val reloj = RelojDelCobro(AttemptId(folio), monotonicClockMs())
-        ventaDelMotor = VentaDelMotor(reloj, solicitud, motor, cobro)
+        val venta = VentaDelMotor(reloj, solicitud, motor, cobro)
+        ventaDelMotor = venta
         val final = cobro.cobrar(solicitud, reloj) { paso ->
             when (paso) {
                 PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total)
@@ -4898,7 +4924,7 @@ class PaymentViewModel @Inject constructor(
             corte.salida()
             return
         }
-        pintarFinalDelMotor(final)
+        pintarFinalDelMotor(final, venta)
     }
 
     /**
@@ -4906,24 +4932,22 @@ class PaymentViewModel @Inject constructor(
      * observador de estados la volvería a pedir); el cobro en curso lo sueltan «Reintentar» y «Cancelar», como hoy. «Cobrado»
      * reserva el registro antes de publicar.
      */
-    private fun pintarFinalDelMotor(final: FinalDelMotor) {
+    private fun pintarFinalDelMotor(final: FinalDelMotor, venta: VentaDelMotor?) {
         if (despedido) return  // ronda 1 (C): con la pantalla muerta ni el estado ni el registro (lo hace la pasada de aprobados)
         if (final !is FinalDelMotor.Cobrado) authorizationUnresolved = false
         when (final) {
             is FinalDelMotor.Cobrado -> {
                 val datos = final.datos
                 authorizationApproved = true
-                recordingInFlight = true
-                val exito = PaymentState.Success(
-                    authCode = datos.autorizacion,
-                    amount = calculateTotal(getAmountForFlow(), getTipForFlow()),
-                    tipAmount = getTipForFlow(),
-                )
-                _state.value = exitoConAvisoDeLaLibreta(exito, datos.referencia)
-                handlePaymentSuccess(
+                // Ronda 1 (A): la salida de hoy, con el importe que de verdad cobró el motor (el de su solicitud, sin propina).
+                val importe = venta?.solicitud?.importeCentavos?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }
+                pintarCobroAprobado(
+                    importe = importe ?: getAmountForFlow(),
+                    autorizacion = datos.autorizacion,
+                    referencia = datos.referencia,
                     saleData = null,
                     entryMode = CardEntryMode.CONTACTLESS,
-                    blumonOperationNumber = datos.operacion,
+                    operacion = datos.operacion,
                     aprobadoDelMotor = datos,
                 )
             }
@@ -4988,10 +5012,10 @@ class PaymentViewModel @Inject constructor(
         if (ventaDelMotorViva() != null || recordingInFlight || salidaDelMotor?.isActive == true) return
         val venta = ventaDelMotor?.takeIf { it.reloj.folio.valor == sessionSnapshot.paymentAttemptId }
         if (venta == null) {
-            pintarFinalDelMotor(FinalDelMotor.NoSePudo(antesDelBanco = true))
+            pintarFinalDelMotor(FinalDelMotor.NoSePudo(antesDelBanco = true), null)
             return
         }
-        salidaDelMotor = viewModelScope.launch { pintarFinalDelMotor(salidaDeLaVentaDelMotor(venta)) }
+        salidaDelMotor = viewModelScope.launch { pintarFinalDelMotor(salidaDeLaVentaDelMotor(venta), venta) }
     }
 
     /**
@@ -5001,7 +5025,7 @@ class PaymentViewModel @Inject constructor(
     private suspend fun salirDelMotorTrasUnaExcepcion(folio: String) {
         val venta = ventaDelMotor?.takeIf { it.reloj.folio.valor == folio }
         if (venta != null) {
-            pintarFinalDelMotor(salidaDeLaVentaDelMotor(venta))
+            pintarFinalDelMotor(salidaDeLaVentaDelMotor(venta), venta)
         } else {
             showPreparationError(folio, PaymentState.Error(TextosDelMotor.NO_SE_PUDO_PREPARAR, context = createPaymentContext(), canRetry = false))
         }
@@ -6241,21 +6265,14 @@ class PaymentViewModel @Inject constructor(
 
             Timber.i("🎉 CONTACTLESS PAYMENT APPROVED WITH ONLINE AUTHORIZATION!")
 
-            // 🔒 Claim before publishing Success — see handlePaymentSuccess.
-            recordingInFlight = true
-
-            // ✅ FIX: Display total (subtotal + tip)
-            _state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(
-                authCode = saleData.authorization ?: "",
-                amount = calculateTotal(getAmountForFlow(), getTipForFlow()),
-                tipAmount = getTipForFlow()
-            ), saleData.reference)
-
-            // ⭐ NEW: Record payment to backend (in background)
-            handlePaymentSuccess(
+            // 🔒 La salida de hoy (ronda 1, A): reserva el registro, publica «Cobrado» y registra (en background).
+            pintarCobroAprobado(
+                importe = getAmountForFlow(),
+                autorizacion = saleData.authorization,
+                referencia = saleData.reference,
                 saleData = saleData,
                 entryMode = CardEntryMode.CONTACTLESS,
-                blumonOperationNumber = operationNumber, // 💸 Pass for refunds without webhook
+                operacion = operationNumber, // 💸 Pass for refunds without webhook
             )
 
         } catch (e: Exception) {

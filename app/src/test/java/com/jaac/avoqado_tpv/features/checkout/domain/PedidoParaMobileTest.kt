@@ -188,4 +188,23 @@ class PedidoParaMobileTest {
         assertThat(vuelta).isEqualTo(venta)
         assertThat(vuelta.renglones[0].extras.single()).isEqualTo(ExtraDeTicket("m-1", "Leche de avena", 1000, "MULTIPLE_CHOICE"))
     }
+
+    // hz:5fad4f26:D9: «Avena ×2» es el extra dos veces en la lista. Viaja con el id repetido (como ANDROID) y el SERVIDOR lo cobra
+    // cada vez; el precio visto es por unidad. El ticket lleva un renglón de extra por vez y el importe cuadra.
+    @Test fun `extra repetido viaja dos veces, se cobra dos veces y sale dos veces en el ticket`() {
+        val avena = SelectedModifier("g-1", "Extras", "m-1", "Leche de avena", 1000)
+        val cafeConDosAvenas = cafe().copy(quantity = 1, selectedModifiers = listOf(avena, avena))
+        val cart = CartState(items = listOf(cafeConDosAvenas))
+
+        val linea = json(armarPedidoParaMobile(cart, llave, "staff-1", null, creadaEn, productos())).asJsonObject
+        val renglon = renglonesDeTicket(cart, llave, productos()).single()
+
+        assertThat(linea["subtotal"].asInt).isEqualTo(5000 + 2 * 1000)
+        assertThat(linea["total"].asInt).isEqualTo(7000)
+        val item = linea["items"].asJsonArray[0].asJsonObject
+        assertThat(item["modifierIds"].asJsonArray.map { it.asString }).containsExactly("m-1", "m-1")
+        assertThat(item["displayedModifierPrices"].asJsonObject["m-1"].asInt).isEqualTo(1000)
+        assertThat(renglon.extras.map { it.precioCents }).containsExactly(1000, 1000)
+        assertThat(renglon.totalCents).isEqualTo(7000)
+    }
 }

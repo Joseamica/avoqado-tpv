@@ -690,6 +690,32 @@ class CheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    // hz:5fad4f26:D9: «Verde ×2» de $10 en unos tacos de $50 viaja con el id repetido a /tpv/.../orders/with-items (el SERVIDOR lo
+    // cobra cada vez) y el subtotal y el total que manda la terminal ya lo cuentan dos veces: los dos lados cuadran.
+    @Test
+    fun `prepareForPayment sends a repeated extra once per pick and counts it in the totals`() = runTest {
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } returns
+            Result.success(fakeOrder(id = "ord-3", orderNumber = "T-003", version = 1))
+        val verde = com.jaac.avoqado_tpv.features.checkout.domain.model.SelectedModifier("g-salsas", "Salsas", "m-verde", "Verde", 1000)
+
+        val viewModel = createViewModel()
+        viewModel.addProduct(fakeProduct(id = "p-1", priceCents = 5000), modifiers = listOf(verde, verde))
+
+        assertTrue(viewModel.prepareForPayment().isSuccess)
+        coVerify(exactly = 1) {
+            orderRepository.createOrderWithItems(
+                "venue-1",
+                match { req ->
+                    req.items.single().modifierIds == listOf("m-verde", "m-verde") &&
+                        req.subtotal.compareTo(BigDecimal("70.00")) == 0 &&
+                        req.total.compareTo(BigDecimal("70.00")) == 0
+                },
+            )
+        }
+
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun `prepareForPayment with mixed cart sends both products and custom items in single call`() = runTest {
         // New TPV /tpv/.../orders/with-items endpoint accepts catalog-less
@@ -1419,8 +1445,10 @@ class CheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    // hz:5fad4f26:D9: un grupo OPCIONAL no exige su mínimo (como el POS de ANDROID): la hoja no lo pide, así que el atajo tampoco
+    // la abre y agrega el producto directo, igual que con cualquier grupo opcional. Antes esta prueba fijaba lo contrario.
     @Test
-    fun `atajo con minSelections 2 sin required abre la hoja`() = runTest {
+    fun `atajo con minSelections 2 sin required se agrega directo`() = runTest {
         val dosObligatorios = ModifierGroup(
             id = "g-salsas", name = "Salsas", type = ModifierType.MULTIPLE_CHOICE, required = false, minSelections = 2,
             modifiers = listOf(
@@ -1430,6 +1458,46 @@ class CheckoutViewModelTest {
         )
         coEvery { productRepository.getProducts("venue-1", any()) } returns
             Result.success(listOf(fakeProduct(id = "p-tacos", name = "Tacos").copy(modifierGroups = listOf(dosObligatorios))))
+        val viewModel = createViewModel()
+
+        val hoja = viewModel.addShortcutToCart(
+            MosaicShortcut(id = "s-1", venueId = "venue-1", productId = "p-tacos", position = 0, label = "Tacos"),
+        )
+
+        assertNull(hoja)
+        assertEquals(listOf("Tacos"), viewModel.cartState.value.items.map { it.name })
+        viewModel.viewModelScope.cancel()
+    }
+
+    // Codex r1 #1: un grupo obligatorio con mínimo 0 guardado pide al menos una; el atajo no puede meterlo directo al carrito.
+    @Test
+    fun `atajo con un grupo obligatorio de minimo 0 abre la hoja`() = runTest {
+        val salsas = ModifierGroup(
+            id = "g-salsas", name = "Salsas", type = ModifierType.MULTIPLE_CHOICE, required = true, minSelections = 0,
+            modifiers = listOf(ProductModifier("m-1", "Verde", BigDecimal.ZERO, ModifierType.MULTIPLE_CHOICE)),
+        )
+        coEvery { productRepository.getProducts("venue-1", any()) } returns
+            Result.success(listOf(fakeProduct(id = "p-tacos", name = "Tacos").copy(modifierGroups = listOf(salsas))))
+        val viewModel = createViewModel()
+
+        val hoja = viewModel.addShortcutToCart(
+            MosaicShortcut(id = "s-1", venueId = "venue-1", productId = "p-tacos", position = 0, label = "Tacos"),
+        )
+
+        assertEquals("p-tacos", hoja?.id)
+        assertTrue(viewModel.cartState.value.isEmpty)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `atajo con un grupo obligatorio sigue abriendo la hoja`() = runTest {
+        val salsas = ModifierGroup(
+            id = "g-salsas", name = "Salsas", type = ModifierType.MULTIPLE_CHOICE, required = true, minSelections = 2,
+            allowMultiple = true, allowRepeat = true,
+            modifiers = listOf(ProductModifier("m-1", "Verde", BigDecimal.ZERO, ModifierType.MULTIPLE_CHOICE)),
+        )
+        coEvery { productRepository.getProducts("venue-1", any()) } returns
+            Result.success(listOf(fakeProduct(id = "p-tacos", name = "Tacos").copy(modifierGroups = listOf(salsas))))
         val viewModel = createViewModel()
 
         val hoja = viewModel.addShortcutToCart(

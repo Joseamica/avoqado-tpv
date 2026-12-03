@@ -236,7 +236,15 @@ data class ModifierGroupDto(
     val minSelections: Int? = null,  // Minimum selections required (null = no min, use 'required' for at least 1)
 
     @SerializedName("maxSelections")
-    val maxSelections: Int? = null   // Maximum selections allowed (null = no limit)
+    val maxSelections: Int? = null,  // Maximum selections allowed (null = no limit)
+
+    // Repetir la misma opción («Verde ×2»): el SERVIDOR los manda en cada grupo. Un servidor viejo no: false, cada opción una vez.
+    // `allowMultiple` es nullable para distinguir «no vino» de «false» (Gson deja null un Boolean? que falta).
+    @SerializedName("allowMultiple")
+    val allowMultiple: Boolean? = null,
+
+    @SerializedName("allowRepeat")
+    val allowRepeat: Boolean = false
 )
 
 /**
@@ -257,7 +265,11 @@ data class ModifierDto(
     val priceAdjustment: Double,  // Keep property name for compatibility with existing code
 
     @SerializedName("displayOrder")
-    val displayOrder: Int
+    val displayOrder: Int,
+
+    // Tope de veces de ESTA opción en un grupo que repite; null = hasta el máximo del grupo (o servidor viejo).
+    @SerializedName("maxQuantity")
+    val maxQuantity: Int? = null
 )
 
 /**

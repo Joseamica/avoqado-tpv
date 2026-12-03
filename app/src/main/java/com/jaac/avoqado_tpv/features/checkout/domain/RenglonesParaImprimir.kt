@@ -29,7 +29,7 @@ fun renglonesParaImprimir(venta: VentaLocal): List<OrderItem> = venta.renglones.
             ProductModifier(
                 id = e.id,
                 name = e.nombre,
-                // Un extra gratis va como ZERO exacto: `formattedPrice` compara con `==` y "0.00" saldría «-$0.00».
+                // Un extra gratis va como ZERO exacto (`formattedPrice` ya lo lee con signum: sale «Gratis» con cualquier escala).
                 priceAdjustment = if (e.precioCents == 0) BigDecimal.ZERO else pesos(e.precioCents),
                 type = runCatching { ModifierType.valueOf(e.tipo) }.getOrDefault(ModifierType.MULTIPLE_CHOICE),
             )

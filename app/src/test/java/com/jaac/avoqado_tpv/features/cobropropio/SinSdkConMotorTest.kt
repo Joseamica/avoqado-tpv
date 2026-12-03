@@ -3,6 +3,9 @@ package com.jaac.avoqado_tpv.features.cobropropio
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -80,12 +83,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -224,14 +230,20 @@ class SinSdkConMotorTest {
         }
     }
 
-    /** El cobro con el motor que pide tarjeta y se queda leyendo hasta que alguien lo corta: entonces «No se cobró». */
-    private fun ArmadoDelMotor.cobroQueEsperaElCorte(): CompletableDeferred<FinalDelMotor> {
+    /**
+     * El cobro con el motor que pide tarjeta y se queda leyendo hasta que alguien lo corta: entonces [final] (de entrada, «No se
+     * cobró»), y el corte contesta [corte]. Como el `cobrar` de verdad, la venta sigue aunque la pantalla muera (`NonCancellable`).
+     */
+    private fun ArmadoDelMotor.cobroQueEsperaElCorte(
+        final: FinalDelMotor = FinalDelMotor.NoSeCobro,
+        corte: ResultadoDelCorte = ResultadoDelCorte.CORTADO,
+    ): CompletableDeferred<FinalDelMotor> {
         val fin = CompletableDeferred<FinalDelMotor>()
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
             thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.PideTarjeta)
-            fin.await()
+            withContext(NonCancellable) { fin.await() }
         }
-        coEvery { cobro.cortar() } coAnswers { fin.complete(FinalDelMotor.NoSeCobro); ResultadoDelCorte.CORTADO }
+        coEvery { cobro.cortar() } coAnswers { fin.complete(final); corte }
         return fin
     }
 
@@ -330,20 +342,40 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `i cancelar, atras y el cancel del POS no detienen el SDK`() {
-        val salidas: List<Pair<String, PaymentViewModel.() -> Unit>> = listOf(
-            "cancelar" to { cancelPayment() },
-            "atras" to { assertTrue(goBackOneStep()) },
+        // Ronda 1 (D): con el corte limpio, cada salida va a donde va hoy desde «Acerque la tarjeta»: «Cancelar» a cancelado y la
+        // flecha a «Método de pago». Sin pantalla de error y sin un segundo toque.
+        val salidas: List<Triple<String, PaymentViewModel.() -> Unit, (PaymentState) -> Boolean>> = listOf(
+            Triple("cancelar", { cancelPayment() }, { it is PaymentState.Cancelled }),
+            Triple("atras", { assertTrue(goBackOneStep()) }, { it is PaymentState.SelectingMerchant }),
         )
-        for ((nombre, salida) in salidas) conArmado {
+        for ((nombre, salida, destino) in salidas) conArmado {
             cobroQueEsperaElCorte()
             metodoDePago()
             vm.startPayment("100.00")
             esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
             vm.salida()
 
-            val error = esperarError()
-            assertEquals(nombre, TextosNoSeCobro.TITULO, error.message)
+            esperar("$nombre va a donde va hoy") { destino(vm.state.value) }
+            assertNull(nombre, folio())
+            assertFalse(nombre, vm.isPaymentInProgress.value)
             coVerify(exactly = 1) { cobro.cortar() }
+            verify { delSdk wasNot Called }
+        }
+        // Ronda 1 (E), la mitad «no viva» de K13: el final del motor ya se pintó y su flujo terminó; «Cancelar» hace el descarte de
+        // hoy, sin cortar y sin el SDK.
+        conArmado {
+            coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.Rechazado("NO AUTORIZADO")
+            metodoDePago()
+            vm.startPayment("100.00")
+            esperarError()
+            esperar("el flujo terminó") { flujo()?.isCompleted == true }
+            val folio = checkNotNull(folio())
+
+            vm.cancelPayment()
+
+            esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+            coVerify(exactly = 1) { ledger.markDiscardedBeforeCharge(folio, "user_cancel") }
+            coVerify(exactly = 0) { cobro.cortar() }
             verify { delSdk wasNot Called }
         }
         // El cancel del POS aceptado: con el lector del motor no se detiene nada; el testigo del SDK sí lo detiene (lo de hoy).
@@ -442,6 +474,76 @@ class SinSdkConMotorTest {
             }
         } finally {
             unmockkStatic("com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotorKt")
+        }
+    }
+
+    @Test fun `m al morir la pantalla la venta viva del motor se corta una vez`() = conArmado {
+        cobroQueEsperaElCorte()
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
+
+        morir()
+
+        coVerify(timeout = 2_000, exactly = 1) { cobro.cortar() }
+        verify { delSdk wasNot Called }
+    }
+
+    @Test fun `n tras morir la pantalla un Autorizando tardio no prende el cobro en curso`() = conArmado {
+        val tardio = CompletableDeferred<Unit>()
+        val fin = CompletableDeferred<FinalDelMotor>()
+        coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
+            val alPaso = thirdArg<(PasoDelMotor) -> Unit>()
+            alPaso(PasoDelMotor.PideTarjeta)
+            withContext(NonCancellable) { // como el `cobrar` de verdad: la venta sigue aunque la pantalla muera
+                tardio.await()
+                alPaso(PasoDelMotor.Autorizando)
+                fin.await()
+            }
+        }
+        coEvery { cobro.cortar() } returns ResultadoDelCorte.YA_SALIO
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
+
+        morir()
+        coVerify(timeout = 2_000, exactly = 1) { cobro.cortar() }
+        tardio.complete(Unit)
+
+        esperar("el Autorizando tardío llegó") { vm.state.value is PaymentState.Processing }
+        assertFalse(estadoDelCobro.isCharging())
+        fin.complete(FinalDelMotor.Rechazado("NO AUTORIZADO"))
+        esperar("el flujo terminó") { flujo()?.isCompleted == true }
+        assertFalse(estadoDelCobro.isCharging())
+        assertTrue("con la pantalla muerta el final no se pinta", vm.state.value is PaymentState.Processing)
+    }
+
+    @Test fun `o el corte limpio con no se pudo preparar tambien cancela, y si ya salio al banco se ve el final del motor`() {
+        // El motor también cierra un corte limpio con «No se pudo preparar el cobro.»: nada llegó al banco.
+        conArmado {
+            cobroQueEsperaElCorte(final = FinalDelMotor.NoSePudo(antesDelBanco = true))
+            metodoDePago()
+            vm.startPayment("100.00")
+            esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
+
+            vm.cancelPayment()
+
+            esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+            assertNull(folio())
+            verify { delSdk wasNot Called }
+        }
+        // La venta ya había salido al banco (YA_SALIO): el final real del motor, aunque diga lo mismo que un corte limpio.
+        conArmado {
+            cobroQueEsperaElCorte(corte = ResultadoDelCorte.YA_SALIO)
+            metodoDePago()
+            vm.startPayment("100.00")
+            esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
+
+            vm.cancelPayment()
+
+            assertEquals(TextosNoSeCobro.TITULO, esperarError().message)
+            coVerify(exactly = 1) { cobro.cortar() }
+            verify { delSdk wasNot Called }
         }
     }
 
@@ -612,6 +714,9 @@ internal class ArmadoDelMotor(
         coEvery { motor(any()) } returns this@ArmadoDelMotor.motor
     }
 
+    /** Las banderas del cobro en curso de la terminal (la de verdad): las pruebas leen `isCharging()`. */
+    val estadoDelCobro = PaymentStateHolder()
+
     /** El cobro con el motor: un doble que cada prueba guioniza; [fabricados] cuenta las veces que el VM lo armó. */
     val cobro: CobroConElMotor = mockk()
     @Volatile var fabricados = 0
@@ -688,7 +793,7 @@ internal class ArmadoDelMotor(
                 coEvery { evaluate(any(), any(), any()) } returns MerchantEligibility.disabled()
             },
             criticalNetworkOperationManager = mockk(relaxed = true),
-            paymentStateHolder = PaymentStateHolder(),
+            paymentStateHolder = estadoDelCobro,
             connectionEventManager = mockk(relaxed = true) { every { connectionRestoredEvents } returns MutableSharedFlow() },
             paymentAttemptLedger = ledger,
             blumonAttemptResolver = mockk(relaxed = true),
@@ -731,6 +836,17 @@ internal class ArmadoDelMotor(
     fun folio(): String? = (campo("sessionSnapshot") as PaymentSession).paymentAttemptId
     fun folioDeDevolucion(): String? = (campo("sessionSnapshot") as PaymentSession).refundAttemptId
     fun ventaDelMotor(): Any? = campo("ventaDelMotor")
+    fun flujo(): Job? = campo("flujoDelCobro") as Job?
+
+    /** La pantalla se va de verdad: su `ViewModelStore` la limpia (cancela su alcance y luego llama a `onCleared`). */
+    fun morir() {
+        val tienda = ViewModelStore()
+        ViewModelProvider(tienda, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = vm as T
+        })[PaymentViewModel::class.java]
+        tienda.clear()
+    }
 
     fun cerrar() {
         runCatching { vm.viewModelScope.cancel() }

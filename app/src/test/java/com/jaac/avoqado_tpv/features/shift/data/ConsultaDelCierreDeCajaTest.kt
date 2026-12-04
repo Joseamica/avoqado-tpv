@@ -90,11 +90,17 @@ class ConsultaDelCierreDeCajaTest {
         coVerify(exactly = 0) { recuperacion.recoverOne("v1", "a2", any(), false) }
     }
 
-    @Test fun `si el tope corta despues de una respuesta no se anuncia falta de conexion`() = runTest {
-        coEvery { recuperacion.recoverOne("v1", "a1", any(), false) } returns LecturaDelIntento(null, servidorContesto = true)
-        coEvery { recuperacion.recoverOne("v1", "a2", any(), false) } coAnswers { delay(60_000); LecturaDelIntento(null) }
+    /**
+     * 9e r3 (Codex #2): el corte de la Caja a los 5 s también es «sin respuesta». Una duda resuelta y luego la consulta de la
+     * aprobada colgada hasta el corte: el mensaje pide revisar el internet, no «se registra solo».
+     */
+    @Test fun `el corte de 5 s tras una duda resuelta pide revisar el internet`() = runTest {
+        coEvery { recuperacion.recoverOne("v1", "enDuda", any(), false) } returns LecturaDelIntento(null, servidorContesto = true)
+        coEvery { recuperacion.recoverOne("v1", "aprobada", any(), false) } coAnswers { delay(60_000); LecturaDelIntento(null) }
+        val inicio = currentTime
 
-        assertThat(consulta.preguntar("v1", listOf(intento("a1"), intento("a2")))).isFalse()
+        assertThat(consulta.preguntar("v1", listOf(intento("enDuda"), intento("aprobada")))).isTrue()
+        assertThat(currentTime - inicio).isEqualTo(ConsultaDelCierreDeCaja.TOPE_MS)
     }
 
     @Test fun `una remota se concilia por la bandeja y un intento nunca`() = runTest {

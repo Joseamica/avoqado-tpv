@@ -30,16 +30,15 @@ class ConsultaDelCierreDeCaja @Inject constructor(
      *
      * @return true si Avoqado no contestó (sin red, o sin respuesta a tiempo): es lo que el mensaje del cierre tiene que decir.
      *   9e r2 (Codex #5): basta con que UNA consulta falle, aunque otra haya salido bien (la aprobada cuya consulta falló no se
-     *   registra sola mientras no haya conexión). El tope que corta después de una respuesta sigue sin anunciar falta de conexión.
+     *   registra sola mientras no haya conexión). 9e r3 (Codex #2): y el corte de [TOPE_MS] también es «sin respuesta», aunque
+     *   otra consulta haya contestado antes.
      */
     suspend fun preguntar(venueId: String, pendientes: List<LocalShiftObligation>): Boolean {
-        var contesto = false
         var sinRespuesta = false
         val termino = withTimeoutOrNull(TOPE_MS) {
             for (intento in pendientes) {
                 if (intento.owner != OBLIGACION_DE_INTENTO) continue
                 val lectura = recuperacion.recoverOne(venueId, intento.ownerId, estampar = false)
-                if (lectura.servidorContesto && !lectura.sinRespuesta) contesto = true
                 if (lectura.sinRespuesta) sinRespuesta = true
                 // Como el trigger y el worker: un `success` durable de bandeja recién escrito se le emite al servidor.
                 lectura.bandejaResueltaJson?.let(socket.get()::emitDurableTerminalPaymentResult)
@@ -47,18 +46,15 @@ class ConsultaDelCierreDeCaja @Inject constructor(
             // M-5: lo que el worker hace de todos modos hasta 2 min después. Una duda local que el servidor ya puede soltar (aviso del
             // banco comprobado, sin rastro) no llega a decirle al cajero «llama a soporte». Sin aviso comprobado, el servidor no la suelta.
             if (pendientes.any { it.owner == OBLIGACION_DE_INTENTO }) {
-                val solas = recuperacion.liberarDudasLocales(venueId)
-                if (solas.liberadas > 0) contesto = true
-                if (solas.sinRespuesta > 0) sinRespuesta = true
+                if (recuperacion.liberarDudasLocales(venueId).sinRespuesta > 0) sinRespuesta = true
             }
             if (pendientes.any { it.owner == OBLIGACION_REMOTA }) {
                 val conciliacion = bandeja.conciliar(venueId)
-                if (conciliacion.consultadas > 0) contesto = true
                 if (conciliacion.sinRespuesta > 0 || conciliacion.conErrorDelServidor > 0) sinRespuesta = true
             }
             true
         } ?: false
-        return sinRespuesta || (!contesto && !termino)
+        return sinRespuesta || !termino
     }
 
     companion object {

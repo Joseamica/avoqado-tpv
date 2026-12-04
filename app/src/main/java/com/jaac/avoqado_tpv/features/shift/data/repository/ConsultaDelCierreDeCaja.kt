@@ -29,6 +29,8 @@ class ConsultaDelCierreDeCaja @Inject constructor(
      * siguiente pregunta otra vez, sin gastar turnos.
      *
      * @return true si Avoqado no contestó (sin red, o sin respuesta a tiempo): es lo que el mensaje del cierre tiene que decir.
+     *   9e r2 (Codex #5): basta con que UNA consulta falle, aunque otra haya salido bien (la aprobada cuya consulta falló no se
+     *   registra sola mientras no haya conexión). El tope que corta después de una respuesta sigue sin anunciar falta de conexión.
      */
     suspend fun preguntar(venueId: String, pendientes: List<LocalShiftObligation>): Boolean {
         var contesto = false
@@ -56,7 +58,7 @@ class ConsultaDelCierreDeCaja @Inject constructor(
             }
             true
         } ?: false
-        return !contesto && (sinRespuesta || !termino)
+        return sinRespuesta || (!contesto && !termino)
     }
 
     companion object {

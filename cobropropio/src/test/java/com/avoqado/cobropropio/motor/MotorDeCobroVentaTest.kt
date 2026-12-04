@@ -150,6 +150,8 @@ class MotorDeCobroVentaTest {
         var demoraDelInit: (n: Int) -> Long = { demoraInit }
         /** 9e r1 #4: el `expires_in` (en ms) que trae cada token; `null` = Blumon no lo manda. */
         var vigencia: Long? = null
+        /** El `iniciarSesion` número `n` se rinde sin sesión (el transporte lo cortó a su plazo). */
+        var sinSesion: (n: Int) -> Boolean = { false }
         /** La espera con que se pidió cada `iniciarSesion`. */
         val esperasInit = mutableListOf<Duration>()
         /** `renovarToken` (sólo el tokener). */
@@ -177,6 +179,7 @@ class MotorDeCobroVentaTest {
             inits++
             esperasInit += espera
             delay(demoraDelInit(inits))
+            if (sinSesion(inits)) return null
             return SesionBlumon(TOKEN_INICIAL, ByteArray(16) { (it + 1).toByte() }, BASE_KSN.hexABytes(), ultimoContador, vigencia)
                 .also { sesiones += it }
         }
@@ -1616,6 +1619,21 @@ class MotorDeCobroVentaTest {
         calentando.await()
     }
 
+    /**
+     * 9e r3 (Codex #3): con el DNS colgado, el transporte corta la sesión de la calentada a su `esperaSesion` (lo fija
+     * `ClienteBlumonTest`): la calentada suelta el candado y la venta que la esperaba pide la suya con la red buena y cobra.
+     */
+    @Test fun `una calentada que se rinde a su plazo suelta el candado y la venta pide su sesion`() = prueba {
+        blumon.demoraDelInit = { n -> if (n == 1) 15_000 else 0 }
+        blumon.sinSesion = { n -> n == 1 }
+        val inicio = ahora()
+        val calentando = prueba.async { motor.calentar() }
+        prueba.advanceTimeBy(5_000)
+        assertEquals(APROBADO_VISA to inicio + 15_000 + 2_000, cobrar(solicitud()).last())
+        assertEquals(2, blumon.inits)
+        calentando.await()
+    }
+
     /** 9e r2 (Codex #6): con la calentada colgada, la venta sale a su `esperaSesion`, nunca después. */
     @Test fun `una venta no espera a la calentada colgada mas que su espera de sesion`() = prueba {
         blumon.demoraDelInit = { n -> if (n == 1) 600_000 else 0 }
@@ -1694,6 +1712,25 @@ class MotorDeCobroVentaTest {
         val otra = solicitud()
         filaDirecta(otra)
         assertTrue(libreta.marcarEnviado(otra.id, ahora(), datos.copy(huellaLectura = "h2")))
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        assertEquals(1, blumon.renovaciones)
+        assertEquals("token-1", blumon.tokensDeVenta.last())
+    }
+
+    /**
+     * 9e r3 (regresión del token): con un reverso pendiente no hay renovación preventiva, pero el token puede vencer mientras el
+     * cliente acerca la tarjeta. Al token le quedan 5 s al pedir la tarjeta y la tarjeta llega 8 s después: antes de mandar la
+     * venta se renueva (es un vencimiento real) y la venta sale con el token nuevo.
+     */
+    @Test fun `el token que vence durante la lectura se renueva antes de mandar la venta`() = prueba {
+        blumon.vigencia = 10 * 60_000L
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        val vieja = solicitud()
+        filaDirecta(vieja)
+        salto += 10 * 60_000L - 5_000 - ahora() // al token le quedan 5 s
+        val datos = DatosDelEnvio(null, null, Marca.AMEX, Medio.PLASTICO, "378282", "0005", "0484", "h", "l")
+        assertTrue(libreta.marcarEnviado(vieja.id, ahora(), datos))
+        lector.demora = 8_000
         assertEquals(APROBADO_VISA, terminal(solicitud()))
         assertEquals(1, blumon.renovaciones)
         assertEquals("token-1", blumon.tokensDeVenta.last())

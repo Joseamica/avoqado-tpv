@@ -712,6 +712,12 @@ public class MotorDeCobro internal constructor(
                 paisEmisor = lectura.paisEmisor(), huellaTarjeta = pan?.let(huella::de),
                 huellaLectura = lectura.huellaDeLectura()?.let(huella::de),
             )
+            // 9e r3: el token puede vencer mientras el cliente acerca la tarjeta. Si ya venció o vence antes de que la venta pueda
+            // contestar (`esperaRespuesta`), se renueva AQUÍ aunque haya un reverso pendiente: es un vencimiento real, no una
+            // renovación preventiva. Si ya lo renovó otro, se usa ése ([renovarTokenConCandado]). Sin token nuevo no sale.
+            if (tokenVencido || venceAntesDe(ahora() + relojes.esperaRespuesta)) {
+                tokenNuevo(this.sesion?.token ?: sesion.token, relojes.esperaRespuesta) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+            }
             val vigente = this.sesion?.takeIf { it.material === sesion.material } ?: sesion
             return Salida(vigente, cuerpo, Clasificador.Esperado(s.id, r.importeCentavos, pan, identidad.ambiente), datos, folioOriginal)
         } finally {
@@ -816,7 +822,10 @@ public class MotorDeCobro internal constructor(
     private fun porVencer(): Boolean = venceEn?.let { ahora() >= it - MARGEN_DEL_TOKEN } == true
 
     /** 9e r2: su vigencia ya pasó (con un token así no sale ninguna venta). */
-    private fun vencio(): Boolean = venceEn?.let { ahora() >= it } == true
+    private fun vencio(): Boolean = venceAntesDe(ahora())
+
+    /** 9e r3: el token ya no sirve en [instante]. Sin vigencia conocida, nunca (como antes). */
+    private fun venceAntesDe(instante: Long): Boolean = venceEn?.let { instante >= it } == true
 
     private suspend fun sesionConCandado(r: Registro, limite: Long): SesionBlumon? {
         if (cerrado) return null

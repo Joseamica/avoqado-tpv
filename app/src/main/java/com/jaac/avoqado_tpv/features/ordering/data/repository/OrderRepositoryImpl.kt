@@ -346,7 +346,9 @@ class OrderRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     // D5: con cupón, la razón del SERVIDOR ya viene para la cajera (venció, se agotó, este cliente ya lo usó, cambió de valor).
                     // D1: con un descuento del catálogo sólo pasa el aviso de que cambió (el resto viene en inglés o no es para ella).
+                    // hz:a66e7173:D8: con `code` EXTRAS_FUERA_DE_REGLA el SERVIDOR dice qué extra no cumple el límite de su grupo.
                     400 -> when {
+                        codigoDelRechazo(cuerpo) == "EXTRAS_FUERA_DE_REGLA" -> mensajeDelCuponRechazado(cuerpo)
                         request.couponCode != null -> mensajeDelCuponRechazado(cuerpo)
                         request.orderDiscountId != null -> mensajeDelCuponRechazado(cuerpo)?.takeIf { it.startsWith("El descuento «") }
                         else -> null
@@ -1032,6 +1034,11 @@ class OrderRepositoryImpl @Inject constructor(
 internal fun mensajeDelCuponRechazado(cuerpo: String?): String? = runCatching {
     com.google.gson.Gson().fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get("message")?.asString
 }.getOrNull()?.takeIf { it.isNotBlank() }
+
+/** El `code` de un error del SERVIDOR (`{ message, code, details }`), o `null`. */
+private fun codigoDelRechazo(cuerpo: String?): String? = runCatching {
+    com.google.gson.Gson().fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get("code")?.asString
+}.getOrNull()
 
 /**
  * D20: con un 400 al quitar, anular, dar cortesía o descontar, la cajera lee el motivo del SERVIDOR («Esta cuenta ya está pagada…

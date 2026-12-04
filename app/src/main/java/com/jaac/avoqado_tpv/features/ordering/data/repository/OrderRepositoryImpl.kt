@@ -1038,9 +1038,13 @@ internal fun mensajeDelCuponRechazado(cuerpo: String?): String? = runCatching {
 /** El `code` de un error del SERVIDOR (`{ message, code, details }`), o `null`. */
 private fun codigoDelRechazo(cuerpo: String?): String? = runCatching { textoDelCampo(cuerpo, "code") }.getOrNull()
 
-/** Sólo un texto: un `false`, un número o una lista en ese campo no se le enseñan a la cajera (Codex D8 r1 #1). */
+/**
+ * Sólo un texto de un JSON válido: un `false`, un número, una lista (Codex D8 r1 #1) o un JSON que Gson aceptaría por tolerante
+ * (`NaN`, palabras sin comillas: r2) no se le enseñan a la cajera.
+ */
 private fun textoDelCampo(cuerpo: String?, campo: String): String? =
-    com.google.gson.Gson().fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get(campo)
+    com.google.gson.GsonBuilder().setStrictness(com.google.gson.Strictness.STRICT).create()
+        .fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get(campo)
         ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
 /**

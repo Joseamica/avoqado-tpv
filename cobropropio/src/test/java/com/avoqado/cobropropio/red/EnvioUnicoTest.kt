@@ -178,7 +178,8 @@ class EnvioUnicoTest {
         assertEquals(0, server.requestCount)
     }
 
-    @Test fun `pausa despues del ultimo chequeo no escribe`() {
+    /** H6: el escritor gana `ARMADO→ENVIANDO` y vuelve a leer el reloj: un CAS ganado después del plazo no escribe (`NoEnviada`). */
+    @Test fun `el CAS ganado despues del plazo no escribe`() {
         ServidorCrudo(delServidor).use { crudo ->
             val reloj = RelojDePrueba()
             val e = envio(puerto = crudo.puerto, reloj = reloj.ms::get)
@@ -265,11 +266,10 @@ class EnvioUnicoTest {
     }
 
     /**
-     * 9e r4 (Codex #2): el vaciado final regresa justo antes del tope de envío y el hilo se pausa antes de anotarlo. La decisión
-     * entre «vaciado» y «cortado» es UN solo CAS: el vaciado lo ganó, así que el vigía ya no corta y la respuesta que llega
-     * después del tope (un REVERSADA) se lee.
+     * H6: el `flush` del cuerpo completo regresa antes del tope y pasa a LEYENDO; el hilo se pausa después. El vigía ya no corta y
+     * la respuesta que llega después del tope (un REVERSADA en +46) se lee.
      */
-    @Test fun `un vaciado a tiempo con el hilo pausado no lo corta el vigia`() {
+    @Test fun `un envio completo se lee aunque la respuesta llegue despues del tope`() {
         server.enqueue(MockResponse().setBody("{\"reversada\":true}").setHeadersDelay(2_000, TimeUnit.MILLISECONDS))
         val e = envio()
         val pausado = AtomicBoolean(false)
@@ -282,7 +282,7 @@ class EnvioUnicoTest {
     }
 
     /**
-     * 9e r5a (Codex r5 #2): el `flush` real del final empieza antes del tope y se traba. El vigía todavía corta en VACIANDO: la
+     * 9e r5a (Codex r5 #2): el `flush` real del final empieza antes del tope y se traba. El vigía todavía corta en ENVIANDO (H6): la
      * vuelta queda en duda (`SinRespuesta`, nunca `NoEnviada`) a su tope, y la siguiente vuelta sale.
      */
     @Test fun `un vaciado trabado se corta a su tope y deja salir otra vuelta`() {

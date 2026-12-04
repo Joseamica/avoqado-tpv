@@ -231,6 +231,38 @@ class EnvioUnicoTest {
         }
     }
 
+    /**
+     * 9e r2 (Codex #1): el DNS va dentro del MISMO tope de envío. Un DNS colgado más que el tope corta la vuelta a su tope, sin
+     * bytes y como duda (el plazo de la vuelta no venció), y la petición ya no sale cuando el DNS por fin contesta.
+     */
+    @Test fun `un DNS colgado se corta al tope de envio y la peticion ya no sale`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        val e = envio(dns = dns { Thread.sleep(3_000); listOf(localhost) })
+        val inicio = ahora()
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        val tardo = ahora() - inicio
+        assertTrue("$r tardó $tardo ms; el tope de envío es 1 s", tardo in 800L..2_000L)
+        assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+        Thread.sleep(3_000) // el DNS ya contestó: la llamada cortada no sale
+        assertEquals(0, server.requestCount)
+    }
+
+    /** 9e r2 (Codex #1): DNS, conexión, saludo y escritura comparten UN plazo: un DNS lento más un saludo mudo no lo suman. */
+    @Test fun `el DNS y el saludo comparten un solo tope de envio`() {
+        java.net.ServerSocket(0, 50, localhost).use { mudo ->
+            val aceptadas = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+            thread(isDaemon = true) { runCatching { while (true) aceptadas += mudo.accept() } }
+            val e = envio(puerto = mudo.localPort, dns = dns { Thread.sleep(1_500); listOf(localhost) })
+            val inicio = ahora()
+            val r = runBlocking { e.post(url(mudo.localPort), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 2.seconds) }
+            val tardo = ahora() - inicio
+            assertTrue("$r tardó $tardo ms; el tope de envío es 2 s", tardo in 1_800L..3_000L)
+            assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+            assertEquals(0L, e.bytesDelUltimoEnvio)
+            aceptadas.forEach { runCatching { it.close() } }
+        }
+    }
+
     @Test fun `el cliente de Blumon solo habla HTTP 1 1 y no reusa conexiones`() {
         server.protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
         server.enqueue(MockResponse().setBody("{}"))

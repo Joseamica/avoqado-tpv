@@ -25,6 +25,8 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Proxy
 import java.security.KeyStore
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
@@ -111,7 +113,8 @@ internal class EnvioUnico internal constructor(
      * Venta, cancelación, reverso y la sesión. `noEmpezarDespuesDe` (reloj `ahora`): ni un byte después; la lectura sigue hasta
      * [espera]. [alLeer] recibe lo que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar a quien llamó (R3-2).
      * [topeDeEnvio] (9e r1, sólo el reverso): la conexión, el saludo TLS y cada escritura duran a lo más eso, y nunca pasan de
-     * `noEmpezarDespuesDe`; la lectura de lo que ya salió no cambia.
+     * `noEmpezarDespuesDe`; la lectura de lo que ya salió no cambia. 9e r2 (Codex #1): y TODA la salida (DNS, conexión, saludo
+     * y escritura) comparte ese único plazo: si la petición no terminó de escribirse a tiempo, se corta ahí.
      */
     suspend fun post(
         url: String,
@@ -143,7 +146,13 @@ internal class EnvioUnico internal constructor(
         val restanteMs = noEmpezarDespuesDe?.let { it - inicio } ?: esperaMs
         val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir)
         val envioMs = topeDeEnvio?.let { minOf(it.inWholeMilliseconds.coerceAtLeast(1), restanteMs) }
+        val escrita = AtomicBoolean(false) // la petición entera ya se entregó al socket
         val cliente = base.newBuilder()
+            .apply {
+                if (envioMs != null) eventListener(object : EventListener() {
+                    override fun requestBodyEnd(call: Call, byteCount: Long) = escrita.set(true)
+                })
+            }
             .sslSocketFactory(FabricaConPlazo(fabricaTls, medidor, envioMs), confianza)
             .connectTimeout(minOf(CONEXION_MS, esperaMs, envioMs ?: Long.MAX_VALUE), TimeUnit.MILLISECONDS)
             .writeTimeout(envioMs ?: restanteMs, TimeUnit.MILLISECONDS)
@@ -159,15 +168,33 @@ internal class EnvioUnico internal constructor(
         val llamada = cliente.newCall(peticion)
 
         return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { llamada.cancel() }
+            val entregada = AtomicBoolean(false)
+            var vigia: ScheduledFuture<*>? = null
+            fun entregar(r: Respuesta) {
+                if (!entregada.compareAndSet(false, true)) return // el vigía y OkHttp nunca entregan dos veces
+                vigia?.cancel(false)
+                runCatching { alLeer(r) } // nunca deja a la corrutina sin reanudar
+                cont.resume(r)
+            }
+            // 9e r2 (Codex #1): el DNS corre dentro del hilo de OkHttp y `cancel()` no lo interrumpe, así que el vigía no espera a
+            // OkHttp: corta la llamada (ya no sale cuando el DNS conteste) y entrega el corte él mismo. Sin bytes y antes de
+            // `noEmpezarDespuesDe` es duda, no `NoEnviada`: la vuelta siguiente todavía puede salir. Lo que falta tras
+            // `requestBodyEnd` es vaciar menos de 1 KB a un socket recién abierto.
+            if (envioMs != null) {
+                vigia = VIGIA.schedule({
+                    if (!escrita.get()) {
+                        llamada.cancel()
+                        entregar(corte(InterruptedIOException("tope de envio"), medidor))
+                    }
+                }, (inicio + envioMs - ahora()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+            }
+            cont.invokeOnCancellation {
+                vigia?.cancel(false)
+                llamada.cancel()
+            }
             llamada.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     entregar(corte(e, medidor))
-                }
-
-                fun entregar(r: Respuesta) {
-                    runCatching { alLeer(r) } // nunca deja a la corrutina sin reanudar
-                    cont.resume(r)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -215,6 +242,8 @@ internal class EnvioUnico internal constructor(
     }
 
     private companion object {
+        /** Un solo hilo para todos los vigías del tope de envío: sólo corta llamadas, nunca espera red. */
+        val VIGIA = Executors.newSingleThreadScheduledExecutor { Thread(it, "envio-unico-vigia").apply { isDaemon = true } }
         const val CONEXION_MS = 3_000L
         const val LIMITE_DEL_CUERPO = 64L * 1024
         val RUTAS_DEL_CORE = Regex(

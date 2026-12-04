@@ -135,6 +135,11 @@ class MotorDeCobroVentaTest {
 
     private class LectorFalso : LectorDeTarjeta {
         var lecturas = 0
+        /** Lo que contesta la reserva física (H7); `soltados` son los folios que el motor soltó sin leer. */
+        var alReservar: suspend (AttemptId) -> Boolean = { true }
+        val soltados = mutableListOf<AttemptId>()
+        override suspend fun reservar(folio: AttemptId): Boolean = alReservar(folio)
+        override fun soltar(folio: AttemptId) { soltados += folio }
         var demora = 1_000L
         var resultado: (Long) -> ResultadoDeLectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).toque(lecturas)) }
 
@@ -1744,6 +1749,34 @@ class MotorDeCobroVentaTest {
         assertEquals(PideTarjeta to T0 + 46_500, eventos[1]) // sin espera: el turno ya estaba libre
         assertEquals(APROBADO_VISA, eventos.last().first)
         assertNotEquals(TOKEN_INICIAL, blumon.tokensDeVenta.last())
+    }
+
+    /**
+     * H1: la lectura tardía de la venta es hija del turno. A no tiene respuesta a los 15 s, su reverso entra a los 16 y su venta
+     * contesta a los 25: B no pide tarjeta antes de eso, aunque el reverso de A ya terminó.
+     */
+    @Test fun `la lectura tardia de A retiene el turno aunque su reverso ya termino`() = prueba {
+        blumon.venta = { n -> if (n == 1) { delay(25_000); http(200, APROBADA) } else { delay(1_000); http(200, APROBADA) } }
+        blumon.reverso = { delay(1_000); http(200, REVERSADA) }
+        val a = solicitud()
+        val deA = prueba.async { terminal(a) }
+        prueba.advanceTimeBy(5_000)
+        val eventos = cobrar(solicitud())
+        assertEquals(EventoDeCobro.EsperandoElTurno, eventos[1].first)
+        assertEquals("$eventos", PideTarjeta, eventos[2].first)
+        assertTrue("$eventos", eventos[2].second >= T0 + 25_000)
+        assertEquals(APROBADO_VISA, eventos.last().first)
+        assertEquals(NoSeCobro, deA.await())
+    }
+
+    /** H7: el corte que llega con la reserva del lector ya confirmada (antes de leer) suelta la PAX y no lee ni manda nada. */
+    @Test fun `un corte entre el turno y la confirmacion suelta el lector`() = prueba {
+        val s = solicitud()
+        lector.alReservar = { prueba.launch { motor.cortar(s) }; true }
+        assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(s))
+        assertEquals(listOf(s.id), lector.soltados)
+        assertEquals(0, lector.lecturas)
+        assertTrue(blumon.ventas.isEmpty())
     }
 
     /** Cancelar mientras B espera el turno: B termina en el acto, sin leer la tarjeta y sin mandar nada. */

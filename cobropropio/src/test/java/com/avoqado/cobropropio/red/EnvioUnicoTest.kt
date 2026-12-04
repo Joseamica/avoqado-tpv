@@ -264,6 +264,23 @@ class EnvioUnicoTest {
         assertEquals(0, server.requestCount)
     }
 
+    /**
+     * 9e r4 (Codex #2): el vaciado final regresa justo antes del tope de envío y el hilo se pausa antes de anotarlo. La decisión
+     * entre «vaciado» y «cortado» es UN solo CAS: el vaciado lo ganó, así que el vigía ya no corta y la respuesta que llega
+     * después del tope (un REVERSADA) se lee.
+     */
+    @Test fun `un vaciado a tiempo con el hilo pausado no lo corta el vigia`() {
+        server.enqueue(MockResponse().setBody("{\"reversada\":true}").setHeadersDelay(2_000, TimeUnit.MILLISECONDS))
+        val e = envio()
+        val pausado = AtomicBoolean(false)
+        e.ganchoTrasVaciar = { cuerpoTerminado -> if (cuerpoTerminado && pausado.compareAndSet(false, true)) Thread.sleep(1_500) }
+        val inicio = ahora()
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        assertTrue(pausado.get())
+        assertEquals(200, (r as? Respuesta.Http)?.codigo)
+        assertEquals(1, server.requestCount)
+    }
+
     /** 9e r2 (Codex #1): DNS, conexión, saludo y escritura comparten UN plazo: un DNS lento más un saludo mudo no lo suman. */
     @Test fun `el DNS y el saludo comparten un solo tope de envio`() {
         java.net.ServerSocket(0, 50, localhost).use { mudo ->

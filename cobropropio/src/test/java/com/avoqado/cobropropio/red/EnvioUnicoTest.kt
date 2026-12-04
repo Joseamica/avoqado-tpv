@@ -273,12 +273,32 @@ class EnvioUnicoTest {
         server.enqueue(MockResponse().setBody("{\"reversada\":true}").setHeadersDelay(2_000, TimeUnit.MILLISECONDS))
         val e = envio()
         val pausado = AtomicBoolean(false)
-        e.ganchoTrasVaciar = { cuerpoTerminado -> if (cuerpoTerminado && pausado.compareAndSet(false, true)) Thread.sleep(1_500) }
+        e.ganchoDelVaciado = { cuerpoTerminado, regreso -> if (regreso && cuerpoTerminado && pausado.compareAndSet(false, true)) Thread.sleep(1_500) }
         val inicio = ahora()
         val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
         assertTrue(pausado.get())
         assertEquals(200, (r as? Respuesta.Http)?.codigo)
         assertEquals(1, server.requestCount)
+    }
+
+    /**
+     * 9e r5a (Codex r5 #2): el `flush` real del final empieza antes del tope y se traba. El vigía todavía corta en VACIANDO: la
+     * vuelta queda en duda (`SinRespuesta`, nunca `NoEnviada`) a su tope, y la siguiente vuelta sale.
+     */
+    @Test fun `un vaciado trabado se corta a su tope y deja salir otra vuelta`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("{}"))
+        val e = envio()
+        val trabado = AtomicBoolean(false)
+        e.ganchoDelVaciado = { cuerpoTerminado, regreso -> if (!regreso && cuerpoTerminado && trabado.compareAndSet(false, true)) Thread.sleep(3_000) }
+        val inicio = ahora()
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        val tardo = ahora() - inicio
+        assertTrue(trabado.get())
+        assertTrue("$r tardó $tardo ms; el tope de envío es 1 s", tardo in 800L..2_000L)
+        assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+        val otra = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, ahora() + 30_000, topeDeEnvio = 1.seconds) }
+        assertEquals(200, (otra as? Respuesta.Http)?.codigo)
     }
 
     /** 9e r2 (Codex #1): DNS, conexión, saludo y escritura comparten UN plazo: un DNS lento más un saludo mudo no lo suman. */

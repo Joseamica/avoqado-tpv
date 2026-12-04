@@ -84,8 +84,8 @@ internal class EnvioUnico internal constructor(
     /** Sólo pruebas: se llama dentro del socket justo antes de revisar el plazo de cada `write`. */
     @Volatile internal var ganchoAntesDeEscribir: (bytesEscritos: Long) -> Unit = {}
 
-    /** Sólo pruebas: se llama dentro del socket justo después de que regresa cada `flush` real (con `cuerpoTerminado`). */
-    @Volatile internal var ganchoTrasVaciar: (cuerpoTerminado: Boolean) -> Unit = {}
+    /** Sólo pruebas: se llama dentro del socket justo antes (`regreso = false`) y justo después de cada `flush` real. */
+    @Volatile internal var ganchoDelVaciado: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> }
 
     /** Sólo pruebas: los bytes de la petición que se intentaron escribir en el último envío. */
     @Volatile internal var bytesDelUltimoEnvio: Long = -1
@@ -149,7 +149,7 @@ internal class EnvioUnico internal constructor(
         val esperaMs = espera.inWholeMilliseconds.coerceAtLeast(1)
         val restanteMs = noEmpezarDespuesDe?.let { it - inicio } ?: esperaMs
         val envioMs = topeDeEnvio?.let { minOf(it.inWholeMilliseconds.coerceAtLeast(1), restanteMs) }
-        val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir, envioMs?.let { inicio + it }, ganchoTrasVaciar)
+        val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir, envioMs?.let { inicio + it }, ganchoDelVaciado)
         val cliente = base.newBuilder()
             .apply {
                 if (envioMs != null) eventListener(object : EventListener() {

@@ -26,16 +26,17 @@ internal class PlazoVencido : IOException("plazo vencido")
  * `requestBodyEnd` con la petición todavía en su búfer y la vacía después, y ese vaciado llega aquí como `write`. Pasado el
  * plazo, ni un `write` ni un `flush` con bytes sin vaciar. [vencido] sigue siendo sólo `noEmpezarDespuesDe` (para `NoEnviada`).
  *
- * 9e r4 (Codex #2): «vaciada» contra «cortada» lo decide UN solo CAS sobre [estado]. El vaciado final (con el cuerpo ya
- * entregado y antes del plazo) lo marca al empezar, antes del `flush` real; el vigía sólo corta si gana ese CAS antes. Así un
- * hilo que se pausa entre el `flush` y cualquier marca posterior ya no pierde la respuesta de algo que salió a tiempo.
+ * 9e r4/r5a (Codex r4 #2 y r5 #2): el vaciado final (con el cuerpo ya entregado) pasa por tres estados en UN solo [estado]:
+ * ESCRIBIENDO → VACIANDO (empezó el `flush` real) → VACIADA (el `flush` regresó). El vigía del tope corta en ESCRIBIENDO y en
+ * VACIANDO: un `flush` trabado se corta a su tope como duda («pudo entrar») y la vuelta siguiente todavía sale. En VACIADA ya no
+ * corta: lo que salió a tiempo conserva su respuesta aunque el hilo se pause después.
  */
 internal class Medidor(
     private val noEmpezarDespuesDe: Long?,
     private val ahora: () -> Long,
     private val ganchoDePrueba: (bytesEscritos: Long) -> Unit,
     finDelEnvio: Long? = null,
-    private val ganchoTrasVaciar: (cuerpoTerminado: Boolean) -> Unit = {},
+    private val ganchoDelVaciado: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> },
 ) {
     val bytesEscritos = AtomicLong(0)
     private val bytesVaciados = AtomicLong(0)
@@ -43,7 +44,7 @@ internal class Medidor(
 
     /** OkHttp ya entregó todo el cuerpo ([EnvioUnico]). */
     @Volatile var cuerpoTerminado = false
-    private val estado = AtomicInteger(ABIERTO)
+    private val estado = AtomicInteger(ESCRIBIENDO)
 
     fun vencido(): Boolean = noEmpezarDespuesDe != null && ahora() >= noEmpezarDespuesDe
 
@@ -62,21 +63,24 @@ internal class Medidor(
         if (estado.get() == CORTADA) throw PlazoVencido()
         if (bytesEscritos.get() > bytesVaciados.get() && escrituraVencida()) throw PlazoVencido()
         // El punto único: si el vigía ya cortó, este vaciado no sale.
-        if (cuerpoTerminado && !estado.compareAndSet(ABIERTO, VACIADA) && estado.get() == CORTADA) throw PlazoVencido()
+        if (cuerpoTerminado && !estado.compareAndSet(ESCRIBIENDO, VACIANDO) && estado.get() == CORTADA) throw PlazoVencido()
+        ganchoDelVaciado(cuerpoTerminado, false) // sólo pruebas: en producción no hace nada
     }
 
     fun despuesDeVaciar() {
-        ganchoTrasVaciar(cuerpoTerminado) // sólo pruebas: en producción no hace nada
+        if (cuerpoTerminado) estado.compareAndSet(VACIANDO, VACIADA)
+        ganchoDelVaciado(cuerpoTerminado, true) // sólo pruebas: en producción no hace nada
         bytesVaciados.set(bytesEscritos.get())
     }
 
-    /** El vigía del tope de envío: `true` si ganó el CAS (la petición no se vació a tiempo) y debe cortar. */
-    fun cortar(): Boolean = estado.compareAndSet(ABIERTO, CORTADA)
+    /** El vigía del tope de envío: `true` si cortó antes de que el `flush` final regresara, y debe entregar el corte. */
+    fun cortar(): Boolean = estado.compareAndSet(ESCRIBIENDO, CORTADA) || estado.compareAndSet(VACIANDO, CORTADA)
 
     private companion object {
-        const val ABIERTO = 0
-        const val VACIADA = 1
-        const val CORTADA = 2
+        const val ESCRIBIENDO = 0
+        const val VACIANDO = 1
+        const val VACIADA = 2
+        const val CORTADA = 3
     }
 }
 

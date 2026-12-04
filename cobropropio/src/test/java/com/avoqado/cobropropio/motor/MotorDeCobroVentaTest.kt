@@ -832,8 +832,9 @@ class MotorDeCobroVentaTest {
      * ya en «por confirmar» desde los 30 s.
      */
     /**
-     * 9e r1 (Codex #1): vueltas que fallan rápido; la que sale a t0 + 35 s abre una conexión que se cuelga sin entregar; desde
-     * t0 + 37 s la red sirve. El transporte corta esa conexión a su tope de envío (5 s, lo fija `EnvioUnicoTest`), así que la
+     * 9e r1 (Codex #1): vueltas que fallan rápido; la que sale a t0 + 35 s abre una conexión que se cuelga sin entregar (9e r2:
+     * o se queda 10 s en el DNS); desde t0 + 37 s la red sirve. El transporte corta toda la salida, DNS incluido, a su tope de
+     * envío (5 s, lo fija `EnvioUnicoTest`), así que la
      * siguiente vuelta todavía sale antes del techo y confirma. Con la pausa de producción, toda vuelta sale antes del techo.
      */
     @Test fun `una conexion colgada en la ultima vuelta no se come el techo`() = prueba {
@@ -1556,7 +1557,7 @@ class MotorDeCobroVentaTest {
     @Test fun `calentar deja la sesion lista y la primera venta no la pide`() = prueba {
         motor.calentar()
         assertEquals(1, blumon.inits)
-        assertEquals(listOf(45.seconds), blumon.esperasInit) // el plazo del transporte, no `esperaSesion`
+        assertEquals(listOf(15.seconds), blumon.esperasInit) // 9e r2 (Codex #6): el mismo plazo que la sesión de una venta
         val s = solicitud()
         val eventos = cobrar(s)
         assertEquals(APROBADO_VISA to T0 + 1_000, eventos.last()) // sin esperar la sesión
@@ -1599,19 +1600,31 @@ class MotorDeCobroVentaTest {
     }
 
     /**
-     * 9e r1 (Codex #3): una calentada colgada (la sesión que se pidió durante la caída sigue sin contestar) nunca hace esperar a
-     * una venta: la venta la corta y pide su propia sesión en el acto.
+     * 9e r2 (Codex #6): la venta ya no corta la calentada: se une a la que está en vuelo y la espera con lo que le quede de su
+     * `esperaSesion`. La calentada sana que termina en el segundo 16, con la venta tocada en el 14: la venta cobra con ESA sesión,
+     * sin repetir las cuatro llamadas.
      */
-    @Test fun `una venta corta la calentada colgada y pide su propia sesion`() = prueba {
+    @Test fun `una venta se une a la calentada sana en vuelo`() = prueba {
+        blumon.demoraInit = 15_000
+        val inicio = ahora()
+        prueba.advanceTimeBy(1_000)
+        val calentando = prueba.async { motor.calentar() }
+        prueba.advanceTimeBy(13_000) // la cajera toca «Cobrar» en el segundo 14
+        assertEquals(APROBADO_VISA to inicio + 16_000 + 2_000, cobrar(solicitud()).last()) // la lectura y la venta, 1 s cada una
+        assertEquals(1, blumon.inits)
+        assertEquals(listOf(15.seconds), blumon.esperasInit)
+        calentando.await()
+    }
+
+    /** 9e r2 (Codex #6): con la calentada colgada, la venta sale a su `esperaSesion`, nunca después. */
+    @Test fun `una venta no espera a la calentada colgada mas que su espera de sesion`() = prueba {
         blumon.demoraDelInit = { n -> if (n == 1) 600_000 else 0 }
         val calentando = prueba.async { motor.calentar() }
         prueba.advanceTimeBy(5_000)
-        assertEquals(1, blumon.inits)
         val inicio = prueba.currentTime
-        assertEquals(APROBADO_VISA to inicio + 2_000, cobrar(solicitud()).last()) // sin esperar a la calentada
-        assertEquals(2, blumon.inits)
+        assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES) to inicio + 15_000, cobrar(solicitud()).last())
+        assertEquals(1, blumon.inits)
         calentando.await()
-        assertEquals(1, blumon.sesiones.size) // la colgada se cortó antes de nacer: sólo la de la venta
     }
 
     /** 9e r1 (Codex #4): la vuelta renueva el token antes de que venza (2 min antes), sólo con el motor quieto. */
@@ -1659,6 +1672,31 @@ class MotorDeCobroVentaTest {
         assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES), terminal(solicitud()))
         assertEquals(lecturas, lector.lecturas)
         assertEquals(1, blumon.inits)
+    }
+
+    /**
+     * 9e r2 (Codex #7): con un intento que puede necesitar reverso, la venta no renueva el token por adelantado: no toma el
+     * candado de sesión que ese reverso puede necesitar para renovar el suyo. Sólo lo renueva si ya venció de verdad.
+     */
+    @Test fun `con un reverso pendiente la venta no renueva el token por adelantado`() = prueba {
+        blumon.vigencia = 10 * 60_000L
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        val datos = DatosDelEnvio(null, null, Marca.AMEX, Medio.PLASTICO, "378282", "0005", "0484", "h", "l")
+        salto += 9 * 60_000 // dentro del margen de 2 min
+        val vieja = solicitud()
+        filaDirecta(vieja)
+        assertTrue(libreta.marcarEnviado(vieja.id, ahora(), datos))
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        assertEquals(0, blumon.renovaciones)
+        assertEquals(listOf(TOKEN_INICIAL, TOKEN_INICIAL), blumon.tokensDeVenta)
+        // Ya vencido (pasó su vigencia), con otro reverso pendiente: ahí sí se renueva; con un token vencido no hay venta.
+        salto += 90_000
+        val otra = solicitud()
+        filaDirecta(otra)
+        assertTrue(libreta.marcarEnviado(otra.id, ahora(), datos.copy(huellaLectura = "h2")))
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        assertEquals(1, blumon.renovaciones)
+        assertEquals("token-1", blumon.tokensDeVenta.last())
     }
 
     @Test fun `la toma del candado de sesion respeta la espera de sesion`() = prueba {

@@ -180,8 +180,7 @@ public class MotorDeCobro internal constructor(
     @Volatile private var cerrado = false
     /** 9e r1 (Codex #4): cuándo vence el token de [sesion] (reloj `ahora`); `null` si Blumon no mandó su vigencia. */
     @Volatile private var venceEn: Long? = null
-    /** 9e r1 (Codex #3): la calentada en vuelo, y cuántas ventas piden sesión ahora; una venta nunca espera a una calentada. */
-    @Volatile private var calentada: Job? = null
+    /** Cuántas ventas piden sesión ahora: con alguna, la calentada que todavía no empezó ya no empieza. */
     private val ventasPidiendo = AtomicInteger(0)
 
     init {
@@ -777,7 +776,7 @@ public class MotorDeCobro internal constructor(
     // ───────────── La sesión (Global Constraints, r4 R4-05) ─────────────
 
     /** Paso 4: si hay una sesión usable, el intento la reserva ANTES de anotar, bajo el mismo candado que decide renovarla. */
-    private suspend fun reservarSesion(r: Registro, limite: Long) = sinCalentada {
+    private suspend fun reservarSesion(r: Registro, limite: Long) = pidiendoSesion {
         withTimeoutOrNull(limite - ahora()) {
             candadoDeSesion.withLock {
                 if (sesion != null && !renovarLlaves) {
@@ -794,19 +793,19 @@ public class MotorDeCobro internal constructor(
      * vencido (401/403) sólo renueva el token, sin esperar reservas; si ni eso se puede, tampoco sale (iría con un token
      * que ya se probó malo).
      */
-    private suspend fun sesionPara(r: Registro, limite: Long): SesionBlumon? = sinCalentada {
+    private suspend fun sesionPara(r: Registro, limite: Long): SesionBlumon? = pidiendoSesion {
         withTimeoutOrNull(limite - ahora()) { candadoDeSesion.withLock { sesionConCandado(r, limite) } }
     }
 
     /**
-     * 9e r1 (Codex #3): quien pide sesión corta la calentada en vuelo (su POST se cancela y suelta el candado) y la que todavía
-     * no empezó ve [ventasPidiendo] y no empieza. [calentada] se escribe antes de arrancarla y la calentada lee la cuenta ya con
-     * el candado: o la venta la ve y la corta, o la calentada ve a la venta.
+     * 9e r2 (Codex #6): quien pide sesión ya NO corta la calentada en vuelo: espera el candado como cualquier otra, con lo que le
+     * quede de su `esperaSesion`, y usa la sesión que la calentada deje (cortarla repetía las cuatro llamadas y una red lenta se
+     * comía la venta). Si la calentada falla, la venta pide la suya si le alcanza; si se cuelga, la venta sale a su plazo. La
+     * calentada que todavía no empezó ve [ventasPidiendo] y no empieza.
      */
-    private suspend inline fun <T> sinCalentada(bloque: () -> T): T {
+    private suspend inline fun <T> pidiendoSesion(bloque: () -> T): T {
         ventasPidiendo.incrementAndGet()
         try {
-            calentada?.cancel()
             return bloque()
         } finally {
             ventasPidiendo.decrementAndGet()
@@ -815,6 +814,9 @@ public class MotorDeCobro internal constructor(
 
     /** 9e r1 (Codex #4): el token vence en menos de [MARGEN_DEL_TOKEN]. Sin vigencia conocida, nunca (como antes). */
     private fun porVencer(): Boolean = venceEn?.let { ahora() >= it - MARGEN_DEL_TOKEN } == true
+
+    /** 9e r2: su vigencia ya pasó (con un token así no sale ninguna venta). */
+    private fun vencio(): Boolean = venceEn?.let { ahora() >= it } == true
 
     private suspend fun sesionConCandado(r: Registro, limite: Long): SesionBlumon? {
         if (cerrado) return null
@@ -839,8 +841,13 @@ public class MotorDeCobro internal constructor(
             reservas++
             r.reservada.set(true)
         }
-        // 9e r1 (Codex #4): vencido (401/403) o por vencer, se renueva ANTES de pedir la tarjeta.
-        if ((tokenVencido || porVencer()) && renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
+        // 9e r1 (Codex #4): vencido (401/403 o su vigencia) o por vencer, se renueva ANTES de pedir la tarjeta. 9e r2 (Codex #7): por
+        // vencer, sólo sin intentos que puedan necesitar reverso (la guarda de la vuelta): su reverso puede necesitar este candado
+        // para renovar su propio token, y una renovación preventiva colgada se lo quitaría hasta su techo.
+        val renovar = tokenVencido || vencio() || porVencer() && !enLibreta {
+            libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto)
+        }
+        if (renovar && renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
         return sesion
     }
 
@@ -848,14 +855,12 @@ public class MotorDeCobro internal constructor(
      * 9e #2: pide la sesión antes de la primera venta, para que una red lenta no se coma los `esperaSesion` de la venta (token,
      * `init` y llaves son 4 POST, cada uno con su TLS); 9e r1 (Codex #4): y renueva el token que está por vencer. Lo lanza la
      * vuelta del proceso sin esperarlo. Sólo con el motor quieto: sin reservas, sin ventas pidiendo sesión y sin intentos de
-     * este proceso que puedan necesitar reverso (la guarda de [sesionConCandado]). Corre dentro de [fondo] (R2-5) y una venta
-     * que llega la corta ([sinCalentada]): nunca la hace esperar. Sin `withTimeout` alrededor de la sesión (R3-4).
+     * este proceso que puedan necesitar reverso (la guarda de [sesionConCandado]). Corre dentro de [fondo] (R2-5). 9e r2
+     * (Codex #6): con el mismo plazo que la sesión de una venta (`esperaSesion`), y la venta que llega se une a ella
+     * ([pidiendoSesion]). Sin `withTimeout` alrededor de la sesión (R3-4).
      */
     public suspend fun calentar() {
-        val trabajo = fondo.launch(start = CoroutineStart.LAZY) { candadoDeSesion.withLock { calentarConCandado() } }
-        calentada = trabajo
-        trabajo.start()
-        trabajo.join()
+        fondo.launch { candadoDeSesion.withLock { calentarConCandado() } }.join()
     }
 
     private suspend fun calentarConCandado() {
@@ -864,11 +869,11 @@ public class MotorDeCobro internal constructor(
         if (actual != null && !porVencer()) return
         if (enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }) return
         if (actual != null) {
-            renovarTokenConCandado(actual.token, ESPERA_AL_CALENTAR) // sólo el token: las mismas llaves
+            renovarTokenConCandado(actual.token, esperaDelToken(relojes.esperaSesion)) // sólo el token: las mismas llaves
             return
         }
         val pedida = ahora()
-        val nueva = intentar { blumon.iniciarSesion(ESPERA_AL_CALENTAR.milliseconds) } ?: return
+        val nueva = intentar { blumon.iniciarSesion(relojes.esperaSesion.milliseconds) } ?: return
         if (cerrado) { // R2-5: con `fondo` ya terminado no se instala
             nueva.material.close()
             return
@@ -1086,8 +1091,6 @@ public class MotorDeCobro internal constructor(
         /** R24-2: un evento propio, nunca un «no salió»: el folio pudo salir y hasta aprobarse. */
         val CONTRATO_DISTINTO: EventoDeCobro = EventoDeCobro.ContratoDistinto
         internal val TOKEN_VENCIDO = setOf(401, 403)
-        /** 9e #2: nadie espera a [calentar]: le cabe la sesión con la red lenta (medido: 4 POST de ~3 s más el TLS). */
-        private const val ESPERA_AL_CALENTAR = 45_000L
         /** 9e r1 (Codex #4): el token se renueva cuando le quedan menos de 2 min. */
         private const val MARGEN_DEL_TOKEN = 120_000L
         private const val LEYENDA_GENERICA = "RECHAZADA"

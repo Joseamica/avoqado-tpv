@@ -114,7 +114,8 @@ internal class EnvioUnico internal constructor(
      * [espera]. [alLeer] recibe lo que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar a quien llamó (R3-2).
      * [topeDeEnvio] (9e r1, sólo el reverso): la conexión, el saludo TLS y cada escritura duran a lo más eso, y nunca pasan de
      * `noEmpezarDespuesDe`; la lectura de lo que ya salió no cambia. 9e r2 (Codex #1): y TODA la salida (DNS, conexión, saludo
-     * y escritura) comparte ese único plazo: si la petición no terminó de escribirse a tiempo, se corta ahí.
+     * y escritura) comparte ese único plazo: si la petición no terminó de vaciarse al socket a tiempo, se corta ahí (9e r3: el
+     * plazo manda también en el socket, [Medidor]).
      */
     suspend fun post(
         url: String,
@@ -144,13 +145,14 @@ internal class EnvioUnico internal constructor(
         if (noEmpezarDespuesDe != null && inicio >= noEmpezarDespuesDe) return Respuesta.NoEnviada
         val esperaMs = espera.inWholeMilliseconds.coerceAtLeast(1)
         val restanteMs = noEmpezarDespuesDe?.let { it - inicio } ?: esperaMs
-        val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir)
         val envioMs = topeDeEnvio?.let { minOf(it.inWholeMilliseconds.coerceAtLeast(1), restanteMs) }
-        val escrita = AtomicBoolean(false) // la petición entera ya se entregó al socket
+        val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir, envioMs?.let { inicio + it })
         val cliente = base.newBuilder()
             .apply {
                 if (envioMs != null) eventListener(object : EventListener() {
-                    override fun requestBodyEnd(call: Call, byteCount: Long) = escrita.set(true)
+                    override fun requestBodyEnd(call: Call, byteCount: Long) {
+                        medidor.cuerpoTerminado = true
+                    }
                 })
             }
             .sslSocketFactory(FabricaConPlazo(fabricaTls, medidor, envioMs), confianza)
@@ -169,27 +171,31 @@ internal class EnvioUnico internal constructor(
 
         return suspendCancellableCoroutine { cont ->
             val entregada = AtomicBoolean(false)
-            var vigia: ScheduledFuture<*>? = null
+            val respondio = AtomicBoolean(false)
+            val vigias = mutableListOf<ScheduledFuture<*>>()
             fun entregar(r: Respuesta) {
-                if (!entregada.compareAndSet(false, true)) return // el vigía y OkHttp nunca entregan dos veces
-                vigia?.cancel(false)
+                if (!entregada.compareAndSet(false, true)) return // los vigías y OkHttp nunca entregan dos veces
+                synchronized(vigias) { vigias.forEach { it.cancel(false) } }
                 runCatching { alLeer(r) } // nunca deja a la corrutina sin reanudar
                 cont.resume(r)
             }
-            // 9e r2 (Codex #1): el DNS corre dentro del hilo de OkHttp y `cancel()` no lo interrumpe, así que el vigía no espera a
-            // OkHttp: corta la llamada (ya no sale cuando el DNS conteste) y entrega el corte él mismo. Sin bytes y antes de
-            // `noEmpezarDespuesDe` es duda, no `NoEnviada`: la vuelta siguiente todavía puede salir. Lo que falta tras
-            // `requestBodyEnd` es vaciar menos de 1 KB a un socket recién abierto.
-            if (envioMs != null) {
-                vigia = VIGIA.schedule({
-                    if (!escrita.get()) {
+            // 9e r2/r3 (Codex #1 y #3): el DNS corre dentro del hilo de OkHttp y `cancel()` no lo interrumpe, así que los vigías no
+            // esperan a OkHttp: cortan la llamada (ya no sale cuando el DNS conteste) y entregan el corte ellos mismos. Uno al tope
+            // de envío del reverso, si la petición no terminó de vaciarse (sin bytes y antes de `noEmpezarDespuesDe` es duda, no
+            // `NoEnviada`: la vuelta siguiente todavía puede salir); otro al plazo de la llamada (el de `callTimeout`), para TODA
+            // petición (también token, `init` y llaves: la calentada suelta el candado a su plazo), si todavía no llegó respuesta.
+            fun vigia(enMs: Long, cortar: () -> Boolean) = synchronized(vigias) {
+                vigias += VIGIA.schedule({
+                    if (cortar()) {
                         llamada.cancel()
-                        entregar(corte(InterruptedIOException("tope de envio"), medidor))
+                        entregar(corte(InterruptedIOException("plazo"), medidor))
                     }
-                }, (inicio + envioMs - ahora()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+                }, enMs.coerceAtLeast(0), TimeUnit.MILLISECONDS)
             }
+            if (envioMs != null) vigia(inicio + envioMs - ahora()) { !medidor.vaciada }
+            vigia(esperaMs) { !respondio.get() }
             cont.invokeOnCancellation {
-                vigia?.cancel(false)
+                synchronized(vigias) { vigias.forEach { it.cancel(false) } }
                 llamada.cancel()
             }
             llamada.enqueue(object : Callback {
@@ -198,6 +204,7 @@ internal class EnvioUnico internal constructor(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
+                    respondio.set(true)
                     val r = try {
                         response.use { leerCuerpo(it) }
                     } catch (e: Exception) { // la corrutina siempre se reanuda, y sin el texto de la excepción

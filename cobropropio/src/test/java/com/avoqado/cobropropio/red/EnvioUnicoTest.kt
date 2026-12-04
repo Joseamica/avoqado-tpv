@@ -247,6 +247,23 @@ class EnvioUnicoTest {
         assertEquals(0, server.requestCount)
     }
 
+    /**
+     * 9e r3 (Codex #1): OkHttp avisa `requestBodyEnd` con la petición todavía en su búfer y la vacía después. Si el hilo se traba
+     * justo ahí más allá del tope de envío, la vuelta se corta a su tope y nada se escribe después: el plazo manda en el socket.
+     */
+    @Test fun `el vaciado despues de requestBodyEnd respeta el tope de envio`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        val e = envio()
+        e.ganchoAntesDeEscribir = { escritos -> if (escritos == 0L) Thread.sleep(2_500) } // la primera escritura ES el vaciado
+        val inicio = ahora()
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        val tardo = ahora() - inicio
+        assertTrue("$r tardó $tardo ms; el tope de envío es 1 s", tardo in 800L..2_000L)
+        assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+        Thread.sleep(2_500) // el hilo ya se destrabó: no escribió nada
+        assertEquals(0, server.requestCount)
+    }
+
     /** 9e r2 (Codex #1): DNS, conexión, saludo y escritura comparten UN plazo: un DNS lento más un saludo mudo no lo suman. */
     @Test fun `el DNS y el saludo comparten un solo tope de envio`() {
         java.net.ServerSocket(0, 50, localhost).use { mudo ->

@@ -20,23 +20,46 @@ internal class PlazoVencido : IOException("plazo vencido")
 /**
  * El plazo de UNA llamada y lo que ya salió. `bytesEscritos` sube ANTES de entregar los bytes al socket TLS: si vale 0,
  * ningún `write` de la petición llegó a intentarse (evidencia de cero bytes).
+ *
+ * 9e r3 (Codex #1): [finDelEnvio] (sólo el reverso) es el plazo absoluto de TODA su salida, y manda en el socket: OkHttp avisa
+ * `requestBodyEnd` con la petición todavía en su búfer y la vacía después, y ese vaciado llega aquí como `write`. Pasado el
+ * plazo, ni un `write` ni un `flush` con bytes sin vaciar. [vencido] sigue siendo sólo `noEmpezarDespuesDe` (para `NoEnviada`).
  */
 internal class Medidor(
     private val noEmpezarDespuesDe: Long?,
     private val ahora: () -> Long,
     private val ganchoDePrueba: (bytesEscritos: Long) -> Unit,
+    finDelEnvio: Long? = null,
 ) {
     val bytesEscritos = AtomicLong(0)
+    private val bytesVaciados = AtomicLong(0)
+    private val limiteDeEscritura = listOfNotNull(noEmpezarDespuesDe, finDelEnvio).minOrNull()
+
+    /** OkHttp ya entregó todo el cuerpo ([EnvioUnico]); [vaciada] = y además ya se vació al socket. */
+    @Volatile var cuerpoTerminado = false
+    @Volatile var vaciada = false
+        private set
 
     fun vencido(): Boolean = noEmpezarDespuesDe != null && ahora() >= noEmpezarDespuesDe
 
-    /** Lo que queda hasta el plazo (`Long.MAX_VALUE` sin plazo). */
-    fun restante(): Long = noEmpezarDespuesDe?.let { it - ahora() } ?: Long.MAX_VALUE
+    private fun escrituraVencida(): Boolean = limiteDeEscritura != null && ahora() >= limiteDeEscritura
+
+    /** Lo que queda hasta el plazo de escritura (`Long.MAX_VALUE` sin plazo). */
+    fun restante(): Long = limiteDeEscritura?.let { it - ahora() } ?: Long.MAX_VALUE
 
     fun antesDeEscribir(len: Int) {
         ganchoDePrueba(bytesEscritos.get()) // sólo pruebas: en producción no hace nada
-        if (vencido()) throw PlazoVencido()
+        if (escrituraVencida()) throw PlazoVencido()
         bytesEscritos.addAndGet(len.toLong())
+    }
+
+    fun antesDeVaciar() {
+        if (bytesEscritos.get() > bytesVaciados.get() && escrituraVencida()) throw PlazoVencido()
+    }
+
+    fun despuesDeVaciar() {
+        bytesVaciados.set(bytesEscritos.get())
+        if (cuerpoTerminado) vaciada = true
     }
 }
 
@@ -84,7 +107,11 @@ internal class SocketConPlazo(private val d: SSLSocket, private val medidor: Med
                 medidor.antesDeEscribir(len)
                 real.write(b, off, len)
             }
-            override fun flush() = real.flush()
+            override fun flush() {
+                medidor.antesDeVaciar()
+                real.flush()
+                medidor.despuesDeVaciar()
+            }
             override fun close() = real.close()
         }
     }

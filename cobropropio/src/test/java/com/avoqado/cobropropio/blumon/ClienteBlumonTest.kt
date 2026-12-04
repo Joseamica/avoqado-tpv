@@ -99,13 +99,31 @@ class ClienteBlumonTest {
         ambiente: Ambiente = Ambiente.SANDBOX,
         comercio: String? = "COMERCIO DE PRUEBA",
         modelo: String = "A910S",
+        resolver: () -> List<InetAddress> = { listOf(localhost) },
     ): ClienteBlumon {
         val endpoints = Endpoints("https://localhost:${server.port}/oauth/token", "https://localhost:${server.port}/")
-        val envio = EnvioUnico(endpoints, ahora, delCliente.trustManager, object : Dns { override fun lookup(hostname: String) = listOf(localhost) })
+        val envio = EnvioUnico(endpoints, ahora, delCliente.trustManager, object : Dns { override fun lookup(hostname: String) = resolver() })
         return ClienteBlumon(endpoints, envio, credencial, identidad(ambiente, comercio, modelo), SecureRandom())
     }
 
     private fun rutas() = pedidas.map { it.ruta.substringBefore('?') }
+
+    /**
+     * 9e r3 (Codex #3): la sesión (token, `init` y llaves) usa el mismo vigía que el reverso. Con el DNS colgado se rinde a su plazo
+     * sin esperar a que el DNS regrese (así la calentada suelta el candado a su `esperaSesion`), la llamada cortada ya no sale, y
+     * la siguiente, con la red buena, trae su sesión.
+     */
+    @Test fun `la sesion con el DNS colgado se rinde a su plazo y la siguiente sale`() {
+        val primera = java.util.concurrent.atomic.AtomicBoolean(true)
+        val c = cliente(resolver = { if (primera.getAndSet(false)) Thread.sleep(3_000); listOf(localhost) })
+        val inicio = ahora()
+        assertNull(runBlocking { c.iniciarSesion(1.seconds) })
+        val tardo = ahora() - inicio
+        assertTrue("tardó $tardo ms; su plazo es 1 s", tardo in 800L..2_000L)
+        assertNotNull(runBlocking { c.iniciarSesion(10.seconds) })
+        Thread.sleep(3_000) // el DNS colgado ya regresó: su llamada no salió
+        assertEquals(1, rutas().count { it == "/oauth/token" })
+    }
 
     @Test fun `sesion con KCV que cuadra trae la base y el contador de Blumon`() {
         val sesion = runBlocking { cliente().iniciarSesion(10.seconds) }

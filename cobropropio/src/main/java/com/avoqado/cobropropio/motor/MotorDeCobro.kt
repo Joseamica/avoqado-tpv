@@ -817,6 +817,28 @@ public class MotorDeCobro internal constructor(
         return sesion
     }
 
+    /**
+     * 9e #2: pide la sesión antes de la primera venta, para que una red lenta no se coma los `esperaSesion` de la venta (token,
+     * `init` y llaves son 4 POST, cada uno con su TLS). Lo lanza la vuelta del proceso sin esperarlo. Sólo con la sesión vacía, sin
+     * reservas y sin intentos de este proceso que puedan necesitar reverso (la guarda de [sesionConCandado]), bajo el mismo
+     * candado: una venta que llegue mientras tanto espera su `esperaSesion`, como hoy. Sin `withTimeout` alrededor (R3-4): el
+     * plazo es el del transporte. No toca ningún reloj de la venta.
+     */
+    public suspend fun calentar() {
+        candadoDeSesion.withLock {
+            if (cerrado || sesion != null || reservas > 0) return
+            if (enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }) return
+            val nueva = intentar { blumon.iniciarSesion(ESPERA_AL_CALENTAR.milliseconds) } ?: return
+            if (cerrado) { // R2-5: con `fondo` ya terminado no se instala
+                nueva.material.close()
+                return
+            }
+            sesion = nueva
+            renovarLlaves = false
+            tokenVencido = false
+        }
+    }
+
     /** Una renovación del token nunca tiene el candado más que una espera de sesión ni más que una vuelta del reverso. */
     private fun esperaDelToken(presupuesto: Long) = minOf(relojes.esperaSesion, relojes.esperaReverso, presupuesto)
 
@@ -1020,6 +1042,8 @@ public class MotorDeCobro internal constructor(
         /** R24-2: un evento propio, nunca un «no salió»: el folio pudo salir y hasta aprobarse. */
         val CONTRATO_DISTINTO: EventoDeCobro = EventoDeCobro.ContratoDistinto
         internal val TOKEN_VENCIDO = setOf(401, 403)
+        /** 9e #2: nadie espera a [calentar]: le cabe la sesión con la red lenta (medido: 4 POST de ~3 s más el TLS). */
+        private const val ESPERA_AL_CALENTAR = 45_000L
         private const val LEYENDA_GENERICA = "RECHAZADA"
 
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */

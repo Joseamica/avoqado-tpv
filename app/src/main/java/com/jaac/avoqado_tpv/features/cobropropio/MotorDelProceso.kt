@@ -96,6 +96,7 @@ class MotorDelProceso @Inject constructor(
 
     /** Pone en fila armar el motor, `recuperarSinMotor` y la entrega sin motor (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
+    private val calentando = AtomicBoolean(false)
     private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
     private var fallo = false
 
@@ -194,9 +195,30 @@ class MotorDelProceso @Inject constructor(
             }
             m?.recuperar()
         }
+        paso("calentar") { calentar() }
         paso("barrer") { barrerSinFila() }
         paso("aprobados") { pedirPasadaDeAprobados() }
         return cfg != null
+    }
+
+    /**
+     * 9e #2: con el motor armado, pide su sesión antes de la primera venta (la guarda va dentro del motor). No se espera: la
+     * vuelta sigue; y nunca dos a la vez, aunque la anterior siga colgada con la red lenta.
+     */
+    private suspend fun calentar() {
+        val m = candado.withLock { armado?.second } ?: return
+        if (!calentando.compareAndSet(false, true)) return
+        alcance.launch {
+            try {
+                m.calentar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w("🧾 [Motor] calentar falló (%s)", e.javaClass.simpleName)
+            } finally {
+                calentando.set(false)
+            }
+        }
     }
 
     private inline fun paso(nombre: String, bloque: () -> Unit) {

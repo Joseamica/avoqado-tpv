@@ -98,6 +98,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * El motor contra la tabla de decisiones (secciones A-H, rediseño v3 y parada 2): una prueba por fila (`tabla <letra>
@@ -144,6 +145,8 @@ class MotorDeCobroVentaTest {
         /** `iniciarSesion` completo (token + init + getKey + initDukptKeys). */
         var inits = 0
         var demoraInit = 0L
+        /** La espera con que se pidió cada `iniciarSesion`. */
+        val esperasInit = mutableListOf<Duration>()
         /** `renovarToken` (sólo el tokener). */
         var renovaciones = 0
         var renovar: suspend () -> String? = { "token-$renovaciones" }
@@ -167,6 +170,7 @@ class MotorDeCobroVentaTest {
 
         override suspend fun iniciarSesion(espera: Duration): SesionBlumon? {
             inits++
+            esperasInit += espera
             delay(demoraInit)
             return SesionBlumon(TOKEN_INICIAL, ByteArray(16) { (it + 1).toByte() }, BASE_KSN.hexABytes(), ultimoContador).also { sesiones += it }
         }
@@ -1511,6 +1515,67 @@ class MotorDeCobroVentaTest {
         deA.await()
         assertEquals(2_000L + 10_000, blumon.reversos.first().first) // el reverso se rindió en su plazo y salió con el congelado
         assertEquals(TOKEN_INICIAL, blumon.reversosEnviados.first().first)
+    }
+
+    // ───────────── 9e #2: calentar la sesión antes de la primera venta ─────────────
+
+    @Test fun `calentar deja la sesion lista y la primera venta no la pide`() = prueba {
+        motor.calentar()
+        assertEquals(1, blumon.inits)
+        assertEquals(listOf(45.seconds), blumon.esperasInit) // el plazo del transporte, no `esperaSesion`
+        val s = solicitud()
+        val eventos = cobrar(s)
+        assertEquals(APROBADO_VISA to T0 + 1_000, eventos.last()) // sin esperar la sesión
+        assertEquals(1, blumon.inits)
+        assertEquals(listOf(TOKEN_INICIAL), blumon.tokensDeVenta)
+    }
+
+    @Test fun `calentar no hace nada con una sesion viva, con reservas o con un intento que puede necesitar reverso`() {
+        // Con la sesión viva: no pide otra.
+        prueba {
+            motor.calentar()
+            motor.calentar()
+            assertEquals(1, blumon.inits)
+        }
+        // Con una reserva viva (una venta leyendo la tarjeta): ni renueva ni pide otra, aunque se pidan llaves nuevas.
+        prueba {
+            lector.demora = 20_000
+            val a = solicitud()
+            val deA = prueba.async { terminal(a) }
+            prueba.advanceTimeBy(5_000)
+            assertEquals(1, motor.reservasDeSesion)
+            motor.pedirLlavesNuevas()
+            motor.calentar()
+            assertEquals(1, blumon.inits)
+            assertEquals(APROBADO_VISA, deA.await())
+        }
+        // Sin sesión y con un ENVIADO de este proceso dentro de su techo: no se toca la sesión (su reverso la puede necesitar).
+        prueba {
+            val vieja = solicitud()
+            filaDirecta(vieja)
+            val datos = DatosDelEnvio(null, null, Marca.AMEX, Medio.PLASTICO, "378282", "0005", "0484", "h", "l")
+            assertTrue(libreta.marcarEnviado(vieja.id, ahora(), datos))
+            salto += 1_000
+            motor.calentar()
+            assertEquals(0, blumon.inits)
+            salto += 55_000 // pasado su t0 + techo + una vuelta, ya no veta
+            motor.calentar()
+            assertEquals(1, blumon.inits)
+        }
+    }
+
+    @Test fun `una venta durante calentar espera el candado y sale SIN_LLAVES a su esperaSesion`() = prueba {
+        blumon.demoraInit = 40_000 // la red lenta: la sesión tarda 40 s (cabe en los 45 s de calentar)
+        val calentando = prueba.async { motor.calentar() }
+        prueba.advanceTimeBy(5_000)
+        val b = solicitud()
+        val eventos = cobrar(b)
+        assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES) to 5_000L + 15_000, eventos.last()) // como hoy: su esperaSesion
+        calentando.await()
+        assertEquals(1, blumon.inits)
+        val inicio = prueba.currentTime
+        assertEquals(APROBADO_VISA to inicio + 2_000, cobrar(solicitud()).last()) // el siguiente intento cobra sin pedir sesión
+        assertEquals(1, blumon.inits)
     }
 
     @Test fun `la toma del candado de sesion respeta la espera de sesion`() = prueba {

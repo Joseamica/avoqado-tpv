@@ -665,6 +665,49 @@ class MotorDelProcesoTest {
         assertEquals(0, sinEsquema.entregarSinMotor(sinEsquema.libreta()))
     }
 
+    // ---------------------------------------------------------------- 9e #2
+
+    /**
+     * La vuelta calienta la sesión del motor armado sin esperarla (la recuperación y lo demás siguen en la misma vuelta) y nunca
+     * encima dos: con una calentada colgada, la vuelta siguiente no lanza otra; ya suelta, la siguiente vuelve a calentar.
+     */
+    @Test fun `w la vuelta calienta el motor armado y no encima dos calentadas`() = runTest {
+        cache = cfg(true)
+        val suelta = CompletableDeferred<Unit>()
+        var calentadas = 0
+        coEvery { motorDoble.calentar() } coAnswers {
+            calentadas++
+            suelta.await()
+        }
+        val m = motorDelProceso()
+
+        m.arrancar()
+        runCurrent()
+        assertEquals(1, calentadas)
+        coVerify(exactly = 1) { motorDoble.recuperar() }
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals("la primera sigue colgada: no se encima otra", 1, calentadas)
+        coVerify(exactly = 2) { motorDoble.recuperar() }
+
+        suelta.complete(Unit)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, calentadas)
+    }
+
+    @Test fun `w2 sin motor armado no calienta nada`() = runTest {
+        cache = cfg(false)
+        val m = motorDelProceso()
+
+        m.arrancar()
+        runCurrent()
+
+        coVerify(exactly = 0) { motorDoble.calentar() }
+    }
+
     // ---------------------------------------------------------------- fixtures
 
     private fun cuenta() = MerchantAccountDto(

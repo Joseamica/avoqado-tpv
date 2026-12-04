@@ -161,11 +161,22 @@ class LedgerApprovalRecovery(
          * 2.9.2 (contexto parcial) nunca se registra solo: la Caja le da el texto de soporte. Nunca lanza.
          */
         fun seRegistraSola(row: PaymentAttemptEntity): Boolean = runCatching {
+            if (servidorNuncaLaLibera(row)) return@runCatching false
             val context = contextoCompleto(row) ?: return@runCatching false
             val known = row.shiftMembership == "MANAGED" || row.shiftMembership == "NO_SHIFT_SYSTEM"
             !known || !cajaContradictoria(row, context, com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
                 row.shiftMembership, row.localShiftSessionId, context.shiftId, row.cashDrawerSessionId))
         }.getOrDefault(false)
+
+        /**
+         * 9e r5a (Codex r5 #6): lo que el SERVIDOR ya guardó para una Nexgo y con lo que
+         * [PaymentAttemptDao.registrarPorVeredictoDelServidor] nunca la libera: un veto, o un veredicto con otros importes (NULL
+         * cuenta como distinto, igual que en `SQL_CONTRADICCION`). Volver a registrar no lo cambia: el texto es el de soporte.
+         */
+        private fun servidorNuncaLaLibera(row: PaymentAttemptEntity) =
+            row.processor == PaymentAttemptEntity.PROCESSOR_ANGELPAY && row.kind == PaymentAttemptEntity.KIND_SALE && !row.legacyShadow &&
+                (row.serverVeto != null || (row.serverOutcome != null &&
+                    (row.serverAmountCents != row.amountCents || row.serverTipCents != row.tipCents)))
 
         private fun cajaContradictoria(
             row: PaymentAttemptEntity, context: PaymentContext,

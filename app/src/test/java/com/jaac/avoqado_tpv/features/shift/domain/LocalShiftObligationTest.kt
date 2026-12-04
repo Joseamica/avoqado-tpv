@@ -87,9 +87,17 @@ class LocalShiftObligationTest {
                 procesador = PaymentAttemptEntity.PROCESSOR_ANGELPAY,
                 contexto = "{\"schema\":1,\"processor\":\"ANGELPAY\",\"orderId\":null,\"orderNumber\":null}"))
             filas.insert(fila("sin-llave", PaymentAttemptEntity.STATE_HOST_RESPONDIO, aprobada = true, contexto = contextoCompleto("otra")))
+            // 9e r5a (Codex r5 #6): la Nexgo con lo que el SERVIDOR ya devolvió. La recuperación sólo la libera con los mismos
+            // importes y sin veto: con otro importe o un veto nunca se registra sola (texto de soporte); con los mismos, sí.
+            fun nexgoConVeredicto(id: String, importe: Long, veto: String? = null) =
+                fila(id, PaymentAttemptEntity.STATE_HOST_RESPONDIO, aprobada = true, procesador = PaymentAttemptEntity.PROCESSOR_ANGELPAY)
+                    .copy(serverOutcome = "RECORDED", serverPaymentId = "pago-$id", serverAmountCents = importe, serverTipCents = 0, serverVeto = veto)
+            filas.insert(nexgoConVeredicto("nexgo-otro-importe", importe = 9_000))
+            filas.insert(nexgoConVeredicto("nexgo-con-veto", importe = 12_300, veto = "EVIDENCE_CONTRADICTION"))
+            filas.insert(nexgoConVeredicto("nexgo-mismo-importe", importe = 12_300))
             val caja = db.localShiftSessionDao()
-            assertEquals("intentos", 11, caja.intentosSinRepresentar(VENUE, SESION))
-            assertEquals("aprobadas", 4, caja.aprobadasQueSeRegistranSolas(VENUE, SESION))
+            assertEquals("intentos", 14, caja.intentosSinRepresentar(VENUE, SESION))
+            assertEquals("aprobadas", 5, caja.aprobadasQueSeRegistranSolas(VENUE, SESION))
         } finally {
             db.close()
         }

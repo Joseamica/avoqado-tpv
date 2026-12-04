@@ -1032,13 +1032,16 @@ class OrderRepositoryImpl @Inject constructor(
 
 /** La razón del rechazo de un cupón, tal como la escribió el SERVIDOR. Null si el cuerpo no es suyo (un intermediario). */
 internal fun mensajeDelCuponRechazado(cuerpo: String?): String? = runCatching {
-    com.google.gson.Gson().fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get("message")?.asString
+    textoDelCampo(cuerpo, "message")
 }.getOrNull()?.takeIf { it.isNotBlank() }
 
 /** El `code` de un error del SERVIDOR (`{ message, code, details }`), o `null`. */
-private fun codigoDelRechazo(cuerpo: String?): String? = runCatching {
-    com.google.gson.Gson().fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get("code")?.asString
-}.getOrNull()
+private fun codigoDelRechazo(cuerpo: String?): String? = runCatching { textoDelCampo(cuerpo, "code") }.getOrNull()
+
+/** Sólo un texto: un `false`, un número o una lista en ese campo no se le enseñan a la cajera (Codex D8 r1 #1). */
+private fun textoDelCampo(cuerpo: String?, campo: String): String? =
+    com.google.gson.Gson().fromJson(cuerpo, com.google.gson.JsonObject::class.java)?.get(campo)
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
 /**
  * D20: con un 400 al quitar, anular, dar cortesía o descontar, la cajera lee el motivo del SERVIDOR («Esta cuenta ya está pagada…

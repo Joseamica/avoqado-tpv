@@ -168,6 +168,9 @@ class OrderRepositoryCreateOrderFallosTest {
         assertThat(fallaPorExtras(pedido, """{"message":"$textoExtras"}""").userMessage).isEqualTo(GENERICO_400)
         assertThat(fallaPorExtras(pedido, """{"message":"","code":"EXTRAS_FUERA_DE_REGLA"}""").userMessage).isEqualTo(GENERICO_400)
         assertThat(fallaPorExtras(pedido, "<html>portal</html>").userMessage).isEqualTo(GENERICO_400)
+        // Codex r1 #1: campos que no son texto nunca llegan a la pantalla.
+        assertThat(fallaPorExtras(pedido, """{"message":false,"code":"EXTRAS_FUERA_DE_REGLA"}""").userMessage).isEqualTo(GENERICO_400)
+        assertThat(fallaPorExtras(pedido, """{"message":"$textoExtras","code":["EXTRAS_FUERA_DE_REGLA"]}""").userMessage).isEqualTo(GENERICO_400)
     }
 
     @Test fun `una respuesta 200 sin cuerpo valido sigue siendo el error de hoy`() {

@@ -192,6 +192,23 @@ class EnvioUnicoTest {
         }
     }
 
+    /**
+     * 9e #1: `noEmpezarDespuesDe` sólo frena el ENVÍO. Una petición que salió antes del plazo se lee hasta su `espera`: un
+     * `REVERSADA` que llega 2 s después del techo no se pierde como «sin respuesta». Tiempo real por naturaleza (el plazo de
+     * la llamada es de OkHttp): una llamada de calentamiento antes, para que el saludo TLS de la buena quepa holgado en 3 s.
+     */
+    @Test fun `la lectura sigue despues de noEmpezarDespuesDe`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("{}").setHeadersDelay(5, TimeUnit.SECONDS))
+        val e = envio()
+        val r = runBlocking {
+            e.post(url(), "Bearer prueba", cuerpo(), 5.seconds, null)
+            e.post(url(), "Bearer prueba", cuerpo(), 15.seconds, ahora() + 3_000)
+        }
+        assertEquals(r.toString(), 200, (r as? Respuesta.Http)?.codigo)
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun `el cliente de Blumon solo habla HTTP 1 1 y no reusa conexiones`() {
         server.protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
         server.enqueue(MockResponse().setBody("{}"))

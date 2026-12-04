@@ -108,7 +108,8 @@ internal class EnvioUnico internal constructor(
         .build()
 
     /**
-     * Venta, cancelación, reverso y la sesión. `noEmpezarDespuesDe` (reloj `ahora`): ni un byte después. [alLeer] recibe lo
+     * Venta, cancelación, reverso y la sesión. `noEmpezarDespuesDe` (reloj `ahora`): ni un byte después; la lectura sigue hasta
+     * [espera]. [alLeer] recibe lo
      * que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar a quien llamó (R3-2).
      */
     suspend fun post(
@@ -143,7 +144,9 @@ internal class EnvioUnico internal constructor(
             .connectTimeout(minOf(CONEXION_MS, esperaMs), TimeUnit.MILLISECONDS)
             .writeTimeout(restanteMs, TimeUnit.MILLISECONDS)
             .readTimeout(esperaMs, TimeUnit.MILLISECONDS)
-            .callTimeout(minOf(esperaMs, restanteMs), TimeUnit.MILLISECONDS)
+            // 9e #1: el plazo sólo frena el ENVÍO (el medidor y `writeTimeout`); lo que salió antes se lee hasta su `espera`. Para el
+            // reverso eso es a lo más `techo + esperaReverso` = `Relojes.finDelVeto`.
+            .callTimeout(esperaMs, TimeUnit.MILLISECONDS)
             .build()
         val peticion = Request.Builder().url(destino).post(UnSoloUso(cuerpo))
             .apply { if (autorizacion != null) header("Authorization", autorizacion) }

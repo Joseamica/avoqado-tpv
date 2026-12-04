@@ -10,7 +10,8 @@ internal data class Relojes(
     val esperaRespuesta: Long = 15_000,
     val peorCasoCajera: Long = 30_000,
     val esperaReverso: Long = 10_000,
-    val pausaEntreReversos: Long = 5_000,
+    /** 9e #1: una vuelta sin red muere en 2–3 s (el connect corta a los 3 s); una pausa larga se come la red que regresa. */
+    val pausaEntreReversos: Long = 1_000,
     /** El último byte de un reverso se escribe antes de t0 + 45 s: un esfuerzo de puntualidad, no la corrección (parada 2). */
     val techoDelReverso: Long = 45_000,
     /** Lo más que H espera una lectura de la fila y `cortar` su veto; al vencer, lo más conservador (S1–S3). */

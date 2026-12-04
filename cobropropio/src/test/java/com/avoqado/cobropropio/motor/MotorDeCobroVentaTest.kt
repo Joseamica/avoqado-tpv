@@ -292,6 +292,11 @@ class MotorDeCobroVentaTest {
         SolicitudDeVenta(AttemptId.nuevo(), venue, importe, origen)
 
     private companion object {
+        /**
+         * 9e #1: la pausa de producción bajó a 1 s. Estas pruebas arman su línea de tiempo (cuántas vueltas caben, cuál sale justo
+         * antes del techo) con la pausa de 5 s de antes; la fijan para seguir afirmando lo mismo.
+         */
+        val PAUSA_DE_5_S = Relojes(pausaEntreReversos = 5_000)
         const val T0 = 1_000L
         const val TOPE = T0 + 45_000
         const val CAJERA = T0 + 30_000
@@ -727,7 +732,7 @@ class MotorDeCobroVentaTest {
             assertFalse(codigo, f.pudoEntrar)
             assertEquals(codigo, f.ultimoCodigoReverso)
             val (v1, v2) = blumon.reversos.takeLast(2).map { it.first }
-            assertEquals(codigo, v1 + 1_000 + 5_000, v2) // la respuesta, la pausa y otra vuelta
+            assertEquals(codigo, v1 + 1_000 + Relojes().pausaEntreReversos, v2) // la respuesta, la pausa y otra vuelta
         }
     }
 
@@ -811,6 +816,36 @@ class MotorDeCobroVentaTest {
         assertEquals(1, blumon.reversos.size)
     }
 
+    /**
+     * 9e #1 (medido en la PAX con la red lenta): sin red cada vuelta muere en ~2.5 s; la red vuelve a t0 + 34.2 s, lenta, y el
+     * `REVERSADA` tarda 7.6 s. La pausa entre vueltas no se come la ventana: el reverso confirma antes del techo, con la cajera
+     * ya en «por confirmar» desde los 30 s.
+     */
+    @Test fun `la red que vuelve tras una vuelta fallida reversa antes del techo`() = prueba {
+        blumon.venta = SILENCIO
+        val vuelveLaRed = T0 + 34_200
+        blumon.reverso = {
+            if (ahora() < vuelveLaRed) {
+                delay(2_500)
+                Respuesta.SinRespuesta("RED")
+            } else {
+                delay(7_600)
+                http(200, REVERSADA)
+            }
+        }
+        val s = solicitud()
+        assertEquals(PorConfirmar(s.importeCentavos) to CAJERA, cobrar(s).last())
+        esperarTodo()
+        val confirmo = blumon.reversos.last().first + 7_600
+        assertTrue("confirmó a t0 + ${confirmo - T0} ms; el techo es t0 + ${TOPE - T0}", confirmo <= TOPE)
+        val f = fila(s)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
+        assertEquals(EstadoDelReverso.CONFIRMADO, f.reverso)
+        assertEquals(ResultadoParaReportar.CONFIRMADO, f.resultadoParaReportar)
+        assertTrue(NoSeCobro in tardiasDe(s))
+        assertEquals("REVERSADA", servidor.reportados.last().second.descripcion)
+    }
+
     // ───────────── E. Después de un Confirmado ─────────────
 
     /** Bloque S (D-3): sin vínculo, igual que con él: `NoSeCobro` en el acto y el reporte se adelanta en `fondo`. */
@@ -855,7 +890,7 @@ class MotorDeCobroVentaTest {
 
     // ───────────── F. Al vencer el plazo, o si ya no había tiempo para reversar ─────────────
 
-    @Test fun `tabla F ultimo TX_008 sin pudoEntrar`() = prueba {
+    @Test fun `tabla F ultimo TX_008 sin pudoEntrar`() = prueba(PAUSA_DE_5_S) {
         blumon.venta = SILENCIO
         blumon.reverso = { delay(1_000); http(200, error("TX_008")) }
         val s = solicitud()
@@ -1153,7 +1188,7 @@ class MotorDeCobroVentaTest {
     // ───────────── Reverso ─────────────
 
     @Test fun `nunca reversa despues del techo`() {
-        prueba {
+        prueba(PAUSA_DE_5_S) {
             blumon.venta = SILENCIO
             blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO") }
             val s = solicitud()
@@ -1178,7 +1213,7 @@ class MotorDeCobroVentaTest {
         }
     }
 
-    @Test fun `reverso tardio con TX_007 deja por confirmar`() = prueba {
+    @Test fun `reverso tardio con TX_007 deja por confirmar`() = prueba(PAUSA_DE_5_S) {
         blumon.venta = SILENCIO
         // La tercera vuelta (T0 + 43 s) sale antes del techo y Blumon contesta TX_007 DESPUÉS del techo.
         blumon.reverso = { n -> delay(9_000); http(200, error(if (n < 3) "TX_008" else "TX_007")) }
@@ -1197,7 +1232,7 @@ class MotorDeCobroVentaTest {
     }
 
     @Test fun `reverso tardio que entra da el desenlace del banco`() {
-        for (origen in Origen.values()) prueba {
+        for (origen in Origen.values()) prueba(PAUSA_DE_5_S) {
             blumon.venta = SILENCIO
             // La tercera vuelta (T0 + 43 s) sale antes del techo y su REVERSADA llega después.
             blumon.reverso = { n -> delay(9_000); if (n < 3) http(200, error("TX_008")) else http(200, REVERSADA) }
@@ -2111,7 +2146,7 @@ class MotorDeCobroVentaTest {
     }
 
     /** R2-7: la reserva de la sesión tampoco se suelta en `t0 + techo` si la última vuelta salió antes y sigue en vuelo. */
-    @Test fun `la reserva de la sesion cuenta hasta el techo mas una vuelta del reverso`() = prueba {
+    @Test fun `la reserva de la sesion cuenta hasta el techo mas una vuelta del reverso`() = prueba(PAUSA_DE_5_S) {
         blumon.venta = SILENCIO
         // Vueltas a T0+15, +24, +33 (4 s cada una, 5 s de pausa) y la cuarta a T0+42, que se queda en vuelo hasta T0+52.
         blumon.reverso = { n -> if (n < 4) { delay(4_000); Respuesta.SinRespuesta("TIEMPO") } else { delay(600_000); http(200, REVERSADA) } }

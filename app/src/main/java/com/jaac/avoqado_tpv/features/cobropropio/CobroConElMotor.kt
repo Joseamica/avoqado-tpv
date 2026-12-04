@@ -43,6 +43,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** Lo que la pantalla pinta mientras el motor cobra. */
 sealed interface PasoDelMotor {
+    /** 9e r5b: el motor espera a que termine el reverso de una venta anterior; todavía no pide la tarjeta. */
+    data object TerminandoReversoAnterior : PasoDelMotor
     data object PideTarjeta : PasoDelMotor
     data object Autorizando : PasoDelMotor
 }
@@ -74,12 +76,26 @@ internal class RelojDelCobro(val folio: AttemptId, val tLlamada: Long) {
     /** Cuando la pantalla cortó por el plazo de preparación y el motor NO contestó `CORTADO`. */
     @Volatile var tCorte: Long? = null
 
+    /** 9e r5b: el primer aviso de que el motor espera el reverso de la venta anterior, y el primer `PideTarjeta` después. */
+    @Volatile var tEspera: Long? = null
+    @Volatile var tTarjetaTrasEspera: Long? = null
+
+    /**
+     * 9e r5b: desde cuándo cuenta el plazo de preparación. La espera del reverso anterior no se lo come: mientras dura, cuenta
+     * [ESPERA_DEL_REVERSO_MS] más (el motor espera a lo más el fin de veto de la otra venta); al pedir la tarjeta, desde ahí. Sin
+     * espera, `tLlamada` (lo de antes). Una reentrada no lo mueve: cada marca se escribe una sola vez.
+     */
+    fun inicioDePreparacion(): Long = tTarjetaTrasEspera ?: tEspera?.plus(ESPERA_DEL_REVERSO_MS) ?: tLlamada
+
     /** El límite de dinero: el más temprano de los conocidos. Todos son ≥ `t0 + 60 s` del motor. `null` = todavía en preparación. */
     fun limite(enviadoEnMs: Long?): Long? = listOfNotNull(enviadoEnMs, tAutorizando, tCorte).minOrNull()?.plus(PLAZO_MS)
 }
 
 /** Para preparar y para el dinero: 60 s cada uno (esperaSesion 15 + esperaLectura 30 + 15 de margen; V20). */
 private const val PLAZO_MS = 60_000L
+
+/** 9e r5b: lo más que el motor hace esperar una venta por el reverso de la anterior (su fin de veto, 55 s), con margen. */
+private const val ESPERA_DEL_REVERSO_MS = 60_000L
 
 /** Una lectura (la libreta o el ledger): la pantalla la espera a lo más esto, y la de la libreta se repite una vez por segundo. */
 private const val LECTURA_MS = 1_000L
@@ -182,7 +198,7 @@ internal class CobroConElMotor(
         val folio = s.id.valor
         while (true) {
             // Sin `Autorizando`, el plazo de preparación (2b); con él, el del dinero. Lo que ya llegó se atiende antes del plazo.
-            val plazo = (reloj.tAutorizando ?: reloj.tLlamada) + PLAZO_MS
+            val plazo = (reloj.tAutorizando ?: reloj.inicioDePreparacion()) + PLAZO_MS
             val llegada = eventos.tryReceive().takeIf { it.isSuccess || it.isClosed }
                 ?: withTimeoutOrNull(plazo - relojMonotonico()) { eventos.receiveCatching() }
             if (llegada == null) {
@@ -197,7 +213,14 @@ internal class CobroConElMotor(
             val e = llegada.getOrNull() ?: return salida(s, reloj, flujoTerminado = llegada.exceptionOrNull() == null)
             when (e) {
                 is EventoDeCobro.Iniciado -> Unit
-                EventoDeCobro.PideTarjeta -> paso(alPaso, folio, PasoDelMotor.PideTarjeta)
+                EventoDeCobro.EsperandoReversoAnterior -> {
+                    if (reloj.tEspera == null) reloj.tEspera = relojMonotonico()
+                    paso(alPaso, folio, PasoDelMotor.TerminandoReversoAnterior)
+                }
+                EventoDeCobro.PideTarjeta -> {
+                    if (reloj.tEspera != null && reloj.tTarjetaTrasEspera == null) reloj.tTarjetaTrasEspera = relojMonotonico()
+                    paso(alPaso, folio, PasoDelMotor.PideTarjeta)
+                }
                 EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco -> {
                     if (reloj.tAutorizando == null) {
                         reloj.tAutorizando = relojMonotonico()
@@ -294,7 +317,7 @@ internal class CobroConElMotor(
  * contestó, la siguiente vuelta espera a ESA misma: a lo más una en vuelo). Decide con la tabla; al límite de dinero sin decisión,
  * «No se pudo terminar el cobro.», pero nunca sin haber intentado una lectura: si se entra con el límite ya pasado (una reentrada
  * tardía, o el flujo vivo y callado tras `Autorizando`), lee una vez, a lo más 1 s. Mientras el límite sea `null` manda el plazo
- * de preparación: a `tLlamada + 60 s` corta con
+ * de preparación: a `inicioDePreparacion() + 60 s` (`tLlamada`, si no hubo espera del reverso anterior) corta con
  * [cortar] (con `cortar = null`, sólo fija `tCorte`; sin default a propósito: cada llamada decide, y la guarda de Task 7 pasa
  * el suyo). `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
  * arrancar este folio. Con «Cobrado», `agendarPasada`; con «No se cobró» no escribe nada (el final o el compromiso ya soltaron la
@@ -336,7 +359,7 @@ private suspend fun porLaFila(
     while (true) {
         if (tardio.isCompleted) return cobrado(aprobadoDelEvento(tardio.await(), folio), agendarPasada)
         var ahora = relojMonotonico()
-        if (reloj.limite(enviadoEnMs) == null && ahora >= reloj.tLlamada + PLAZO_MS) {
+        if (reloj.limite(enviadoEnMs) == null && ahora >= reloj.inicioDePreparacion() + PLAZO_MS) {
             if (cortar != null && cortarConTope(alcanceDeLaApp, io, cortar) == ResultadoDelCorte.CORTADO) {
                 return FinalDelMotor.NoSePudo(antesDelBanco = true)
             }
@@ -344,7 +367,7 @@ private suspend fun porLaFila(
             if (reloj.tCorte == null) reloj.tCorte = ahora
         }
         // Sin límite de dinero manda el plazo de preparación, que aquí siempre está en el futuro.
-        val tope = reloj.limite(enviadoEnMs) ?: (reloj.tLlamada + PLAZO_MS)
+        val tope = reloj.limite(enviadoEnMs) ?: (reloj.inicioDePreparacion() + PLAZO_MS)
         if (leyo && ahora >= tope) return FinalDelMotor.NoSePudo(antesDelBanco = false)
         leyo = true
         val fin = if (tope > ahora) minOf(ahora + LECTURA_MS, tope) else ahora + LECTURA_MS

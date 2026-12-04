@@ -4902,6 +4902,9 @@ class PaymentViewModel @Inject constructor(
         ventaDelMotor = venta
         val final = cobro.cobrar(solicitud, reloj) { paso ->
             when (paso) {
+                // 9e r5b: todavía no se pidió la tarjeta; «Cancelar» corta sin mandar nada y regresa al monto.
+                PasoDelMotor.TerminandoReversoAnterior ->
+                    _state.value = PaymentState.Processing(TextosDelMotor.TERMINANDO_DE_DEVOLVER, cancelable = true)
                 PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total)
                 PasoDelMotor.Autorizando -> {
                     // r2 #8: lo mismo que `performOnlineAuthorization` al lanzar el cobro. Ronda 1 (C): con la pantalla muerta, no.

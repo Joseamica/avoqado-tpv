@@ -43,6 +43,7 @@ import com.jaac.avoqado_tpv.features.payment.data.SdkTokenRefreshScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
+import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantEligibility
@@ -545,6 +546,62 @@ class SinSdkConMotorTest {
             coVerify(exactly = 1) { cobro.cortar() }
             verify { delSdk wasNot Called }
         }
+    }
+
+    // ───────────── 9e r5b: la venta espera el reverso de la anterior ─────────────
+
+    /** El cobro con el motor que avisa que espera el reverso anterior y se queda ahí hasta que alguien lo corta. */
+    private fun ArmadoDelMotor.cobroQueEsperaElReverso() {
+        val fin = CompletableDeferred<FinalDelMotor>()
+        coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
+            thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.TerminandoReversoAnterior)
+            withContext(NonCancellable) { fin.await() }
+        }
+        coEvery { cobro.cortar() } coAnswers { fin.complete(FinalDelMotor.NoSeCobro); ResultadoDelCorte.CORTADO }
+    }
+
+    private fun ArmadoDelMotor.esperarLaEsperaDelReverso(): PaymentState.Processing {
+        esperar("la espera del reverso anterior") {
+            (vm.state.value as? PaymentState.Processing)?.message == TextosDelMotor.TERMINANDO_DE_DEVOLVER
+        }
+        return vm.state.value as PaymentState.Processing
+    }
+
+    @Test fun `la espera del reverso anterior se ve con su texto y cancelar regresa sin mandar nada`() = conArmado {
+        cobroQueEsperaElReverso()
+        metodoDePago()
+        vm.startPayment("100.00")
+
+        val estado = esperarLaEsperaDelReverso()
+        assertEquals("Terminando de devolver el cobro anterior\u2026", estado.message)
+        assertTrue("«Cancelar» desde el inicio", estado.cancelable)
+        assertEquals(AuthWatchdogLevel.NONE, estado.watchdogLevel) // sin colores de error
+        assertFalse(estado.esEfectivo)
+        assertFalse(estadoDelCobro.isCharging())
+
+        vm.cancelPayment()
+
+        esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+        coVerify(exactly = 1) { cobro.cortar() }
+        verify { delSdk wasNot Called }
+    }
+
+    @Test fun `el efectivo no espera el reverso de la venta anterior`() = conArmado {
+        cobroQueEsperaElReverso()
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperarLaEsperaDelReverso()
+        vm.cancelPayment()
+        esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+
+        metodoDePago()
+        vm.processCashPayment("100.00")
+
+        coVerify(timeout = 5_000) {
+            registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
+        }
+        coVerify(exactly = 1) { cobro.cobrar(any(), any(), any()) } // sólo la de tarjeta: el efectivo no pasa por el motor
+        verify { delSdk wasNot Called }
     }
 
     // ───────────── los Rulings ─────────────

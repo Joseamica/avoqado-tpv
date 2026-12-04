@@ -25,6 +25,7 @@ internal fun textoDelEvento(e: EventoDeCobro): String = when (e) {
     EventoDeCobro.PideTarjeta -> "PideTarjeta"
     EventoDeCobro.Autorizando -> "Autorizando"
     EventoDeCobro.RevisandoConElBanco -> "RevisandoConElBanco"
+    EventoDeCobro.EsperandoReversoAnterior -> "EsperandoReversoAnterior"
     is EventoDeCobro.Aprobado ->
         "Aprobado · operación ${e.operationNumber ?: "—"} · autorización ${e.autorizacion ?: "—"} · ${e.marca ?: "—"} · ${e.medio ?: "—"}"
     is EventoDeCobro.Cancelada -> "Cancelada · operación ${e.operationNumber}"

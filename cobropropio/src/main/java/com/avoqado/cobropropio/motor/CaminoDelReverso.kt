@@ -47,10 +47,16 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
             tokenNuevo(congelado.token, tope - ahora())?.let { congelado = CuerpoCongelado(congelado.cuerpo, it) }
             if (ahora() >= tope) break
         }
-        if (!enLibreta { libreta.reclamarReverso(id) }) break
-        val (clase, tokenMalo) = if (ahora() >= tope) ClaseDelReverso.NoEnviado to false else unaVuelta(congelado, salida.esperado, tope)
+        // 9e r5b: un reverso a la vez. Si la vuelta de otro no suelta antes del techo, ésta ya no sale.
+        if (withTimeoutOrNull(tope - ahora()) { unReversoALaVez.lock() } == null) break
+        val (clase, tokenMalo) = try {
+            if (!enLibreta { libreta.reclamarReverso(id) }) break
+            if (ahora() >= tope) ClaseDelReverso.NoEnviado to false else unaVuelta(congelado, salida.esperado, tope)
+        } finally {
+            unReversoALaVez.unlock()
+        }
         if (tokenMalo) {
-            tokenVencido()
+            tokenVencido(congelado.token)
             renovarToken = true
         }
         when (clase) {

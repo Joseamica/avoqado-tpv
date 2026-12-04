@@ -341,6 +341,30 @@ class CobroConElMotorTest {
         assertEquals(listOf(STATE_HOST_RESPONDIO), alAgendar) // una vez, después del commit
     }
 
+    /**
+     * 9e r5b: el motor espera el reverso de la venta anterior (hasta su fin de veto, 55 s) antes de pedir la tarjeta. La pantalla
+     * pinta la espera, y el plazo de preparación (60 s) cuenta desde que pide la tarjeta: la espera no se lo come.
+     */
+    @Test fun `el aviso de espera del reverso anterior se pinta y el plazo de preparacion cuenta desde que termina`() = runTest(prueba) {
+        guion {
+            emit(EventoDeCobro.EsperandoReversoAnterior); delay(55_000)
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(25_000)
+            enviar(); emit(EventoDeCobro.Autorizando); delay(1_000)
+            aprobar(); emit(aprobado())
+        }
+        assertTrue(enMarcha().await() is FinalDelMotor.Cobrado)
+        assertEquals(listOf(PasoDelMotor.TerminandoReversoAnterior, PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
+        assertEquals(81_000L, ahora())
+        coVerify(exactly = 0) { motor.cortar(solicitud) }
+    }
+
+    /** Con el motor callado durante la espera, la pantalla corta a los 120 s (la espera a lo más 60 s, y luego los 60 de preparar). */
+    @Test fun `la espera del reverso anterior tambien tiene tope`() = runTest(prueba) {
+        guion { emit(EventoDeCobro.EsperandoReversoAnterior); delay(600_000) }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
+        assertEquals(120_000L, ahora())
+    }
+
     @Test fun `c2 la pasada que lanza no cambia el cobrado`() = runTest(prueba) {
         guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); aprobar(); emit(aprobado()) }
         assertTrue(enMarcha(cobro(agendar = { throw IllegalStateException("prueba") })).await() is FinalDelMotor.Cobrado)

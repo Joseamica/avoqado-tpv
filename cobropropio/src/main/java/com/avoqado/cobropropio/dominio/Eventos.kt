@@ -6,6 +6,12 @@ import com.avoqado.cobropropio.admision.MotivoNoAdmitida
 public sealed interface EventoDeCobro {
     public data class Iniciado(val id: AttemptId, val identidad: Identidad, val operacion: Operacion, val importeCentavos: Long) :
         EventoDeCobro
+    /**
+     * 9e r5b: la venta espera a que termine el reverso de un intento anterior de este motor (uno que todavía puede salir o que
+     * espera su respuesta), sin tomar el lector ni la sesión, a lo más hasta el fin de veto de ese intento. No es un final ni
+     * dice nada del dinero de esta venta. Sale a lo más una vez por intento, antes de `PideTarjeta`.
+     */
+    public data object EsperandoReversoAnterior : EventoDeCobro
     public data object PideTarjeta : EventoDeCobro
     public data object Autorizando : EventoDeCobro
 
@@ -52,7 +58,7 @@ public sealed interface EventoDeCobro {
     /** Sin `else`: un evento nuevo obliga a decidir si cierra el intento. */
     public val esTerminal: Boolean
         get() = when (this) {
-            is Iniciado, PideTarjeta, Autorizando, RevisandoConElBanco -> false
+            is Iniciado, EsperandoReversoAnterior, PideTarjeta, Autorizando, RevisandoConElBanco -> false
             is Aprobado, is Cancelada, is Rechazado, is NoSalioAlBanco, NoSeCobro, is PorConfirmar, ContratoDistinto -> true
         }
 }

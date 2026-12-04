@@ -14,6 +14,8 @@ internal object TextosDelMotor {
     const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
     const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
     const val SIN_DEVOLUCIONES = "Esta terminal no hace devoluciones con tarjeta."
+    /** 9e r5b: la venta espera a que termine el reverso de la anterior (texto exacto del founder). */
+    const val TERMINANDO_DE_DEVOLVER = "Terminando de devolver el cobro anterior…"
 }
 
 /** Lo que pinta la barrera de `startPayment` cuando no deja reservar. */

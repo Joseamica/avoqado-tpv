@@ -47,6 +47,7 @@ class GuardasTest {
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(limite - ahora()) {", "reservarSesion: sólo el Mutex de la sesión, sin red"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(limite - ahora()) { candadoDeSesion.withLock { sesionConCandado", "sesionPara: el Mutex y la cadena de init; una sesión nacida se instala antes de cualquier suspensión (R3-4) y lo cortado antes no es evidencia de dinero"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { candadoDeSesion.withLock { renovarTokenConCandado", "tokenNuevo: el token se instala dentro del candado; un token perdido no es evidencia"),
+            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { candadoDeSesion.withLock { tokenParaLaVentaConCandado", "tokenParaLaVenta (9e r4 #3): igual que tokenNuevo; el token se instala dentro del candado y uno perdido no es evidencia"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { blumon.renovarToken", "renovar el token: un token perdido no es evidencia, se pide otro"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.esperaRespuesta - ahora()) { venta.await() }", "la venta sigue en su async: lo que llegue tarde lo guarda guardarRespuestaTardia"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { llamada(", "conBuzon (T9): el preflight y la cancelación; lo que el transporte leyó ya está en el buzón y se clasifica aunque venza (R3-2), con el mismo plazo que la llamada"),

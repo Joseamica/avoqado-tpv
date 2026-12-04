@@ -713,10 +713,14 @@ public class MotorDeCobro internal constructor(
                 huellaLectura = lectura.huellaDeLectura()?.let(huella::de),
             )
             // 9e r3: el token puede vencer mientras el cliente acerca la tarjeta. Si ya venció o vence antes de que la venta pueda
-            // contestar (`esperaRespuesta`), se renueva AQUÍ aunque haya un reverso pendiente: es un vencimiento real, no una
-            // renovación preventiva. Si ya lo renovó otro, se usa ése ([renovarTokenConCandado]). Sin token nuevo no sale.
+            // contestar (`esperaRespuesta`), se renueva AQUÍ. 9e r4 (Codex #1): nunca con un reverso que todavía pueda salir (la
+            // guarda de la vuelta): su última vuelta puede necesitar el candado. Ahí la venta no manda nada: «No se cobró» (el hueco
+            // del contador DUKPT es aceptable: sólo se prohíbe repetir). Mientras esta venta tiene el lector ningún otro intento
+            // sale, así que la guarda no cambia antes del candado. 9e r4 (Codex #3): el token que vio, ANTES de pedir el candado.
+            val visto = (this.sesion?.takeIf { it.material === sesion.material } ?: sesion).token
             if (tokenVencido || venceAntesDe(ahora() + relojes.esperaRespuesta)) {
-                tokenNuevo(this.sesion?.token ?: sesion.token, relojes.esperaRespuesta) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+                if (hayReversoPendiente()) return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+                tokenParaLaVenta(visto) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
             }
             val vigente = this.sesion?.takeIf { it.material === sesion.material } ?: sesion
             return Salida(vigente, cuerpo, Clasificador.Esperado(s.id, r.importeCentavos, pan, identidad.ambiente), datos, folioOriginal)
@@ -850,14 +854,35 @@ public class MotorDeCobro internal constructor(
             reservas++
             r.reservada.set(true)
         }
-        // 9e r1 (Codex #4): vencido (401/403 o su vigencia) o por vencer, se renueva ANTES de pedir la tarjeta. 9e r2 (Codex #7): por
-        // vencer, sólo sin intentos que puedan necesitar reverso (la guarda de la vuelta): su reverso puede necesitar este candado
-        // para renovar su propio token, y una renovación preventiva colgada se lo quitaría hasta su techo.
-        val renovar = tokenVencido || vencio() || porVencer() && !enLibreta {
-            libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto)
+        // 9e r1 (Codex #4): vencido (401/403 o su vigencia) o por vencer, se renueva ANTES de pedir la tarjeta. 9e r2 (Codex #7) y
+        // r4 (Codex #1): nunca con intentos que puedan necesitar reverso (la guarda de la vuelta): su reverso puede necesitar este
+        // candado para renovar su propio token. Por vencer, sigue con el de hoy; vencido, no sale (iría con un token que no sirve).
+        val vencido = tokenVencido || vencio()
+        if (vencido || porVencer()) {
+            val pendiente = hayReversoPendiente()
+            if (vencido && pendiente) return null
+            if (!pendiente && renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
         }
-        if (renovar && renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
         return sesion
+    }
+
+    /** La guarda de la vuelta: algún intento de este proceso todavía puede necesitar reverso (hasta su fin de veto). */
+    private suspend fun hayReversoPendiente(): Boolean =
+        enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }
+
+    /**
+     * 9e r4 (Codex #3): el token para la venta que ya leyó la tarjeta. Bajo el candado, si la sesión instalada ya trae otro token
+     * que el que vio ([visto]), sin 401/403 y que le alcanza hasta `ahora + esperaRespuesta`, lo usa sin pedir otro.
+     */
+    private suspend fun tokenParaLaVenta(visto: String): String? {
+        val espera = esperaDelToken(relojes.esperaRespuesta)
+        return withTimeoutOrNull(espera) { candadoDeSesion.withLock { tokenParaLaVentaConCandado(visto, espera) } }
+    }
+
+    private suspend fun tokenParaLaVentaConCandado(visto: String, espera: Long): String? {
+        val actual = sesion
+        val alcanza = !tokenVencido && !venceAntesDe(ahora() + relojes.esperaRespuesta)
+        return if (actual != null && actual.token != visto && alcanza) actual.token else renovarTokenConCandado(visto, espera)
     }
 
     /**
@@ -876,7 +901,7 @@ public class MotorDeCobro internal constructor(
         if (cerrado || reservas > 0 || ventasPidiendo.get() > 0) return
         val actual = sesion
         if (actual != null && !porVencer()) return
-        if (enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }) return
+        if (hayReversoPendiente()) return
         if (actual != null) {
             renovarTokenConCandado(actual.token, esperaDelToken(relojes.esperaSesion)) // sólo el token: las mismas llaves
             return

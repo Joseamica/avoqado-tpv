@@ -114,8 +114,8 @@ class CorteLimpioSobreLaBaseTest {
             // La fábrica de producción, con el lector doble: `any()` no sabe fabricar un `AttemptId` válido, así que va por folio.
             armado.vm.fabricaDelCobro = { motor ->
                 val folio = AttemptId(checkNotNull(armado.folio()))
-                every { lector.siguienteFolio(folio) } returns true
                 every { lector.soltarFolio(folio) } returns true
+                every { lector.leyo(folio) } returns false
                 every { lector.detener(folio) } just Runs
                 CobroConElMotor(ledger, motor, libreta, lector, armado.alcance, {})
             }

@@ -44,17 +44,12 @@ class GuardasTest {
         listOf(
             Triple("red/EnvioUnico.kt", ".callTimeout(", "el reloj del transporte: corta ANTES de tener el cuerpo completo; lo leído se entrega por alLeer y por la reanudación"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLectura)", "la lectura de la tarjeta: sin red"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(limite - ahora()) {", "reservarSesion: sólo el Mutex de la sesión, sin red"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(limite - ahora()) { candadoDeSesion.withLock { sesionConCandado", "sesionPara: el Mutex y la cadena de init; una sesión nacida se instala antes de cualquier suspensión (R3-4) y lo cortado antes no es evidencia de dinero"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { candadoDeSesion.withLock { renovarTokenConCandado", "tokenNuevo: el token se instala dentro del candado; un token perdido no es evidencia"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { candadoDeSesion.withLock { tokenParaLaVentaConCandado", "tokenParaLaVenta (9e r4 #3): igual que tokenNuevo; el token se instala dentro del candado y uno perdido no es evidencia"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { blumon.renovarToken", "renovar el token: un token perdido no es evidencia, se pide otro"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.esperaRespuesta - ahora()) { venta.await() }", "la venta sigue en su async: lo que llegue tarde lo guarda guardarRespuestaTardia"),
+            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.finDelVeto - ahora()) { venta.await() }", "la lectura tardía de la venta, hija del turno (H1): el transporte ya la cortó a los 15 s y lo leído se guarda; el tope sólo cancela un puerto que nunca contesta, para no retener el turno más allá del fin del veto"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { llamada(", "conBuzon (T9): el preflight y la cancelación; lo que el transporte leyó ya está en el buzón y se clasifica aunque venza (R3-2), con el mismo plazo que la llamada"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLibreta) { listo.await() }", "conTope (S1–S3): no envuelve red ni Room, sólo la espera de un Deferred; al vencer da lo más conservador (PorConfirmar o SIN_CONFIRMAR) y lo que llega tarde no admite ni contesta nada"),
             Triple("motor/CaminoDelReverso.kt", "withTimeoutOrNull(relojes.esperaReverso)", "una vuelta del reverso: lo que el transporte leyó ya está clasificado en el buzón (R3-2)"),
-            Triple("motor/CaminoDelReverso.kt", "withTimeoutOrNull(tope - ahora()) { unReversoALaVez.lock() }", "un reverso a la vez (9e r5b): sólo el Mutex, sin red; al vencer el techo esa vuelta ya no sale (alPlazo)"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(hasta - ahora()) { cambios.first", "la espera del reverso anterior (9e r5b): sólo un aviso en memoria, sin red ni Room; al vencer vuelve a mirar"),
             Triple("servidor/ReversoDelServidorHttp.kt", "withTimeoutOrNull(espera) { credencial.renovar", "renovar el JWT tras un 401 de /resultado: la app guarda el nuevo; perderlo no pierde evidencia (v5 §2.5)"),
             Triple("servidor/ReversoDelServidorHttp.kt", "llamada.timeout().timeout(", "red de seguridad de OkHttp, del mismo largo que el reloj de quien pide"),
             Triple("servidor/ReversoDelServidorHttp.kt", "withTimeoutOrNull(espera) { enCurso() } ?: llegada.get()", "/resultado (R4-4): al vencer sale el código que llegó (r2 familia B)"),
@@ -260,7 +255,7 @@ class GuardasTest {
         for ((nombre, cerrados) in listOf(
             "com.avoqado.cobropropio.cripto.Dukpt" to listOf("llaveDeTransaccion", "cifrarTrack2", "llaveDeDatos", "tdes", "getCEROS", "CEROS"),
             // 3ª parte (Codex r23): los `internal` que Java todavía veía.
-            "com.avoqado.cobropropio.motor.MotorDeCobro" to listOf("tokenNuevo"),
+            "com.avoqado.cobropropio.motor.MotorDeCobro" to listOf("renovarTokenConTurno", "tokenVencido"),
             "com.avoqado.cobropropio.red.EnvioUnico" to listOf("getBase"),
             "com.avoqado.cobropropio.red.Respuesta\$Http" to listOf("apariciones"),
             "com.avoqado.cobropropio.blumon.TokenDeBlumon" to listOf("getValor", "valor"),

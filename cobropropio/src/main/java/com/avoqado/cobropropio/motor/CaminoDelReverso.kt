@@ -37,28 +37,24 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
     }
 
     // D. Cada vuelta: plazo ⇒ reclamo durable ⇒ plazo ⇒ POST ⇒ clasificación, y su cierre en una transacción. El cuerpo es
-    // siempre el congelado; sólo el token cambia si una vuelta contestó 401/403 y se pudo renovar a tiempo.
+    // siempre el congelado; sólo el token cambia (T5/H5). Con el turno de la venta tomado: ningún otro reverso sale a la vez.
+    queHaceElTurno = MotorDeCobro.QueHace.REVERSANDO
     var congelado = salida.congelado
-    // Si la venta misma contestó 401/403, ya la primera vuelta pide token nuevo; si no, sale con el congelado.
-    var renovarToken = r.ventaConTokenMalo
     while (ahora() < tope) {
-        if (renovarToken) {
-            renovarToken = false
-            tokenNuevo(congelado.token, tope - ahora())?.let { congelado = CuerpoCongelado(congelado.cuerpo, it) }
-            if (ahora() >= tope) break
+        // H5: antes de CADA vuelta, el token de la cabecera nunca es uno que ya contestó 401/403. Si no hay uno bueno, esta vuelta
+        // no sale ni cuenta (no reclama), y la siguiente lo vuelve a intentar mientras quede plazo. El cuerpo y el KSN no cambian.
+        if (tokenRechazado(congelado.token)) {
+            val nuevo = renovarTokenConTurno(congelado.token, esperaDelToken(tope - ahora()))
+            if (nuevo == null || tokenRechazado(nuevo)) {
+                if (ahora() + relojes.pausaEntreReversos >= tope) break
+                delay(relojes.pausaEntreReversos)
+                continue
+            }
+            congelado = CuerpoCongelado(congelado.cuerpo, nuevo)
         }
-        // 9e r5b: un reverso a la vez. Si la vuelta de otro no suelta antes del techo, ésta ya no sale.
-        if (withTimeoutOrNull(tope - ahora()) { unReversoALaVez.lock() } == null) break
-        val (clase, tokenMalo) = try {
-            if (!enLibreta { libreta.reclamarReverso(id) }) break
-            if (ahora() >= tope) ClaseDelReverso.NoEnviado to false else unaVuelta(congelado, salida.esperado, tope)
-        } finally {
-            unReversoALaVez.unlock()
-        }
-        if (tokenMalo) {
-            tokenVencido(congelado.token)
-            renovarToken = true
-        }
+        if (!enLibreta { libreta.reclamarReverso(id) }) break
+        val (clase, tokenMalo) = if (ahora() >= tope) ClaseDelReverso.NoEnviado to false else unaVuelta(congelado, salida.esperado, tope)
+        if (tokenMalo) tokenVencido(congelado.token)
         when (clase) {
             is ClaseDelReverso.Confirmado -> {
                 enLibreta { libreta.cerrarVuelta(id, clase, ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO) }

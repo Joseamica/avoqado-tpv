@@ -81,6 +81,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -657,6 +658,26 @@ class SinSdkConMotorTest {
         verify { delSdk wasNot Called }
     }
 
+    /** H4: el vigía de 60 s arranca en el toque; si la preparación no llega al motor, a los 60 s «No se pudo preparar el cobro.». */
+    @Test fun `la preparacion que no llega al motor vence a los 60 s del toque`() = conArmado {
+        coEvery { motorDelProceso.motor(any()) } coAnswers { awaitCancellation() }
+        metodoDePago()
+        vm.startPayment("100.00")
+        coVerify(timeout = 5_000) { motorDelProceso.motor(any()) }
+        principal.scheduler.advanceTimeBy(59_000)
+        Thread.sleep(100)
+        assertFalse(vm.state.value is PaymentState.Error)
+        principal.scheduler.advanceTimeBy(2_000)
+        val error = esperarError()
+        assertEquals(TextosDelMotor.NO_SE_PUDO_PREPARAR, error.message)
+        assertFalse(error.canRetry)
+        assertTrue(error.showCashFallback)
+        esperar("sin cobro en curso") { !vm.isPaymentInProgress.value }
+        sinFila()
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+        verify { delSdk wasNot Called }
+    }
+
     @Test fun `con el motor sin armar se ve no se pudo preparar y el efectivo cobra con su propio folio`() = conArmado {
         coEvery { motorDelProceso.motor(any()) } returns null
         metodoDePago()
@@ -732,6 +753,8 @@ internal class ArmadoDelMotor(
         coEvery { l.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { filas.add(firstArg()); true }
         coEvery { l.markKernelEntered(any()) } returns true
         coEvery { l.markDiscardedBeforeCharge(any(), any()) } coAnswers { firstArg<String>() in filas }
+        // Como el ledger real: sin fila abierta, `null` (el relajado daría una fila de mentira).
+        coEvery { l.leerIntento(any()) } coAnswers { if (firstArg<String>() in filas) mockk(relaxed = true) else null }
         coEvery { l.cercaDeSolicitud(any()) } returns CercaDeSolicitud.LIBRE
         coEvery { l.iniciarEjecucionNoTarjeta(any()) } returns CercaDeSolicitud.LIBRE
         coEvery { l.retencionDelAparato() } returns null
@@ -780,8 +803,11 @@ internal class ArmadoDelMotor(
 
     private val terminalConfig: TerminalConfigRepository = mockk(relaxed = true) { every { getCachedConfig() } answers { config } }
 
+    /** El `Main` del VM: sus `delay` son virtuales y sólo avanzan si una prueba mueve [principal]`.scheduler` (H4). */
+    val principal = UnconfinedTestDispatcher()
+
     init {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(principal)
         mockkObject(TerminalConfig)
         every { TerminalConfig.serialNumber } returns SERIE_FISICA
         every { TerminalConfig.brand } returns "PAX"

@@ -17,6 +17,7 @@ import com.paxsz.module.emv.process.enums.TransResultEnum
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -98,8 +99,9 @@ internal data class Informe(
  * El lector sin contacto de la PAX para el motor (bloque 4-L · L-c). Prepara con el importe REAL y sondea SÓLO el lector sin
  * contacto. El kernel lee, y el adaptador entrega los tags CRUDOS: la admisión es del motor. Un solo hilo es dueño de la PAX.
  *
- * `leer` no recibe el folio (`LectorDeTarjeta`): quien cobra llama [siguienteFolio] antes de cada `cobrar`, y ese folio es el
- * ÚNICO dueño del lector hasta que su `leer` cierra (o [soltarFolio], si el motor no llegó a leer). Fases bajo [candado]:
+ * `leer` no recibe el folio (`LectorDeTarjeta`): el motor lo reserva con [reservar] ya con el turno del banco tomado (H7; la
+ * lectura seca del laboratorio, con [siguienteFolio]), y ese folio es el ÚNICO dueño del lector hasta que su `leer` cierra (o
+ * [soltar], si el motor no llegó a leer). Fases bajo [candado]:
  * `APUNTADO → PREPARANDO → SONDEANDO → CERRANDO → CERRADO`. El informe sale DESPUÉS de cerrar el lector y de soltar al dueño.
  *
  * [detener] y la cancelación de `leer` (el motor dejó de esperar) marcan al dueño. El adaptador no INICIA el sondeo de un folio
@@ -124,6 +126,16 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
 
     /** El dueño del lector, bajo [candado]: desde [siguienteFolio] hasta que su `leer` cerró, o hasta [soltarFolio]. */
     private var turno: Turno? = null
+
+    /** Sube cada vez que el lector queda sin dueño: [reservar] espera con él. */
+    private val libre = MutableStateFlow(0L)
+
+    /**
+     * H7, bajo [candado]: los folios detenidos (su reserva ya no se confirma: CORTADA) y los que empezaron a leer (LEYENDO; los
+     * demás nunca abrieron la PAX). ponytail: los últimos 16 de cada uno; un folio más viejo ya terminó hace mucho.
+     */
+    private val cortados = ultimos<AttemptId>()
+    private val leidos = ultimos<AttemptId>()
 
     /**
      * Un cierre que falló y que el siguiente intento reintenta antes de preparar. Lo toca el hilo del lector mientras hay un dueño,
@@ -157,16 +169,50 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     fun soltarFolio(folio: AttemptId): Boolean = synchronized(candado) {
         val t = turno
         if (t == null || t.folio != folio || t.fase != Fase.APUNTADO) return false
-        turno = null
+        sinDueno()
         true
     }
 
     /**
-     * Sin esperar y sólo al dueño: lo marca (ya no sondeará y, si ya leyó, no entrega la lectura, también durante el cierre); en
-     * `SONDEANDO` (sondeo, kernel o tags) además ordena `stopPolling`. A otro folio no le hace nada.
+     * T7/H7: la reserva que pide el motor con el turno del banco ya tomado. Espera a que el lector quede sin dueño (el cierre de la
+     * lectura anterior); un folio ya detenido no se confirma (`false`). Si el motor deja de esperar, nada queda tomado.
+     */
+    override suspend fun reservar(folio: AttemptId): Boolean {
+        while (true) {
+            val visto = libre.value
+            synchronized(candado) {
+                if (folio in cortados) return false
+                if (turno?.folio == folio) return true
+                if (siguienteFolio(folio)) return true
+            }
+            libre.first { it != visto }
+        }
+    }
+
+    /** El motor terminó ese folio sin leer: igual que [soltarFolio]; idempotente. */
+    override fun soltar(folio: AttemptId) {
+        soltarFolio(folio)
+    }
+
+    /** H7: si ese folio llegó a abrir la PAX (si no, su regreso del lector no espera ningún informe). */
+    fun leyo(folio: AttemptId): Boolean = synchronized(candado) { folio in leidos }
+
+    /**
+     * Sin esperar: marca al dueño (ya no sondeará y, si ya leyó, no entrega la lectura, también durante el cierre); en
+     * `SONDEANDO` (sondeo, kernel o tags) además ordena `stopPolling`. Si ese folio todavía no es dueño, su reserva ya no se
+     * confirmará (H7). A otro folio no le hace nada.
      */
     fun detener(folio: AttemptId) {
-        synchronized(candado) { turno?.takeIf { it.folio == folio }?.let { parar(it) } }
+        synchronized(candado) {
+            cortados[folio] = Unit
+            turno?.takeIf { it.folio == folio }?.let { parar(it) }
+        }
+    }
+
+    /** Bajo [candado]. */
+    private fun sinDueno() {
+        turno = null
+        libre.value++
     }
 
     /** Bajo [candado]: marca al dueño, y ordena `stopPolling` sólo en `SONDEANDO` (sondeo, kernel o tags). */
@@ -189,7 +235,9 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     }
 
     override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
-        val t = synchronized(candado) { turno?.takeIf { it.fase == Fase.APUNTADO }?.also { it.fase = Fase.PREPARANDO } }
+        val t = synchronized(candado) {
+            turno?.takeIf { it.fase == Fase.APUNTADO }?.also { it.fase = Fase.PREPARANDO; leidos[it.folio] = Unit }
+        }
         if (t == null) {
             ultimo.value = Hoja().apply { causa = Causa.SIN_FOLIO }.informe(null)
             return ResultadoDeLectura.Cancelada
@@ -247,7 +295,7 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
             }
             // Se suelta ANTES de publicar: quien escucha `informes` puede correr aquí mismo, en este hilo y bajo este candado
             // (reentrante), y debe encontrar libre el lector, no a un dueño que ya terminó y cuyo resultado ya se decidió.
-            if (turno === t) turno = null // el dueño se suelta con su cierre ya resuelto
+            if (turno === t) sinDueno() // el dueño se suelta con su cierre ya resuelto
             ultimo.value = h.informe(t.folio)
             resultado
         }
@@ -318,6 +366,10 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         h.cierre = if (h.fallasDelCierre.isEmpty()) Cierre.ACREDITADO else Cierre.SIN_ACREDITAR
         cierrePendiente = h.fallasDelCierre.isNotEmpty()
     }
+}
+
+private fun <T> ultimos() = object : LinkedHashMap<T, Unit>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<T, Unit>?) = size > 16
 }
 
 /** El código de `Cortada` cuando la PAX no dio uno (sin red, sin venta, sondeo raro, cierre pendiente, error). Ningún `RetCode` lo usa. */

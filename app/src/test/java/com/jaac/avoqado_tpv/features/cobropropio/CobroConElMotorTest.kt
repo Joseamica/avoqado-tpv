@@ -146,8 +146,8 @@ class CobroConElMotorTest {
         ledger = PaymentAttemptLedger(dao, mockk(relaxed = true))
         espia = spyk(ledger)
         // Sólo con el folio de la prueba: el cobro nunca toca otro (y `any()` no sabe fabricar un `AttemptId` válido).
-        every { lector.siguienteFolio(solicitud.id) } returns true
         every { lector.soltarFolio(solicitud.id) } returns true
+        every { lector.leyo(solicitud.id) } returns true
         every { lector.detener(solicitud.id) } just Runs
         every { lector.cerrarPendiente() } returns CierrePendiente.NO_SE_ABRIO
         every { lector.informes } returns informes
@@ -274,15 +274,16 @@ class CobroConElMotorTest {
         assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
         app().let { assertEquals(STATE_DESCARTADA, it.state); assertEquals("motor_barrera", it.lastError) }
         verify(exactly = 0) { motor.cobrar(solicitud) }
-        verify(exactly = 0) { lector.siguienteFolio(solicitud.id) }
         assertTrue(pintados.isEmpty())
     }
 
-    @Test fun `l el lector se aparta antes del motor y se suelta al salir`() = runTest(prueba) {
+    /** T7/H7: la app ya no aparta el lector antes del motor (lo reserva el motor con el turno); al salir lo suelta. */
+    @Test fun `l la app no aparta el lector y lo suelta al salir`() = runTest(prueba) {
         guion { anotar(); rechazar(); emit(rechazado) }
         enMarcha().await()
         alTerminarElAlcance()
-        verifyOrder { lector.siguienteFolio(solicitud.id); motor.cobrar(solicitud); lector.soltarFolio(solicitud.id) }
+        verify(exactly = 0) { lector.siguienteFolio(solicitud.id) }
+        verifyOrder { motor.cobrar(solicitud); lector.soltarFolio(solicitud.id) }
     }
 
     @Test fun `l2 el motor que lanza tambien suelta el lector y corta a los 60 s`() = runTest(prueba) {
@@ -292,16 +293,6 @@ class CobroConElMotorTest {
         coVerify(exactly = 1) { motor.cortar(solicitud) }
         alTerminarElAlcance()
         verify(exactly = 1) { lector.soltarFolio(solicitud.id) }
-    }
-
-    @Test fun `l3 con el lector ocupado no llama al motor y relee`() = runTest(prueba) {
-        every { lector.siguienteFolio(solicitud.id) } returns false
-        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
-        app().let { assertEquals(STATE_DESCARTADA, it.state); assertEquals("motor_lector_ocupado", it.lastError) }
-        coVerify(exactly = 1) { espia.markKernelRefused(folio, "motor_lector_ocupado") }
-        coVerify(exactly = 1) { espia.leerIntento(folio) }
-        verify(exactly = 0) { motor.cobrar(solicitud) }
-        verify(exactly = 0) { lector.soltarFolio(solicitud.id) }
     }
 
     @Test fun `o negativo cuya marca no entro no dice no se cobro`() = runTest(prueba) {
@@ -341,28 +332,30 @@ class CobroConElMotorTest {
         assertEquals(listOf(STATE_HOST_RESPONDIO), alAgendar) // una vez, después del commit
     }
 
-    /**
-     * 9e r5b: el motor espera el reverso de la venta anterior (hasta su fin de veto, 55 s) antes de pedir la tarjeta. La pantalla
-     * pinta la espera, y el plazo de preparación (60 s) cuenta desde que pide la tarjeta: la espera no se lo come.
-     */
-    @Test fun `el aviso de espera del reverso anterior se pinta y el plazo de preparacion cuenta desde que termina`() = runTest(prueba) {
+    /** T4: la espera del turno se pinta con su texto, y cuenta DENTRO de los 60 s de preparación, desde el toque. */
+    @Test fun `la espera del turno se pinta y cuenta dentro del plazo de preparacion`() = runTest(prueba) {
         guion {
-            emit(EventoDeCobro.EsperandoReversoAnterior); delay(55_000)
-            anotar(); emit(EventoDeCobro.PideTarjeta); delay(25_000)
+            emit(EventoDeCobro.EsperandoElTurno); delay(10_000)
+            emit(EventoDeCobro.EsperandoReversoAnterior); delay(30_000)
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(15_000)
             enviar(); emit(EventoDeCobro.Autorizando); delay(1_000)
             aprobar(); emit(aprobado())
         }
         assertTrue(enMarcha().await() is FinalDelMotor.Cobrado)
-        assertEquals(listOf(PasoDelMotor.TerminandoReversoAnterior, PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
-        assertEquals(81_000L, ahora())
+        assertEquals(
+            listOf(PasoDelMotor.EsperandoElTurno, PasoDelMotor.TerminandoReversoAnterior, PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando),
+            pintados,
+        )
+        assertEquals(56_000L, ahora())
         coVerify(exactly = 0) { motor.cortar(solicitud) }
     }
 
-    /** Con el motor callado durante la espera, la pantalla corta a los 120 s (la espera a lo más 60 s, y luego los 60 de preparar). */
-    @Test fun `la espera del reverso anterior tambien tiene tope`() = runTest(prueba) {
+    /** T4: con el motor callado esperando el turno, la pantalla corta a los 60 s del toque, no después. */
+    @Test fun `la espera del turno no alarga el plazo de preparacion`() = runTest(prueba) {
         guion { emit(EventoDeCobro.EsperandoReversoAnterior); delay(600_000) }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
-        assertEquals(120_000L, ahora())
+        assertEquals(60_000L, ahora())
+        coVerify(exactly = 1) { motor.cortar(solicitud) }
     }
 
     @Test fun `c2 la pasada que lanza no cambia el cobrado`() = runTest(prueba) {

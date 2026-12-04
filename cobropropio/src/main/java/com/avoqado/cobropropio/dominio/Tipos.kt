@@ -114,8 +114,18 @@ public sealed interface ResultadoDeLectura {
 }
 
 public interface LectorDeTarjeta {
+    /**
+     * T7/H7: la reserva FÍSICA del lector para [folio], que el motor pide ya con el turno del banco tomado y antes de [leer]. Suspende
+     * hasta que quien maneja el lector la confirma; `false` = no se puede (está ocupado o ese folio ya se cortó). Si el motor
+     * cancela esta espera (un corte), la reserva no queda tomada: una confirmación tardía de un folio cortado se suelta sola.
+     */
+    public suspend fun reservar(folio: AttemptId): Boolean = true
+
     /** `espera` en milisegundos; al vencer regresa `Vencida`. */
     public suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura
+
+    /** Suelta la reserva de [folio] que no llegó a leer (después de leer, el lector se suelta solo). Idempotente. */
+    public fun soltar(folio: AttemptId) {}
 }
 
 public interface Red {

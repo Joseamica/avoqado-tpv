@@ -42,14 +42,6 @@ public interface LibretaDao {
     @Query("SELECT rowid FROM intentos WHERE reporte = 'PENDIENTE' ORDER BY rowid")
     public fun rowidsPendientesDeReporte(): List<Long>
 
-    @Query(
-        // Un ENVIADO cuenta, igual que un reverso abierto, sólo hasta su t0 + techo (r1 R1-5 b); el motor pasa el techo del
-        // reverso más una vuelta (r2 familia E).
-        """SELECT EXISTS(SELECT 1 FROM intentos WHERE procesoId = :proceso AND enviadoEnMs + :techo > :ahora AND
-        (estado = 'ENVIADO' OR reverso IN ('COMPROMETIDO', 'RECLAMADO', 'NO_CONCLUYENTE')))""",
-    )
-    public fun hayQuePuedenNecesitarReverso(proceso: String, ahora: Long, techo: Long): Boolean
-
     /**
      * De otro proceso, o de éste sin intento vivo (r1 R1-5 c), que no esté [CERRADA]. Con valores conocidos es el mismo filtro
      * de antes; un valor desconocido entra, y `Libreta.legible` lo salta (I3).

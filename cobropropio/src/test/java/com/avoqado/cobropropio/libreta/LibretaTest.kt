@@ -534,46 +534,6 @@ class LibretaTest {
         assertEquals(EstadoDelReversoEnServidor.REVERSED, l.buscar(v.id())!!.estadoEnServidor)
     }
 
-    // ---- quién puede necesitar reverso ----
-
-    @Test fun `hay intentos que pueden necesitar reverso`() {
-        val l = libreta()
-        val techo = 45_000L
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj, techo))
-        val v = enviada(l)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj, techo))
-        assertEquals(Arbitraje.Comprometido, l.comprometerAReversar(v.id()))
-        soltarALaCajera(l, v)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo - 1, techo))
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo, techo))
-
-        val aprobadaYa = aprobada(l)
-        assertEquals(EstadoDelIntento.APROBADO, l.buscar(aprobadaYa.id())!!.estado)
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo, techo))
-    }
-
-    private fun soltarALaCajera(l: Libreta, v: IntentoEntity) {
-        // La cajera ya se fue (G): la fila pasa a NO_SE, pero el reverso sigue vivo hasta el techo.
-        assertEquals(EstadoDelIntento.NO_SE, l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }!!.estado)
-    }
-
-    /** R1-5 (b): un ENVIADO cuenta sólo hasta su t0 + techo, igual que un reverso abierto (sus datos de tarjeta eran de RAM). */
-    @Test fun `un ENVIADO pasado el techo no veta la renovacion de llaves`() {
-        val l = libreta()
-        val techo = 45_000L
-        val v = enviada(l)
-        assertEquals(EstadoDelIntento.ENVIADO, l.buscar(v.id())!!.estado)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo - 1, techo))
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo, techo))
-    }
-
-    @Test fun `filas de otro proceso no bloquean la renovacion`() {
-        val l = libreta()
-        enviada(l)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj, 45_000))
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(UUID.randomUUID().toString(), reloj, 45_000))
-    }
-
     // ---- el arranque después de un apagón ----
 
     @Test fun `recuperar no reusa contador y deja por confirmar`() {
@@ -1034,15 +994,5 @@ class LibretaTest {
         assertEquals("fila ilegible", e.message)
         assertNull(e.cause)
         assertFalse(e.toString(), "VALORDANADO" in e.toString())
-    }
-
-    /** D3: la consulta del veto es SQL (no lee filas) y sólo cuenta el proceso actual. Pasa hoy: fija la decisión. */
-    @Test fun `una fila ilegible de otro proceso no veta la renovacion de llaves`() {
-        var l = libreta()
-        val v = enviada(l)
-        l.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET marca = 'DISCOVER' WHERE attemptId = ?", arrayOf(v.attemptId))
-        val nuevo = UUID.randomUUID().toString()
-        l = reabrir(l, proceso = nuevo)
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(nuevo, reloj, 45_000))
     }
 }

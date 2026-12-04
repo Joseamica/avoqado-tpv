@@ -566,7 +566,7 @@ class RecorridoSandboxTest {
         is EventoDeCobro.NoSalioAlBanco -> "NoSalioAlBanco(${e.motivo}, ${e.admision})"
         is EventoDeCobro.PorConfirmar -> "PorConfirmar"
         is EventoDeCobro.Cancelada -> "Cancelada(${e.operationNumber})"
-        EventoDeCobro.EsperandoReversoAnterior, EventoDeCobro.PideTarjeta, EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco,
+        EventoDeCobro.EsperandoReversoAnterior, EventoDeCobro.EsperandoElTurno, EventoDeCobro.PideTarjeta, EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco,
         EventoDeCobro.NoSeCobro,
         EventoDeCobro.ContratoDistinto -> e.toString()
     }

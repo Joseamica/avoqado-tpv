@@ -49,22 +49,21 @@ import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformWhile
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
@@ -170,33 +169,40 @@ public class MotorDeCobro internal constructor(
      */
     internal var topeDeLapidas = 512
 
-    private val lectorOcupado = Mutex()
-
     /**
-     * 9e r5b (el rumbo del founder, 3-dic): una sola cosa a la vez con el banco. Sube con cada retiro y cada corte: la venta que
-     * espera el reverso de otra ([esperarReversoAnterior]) despierta con él para volver a mirar.
+     * 9e, el turno del banco (rumbo A del founder, 3-dic): UNA sola cosa a la vez con Blumon, con UN dueño. Lo toma el trabajo
+     * financiero de cada intento ([correr]) antes de la sesión y del lector, y lo suelta cuando ese trabajo termina: su final
+     * (aprobada, rechazada, no salió, REVERSADA o NO_SE con los envíos agotados), una excepción o el cierre del motor. Los relojes
+     * de +30 y +55 sólo avisan: nunca lo sueltan. [calentar] (la vuelta del proceso) sólo con `tryLock`. Toda lectura y escritura
+     * de la sesión ([sesion], [venceEn], [renovarLlaves], [tokensMalos]) pasa con el turno tomado: hay un solo escritor.
      */
-    private val cambios = MutableStateFlow(0L)
+    internal val turnoDelBanco = Mutex()
 
-    /** 9e r5b: los reversos salen de uno en uno (`CaminoDelReverso.kt`). */
-    internal val unReversoALaVez = Mutex()
+    /** T8: qué hace la dueña del turno; la venta que espera sólo dice «Terminando de devolver…» si la dueña reversa. */
+    internal enum class QueHace { VENTA, REVERSANDO, PREPARANDO }
 
-    // La sesión de Blumon: una por motor y una sola renovación en vuelo (el candado). Las LLAVES nunca se renuevan con una
-    // reserva viva; el TOKEN sí, porque no toca la base DUKPT ni el contador.
-    private val candadoDeSesion = Mutex()
+    @Volatile internal var queHaceElTurno: QueHace? = null
+
+    /** H2: los cortes de folios que todavía no tienen `Registro`, bajo [monitorDeAdmision]: su alta nace cortada. */
+    private val cortesSinRegistro = HashSet<AttemptId>()
+
+    // La sesión de Blumon: una por motor. Sólo con el turno tomado.
     @Volatile private var sesion: SesionBlumon? = null
     @Volatile private var renovarLlaves = false
+
     /**
-     * 9e r5b (Codex r5 #5): el token con que salió la petición que contestó 401/403. Sólo invalida la sesión mientras SIGA
-     * instalado ([tokenEsMalo]); un 401 atrasado de un token que ya se reemplazó no toca el nuevo.
+     * T5: los tokens con que salió una petición que contestó 401/403. Sólo crece, así que el orden en que llegan las respuestas da
+     * igual; ninguna respuesta lo saca. Sólo con el turno tomado.
+     * ponytail: guarda los últimos 16 (A2): uno más viejo ya no puede volver a instalarse, porque cada renovación trae uno nuevo.
      */
-    @Volatile private var tokenMalo: String? = null
+    private val tokensMalos = object : LinkedHashMap<String, Unit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?) = size > 16
+    }
+
     /** [fondo] terminó: ninguna sesión nueva se instala (R2-5). */
     @Volatile private var cerrado = false
     /** 9e r1 (Codex #4): cuándo vence el token de [sesion] (reloj `ahora`); `null` si Blumon no mandó su vigencia. */
     @Volatile private var venceEn: Long? = null
-    /** Cuántas ventas piden sesión ahora: con alguna, la calentada que todavía no empezó ya no empieza. */
-    private val ventasPidiendo = AtomicInteger(0)
 
     init {
         // R2-5: con `fondo` terminado (cancelado y sus hijos ya cerrados) ya nadie usa la sesión: se borra su material y no se
@@ -208,10 +214,6 @@ public class MotorDeCobro internal constructor(
             sesion = null
         }
     }
-    private var reservas = 0
-
-    /** Sólo las pruebas lo leen (r2 R2-7). */
-    internal val reservasDeSesion: Int get() = reservas
 
     private val tardias = MutableSharedFlow<Pair<AttemptId, EventoDeCobro>>(
         extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -242,16 +244,10 @@ public class MotorDeCobro internal constructor(
         /** El de la venta; el de una cancelación sale de la fila de su original al anotarla (0 mientras no se sabe). */
         @Volatile var importeCentavos: Long = (solicitud as? SolicitudDeVenta)?.importeCentavos ?: 0
         val historia = MutableStateFlow<List<EventoDeCobro>>(emptyList())
-        val reservada = AtomicBoolean(false)
         @Volatile var enviado = false
-        /** La venta contestó 401/403: su reverso pide token nuevo desde la primera vuelta (el congelado ya se probó malo). */
-        @Volatile var ventaConTokenMalo = false
 
-        /**
-         * 9e r5b: hasta cuándo esta VENTA puede estar mandando un reverso o esperando su respuesta (su fin de veto). Se fija con el
-         * lector todavía tomado, justo antes de soltarlo para salir, y se corrige con su t0. `null` = no salió ni va a salir.
-         */
-        @Volatile var vetoHasta: Long? = null
+        /** H2: lo que este intento espera y [cortar] despierta (el turno o la reserva del lector); `null` = no espera nada. */
+        @Volatile var espera: Job? = null
 
         /** Regla N (v3.1): `true` SÓLO cuando su PROPIO `INSERT` de `anotar` quedó confirmado. */
         @Volatile var anotado = false
@@ -423,7 +419,8 @@ public class MotorDeCobro internal constructor(
             intentos[s.id]?.let { return Adjuntar(it) }
             if (leida == null || leida.isFailure) return Contestar(PorConfirmar(importeDe(s)))
             leida.getOrNull()?.let { return Contestar(contestarDesdeLaFila(it, s)) }
-            return Arrancar(Registro(s).also { intentos[s.id] = it })
+            // H2: un corte que llegó antes que su `Registro` lo deja nacer cortado: no espera el turno ni pide la tarjeta.
+            return Arrancar(Registro(s).also { if (cortesSinRegistro.remove(s.id)) it.pedirCortar(); intentos[s.id] = it })
         }
     }
 
@@ -452,21 +449,17 @@ public class MotorDeCobro internal constructor(
      * sin lápida. Al pasar [topeDeLapidas] se borra la más vieja, nunca con una admisión en vuelo (v3.1: el tope es blando).
      */
     private fun retirar(r: Registro) {
-        try {
-            if (r.ajeno) {
-                intentos.remove(r.id, r)
-                return
+        if (r.ajeno) {
+            intentos.remove(r.id, r)
+            return
+        }
+        synchronized(monitorDeAdmision) {
+            r.retirado = true
+            lapidas.addLast(r)
+            while (lapidas.size > topeDeLapidas && admisionesEnVuelo.get() == 0) {
+                val vieja = lapidas.removeFirst()
+                intentos.remove(vieja.id, vieja)
             }
-            synchronized(monitorDeAdmision) {
-                r.retirado = true
-                lapidas.addLast(r)
-                while (lapidas.size > topeDeLapidas && admisionesEnVuelo.get() == 0) {
-                    val vieja = lapidas.removeFirst()
-                    intentos.remove(vieja.id, vieja)
-                }
-            }
-        } finally {
-            cambios.update { it + 1 } // 9e r5b: la venta que esperaba a este intento vuelve a mirar
         }
     }
 
@@ -559,14 +552,18 @@ public class MotorDeCobro internal constructor(
      * folio se admite lo arbitra `anotar` (insertar-si-no-existe), y el intento termina con `NoSalioAlBanco`.
      */
     public suspend fun cortar(s: Solicitud): ResultadoDelCorte {
-        val r = intentos[s.id]
+        // H2, en este orden: el veto en memoria (aunque el folio todavía no tenga `Registro`; su alta nace cortada), despertar lo
+        // que espera (el turno o la reserva del lector) y el veto durable. Si el envío ya ganó, el trabajo sigue siendo suyo.
+        val r = synchronized(monitorDeAdmision) { intentos[s.id] ?: null.also { cortesSinRegistro += s.id } }
         if (r != null) {
             if (r.retirado) return ResultadoDelCorte.SIN_INTENTO_VIVO // una lápida: ese folio ya terminó
             if (!r.pedirCortar()) return ResultadoDelCorte.YA_SALIO
-            cambios.update { it + 1 } // 9e r5b: si esperaba el reverso de otra, sale de la espera en el acto
+            r.espera?.cancel()
         }
-        val vetado = conTope { antesDeVetar(s.id); enLibreta { libreta.vetarPorCorte(nuevaFila(r?.solicitud ?: s)) } }
-            ?.getOrNull() ?: return ResultadoDelCorte.SIN_CONFIRMAR
+        val escrito = conTope { antesDeVetar(s.id); enLibreta { libreta.vetarPorCorte(nuevaFila(r?.solicitud ?: s)) } }
+        // Con la fila escrita (o en otro estado), la libreta ya arbitra el alta: la memoria se suelta. Sin confirmar, se queda.
+        if (escrito?.isSuccess == true) synchronized(monitorDeAdmision) { cortesSinRegistro -= s.id }
+        val vetado = escrito?.getOrNull() ?: return ResultadoDelCorte.SIN_CONFIRMAR
         if (vetado) return ResultadoDelCorte.CORTADO
         // v3.1: la fila ya estaba en otro estado; si mientras tanto un intento de este folio pasó su punto, ya salió.
         return if (intentos[s.id]?.pasoElPunto() == true) ResultadoDelCorte.YA_SALIO else ResultadoDelCorte.SIN_INTENTO_VIVO
@@ -606,32 +603,19 @@ public class MotorDeCobro internal constructor(
 
     private suspend fun correr(r: Registro) {
         try {
-            val salida = antesDeSalir(r) ?: return
-            antesDelPuntoSinRetorno()
-            // R4-2: el punto de no retorno vive en memoria (un CAS). Un corte que ganó antes gana siempre, con su veto durable.
-            if (!r.pasarElPuntoSinRetorno()) {
-                enLibreta { libreta.vetarPorCorte(nuevaFila(r.solicitud)) }
-                return emitirFila(r)
+            val anotada = anotarLaFila(r) ?: return
+            if (!red.hayRed()) return noSalio(r, MotivoNoSalio.SIN_RED).let {}
+            if (r.cortado() || !tomarElTurno(r)) return noSalio(r, MotivoNoSalio.INTERRUMPIDO).let {}
+            // T1/H1: el trabajo financiero es un `coroutineScope` con el turno tomado: la lectura de la venta, su respuesta tardía y
+            // el reverso son hijos suyos, y el turno se suelta cuando terminan todos (también por excepción). Lo que sigue al final
+            // durable fuera de la fila (el reporte a Avoqado, el aviso de +30) corre en `fondo`.
+            try {
+                queHaceElTurno = QueHace.VENTA
+                coroutineScope { trabajoFinanciero(r, anotada.folioOriginal) }
+            } finally {
+                queHaceElTurno = null
+                turnoDelBanco.unlock()
             }
-            val t0 = ahora()
-            if (r.solicitud is SolicitudDeVenta) {
-                r.vetoHasta = t0 + relojes.finDelVeto
-                if (!enLibreta { libreta.marcarEnviado(r.id, t0, salida.datos) }) return emitirFila(r) // no salió: corte, fila en otro estado o lectura repetida
-            } else {
-                // T9: preflight válido no es cancelación autorizada: este CAS vuelve a revisar original, venue, ámbito y huellas.
-                val enviada = enLibreta { libreta.marcarCancelacionEnviada(r.id, t0, salida.datos) }
-                if (enviada != ResultadoDeEnviarCancelacion.Enviada) {
-                    // r1 C: con su motivo verdadero; si la propia fila ya no aplica (corte, otro estado), manda la fila (H).
-                    val motivo = motivoDe(enviada) ?: return run {
-                        val f = enLibreta { libreta.buscar(r.id) }
-                        r.emitir(f?.let { contestarDesdeLaFila(it, r.solicitud) } ?: PorConfirmar(r.importeCentavos))
-                    }
-                    noSalio(r, motivo)
-                    return
-                }
-            }
-            r.enviado = true
-            if (r.solicitud is SolicitudDeVenta) despuesDeSalir(r, salida, t0) else despuesDeCancelar(r, salida, t0)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -652,45 +636,110 @@ public class MotorDeCobro internal constructor(
                 }
             }
             f?.let { r.emitir(contestarDesdeLaFila(it, r.solicitud)) }
+        }
+    }
+
+    /** Con el turno tomado: de la sesión al final del intento. */
+    private suspend fun trabajoFinanciero(r: Registro, folioOriginal: Long?) {
+        val salida = antesDeSalir(r, folioOriginal) ?: return
+        antesDelPuntoSinRetorno()
+        // R4-2: el punto de no retorno vive en memoria (un CAS). Un corte que ganó antes gana siempre, con su veto durable.
+        if (!r.pasarElPuntoSinRetorno()) {
+            enLibreta { libreta.vetarPorCorte(nuevaFila(r.solicitud)) }
+            return emitirFila(r)
+        }
+        val t0 = ahora()
+        if (r.solicitud is SolicitudDeVenta) {
+            if (!enLibreta { libreta.marcarEnviado(r.id, t0, salida.datos) }) return emitirFila(r) // no salió: corte, fila en otro estado o lectura repetida
+        } else {
+            // T9: preflight válido no es cancelación autorizada: este CAS vuelve a revisar original, venue, ámbito y huellas.
+            val enviada = enLibreta { libreta.marcarCancelacionEnviada(r.id, t0, salida.datos) }
+            if (enviada != ResultadoDeEnviarCancelacion.Enviada) {
+                // r1 C: con su motivo verdadero; si la propia fila ya no aplica (corte, otro estado), manda la fila (H).
+                val motivo = motivoDe(enviada) ?: return run {
+                    val f = enLibreta { libreta.buscar(r.id) }
+                    r.emitir(f?.let { contestarDesdeLaFila(it, r.solicitud) } ?: PorConfirmar(r.importeCentavos))
+                }
+                noSalio(r, motivo)
+                return
+            }
+        }
+        r.enviado = true
+        if (r.solicitud is SolicitudDeVenta) despuesDeSalir(r, salida, t0) else despuesDeCancelar(r, salida, t0)
+    }
+
+    /** La fila de este folio y su folio original (sólo la cancelación). */
+    private class Anotada(val folioOriginal: Long?)
+
+    /**
+     * Regla N: la fila va PRIMERO, antes del turno; todo «no salió» de este folio, también sin red, sale de ella. Si la fila ya
+     * existía (v3.1), este `Registro` no es su dueño: contesta desde la fila, con el contrato de la fila, y no deja lápida.
+     * `null` = terminó aquí, con su terminal ya emitido.
+     */
+    private suspend fun anotarLaFila(r: Registro): Anotada? {
+        val s = r.solicitud
+        if (s is SolicitudDeCancelacion) return Anotada(anotarLaCancelacion(r, s) ?: return null)
+        s as SolicitudDeVenta
+        r.emitir(EventoDeCobro.Iniciado(s.id, identidad, Operacion.VENTA, s.importeCentavos))
+        if (!enLibreta { libreta.anotar(nuevaFila(s)) }) {
+            r.ajeno = true
+            antesDeBuscar(s.id)
+            val f = enLibreta { libreta.buscar(s.id) }
+            r.emitir(f?.let { contestarDesdeLaFila(it, s) } ?: PorConfirmar(s.importeCentavos))
+            return null
+        }
+        r.anotado = true
+        return Anotada(null)
+    }
+
+    /**
+     * El mapa (v3): UN `tryLock`; si gana, sigue con el turno. Si pierde, avisa según lo que hace la dueña (T8) y espera con
+     * `lock()`, cuya cancelación es atómica: [cortar] cancela esa espera y el turno nunca queda tomado por quien ya se fue.
+     * `false` = la cortaron mientras esperaba (no tiene el turno). La espera no tiene reloj propio: la corta el vigía de V20.
+     */
+    private suspend fun tomarElTurno(r: Registro): Boolean {
+        if (turnoDelBanco.tryLock()) return true
+        r.emitir(if (queHaceElTurno == QueHace.REVERSANDO) EventoDeCobro.EsperandoReversoAnterior else EventoDeCobro.EsperandoElTurno)
+        if (esperarCortable(r) { turnoDelBanco.lock() } == null) return false
+        if (!r.cortado()) return true
+        turnoDelBanco.unlock() // lo tomó justo cuando la cortaron
+        return false
+    }
+
+    /**
+     * H2: una espera que [cortar] despierta (cancela ESA espera, no el intento). `null` = la cortaron; su cancelación deshizo lo
+     * que tomaba. La cancelación del intento mismo sigue su camino.
+     */
+    private suspend fun <T> esperarCortable(r: Registro, bloque: suspend () -> T): T? = coroutineScope {
+        val espera = async { bloque() }
+        r.espera = espera
+        if (r.cortado()) espera.cancel() // el corte llegó antes de que hubiera qué despertar
+        try {
+            espera.await()
+        } catch (e: CancellationException) {
+            ensureActive()
+            null
         } finally {
-            soltarReserva(r)
+            r.espera = null
         }
     }
 
     /**
-     * Pasos 2 a 10 (r4 R4-03), de la venta y de la cancelación. `null` = terminó sin salir, con su terminal ya emitido. La
-     * cancelación agrega el preflight de Blumon después de la admisión y antes de gastar contador (T9, paso 4).
+     * Pasos 5 a 10 (r4 R4-03), de la venta y de la cancelación, con el turno tomado. `null` = terminó sin salir, con su terminal
+     * ya emitido. La cancelación agrega el preflight de Blumon después de la admisión y antes de gastar contador (T9, paso 4).
      */
-    private suspend fun antesDeSalir(r: Registro): Salida? {
+    private suspend fun antesDeSalir(r: Registro, folioOriginal: Long?): Salida? {
         val s = r.solicitud
         val operacion = if (s is SolicitudDeCancelacion) Operacion.CANCELACION else Operacion.VENTA
-        if (s is SolicitudDeVenta) r.emitir(EventoDeCobro.Iniciado(s.id, identidad, operacion, s.importeCentavos))
-        esperarReversoAnterior(r) // 9e r5b: sin tomar el lector ni la sesión
-        val limiteDeSesion = ahora() + relojes.esperaSesion // la espera de la sesión cuenta desde aquí, candado incluido
-        if (!r.cortado()) reservarSesion(r, limiteDeSesion) // cortado en la espera: su veto ya está en la libreta
-        // Regla N: la fila va PRIMERO; todo «no salió» de este folio, también sin red, sale de ella. Si la fila ya existía
-        // (v3.1), este `Registro` no es su dueño: contesta desde la fila, con el contrato de la fila, y no deja lápida.
-        val folioOriginal = when (s) {
-            is SolicitudDeVenta -> {
-                if (!enLibreta { libreta.anotar(nuevaFila(s)) }) {
-                    r.ajeno = true
-                    antesDeBuscar(s.id)
-                    val f = enLibreta { libreta.buscar(s.id) }
-                    return null.also { r.emitir(f?.let { contestarDesdeLaFila(it, s) } ?: PorConfirmar(s.importeCentavos)) }
-                }
-                null
-            }
-            is SolicitudDeCancelacion -> anotarLaCancelacion(r, s) ?: return null
-        }
-        r.anotado = true
-        if (!red.hayRed()) return noSalio(r, MotivoNoSalio.SIN_RED)
         if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
-        val sesion = sesionPara(r, limiteDeSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
-        if (!lectorOcupado.tryLock()) return noSalio(r, MotivoNoSalio.TERMINAL_OCUPADA)
+        val sesion = sesionConTurno(ahora() + relojes.esperaSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+        // T7/H7: la reserva FÍSICA del lector se pide ya con el turno; cortada mientras se confirma, se suelta y no se lee.
+        val reservado = esperarCortable(r) { lector.reservar(r.id) }
+        if (reservado != true || r.cortado()) {
+            if (reservado == true) lector.soltar(r.id)
+            return noSalio(r, if (r.cortado()) MotivoNoSalio.INTERRUMPIDO else MotivoNoSalio.TERMINAL_OCUPADA)
+        }
         try {
-            // 9e r5b: una venta sólo empieza a salir con el lector tomado ([Registro.vetoHasta]); si otra empezó mientras ésta
-            // pedía su sesión (dos ventas a la vez en la misma terminal), la terminal está ocupada.
-            if (finDeLaEspera(r) != null) return noSalio(r, MotivoNoSalio.TERMINAL_OCUPADA)
             // T9, paso 4 (r1 A): ¿Blumon deja cancelar esa venta? ANTES de pedir la tarjeta (no usa nada de ella) y de gastar
             // contador. Un «sí» no autoriza: lo decide el CAS de envío. Sin respuesta (r1 B) es «sin conexión», no un «no».
             if (folioOriginal != null) {
@@ -743,44 +792,18 @@ public class MotorDeCobro internal constructor(
                 paisEmisor = lectura.paisEmisor(), huellaTarjeta = pan?.let(huella::de),
                 huellaLectura = lectura.huellaDeLectura()?.let(huella::de),
             )
-            // 9e r3: el token puede vencer mientras el cliente acerca la tarjeta. Si ya venció o vence antes de que la venta pueda
-            // contestar (`esperaRespuesta`), se renueva AQUÍ (9e r5b: ningún reverso de este motor convive con esta venta, así que
-            // el candado siempre está libre para ella). 9e r4 (Codex #3): el token que vio, ANTES de pedir el candado.
-            val visto = (this.sesion?.takeIf { it.material === sesion.material } ?: sesion).token
+            // 9e r3: el token puede vencer mientras el cliente acerca la tarjeta. Si ya venció, contestó 401/403 o vence antes de que
+            // la venta pueda contestar (`esperaRespuesta`), se renueva aquí: sólo el token, con las mismas llaves (T5).
             if (tokenEsMalo() || venceAntesDe(ahora() + relojes.esperaRespuesta)) {
-                tokenParaLaVenta(visto) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+                renovarTokenConTurno(this.sesion?.token, esperaDelToken(relojes.esperaRespuesta)) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
             }
-            val vigente = this.sesion?.takeIf { it.material === sesion.material } ?: sesion
-            if (s is SolicitudDeVenta) r.vetoHasta = ahora() + relojes.finDelVeto // con el lector tomado (9e r5b)
+            // H5: el token que va en la cabecera nunca es uno que ya contestó 401/403.
+            val vigente = this.sesion?.takeIf { it.material === sesion.material && it.token !in tokensMalos }
+                ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
             return Salida(vigente, cuerpo, Clasificador.Esperado(s.id, r.importeCentavos, pan, identidad.ambiente), datos, folioOriginal)
         } finally {
-            lectorOcupado.unlock() // paso 10: la terminal queda libre para otra venta
+            lector.soltar(r.id) // paso 10: idempotente; sólo suelta una reserva que no llegó a leer
         }
-    }
-
-    /**
-     * 9e r5b (el rumbo del founder, 3-dic): una venta con tarjeta no empieza mientras otra venta de este motor pueda mandar un
-     * reverso o esté esperando su respuesta. Espera, sin tomar el lector ni la sesión, a que esa venta termine, y nunca más allá de
-     * su fin de veto (los relojes de V20 no se mueven); avisa una vez `EsperandoReversoAnterior`. Lo que ya tiene un desenlace
-     * final ya terminó su trabajo y no cuenta, aunque le falte entregar su reporte (Codex r5 #4). Un corte la saca en el acto.
-     */
-    private suspend fun esperarReversoAnterior(r: Registro) {
-        var avisado = false
-        while (!r.cortado()) {
-            val visto = cambios.value
-            val hasta = finDeLaEspera(r) ?: return
-            if (!avisado) {
-                avisado = true
-                r.emitir(EventoDeCobro.EsperandoReversoAnterior)
-            }
-            withTimeoutOrNull(hasta - ahora()) { cambios.first { it != visto } }
-        }
-    }
-
-    /** 9e r5b: el fin de veto más lejano de las otras ventas de este motor que siguen vivas y dentro de él; `null` si no hay. */
-    private fun finDeLaEspera(r: Registro): Long? {
-        val ahora = ahora()
-        return ArrayList(intentos.values).mapNotNull { o -> o.vetoHasta?.takeIf { o !== r && !o.retirado && it > ahora } }.maxOrNull()
     }
 
     private suspend fun noSalio(r: Registro, motivo: MotivoNoSalio, admision: MotivoNoAdmitida? = null): Salida? {
@@ -837,44 +860,7 @@ public class MotorDeCobro internal constructor(
         )
     }
 
-    // ───────────── La sesión (Global Constraints, r4 R4-05) ─────────────
-
-    /** Paso 4: si hay una sesión usable, el intento la reserva ANTES de anotar, bajo el mismo candado que decide renovarla. */
-    private suspend fun reservarSesion(r: Registro, limite: Long) = pidiendoSesion {
-        withTimeoutOrNull(limite - ahora()) {
-            candadoDeSesion.withLock {
-                if (sesion != null && !renovarLlaves) {
-                    reservas++
-                    r.reservada.set(true)
-                }
-            }
-        }
-    }
-
-    /**
-     * Paso 5: la reservada, la usable, o una nueva. Renovar las LLAVES exige cero reservas vivas y que la libreta no tenga en
-     * este proceso ningún intento que todavía pueda necesitar reverso; si no se puede, `null` ⇒ `SIN_LLAVES`. Un token
-     * vencido (401/403) sólo renueva el token, sin esperar reservas; si ni eso se puede, tampoco sale (iría con un token
-     * que ya se probó malo).
-     */
-    private suspend fun sesionPara(r: Registro, limite: Long): SesionBlumon? = pidiendoSesion {
-        withTimeoutOrNull(limite - ahora()) { candadoDeSesion.withLock { sesionConCandado(r, limite) } }
-    }
-
-    /**
-     * 9e r2 (Codex #6): quien pide sesión ya NO corta la calentada en vuelo: espera el candado como cualquier otra, con lo que le
-     * quede de su `esperaSesion`, y usa la sesión que la calentada deje (cortarla repetía las cuatro llamadas y una red lenta se
-     * comía la venta). Si la calentada falla, la venta pide la suya si le alcanza; si se cuelga, la venta sale a su plazo. La
-     * calentada que todavía no empezó ve [ventasPidiendo] y no empieza.
-     */
-    private suspend inline fun <T> pidiendoSesion(bloque: () -> T): T {
-        ventasPidiendo.incrementAndGet()
-        try {
-            return bloque()
-        } finally {
-            ventasPidiendo.decrementAndGet()
-        }
-    }
+    // ───────────── La sesión (Global Constraints, r4 R4-05): sólo con el turno tomado ─────────────
 
     /** 9e r1 (Codex #4): el token vence en menos de [MARGEN_DEL_TOKEN]. Sin vigencia conocida, nunca (como antes). */
     private fun porVencer(): Boolean = venceEn?.let { ahora() >= it - MARGEN_DEL_TOKEN } == true
@@ -885,144 +871,120 @@ public class MotorDeCobro internal constructor(
     /** 9e r3: el token ya no sirve en [instante]. Sin vigencia conocida, nunca (como antes). */
     private fun venceAntesDe(instante: Long): Boolean = venceEn?.let { instante >= it } == true
 
-    private suspend fun sesionConCandado(r: Registro, limite: Long): SesionBlumon? {
+    /**
+     * Paso 5: la usable, o una nueva. Con el turno ningún reverso convive con quien lo tiene, así que las LLAVES se renuevan aquí
+     * si se pidieron ([pedirLlavesNuevas]) sin más revisión. Un token vencido, rechazado (401/403) o por vencer sólo renueva el
+     * token; si ni eso se puede, `null` ⇒ `SIN_LLAVES` (iría con un token que ya no sirve). Sin `withTimeout` alrededor de la
+     * sesión (R3-4): el plazo es el del transporte.
+     */
+    private suspend fun sesionConTurno(limite: Long): SesionBlumon? {
         if (cerrado) return null
-        if (!r.reservada.get()) {
-            if (sesion == null || renovarLlaves) {
-                val ocupada = reservas > 0 || enLibreta {
-                    libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto)
-                }
-                if (ocupada) return null
-                // Sin `withTimeout` entre el nacimiento del material y este dueño (R3-4): el plazo es el del transporte, y del
-                // regreso de `iniciarSesion` a la instalación no hay ningún punto de suspensión que un reloj pueda cortar.
-                val espera = minOf(relojes.esperaSesion, limite - ahora()).takeIf { it > 0 } ?: return null
-                val pedida = ahora()
-                val nueva = intentar { blumon.iniciarSesion(espera.milliseconds) } ?: return null
-                val vieja = sesion
-                sesion = nueva
-                venceEn = nueva.vigenciaMs?.let { pedida + it }
-                vieja?.material?.takeIf { it !== nueva.material }?.close()
-                renovarLlaves = false
-                tokenMalo = null
-            }
-            reservas++
-            r.reservada.set(true)
+        if (sesion == null || renovarLlaves) {
+            val espera = minOf(relojes.esperaSesion, limite - ahora()).takeIf { it > 0 } ?: return null
+            if (!iniciarSesion(espera)) return null
         }
-        // 9e r1 (Codex #4): vencido (401/403 o su vigencia) o por vencer, se renueva ANTES de pedir la tarjeta. 9e r5b: ya ninguna
-        // venta convive con un reverso de este motor ([esperarReversoAnterior]), así que la venta siempre puede tomar el candado.
         if (tokenEsMalo() || vencio() || porVencer()) {
-            if (renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
+            if (renovarTokenConTurno(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
         }
         return sesion
     }
 
-    /** La guarda de la calentada: algún intento de este proceso todavía puede necesitar reverso (hasta su fin de veto). */
-    private suspend fun hayReversoPendiente(): Boolean =
-        enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }
-
-    /**
-     * 9e r4 (Codex #3): el token para la venta que ya leyó la tarjeta. Bajo el candado, si la sesión instalada ya trae otro token
-     * que el que vio ([visto]), sin 401/403 y que le alcanza hasta `ahora + esperaRespuesta`, lo usa sin pedir otro.
-     */
-    private suspend fun tokenParaLaVenta(visto: String): String? {
-        val espera = esperaDelToken(relojes.esperaRespuesta)
-        return withTimeoutOrNull(espera) { candadoDeSesion.withLock { tokenParaLaVentaConCandado(visto, espera) } }
-    }
-
-    private suspend fun tokenParaLaVentaConCandado(visto: String, espera: Long): String? {
-        val actual = sesion
-        val alcanza = !tokenEsMalo() && !venceAntesDe(ahora() + relojes.esperaRespuesta)
-        return if (actual != null && actual.token != visto && alcanza) actual.token else renovarTokenConCandado(visto, espera)
+    /** Con el turno: pide e instala una sesión nueva (llaves nuevas). `false` = no se pudo o [fondo] ya terminó (R2-5). */
+    private suspend fun iniciarSesion(espera: Long): Boolean {
+        val pedida = ahora()
+        val nueva = intentar { blumon.iniciarSesion(espera.milliseconds) } ?: return false
+        if (cerrado) {
+            nueva.material.close()
+            return false
+        }
+        val vieja = sesion
+        sesion = nueva
+        venceEn = nueva.vigenciaMs?.let { pedida + it }
+        vieja?.material?.takeIf { it !== nueva.material }?.close()
+        renovarLlaves = false
+        return true
     }
 
     /**
      * 9e #2: pide la sesión antes de la primera venta, para que una red lenta no se coma los `esperaSesion` de la venta (token,
      * `init` y llaves son 4 POST, cada uno con su TLS); 9e r1 (Codex #4): y renueva el token que está por vencer. Lo lanza la
-     * vuelta del proceso sin esperarlo. Sólo con el motor quieto: sin reservas, sin ventas pidiendo sesión y sin intentos de
-     * este proceso que puedan necesitar reverso (la guarda de [sesionConCandado]). Corre dentro de [fondo] (R2-5). 9e r2
-     * (Codex #6): con el mismo plazo que la sesión de una venta (`esperaSesion`), y la venta que llega se une a ella
-     * ([pidiendoSesion]). Sin `withTimeout` alrededor de la sesión (R3-4).
+     * vuelta del proceso sin esperarlo. H8: toma el turno con `tryLock` y lo conserva hasta terminar; si está ocupado, no hace
+     * nada (es sólo una optimización: la venta pide lo que le falte). Corre dentro de [fondo] (R2-5), con el mismo plazo que la
+     * sesión de una venta (`esperaSesion`).
      */
     public suspend fun calentar() {
-        fondo.launch { candadoDeSesion.withLock { calentarConCandado() } }.join()
+        fondo.launch {
+            if (!turnoDelBanco.tryLock()) return@launch
+            try {
+                queHaceElTurno = QueHace.PREPARANDO
+                calentarConTurno()
+            } finally {
+                queHaceElTurno = null
+                turnoDelBanco.unlock()
+            }
+        }.join()
     }
 
-    private suspend fun calentarConCandado() {
-        if (cerrado || reservas > 0 || ventasPidiendo.get() > 0) return
+    private suspend fun calentarConTurno() {
+        if (cerrado) return
         val actual = sesion
         if (actual != null && !porVencer()) return
-        if (hayReversoPendiente()) return
         if (actual != null) {
-            renovarTokenConCandado(actual.token, esperaDelToken(relojes.esperaSesion)) // sólo el token: las mismas llaves
+            renovarTokenConTurno(actual.token, esperaDelToken(relojes.esperaSesion)) // sólo el token: las mismas llaves
             return
         }
-        val pedida = ahora()
-        val nueva = intentar { blumon.iniciarSesion(relojes.esperaSesion.milliseconds) } ?: return
-        if (cerrado) { // R2-5: con `fondo` ya terminado no se instala
-            nueva.material.close()
-            return
-        }
-        sesion = nueva
-        venceEn = nueva.vigenciaMs?.let { pedida + it }
-        renovarLlaves = false
-        tokenMalo = null
+        iniciarSesion(relojes.esperaSesion)
     }
 
-    /** Una renovación del token nunca tiene el candado más que una espera de sesión ni más que una vuelta del reverso. */
-    private fun esperaDelToken(presupuesto: Long) = minOf(relojes.esperaSesion, relojes.esperaReverso, presupuesto)
+    /** Una renovación del token nunca dura más que una espera de sesión ni más que una vuelta del reverso. */
+    internal fun esperaDelToken(presupuesto: Long) = minOf(relojes.esperaSesion, relojes.esperaReverso, presupuesto)
+
+    /** T5: un 401/403 a una petición que salió con [token]. Con el turno tomado (lo llama su dueña). */
+    @JvmSynthetic internal fun tokenVencido(token: String) {
+        tokensMalos[token] = Unit
+    }
+
+    /** T5: [token] ya contestó 401/403. */
+    @JvmSynthetic internal fun tokenRechazado(token: String): Boolean = token in tokensMalos
+
+    /** El token instalado ya contestó 401/403. */
+    private fun tokenEsMalo(): Boolean = sesion?.token?.let(::tokenRechazado) == true
 
     /**
-     * Un 401/403 de Blumon a una petición que salió con [token]: la siguiente venta (o la siguiente vuelta del reverso) renueva
-     * sólo el token. Sin candado. 9e r5b (Codex r5 #5): si ya hay otro instalado, no lo toca ([tokenEsMalo]).
+     * El contador agotado (o, en las pruebas, otra causa): la siguiente venta pide llaves nuevas. Sólo una bandera: nunca corre
+     * durante un reverso (T5).
      */
-    @JvmSynthetic internal fun tokenVencido(token: String) {
-        tokenMalo = token
-    }
-
-    /** El token instalado es el que ya contestó 401/403. */
-    private fun tokenEsMalo(): Boolean = tokenMalo?.let { it == sesion?.token } == true
-
-    /** El contador agotado (o, en las pruebas, otra causa): la siguiente venta pide llaves nuevas cuando ya se pueda. */
     internal fun pedirLlavesNuevas() {
         renovarLlaves = true
     }
 
     /**
-     * Un token nuevo para el reverso, con el candado de la sesión y dentro de [presupuesto] ms. Si otra venta ya lo renovó
-     * (el de la sesión no es [viejo]), se usa ése sin pedir otro. `null` si no se pudo a tiempo.
+     * Sólo con el turno tomado. Cambia el token de la sesión sin tocar sus llaves (los mismos arreglos de IPEK y base). Si el
+     * instalado ya no es [viejo], sirve y no vence pronto, se usa sin pedir otro. `null` si no se pudo dentro de [espera].
      */
-    @JvmSynthetic internal suspend fun tokenNuevo(viejo: String, presupuesto: Long): String? {
-        val espera = esperaDelToken(presupuesto)
-        return withTimeoutOrNull(espera) { candadoDeSesion.withLock { renovarTokenConCandado(viejo, espera) } }
-    }
-
-    /** Sólo con el candado tomado. Cambia el token de la sesión sin tocar sus llaves (los mismos arreglos de IPEK y base). */
-    private suspend fun renovarTokenConCandado(viejo: String?, espera: Long): String? {
+    @JvmSynthetic internal suspend fun renovarTokenConTurno(viejo: String?, espera: Long): String? {
         val actual = sesion
-        if (actual != null && actual.token != viejo && !tokenEsMalo() && !porVencer()) return actual.token
+        if (actual != null && actual.token != viejo && !tokenRechazado(actual.token) && !porVencer()) return actual.token
         val pedida = ahora()
         val nuevo = withTimeoutOrNull(espera) { intentar { blumon.renovarToken(espera.milliseconds) } } ?: return null
         if (actual != null) {
             sesion = actual.conToken(nuevo) // el MISMO material: ni se copia ni se cierra (v4-8)
             venceEn = nuevo.vigenciaMs?.let { pedida + it }
         }
-        tokenMalo = null
         return nuevo.valor
-    }
-
-    /** En un desenlace sin envío, al pasar t0 + techo o al terminar el camino del reverso. Idempotente. */
-    internal suspend fun soltarReserva(r: Registro) {
-        if (r.reservada.compareAndSet(true, false)) withContext(NonCancellable) { candadoDeSesion.withLock { reservas-- } }
     }
 
     // ───────────── A y G. Después de salir ─────────────
 
-    private suspend fun despuesDeSalir(r: Registro, salida: Salida, t0: Long) {
+    /**
+     * H1: la lectura de la venta, su respuesta tardía y el reverso son HIJOS de este alcance, que vive dentro del turno: el turno
+     * se suelta cuando todos terminan. El aviso de +30 (la cajera) sí va en [fondo]: sólo avisa, nunca suelta el turno.
+     */
+    private suspend fun despuesDeSalir(r: Registro, salida: Salida, t0: Long) = coroutineScope {
         r.emitir(EventoDeCobro.Autorizando)
         val cajera = fondo.launch { delay(t0 + relojes.peorCasoCajera - ahora()); soltarALaCajera(r) }
-        val techo = fondo.launch { delay(t0 + relojes.finDelVeto - ahora()); soltarReserva(r) } // r2 familia E
         try {
-            val venta = fondo.async {
+            val venta = async {
                 intentar {
                     blumon.cobrar(salida.sesion, salida.cuerpo, relojes.esperaRespuesta.milliseconds, t0 + relojes.esperaRespuesta)
                 } ?: Respuesta.SinRespuesta("EXCEPCION")
@@ -1030,14 +992,16 @@ public class MotorDeCobro internal constructor(
             val respuesta = withTimeoutOrNull(t0 + relojes.esperaRespuesta - ahora()) { venta.await() }
             if (respuesta == null) { // A: sin respuesta a los 15 s
                 r.emitir(EventoDeCobro.RevisandoConElBanco)
-                fondo.launch { guardarRespuestaTardia(r.id, venta.await(), salida.esperado) }
-                return caminoDelReverso(r, salida, t0)
+                // ponytail: la lectura tardía se espera hasta el fin del veto (+55); el transporte real corta a los 15 s, así que
+                // el tope sólo frena a un puerto que nunca contesta y no retiene el turno más allá de lo que ya lo retiene el reverso.
+                launch {
+                    val tarde = withTimeoutOrNull(t0 + relojes.finDelVeto - ahora()) { venta.await() }
+                    if (tarde != null) guardarRespuestaTardia(r.id, tarde, salida) else venta.cancel()
+                }
+                return@coroutineScope caminoDelReverso(r, salida, t0)
             }
             if (Clasificador.pideLlavesNuevas(respuesta)) pedirLlavesNuevas() // T8 arreglos 1 (D)
-            if (respuesta is Respuesta.Http && respuesta.codigo in TOKEN_VENCIDO) {
-                r.ventaConTokenMalo = true
-                tokenVencido(salida.sesion.token)
-            }
+            if (respuesta is Respuesta.Http && respuesta.codigo in TOKEN_VENCIDO) tokenVencido(salida.sesion.token)
             when (val d = Clasificador.venta(respuesta, salida.esperado, catalogo)) {
                 is DesenlaceDeVenta.Aprobada -> {
                     enLibreta { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
@@ -1073,7 +1037,6 @@ public class MotorDeCobro internal constructor(
             }
         } finally {
             cajera.cancel()
-            techo.cancel()
         }
     }
 
@@ -1081,9 +1044,11 @@ public class MotorDeCobro internal constructor(
      * Después del arbitraje una respuesta de la venta sólo se guarda como evidencia (la libreta lo decide por CAS): el
      * aprobado, el rechazo y el parcial, éste con su folio e importe ya cotejados (r2 R2-3, familia C). `NoSe` no trae nada.
      */
-    private suspend fun guardarRespuestaTardia(id: AttemptId, r: Respuesta, esperado: Clasificador.Esperado) {
+    private suspend fun guardarRespuestaTardia(id: AttemptId, r: Respuesta, salida: Salida) {
         if (Clasificador.pideLlavesNuevas(r)) pedirLlavesNuevas()
-        when (val d = Clasificador.venta(r, esperado, catalogo)) {
+        // T1: llega con el turno de su venta tomado; su 401 marca el token con el que salió.
+        if (r is Respuesta.Http && r.codigo in TOKEN_VENCIDO) tokenVencido(salida.sesion.token)
+        when (val d = Clasificador.venta(r, salida.esperado, catalogo)) {
             is DesenlaceDeVenta.Aprobada -> intentar { enLibreta { libreta.guardarAprobacion(id, d.operationNumber, d.autorizacion) } }
             is DesenlaceDeVenta.Rechazada -> intentar { enLibreta { libreta.guardarRechazo(id, d.codigo, d.leyenda) } }
             is DesenlaceDeVenta.DebeReversar ->

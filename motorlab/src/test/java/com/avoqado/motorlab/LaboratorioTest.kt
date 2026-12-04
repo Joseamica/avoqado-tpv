@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -151,10 +152,16 @@ class LaboratorioTest {
     }
     private fun notas(folio: AttemptId) = historial.leer().single { it.folio == folio }.notas.map { it.second }
     private fun libre() = AttemptId.nuevo().let { otro -> lector.siguienteFolio(otro).also { if (it) lector.soltarFolio(otro) } }
+    /** Como el motor (H7): reserva el lector por el puerto, lee y, si no leyó, lo suelta. */
     private fun leyendo(): suspend FlowCollector<EventoDeCobro>.(SolicitudDeVenta) -> Unit = { s ->
-        emit(EventoDeCobro.PideTarjeta)
-        val r = lector.leer(Operacion.VENTA, s.importeCentavos, 30_000)
-        emit(if (r is ResultadoDeLectura.Leida) EventoDeCobro.PorConfirmar(s.importeCentavos) else EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.CANCELADA_EN_LECTOR, null))
+        check(lector.reservar(s.id))
+        try {
+            emit(EventoDeCobro.PideTarjeta)
+            val r = lector.leer(Operacion.VENTA, s.importeCentavos, 30_000)
+            emit(if (r is ResultadoDeLectura.Leida) EventoDeCobro.PorConfirmar(s.importeCentavos) else EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.CANCELADA_EN_LECTOR, null))
+        } finally {
+            lector.soltar(s.id)
+        }
     }
     /** Un laboratorio cuyo trabajo de fondo corre en UN hilo: vaciarlo es una barrera. [armar] = armado antes de la prueba. */
     private fun conHiloLento(armar: Boolean = true, c: Executor = carril, prueba: (Laboratorio, ExecutorService) -> Unit) {
@@ -308,14 +315,16 @@ class LaboratorioTest {
         }
         assertTrue("final publicado: NoSeCobro" in notas(leido))
         assertEquals(listOf("PideTarjeta", "PorConfirmar \$25.37"), notas(leido).filterNot { it.startsWith("lector:") || it.startsWith("final publicado:") })
+        // H7: con el lector tomado por otro folio, el laboratorio ya no lo aparta: el motor espera su reserva y lee al soltarse.
         val otro = AttemptId.nuevo()
         assertTrue(lector.siguienteFolio(otro))
-        val antes = historial.leer().size
         lab.orden(Orden.Cobrar(2_537))
-        esperar { it.trabajo == null && it.avisos.any { a -> "el lector sigue ocupado: toca otra vez" in a } }
-        assertEquals(antes, historial.leer().size)
-        assertEquals(3, motor.cuantas("cobrar"))
-        lector.soltarFolio(otro)
+        espera { while (motor.cuantas("cobrar") < 4) delay(10) }
+        Thread.sleep(100)
+        assertFalse(lab.situacion.value.trabajo == null) // esperando su reserva
+        assertTrue(lector.soltarFolio(otro))
+        esperar { it.trabajo == null }
+        assertTrue(libre())
     }
 
     /** «Cancelar» con el motor arrancado: `detener` antes de `cortar`, y el COBRO no termina mientras el corte no regresa (Codex r3 #3). */

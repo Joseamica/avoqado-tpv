@@ -203,14 +203,6 @@ public class Libreta private constructor(
         }
 
     /**
-     * ¿Queda en ESTE proceso algo que todavía pueda necesitar las llaves de hoy? Un `ENVIADO`, o un reverso `COMPROMETIDO`,
-     * `RECLAMADO` o `NO_CONCLUYENTE` cuyo `t0 + techo` no ha pasado (r3 R3-04, r5 R5-01). Las filas de otro proceso no cuentan.
-     * El motor pasa como `techo` el techo del reverso MÁS una vuelta (`Relojes.finDelVeto`, r2 familia E).
-     */
-    internal fun hayIntentosQuePuedenNecesitarReverso(procesoActual: String, ahora: Long, techo: Long): Boolean =
-        dao.hayQuePuedenNecesitarReverso(procesoActual, ahora, techo)
-
-    /**
      * El contador DUKPT por base canónica, guardado ANTES de cifrar: `max(siguiente, ultimoDeBlumon + 1)` con histórico, y
      * `ultimoDeBlumon + SALTO_SIN_HISTORIAL` sin él. `null` = agotado (`CONTADOR_AGOTADO`), y no se guarda nada.
      */

@@ -144,6 +144,43 @@ class LectorPaxTest {
         assertNull(vencida.informes.value!!.entrada)
     }
 
+    /** H7: la reserva del motor espera a que el lector quede sin dueño y lo toma; soltar es idempotente y no deja rastro de lectura. */
+    @Test fun `reservar espera al dueno anterior y soltar es idempotente`() = runBlocking {
+        val lector = LectorPax(PaxDeMentira(), conRed)
+        val a = AttemptId.nuevo()
+        val b = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(a))
+        val deB = async(Dispatchers.Default) { lector.reservar(b) }
+        Thread.sleep(100)
+        assertFalse(deB.isCompleted) // A sigue siendo dueño
+        assertTrue(lector.soltarFolio(a))
+        assertTrue(withTimeout(5_000) { deB.await() })
+        assertTrue(lector.reservar(b)) // ya es suyo
+        assertFalse(lector.leyo(b))
+        lector.soltar(b)
+        lector.soltar(b)
+        assertTrue(lector.siguienteFolio(AttemptId.nuevo()))
+    }
+
+    /** H7: cortar entre el turno y la confirmación: la reserva de B no se confirma, la PAX queda libre y la siguiente tarjeta la toma. */
+    @Test fun `una reserva cortada antes de confirmarse deja la PAX libre`() = runBlocking {
+        val lector = LectorPax(PaxDeMentira(), conRed)
+        val a = AttemptId.nuevo()
+        val b = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(a))
+        val deB = async(Dispatchers.Default) { lector.reservar(b) }
+        Thread.sleep(100)
+        lector.detener(b) // el corte de B llega mientras espera
+        assertTrue(lector.soltarFolio(a))
+        assertFalse(withTimeout(5_000) { deB.await() }) // la confirmación tardía de un folio cortado no toma la PAX
+        assertFalse(lector.reservar(b))
+        val c = AttemptId.nuevo()
+        assertTrue(lector.reservar(c))
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        assertEquals(c, lector.informes.value!!.folio)
+        assertTrue(lector.leyo(c))
+    }
+
     /** Un solo dueño: mientras A es dueño, B se rechaza y A queda intacto; A se suelta al cerrar, o la app lo suelta si el motor no leyó. */
     @Test fun `un solo dueno del lector desde que se apunta el folio`() {
         val pax = PaxDeMentira()

@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.ledger
 
 import com.google.gson.Gson
-import com.jaac.avoqado_tpv.features.cobropropio.esDelMotor
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.*
@@ -157,7 +156,7 @@ class LedgerApprovalRecovery(
             row.recordingRoute == PaymentAttemptEntity.ROUTE_FAST ->
                 gson.fromJson(row.paymentContextJson, PaymentContext.FastPayment::class.java)
                     // D7: la hora del intento viaja para que el servidor avise si en medio se cobró en efectivo.
-                    .copy(blumonOperationNumber = operation, capturadoEnAparato = edadQueViaja(row))
+                    .copy(blumonOperationNumber = operation, capturadoEnAparato = row.createdAt)
             else -> return null
         }
         // Old SHADOW rows have only RetryContext/partial JSON. Never invent the missing
@@ -178,21 +177,7 @@ class LedgerApprovalRecovery(
         return context.withShiftBelonging(belonging)
     }
 
-    /**
-     * 9e #4a: una venta del motor aprobada a tiempo (la cajera vio «Cobrado») no es una tarjeta tardía aunque se registre tarde: no
-     * se manda su edad. El aprobado del motor y su `sdk_returned_at` se escriben en la misma transacción (E2), así que la resta es
-     * la verdadera; con el aprobado escrito tarde (la base trabada), o sin esa hora, se manda la edad como hoy. Nunca se inventa.
-     */
-    private fun edadQueViaja(row: PaymentAttemptEntity): Long? {
-        val aprobada = row.sdkReturnedAt
-        val aTiempo = row.esDelMotor() && aprobada != null && aprobada - row.createdAt < TARDIA_DESDE_MS
-        return if (aTiempo) null else row.createdAt
-    }
-
     companion object {
-        /** La misma vara que el aviso de tarjeta tardía del SERVIDOR (`TARDIA_DESDE_MS`). */
-        const val TARDIA_DESDE_MS = 60_000L
-
         val RECOVERABLE = listOf(PaymentAttemptEntity.STATE_HOST_RESPONDIO,
             PaymentAttemptEntity.STATE_AUTORIZADO, PaymentAttemptEntity.STATE_REGISTRO_FALLIDO)
 

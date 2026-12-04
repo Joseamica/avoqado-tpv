@@ -30,6 +30,9 @@ internal class Medidor(
 
     fun vencido(): Boolean = noEmpezarDespuesDe != null && ahora() >= noEmpezarDespuesDe
 
+    /** Lo que queda hasta el plazo (`Long.MAX_VALUE` sin plazo). */
+    fun restante(): Long = noEmpezarDespuesDe?.let { it - ahora() } ?: Long.MAX_VALUE
+
     fun antesDeEscribir(len: Int) {
         ganchoDePrueba(bytesEscritos.get()) // sólo pruebas: en producción no hace nada
         if (vencido()) throw PlazoVencido()
@@ -41,10 +44,18 @@ internal class Medidor(
  * Envuelve el socket TLS que arma OkHttp. Sólo los bytes de la PETICIÓN (headers y cuerpo) pasan por su `OutputStream`;
  * el saludo TLS va por dentro del socket envuelto. Cada `write` revisa el plazo antes de escribir.
  */
-internal class FabricaConPlazo(private val delegada: SSLSocketFactory, private val medidor: Medidor) : SSLSocketFactory() {
+internal class FabricaConPlazo(
+    private val delegada: SSLSocketFactory,
+    private val medidor: Medidor,
+    /** 9e r1: el tope del saludo TLS (`null` = el `readTimeout` de OkHttp, como antes). */
+    private val saludoMs: Long? = null,
+) : SSLSocketFactory() {
 
     override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
         val tls = delegada.createSocket(s, host, port, autoClose) as SSLSocket
+        // El saludo lee con el `soTimeout` del socket; OkHttp lo vuelve a poner en su `readTimeout` al armar el códec, así que la
+        // lectura de la respuesta no cambia. Nunca 0 (sería sin límite).
+        if (saludoMs != null) tls.soTimeout = minOf(saludoMs, medidor.restante()).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
         // Sin el adaptador de plataforma de OkHttp (no reconoce el envoltorio), el SNI se pone aquí.
         runCatching { tls.sslParameters = tls.sslParameters.apply { serverNames = listOf(SNIHostName(host)) } }
         return SocketConPlazo(tls, medidor)

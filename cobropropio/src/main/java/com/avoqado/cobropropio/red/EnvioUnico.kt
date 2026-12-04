@@ -109,8 +109,9 @@ internal class EnvioUnico internal constructor(
 
     /**
      * Venta, cancelación, reverso y la sesión. `noEmpezarDespuesDe` (reloj `ahora`): ni un byte después; la lectura sigue hasta
-     * [espera]. [alLeer] recibe lo
-     * que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar a quien llamó (R3-2).
+     * [espera]. [alLeer] recibe lo que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar a quien llamó (R3-2).
+     * [topeDeEnvio] (9e r1, sólo el reverso): la conexión, el saludo TLS y cada escritura duran a lo más eso, y nunca pasan de
+     * `noEmpezarDespuesDe`; la lectura de lo que ya salió no cambia.
      */
     suspend fun post(
         url: String,
@@ -119,11 +120,12 @@ internal class EnvioUnico internal constructor(
         espera: Duration,
         noEmpezarDespuesDe: Long?,
         alLeer: (Respuesta) -> Unit = {},
-    ): Respuesta = enviar(url, autorizacion, cuerpo.comoRequestBody(), espera, noEmpezarDespuesDe, alLeer)
+        topeDeEnvio: Duration? = null,
+    ): Respuesta = enviar(url, autorizacion, cuerpo.comoRequestBody(), espera, noEmpezarDespuesDe, alLeer, topeDeEnvio)
 
     /** El token del sandbox, que va por formulario. */
     suspend fun postFormulario(url: String, autorizacion: String?, campos: Map<String, String>, espera: Duration): Respuesta =
-        enviar(url, autorizacion, FormBody.Builder().apply { campos.forEach { (k, v) -> add(k, v) } }.build(), espera, null) {}
+        enviar(url, autorizacion, FormBody.Builder().apply { campos.forEach { (k, v) -> add(k, v) } }.build(), espera, null, {})
 
     private suspend fun enviar(
         url: String,
@@ -132,6 +134,7 @@ internal class EnvioUnico internal constructor(
         espera: Duration,
         noEmpezarDespuesDe: Long?,
         alLeer: (Respuesta) -> Unit,
+        topeDeEnvio: Duration? = null,
     ): Respuesta {
         val destino = url.toHttpUrlOrNull()?.takeIf(::permitida) ?: return Respuesta.NoEnviada
         val inicio = ahora()
@@ -139,10 +142,11 @@ internal class EnvioUnico internal constructor(
         val esperaMs = espera.inWholeMilliseconds.coerceAtLeast(1)
         val restanteMs = noEmpezarDespuesDe?.let { it - inicio } ?: esperaMs
         val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir)
+        val envioMs = topeDeEnvio?.let { minOf(it.inWholeMilliseconds.coerceAtLeast(1), restanteMs) }
         val cliente = base.newBuilder()
-            .sslSocketFactory(FabricaConPlazo(fabricaTls, medidor), confianza)
-            .connectTimeout(minOf(CONEXION_MS, esperaMs), TimeUnit.MILLISECONDS)
-            .writeTimeout(restanteMs, TimeUnit.MILLISECONDS)
+            .sslSocketFactory(FabricaConPlazo(fabricaTls, medidor, envioMs), confianza)
+            .connectTimeout(minOf(CONEXION_MS, esperaMs, envioMs ?: Long.MAX_VALUE), TimeUnit.MILLISECONDS)
+            .writeTimeout(envioMs ?: restanteMs, TimeUnit.MILLISECONDS)
             .readTimeout(esperaMs, TimeUnit.MILLISECONDS)
             // 9e #1: el plazo sólo frena el ENVÍO (el medidor y `writeTimeout`); lo que salió antes se lee hasta su `espera`. Para el
             // reverso eso es a lo más `techo + esperaReverso` = `Relojes.finDelVeto`.

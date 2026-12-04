@@ -20,6 +20,7 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -46,7 +47,8 @@ internal class ClienteBlumon(
      */
     override suspend fun iniciarSesion(espera: Duration): SesionBlumon? = sinExcepciones {
         val fin = TimeSource.Monotonic.markNow() + espera
-        val token = token(fin) ?: return@sinExcepciones null
+        val conVigencia = token(fin) ?: return@sinExcepciones null
+        val token = conVigencia.valor
         val init = datos(core("device/init", token, json("serialNumber" to identidad.serieBlumon), fin))
             ?: return@sinExcepciones null
         val mismaIdentidad = init.texto("dataResponse", "posId") == identidad.posId &&
@@ -55,11 +57,11 @@ internal class ClienteBlumon(
             init.booleano("dataResponse", "contactless") == true && init.booleano("dataResponse", "initializeKeys") == true &&
             init.booleano("dataResponse", "qps") == false
         if (!mismaIdentidad) return@sinExcepciones null
-        llaves(token, identidad.posId, fin)?.sesion
+        llaves(token, identidad.posId, fin, conVigencia.vigenciaMs)?.sesion
     }
 
     override suspend fun renovarToken(espera: Duration): TokenDeBlumon? =
-        sinExcepciones { token(TimeSource.Monotonic.markNow() + espera)?.let(::TokenDeBlumon) }
+        sinExcepciones { token(TimeSource.Monotonic.markNow() + espera) }
 
     /** Lo que el recorrido del sandbox puede guardar: nada de credencial, token, TK ni IPEK. */
     internal class Descubierto(val posId: String, val comercio: String, val kcvCuadra: Boolean, val baseKsn: String?)
@@ -70,7 +72,7 @@ internal class ClienteBlumon(
      */
     internal suspend fun descubrir(espera: Duration): Descubierto? = sinExcepciones {
         val fin = TimeSource.Monotonic.markNow() + espera
-        val token = token(fin) ?: return@sinExcepciones null
+        val token = token(fin)?.valor ?: return@sinExcepciones null
         val init = datos(core("device/init", token, json("serialNumber" to identidad.serieBlumon), fin))
             ?: return@sinExcepciones null
         val posId = init.texto("dataResponse", "posId")?.takeIf { POS_ID.matches(it) } ?: return@sinExcepciones null
@@ -91,6 +93,7 @@ internal class ClienteBlumon(
             espera,
             noEmpezarDespuesDe,
             alLeer,
+            topeDeEnvio = TOPE_DE_ENVIO_DEL_REVERSO,
         )
 
     override suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit): Respuesta {
@@ -119,7 +122,7 @@ internal class ClienteBlumon(
      * Token: por query en producción y por formulario en el sandbox, como se midió. Un solo `access_token`, en la raíz. La
      * contraseña es SHA-256 de la serie de Blumon + `PAX` + el modelo de la identidad (bloque 4-L · L-b; con `A910S`, la de siempre).
      */
-    private suspend fun token(fin: TimeMark): String? {
+    private suspend fun token(fin: TimeMark): TokenDeBlumon? {
         val espera = restante(fin) ?: return null
         val serie = identidad.serieBlumon
         val clave = MessageDigest.getInstance("SHA-256").digest((serie + "PAX" + identidad.modelo).toByteArray(Charsets.US_ASCII)).aHex()
@@ -131,7 +134,10 @@ internal class ClienteBlumon(
         }
         if (r !is Respuesta.Http || r.codigo !in 200..299) return null
         val a = r.apariciones()?.takeIf { !it.ambigua } ?: return null
-        return (a.unica("access_token") as? Escalar.Texto)?.v?.takeIf(TOKEN::matches)
+        val valor = (a.unica("access_token") as? Escalar.Texto)?.v?.takeIf(TOKEN::matches) ?: return null
+        // 9e r1 (Codex #4): el `expires_in` (segundos) que manda Blumon; sin él, o sin forma, `null` y todo sigue como antes.
+        val vigencia = (a.unica("expires_in") as? Escalar.Numero)?.crudo?.toLongOrNull()?.takeIf { it in 1..MAX_VIGENCIA_S }
+        return TokenDeBlumon(valor, vigencia?.times(1_000))
     }
 
     /** El resultado del intercambio de llaves: la sesión sólo si el KCV cuadró; la base KSN canónica en los dos casos. */
@@ -146,7 +152,7 @@ internal class ClienteBlumon(
      * RSA → TK → IPEK con su KCV. La TK se borra siempre. La IPEK nace DENTRO de su [MaterialDeSesion] (sin copia) y éste se
      * cierra en TODA salida que no lo entrega: el KCV que no cuadra, una excepción o una cancelación (R3-4, v5-10).
      */
-    private suspend fun llaves(token: String, posId: String, fin: TimeMark): Intercambio? {
+    private suspend fun llaves(token: String, posId: String, fin: TimeMark, vigenciaMs: Long? = null): Intercambio? {
         val rsaHex = (datos(core("device/getKey", token, json("posId" to posId), fin))?.unica("dataResponse", "rsa") as? Escalar.Texto)
             ?.v?.takeIf { HEX.matches(it) && it.length % 2 == 0 } ?: return null
         val publica = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(rsaHex.hexABytes()))
@@ -168,7 +174,7 @@ internal class ClienteBlumon(
                     return Intercambio(null, base)
                 }
                 val contador = ((ksn[7].toInt() and 0x1F) shl 16) or ((ksn[8].toInt() and 0xFF) shl 8) or (ksn[9].toInt() and 0xFF)
-                return Intercambio(SesionBlumon(token, material, base, contador), base)
+                return Intercambio(SesionBlumon(token, material, base, contador, vigenciaMs), base)
             } catch (t: Throwable) {
                 material.close()
                 throw t
@@ -216,14 +222,20 @@ internal class ClienteBlumon(
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private companion object {
-        const val FOLIO_MAXIMO = 9_999_999_999L
-        val HEX = Regex("^[0-9A-Fa-f]+$")
-        val LLAVE = Regex("^[0-9A-Fa-f]{32}$")
-        val KSN = Regex("^[0-9A-Fa-f]{20}$")
-        val KCV = Regex("^[0-9A-Fa-f]{6}$")
-        val POS_ID = Regex("^[0-9]{1,9}$")
-        val COMERCIO = Regex("^[\\x20-\\x7E]{1,64}$")
-        val TOKEN = Regex("^[A-Za-z0-9._~+/=-]{1,4096}$")
+    internal companion object {
+        /**
+         * 9e r1 (Codex #1): la conexión, el saludo TLS y cada escritura de UNA vuelta del reverso, nunca después de su tope. Una
+         * conexión que se cuelga sin entregar ya no se come la vuelta entera (`esperaReverso`); lo que sí salió se sigue leyendo.
+         */
+        val TOPE_DE_ENVIO_DEL_REVERSO = 5.seconds
+        private const val FOLIO_MAXIMO = 9_999_999_999L
+        private const val MAX_VIGENCIA_S = 366L * 24 * 3600
+        private val HEX = Regex("^[0-9A-Fa-f]+$")
+        private val LLAVE = Regex("^[0-9A-Fa-f]{32}$")
+        private val KSN = Regex("^[0-9A-Fa-f]{20}$")
+        private val KCV = Regex("^[0-9A-Fa-f]{6}$")
+        private val POS_ID = Regex("^[0-9]{1,9}$")
+        private val COMERCIO = Regex("^[\\x20-\\x7E]{1,64}$")
+        private val TOKEN = Regex("^[A-Za-z0-9._~+/=-]{1,4096}$")
     }
 }

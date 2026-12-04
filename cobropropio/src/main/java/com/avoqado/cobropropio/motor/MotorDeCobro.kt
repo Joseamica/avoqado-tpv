@@ -178,6 +178,11 @@ public class MotorDeCobro internal constructor(
     @Volatile private var tokenVencido = false
     /** [fondo] terminó: ninguna sesión nueva se instala (R2-5). */
     @Volatile private var cerrado = false
+    /** 9e r1 (Codex #4): cuándo vence el token de [sesion] (reloj `ahora`); `null` si Blumon no mandó su vigencia. */
+    @Volatile private var venceEn: Long? = null
+    /** 9e r1 (Codex #3): la calentada en vuelo, y cuántas ventas piden sesión ahora; una venta nunca espera a una calentada. */
+    @Volatile private var calentada: Job? = null
+    private val ventasPidiendo = AtomicInteger(0)
 
     init {
         // R2-5: con `fondo` terminado (cancelado y sus hijos ya cerrados) ya nadie usa la sesión: se borra su material y no se
@@ -772,7 +777,7 @@ public class MotorDeCobro internal constructor(
     // ───────────── La sesión (Global Constraints, r4 R4-05) ─────────────
 
     /** Paso 4: si hay una sesión usable, el intento la reserva ANTES de anotar, bajo el mismo candado que decide renovarla. */
-    private suspend fun reservarSesion(r: Registro, limite: Long) {
+    private suspend fun reservarSesion(r: Registro, limite: Long) = sinCalentada {
         withTimeoutOrNull(limite - ahora()) {
             candadoDeSesion.withLock {
                 if (sesion != null && !renovarLlaves) {
@@ -789,8 +794,27 @@ public class MotorDeCobro internal constructor(
      * vencido (401/403) sólo renueva el token, sin esperar reservas; si ni eso se puede, tampoco sale (iría con un token
      * que ya se probó malo).
      */
-    private suspend fun sesionPara(r: Registro, limite: Long): SesionBlumon? =
+    private suspend fun sesionPara(r: Registro, limite: Long): SesionBlumon? = sinCalentada {
         withTimeoutOrNull(limite - ahora()) { candadoDeSesion.withLock { sesionConCandado(r, limite) } }
+    }
+
+    /**
+     * 9e r1 (Codex #3): quien pide sesión corta la calentada en vuelo (su POST se cancela y suelta el candado) y la que todavía
+     * no empezó ve [ventasPidiendo] y no empieza. [calentada] se escribe antes de arrancarla y la calentada lee la cuenta ya con
+     * el candado: o la venta la ve y la corta, o la calentada ve a la venta.
+     */
+    private suspend inline fun <T> sinCalentada(bloque: () -> T): T {
+        ventasPidiendo.incrementAndGet()
+        try {
+            calentada?.cancel()
+            return bloque()
+        } finally {
+            ventasPidiendo.decrementAndGet()
+        }
+    }
+
+    /** 9e r1 (Codex #4): el token vence en menos de [MARGEN_DEL_TOKEN]. Sin vigencia conocida, nunca (como antes). */
+    private fun porVencer(): Boolean = venceEn?.let { ahora() >= it - MARGEN_DEL_TOKEN } == true
 
     private suspend fun sesionConCandado(r: Registro, limite: Long): SesionBlumon? {
         if (cerrado) return null
@@ -803,9 +827,11 @@ public class MotorDeCobro internal constructor(
                 // Sin `withTimeout` entre el nacimiento del material y este dueño (R3-4): el plazo es el del transporte, y del
                 // regreso de `iniciarSesion` a la instalación no hay ningún punto de suspensión que un reloj pueda cortar.
                 val espera = minOf(relojes.esperaSesion, limite - ahora()).takeIf { it > 0 } ?: return null
+                val pedida = ahora()
                 val nueva = intentar { blumon.iniciarSesion(espera.milliseconds) } ?: return null
                 val vieja = sesion
                 sesion = nueva
+                venceEn = nueva.vigenciaMs?.let { pedida + it }
                 vieja?.material?.takeIf { it !== nueva.material }?.close()
                 renovarLlaves = false
                 tokenVencido = false
@@ -813,30 +839,44 @@ public class MotorDeCobro internal constructor(
             reservas++
             r.reservada.set(true)
         }
-        if (tokenVencido && renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
+        // 9e r1 (Codex #4): vencido (401/403) o por vencer, se renueva ANTES de pedir la tarjeta.
+        if ((tokenVencido || porVencer()) && renovarTokenConCandado(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
         return sesion
     }
 
     /**
      * 9e #2: pide la sesión antes de la primera venta, para que una red lenta no se coma los `esperaSesion` de la venta (token,
-     * `init` y llaves son 4 POST, cada uno con su TLS). Lo lanza la vuelta del proceso sin esperarlo. Sólo con la sesión vacía, sin
-     * reservas y sin intentos de este proceso que puedan necesitar reverso (la guarda de [sesionConCandado]), bajo el mismo
-     * candado: una venta que llegue mientras tanto espera su `esperaSesion`, como hoy. Sin `withTimeout` alrededor (R3-4): el
-     * plazo es el del transporte. No toca ningún reloj de la venta.
+     * `init` y llaves son 4 POST, cada uno con su TLS); 9e r1 (Codex #4): y renueva el token que está por vencer. Lo lanza la
+     * vuelta del proceso sin esperarlo. Sólo con el motor quieto: sin reservas, sin ventas pidiendo sesión y sin intentos de
+     * este proceso que puedan necesitar reverso (la guarda de [sesionConCandado]). Corre dentro de [fondo] (R2-5) y una venta
+     * que llega la corta ([sinCalentada]): nunca la hace esperar. Sin `withTimeout` alrededor de la sesión (R3-4).
      */
     public suspend fun calentar() {
-        candadoDeSesion.withLock {
-            if (cerrado || sesion != null || reservas > 0) return
-            if (enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }) return
-            val nueva = intentar { blumon.iniciarSesion(ESPERA_AL_CALENTAR.milliseconds) } ?: return
-            if (cerrado) { // R2-5: con `fondo` ya terminado no se instala
-                nueva.material.close()
-                return
-            }
-            sesion = nueva
-            renovarLlaves = false
-            tokenVencido = false
+        val trabajo = fondo.launch(start = CoroutineStart.LAZY) { candadoDeSesion.withLock { calentarConCandado() } }
+        calentada = trabajo
+        trabajo.start()
+        trabajo.join()
+    }
+
+    private suspend fun calentarConCandado() {
+        if (cerrado || reservas > 0 || ventasPidiendo.get() > 0) return
+        val actual = sesion
+        if (actual != null && !porVencer()) return
+        if (enLibreta { libreta.hayIntentosQuePuedenNecesitarReverso(libreta.procesoId, ahora(), relojes.finDelVeto) }) return
+        if (actual != null) {
+            renovarTokenConCandado(actual.token, ESPERA_AL_CALENTAR) // sólo el token: las mismas llaves
+            return
         }
+        val pedida = ahora()
+        val nueva = intentar { blumon.iniciarSesion(ESPERA_AL_CALENTAR.milliseconds) } ?: return
+        if (cerrado) { // R2-5: con `fondo` ya terminado no se instala
+            nueva.material.close()
+            return
+        }
+        sesion = nueva
+        venceEn = nueva.vigenciaMs?.let { pedida + it }
+        renovarLlaves = false
+        tokenVencido = false
     }
 
     /** Una renovación del token nunca tiene el candado más que una espera de sesión ni más que una vuelta del reverso. */
@@ -864,11 +904,15 @@ public class MotorDeCobro internal constructor(
     /** Sólo con el candado tomado. Cambia el token de la sesión sin tocar sus llaves (los mismos arreglos de IPEK y base). */
     private suspend fun renovarTokenConCandado(viejo: String?, espera: Long): String? {
         val actual = sesion
-        if (actual != null && actual.token != viejo && !tokenVencido) return actual.token
-        val nuevo = withTimeoutOrNull(espera) { intentar { blumon.renovarToken(espera.milliseconds) } }?.valor ?: return null
-        if (actual != null) sesion = actual.conToken(nuevo) // el MISMO material: ni se copia ni se cierra (v4-8)
+        if (actual != null && actual.token != viejo && !tokenVencido && !porVencer()) return actual.token
+        val pedida = ahora()
+        val nuevo = withTimeoutOrNull(espera) { intentar { blumon.renovarToken(espera.milliseconds) } } ?: return null
+        if (actual != null) {
+            sesion = actual.conToken(nuevo) // el MISMO material: ni se copia ni se cierra (v4-8)
+            venceEn = nuevo.vigenciaMs?.let { pedida + it }
+        }
         tokenVencido = false
-        return nuevo
+        return nuevo.valor
     }
 
     /** En un desenlace sin envío, al pasar t0 + techo o al terminar el camino del reverso. Idempotente. */
@@ -1044,6 +1088,8 @@ public class MotorDeCobro internal constructor(
         internal val TOKEN_VENCIDO = setOf(401, 403)
         /** 9e #2: nadie espera a [calentar]: le cabe la sesión con la red lenta (medido: 4 POST de ~3 s más el TLS). */
         private const val ESPERA_AL_CALENTAR = 45_000L
+        /** 9e r1 (Codex #4): el token se renueva cuando le quedan menos de 2 min. */
+        private const val MARGEN_DEL_TOKEN = 120_000L
         private const val LEYENDA_GENERICA = "RECHAZADA"
 
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */

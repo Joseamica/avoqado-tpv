@@ -122,6 +122,17 @@ class ClienteBlumonTest {
         assertEquals(6, llaves.get("checkValue").asString.length)
     }
 
+    /** 9e r1 (Codex #4): el `expires_in` del token viaja con la sesión y con el token renovado; sin él, `null` (como hoy). */
+    @Test fun `la vigencia del token viaja con la sesion`() {
+        token = """{"access_token":"tok-de-prueba","token_type":"bearer","expires_in":43199}"""
+        assertEquals(43_199_000L, runBlocking { cliente().iniciarSesion(10.seconds) }!!.vigenciaMs)
+        assertEquals(43_199_000L, runBlocking { cliente().renovarToken(10.seconds) }!!.vigenciaMs)
+        for (sinVigencia in listOf("""{"access_token":"t"}""", """{"access_token":"t","expires_in":"x"}""", """{"access_token":"t","expires_in":-1}""")) {
+            token = sinVigencia
+            assertEquals(sinVigencia, null, runBlocking { cliente().renovarToken(10.seconds) }!!.vigenciaMs)
+        }
+    }
+
     @Test fun `sesion null si qps no es false`() {
         for (qps in listOf("true", "\"false\"", null)) {
             pedidas.clear()

@@ -209,6 +209,28 @@ class EnvioUnicoTest {
         assertEquals(2, server.requestCount)
     }
 
+    /**
+     * 9e r1 (Codex #1): un servidor que acepta la conexión y nunca contesta el saludo TLS (la conexión que se cuelga sin
+     * entregar). Con su tope de envío, la llamada se corta a ese tope y nunca después de `noEmpezarDespuesDe`; sin él, se comía
+     * toda su `espera`. Tiempo real por naturaleza (el saludo lo cuelga el socket).
+     */
+    @Test fun `una conexion que se cuelga sin entregar se corta a su tope de envio`() {
+        java.net.ServerSocket(0, 50, localhost).use { mudo ->
+            val aceptadas = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+            thread(isDaemon = true) { runCatching { while (true) aceptadas += mudo.accept() } }
+            val e = envio(puerto = mudo.localPort)
+            for ((tope, esperado) in listOf(30_000L to 2_000L, 1_500L to 1_500L)) {
+                val inicio = ahora()
+                val r = runBlocking { e.post(url(mudo.localPort), "Bearer prueba", cuerpo(), 10.seconds, inicio + tope, topeDeEnvio = 2.seconds) }
+                val tardo = ahora() - inicio
+                assertTrue("$r tardó $tardo ms; se esperaba ~$esperado", tardo in (esperado - 500)..(esperado + 2_500))
+                assertTrue(r.toString(), r is Respuesta.SinRespuesta || r === Respuesta.NoEnviada)
+                assertEquals(0L, e.bytesDelUltimoEnvio)
+            }
+            aceptadas.forEach { runCatching { it.close() } }
+        }
+    }
+
     @Test fun `el cliente de Blumon solo habla HTTP 1 1 y no reusa conexiones`() {
         server.protocols = listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
         server.enqueue(MockResponse().setBody("{}"))

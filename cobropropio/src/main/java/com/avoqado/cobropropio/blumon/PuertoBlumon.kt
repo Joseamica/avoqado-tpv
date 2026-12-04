@@ -45,12 +45,14 @@ internal class SesionBlumon internal constructor(
     internal val material: MaterialDeSesion,
     internal val ksnBaseCanonica: String,
     internal val ultimoContadorDeBlumon: Int,
+    /** 9e r1 #4: el `expires_in` del token en ms (`null` si Blumon no lo mandó). */
+    internal val vigenciaMs: Long? = null,
 ) {
     /** El material se queda los arreglos (sin copia). */
-    internal constructor(token: String, ipek: ByteArray, ksnBase: ByteArray, ultimoContadorDeBlumon: Int) :
-        this(token, MaterialDeSesion(ipek, ksnBase), Dukpt.baseCanonica(ksnBase), ultimoContadorDeBlumon)
+    internal constructor(token: String, ipek: ByteArray, ksnBase: ByteArray, ultimoContadorDeBlumon: Int, vigenciaMs: Long? = null) :
+        this(token, MaterialDeSesion(ipek, ksnBase), Dukpt.baseCanonica(ksnBase), ultimoContadorDeBlumon, vigenciaMs)
 
-    internal fun conToken(nuevo: String) = SesionBlumon(nuevo, material, ksnBaseCanonica, ultimoContadorDeBlumon)
+    internal fun conToken(nuevo: TokenDeBlumon) = SesionBlumon(nuevo.valor, material, ksnBaseCanonica, ultimoContadorDeBlumon, nuevo.vigenciaMs)
 
     override fun toString() = "SesionBlumon(oculta)"
 }
@@ -64,7 +66,11 @@ internal class CuerpoCongelado(@get:JvmSynthetic internal val cuerpo: CuerpoDeBl
  * Ola final, 3ª parte: el `access_token` de Blumon, opaco. Es lo que [PuertoBlumon.renovarToken] entrega a quien esté fuera
  * del módulo; sólo el módulo lee [valor], y Java tampoco lo ve.
  */
-internal class TokenDeBlumon internal constructor(@get:JvmSynthetic internal val valor: String) {
+internal class TokenDeBlumon internal constructor(
+    @get:JvmSynthetic internal val valor: String,
+    /** 9e r1 #4: el `expires_in` en ms (`null` si Blumon no lo mandó). */
+    internal val vigenciaMs: Long? = null,
+) {
     override fun toString() = "TokenDeBlumon(oculto)"
 }
 

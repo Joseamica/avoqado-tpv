@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.admision.MotivoNoAdmitida
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.Clasificador
+import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CuerpoCongelado
 import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.blumon.PuertoBlumon
@@ -145,6 +146,10 @@ class MotorDeCobroVentaTest {
         /** `iniciarSesion` completo (token + init + getKey + initDukptKeys). */
         var inits = 0
         var demoraInit = 0L
+        /** La demora de cada `iniciarSesion` por su número (1, 2, …). */
+        var demoraDelInit: (n: Int) -> Long = { demoraInit }
+        /** 9e r1 #4: el `expires_in` (en ms) que trae cada token; `null` = Blumon no lo manda. */
+        var vigencia: Long? = null
         /** La espera con que se pidió cada `iniciarSesion`. */
         val esperasInit = mutableListOf<Duration>()
         /** `renovarToken` (sólo el tokener). */
@@ -171,13 +176,14 @@ class MotorDeCobroVentaTest {
         override suspend fun iniciarSesion(espera: Duration): SesionBlumon? {
             inits++
             esperasInit += espera
-            delay(demoraInit)
-            return SesionBlumon(TOKEN_INICIAL, ByteArray(16) { (it + 1).toByte() }, BASE_KSN.hexABytes(), ultimoContador).also { sesiones += it }
+            delay(demoraDelInit(inits))
+            return SesionBlumon(TOKEN_INICIAL, ByteArray(16) { (it + 1).toByte() }, BASE_KSN.hexABytes(), ultimoContador, vigencia)
+                .also { sesiones += it }
         }
 
         override suspend fun renovarToken(espera: Duration): TokenDeBlumon? {
             renovaciones++
-            return renovar()?.let(::TokenDeBlumon)
+            return renovar()?.let { TokenDeBlumon(it, vigencia) }
         }
 
         override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
@@ -825,6 +831,34 @@ class MotorDeCobroVentaTest {
      * `REVERSADA` tarda 7.6 s. La pausa entre vueltas no se come la ventana: el reverso confirma antes del techo, con la cajera
      * ya en «por confirmar» desde los 30 s.
      */
+    /**
+     * 9e r1 (Codex #1): vueltas que fallan rápido; la que sale a t0 + 35 s abre una conexión que se cuelga sin entregar; desde
+     * t0 + 37 s la red sirve. El transporte corta esa conexión a su tope de envío (5 s, lo fija `EnvioUnicoTest`), así que la
+     * siguiente vuelta todavía sale antes del techo y confirma. Con la pausa de producción, toda vuelta sale antes del techo.
+     */
+    @Test fun `una conexion colgada en la ultima vuelta no se come el techo`() = prueba {
+        blumon.venta = SILENCIO
+        val cuelga = T0 + 35_000
+        val vuelve = T0 + 37_000
+        blumon.reverso = {
+            val (salio, tope) = blumon.reversos.last()
+            when {
+                salio < cuelga -> { delay(1_000); Respuesta.SinRespuesta("RED") }
+                salio < vuelve -> { delay(minOf(ClienteBlumon.TOPE_DE_ENVIO_DEL_REVERSO.inWholeMilliseconds, tope - salio)); Respuesta.SinRespuesta("TIEMPO") }
+                else -> { delay(2_000); http(200, REVERSADA) }
+            }
+        }
+        val s = solicitud()
+        assertEquals(PorConfirmar(s.importeCentavos) to CAJERA, cobrar(s).last())
+        esperarTodo()
+        assertTrue(blumon.reversos.any { (salio, _) -> salio in cuelga until vuelve })
+        assertTrue(blumon.reversos.all { (salio, tope) -> salio < TOPE && tope == TOPE })
+        val f = fila(s)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
+        assertEquals(EstadoDelReverso.CONFIRMADO, f.reverso)
+        assertTrue(NoSeCobro in tardiasDe(s))
+    }
+
     @Test fun `la red que vuelve tras una vuelta fallida reversa antes del techo`() = prueba {
         blumon.venta = SILENCIO
         val vuelveLaRed = T0 + 34_200
@@ -1564,17 +1598,66 @@ class MotorDeCobroVentaTest {
         }
     }
 
-    @Test fun `una venta durante calentar espera el candado y sale SIN_LLAVES a su esperaSesion`() = prueba {
-        blumon.demoraInit = 40_000 // la red lenta: la sesión tarda 40 s (cabe en los 45 s de calentar)
+    /**
+     * 9e r1 (Codex #3): una calentada colgada (la sesión que se pidió durante la caída sigue sin contestar) nunca hace esperar a
+     * una venta: la venta la corta y pide su propia sesión en el acto.
+     */
+    @Test fun `una venta corta la calentada colgada y pide su propia sesion`() = prueba {
+        blumon.demoraDelInit = { n -> if (n == 1) 600_000 else 0 }
         val calentando = prueba.async { motor.calentar() }
         prueba.advanceTimeBy(5_000)
-        val b = solicitud()
-        val eventos = cobrar(b)
-        assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES) to 5_000L + 15_000, eventos.last()) // como hoy: su esperaSesion
-        calentando.await()
         assertEquals(1, blumon.inits)
         val inicio = prueba.currentTime
-        assertEquals(APROBADO_VISA to inicio + 2_000, cobrar(solicitud()).last()) // el siguiente intento cobra sin pedir sesión
+        assertEquals(APROBADO_VISA to inicio + 2_000, cobrar(solicitud()).last()) // sin esperar a la calentada
+        assertEquals(2, blumon.inits)
+        calentando.await()
+        assertEquals(1, blumon.sesiones.size) // la colgada se cortó antes de nacer: sólo la de la venta
+    }
+
+    /** 9e r1 (Codex #4): la vuelta renueva el token antes de que venza (2 min antes), sólo con el motor quieto. */
+    @Test fun `calentar renueva el token que esta por vencer`() = prueba {
+        blumon.vigencia = 10 * 60_000L
+        motor.calentar()
+        assertEquals(1, blumon.inits)
+        salto += 7 * 60_000 // le quedan 3 min: no toca
+        motor.calentar()
+        assertEquals(0, blumon.renovaciones)
+        salto += 90_000 // le queda 1.5 min: lo renueva, sin llaves nuevas
+        motor.calentar()
+        assertEquals(1, blumon.renovaciones)
+        assertEquals(1, blumon.inits)
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        assertEquals(listOf("token-1"), blumon.tokensDeVenta)
+        assertEquals(1, blumon.renovaciones) // el renovado trae su propia vigencia
+    }
+
+    @Test fun `calentar no renueva el token con un intento que puede necesitar reverso`() = prueba {
+        blumon.vigencia = 10 * 60_000L
+        motor.calentar()
+        salto += 9 * 60_000
+        val vieja = solicitud()
+        filaDirecta(vieja)
+        val datos = DatosDelEnvio(null, null, Marca.AMEX, Medio.PLASTICO, "378282", "0005", "0484", "h", "l")
+        assertTrue(libreta.marcarEnviado(vieja.id, ahora(), datos))
+        motor.calentar()
+        assertEquals(0, blumon.renovaciones)
+    }
+
+    /** 9e r1 (Codex #4): una venta con el token vencido o por vencer pide uno nuevo ANTES de pedir la tarjeta. */
+    @Test fun `una venta con la sesion por vencer pide token nuevo antes de pedir la tarjeta`() = prueba {
+        blumon.vigencia = 10 * 60_000L
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        assertEquals(listOf(TOKEN_INICIAL), blumon.tokensDeVenta)
+        salto += 9 * 60_000
+        assertEquals(APROBADO_VISA, terminal(solicitud()))
+        assertEquals(1, blumon.renovaciones)
+        assertEquals(listOf(TOKEN_INICIAL, "token-1"), blumon.tokensDeVenta)
+        // Si el token no se puede renovar, no se pide la tarjeta: sale SIN_LLAVES.
+        salto += 9 * 60_000
+        blumon.renovar = { null }
+        val lecturas = lector.lecturas
+        assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES), terminal(solicitud()))
+        assertEquals(lecturas, lector.lecturas)
         assertEquals(1, blumon.inits)
     }
 

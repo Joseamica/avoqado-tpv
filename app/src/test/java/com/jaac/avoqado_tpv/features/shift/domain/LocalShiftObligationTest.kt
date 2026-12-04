@@ -64,9 +64,10 @@ class LocalShiftObligationTest {
             fun fila(
                 id: String, estado: String, aprobada: Boolean?, kind: String = PaymentAttemptEntity.KIND_SALE,
                 procesador: String = PaymentAttemptEntity.PROCESSOR_BLUMON, intentos: Int = 0,
+                contexto: String = contextoCompleto(id),
             ) = PaymentAttemptEntity(
                 attemptId = id, venueId = VENUE, processor = procesador, state = estado, amountCents = 12_300,
-                tipCents = 0, recordingRoute = "FAST", paymentContextJson = "{}", hostApproved = aprobada, kind = kind,
+                tipCents = 0, recordingRoute = "FAST", paymentContextJson = contexto, hostApproved = aprobada, kind = kind,
                 createdAt = 1, updatedAt = 1, verifyAttempts = intentos,
             )
             val filas = db.paymentAttemptDao()
@@ -81,9 +82,14 @@ class LocalShiftObligationTest {
             filas.insert(fila("en-cola-sin-su-pago", PaymentAttemptEntity.STATE_ENTREGADA_A_COLA, aprobada = true))
             filas.insert(fila("descartada-aprobada", PaymentAttemptEntity.STATE_DESCARTADA, aprobada = true))
             filas.insert(fila("nexgo-agotada", PaymentAttemptEntity.STATE_HOST_RESPONDIO, aprobada = true, procesador = PaymentAttemptEntity.PROCESSOR_ANGELPAY, intentos = 5))
+            // 9e r4 #4: la aprobada heredada de la 2.9.2 (contexto parcial, sin empleado ni llave de registro) nunca se registra sola.
+            filas.insert(fila("heredada-2-9-2", PaymentAttemptEntity.STATE_HOST_RESPONDIO, aprobada = true,
+                procesador = PaymentAttemptEntity.PROCESSOR_ANGELPAY,
+                contexto = "{\"schema\":1,\"processor\":\"ANGELPAY\",\"orderId\":null,\"orderNumber\":null}"))
+            filas.insert(fila("sin-llave", PaymentAttemptEntity.STATE_HOST_RESPONDIO, aprobada = true, contexto = contextoCompleto("otra")))
             val caja = db.localShiftSessionDao()
-            assertEquals(9, caja.intentosSinRepresentar(VENUE, SESION))
-            assertEquals(4, caja.aprobadasSinRegistrar(VENUE, SESION))
+            assertEquals("intentos", 11, caja.intentosSinRepresentar(VENUE, SESION))
+            assertEquals("aprobadas", 4, caja.aprobadasQueSeRegistranSolas(VENUE, SESION))
         } finally {
             db.close()
         }
@@ -92,5 +98,13 @@ class LocalShiftObligationTest {
     private companion object {
         const val VENUE = "venue-1"
         const val SESION = "sesion-1"
+
+        /** El contexto que escribe hoy la venta: con empleado, comercio, serie y la llave de registro (= el id del intento). */
+        fun contextoCompleto(llave: String) = com.google.gson.Gson().toJson(
+            com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext.FastPayment(
+                venueId = VENUE, staffId = "empleado-1", amount = java.math.BigDecimal("123.00"), merchantAccountId = "comercio-1",
+                deviceSerialNumber = "serie-1", idempotencyKey = llave,
+            ),
+        )
     }
 }

@@ -143,34 +143,11 @@ class LedgerApprovalRecovery(
     }
 
     private suspend fun restoreContext(row: PaymentAttemptEntity): PaymentContext? {
-        val gson = Gson()
-        val operation = row.operationId?.toIntOrNull()
-        val context: PaymentContext = when {
-            row.processor == PaymentAttemptEntity.PROCESSOR_ANGELPAY ->
-                gson.fromJson(row.paymentContextJson, PaymentContext.AngelPayPayment::class.java)
-                    .copy(authorizationCode = row.authCode.orEmpty(), referenceNumber = row.referenceNumber.orEmpty(),
-                        capturadoEnAparato = row.createdAt)
-            row.recordingRoute == PaymentAttemptEntity.ROUTE_ORDER ->
-                gson.fromJson(row.paymentContextJson, PaymentContext.OrderPayment::class.java)
-                    .copy(blumonOperationNumber = operation)
-            row.recordingRoute == PaymentAttemptEntity.ROUTE_FAST ->
-                gson.fromJson(row.paymentContextJson, PaymentContext.FastPayment::class.java)
-                    // D7: la hora del intento viaja para que el servidor avise si en medio se cobró en efectivo.
-                    .copy(blumonOperationNumber = operation, capturadoEnAparato = row.createdAt)
-            else -> return null
-        }
-        // Old SHADOW rows have only RetryContext/partial JSON. Never invent the missing
-        // staff, venue, merchant or order from today's session; keep those for reconciliation.
-        if (context.venueId != row.venueId || context.staffId.isNullOrBlank() ||
-            context.idempotencyKey != row.attemptId || context.merchantAccountId.isNullOrBlank() ||
-            context.deviceSerialNumber.isNullOrBlank() ||
-            context.amount.movePointRight(2).longValueExact() != row.amountCents ||
-            context.tip.movePointRight(2).longValueExact() != row.tipCents) return null
+        val context = contextoCompleto(row) ?: return null
         val known = row.shiftMembership == "MANAGED" || row.shiftMembership == "NO_SHIFT_SYSTEM"
         val belonging = com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
             row.shiftMembership, row.localShiftSessionId, context.shiftId, row.cashDrawerSessionId)
-        if (known && (belonging.kind == "UNKNOWN" || context.shiftMembership != row.shiftMembership ||
-                context.localShiftSessionId != row.localShiftSessionId || context.cashDrawerSessionId != row.cashDrawerSessionId)) {
+        if (known && cajaContradictoria(row, context, belonging)) {
             dao.anotarProblemaDeSnapshot(row.venueId, row.attemptId, "snapshot_caja_ilegible_o_contradictorio")
             return null // No se inventa un registro financiero a partir de un snapshot contradictorio.
         }
@@ -178,6 +155,52 @@ class LedgerApprovalRecovery(
     }
 
     companion object {
+        /**
+         * 9e r4 (Codex #4): ¿[recover] puede registrar esta aprobación sola? Lo mismo que exige [restoreContext]: el contexto
+         * completo (empleado, llave de registro, comercio, serie y montos) y una caja que no se contradiga. Lo que escribía la
+         * 2.9.2 (contexto parcial) nunca se registra solo: la Caja le da el texto de soporte. Nunca lanza.
+         */
+        fun seRegistraSola(row: PaymentAttemptEntity): Boolean = runCatching {
+            val context = contextoCompleto(row) ?: return@runCatching false
+            val known = row.shiftMembership == "MANAGED" || row.shiftMembership == "NO_SHIFT_SYSTEM"
+            !known || !cajaContradictoria(row, context, com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
+                row.shiftMembership, row.localShiftSessionId, context.shiftId, row.cashDrawerSessionId))
+        }.getOrDefault(false)
+
+        private fun cajaContradictoria(
+            row: PaymentAttemptEntity, context: PaymentContext,
+            belonging: com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging,
+        ) = belonging.kind == "UNKNOWN" || context.shiftMembership != row.shiftMembership ||
+            context.localShiftSessionId != row.localShiftSessionId || context.cashDrawerSessionId != row.cashDrawerSessionId
+
+        /** El contexto guardado, sólo si trae todo lo que hace falta para registrarlo; puede lanzar con un JSON roto. */
+        private fun contextoCompleto(row: PaymentAttemptEntity): PaymentContext? {
+            val gson = Gson()
+            val operation = row.operationId?.toIntOrNull()
+            val context: PaymentContext = when {
+                row.processor == PaymentAttemptEntity.PROCESSOR_ANGELPAY ->
+                    gson.fromJson(row.paymentContextJson, PaymentContext.AngelPayPayment::class.java)
+                        .copy(authorizationCode = row.authCode.orEmpty(), referenceNumber = row.referenceNumber.orEmpty(),
+                            capturadoEnAparato = row.createdAt)
+                row.recordingRoute == PaymentAttemptEntity.ROUTE_ORDER ->
+                    gson.fromJson(row.paymentContextJson, PaymentContext.OrderPayment::class.java)
+                        .copy(blumonOperationNumber = operation)
+                row.recordingRoute == PaymentAttemptEntity.ROUTE_FAST ->
+                    gson.fromJson(row.paymentContextJson, PaymentContext.FastPayment::class.java)
+                        // D7: la hora del intento viaja para que el servidor avise si en medio se cobró en efectivo.
+                        .copy(blumonOperationNumber = operation, capturadoEnAparato = row.createdAt)
+                else -> return null
+            }
+            // Old SHADOW rows have only RetryContext/partial JSON. Never invent the missing
+            // staff, venue, merchant or order from today's session; keep those for reconciliation.
+            if (context.venueId != row.venueId || context.staffId.isNullOrBlank() ||
+                context.idempotencyKey != row.attemptId || context.merchantAccountId.isNullOrBlank() ||
+                context.deviceSerialNumber.isNullOrBlank() ||
+                context.amount.movePointRight(2).longValueExact() != row.amountCents ||
+                context.tip.movePointRight(2).longValueExact() != row.tipCents) return null
+            return context
+        }
+
         val RECOVERABLE = listOf(PaymentAttemptEntity.STATE_HOST_RESPONDIO,
             PaymentAttemptEntity.STATE_AUTORIZADO, PaymentAttemptEntity.STATE_REGISTRO_FALLIDO)
 

@@ -104,3 +104,9 @@ SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
               OR source.cash_drawer_session_id = target.cash_drawer_session_id)
     ))
 """
+
+/** 9e r4 #4: de las aprobadas sin registrar, las que la recuperación de aprobados de verdad puede registrar sola. */
+internal suspend fun com.jaac.avoqado_tpv.core.data.local.dao.LocalShiftSessionDao.aprobadasQueSeRegistranSolas(
+    venueId: String, sessionId: String,
+): Int = aprobadasSinRegistrar(venueId, sessionId)
+    .count(com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery::seRegistraSola)

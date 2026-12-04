@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.core.util.CuidV1
 import com.jaac.avoqado_tpv.features.shift.data.dto.LocalCloseShiftRequest
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
+import com.jaac.avoqado_tpv.features.shift.domain.aprobadasQueSeRegistranSolas
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftSummary
 import kotlinx.coroutines.ensureActive
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -843,7 +844,7 @@ class ShiftRepository(
             val intentos = dao.intentosSinRepresentar(venueId, localSessionId)
             val remotas = dao.ejecucionesRemotas(venueId, localSessionId)
             // 9e #4c: las aprobadas sin registrar siguen bloqueando, pero con su propio texto (no están en duda).
-            val aprobadas = if (intentos > 0) dao.aprobadasSinRegistrar(venueId, localSessionId) else 0
+            val aprobadas = if (intentos > 0) dao.aprobadasQueSeRegistranSolas(venueId, localSessionId) else 0
             check(intentos == 0 && remotas == 0) {
                 com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(intentos - aprobadas, remotas, sinRespuesta, aprobadas)
             }

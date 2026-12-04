@@ -15,9 +15,12 @@ data class LocalShiftObligationPage(val total: Int, val rows: List<LocalShiftObl
  * que está en duda también puede ser una devolución, porque la rama ATTEMPT de la obligación no filtra por tipo (M-1).
  *
  * 9e #4c: [aprobadas] son ventas que el banco ya aprobó y sólo falta registrar (no están en duda ni salen en «Por revisar»): se
- * cuentan aparte de [operaciones], con su propio texto, y ése sí dice «cobro» porque sólo cuenta ventas (`kind = 'SALE'`).
+ * cuentan aparte de [operaciones], con su propio texto, y ése sí dice «cobro» porque sólo cuenta ventas (`kind = 'SALE'`). Sólo
+ * con conexión: con [sinRespuesta] cuentan como las demás.
  */
 internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean, aprobadas: Int = 0): String {
+    // 9e r1 (Codex #5): sin conexión con Avoqado nada se registra solo: las aprobadas van con el texto de revisar el internet.
+    if (sinRespuesta && aprobadas > 0) return textoDelCierreBloqueado(operaciones + aprobadas, delPos, sinRespuesta = true)
     fun cuenta(cuantas: Int, cuales: String) = when (cuantas) {
         0 -> null
         1 -> "1 operación $cuales"

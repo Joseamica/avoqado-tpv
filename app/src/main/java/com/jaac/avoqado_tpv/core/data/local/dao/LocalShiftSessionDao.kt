@@ -97,10 +97,14 @@ interface LocalShiftSessionDao {
 
     /**
      * 9e #4c: de [intentosSinRepresentar], las ventas que el banco ya aprobó y que sólo falta registrar en Avoqado. Se registran
-     * solas (la recuperación de aprobados): no están «sin confirmar» y el mensaje del cierre las cuenta aparte.
+     * solas: el predicado es EXACTAMENTE el de la recuperación de aprobados
+     * ([com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptDao.getApprovalRecoveryCandidates], sin su reloj ni su
+     * turno). Lo que esa recuperación nunca toma sigue con el texto de siempre, que manda a soporte.
      */
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'ATTEMPT'" +
-        " AND EXISTS (SELECT 1 FROM payment_attempts a WHERE a.venue_id = :venueId AND a.attempt_id = o.ownerId AND a.kind = 'SALE' AND a.host_approved = 1)")
+        " AND EXISTS (SELECT 1 FROM payment_attempts a WHERE a.venue_id = :venueId AND a.attempt_id = o.ownerId AND a.kind = 'SALE'" +
+        " AND a.state IN ('HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO') AND (a.host_approved = 1 OR a.state = 'AUTORIZADO')" +
+        " AND (a.verify_attempts < 5 OR a.processor = 'BLUMON'))")
     suspend fun aprobadasSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
 
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'REMOTE'")

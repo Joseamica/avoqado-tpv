@@ -208,7 +208,7 @@ class MotorDelProceso @Inject constructor(
     private suspend fun calentar() {
         val m = candado.withLock { armado?.second } ?: return
         if (!calentando.compareAndSet(false, true)) return
-        alcance.launch {
+        alcance.launch(start = CoroutineStart.UNDISPATCHED) { // M-7: el `finally` corre aunque `alcance` ya esté cancelado
             try {
                 m.calentar()
             } catch (e: CancellationException) {

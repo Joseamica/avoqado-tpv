@@ -58,6 +58,41 @@ class LedgerApprovalRecoveryTest {
         coVerify(exactly = 0) { dao.aplicarVeredictoDelServidor(any(), any()) }
     }
 
+    /** 9e #4a: la venta del motor con la marca de `"cobradoPor":"MOTOR"`, aprobada [aprobadaA] ms después de abrir el intento. */
+    private fun delMotor(aprobadaA: Long) = approved.copy(
+        paymentContextJson = Gson().toJson(context).replaceFirst("{", "{\"cobradoPor\":\"MOTOR\","),
+        createdAt = 1_000, sdkReturnedAt = 1_000 + aprobadaA,
+    )
+
+    private suspend fun edadQueViaja(fila: PaymentAttemptEntity): Long? {
+        coEvery { dao.getApprovalRecoveryCandidates("venue", any(), any()) } returns listOf(fila)
+        coEvery { dao.claimRecovery(any(), any(), any(), any()) } returns 1
+        val contexts = mutableListOf<PaymentContext>()
+        coEvery { fast.recordPayment(capture(contexts), any(), "AUTH", "REF") } returns Result.success(receipt)
+        assertEquals(1, LedgerApprovalRecovery(dao, fast, order).recover("venue", 1000000))
+        return (contexts.single() as PaymentContext.FastPayment).capturadoEnAparato
+    }
+
+    @Test
+    fun `venta del motor aprobada a tiempo y registrada tarde no manda la edad`() = runTest {
+        // La cajera vio «Cobrado» a los 20 s; el registro llega minutos después: no es una tarjeta tardía.
+        assertNull(edadQueViaja(delMotor(aprobadaA = 20_000)))
+        assertNull(edadQueViaja(delMotor(aprobadaA = 59_999)))
+    }
+
+    @Test
+    fun `venta del motor con el aprobado escrito tarde si manda la edad`() = runTest {
+        // La base trabada: el aprobado se escribió después de que la pantalla se rindió (siempre más de 60 s).
+        assertEquals(1_000L, edadQueViaja(delMotor(aprobadaA = 60_000)))
+        // Sin la hora del aprobado no se sabe: se manda la verdadera, como hoy.
+        assertEquals(1_000L, edadQueViaja(delMotor(aprobadaA = 0).copy(sdkReturnedAt = null)))
+    }
+
+    @Test
+    fun `venta del SDK sigue mandando la edad`() = runTest {
+        assertEquals(1L, edadQueViaja(approved.copy(sdkReturnedAt = 2)))
+    }
+
     @Test
     fun `restart replays an ANGELPAY approval as a VERDICT by the single rule (E1), not as a blind REGISTRADO`() = runTest {
         coEvery { dao.getApprovalRecoveryCandidates("venue", any(), any()) } returns listOf(approvedAngelPay)

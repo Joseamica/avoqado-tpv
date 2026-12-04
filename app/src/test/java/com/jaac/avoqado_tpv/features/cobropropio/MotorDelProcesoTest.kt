@@ -531,17 +531,16 @@ class MotorDelProcesoTest {
         verify(exactly = 1) { libreta.recuperarSinMotor() }
         assertEquals(1, entregas)
 
-        // La venta llega con la bandera mientras la vuelta entrega sin motor: el armado espera al candado.
+        // H3: la venta llega con la bandera mientras la vuelta entrega sin motor: el armado NO espera el reporte HTTP.
         cache = cfg(true)
         val venta = async { m.motor(AF) }
         runCurrent()
-        assertFalse(venta.isCompleted)
-        assertEquals(0, creaciones)
+        assertSame(motorDoble, venta.await())
+        assertEquals(1, creaciones)
+        assertFalse(entregaEnCurso.isCompleted) // el primer reporte sigue pendiente
 
         entregaEnCurso.complete(Unit)
         runCurrent()
-        assertSame(motorDoble, venta.await())
-        assertEquals(1, creaciones)
 
         // La venta del motor ya anotó su intento: la vuelta siguiente recupera con el motor y no lo toca.
         val enVenta = folio()

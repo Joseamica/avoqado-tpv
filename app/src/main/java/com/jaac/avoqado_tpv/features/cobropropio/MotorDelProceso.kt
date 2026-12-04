@@ -94,7 +94,7 @@ class MotorDelProceso @Inject constructor(
     private val origen by lazy { origenDelServidor(urlBase) }
     private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), marcaDelFinal) }
 
-    /** Pone en fila armar el motor, `recuperarSinMotor` y la entrega sin motor (`exigirSinMotor` no es atómico con el armado). */
+    /** Pone en fila armar el motor y `recuperarSinMotor` (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
     private val calentando = AtomicBoolean(false)
     private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
@@ -185,15 +185,11 @@ class MotorDelProceso @Inject constructor(
         paso("armar") { if (af != null) motor(af) }
         paso("recuperar") {
             // Sin motor no hay intentos vivos: `recuperarSinMotor` cierra TODO lo abierto. Por eso nunca con el motor armado ni
-            // mientras se arma, y la pregunta va dentro del candado.
-            val m = candado.withLock {
-                armado?.second ?: run {
-                    libretaDelProceso.recuperarSinMotor()
-                    entregarSinMotor(libretaDelProceso)
-                    null
-                }
-            }
-            m?.recuperar()
+            // mientras se arma, y la pregunta va dentro del candado. H3: la espera HTTP del reporte va FUERA del candado, así que
+            // nunca detiene el armado de una venta; si el motor se arma antes de que salga, `exigirSinMotor` la detiene (este paso
+            // lanza y se reintenta en la siguiente vuelta, ya con el motor).
+            val m = candado.withLock { armado?.second ?: null.also { libretaDelProceso.recuperarSinMotor() } }
+            if (m != null) m.recuperar() else entregarSinMotor(libretaDelProceso)
         }
         paso("calentar") { calentar() }
         paso("barrer") { barrerSinFila() }

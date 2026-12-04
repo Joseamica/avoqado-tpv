@@ -5791,13 +5791,17 @@ class PaymentViewModel @Inject constructor(
         val venta = ventaDelMotorViva() ?: return false
         val folio = venta.reloj.folio.valor
         if (corteDeLaCajera?.folio == folio) return true
-        corteDeLaCajera = CorteDeLaCajera(folio, pedirElCorte(venta) ?: return false, salidaDeHoy)
+        val corte = pedirElCorte(venta) ?: return false
+        // El flujo de la venta sigue en IO en cuanto el motor la corta: el corte se anota ANTES de arrancarlo, o el flujo puede
+        // no verlo y pintar «No se cobró» en lugar de regresar al monto.
+        corteDeLaCajera = CorteDeLaCajera(folio, corte, salidaDeHoy)
+        corte.start()
         return true
     }
 
-    /** El corte de [venta] en el alcance de la app, fuera del hilo de la pantalla. `null` = sin motor del proceso. */
+    /** El corte de [venta] en el alcance de la app, fuera del hilo de la pantalla; arranca con `start()`. `null` = sin motor del proceso. */
     private fun pedirElCorte(venta: VentaDelMotor): Deferred<ResultadoDelCorte?>? =
-        motorDelProceso?.alcance?.async { runCatching { venta.cobro.cortar() }.getOrNull() }
+        motorDelProceso?.alcance?.async(start = CoroutineStart.LAZY) { runCatching { venta.cobro.cortar() }.getOrNull() }
 
     /** Las dos salidas por la fila (la guarda y el `catch`): `salidaPorLaFilaDelMotor` con el MISMO reloj (K1) y el motor de esa venta. */
     private suspend fun salidaDeLaVentaDelMotor(venta: VentaDelMotor): FinalDelMotor {
@@ -11133,7 +11137,7 @@ class PaymentViewModel @Inject constructor(
         // `isActive` ya es false (el alcance se canceló antes): vale el Job del flujo que todavía no termina.
         synchronized(candadoDeLaDespedida) { despedido = true }
         ventaDelMotor?.takeIf { it.reloj.folio.valor == sessionSnapshot.paymentAttemptId && flujoDelCobro?.isCompleted == false }
-            ?.let { pedirElCorte(it) }
+            ?.let { pedirElCorte(it)?.start() }
         // 🛑 Ruling 96: una salida sin resetPayment() no se lleva el desenlace retenido de un cobro del POS.
         enviarDesenlaceRetenidoAlSalir()
         // 🔓 D26: la pantalla dueña se fue: se suelta la propiedad de SU solicitud (la vinculada, que sobrevive a `resetPayment` y a

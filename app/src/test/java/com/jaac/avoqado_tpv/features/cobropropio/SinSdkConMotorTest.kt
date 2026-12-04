@@ -81,6 +81,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -552,13 +554,22 @@ class SinSdkConMotorTest {
     // ───────────── 9e r5b: la venta espera el reverso de la anterior ─────────────
 
     /** El cobro con el motor que avisa que espera el reverso anterior y se queda ahí hasta que alguien lo corta. */
-    private fun ArmadoDelMotor.cobroQueEsperaElReverso() {
+    private fun ArmadoDelMotor.cobroQueEsperaElReverso(flujoAntesQueElCorte: Boolean = false) {
         val fin = CompletableDeferred<FinalDelMotor>()
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
             thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.TerminandoReversoAnterior)
             withContext(NonCancellable) { fin.await() }
         }
-        coEvery { cobro.cortar() } coAnswers { fin.complete(FinalDelMotor.NoSeCobro); ResultadoDelCorte.CORTADO }
+        coEvery { cobro.cortar() } coAnswers {
+            fin.complete(FinalDelMotor.NoSeCobro)
+            // El flujo de la venta sigue en su hilo (IO) en cuanto `cobrar` regresa: aquí se le da tiempo de terminar ANTES de
+            // que este corte conteste, que es el peor orden posible para quien pidió el corte.
+            if (flujoAntesQueElCorte) {
+                val limite = System.currentTimeMillis() + 500
+                while (vm.state.value is PaymentState.Processing && System.currentTimeMillis() < limite) Thread.sleep(10)
+            }
+            ResultadoDelCorte.CORTADO
+        }
     }
 
     private fun ArmadoDelMotor.esperarLaEsperaDelReverso(): PaymentState.Processing {
@@ -586,6 +597,22 @@ class SinSdkConMotorTest {
         coVerify(exactly = 1) { cobro.cortar() }
         verify { delSdk wasNot Called }
     }
+
+    /**
+     * El corte que contesta antes de que «Cancelar» termine de anotarlo (aquí, todo en el mismo hilo) también es un corte limpio:
+     * la venta regresa al monto y nunca pinta «No se cobró». Antes era una carrera que dependía de en qué hilo seguía el flujo.
+     */
+    @Test fun `un corte que contesta al instante sigue siendo un corte limpio`() =
+        // El alcance corre el corte en el hilo que lo pide: contesta antes de que `cancelPayment` regrese.
+        conArmado(ArmadoDelMotor(despachoDelAlcance = Executor { it.run() }.asCoroutineDispatcher())) {
+            cobroQueEsperaElReverso(flujoAntesQueElCorte = true)
+            metodoDePago()
+            vm.startPayment("100.00")
+            esperarLaEsperaDelReverso()
+            vm.cancelPayment()
+            esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+            coVerify(exactly = 1) { cobro.cortar() }
+        }
 
     @Test fun `el efectivo no espera el reverso de la venta anterior`() = conArmado {
         cobroQueEsperaElReverso()
@@ -711,6 +738,7 @@ internal class ArmadoDelMotor(
     val dueno: DuenoDelLector = DuenoDelLector.MOTOR,
     ledgerReal: PaymentAttemptLedger? = null,
     registro: RecordPaymentUseCase? = null,
+    despachoDelAlcance: CoroutineDispatcher = Dispatchers.IO,
 ) {
     @Volatile var config: TerminalConfigData? = configConElMotor()
 
@@ -782,7 +810,7 @@ internal class ArmadoDelMotor(
 
     // El motor del proceso: `enCurso` de verdad, el alcance de la app y un motor que no hace nada por sí solo.
     val folios: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val alcance = CoroutineScope(SupervisorJob() + despachoDelAlcance)
     // Como el de producción, sus avisos tardíos son un `SharedFlow` que nunca termina: el relajado de MockK terminaría y
     // `salidaPorLaFilaDelMotor` (que espera ahí un `Aprobado` tardío) fallaría con `NoSuchElementException`.
     val motor: MotorDeCobro = mockk(relaxed = true) { every { resolucionesTardias } returns MutableSharedFlow() }

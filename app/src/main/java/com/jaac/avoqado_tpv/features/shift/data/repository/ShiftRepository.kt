@@ -842,8 +842,10 @@ class ShiftRepository(
             // PENDING/SYNCING de la cola ya representa el dinero. Una ejecución todavía capaz de autorizar no.
             val intentos = dao.intentosSinRepresentar(venueId, localSessionId)
             val remotas = dao.ejecucionesRemotas(venueId, localSessionId)
+            // 9e #4c: las aprobadas sin registrar siguen bloqueando, pero con su propio texto (no están en duda).
+            val aprobadas = if (intentos > 0) dao.aprobadasSinRegistrar(venueId, localSessionId) else 0
             check(intentos == 0 && remotas == 0) {
-                com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(intentos, remotas, sinRespuesta)
+                com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(intentos - aprobadas, remotas, sinRespuesta, aprobadas)
             }
             val id = CuidV1.next()
             val now = System.currentTimeMillis()

@@ -95,6 +95,14 @@ interface LocalShiftSessionDao {
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'ATTEMPT'")
     suspend fun intentosSinRepresentar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
 
+    /**
+     * 9e #4c: de [intentosSinRepresentar], las ventas que el banco ya aprobó y que sólo falta registrar en Avoqado. Se registran
+     * solas (la recuperación de aprobados): no están «sin confirmar» y el mensaje del cierre las cuenta aparte.
+     */
+    @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'ATTEMPT'" +
+        " AND EXISTS (SELECT 1 FROM payment_attempts a WHERE a.venue_id = :venueId AND a.attempt_id = o.ownerId AND a.kind = 'SALE' AND a.host_approved = 1)")
+    suspend fun aprobadasSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
+
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'REMOTE'")
     suspend fun ejecucionesRemotas(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
 

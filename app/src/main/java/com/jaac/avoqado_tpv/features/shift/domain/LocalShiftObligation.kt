@@ -13,8 +13,11 @@ data class LocalShiftObligationPage(val total: Int, val rows: List<LocalShiftObl
  * al preguntarle ([com.jaac.avoqado_tpv.features.shift.data.repository.ConsultaDelCierreDeCaja]): sin conexión se dice con todas
  * sus letras, y entonces lo único por hacer es recuperarla, porque la consulta se repite al volver a cerrar. Nunca dice «cobro»: lo
  * que está en duda también puede ser una devolución, porque la rama ATTEMPT de la obligación no filtra por tipo (M-1).
+ *
+ * 9e #4c: [aprobadas] son ventas que el banco ya aprobó y sólo falta registrar (no están en duda ni salen en «Por revisar»): se
+ * cuentan aparte de [operaciones], con su propio texto, y ése sí dice «cobro» porque sólo cuenta ventas (`kind = 'SALE'`).
  */
-internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean): String {
+internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean, aprobadas: Int = 0): String {
     fun cuenta(cuantas: Int, cuales: String) = when (cuantas) {
         0 -> null
         1 -> "1 operación $cuales"
@@ -33,7 +36,14 @@ internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta
         operaciones > 0 -> "Si vino del POS, responde ahí qué pasó; si no, búscala en Pagos › «Por revisar». Si no aparece ahí o sigue igual, llama a soporte. $noRepetir Después vuelve a cerrar."
         else -> "Si vino del POS, responde ahí qué pasó; si no, o si sigue igual, llama a soporte. $noRepetir Después vuelve a cerrar."
     }
-    return "No se puede cerrar la caja: hay $falta.\n\n$queHacer"
+    if (aprobadas == 0) return "No se puede cerrar la caja: hay $falta.\n\n$queHacer"
+    val registrando = if (aprobadas == 1) {
+        "1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos."
+    } else {
+        "$aprobadas cobros aprobados que todavía se están registrando en Avoqado. Se registran solos; vuelve a cerrar en unos minutos."
+    }
+    if (operaciones + delPos == 0) return "No se puede cerrar la caja: hay $registrando"
+    return "No se puede cerrar la caja: hay $falta.\n\n$queHacer\n\nAdemás hay $registrando"
 }
 
 /**

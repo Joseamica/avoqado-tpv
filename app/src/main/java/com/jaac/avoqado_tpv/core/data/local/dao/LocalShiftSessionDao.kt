@@ -101,12 +101,13 @@ interface LocalShiftSessionDao {
      * ([com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptDao.getApprovalRecoveryCandidates], sin su reloj ni su
      * turno). Lo que esa recuperación nunca toma sigue con el texto de siempre, que manda a soporte. 9e r4 (Codex #4): son las
      * candidatas; cuáles se registran solas lo dice el contexto guardado
-     * ([com.jaac.avoqado_tpv.features.shift.domain.aprobadasQueSeRegistranSolas]).
+     * ([com.jaac.avoqado_tpv.features.shift.domain.aprobadasQueSeRegistranSolas]). A1: el tope va en el SQL; sólo eligen el texto
+     * del cierre bloqueado, así que con más de 50 el texto se calcula sobre las primeras 50.
      */
     @Query("SELECT a.* FROM payment_attempts a WHERE a.venue_id = :venueId AND a.kind = 'SALE'" +
         " AND a.state IN ('HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO') AND (a.host_approved = 1 OR a.state = 'AUTORIZADO')" +
         " AND (a.verify_attempts < 5 OR a.processor = 'BLUMON') AND a.attempt_id IN (SELECT o.ownerId FROM (" +
-        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'ATTEMPT')")
+        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'ATTEMPT') LIMIT 50")
     suspend fun aprobadasSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null):
         List<com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity>
 

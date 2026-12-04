@@ -26,10 +26,13 @@ class SuperficieTest {
         assertEquals(emptySet<String>(), publicas(ColaDeResultados::class.java))
     }
 
-    /** Fase 3, bloque 1 (ronda 1 de la tarea 7): del motor, la app sólo cobra, cancela, corta, recupera y escucha lo tardío. */
+    /**
+     * Fase 3, bloque 1 (ronda 1 de la tarea 7): del motor, la app sólo cobra, cancela, corta, recupera y escucha lo tardío. 9e #2:
+     * además `calentar` (sólo `MotorDelProceso` la llama): pide la sesión y nada más; no escribe filas ni sale al banco.
+     */
     @Test fun `el motor solo deja cobrar cancelar cortar recuperar y escuchar`() {
         assertEquals(
-            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar"),
+            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar"),
             publicas(MotorDeCobro::class.java),
         )
     }

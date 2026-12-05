@@ -61,6 +61,8 @@ object TextosPorPagar {
     const val POR_PAGAR = "Por pagar"
     const val POR_ENTREGAR = "Por entregar"
     const val VACIO = "No hay pedidos por pagar"
+    /** Renglón de un guardado cuyo producto ya no tiene nombre (se quitó del menú). */
+    const val PRODUCTO_NO_DISPONIBLE = "Producto ya no disponible"
     const val VACIO_AYUDA = "Cuando alguien pida por el QR, aparece aquí con su folio y su nombre."
     const val NADA_POR_ENTREGAR = "Nada por entregar."
     fun resultados(n: Int) = if (n == 1) "1 resultado" else "$n resultados"

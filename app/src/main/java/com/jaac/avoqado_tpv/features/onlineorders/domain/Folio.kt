@@ -135,7 +135,60 @@ fun tarjetasQueAvisan(estado: EstadoDeFolios, ahoraMs: Long): List<TarjetaPorAbr
     return estado.tarjetasPorAbrir.filterNot { it.cobrando }
 }
 
-data class ConteoDeFolios(val porPagar: Int = 0, val porEntregar: Int = 0)
+/**
+ * [alLlegar] = cuántos «Se prepara al llegar» vivos; [alLlegarCoincidencias] sólo viene con una búsqueda (`q`). Un SERVIDOR viejo: 0 y null.
+ */
+data class ConteoDeFolios(
+    val porPagar: Int = 0,
+    val porEntregar: Int = 0,
+    val alLlegar: Int = 0,
+    val alLlegarCoincidencias: Int? = null,
+)
+
+/** Cómo terminó un guardado que ya no espera: venció su vale o lo canceló la clienta. Sin desenlace = vivo. */
+enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }
+
+/**
+ * «Se prepara al llegar»: un pedido guardado antes de abrir caja, sin cuenta todavía. Va aparte de [Folio] (no tiene `orderId`) y NO
+ * entra a [SeccionDeFolios]: el vigía recorre sus valores y un guardado ahí rompería `de(seccion)`. [total] en pesos, 2 decimales.
+ */
+data class Guardado(
+    val guardadoId: String,
+    val folio: String,
+    val nombre: String?,
+    val total: BigDecimal,
+    val productos: List<FolioProducto>,
+    val valeHasta: Instant?,
+    val abrimos: Instant?,
+    val creadoEn: Instant?,
+    val desenlace: DesenlaceDeGuardado?,
+)
+
+/** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar] y [Entregar] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
+sealed interface ResultadoYaLlego {
+    /** `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta ya existe y se cobra como un folio de «Por pagar». */
+    data class Cobrar(val orderId: String, val folio: String) : ResultadoYaLlego
+    /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
+    data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
+    data object YaEntregado : ResultadoYaLlego
+    data object SeCancelo : ResultadoYaLlego
+    data object Vencido : ResultadoYaLlego
+    /** [antes] y [ahora] llegan como texto en pesos y se reenvían tal cual; [quitar] = beneficios que ya no aplican. */
+    data class CambioDeTotal(val antes: String, val ahora: String, val quitar: List<String>, val fichaInactiva: Boolean) : ResultadoYaLlego
+    data class NoDisponible(val productos: List<String>) : ResultadoYaLlego
+    data object NoSePuede : ResultadoYaLlego
+    /** Un `outcome` (o una respuesta sin sus campos) que esta versión no entiende: la cuenta pudo nacer, se revisa con el gerente. */
+    data object Desconocido : ResultadoYaLlego
+    data object YaNoEsta : ResultadoYaLlego
+    data object SinRespuesta : ResultadoYaLlego
+    data object SinPermiso : ResultadoYaLlego
+    data class Rechazo(val mensaje: String) : ResultadoYaLlego
+}
+
+enum class ResultadoCancelarGuardado { CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO }
+
+/** La sección «Se prepara al llegar» se pinta con la lista o con el conteo, nunca con `showTile` (el SERVIDOR no cuenta guardados ahí). */
+fun hayAlLlegar(e: EstadoDeFolios): Boolean = e.alLlegar.isNotEmpty() || e.counts.alLlegar > 0
 
 /** Una respuesta de `GET …/to-pay`, ya traducida. */
 data class PaginaDeFolios(
@@ -152,6 +205,9 @@ data class PaginaDeFolios(
     val tarjetasPorAbrir: List<TarjetaPorAbrir> = emptyList(),
     /** D661: lo cobrado en línea cuya comanda falta (últimas 24 h, tope 50); no depende de la página. */
     val comandasPorImprimir: List<ComandaPorImprimir> = emptyList(),
+    /** «Se prepara al llegar»: los guardados de esta página (vivos, vencidos y cancelados recientes) y el cursor de la siguiente. */
+    val alLlegar: List<Guardado> = emptyList(),
+    val siguienteAlLlegar: String? = null,
 )
 
 /**
@@ -185,4 +241,7 @@ data class EstadoDeFolios(
     val sinEntrada: Boolean = false,
     /** D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel. */
     val comandasSinSalir: List<ComandaPorImprimir> = emptyList(),
+    /** «Se prepara al llegar»: fuera de [SeccionDeFolios] a propósito (ver [Guardado]). */
+    val alLlegar: List<Guardado> = emptyList(),
+    val siguienteAlLlegar: String? = null,
 )

@@ -1368,6 +1368,20 @@ class VigiaDeFoliosTest {
     }
 
     @Test
+    fun marcaDelRecuadroSeEscribeSoloAlCambiar() = runTest {
+        // M4: dos lecturas buenas con el mismo valor escriben una sola vez.
+        respuesta = { Result.success(conGuardados(listOf(guardado("1")))) }
+        conVigia { vigia ->
+            vigia.sondearYa()
+            assertThat(marcas).containsExactly(true)
+            respuesta = { Result.success(pagina(showTile = false, poll = 600, porPagar = emptyList())) }
+            vigia.sondearYa()
+            vigia.sondearYa()
+            assertThat(marcas).containsExactly(true, false).inOrder()
+        }
+    }
+
+    @Test
     fun inicioSinRedConMarcaEnseñaElRecuadro() = runTest {
         respuesta = { Result.failure(IOException("sin red")) }
         recuadroVisto = true

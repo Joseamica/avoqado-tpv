@@ -435,10 +435,8 @@ class VigiaDeFolios internal constructor(
         for (sec in SeccionDeFolios.values()) if (sec !in pagina.siguientes) { extras = extras - sec; cursorExtra = cursorExtra - sec }
         pagina1AlLlegar = pagina.alLlegar; cursorAlLlegarPagina1 = pagina.siguienteAlLlegar
         if (pagina.siguienteAlLlegar == null) { extrasAlLlegar = null; cursorExtraAlLlegar = null }
-        storage.setRecuadroPorPagarVisto(
-            venueId,
-            pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty(),
-        )
+        val visto = pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty()
+        if (storage.getRecuadroPorPagarVisto(venueId) != visto) storage.setRecuadroPorPagarVisto(venueId, visto)
         _estado.value = componer(
             pagina.aEstado(ahora, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
         )

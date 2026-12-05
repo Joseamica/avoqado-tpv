@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -1901,6 +1902,7 @@ class PorPagarViewModelTest {
 
         // Lo cargado ya coincide, y aun así va al SERVIDOR (puede haber más fuera de la página 1).
         vm.buscar("W4K")
+        advanceTimeBy(301)
 
         coVerify(exactly = 1) { folios.cargarMasAlLlegar("v1", null, "W4K") }
         assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1", "g9").inOrder()
@@ -1917,6 +1919,7 @@ class PorPagarViewModelTest {
         // Tras «Ya llegó», otra vez el SERVIDOR con la misma búsqueda (un guardado hallado sólo así no se queda vivo).
         coEvery { folios.yaLlego("v1", "g9", null, null) } returns ResultadoYaLlego.YaNoEsta
         vm.yaLlego(guardado("g9", folio = "W4K9"))
+        advanceTimeBy(301)
         coVerify(exactly = 2) { folios.cargarMasAlLlegar("v1", null, "W4K") }
 
         // Otra búsqueda borra lo de la anterior, aunque la nueva no conteste.
@@ -1927,12 +1930,14 @@ class PorPagarViewModelTest {
 
         // Con menos de 3 letras no se busca en el SERVIDOR.
         vm.buscar("W4")
+        advanceTimeBy(301)
         coVerify(exactly = 0) { folios.cargarMasAlLlegar("v1", null, "W4") }
         assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1")
 
         // Sin la sección a la vista, tampoco.
         cargado()
         vm.buscar("W4Q")
+        advanceTimeBy(301)
         coVerify(exactly = 0) { folios.cargarMasAlLlegar("v1", null, "W4Q") }
     }
 
@@ -1944,10 +1949,12 @@ class PorPagarViewModelTest {
         val vm = vm()
 
         vm.buscar("mama")
+        advanceTimeBy(301)
 
         assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1")
         coEvery { folios.cargarMasAlLlegar("v1", null, "mamá") } returns Result.failure(IOException("sin red"))
         vm.buscar("mamá")
+        advanceTimeBy(301)
         assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1")
     }
 
@@ -1959,6 +1966,7 @@ class PorPagarViewModelTest {
         val vm = vm()
 
         vm.buscar("   " + "a".repeat(80) + "   ")
+        advanceTimeBy(301)
 
         assertThat(q.captured).isEqualTo("a".repeat(60))
     }
@@ -1991,6 +1999,96 @@ class PorPagarViewModelTest {
         estado.value = EstadoDeFolios(sinConexion = true, actualizadoEnMs = 1_000L)
         assertThat(vm.ui.value.alLlegarSinLista).isFalse()
     }
+
+    // region — Fix r1 de la revisión de la Task 7
+
+    @Test
+    fun yaLlegoQueSeQuedaSinRedAntesDeCobrarDejaRevisar() = runTest {
+        // I1: el POST contestó «Cobrar», pero la red se cayó antes de releer: nunca se calla, y «Revisar» vuelve a preguntar.
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers {
+            estado.value = estado.value.copy(sinConexion = true)
+            cobrar
+        }
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+        var abrio = false
+
+        assertThat(vm.yaLlego(g) { abrio = true }).isNull()
+
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
+        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+        // `porRevisar` sigue: con la red de vuelta, «Revisar» manda lo mismo y abre el cobro.
+        estado.value = estado.value.copy(sinConexion = false)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        assertThat(vm.revisar { abrio = true }!!.orderId).isEqualTo("o1")
+        assertThat(abrio).isTrue()
+    }
+
+    @Test
+    fun busquedaEsperaQueDejenDeTeclear() = runTest {
+        // M1: 300 ms sin teclear antes de ir al SERVIDOR; tres letras seguidas = una sola petición, con el texto final.
+        conGuardados(guardado())
+        coEvery { folios.cargarMasAlLlegar("v1", null, any()) } returns Result.success(paginaAlLlegar(emptyList()))
+        val vm = vm()
+
+        vm.buscar("W4K")
+        advanceTimeBy(100)
+        vm.buscar("W4K7")
+        advanceTimeBy(100)
+        vm.buscar("W4K7A")
+        coVerify(exactly = 0) { folios.cargarMasAlLlegar(any(), any(), any()) }
+        advanceTimeBy(301)
+        coVerify(exactly = 1) { folios.cargarMasAlLlegar(any(), any(), any()) }
+        coVerify(exactly = 1) { folios.cargarMasAlLlegar("v1", null, "W4K7A") }
+
+        // Sin red no se pregunta.
+        estado.value = estado.value.copy(sinConexion = true)
+        vm.buscar("W4Q")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 0) { folios.cargarMasAlLlegar("v1", null, "W4Q") }
+    }
+
+    @Test
+    fun revisarSinMandarNadaDejaElAviso() = runTest {
+        // M3: si «Revisar» no puede mandar nada, el aviso con «Revisar» se queda.
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinRespuesta
+        val vm = vm()
+        vm.yaLlego(g)
+        val aviso = vm.ui.value.aviso
+        assertThat(aviso!!.revisar).isTrue()
+
+        every { storage.getVenueId() } returns null
+        assertThat(vm.revisar()).isNull()
+        assertThat(vm.ui.value.aviso).isEqualTo(aviso)
+
+        // M5: sin red, tampoco se manda nada y el aviso se queda.
+        every { storage.getVenueId() } returns "v1"
+        estado.value = estado.value.copy(sinConexion = true)
+        assertThat(vm.revisar()).isNull()
+        assertThat(vm.ui.value.aviso).isEqualTo(aviso)
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun cancelarGuardadoSinRedNoLlamaAlServidor() = runTest {
+        // M5
+        val g = guardado()
+        conGuardados(g, sinConexion = true)
+        val vm = vm()
+
+        vm.cancelarGuardado(g)
+
+        coVerify(exactly = 0) { folios.cancelarGuardado(any(), any()) }
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    // endregion
 
     // endregion
 }

@@ -586,8 +586,6 @@ class PorPagarViewModel @Inject constructor(
     /** El «Revisar» del aviso «No se pudo confirmar si ya llegó»: lo MISMO, con el mismo `guardadoId`. Sin red o sin nada que revisar, nada. */
     suspend fun revisar(abrir: suspend (AperturaDeCobro) -> Unit = {}): AperturaDeCobro? {
         val g = local.value.porRevisar ?: return null
-        if (vigia.estado.value.sinConexion) return null
-        local.update { it.copy(aviso = it.aviso?.takeUnless { a -> a.revisar }) }
         return mandarYaLlego(g, null, null, abrir)
     }
 
@@ -612,6 +610,8 @@ class PorPagarViewModel @Inject constructor(
         val llave = llaveDe(g)
         if (!ocupar(llave)) return null
         try {
+            // Ya sale la petición: el aviso «Revisar» de ESTE guardado queda contestado por ella (si no sale nada, se queda).
+            local.update { l -> l.copy(aviso = l.aviso?.takeUnless { a -> a.revisar && l.porRevisar?.guardadoId == g.guardadoId }) }
             // Salió otra petición de ESTE guardado: el diálogo de cambio de total que había ya no aplica (si vuelve a cambiar, vuelve).
             local.update { it.copy(cambioDeTotal = it.cambioDeTotal?.takeIf { c -> c.guardado.guardadoId != g.guardadoId }) }
             val r = folios.yaLlego(venueId, g.guardadoId, totalAceptado, quitar)
@@ -641,8 +641,9 @@ class PorPagarViewModel @Inject constructor(
     private suspend fun cobrarLaCuenta(g: Guardado, r: ResultadoYaLlego.Cobrar, abrir: suspend (AperturaDeCobro) -> Unit): AperturaDeCobro? {
         // Esa cuenta ya se está cobrando en esta caja desde «Por pagar».
         if (r.orderId in local.value.ocupados) return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(r.folio), TextosPorPagar.folioYaEnPorPagar(r.folio)))
-        // Si la relectura no contesta a tiempo, «Revisar» vuelve a preguntar por ESTE guardado.
+        // Si la relectura no contesta a tiempo (o la red se cae antes), «Revisar» vuelve a preguntar por ESTE guardado.
         local.update { it.copy(porRevisar = g) }
+        if (vigia.estado.value.sinConexion) return avisar(TextosPorPagar.noSePudoConfirmarLlegada(r.folio))
         val cuenta = Folio(
             orderId = r.orderId, onlineOrderId = null, folio = r.folio, estado = "", nombre = g.nombre, telefono = null, nota = null,
             creadoEn = null, venceEn = null, total = java.math.BigDecimal.ZERO, falta = java.math.BigDecimal.ZERO, estadoDePago = null,
@@ -701,8 +702,7 @@ class PorPagarViewModel @Inject constructor(
 
     /**
      * Cada búsqueda de 3 o más letras va al SERVIDOR (`section=alLlegar&q=`), aunque algo cargado ya coincida; lo cargado que coincide
-     * nunca se borra. Sin la sección a la vista no se busca. ponytail: una petición por cambio del texto (la anterior se cancela), sin
-     * espera entre teclas; si pesa en el SERVIDOR, se agrega una pausa como en ANDROID.
+     * nunca se borra. Sin la sección a la vista o sin red no se busca. Espera [ESPERA_BUSQUEDA_MS] sin teclear (la anterior se cancela).
      */
     fun buscarAlLlegar(texto: String) {
         trabajoDeBusqueda?.cancel()
@@ -714,7 +714,9 @@ class PorPagarViewModel @Inject constructor(
         }
         // Una búsqueda distinta borra lo de la anterior al empezar (nunca se enseña lo de otra `q`).
         local.update { l -> if (l.coincidencias?.q == q) l else l.copy(coincidencias = null) }
+        if (vigia.estado.value.sinConexion) return
         trabajoDeBusqueda = viewModelScope.launch {
+            kotlinx.coroutines.delay(ESPERA_BUSQUEDA_MS) // como ANDROID: una petición cuando dejan de teclear
             val pagina = folios.cargarMasAlLlegar(venueId, null, q).getOrNull() ?: return@launch
             local.update { l ->
                 if (qDe(l.busqueda) != q) l
@@ -1132,6 +1134,9 @@ private fun normalizar(texto: String): String =
     Normalizer.normalize(texto, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
 private fun textoDeBusqueda(texto: String) = normalizar(texto).replace("-", "").replace(" ", "")
+
+/** Pausa sin teclear antes de buscar en el SERVIDOR (igual que ANDROID). */
+private const val ESPERA_BUSQUEDA_MS = 300L
 
 /** Lo más largo que se manda como `q` (el SERVIDOR lo corta igual). */
 private const val Q_MAXIMO = 60

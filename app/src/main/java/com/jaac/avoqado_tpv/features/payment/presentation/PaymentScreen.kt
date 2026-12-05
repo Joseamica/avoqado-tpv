@@ -1081,10 +1081,10 @@ fun PaymentScreen(
                 is PaymentState.Printing -> {
                     // No separate UI - printing happens in background while on Success screen
                 }
-                // 🖨️ Print error: back to the receipt (no retry here — see below)
+                // 🖨️ Print error: back to the receipt, or retry the SAME receipt
                 // 🔴 El cobro YA se aprobó: esto no es «Error en el Pago» (invita a cobrar otra vez).
-                // Sin «Reintentar»: `printReceipt` sólo imprime desde Success y aquí no hacía nada;
-                // se reimprime desde el recibo, que además sabe si era recibo o comanda.
+                // D19: «Reintentar impresión» sólo si el aviso salió del RECIBO (`deRecibo`): vuelve al éxito y pide ese recibo
+                // una vez (`reintentarImpresion`). Si salió de la comanda, se reimprime desde el recibo, que sabe cuál era.
                 is PaymentState.PrintError -> {
                     val yaPaso = if (currentState.previousState.isRefund) "La devolución sí se hizo." else "El cobro sí quedó aprobado."
                     // D13 (Codex r5 #5): con la aprobación sin guardar en el equipo, el aviso «NO vuelvas a cobrar» sigue a la vista.
@@ -1092,11 +1092,12 @@ fun PaymentScreen(
                     PaymentErrorContent(
                         message = listOfNotNull(yaPaso, currentState.message).joinToString("\n\n"),
                         aviso = avisoD13,  // Codex r11: en ámbar, no como texto normal
-                        canRetry = false,
+                        canRetry = currentState.deRecibo,
+                        retryText = "Reintentar impresión",
                         title = "No se pudo imprimir",
                         icon = "🖨️",
                         cancelText = "Volver al recibo",
-                        onRetry = {},
+                        onRetry = viewModel::reintentarImpresion,
                         onCancel = viewModel::dismissPrintError  // Return to success screen
                     )
                 }
@@ -2806,6 +2807,7 @@ private fun PaymentErrorContent(
     aviso: String? = null,
     icon: String = "❌",
     cancelText: String = "Cancelar",
+    retryText: String = "Reintentar",
     onRetry: () -> Unit,
     onOpenShift: () -> Unit = {},  // 🆕 Navigate to Shifts screen
     onCashFallback: () -> Unit = {},
@@ -2906,7 +2908,7 @@ private fun PaymentErrorContent(
 
                     if (canRetry) {
                         AvoqadoButton(
-                            text = "Reintentar",
+                            text = retryText,
                             onClick = onRetry,
                             fullWidth = true
                         )
@@ -3343,13 +3345,14 @@ private fun PaymentLoadingContentPinPreview() {
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "Print error - sin papel (PAX A910S)", showBackground = true, widthDp = 360, heightDp = 640)
+@androidx.compose.ui.tooling.preview.Preview(name = "Print error - papel o tapa (PAX A910S)", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
 private fun PaymentPrintErrorPreview() {
     com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme {
         PaymentErrorContent(
-            message = "El cobro sí quedó aprobado.\n\nSin papel en la impresora. Por favor recarga el papel e intenta de nuevo.",
-            canRetry = false,
+            message = "El cobro sí quedó aprobado.\n\nRevisa que la impresora tenga papel y que la tapa esté bien cerrada.",
+            canRetry = true,
+            retryText = "Reintentar impresión",
             title = "No se pudo imprimir",
             icon = "🖨️",
             cancelText = "Volver al recibo",

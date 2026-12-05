@@ -58,4 +58,21 @@ class SalidaAlPinFuenteTest {
         val angelPay = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/angelpay/AngelPayPaymentViewModel.kt").readText()
         assertTrue(!angelPay.contains("marcarResultadoALaVista") && !angelPay.contains("EstadoQueAvisa"))
     }
+
+    @Test fun `recrear la actividad no reinicia el tope de 10 minutos`() {
+        assertTrue(navegacion.contains("salidaAlPinVence = android.os.SystemClock.elapsedRealtime() + SalidaAlPin.TOPE_MS"))
+        assertTrue(navegacion.contains("withTimeoutOrNull((salidaAlPinVence - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))"))
+    }
+
+    @Test fun `una devolucion del POS no se abre encima del resultado con la sesion cerrada`() {
+        val devolucion = entre(navegacion, "remotePaymentCoordinator.refundRequests.collect", "esDevolucion = true")
+        assertTrue(devolucion.contains("if (salidaAlPinPendiente != null)"))
+    }
+
+    @Test fun `Email y WhatsApp se apagan con su razon si la sesion se cerro`() {
+        val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
+        assertTrue(pantalla.contains("val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada"))
+        assertTrue(pantalla.contains("Para enviarlo por Email o WhatsApp, entra con tu PIN"))
+        assertTrue(navegacion.contains("sesionCerrada = salidaAlPinPendiente != null"))
+    }
 }

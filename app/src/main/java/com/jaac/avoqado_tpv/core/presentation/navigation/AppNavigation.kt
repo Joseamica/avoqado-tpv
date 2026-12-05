@@ -505,6 +505,8 @@ fun AppNavigation(
     // hz:b0c28cec:D20: el salto al PIN aplazado mientras la cajera ve el resultado de su cobro (marca de [SalidaAlPin.yaSalio]).
     // Codex r4 #4: `rememberSaveable` para que una actividad recreada (mismo proceso) no olvide que debe ir al PIN.
     var salidaAlPinPendiente by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    // Codex r6 #1: el tope se guarda como hora límite (reloj desde el arranque), no se reinicia al recrear la actividad.
+    var salidaAlPinVence by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0L) }
     val lockScreenManager = remember { kioskEntryPoint.lockScreenManager() }
     val maintenanceManager = remember { kioskEntryPoint.maintenanceManager() }
     val autorizacionDeGerente = remember { kioskEntryPoint.autorizacionDeGerente() }
@@ -731,6 +733,11 @@ fun AppNavigation(
                 Timber.w("↩️ [Refund] Ignorada — hay un cobro en curso (paymentId=${request.paymentId})")
                 return@collect
             }
+            // D20 (Codex r6 #2): con la sesión cerrada y la cajera viendo su resultado, nada se abre encima (va al PIN al salir).
+            if (salidaAlPinPendiente != null) {
+                Timber.w("↩️ [Refund] Ignorada — la sesión se cerró y la cajera ve el resultado de su cobro (paymentId=${request.paymentId})")
+                return@collect
+            }
 
             // D669 (Codex r1 #2): `HomeViewModel` ya la rechaza con candado, pero un LOCK que se estaba aplicando al llegar termina
             // antes de este punto (`beginAction` lo espera). Con candado no se abre nada; el `opened` que ya salió es el límite declarado.
@@ -756,7 +763,7 @@ fun AppNavigation(
     LaunchedEffect(salidaAlPinPendiente) {
         val marca = salidaAlPinPendiente ?: return@LaunchedEffect
         // Tope: un resultado que nunca llega (el SDK no regresa) o una cajera que se fue no dejan la terminal sin PIN.
-        kotlinx.coroutines.withTimeoutOrNull(SalidaAlPin.TOPE_MS) {
+        kotlinx.coroutines.withTimeoutOrNull((salidaAlPinVence - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)) {
             kotlinx.coroutines.flow.combine(paymentStateProvider.retencion, navController.currentBackStackEntryFlow) { retencion, entrada ->
                 SalidaAlPin.yaSalio(entrada.destination.route, retencion, marca)
             }.first { it }
@@ -790,6 +797,7 @@ fun AppNavigation(
                         } else if (SalidaAlPin.aplazar(currentRoute, kiosco = false, retencion = retencion)) {
                             // hz:b0c28cec:D20: la tarjeta ya está en el banco o su resultado a la vista: la cajera lo ve y sale ella.
                             Timber.w("🚪 [AppNavigation] D20: sesión expirada con un cobro en pantalla - el PIN espera a que salga")
+                            salidaAlPinVence = android.os.SystemClock.elapsedRealtime() + SalidaAlPin.TOPE_MS
                             salidaAlPinPendiente = retencion.vecesSoltada
                         } else if (currentRoute != NavRoute.Login.route) {
                             Timber.w("🚪 [AppNavigation] Session expired - navigating to Login")
@@ -2145,6 +2153,7 @@ fun AppNavigation(
 
             PaymentScreen(
                 viewModel = pagoVm,
+                sesionCerrada = salidaAlPinPendiente != null,
                 initialAmount = initialAmount,
                 orderId = orderId,
                 orderNumber = orderNumber,

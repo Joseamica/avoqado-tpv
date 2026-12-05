@@ -152,6 +152,7 @@ fun PaymentScreen(
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
     // 🥝 KIOSK MODE PARAMS
     isKioskPayment: Boolean = false,  // 🥝 True = payment from kiosk self-service flow
+    sesionCerrada: Boolean = false,  // hz:b0c28cec:D20: la sesión murió con el resultado a la vista; Email y WhatsApp piden sesión
     kioskStaffId: String? = null,  // 🥝 Staff ID from kiosk session for sales attribution (commissions/tips). If null, uses authContext staffId.
     onKioskPaymentSuccess: ((String, com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?, List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>?) -> Unit)? = null,  // 🥝 Callback with orderNumber + receipt + orderItems when kiosk payment succeeds
     // 📡 SOCKET PAYMENT SOURCE (for sending result back via Socket.IO)
@@ -913,6 +914,7 @@ fun PaymentScreen(
                                 showPrintButton = viewModel.canPrintReceipt,
                                 recordingLostMessage = currentState.recordingLostMessage,  // 🚨 Money-safety alarm banner
                                 pendingSyncMessage = currentState.pendingSyncMessage,  // 🟡 Queued-for-sync note
+                                sesionCerrada = sesionCerrada,
                                 aprobacionSinGuardar = currentState.aprobacionSinGuardar,  // D13: no es «en cola»
                                 isRefund = currentState.isRefund,  // 💸 Show refund-specific UI
                                 wasPayLaterOrder = wasPayLaterOrder,  // 💳 Pay-later context
@@ -1703,6 +1705,7 @@ private fun PaymentSuccessContent(
     // Email/WhatsApp (server-dependent) while leaving Imprimir enabled (local, ESC/POS). Null
     // (default) for every normal Success, which stays byte-identical.
     pendingSyncMessage: String? = null,
+    sesionCerrada: Boolean = false,
     /** D13 (Codex r5 #6): [pendingSyncMessage] es el aviso de «no se pudo guardar», no «quedó en cola». */
     aprobacionSinGuardar: Boolean = false,
     isRefund: Boolean = false,  // 💸 True = show refund-specific UI text
@@ -2358,7 +2361,8 @@ private fun PaymentSuccessContent(
             // ViewModel when receipt == null ("No hay recibo disponible") — which is exactly this
             // state, since the record hasn't synced yet. Disable them here instead of letting the
             // cashier tap into a dialog that will always fail once submitted.
-            val receiptActionsAwaitingSync = pendingSyncMessage != null
+            // D20: con la sesión cerrada el SERVIDOR los rechazaría («Error al enviar…»): se apagan igual, con su razón.
+            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada
             val disabledActionColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
 
             Row(
@@ -2490,7 +2494,8 @@ private fun PaymentSuccessContent(
             if (receiptActionsAwaitingSync) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
+                    text = if (sesionCerrada) "Para enviarlo por Email o WhatsApp, entra con tu PIN"
+                    else "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

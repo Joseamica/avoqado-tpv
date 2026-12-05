@@ -991,11 +991,14 @@ fun PaymentScreen(
                                 onLoadRecentCustomers = viewModel::loadRecentCustomersForReceipt,
                                 onResetCustomerSearch = viewModel::resetCustomerSearch,
                                 // 📸 PROOF-OF-SALE: Show camera FAB when SERIALIZED_INVENTORY is active and we have paymentId
-                                showProofOfSaleButton = showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null,
+                                // D20: sin sesión no se puede subir (la cámara llevaría a «No se pudo subir: tómala de nuevo»).
+                                showProofOfSaleButton = showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null && !sesionCerrada,
                                 isPortabilidad = isPortabilidadState,
                                 proofOfSaleComplete = proofOfSaleComplete,
                                 // 📸 Bloque 0: el estado de cada ranura, o a «Pendientes» si la venta quedó en cola sin paymentId.
-                                proofOfSaleMessage = mensajeDePruebaDeVenta(showProofOfSale, currentState) {
+                                proofOfSaleMessage = if (sesionCerrada && showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null) {
+                                    com.jaac.avoqado_tpv.features.verification.presentation.PROOF_SALE_SESSION_CLOSED_MESSAGE
+                                } else mensajeDePruebaDeVenta(showProofOfSale, currentState) {
                                     proofOfSaleMessage(proofSlotStates, isPortabilidadState)
                                 },
                                 onProofOfSalePhotoTaken = { photoPath, slot, number ->
@@ -1814,7 +1817,8 @@ private fun PaymentSuccessContent(
     BackHandler(enabled = !isKioskPayment) {
         when {
             showProofOfSaleCamera -> showProofOfSaleCamera = false
-            atrasEsperaAlRecibo -> Timber.d("🔙 [PaymentSuccess] «atrás» con el cobro del POS esperando su recibo: se ignora")
+            // D20 (Codex r7 #2): con la sesión cerrada el recibo no llega hasta el PIN: «atrás» hace lo mismo que el botón.
+            atrasEsperaAlRecibo && !sesionCerrada -> Timber.d("🔙 [PaymentSuccess] «atrás» con el cobro del POS esperando su recibo: se ignora")
             yaSalioPorAtras -> Timber.d("🔙 [PaymentSuccess] «atrás» repetido: ya va de salida")
             else -> {
                 yaSalioPorAtras = true

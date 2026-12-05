@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStat
 internal object SalidaAlPin {
     /** A los 10 min la clienta ya se fue (la misma ventana de los avisos de cobros pendientes): al PIN aunque siga ahí. */
     const val TOPE_MS = 10 * 60 * 1000L
+    const val REVISION_MS = 30 * 1000L
 
     const val MOTIVO_SIN_SESION = "La sesión de la terminal se cerró; alguien debe entrar con su PIN"
 

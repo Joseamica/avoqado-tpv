@@ -763,11 +763,13 @@ fun AppNavigation(
     LaunchedEffect(salidaAlPinPendiente) {
         val marca = salidaAlPinPendiente ?: return@LaunchedEffect
         // Tope: un resultado que nunca llega (el SDK no regresa) o una cajera que se fue no dejan la terminal sin PIN.
-        kotlinx.coroutines.withTimeoutOrNull((salidaAlPinVence - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)) {
-            kotlinx.coroutines.flow.combine(paymentStateProvider.retencion, navController.currentBackStackEntryFlow) { retencion, entrada ->
-                SalidaAlPin.yaSalio(entrada.destination.route, retencion, marca)
-            }.first { it }
+        // Codex r7 #3: la espera de una corrutina se pausa si la PAX duerme; el reloj desde el arranque no. Se revisa cada 30 s.
+        val reloj = kotlinx.coroutines.flow.flow {
+            while (true) { emit(android.os.SystemClock.elapsedRealtime() >= salidaAlPinVence); kotlinx.coroutines.delay(SalidaAlPin.REVISION_MS) }
         }
+        kotlinx.coroutines.flow.combine(paymentStateProvider.retencion, navController.currentBackStackEntryFlow, reloj) { retencion, entrada, vencio ->
+            vencio || SalidaAlPin.yaSalio(entrada.destination.route, retencion, marca)
+        }.first { it }
         Timber.w("🚪 [AppNavigation] D20: la cajera salió del resultado de su cobro - ahora sí, al PIN")
         salidaAlPinPendiente = null
         if (navController.currentBackStackEntry?.destination?.route != NavRoute.Login.route) {

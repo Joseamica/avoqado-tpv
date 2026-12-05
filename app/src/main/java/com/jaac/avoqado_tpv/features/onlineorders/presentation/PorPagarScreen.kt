@@ -148,7 +148,8 @@ fun PorPagarScreen(
         onCancelarGuardado = { g -> viewModel.cancelarGuardado(g, onCobrar) },
         onCargarMasAlLlegar = viewModel::cargarMasAlLlegar,
         onRevisar = { scope.launch { viewModel.revisar(onCobrar) } },
-        onCobrarConElTotalNuevo = { scope.launch { viewModel.cobrarConElTotalNuevo(onCobrar) } },
+        // El diálogo manda el cambio que ENSEÑA: si ya no es el pendiente, no se confirma nada.
+        onCobrarConElTotalNuevo = { mostrado -> scope.launch { viewModel.cobrarConElTotalNuevo(mostrado, onCobrar) } },
         onNoCobrarElTotalNuevo = viewModel::noCobrarElTotalNuevo,
     )
 }
@@ -177,7 +178,7 @@ internal fun PorPagarContenido(
     onCancelarGuardado: (Guardado) -> Unit,
     onCargarMasAlLlegar: () -> Unit,
     onRevisar: () -> Unit,
-    onCobrarConElTotalNuevo: () -> Unit,
+    onCobrarConElTotalNuevo: (CambioPendiente) -> Unit,
     onNoCobrarElTotalNuevo: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -227,7 +228,7 @@ internal fun PorPagarContenido(
                     // «Revisar» vuelve a preguntar; sin red, en gris y diciéndolo (nunca escondido).
                     val sinRed = ui.folios.sinConexion
                     Column(horizontalAlignment = Alignment.End) {
-                        TextButton(onClick = onRevisar, enabled = !sinRed, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                        TextButton(onClick = onRevisar, enabled = !sinRed && !yaLlegoEnVuelo(ui), modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
                         if (sinRed) Text(TextosPorPagar.NECESITA_CONEXION, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
@@ -255,8 +256,8 @@ internal fun PorPagarContenido(
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(
-                        onClick = onCobrarConElTotalNuevo,
-                        enabled = !sinRed,
+                        onClick = { onCobrarConElTotalNuevo(pendiente) },
+                        enabled = !sinRed && !yaLlegoEnVuelo(ui),
                         modifier = Modifier.heightIn(min = 48.dp).testTag("cambio-de-total-cobrar"),
                     ) { Text(TextosPorPagar.cobrar(pesosDelServidor(pendiente.cambio.ahora))) }
                     if (sinRed) Text(TextosPorPagar.NECESITA_CONEXION, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -417,7 +418,8 @@ private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zon
 private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> Unit, onCancelarGuardado: (Guardado) -> Unit) {
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     val sinRed = ui.folios.sinConexion
-    val ocupado = "guardado:${g.guardadoId}" in ui.ocupados
+    // Un «Ya llegó» (o un «Cancelar pedido») en vuelo apaga los botones de TODAS las tarjetas; sólo la suya dice «Abriendo…».
+    val ocupado = yaLlegoEnVuelo(ui)
     var confirmar by remember(g.guardadoId) { mutableStateOf(false) }
     Tarjeta(onClick = null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -457,7 +459,7 @@ private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> U
                     ) {
                         Text(
                             if (sinRed) TextosPorPagar.NECESITA_CONEXION else TextosPorPagar.CANCELAR_PEDIDO,
-                            color = if (sinRed) apagado else MaterialTheme.colorScheme.error,
+                            color = if (sinRed || ocupado) apagado else MaterialTheme.colorScheme.error,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1054,7 +1056,7 @@ private fun Previa(ui: PorPagarUi) = AvoqadoTheme(darkTheme = true) {
     PorPagarContenido(
         ui, AHORA_PREVIA.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
         onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {}, onRevisar = {},
-        onCobrarConElTotalNuevo = {}, onNoCobrarElTotalNuevo = {},
+        onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {},
     )
 }
 
@@ -1124,7 +1126,7 @@ private fun PreviaFolioSinRedClara() = AvoqadoTheme(darkTheme = false) {
         uiDePrueba(sinConexion = true, seleccionado = folioDePrueba("W7K3P", "Ana", "134.00")).copy(puedeUsarSaldo = true),
         AHORA_PREVIA.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
         onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {}, onRevisar = {},
-        onCobrarConElTotalNuevo = {}, onNoCobrarElTotalNuevo = {},
+        onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {},
     )
 }
 

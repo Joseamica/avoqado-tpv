@@ -919,6 +919,7 @@ internal fun WelcomeScreenContent(
                     badge = r.badge,
                     subtitle = r.subtitulo,
                     subtitleIsWarning = r.subtituloEsAviso,
+                    subtitleMaxLines = r.renglonesDelSubtitulo,
                     onClick = onNavigateToFolios
                 )
             )

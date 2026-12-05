@@ -418,8 +418,8 @@ private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zon
 private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> Unit, onCancelarGuardado: (Guardado) -> Unit) {
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     val sinRed = ui.folios.sinConexion
-    // Un «Ya llegó» (o un «Cancelar pedido») en vuelo apaga los botones de TODAS las tarjetas; sólo la suya dice «Abriendo…».
-    val ocupado = yaLlegoEnVuelo(ui)
+    // Un «Ya llegó» en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); un cancelar, sólo los de la suya.
+    val ocupado = guardadoOcupado(g, ui)
     var confirmar by remember(g.guardadoId) { mutableStateOf(false) }
     Tarjeta(onClick = null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

@@ -330,4 +330,10 @@ class RecuadroPorPagarTest {
         assertEquals("Sin conexión", r.subtitulo)
         assertTrue(r.subtituloEsAviso)
     }
+
+    @Test fun subtituloDePorPagarLlevaDosRenglones() {
+        // Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: el recuadro pide dos.
+        val r = recuadro(estado(porPagar = 3, porEntregar = 1).let { it.copy(counts = it.counts.copy(alLlegar = 2)) })!!
+        assertEquals(2, r.renglonesDelSubtitulo)
+    }
 }

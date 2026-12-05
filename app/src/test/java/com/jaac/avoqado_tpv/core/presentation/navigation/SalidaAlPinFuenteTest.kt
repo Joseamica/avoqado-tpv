@@ -88,5 +88,6 @@ class SalidaAlPinFuenteTest {
         val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
         assertTrue(pantalla.contains("proofOfSalePaymentId(currentState.receipt) != null && !sesionCerrada,"))
         assertTrue(pantalla.contains("PROOF_SALE_SESSION_CLOSED_MESSAGE"))
+        assertTrue("cámara abierta al cerrarse la sesión", pantalla.contains("if (sesionCerrada) { showProofOfSaleCamera = false; viewingPhotoLabel = null }"))
     }
 }

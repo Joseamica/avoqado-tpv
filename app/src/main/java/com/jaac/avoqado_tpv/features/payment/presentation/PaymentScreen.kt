@@ -1814,6 +1814,11 @@ private fun PaymentSuccessContent(
     // `yaSalioPorAtras` (Codex r3 y r4 #5): dos «atrás» seguidos, o el botón y luego «atrás», llegan aquí antes de que el recibo se
     // retire; la acción sale UNA vez (en Mesas cada una pediría liberar la mesa). Los botones de salida también lo encienden.
     var yaSalioPorAtras by remember { mutableStateOf(false) }
+    // D20 (Codex r8 #2): si la sesión se cierra con la cámara o la vista previa abiertas, se cierran: «Confirmar» ya no podría
+    // encolar la foto (pide sesión) y la cajera queda en el recibo con «Sin sesión, la foto no se puede tomar desde aquí».
+    LaunchedEffect(sesionCerrada) {
+        if (sesionCerrada) { showProofOfSaleCamera = false; viewingPhotoLabel = null }
+    }
     BackHandler(enabled = !isKioskPayment) {
         when {
             showProofOfSaleCamera -> showProofOfSaleCamera = false

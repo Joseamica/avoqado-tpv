@@ -158,6 +158,8 @@ fun AngelPayPaymentScreen(
     viewModel: AngelPayPaymentViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // D8 (hz:1d10e3f9:D8): sin «Cobrar» la tarjeta, el efectivo y la cripto salen en gris ANTES de pedir la tarjeta.
+    val motivoSinPermiso = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoSinPermisoDeCobrar()
     val merchants by viewModel.merchants.collectAsStateWithLifecycle()
     val currentMerchant by viewModel.currentMerchant.collectAsStateWithLifecycle()
     // 🧭 MERCHANT_ROUTING_RULES: eligibility for the charge in progress (drives filter + banner)
@@ -760,9 +762,9 @@ fun AngelPayPaymentScreen(
                         // 🛑 Efectivo y cripto NO se ofrecen en un cobro que pidió el POS: la terminal los
                         // cobra y registra por su cuenta, pero el servidor sólo cierra la solicitud con
                         // TARJETA (interino mientras el founder decide — ver [CobroRemotoDelPos]).
-                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
+                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         showCryptoOption = viewModel.showCryptoOption &&
-                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
+                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         hideAccountSelector = selector.ocultarLista,
                         mostrarListaConUnaCuenta = !selector.ocultarLista,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
@@ -772,7 +774,7 @@ fun AngelPayPaymentScreen(
                         // ése es para operaciones de la sesión de AngelPay en vuelo y su efectivo sí se apaga; el motivo
                         // nunca apaga el efectivo. Hueco PREVIO, sin tocar: con authState Authenticating el efectivo
                         // también queda apagado (T26, 2026-05-19), aunque sea sin red.
-                        motivoSinTarjeta = currentState.motivoSinTarjeta,
+                        motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
                         folio = folio,
                     )
                 }

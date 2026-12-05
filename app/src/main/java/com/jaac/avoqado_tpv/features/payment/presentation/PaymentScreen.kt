@@ -181,6 +181,8 @@ fun PaymentScreen(
 
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // D8 (hz:1d10e3f9:D8): sin «Cobrar» la tarjeta, el efectivo y la cripto salen en gris ANTES de pedir la tarjeta.
+    val motivoSinPermiso = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoSinPermisoDeCobrar().takeUnless { isRefundMode }
     // 🪑 D9: la propina de la mesa se cobra UNA vez por entrada a «Cobrar». Tras un cobro exitoso, `resetPayment()` regresa
     // a Idle y el auto-arranque de abajo se vuelve a correr con los mismos argumentos (p. ej. «Nueva Orden» mientras se libera
     // la mesa): ahí ya no se reaplica. Un reintento tras un error (sin cobro) sí la conserva.
@@ -593,17 +595,17 @@ fun PaymentScreen(
                         },
                         // 🥝 KIOSK MODE: Cash is enabled (customers may want to pay in cash)
                         // 🛑 …salvo en un cobro que pidió el POS: ver [CobroRemotoDelPos] (interino, P2-9).
-                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
+                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         // 🪙 Crypto option: controlled by TpvSettings from dashboard
                         showCryptoOption = (tpvSettings?.showCryptoOption ?: false) &&
-                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
+                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         enableMsiPromotions = true,
                         // 🥝 KIOSK MODE: Hide merchant selector when admin pre-configured a default merchant
                         hideAccountSelector = hideKioskMerchantSelector,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
                         routingBannerMessage = routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta, MSI y cripto en gris con el motivo)
-                        motivoSinTarjeta = currentState.motivoSinTarjeta,
+                        motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
                         folio = folio,
                     )
                 }

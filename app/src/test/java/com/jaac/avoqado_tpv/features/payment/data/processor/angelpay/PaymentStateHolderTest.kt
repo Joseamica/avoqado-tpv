@@ -190,4 +190,22 @@ class PaymentStateHolderTest {
         assertTrue(flujo.compareAndSet("Error: tu sesión expiró", "Idle"))
         assertFalse("compareAndSet también avisa", estado.retencion.value.activa)
     }
+
+    @Test fun `D20 el aviso tardio de una pantalla que ya murio no vuelve a retener`() {
+        val estado = PaymentStateHolder()
+        val pantalla = estado.entraPantallaDeCobro()
+        estado.salePantallaDeCobro(pantalla, soltarVentanaDelDinero = true)
+        estado.marcarResultadoALaVista(pantalla, true)
+        assertFalse(estado.retencion.value.activa)
+    }
+
+    @Test fun `D20 el aviso llega antes de que se vea el valor nuevo`() {
+        val estado = PaymentStateHolder()
+        val pantalla = estado.entraPantallaDeCobro()
+        lateinit var flujo: EstadoQueAvisa<String>
+        var visibleAlAvisar = ""
+        flujo = EstadoQueAvisa("Idle") { visibleAlAvisar = flujo.value; estado.marcarResultadoALaVista(pantalla, it == "Error") }
+        flujo.value = "Error"
+        assertTrue("quien vea «Error» ya ve la retención", visibleAlAvisar == "Idle" && estado.retencion.value.activa)
+    }
 }

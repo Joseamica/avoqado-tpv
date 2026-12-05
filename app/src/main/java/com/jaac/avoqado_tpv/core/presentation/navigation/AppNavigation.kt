@@ -503,7 +503,8 @@ fun AppNavigation(
     val recordAngelPayRefundUseCase = remember { kioskEntryPoint.recordAngelPayRefundUseCase() }
     val paymentStateProvider = remember { kioskEntryPoint.paymentStateProvider() }
     // hz:b0c28cec:D20: el salto al PIN aplazado mientras la cajera ve el resultado de su cobro (marca de [SalidaAlPin.yaSalio]).
-    var salidaAlPinPendiente by remember { mutableStateOf<Long?>(null) }
+    // Codex r4 #4: `rememberSaveable` para que una actividad recreada (mismo proceso) no olvide que debe ir al PIN.
+    var salidaAlPinPendiente by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     val lockScreenManager = remember { kioskEntryPoint.lockScreenManager() }
     val maintenanceManager = remember { kioskEntryPoint.maintenanceManager() }
     val autorizacionDeGerente = remember { kioskEntryPoint.autorizacionDeGerente() }
@@ -597,6 +598,16 @@ fun AppNavigation(
                     return@collect
                 }
                 com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentAdmission.READY -> Unit
+            }
+            // D20 (Codex r4 #2): la sesión pudo morir durante la admisión (espera a la base y al lector): no se abre encima del
+            // resultado que la cajera está viendo. Ya reclamada y sin SDK: se contesta como «no lista».
+            if (salidaAlPinPendiente != null) {
+                rejectRemotePaymentBeforeAuthorization(
+                    socketManager = socketManager,
+                    requestId = durableRequestId,
+                    errorMessage = "En la terminal: ${SalidaAlPin.MOTIVO_SIN_SESION}",
+                )
+                return@collect
             }
 
             val currentRoute = navController.currentBackStackEntry?.destination?.route
@@ -719,10 +730,7 @@ fun AppNavigation(
                 Timber.w("↩️ [Refund] Ignorada — hay un cobro en curso (paymentId=${request.paymentId})")
                 return@collect
             }
-            if (salidaAlPinPendiente != null) { // D20: sesión cerrada; la cajera sólo termina de ver su resultado
-                Timber.w("↩️ [Refund] Ignorada — sesión cerrada, salida al PIN pendiente (paymentId=${request.paymentId})")
-                return@collect
-            }
+
             // D669 (Codex r1 #2): `HomeViewModel` ya la rechaza con candado, pero un LOCK que se estaba aplicando al llegar termina
             // antes de este punto (`beginAction` lo espera). Con candado no se abre nada; el `opened` que ya salió es el límite declarado.
             com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos.motivoDelCandado(
@@ -746,9 +754,12 @@ fun AppNavigation(
     // NOTE: Placed AFTER kiosk mode observation so we can exit kiosk mode if needed
     LaunchedEffect(salidaAlPinPendiente) {
         val marca = salidaAlPinPendiente ?: return@LaunchedEffect
-        kotlinx.coroutines.flow.combine(paymentStateProvider.retencion, navController.currentBackStackEntryFlow) { retencion, entrada ->
-            SalidaAlPin.yaSalio(entrada.destination.route, retencion, marca)
-        }.first { it }
+        // Tope: un resultado que nunca llega (el SDK no regresa) o una cajera que se fue no dejan la terminal sin PIN.
+        kotlinx.coroutines.withTimeoutOrNull(SalidaAlPin.TOPE_MS) {
+            kotlinx.coroutines.flow.combine(paymentStateProvider.retencion, navController.currentBackStackEntryFlow) { retencion, entrada ->
+                SalidaAlPin.yaSalio(entrada.destination.route, retencion, marca)
+            }.first { it }
+        }
         Timber.w("🚪 [AppNavigation] D20: la cajera salió del resultado de su cobro - ahora sí, al PIN")
         salidaAlPinPendiente = null
         if (navController.currentBackStackEntry?.destination?.route != NavRoute.Login.route) {

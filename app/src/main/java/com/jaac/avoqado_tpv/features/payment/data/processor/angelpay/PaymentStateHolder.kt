@@ -135,7 +135,8 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
     /** Lo publica cada pantalla de cobro en CADA escritura de su estado ([EstadoQueAvisa]): ¿retiene la salida al PIN? */
     @Synchronized
     fun marcarResultadoALaVista(pantalla: Long, aLaVista: Boolean) {
-        if (aLaVista) resultadoALaVista.add(pantalla) else resultadoALaVista.remove(pantalla)
+        // Codex r4 #3: el aviso tardío de una pantalla que ya murió no vuelve a retener.
+        if (aLaVista && pantalla in pantallasDeCobroVivas) resultadoALaVista.add(pantalla) else resultadoALaVista.remove(pantalla)
         recalcularRetencion()
     }
 
@@ -163,7 +164,9 @@ class EstadoQueAvisa<T> private constructor(
 
     override var value: T
         get() = estado.value
-        set(nuevo) { estado.value = nuevo; alEscribir(nuevo) }
+        // Codex r4 #3: se avisa ANTES de publicar: quien vea el valor nuevo (el colector que suelta `charging` en Main) ya ve
+        // la retención al día; avisar después dejaba un instante «sin retener» que contaba como salida.
+        set(nuevo) { alEscribir(nuevo); estado.value = nuevo }
 
     override fun compareAndSet(expect: T, update: T): Boolean = estado.compareAndSet(expect, update).also { if (it) alEscribir(update) }
     override fun tryEmit(value: T): Boolean { this.value = value; return true }

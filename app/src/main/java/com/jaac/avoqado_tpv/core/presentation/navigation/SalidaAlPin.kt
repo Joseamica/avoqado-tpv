@@ -8,6 +8,9 @@ import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStat
  * cuanto sale de ese resultado. Lo autenticado nuevo no pasa igual: la sesión ya se borró del aparato.
  */
 internal object SalidaAlPin {
+    /** A los 10 min la clienta ya se fue (la misma ventana de los avisos de cobros pendientes): al PIN aunque siga ahí. */
+    const val TOPE_MS = 10 * 60 * 1000L
+
     const val MOTIVO_SIN_SESION = "La sesión de la terminal se cerró; alguien debe entrar con su PIN"
 
     private val RUTAS_DE_COBRO = setOf(NavRoute.Payment.route, NavRoute.AngelPayPayment.route)

@@ -152,6 +152,7 @@ fun PaymentScreen(
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
     // 🥝 KIOSK MODE PARAMS
     isKioskPayment: Boolean = false,  // 🥝 True = payment from kiosk self-service flow
+    sesionCerrada: Boolean = false,  // hz:b0c28cec:D20: la sesión murió con el resultado a la vista; Email y WhatsApp piden sesión
     kioskStaffId: String? = null,  // 🥝 Staff ID from kiosk session for sales attribution (commissions/tips). If null, uses authContext staffId.
     onKioskPaymentSuccess: ((String, com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?, List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>?) -> Unit)? = null,  // 🥝 Callback with orderNumber + receipt + orderItems when kiosk payment succeeds
     // 📡 SOCKET PAYMENT SOURCE (for sending result back via Socket.IO)
@@ -913,6 +914,7 @@ fun PaymentScreen(
                                 showPrintButton = viewModel.canPrintReceipt,
                                 recordingLostMessage = currentState.recordingLostMessage,  // 🚨 Money-safety alarm banner
                                 pendingSyncMessage = currentState.pendingSyncMessage,  // 🟡 Queued-for-sync note
+                                sesionCerrada = sesionCerrada,
                                 aprobacionSinGuardar = currentState.aprobacionSinGuardar,  // D13: no es «en cola»
                                 isRefund = currentState.isRefund,  // 💸 Show refund-specific UI
                                 wasPayLaterOrder = wasPayLaterOrder,  // 💳 Pay-later context
@@ -989,11 +991,14 @@ fun PaymentScreen(
                                 onLoadRecentCustomers = viewModel::loadRecentCustomersForReceipt,
                                 onResetCustomerSearch = viewModel::resetCustomerSearch,
                                 // 📸 PROOF-OF-SALE: Show camera FAB when SERIALIZED_INVENTORY is active and we have paymentId
-                                showProofOfSaleButton = showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null,
+                                // D20: sin sesión no se puede subir (la cámara llevaría a «No se pudo subir: tómala de nuevo»).
+                                showProofOfSaleButton = showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null && !sesionCerrada,
                                 isPortabilidad = isPortabilidadState,
                                 proofOfSaleComplete = proofOfSaleComplete,
                                 // 📸 Bloque 0: el estado de cada ranura, o a «Pendientes» si la venta quedó en cola sin paymentId.
-                                proofOfSaleMessage = mensajeDePruebaDeVenta(showProofOfSale, currentState) {
+                                proofOfSaleMessage = if (sesionCerrada && showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null) {
+                                    com.jaac.avoqado_tpv.features.verification.presentation.PROOF_SALE_SESSION_CLOSED_MESSAGE
+                                } else mensajeDePruebaDeVenta(showProofOfSale, currentState) {
                                     proofOfSaleMessage(proofSlotStates, isPortabilidadState)
                                 },
                                 onProofOfSalePhotoTaken = { photoPath, slot, number ->
@@ -1703,6 +1708,7 @@ private fun PaymentSuccessContent(
     // Email/WhatsApp (server-dependent) while leaving Imprimir enabled (local, ESC/POS). Null
     // (default) for every normal Success, which stays byte-identical.
     pendingSyncMessage: String? = null,
+    sesionCerrada: Boolean = false,
     /** D13 (Codex r5 #6): [pendingSyncMessage] es el aviso de «no se pudo guardar», no «quedó en cola». */
     aprobacionSinGuardar: Boolean = false,
     isRefund: Boolean = false,  // 💸 True = show refund-specific UI text
@@ -1808,10 +1814,16 @@ private fun PaymentSuccessContent(
     // `yaSalioPorAtras` (Codex r3 y r4 #5): dos «atrás» seguidos, o el botón y luego «atrás», llegan aquí antes de que el recibo se
     // retire; la acción sale UNA vez (en Mesas cada una pediría liberar la mesa). Los botones de salida también lo encienden.
     var yaSalioPorAtras by remember { mutableStateOf(false) }
+    // D20 (Codex r8 #2): si la sesión se cierra con la cámara o la vista previa abiertas, se cierran: «Confirmar» ya no podría
+    // encolar la foto (pide sesión) y la cajera queda en el recibo con «Sin sesión, la foto no se puede tomar desde aquí».
+    LaunchedEffect(sesionCerrada) {
+        if (sesionCerrada) { showProofOfSaleCamera = false; viewingPhotoLabel = null }
+    }
     BackHandler(enabled = !isKioskPayment) {
         when {
             showProofOfSaleCamera -> showProofOfSaleCamera = false
-            atrasEsperaAlRecibo -> Timber.d("🔙 [PaymentSuccess] «atrás» con el cobro del POS esperando su recibo: se ignora")
+            // D20 (Codex r7 #2): con la sesión cerrada el recibo no llega hasta el PIN: «atrás» hace lo mismo que el botón.
+            atrasEsperaAlRecibo && !sesionCerrada -> Timber.d("🔙 [PaymentSuccess] «atrás» con el cobro del POS esperando su recibo: se ignora")
             yaSalioPorAtras -> Timber.d("🔙 [PaymentSuccess] «atrás» repetido: ya va de salida")
             else -> {
                 yaSalioPorAtras = true
@@ -2358,7 +2370,8 @@ private fun PaymentSuccessContent(
             // ViewModel when receipt == null ("No hay recibo disponible") — which is exactly this
             // state, since the record hasn't synced yet. Disable them here instead of letting the
             // cashier tap into a dialog that will always fail once submitted.
-            val receiptActionsAwaitingSync = pendingSyncMessage != null
+            // D20: con la sesión cerrada el SERVIDOR los rechazaría («Error al enviar…»): se apagan igual, con su razón.
+            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada
             val disabledActionColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
 
             Row(
@@ -2490,7 +2503,8 @@ private fun PaymentSuccessContent(
             if (receiptActionsAwaitingSync) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
+                    text = if (sesionCerrada) "Para enviarlo por Email o WhatsApp, entra con tu PIN"
+                    else "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

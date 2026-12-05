@@ -42,4 +42,8 @@ interface PaymentStateProvider {
      * terminal.
      */
     fun hayEfectivoSinRegistro(orderId: String): Boolean = false
+
+    /** hz:b0c28cec:D20: ¿una pantalla de cobro retiene la salida al PIN? Ver [PaymentStateHolder.Retencion]. */
+    val retencion: kotlinx.coroutines.flow.StateFlow<PaymentStateHolder.Retencion>
+        get() = kotlinx.coroutines.flow.MutableStateFlow(PaymentStateHolder.Retencion())
 }

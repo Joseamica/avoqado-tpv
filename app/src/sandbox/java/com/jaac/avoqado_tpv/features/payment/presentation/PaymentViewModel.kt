@@ -322,8 +322,17 @@ class PaymentViewModel @Inject constructor(
     @Volatile
     private var recordingInFlight = false
 
-    private val _state = MutableStateFlow<PaymentState>(PaymentState.Idle)
+    // hz:b0c28cec:D20: con su resultado a la vista («Aprobado», error, recibo) una sesión que muere no saca a la cajera al PIN
+    // hasta que sale de él. Se avisa en cada escritura (no en un colector, que se salta los intermedios).
+    private val _state: MutableStateFlow<PaymentState> = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.EstadoQueAvisa(
+        PaymentState.Idle,
+    ) { nuevo ->
+        if (pantallaDeCobro != 0L) paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, esResultadoALaVista(nuevo))
+    }
     val state: StateFlow<PaymentState> = _state.asStateFlow()
+
+    private fun esResultadoALaVista(estado: PaymentState): Boolean = estado is PaymentState.Success ||
+        estado is PaymentState.Printing || estado is PaymentState.PrintError || estado is PaymentState.Error
 
     // 🔀 Payment flow origin (prevents cross-feature navigation leaks)
     private val _flowOrigin = MutableStateFlow(PaymentFlowOrigin.FAST)
@@ -5517,6 +5526,7 @@ class PaymentViewModel @Inject constructor(
             negativeOutcomeEvidence = if (discarded) "PRE_AUTHORIZATION" else null
             authorizationUnresolved = !discarded
             financialOperationStarted = !discarded
+            paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, true) // D20: su error se ve antes de cualquier PIN
             paymentStateHolder.setCharging(!discarded)
             return AuthorizationResult(null, "Error de configuración del merchant. Selecciona un merchant antes de procesar el pago.")
         }
@@ -5526,10 +5536,13 @@ class PaymentViewModel @Inject constructor(
         authorizationUnresolved = true // Includes the suspendable durable barrier; cancel cannot race it.
         if (durableAttemptId == null || !paymentAttemptLedger.markAuthorizing(durableAttemptId)) {
             authorizationUnresolved = false
+            paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, true) // D20 (Codex r5 #5): su error se ve antes del PIN
             paymentStateHolder.setCharging(false)
             // 🛑 La barrera pudo fallar porque el POS canceló (su CAS descartó la fila en la misma
             // transacción). La pantalla ya queda puesta por la traducción; quien llama no la pisa.
             if (traducirCercaDeSolicitud()) {
+                // La traducción ya puso su pantalla (y quien llama no la pisa): la marca sigue a ESA pantalla.
+                paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, esResultadoALaVista(_state.value))
                 return AuthorizationResult(null, CobroRemotoDelPos.CANCELADO_POR_EL_POS, canceladoPorElPos = true)
             }
             return AuthorizationResult(null, "No se pudo guardar el intento. No se inició el cobro.")

@@ -564,13 +564,13 @@ class AngelPayPaymentViewModelTest {
             runCurrent()
 
             // Charging gate engaged before SDK launch.
-            coVerify(atLeast = 1) { paymentStateHolder.setCharging(true) }
+            coVerify(atLeast = 1) { paymentStateHolder.setCharging(true, any()) }
 
             // Empty callback cannot prove cancellation after launch.
             vm.onAngelPayResult(resultCode = 0, data = null)
             runCurrent()
 
-            coVerify(exactly = 0) { paymentStateHolder.setCharging(false) }
+            coVerify(exactly = 0) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -907,7 +907,7 @@ class AngelPayPaymentViewModelTest {
             // Relaunched — back in LaunchingAngelPaySdk, not Error.
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.LaunchingAngelPaySdk::class.java)
             // Recovery is NOT a terminal outcome: the D2 charging gate must stay set.
-            coVerify(exactly = 0) { paymentStateHolder.setCharging(false) }
+            coVerify(exactly = 0) { paymentStateHolder.setCharging(false, any()) }
             // Recovered silently — nothing terminal happened, so nothing to report.
             verify(exactly = 0) { observabilityManager.logWarning(any(), any(), any()) }
         } finally {
@@ -976,7 +976,7 @@ class AngelPayPaymentViewModelTest {
             val state = vm.state.value
             assertThat(state).isInstanceOf(AngelPayPaymentState.Error::class.java)
             assertThat((state as AngelPayPaymentState.Error).message).contains("D308")
-            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
             // Re-auth failed — this IS a terminal decline shown to the cashier, so report it.
             verify(exactly = 1) { observabilityManager.logWarning(any(), any(), any()) }
         } finally {
@@ -996,7 +996,7 @@ class AngelPayPaymentViewModelTest {
 
             coVerify(exactly = 0) { angelPayAuthRepository.handleAuthExpiry() }
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.Error::class.java)
-            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -1059,7 +1059,7 @@ class AngelPayPaymentViewModelTest {
 
             coVerify(exactly = 1) { angelPayAuthRepository.handleAuthExpiry() }
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.LaunchingAngelPaySdk::class.java)
-            coVerify(exactly = 0) { paymentStateHolder.setCharging(false) }
+            coVerify(exactly = 0) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -1157,7 +1157,7 @@ class AngelPayPaymentViewModelTest {
 
             coVerify(exactly = 0) { angelPayAuthRepository.handleAuthExpiry() }
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.Error::class.java)
-            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -1178,7 +1178,7 @@ class AngelPayPaymentViewModelTest {
 
             coVerify(exactly = 1) { angelPayAuthRepository.handleAuthExpiry() }
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.Error::class.java)
-            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -1217,7 +1217,7 @@ class AngelPayPaymentViewModelTest {
             coVerify(exactly = 1) { angelPayAuthRepository.handleAuthExpiry() }
             // NUNCA se relanza el cobro sobre una sesión en el merchant equivocado.
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.Error::class.java)
-            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+            coVerify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -3734,7 +3734,7 @@ class AngelPayPaymentViewModelTest {
             vm.startCardPayment()
             runCurrent()
             // Red de seguridad: con la cuenta excluida, «Tarjeta» no toca el SDK ni aparta el cobro.
-            verify(exactly = 0) { paymentStateHolder.setCharging(true) }
+            verify(exactly = 0) { paymentStateHolder.setCharging(true, any()) }
             coVerify(exactly = 0) { angelPayAuthRepository.candadoDeSesion }
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.SelectingMerchant::class.java)
             assertThat(vm.avisoDeCuenta.value).contains("Restaurant")
@@ -3888,7 +3888,7 @@ class AngelPayPaymentViewModelTest {
 
             vm.startCardPayment()
             runCurrent()
-            verify(exactly = 0) { paymentStateHolder.setCharging(true) }
+            verify(exactly = 0) { paymentStateHolder.setCharging(true, any()) }
             coVerify(exactly = 0) { angelPayAuthRepository.candadoDeSesion }
 
             cambio.complete(Result.failure(IllegalStateException("sin red")))
@@ -3896,7 +3896,7 @@ class AngelPayPaymentViewModelTest {
             assertThat(vm.currentMerchant.value).isEqualTo(angelPayMerchantA)
             assertThat(vm.state.value).isInstanceOf(AngelPayPaymentState.SelectingMerchant::class.java)
             assertThat(vm.avisoDeCuenta.value).contains("Restaurant")
-            verify(exactly = 0) { paymentStateHolder.setCharging(true) }
+            verify(exactly = 0) { paymentStateHolder.setCharging(true, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }
@@ -7435,7 +7435,7 @@ class AngelPayPaymentViewModelTest {
                 verificarSinReserva()
                 verify(exactly = 0) { sdkGateway.validatePaymentIntent(any(), any()) }
                 // Ya no es un cobro en curso: la siguiente venta del POS no choca con esta pantalla.
-                verify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+                verify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
                 // Y al salir, este VM tampoco habla en nombre de nadie.
                 vm.emitCancelledIfAbandoned()
                 verificarNingunDesenlace()

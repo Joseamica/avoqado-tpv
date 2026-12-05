@@ -537,7 +537,7 @@ class AngelPayAuthPreviaCobroTest {
             val state = vm.state.value as AngelPayPaymentState.Error
             assertThat(state.canRetry).isTrue()
             verificarSinEmision()
-            verify(atLeast = 1) { paymentStateHolder.setCharging(false) }
+            verify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
         } finally {
             vm.viewModelScope.cancel()
         }

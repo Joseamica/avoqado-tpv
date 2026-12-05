@@ -201,19 +201,7 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository? = null,
 ) : ViewModel() {
 
-    // hz:b0c28cec:D20: desde que se lanzó el SDK (`WaitingForResult`: el lector ya es suyo, también si pide firma tras aprobar)
-    // hasta que la cajera sale del resultado, una sesión que muere no la saca al PIN. Antes de lanzarlo no retiene: no hay
-    // tarjeta. Aviso en cada escritura.
-    private val _state: MutableStateFlow<AngelPayPaymentState> =
-        com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.EstadoQueAvisa(AngelPayPaymentState.Idle) { nuevo ->
-            if (pantallaDeCobro != 0L) paymentStateHolder.marcarResultadoALaVista(
-                pantallaDeCobro,
-                nuevo is AngelPayPaymentState.WaitingForResult ||
-                    nuevo is AngelPayPaymentState.RecordingPayment || nuevo is AngelPayPaymentState.Success ||
-                    nuevo is AngelPayPaymentState.Queued || nuevo is AngelPayPaymentState.Error ||
-                    nuevo is AngelPayPaymentState.ResultadoIncierto,
-            )
-        }
+    private val _state = MutableStateFlow<AngelPayPaymentState>(AngelPayPaymentState.Idle)
     val state: StateFlow<AngelPayPaymentState> = _state.asStateFlow()
 
     // ── Task 32 — exposed flows for Task 33 banner + switcher UI ─────
@@ -2244,7 +2232,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     ?: _currentMerchant.value?.let {
                         runCatching { it.requireAngelpayMerchantId() }.getOrNull()
                     } ?: -1
-                paymentStateHolder.setCharging(true, retieneLaSalida = false) // D20: sin tarjeta todavía
+                paymentStateHolder.setCharging(true)
                 _state.value = AngelPayPaymentState.Charging(
                     merchantId = activeId,
                     startedAt = System.currentTimeMillis(),

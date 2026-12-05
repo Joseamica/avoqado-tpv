@@ -11,11 +11,12 @@ class SalidaAlPinTest {
     private val activa = Retencion(activa = true, vecesSoltada = 3)
 
     @Test fun `D20 aplaza solo en la pantalla de cobro con la tarjeta en el banco o el resultado a la vista`() {
-        assertTrue(SalidaAlPin.aplazar(pax, kiosco = false, retencion = activa))
-        assertTrue(SalidaAlPin.aplazar(nexgo, kiosco = false, retencion = activa))
-        assertFalse("esperando tarjeta: no se cobró, al PIN como hoy", SalidaAlPin.aplazar(pax, false, Retencion(false, 3)))
-        assertFalse("otra pantalla", SalidaAlPin.aplazar(NavRoute.Home.route, false, activa))
-        assertFalse("kiosco legacy: como hoy", SalidaAlPin.aplazar(pax, kiosco = true, retencion = activa))
+        assertTrue(SalidaAlPin.aplazar(pax, kiosco = false, retencion = activa, esPax = true))
+        assertFalse("A1: la NEXGO como hoy", SalidaAlPin.aplazar(nexgo, kiosco = false, retencion = activa, esPax = true))
+        assertFalse("A1: la app de la NEXGO como hoy", SalidaAlPin.aplazar(pax, kiosco = false, retencion = activa, esPax = false))
+        assertFalse("esperando tarjeta: no se cobró, al PIN como hoy", SalidaAlPin.aplazar(pax, false, Retencion(false, 3), esPax = true))
+        assertFalse("otra pantalla", SalidaAlPin.aplazar(NavRoute.Home.route, false, activa, esPax = true))
+        assertFalse("kiosco legacy: como hoy", SalidaAlPin.aplazar(pax, kiosco = true, retencion = activa, esPax = true))
     }
 
     @Test fun `D20 salta al PIN al salir del resultado retenido`() {

@@ -317,7 +317,7 @@ class AngelPaySdk119ViewModelTest {
             verify(exactly = 0) { angelPayTicketBuilder.buildDeclineTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
             verificarSinEmision()
             verify(exactly = 1) { authAttemptTelemetryStore.record("U101_SIN_AUTORIZACION", any(), "ANGELPAY") }
-            verify(atLeast = 1) { paymentStateHolder.setCharging(false, any()) }
+            verify(atLeast = 1) { paymentStateHolder.setCharging(false) }
         } finally {
             vm.viewModelScope.cancel()
         }

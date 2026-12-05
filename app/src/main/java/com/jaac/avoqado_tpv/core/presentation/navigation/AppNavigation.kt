@@ -599,9 +599,10 @@ fun AppNavigation(
                 }
                 com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentAdmission.READY -> Unit
             }
-            // D20 (Codex r4 #2): la sesión pudo morir durante la admisión (espera a la base y al lector): no se abre encima del
-            // resultado que la cajera está viendo. Ya reclamada y sin SDK: se contesta como «no lista».
-            if (salidaAlPinPendiente != null) {
+            // D20 (Codex r4 #2, r5 #2): la sesión pudo morir durante la admisión (espera a la base y al lector): no se abre
+            // encima del resultado que la cajera está viendo. Ya reclamada y sin SDK: se contesta.
+            // También si ya está en el PIN (sin sesión): no se abre un cobro encima. Sólo la PAX (A1).
+            if (salidaAlPinPendiente != null || (com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK && !secureStorage.isAuthenticated())) {
                 rejectRemotePaymentBeforeAuthorization(
                     socketManager = socketManager,
                     requestId = durableRequestId,
@@ -1958,7 +1959,9 @@ fun AppNavigation(
             // 🔐 SECURITY: Require authentication before processing payments
             // This prevents payments without backend recording (Blumon succeeds, but no receipt)
             LaunchedEffect(Unit) {
-                if (!secureStorage.isAuthenticated()) {
+                // D20: con la salida al PIN aplazada (Android recreó la pantalla con el «Aprobado» a la vista), el PIN lo pone
+                // la salida pendiente cuando la cajera sale del resultado, no esta revisión.
+                if (!secureStorage.isAuthenticated() && salidaAlPinPendiente == null) {
                     Timber.w("⚠️ [Payment] User not authenticated - redirecting to login")
                     navController.navigate(NavRoute.Login.route) {
                         popUpTo(NavRoute.Home.route) { inclusive = false }
@@ -2260,15 +2263,24 @@ fun AppNavigation(
                             entrada = backStackEntry,
                             liberar = {
                                 val venueId = secureStorage.getVenueId()
-                                if (venueId != null && sesionDelCobro != null) {
+                                // D20: sin sesión, pedirlo sólo daría 401 (y un 401 no se encola). El SERVIDOR libera la mesa
+                                // solo al registrar el cobro completo (`releaseTableIfSettled`), también el que va en la cola.
+                                if (salidaAlPinPendiente != null) {
+                                    Timber.i("🪑 [Mesas] Sesión cerrada: la mesa la libera el servidor al registrar el cobro")
+                                } else if (venueId != null && sesionDelCobro != null) {
                                     tablesRepository.clearTable(venueId, sesionDelCobro.tableId, sesionDelCobro.orderId, sesionDelCobro.isProvisional)
                                         .onFailure { Timber.w(it, "⚠️ [Mesas] clearTable no liberó la mesa tras el cobro con tarjeta") }
                                 }
                                 if (tableSession.epoch == epocaDelCobro) tableSession.clear()
                             },
                             alPlano = {
-                                navController.navigate(NavRoute.Tables.route) {
-                                    popUpTo(NavRoute.Home.route) { inclusive = false }
+                                if (salidaAlPinPendiente != null) {
+                                    // D20: sin sesión el plano sólo pediría datos con 401: directo al PIN (la salida pendiente lo suelta).
+                                    navController.navigate(NavRoute.Login.route) { popUpTo(0) { inclusive = true } }
+                                } else {
+                                    navController.navigate(NavRoute.Tables.route) {
+                                        popUpTo(NavRoute.Home.route) { inclusive = false }
+                                    }
                                 }
                             },
                         )

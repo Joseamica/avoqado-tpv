@@ -26,14 +26,7 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
      * [charging]: si lo soltara al terminar, podía dejar sin protección a una venta que arrancó después (auditoría del 29-sep).
      */
     override fun isCharging(): Boolean = charging.get() || isRefundInFlight() || cobroSinPantallaEnCurso(System.nanoTime())
-    // D20: la ventana del dinero de la PAX (abre al ir al banco) retiene la salida al PIN; la de la NEXGO abre ANTES de lanzar el
-    // SDK, sin tarjeta todavía, así que la NEXGO la abre con `retieneLaSalida = false` y retiene por sus estados.
-    private val chargingRetiene = AtomicBoolean(false)
-    fun setCharging(value: Boolean, retieneLaSalida: Boolean = true) {
-        charging.set(value)
-        chargingRetiene.set(value && retieneLaSalida)
-        recalcularRetencion()
-    }
+    fun setCharging(value: Boolean) { charging.set(value); recalcularRetencion() }
 
     // Non-resolved (working) AngelPay screen state — see [PaymentStateProvider.isChargeAttemptActive].
     // Published by AngelPayPaymentViewModel from its own state stream (single funnel).
@@ -67,7 +60,7 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
     @Synchronized
     fun soltarBanderasDe(pantalla: Long, soltarVentanaDelDinero: Boolean): Boolean {
         if (pantallasDeCobroVivas.any { it > pantalla }) return false
-        if (soltarVentanaDelDinero) { charging.set(false); chargingRetiene.set(false) }
+        if (soltarVentanaDelDinero) charging.set(false)
         chargeAttemptActive.set(false)
         recalcularRetencion()
         return true
@@ -122,7 +115,7 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
         const val TOPE_DEVOLUCION_EN_CURSO_MS = 120_000L
     }
 
-    // hz:b0c28cec:D20 (founder, 4-dic: «A»): si la sesión muere con la tarjeta ya en el banco, registrándose o con su resultado a
+    // hz:b0c28cec:D20 (founder, 4-dic: «A1», sólo la PAX): si la sesión muere con la tarjeta ya en el banco, registrándose o con su resultado a
     // la vista, la terminal NO salta al PIN hasta que la cajera sale de ese resultado (AppNavigation). `activa` = ventana del
     // dinero de una pantalla de cobro o un resultado a la vista; `vecesSoltada` sube cada vez que deja de estarlo, para que un
     // «Reintentar» que suelta y vuelve a agarrar en el mismo instante (el StateFlow se salta el false) no herede la salida pendiente.
@@ -143,7 +136,7 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
     @Synchronized
     private fun recalcularRetencion() {
         val antes = _retencion.value
-        val activa = chargingRetiene.get() || resultadoALaVista.isNotEmpty()
+        val activa = charging.get() || resultadoALaVista.isNotEmpty()
         if (activa != antes.activa) _retencion.value = Retencion(activa, antes.vecesSoltada + if (antes.activa) 1 else 0)
     }
 }

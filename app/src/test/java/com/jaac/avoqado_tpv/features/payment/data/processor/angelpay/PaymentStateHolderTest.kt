@@ -169,14 +169,6 @@ class PaymentStateHolderTest {
         assertFalse(estado.retencion.value.activa)
     }
 
-    @Test fun `D20 la ventana de la NEXGO antes de lanzar el SDK no retiene - todavia no hay tarjeta`() {
-        val estado = PaymentStateHolder()
-        estado.entraPantallaDeCobro()
-        estado.setCharging(true, retieneLaSalida = false)
-        assertTrue("el candado del cambio de comercio sigue", estado.isCharging())
-        assertFalse(estado.retencion.value.activa)
-    }
-
     @Test fun `D20 el estado que avisa no se salta el intermedio de un Reintentar`() {
         val estado = PaymentStateHolder()
         val pantalla = estado.entraPantallaDeCobro()

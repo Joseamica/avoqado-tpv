@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Fixed**
+- **[PAX/Nexgo] «Cobrar»: si el SERVIDOR rechaza la venta por los extras, la cajera lee cuál corregir** (hz:a66e7173:D8): ante un 400 con `code` `EXTRAS_FUERA_DE_REGLA` (un grupo de extras con más o menos opciones de las que el menú permite, casi siempre porque el menú cambió y la terminal tiene el viejo), la pantalla muestra el texto del SERVIDOR («Los extras de la venta no cumplen las reglas del menú: «X»: «Salsas» permite elegir máximo 1 y la venta trae 2…») en vez de «No se pudo crear la orden. Verifica descuentos, cortesías o totales.». El carrito se queda como hoy y nada se cobra (la orden se crea antes del cobro). El SERVIDOR sólo manda ese rechazo a la TPV cuyo `versionCode` sea igual o mayor que `TPV_QUE_ENTIENDE_EL_RECHAZO_DE_EXTRAS`; a las demás les registra la venta y la marca en la bitácora.
+
 ---
 
 ## [2.22.6] - 2026-12-05

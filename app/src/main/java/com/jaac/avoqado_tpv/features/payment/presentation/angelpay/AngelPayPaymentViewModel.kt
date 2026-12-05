@@ -201,7 +201,18 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository? = null,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow<AngelPayPaymentState>(AngelPayPaymentState.Idle)
+    // hz:b0c28cec:D20: desde que el SDK devolvió su resultado («Validando…») hasta que la cajera sale del resultado, una sesión
+    // que muere no la saca al PIN. Antes del regreso del SDK no retiene: sin tarjeta, nada que enseñar. Aviso en cada escritura.
+    private val _state: MutableStateFlow<AngelPayPaymentState> =
+        com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.EstadoQueAvisa(AngelPayPaymentState.Idle) { nuevo ->
+            if (pantallaDeCobro != 0L) paymentStateHolder.marcarResultadoALaVista(
+                pantallaDeCobro,
+                (nuevo is AngelPayPaymentState.WaitingForResult && nuevo.message == AngelPayPaymentState.VALIDANDO_RESULTADO) ||
+                    nuevo is AngelPayPaymentState.RecordingPayment || nuevo is AngelPayPaymentState.Success ||
+                    nuevo is AngelPayPaymentState.Queued || nuevo is AngelPayPaymentState.Error ||
+                    nuevo is AngelPayPaymentState.ResultadoIncierto,
+            )
+        }
     val state: StateFlow<AngelPayPaymentState> = _state.asStateFlow()
 
     // ── Task 32 — exposed flows for Task 33 banner + switcher UI ─────
@@ -2232,7 +2243,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     ?: _currentMerchant.value?.let {
                         runCatching { it.requireAngelpayMerchantId() }.getOrNull()
                     } ?: -1
-                paymentStateHolder.setCharging(true)
+                paymentStateHolder.setCharging(true, retieneLaSalida = false) // D20: sin tarjeta todavía
                 _state.value = AngelPayPaymentState.Charging(
                     merchantId = activeId,
                     startedAt = System.currentTimeMillis(),
@@ -3148,7 +3159,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             }
             if (!consumeResultForCurrentAttempt(source = "app_to_app")) return@launch
             Timber.i("🔶 [AngelPay] onAngelPayResult | resultCode=$resultCode")
-            _state.value = AngelPayPaymentState.WaitingForResult(message = "Validando resultado del pago...")
+            _state.value = AngelPayPaymentState.WaitingForResult(message = AngelPayPaymentState.VALIDANDO_RESULTADO)
 
             val parsedResult = resultParser.parse(resultCode, data)
             // A cancellation before the durable pre-launch barrier has no SDK authorization.
@@ -3480,7 +3491,7 @@ class AngelPayPaymentViewModel @Inject constructor(
           val recreado = currentPaymentAttemptId == null && _state.value is AngelPayPaymentState.Idle
           if (recreado) {
               registrandoResultadoTrasRecrear = true
-              _state.value = AngelPayPaymentState.WaitingForResult(message = "Validando resultado del pago...")
+              _state.value = AngelPayPaymentState.WaitingForResult(message = AngelPayPaymentState.VALIDANDO_RESULTADO)
           }
           try {
             // 🔴 D2: RECUPERACIÓN antes de consumir nada, igual que [onAngelPayResult]: el intento, el importe, la propina, la orden
@@ -3494,7 +3505,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             val intentoDelResultado = currentPaymentAttemptId
             Timber.i("🔶 [AngelPay SDK] Result received | approved=${result.approved}, status=${result.status}, montoCobrado=${result.amount}")
             if (!contextoDelIntentoDesconocido) verificarMontoCobrado(result)   // D2: sin contexto, compararía contra $0 inventado
-            _state.value = AngelPayPaymentState.WaitingForResult(message = "Validando resultado del pago...")
+            _state.value = AngelPayPaymentState.WaitingForResult(message = AngelPayPaymentState.VALIDANDO_RESULTADO)
 
             confirmedNegativeOutcome = false
             confirmedNegativeEvidence = null

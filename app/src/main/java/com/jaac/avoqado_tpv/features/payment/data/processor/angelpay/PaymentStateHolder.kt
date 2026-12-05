@@ -3,6 +3,9 @@ package com.jaac.avoqado_tpv.features.payment.data.processor.angelpay
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Singleton
 
 /**
@@ -23,7 +26,14 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
      * [charging]: si lo soltara al terminar, podía dejar sin protección a una venta que arrancó después (auditoría del 29-sep).
      */
     override fun isCharging(): Boolean = charging.get() || isRefundInFlight() || cobroSinPantallaEnCurso(System.nanoTime())
-    fun setCharging(value: Boolean) { charging.set(value) }
+    // D20: la ventana del dinero de la PAX (abre al ir al banco) retiene la salida al PIN; la de la NEXGO abre ANTES de lanzar el
+    // SDK, sin tarjeta todavía, así que la NEXGO la abre con `retieneLaSalida = false` y retiene por sus estados.
+    private val chargingRetiene = AtomicBoolean(false)
+    fun setCharging(value: Boolean, retieneLaSalida: Boolean = true) {
+        charging.set(value)
+        chargingRetiene.set(value && retieneLaSalida)
+        recalcularRetencion()
+    }
 
     // Non-resolved (working) AngelPay screen state — see [PaymentStateProvider.isChargeAttemptActive].
     // Published by AngelPayPaymentViewModel from its own state stream (single funnel).
@@ -46,7 +56,8 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
     @Synchronized
     fun salePantallaDeCobro(pantalla: Long, soltarVentanaDelDinero: Boolean): Boolean {
         pantallasDeCobroVivas.remove(pantalla)
-        return soltarBanderasDe(pantalla, soltarVentanaDelDinero)
+        resultadoALaVista.remove(pantalla)
+        return soltarBanderasDe(pantalla, soltarVentanaDelDinero).also { recalcularRetencion() }
     }
 
     /**
@@ -56,8 +67,9 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
     @Synchronized
     fun soltarBanderasDe(pantalla: Long, soltarVentanaDelDinero: Boolean): Boolean {
         if (pantallasDeCobroVivas.any { it > pantalla }) return false
-        if (soltarVentanaDelDinero) charging.set(false)
+        if (soltarVentanaDelDinero) { charging.set(false); chargingRetiene.set(false) }
         chargeAttemptActive.set(false)
+        recalcularRetencion()
         return true
     }
 
@@ -109,4 +121,51 @@ class PaymentStateHolder @Inject constructor() : PaymentStateProvider {
         /** Lo más que puede durar la marca de «devolución en curso» aunque nadie la suelte. */
         const val TOPE_DEVOLUCION_EN_CURSO_MS = 120_000L
     }
+
+    // hz:b0c28cec:D20 (founder, 4-dic: «A»): si la sesión muere con la tarjeta ya en el banco, registrándose o con su resultado a
+    // la vista, la terminal NO salta al PIN hasta que la cajera sale de ese resultado (AppNavigation). `activa` = ventana del
+    // dinero de una pantalla de cobro o un resultado a la vista; `vecesSoltada` sube cada vez que deja de estarlo, para que un
+    // «Reintentar» que suelta y vuelve a agarrar en el mismo instante (el StateFlow se salta el false) no herede la salida pendiente.
+    data class Retencion(val activa: Boolean = false, val vecesSoltada: Long = 0)
+
+    private val resultadoALaVista = HashSet<Long>()
+    private val _retencion = MutableStateFlow(Retencion())
+    override val retencion: StateFlow<Retencion> = _retencion.asStateFlow()
+
+    /** Lo publica cada pantalla de cobro en CADA escritura de su estado ([EstadoQueAvisa]): ¿retiene la salida al PIN? */
+    @Synchronized
+    fun marcarResultadoALaVista(pantalla: Long, aLaVista: Boolean) {
+        if (aLaVista) resultadoALaVista.add(pantalla) else resultadoALaVista.remove(pantalla)
+        recalcularRetencion()
+    }
+
+    @Synchronized
+    private fun recalcularRetencion() {
+        val antes = _retencion.value
+        val activa = chargingRetiene.get() || resultadoALaVista.isNotEmpty()
+        if (activa != antes.activa) _retencion.value = Retencion(activa, antes.vecesSoltada + if (antes.activa) 1 else 0)
+    }
+}
+
+/**
+ * hz:b0c28cec:D20: el estado de una pantalla de cobro que avisa EN CADA escritura (en el hilo de quien escribe). Un colector del
+ * StateFlow se salta estados intermedios («Reintentar» → «Iniciando pago...» → error, en microsegundos) y la salida al PIN
+ * pendiente no se enteraría de que la cajera ya pidió trabajo nuevo.
+ * ponytail: dos hilos escribiendo a la vez pueden avisar en otro orden que el valor final; las pantallas escriben su estado de
+ * a uno por intento.
+ */
+@OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class)
+class EstadoQueAvisa<T> private constructor(
+    private val estado: MutableStateFlow<T>,
+    private val alEscribir: (T) -> Unit,
+) : MutableStateFlow<T> by estado {
+    constructor(inicial: T, alEscribir: (T) -> Unit) : this(MutableStateFlow(inicial), alEscribir)
+
+    override var value: T
+        get() = estado.value
+        set(nuevo) { estado.value = nuevo; alEscribir(nuevo) }
+
+    override fun compareAndSet(expect: T, update: T): Boolean = estado.compareAndSet(expect, update).also { if (it) alEscribir(update) }
+    override fun tryEmit(value: T): Boolean { this.value = value; return true }
+    override suspend fun emit(value: T) { this.value = value }
 }

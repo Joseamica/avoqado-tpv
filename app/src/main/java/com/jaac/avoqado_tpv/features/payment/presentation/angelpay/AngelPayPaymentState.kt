@@ -17,6 +17,10 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
  *   └─ Cash → ProcessingCash → Success
  */
 sealed class AngelPayPaymentState {
+    companion object {
+        /** El SDK ya devolvió su resultado y la app lo valida (D20: desde aquí una sesión que muere no saca al PIN). */
+        const val VALIDANDO_RESULTADO = "Validando resultado del pago..."
+    }
 
     data object Idle : AngelPayPaymentState()
 

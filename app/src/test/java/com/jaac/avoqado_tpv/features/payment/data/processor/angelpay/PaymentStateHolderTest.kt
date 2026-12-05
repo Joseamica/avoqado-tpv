@@ -134,4 +134,60 @@ class PaymentStateHolderTest {
         assertTrue(estado.cobroSinPantallaEnCurso(1_000L + tope - 1))
         assertFalse(estado.cobroSinPantallaEnCurso(1_000L + tope))
     }
+
+    // hz:b0c28cec:D20: con la sesión muerta, la terminal no salta al PIN mientras una pantalla de cobro tiene la tarjeta en el
+    // banco, registrándose o enseñando su resultado; salta en cuanto deja de tenerlo.
+    @Test fun `D20 la retencion sigue a la ventana del dinero y al resultado a la vista`() {
+        val estado = PaymentStateHolder()
+        val pantalla = estado.entraPantallaDeCobro()
+        assertFalse("captura de monto o esperando tarjeta: nada que retener", estado.retencion.value.activa)
+        estado.setCharging(true)
+        assertTrue("el banco tiene la tarjeta", estado.retencion.value.activa)
+        estado.marcarResultadoALaVista(pantalla, true)
+        estado.setCharging(false)
+        assertTrue("«Aprobado» a la vista", estado.retencion.value.activa)
+        estado.marcarResultadoALaVista(pantalla, false)
+        assertFalse("«Nuevo cobro»: se suelta", estado.retencion.value.activa)
+    }
+
+    @Test fun `D20 soltar y volver a agarrar deja huella aunque el StateFlow se salte el false`() {
+        val estado = PaymentStateHolder()
+        val pantalla = estado.entraPantallaDeCobro()
+        estado.marcarResultadoALaVista(pantalla, true)
+        val marca = estado.retencion.value.vecesSoltada
+        estado.marcarResultadoALaVista(pantalla, false)   // «Reintentar»
+        estado.setCharging(true)                          // otra tarjeta ya en el banco
+        assertTrue(estado.retencion.value.activa)
+        assertTrue("un cobro nuevo no hereda la salida pendiente", estado.retencion.value.vecesSoltada != marca)
+    }
+
+    @Test fun `D20 la pantalla que muere suelta su resultado y la retencion no queda pegada`() {
+        val estado = PaymentStateHolder()
+        val pantalla = estado.entraPantallaDeCobro()
+        estado.marcarResultadoALaVista(pantalla, true)
+        estado.salePantallaDeCobro(pantalla, soltarVentanaDelDinero = true)
+        assertFalse(estado.retencion.value.activa)
+    }
+
+    @Test fun `D20 la ventana de la NEXGO antes de lanzar el SDK no retiene - todavia no hay tarjeta`() {
+        val estado = PaymentStateHolder()
+        estado.entraPantallaDeCobro()
+        estado.setCharging(true, retieneLaSalida = false)
+        assertTrue("el candado del cambio de comercio sigue", estado.isCharging())
+        assertFalse(estado.retencion.value.activa)
+    }
+
+    @Test fun `D20 el estado que avisa no se salta el intermedio de un Reintentar`() {
+        val estado = PaymentStateHolder()
+        val pantalla = estado.entraPantallaDeCobro()
+        val flujo = EstadoQueAvisa("Idle") { estado.marcarResultadoALaVista(pantalla, it.startsWith("Error")) }
+        flujo.value = "Error: rechazada"
+        val marca = estado.retencion.value.vecesSoltada
+        flujo.value = "Iniciando pago..."            // nadie lo alcanza a recolectar…
+        flujo.value = "Error: tu sesión expiró"      // …pero la salida ya quedó marcada
+        assertTrue(estado.retencion.value.activa)
+        assertTrue(estado.retencion.value.vecesSoltada != marca)
+        assertTrue(flujo.compareAndSet("Error: tu sesión expiró", "Idle"))
+        assertFalse("compareAndSet también avisa", estado.retencion.value.activa)
+    }
 }

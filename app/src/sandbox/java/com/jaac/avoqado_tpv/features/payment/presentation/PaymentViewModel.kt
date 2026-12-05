@@ -322,7 +322,17 @@ class PaymentViewModel @Inject constructor(
     @Volatile
     private var recordingInFlight = false
 
-    private val _state = MutableStateFlow<PaymentState>(PaymentState.Idle)
+    // hz:b0c28cec:D20: con su resultado a la vista («Aprobado», error, recibo) una sesión que muere no saca a la cajera al PIN
+    // hasta que sale de él. Se avisa en cada escritura (no en un colector, que se salta los intermedios).
+    private val _state: MutableStateFlow<PaymentState> = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.EstadoQueAvisa(
+        PaymentState.Idle,
+    ) { nuevo ->
+        if (pantallaDeCobro != 0L) paymentStateHolder.marcarResultadoALaVista(
+            pantallaDeCobro,
+            nuevo is PaymentState.Success || nuevo is PaymentState.Printing || nuevo is PaymentState.PrintError ||
+                nuevo is PaymentState.Error,
+        )
+    }
     val state: StateFlow<PaymentState> = _state.asStateFlow()
 
     // 🔀 Payment flow origin (prevents cross-feature navigation leaks)

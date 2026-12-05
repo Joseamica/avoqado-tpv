@@ -152,6 +152,7 @@ fun PaymentScreen(
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
     // 🥝 KIOSK MODE PARAMS
     isKioskPayment: Boolean = false,  // 🥝 True = payment from kiosk self-service flow
+    sesionCerrada: Boolean = false,  // hz:b0c28cec:D20: la sesión murió con el resultado a la vista; Email y WhatsApp piden sesión
     kioskStaffId: String? = null,  // 🥝 Staff ID from kiosk session for sales attribution (commissions/tips). If null, uses authContext staffId.
     onKioskPaymentSuccess: ((String, com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt?, List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>?) -> Unit)? = null,  // 🥝 Callback with orderNumber + receipt + orderItems when kiosk payment succeeds
     // 📡 SOCKET PAYMENT SOURCE (for sending result back via Socket.IO)
@@ -181,6 +182,8 @@ fun PaymentScreen(
 
     val context = LocalContext.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // D8 (hz:1d10e3f9:D8): sin «Cobrar» la tarjeta, el efectivo y la cripto salen en gris ANTES de pedir la tarjeta.
+    val motivoSinPermiso = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoSinPermisoDeCobrar().takeUnless { isRefundMode }
     // 🪑 D9: la propina de la mesa se cobra UNA vez por entrada a «Cobrar». Tras un cobro exitoso, `resetPayment()` regresa
     // a Idle y el auto-arranque de abajo se vuelve a correr con los mismos argumentos (p. ej. «Nueva Orden» mientras se libera
     // la mesa): ahí ya no se reaplica. Un reintento tras un error (sin cobro) sí la conserva.
@@ -593,17 +596,17 @@ fun PaymentScreen(
                         },
                         // 🥝 KIOSK MODE: Cash is enabled (customers may want to pay in cash)
                         // 🛑 …salvo en un cobro que pidió el POS: ver [CobroRemotoDelPos] (interino, P2-9).
-                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
+                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         // 🪙 Crypto option: controlled by TpvSettings from dashboard
                         showCryptoOption = (tpvSettings?.showCryptoOption ?: false) &&
-                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
+                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         enableMsiPromotions = true,
                         // 🥝 KIOSK MODE: Hide merchant selector when admin pre-configured a default merchant
                         hideAccountSelector = hideKioskMerchantSelector,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
                         routingBannerMessage = routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta, MSI y cripto en gris con el motivo)
-                        motivoSinTarjeta = currentState.motivoSinTarjeta,
+                        motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
                         folio = folio,
                     )
                 }
@@ -911,6 +914,7 @@ fun PaymentScreen(
                                 showPrintButton = viewModel.canPrintReceipt,
                                 recordingLostMessage = currentState.recordingLostMessage,  // 🚨 Money-safety alarm banner
                                 pendingSyncMessage = currentState.pendingSyncMessage,  // 🟡 Queued-for-sync note
+                                sesionCerrada = sesionCerrada,
                                 aprobacionSinGuardar = currentState.aprobacionSinGuardar,  // D13: no es «en cola»
                                 isRefund = currentState.isRefund,  // 💸 Show refund-specific UI
                                 wasPayLaterOrder = wasPayLaterOrder,  // 💳 Pay-later context
@@ -987,11 +991,14 @@ fun PaymentScreen(
                                 onLoadRecentCustomers = viewModel::loadRecentCustomersForReceipt,
                                 onResetCustomerSearch = viewModel::resetCustomerSearch,
                                 // 📸 PROOF-OF-SALE: Show camera FAB when SERIALIZED_INVENTORY is active and we have paymentId
-                                showProofOfSaleButton = showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null,
+                                // D20: sin sesión no se puede subir (la cámara llevaría a «No se pudo subir: tómala de nuevo»).
+                                showProofOfSaleButton = showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null && !sesionCerrada,
                                 isPortabilidad = isPortabilidadState,
                                 proofOfSaleComplete = proofOfSaleComplete,
                                 // 📸 Bloque 0: el estado de cada ranura, o a «Pendientes» si la venta quedó en cola sin paymentId.
-                                proofOfSaleMessage = mensajeDePruebaDeVenta(showProofOfSale, currentState) {
+                                proofOfSaleMessage = if (sesionCerrada && showProofOfSale && proofOfSalePaymentId(currentState.receipt) != null) {
+                                    com.jaac.avoqado_tpv.features.verification.presentation.PROOF_SALE_SESSION_CLOSED_MESSAGE
+                                } else mensajeDePruebaDeVenta(showProofOfSale, currentState) {
                                     proofOfSaleMessage(proofSlotStates, isPortabilidadState)
                                 },
                                 onProofOfSalePhotoTaken = { photoPath, slot, number ->
@@ -1079,10 +1086,10 @@ fun PaymentScreen(
                 is PaymentState.Printing -> {
                     // No separate UI - printing happens in background while on Success screen
                 }
-                // 🖨️ Print error: back to the receipt (no retry here — see below)
+                // 🖨️ Print error: back to the receipt, or retry the SAME receipt
                 // 🔴 El cobro YA se aprobó: esto no es «Error en el Pago» (invita a cobrar otra vez).
-                // Sin «Reintentar»: `printReceipt` sólo imprime desde Success y aquí no hacía nada;
-                // se reimprime desde el recibo, que además sabe si era recibo o comanda.
+                // D19: «Reintentar impresión» sólo si el aviso salió del RECIBO (`deRecibo`): vuelve al éxito y pide ese recibo
+                // una vez (`reintentarImpresion`). Si salió de la comanda, se reimprime desde el recibo, que sabe cuál era.
                 is PaymentState.PrintError -> {
                     val yaPaso = if (currentState.previousState.isRefund) "La devolución sí se hizo." else "El cobro sí quedó aprobado."
                     // D13 (Codex r5 #5): con la aprobación sin guardar en el equipo, el aviso «NO vuelvas a cobrar» sigue a la vista.
@@ -1090,11 +1097,12 @@ fun PaymentScreen(
                     PaymentErrorContent(
                         message = listOfNotNull(yaPaso, currentState.message).joinToString("\n\n"),
                         aviso = avisoD13,  // Codex r11: en ámbar, no como texto normal
-                        canRetry = false,
+                        canRetry = currentState.deRecibo,
+                        retryText = "Reintentar impresión",
                         title = "No se pudo imprimir",
                         icon = "🖨️",
                         cancelText = "Volver al recibo",
-                        onRetry = {},
+                        onRetry = viewModel::reintentarImpresion,
                         onCancel = viewModel::dismissPrintError  // Return to success screen
                     )
                 }
@@ -1700,6 +1708,7 @@ private fun PaymentSuccessContent(
     // Email/WhatsApp (server-dependent) while leaving Imprimir enabled (local, ESC/POS). Null
     // (default) for every normal Success, which stays byte-identical.
     pendingSyncMessage: String? = null,
+    sesionCerrada: Boolean = false,
     /** D13 (Codex r5 #6): [pendingSyncMessage] es el aviso de «no se pudo guardar», no «quedó en cola». */
     aprobacionSinGuardar: Boolean = false,
     isRefund: Boolean = false,  // 💸 True = show refund-specific UI text
@@ -1805,10 +1814,16 @@ private fun PaymentSuccessContent(
     // `yaSalioPorAtras` (Codex r3 y r4 #5): dos «atrás» seguidos, o el botón y luego «atrás», llegan aquí antes de que el recibo se
     // retire; la acción sale UNA vez (en Mesas cada una pediría liberar la mesa). Los botones de salida también lo encienden.
     var yaSalioPorAtras by remember { mutableStateOf(false) }
+    // D20 (Codex r8 #2): si la sesión se cierra con la cámara o la vista previa abiertas, se cierran: «Confirmar» ya no podría
+    // encolar la foto (pide sesión) y la cajera queda en el recibo con «Sin sesión, la foto no se puede tomar desde aquí».
+    LaunchedEffect(sesionCerrada) {
+        if (sesionCerrada) { showProofOfSaleCamera = false; viewingPhotoLabel = null }
+    }
     BackHandler(enabled = !isKioskPayment) {
         when {
             showProofOfSaleCamera -> showProofOfSaleCamera = false
-            atrasEsperaAlRecibo -> Timber.d("🔙 [PaymentSuccess] «atrás» con el cobro del POS esperando su recibo: se ignora")
+            // D20 (Codex r7 #2): con la sesión cerrada el recibo no llega hasta el PIN: «atrás» hace lo mismo que el botón.
+            atrasEsperaAlRecibo && !sesionCerrada -> Timber.d("🔙 [PaymentSuccess] «atrás» con el cobro del POS esperando su recibo: se ignora")
             yaSalioPorAtras -> Timber.d("🔙 [PaymentSuccess] «atrás» repetido: ya va de salida")
             else -> {
                 yaSalioPorAtras = true
@@ -2355,7 +2370,8 @@ private fun PaymentSuccessContent(
             // ViewModel when receipt == null ("No hay recibo disponible") — which is exactly this
             // state, since the record hasn't synced yet. Disable them here instead of letting the
             // cashier tap into a dialog that will always fail once submitted.
-            val receiptActionsAwaitingSync = pendingSyncMessage != null
+            // D20: con la sesión cerrada el SERVIDOR los rechazaría («Error al enviar…»): se apagan igual, con su razón.
+            val receiptActionsAwaitingSync = pendingSyncMessage != null || sesionCerrada
             val disabledActionColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
 
             Row(
@@ -2487,7 +2503,8 @@ private fun PaymentSuccessContent(
             if (receiptActionsAwaitingSync) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
+                    text = if (sesionCerrada) "Para enviarlo por Email o WhatsApp, entra con tu PIN"
+                    else "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2804,6 +2821,7 @@ private fun PaymentErrorContent(
     aviso: String? = null,
     icon: String = "❌",
     cancelText: String = "Cancelar",
+    retryText: String = "Reintentar",
     onRetry: () -> Unit,
     onOpenShift: () -> Unit = {},  // 🆕 Navigate to Shifts screen
     onCashFallback: () -> Unit = {},
@@ -2904,7 +2922,7 @@ private fun PaymentErrorContent(
 
                     if (canRetry) {
                         AvoqadoButton(
-                            text = "Reintentar",
+                            text = retryText,
                             onClick = onRetry,
                             fullWidth = true
                         )
@@ -3341,13 +3359,14 @@ private fun PaymentLoadingContentPinPreview() {
     }
 }
 
-@androidx.compose.ui.tooling.preview.Preview(name = "Print error - sin papel (PAX A910S)", showBackground = true, widthDp = 360, heightDp = 640)
+@androidx.compose.ui.tooling.preview.Preview(name = "Print error - papel o tapa (PAX A910S)", showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
 private fun PaymentPrintErrorPreview() {
     com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme {
         PaymentErrorContent(
-            message = "El cobro sí quedó aprobado.\n\nSin papel en la impresora. Por favor recarga el papel e intenta de nuevo.",
-            canRetry = false,
+            message = "El cobro sí quedó aprobado.\n\nRevisa que la impresora tenga papel y que la tapa esté bien cerrada.",
+            canRetry = true,
+            retryText = "Reintentar impresión",
             title = "No se pudo imprimir",
             icon = "🖨️",
             cancelText = "Volver al recibo",

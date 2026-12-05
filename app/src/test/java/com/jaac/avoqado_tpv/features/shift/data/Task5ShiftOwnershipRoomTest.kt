@@ -224,7 +224,8 @@ class Task5ShiftOwnershipRoomTest {
         db.remotePaymentRequestDao().insert(com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity(
             "sin-permiso", "v1", 1000, 0, null, false, null, null, null, "2026-10-28", "RECEIVED", createdAt = 1, updatedAt = 1))
         assertThat(inbox.reclamarParaVenue("sin-permiso", "v1")).isEqualTo(
-            com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentAdmission.NotAdmitted("No tienes permiso para esta operación."))
+            com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentAdmission.NotAdmitted(
+                "Tu puesto no puede cobrar. Pide a alguien con el permiso «Cobrar» que cobre."))
     }
 
     // D669: con la terminal bloqueada desde Avoqado (o en mantenimiento) un cobro del POS se reclamaba y abría el lector debajo del

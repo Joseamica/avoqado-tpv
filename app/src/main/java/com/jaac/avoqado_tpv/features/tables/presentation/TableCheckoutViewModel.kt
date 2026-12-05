@@ -214,6 +214,8 @@ data class TableCheckoutState(
     val cambiosEnCamino: Int = 0,
     /** La mesa ya se liberó (el restante llegó a cero) — ver [TableCheckoutViewModel.onPaymentCompleted]. */
     val tableReleased: Boolean = false,
+    /** D8 (hz:1d10e3f9:D8): la lista de permisos dice que esta sesión no tiene «Cobrar»: ni efectivo ni tarjeta, con esta razón. */
+    val sinPermisoDeCobrar: String? = null,
 ) {
     /**
      * Tarjeta = ONLINE por física (el procesador no soporta offline) Y la
@@ -230,6 +232,7 @@ data class TableCheckoutState(
      */
     val cardPaymentDisabledReason: String?
         get() = when {
+            sinPermisoDeCobrar != null -> sinPermisoDeCobrar
             isProvisional -> "La mesa aún no se sincroniza"
             !isOnline || !letreroConInternet -> "Necesita conexión"
             pendienteSinSubir != null -> pendienteSinSubir
@@ -259,6 +262,7 @@ data class TableCheckoutState(
      */
     val efectivoBloqueadoPor: String?
         get() = when {
+            sinPermisoDeCobrar != null -> sinPermisoDeCobrar
             isProvisional -> when (val saldo = saldoSinRed) {
                 null -> "Calculando lo que debe la mesa…"
                 is SaldoSinRed.EnGris -> saldo.motivo
@@ -794,6 +798,11 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** D86: «Reintentar» de la pantalla: vuelve a leer y rearma las relecturas automáticas. */
+    /** D8: lo pone la pantalla al leer la lista de permisos ([rememberMotivoSinPermisoDeCobrar]). */
+    fun ponerPermisoDeCobrar(motivo: String?) {
+        _state.update { it.copy(sinPermisoDeCobrar = motivo) }
+    }
+
     fun reintentar() {
         relecturasSeguidas = 0
         loadCheck()

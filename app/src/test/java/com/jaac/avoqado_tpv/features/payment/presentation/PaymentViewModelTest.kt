@@ -2687,7 +2687,9 @@ class PaymentViewModelTest {
             val error = viewModel.state.value as PaymentState.PrintError
             assertThat(error.previousState.receipt).isEqualTo(reciboRegistrado)
             // Codex mac r1 #4: se ve el SEGUNDO fallo (sin papel), no el aviso de comanda de antes, ignorado.
-            assertThat(error.message).startsWith("Sin papel en la impresora")
+            // D19: el texto ya es el que contesta la impresora (aquí, el del mock), no uno fijo.
+            assertThat(error.message).isEqualTo("Sin papel")
+            assertThat(error.deRecibo).isTrue()
         } finally {
             candado.countDown()
             viewModel.viewModelScope.cancel()
@@ -5110,6 +5112,203 @@ class PaymentViewModelTest {
             assertThat(viewModel.isPrinting.value).isFalse()
         } finally {
             candado.countDown()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    // ── D19 (hz:b0c28cec:D19): tapa abierta en la PAX → el aviso dice papel Y tapa, y se reintenta desde ahí ──
+
+    private fun impresoraQueCuenta(
+        recibos: java.util.concurrent.atomic.AtomicInteger,
+        estado: () -> com.jaac.avoqado_tpv.core.printer.PrinterStatusResult,
+    ): com.jaac.avoqado_tpv.core.printer.PrinterManager {
+        val impresora = mockk<com.jaac.avoqado_tpv.core.printer.PrinterManager>(relaxed = true)
+        every { impresora.checkPrinterStatus() } answers { estado() }
+        every { impresora.printReceipt(
+            receiptUrl = any(), amount = any(), authCode = any(), tipAmount = any(), cardDetails = any(), referenceNumber = any(),
+            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueAddress = any(), venueCity = any(),
+            venueState = any(), venueZipCode = any(), staffName = any(), orderNumber = any(), orderItems = any(), discountAmount = any(),
+            isRefund = any(), isPortabilidad = any(), serialNumber = any(), categoryName = any(), autofacturaAvailable = any(),
+            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(),
+        ) } answers { recibos.incrementAndGet(); Result.success(Unit) }
+        return impresora
+    }
+
+    @Test
+    fun `D19 con la tapa abierta el aviso dice lo que contesta la impresora y ofrece reintentar el recibo`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val tapa = "Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
+        val impresora = impresoraQueCuenta(recibos) {
+            com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(code = 2, isReady = false, hasPaper = false, message = tapa)
+        }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            forzarEstado(viewModel, PaymentState.Success(authCode = "A1", amount = "10.00"))
+
+            viewModel.printReceipt()
+            esperar { viewModel.state.value is PaymentState.PrintError }
+
+            val aviso = viewModel.state.value as PaymentState.PrintError
+            assertThat(aviso.message).isEqualTo(tapa)
+            assertThat(aviso.message).doesNotContain("recarga el papel")
+            assertThat(aviso.deRecibo).isTrue()
+            assertThat(recibos.get()).isEqualTo(0)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D19 Reintentar imprime el mismo recibo una vez y dos toques rapidos imprimen uno`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val candado = java.util.concurrent.CountDownLatch(1)
+        val impresora = impresoraQueCuenta(recibos) {
+            candado.await(5, java.util.concurrent.TimeUnit.SECONDS) // la revisión tarda: el segundo toque llega en medio
+            com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(0, true, true, message = "Impresora lista")
+        }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            val exito = PaymentState.Success(authCode = "A1", amount = "10.00", referenceNumber = "R1")
+            forzarEstado(viewModel, PaymentState.PrintError(message = "tapa", previousState = exito, deRecibo = true))
+
+            viewModel.reintentarImpresion()
+            viewModel.reintentarImpresion() // segundo toque rápido sobre el mismo aviso
+            candado.countDown()
+            esperar { recibos.get() > 0 && !viewModel.isPrinting.value }
+            Thread.sleep(300) // deja terminar un posible segundo recibo
+
+            assertThat(recibos.get()).isEqualTo(1)
+            val ahora = viewModel.state.value as PaymentState.Success
+            assertThat(ahora.authCode).isEqualTo("A1")
+            assertThat(ahora.referenceNumber).isEqualTo("R1")
+            assertThat(ahora.approvedAnimationShown).isTrue() // no se celebra otra vez el cobro
+        } finally {
+            candado.countDown()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D19 si al reintentar la tapa sigue abierta vuelve el aviso con reintento y sin imprimir`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val impresora = impresoraQueCuenta(recibos) {
+            com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(code = 2, isReady = false, hasPaper = false, message = "tapa")
+        }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            val exito = PaymentState.Success(authCode = "A1", amount = "10.00")
+            forzarEstado(viewModel, PaymentState.PrintError(message = "tapa", previousState = exito, deRecibo = true))
+
+            viewModel.reintentarImpresion()
+            esperar { viewModel.state.value is PaymentState.PrintError && !viewModel.isPrinting.value }
+
+            val aviso = viewModel.state.value as PaymentState.PrintError
+            assertThat(aviso.deRecibo).isTrue()
+            assertThat(aviso.previousState.authCode).isEqualTo("A1")
+            assertThat(recibos.get()).isEqualTo(0)
+            assertThat(viewModel.isPrinting.value).isFalse()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D19 Codex r1 3 y r2 1 la comanda se imprime y no suelta el candado del recibo que sigue imprimiendo`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val candado = java.util.concurrent.CountDownLatch(1)
+        val impresora = impresoraQueCuenta(recibos) {
+            candado.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(0, true, true, message = "Impresora lista")
+        }
+        val comandas = java.util.concurrent.atomic.AtomicInteger()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            comandas.incrementAndGet(); Result.success(Unit)
+        }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            forzarEstado(viewModel, PaymentState.Success(authCode = "A1", amount = "10.00"))
+            val renglon = com.jaac.avoqado_tpv.features.ordering.domain.OrderItem(
+                id = "r1", orderId = "ord-1", productId = "", productName = "Latte", productSku = null, quantity = 1,
+                unitPrice = java.math.BigDecimal.ZERO, totalPrice = java.math.BigDecimal.ZERO, notes = null,
+                kitchenStatus = com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus.PENDING,
+                createdAt = java.time.Instant.EPOCH, sentToKitchenAt = null,
+            )
+
+            viewModel.printReceipt() // el recibo espera a la impresora
+            viewModel.printKitchenTicket("W7K3P", null, listOf(renglon)) // la comanda llega en medio
+            esperar { comandas.get() > 0 }
+            esperar(1_000) { !viewModel.isPrinting.value } // Codex r3 #2: le da tiempo al `finally` de la comanda de bajarlo (el defecto)
+            val ocupadoTrasLaComanda = viewModel.isPrinting.value
+            candado.countDown()
+            esperar { recibos.get() > 0 && !viewModel.isPrinting.value }
+
+            assertThat(ocupadoTrasLaComanda).isTrue() // la comanda terminó y no soltó el candado del recibo
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } // r2 #1: no se tira
+            assertThat(recibos.get()).isEqualTo(1)
+        } finally {
+            candado.countDown()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D19 Codex r3 1 si la comanda falla encima del aviso del recibo se conserva Reintentar impresion`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val sueltaElRecibo = java.util.concurrent.CountDownLatch(1)
+        val sueltaLaComanda = java.util.concurrent.CountDownLatch(1)
+        val comandas = java.util.concurrent.atomic.AtomicInteger()
+        val impresora = impresoraQueCuenta(recibos) {
+            sueltaElRecibo.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(2, false, false, message = "Revisa que la impresora tenga papel y que la tapa esté bien cerrada.")
+        }
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            comandas.incrementAndGet()
+            sueltaLaComanda.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            Result.failure(Exception("Revisa que la impresora tenga papel y que la tapa esté bien cerrada."))
+        }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            forzarEstado(viewModel, PaymentState.Success(authCode = "A1", amount = "10.00"))
+            val renglon = com.jaac.avoqado_tpv.features.ordering.domain.OrderItem(
+                id = "r1", orderId = "ord-1", productId = "", productName = "Latte", productSku = null, quantity = 1,
+                unitPrice = java.math.BigDecimal.ZERO, totalPrice = java.math.BigDecimal.ZERO, notes = null,
+                kitchenStatus = com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus.PENDING,
+                createdAt = java.time.Instant.EPOCH, sentToKitchenAt = null,
+            )
+            viewModel.printReceipt() // el recibo espera a la impresora
+            viewModel.printKitchenTicket("W7K3P", null, listOf(renglon)) // la comanda, tocada mientras tanto, también
+            esperar { comandas.get() > 0 }
+            sueltaElRecibo.countDown() // falla el recibo primero
+            esperar { viewModel.state.value is PaymentState.PrintError }
+            sueltaLaComanda.countDown() // y luego la comanda, encima de su aviso
+            esperar { (viewModel.state.value as? PaymentState.PrintError)?.message?.startsWith("Revisa") == true && !viewModel.isPrinting.value }
+            Thread.sleep(100)
+
+            val aviso = viewModel.state.value as PaymentState.PrintError
+            assertThat(aviso.deRecibo).isTrue()
+            assertThat(recibos.get()).isEqualTo(0)
+        } finally {
+            sueltaElRecibo.countDown(); sueltaLaComanda.countDown()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D19 el aviso de la comanda no reimprime un recibo al reintentar`() = runTest {
+        val recibos = java.util.concurrent.atomic.AtomicInteger()
+        val impresora = impresoraQueCuenta(recibos) { com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(0, true, true, message = "Lista") }
+        val viewModel = createViewModel(printerManager = impresora)
+        try {
+            val aviso = PaymentState.PrintError(message = "Error al imprimir comanda", previousState = PaymentState.Success(authCode = "A1", amount = "10.00"))
+            forzarEstado(viewModel, aviso)
+
+            viewModel.reintentarImpresion()
+            Thread.sleep(200)
+
+            assertThat(aviso.deRecibo).isFalse()
+            assertThat(viewModel.state.value).isEqualTo(aviso)
+            assertThat(recibos.get()).isEqualTo(0)
+        } finally {
             viewModel.viewModelScope.cancel()
         }
     }

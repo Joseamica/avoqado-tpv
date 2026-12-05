@@ -120,6 +120,9 @@ fun TableCheckoutScreen(
 ) {
     val session by viewModel.tableSession.active.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // D8 (hz:1d10e3f9:D8): sin «Cobrar», efectivo y tarjeta en gris con la razón, antes de pedir la tarjeta.
+    val motivoSinPermiso = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoSinPermisoDeCobrar()
+    LaunchedEffect(motivoSinPermiso) { viewModel.ponerPermisoDeCobrar(motivoSinPermiso) }
 
     // D9 (encargo 49276c): al volver al frente tras entregar una tarjeta (p. ej. «atrás» del sistema desde «Aprobado»),
     // relee la cuenta: esta pantalla sigue viva en la pila y su saldo puede ser el de ANTES de la tarjeta.

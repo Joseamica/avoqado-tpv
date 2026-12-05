@@ -274,6 +274,9 @@ class PermissionsRepository @Inject constructor(
      * @param permission Permission to check (e.g., "tpv-terminal:settings")
      * @return true if permission exists in cache, false otherwise
      */
+    /** D8 (Codex r2 #5): la última lista guardada de ESTA sesión, sin red y sin esperar (ignora la caducidad); `null` si no hay. */
+    fun ultimaListaGuardada(): Set<String>? = listaGuardada(secureStorage)
+
     suspend fun hasPermission(permission: String): Boolean {
         val permissions = getPermissions(forceRefresh = false).getOrNull() ?: return false
         val hasIt = permissions.contains(permission)

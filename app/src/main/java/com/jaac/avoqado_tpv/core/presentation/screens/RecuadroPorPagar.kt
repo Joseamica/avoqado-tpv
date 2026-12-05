@@ -54,8 +54,16 @@ fun recuadroPorPagar(
         estado.sinConexion -> RecuadroPorPagar(true, badge, "Sin conexión", true)
         estado.desactualizado -> RecuadroPorPagar(true, null, "Sin actualizar", true)
         pagadosEnLinea != null -> RecuadroPorPagar(true, badge, pagadosEnLinea, false)
-        estado.counts.porEntregar > 0 -> RecuadroPorPagar(true, badge, "${estado.counts.porEntregar} por entregar", false)
-        estado.counts.alLlegar > 0 -> RecuadroPorPagar(true, badge, TextosPorPagar.alLlegar(estado.counts.alLlegar), false)
+        // Decisión 4: con los dos, el renglón dice los dos («1 por entregar · 2 se preparan al llegar»).
+        estado.counts.porEntregar > 0 || estado.counts.alLlegar > 0 -> RecuadroPorPagar(
+            true,
+            badge,
+            listOfNotNull(
+                "${estado.counts.porEntregar} por entregar".takeIf { estado.counts.porEntregar > 0 },
+                TextosPorPagar.alLlegar(estado.counts.alLlegar).takeIf { estado.counts.alLlegar > 0 },
+            ).joinToString(" · "),
+            false,
+        )
         else -> RecuadroPorPagar(true, badge, null, false)
     }
 }

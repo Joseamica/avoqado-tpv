@@ -317,10 +317,11 @@ class RecuadroPorPagarTest {
         assertNull(recuadro(EstadoDeFolios(sinConexion = true)))
     }
 
-    @Test fun conPorEntregarYGuardadosMandaPorEntregarYLaInsigniaNoSumaGuardados() {
+    @Test fun conPorEntregarYGuardadosDiceLosDosYLaInsigniaNoSumaGuardados() {
+        // Decisión 4 (Codex r1 #10): el renglón dice los dos.
         val r = recuadro(estado(porPagar = 3, porEntregar = 1).let { it.copy(counts = it.counts.copy(alLlegar = 2)) })!!
         assertEquals("3", r.badge)
-        assertEquals("1 por entregar", r.subtitulo)
+        assertEquals("1 por entregar · 2 se preparan al llegar", r.subtitulo)
     }
 
     @Test fun sinRedSinListaConMarcaSaleConSinConexion() {

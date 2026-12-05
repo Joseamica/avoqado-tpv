@@ -105,7 +105,7 @@ import java.time.ZoneOffset
 fun PorPagarScreen(
     onBack: () -> Unit,
     /** Abre el cobro de siempre; suspende hasta que el lector está listo («Cobrar» sigue ocupado mientras). */
-    onCobrar: suspend (AperturaDeCobro) -> Unit,
+    onCobrar: suspend (AperturaDeCobro) -> Boolean,
     /** Parte 2 (P2): abre «Saldo o tarjeta de regalo» con lo que falta AHORA (el folio ya se releyó, como en «Cobrar»). */
     onUsarSaldo: suspend (AperturaDeCobro) -> Unit = {},
     viewModel: PorPagarViewModel = hiltViewModel(),
@@ -133,7 +133,7 @@ fun PorPagarScreen(
         onBack = { if (ui.seleccionado != null) viewModel.cerrarFolio() else onBack() },
         onBuscar = viewModel::buscar,
         onAbrir = viewModel::abrir,
-        onCobrar = { folio -> scope.launch { viewModel.cobrar(folio, onCobrar) } },
+        onCobrar = { folio -> scope.launch { viewModel.cobrar(folio) { onCobrar(it) } } },
         onUsarSaldo = { folio -> scope.launch { viewModel.cobrar(folio, onUsarSaldo) } },
         onCancelar = viewModel::cancelar,
         onListo = viewModel::listo,
@@ -288,7 +288,7 @@ private fun Lista(
     val e = ui.folios
     Column(Modifier.fillMaxSize()) {
         when {
-            e.sinConexion -> AvisoSinConexion()
+            e.sinConexion -> AvisoSinConexion(cuerpoSinConexion(ui))
             e.desactualizado -> AvisoSinActualizar(onReintentar)
         }
         Buscador(ui.busqueda, onBuscar)
@@ -340,9 +340,10 @@ private fun Lista(
                 }
                 if (ui.buscando) {
                     val n = ui.porPagar.size + ui.porEntregar.size
-                    if (n == 0) {
+                    // Si la única coincidencia es un guardado, ya se ve arriba: sin «No encontramos».
+                    if (muestraSinResultados(ui)) {
                         item { SinResultados(ui.busqueda.trim(), hayMas = e.nextCursors.isNotEmpty()) }
-                    } else {
+                    } else if (n > 0) {
                         item { Encabezado(TextosPorPagar.resultados(n) + deCuando) }
                     }
                     items(ui.porPagar, key = { "p-" + it.orderId }) { filaPorPagar(it) }
@@ -452,7 +453,7 @@ private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> U
                     TextButton(
                         onClick = { confirmar = true },
                         enabled = !ocupado && !sinRed,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
+                        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
                     ) {
                         Text(
                             if (sinRed) TextosPorPagar.NECESITA_CONEXION else TextosPorPagar.CANCELAR_PEDIDO,
@@ -630,7 +631,7 @@ private fun FolioDetalle(
     val saldoEnDuda = ui.saldoEnDuda(folio.orderId)
     // D12 r3: no se sabe por el almacén ilegible (no hay una solicitud de ESTE folio que comprobar).
     val saldoIlegible = saldoEnDuda && folio.orderId !in ui.saldoSinConfirmar
-    val ocupado = folio.orderId in ui.ocupados || comprobando
+    val ocupado = folioOcupado(folio, ui) || comprobando
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     var confirmarCancelar by remember(folio.orderId) { mutableStateOf(false) }
     // D12 r4: si el folio queda en duda con el diálogo abierto (volvió de segundo plano, se comprobó), el diálogo se cierra.
@@ -916,7 +917,7 @@ private fun Buscador(texto: String, onBuscar: (String) -> Unit) {
 
 /** El aviso del diseño (§11) tal cual. La lista de abajo se sigue leyendo: nada se pone en gris. */
 @Composable
-private fun AvisoSinConexion() {
+private fun AvisoSinConexion(cuerpo: String) {
     Row(
         Modifier
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
@@ -933,7 +934,7 @@ private fun AvisoSinConexion() {
                     append(TextosPorPagar.SIN_CONEXION_TITULO)
                 }
                 append(" ")
-                append(TextosPorPagar.SIN_CONEXION_CUERPO)
+                append(cuerpo)
             },
             fontSize = 14.sp,
             lineHeight = 20.sp,

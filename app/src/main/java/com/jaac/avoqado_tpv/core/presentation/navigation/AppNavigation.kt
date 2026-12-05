@@ -1649,11 +1649,12 @@ fun AppNavigation(
         composable(NavRoute.PorPagar.route) { porPagarEntry ->
             val porPagarViewModel: com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel = hiltViewModel()
             // Volvió de un cobro que terminó: se ve la lista (el folio ya pasó a «Por entregar»), no el folio cobrado.
-            // Suspende hasta abrir el cobro: «Cobrar» sigue ocupado mientras se prepara el lector.
-            val abrirCobroDelFolio: suspend (com.jaac.avoqado_tpv.features.onlineorders.presentation.AperturaDeCobro) -> Unit = abrir@{ apertura ->
-                    if (!awaitPaxPaymentReady(context, initializationManager, "Folio payment")) return@abrir
+            // Suspende hasta abrir el cobro: «Cobrar» sigue ocupado mientras se prepara el lector. true = la pantalla de cobro SÍ se abrió
+            // («Ya llegó» conserva su «Revisar» si el lector no se inicializó).
+            val abrirCobroDelFolio: suspend (com.jaac.avoqado_tpv.features.onlineorders.presentation.AperturaDeCobro) -> Boolean = abrir@{ apertura ->
+                    if (!awaitPaxPaymentReady(context, initializationManager, "Folio payment")) return@abrir false
                     // Un segundo toque mientras se preparaba el lector no abre otro cobro.
-                    if (navController.currentDestination?.route != NavRoute.PorPagar.route) return@abrir
+                    if (navController.currentDestination?.route != NavRoute.PorPagar.route) return@abrir false
                     navController.currentBackStackEntry?.savedStateHandle?.let { handle ->
                         clearPaymentArgs(handle)
                         handle["initialAmount"] = apertura.initialAmount
@@ -1666,12 +1667,13 @@ fun AppNavigation(
                     }
                     Timber.d("🧾 [Folios] Cobro del folio ${apertura.orderNumber}: falta ${apertura.initialAmount} | nexgo=${isAppToAppPayment()}")
                     navController.navigate(getPaymentRoute())
+                    true
             }
             LaunchedEffect(Unit) {
                 if (porPagarEntry.savedStateHandle.remove<Boolean>(FOLIO_COBRADO) == true) porPagarViewModel.cobroTerminado()
                 // Parte 2 (mockup 2e·3): el saldo no alcanzó; se abre el cobro de siempre por lo que falta AHORA (se relee el folio).
                 porPagarEntry.savedStateHandle.remove<Long>(COBRAR_RESTO_CON_SALDO)?.let { pagado ->
-                    porPagarViewModel.cobrarResto(pagado, abrirCobroDelFolio)
+                    porPagarViewModel.cobrarResto(pagado) { abrirCobroDelFolio(it) }
                 }
             }
             com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarScreen(

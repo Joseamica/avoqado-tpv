@@ -244,4 +244,9 @@ data class EstadoDeFolios(
     /** «Se prepara al llegar»: fuera de [SeccionDeFolios] a propósito (ver [Guardado]). */
     val alLlegar: List<Guardado> = emptyList(),
     val siguienteAlLlegar: String? = null,
+    /**
+     * Sin ninguna lectura buena todavía (la app arrancó sin red): este negocio ya había visto el recuadro del Inicio (marca de
+     * `SecureStorage`). El recuadro sale con «Sin conexión»; un negocio sin tienda en línea no ve nada nuevo.
+     */
+    val recuadroVistoAntes: Boolean = false,
 )

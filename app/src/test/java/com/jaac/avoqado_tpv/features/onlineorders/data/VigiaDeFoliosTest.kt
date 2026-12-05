@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
@@ -108,6 +109,9 @@ class VigiaDeFoliosTest {
     private val rutas = mutableListOf<String?>()
     private val anunciaPorDefecto: (String?) -> Boolean = { ruta -> rutas += ruta; primerPlano }
     private var timbres = 0
+    /** «Pedir sin caja prendida»: la marca `recuadroPorPagarVisto` del negocio en `SecureStorage`, y lo que el vigía escribió. */
+    private var recuadroVisto = false
+    private val marcas = mutableListOf<Boolean>()
     /** D661 (Ruling 50): el reloj monótono de la comanda (la edad de su reclamo). */
     private var monotonico = 0L
     // Sin impresora por defecto (relaxed: isPrinterAvailable = false): ninguna prueba vieja imprime ni lee pedidos.
@@ -118,6 +122,8 @@ class VigiaDeFoliosTest {
         every { storage.getVenueId() } answers { if (sesion) "v1" else null }
         every { storage.getStaffId() } returns "st1"
         every { storage.isShiftSystemEnabled() } answers { sistemaDeTurnos }
+        every { storage.getRecuadroPorPagarVisto("v1") } answers { recuadroVisto }
+        every { storage.setRecuadroPorPagarVisto("v1", any()) } answers { recuadroVisto = secondArg(); marcas += secondArg<Boolean>() }
         every { ajustes.getCurrentSettings() } answers { TpvSettings(requireClockInToLogin = checadaObligatoria) }
         coEvery { shifts.getCurrentShift("v1") } answers {
             AppResult.Success(if (turnoAbierto) shift(ShiftStatus.OPEN) else null)
@@ -1307,4 +1313,79 @@ class VigiaDeFoliosTest {
             assertThat(cabeceras.last()).isFalse()
         }
     }
+
+    // region — «Se prepara al llegar» (pedir sin caja prendida)
+
+    private fun guardado(id: String) = Guardado(
+        guardadoId = id, folio = "W$id", nombre = null, total = BigDecimal("84.00"), productos = emptyList(),
+        valeHasta = null, abrimos = null, creadoEn = null, desenlace = null,
+    )
+
+    private fun conGuardados(guardados: List<Guardado>, conteo: Int = guardados.size, siguiente: String? = null) =
+        pagina(showTile = false, poll = 600, porPagar = emptyList()).copy(
+            conteo = ConteoDeFolios(0, 0, alLlegar = conteo), alLlegar = guardados, siguienteAlLlegar = siguiente,
+        )
+
+    @Test
+    fun guardadosNoSuenan() = runTest {
+        respuesta = { Result.success(conGuardados(listOf(guardado("1"), guardado("2"), guardado("3")))) }
+        conVigia { vigia ->
+            advanceTimeBy(20_000)
+            assertThat(vigia.estado.value.alLlegar).hasSize(3)
+            assertThat(timbres).isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun estadoTraeLosGuardados() = runTest {
+        respuesta = { Result.success(conGuardados(listOf(guardado("1")), conteo = 5, siguiente = "c9")) }
+        conVigia { vigia ->
+            val e = vigia.estado.value
+            assertThat(e.alLlegar.map { it.guardadoId }).containsExactly("1")
+            assertThat(e.siguienteAlLlegar).isEqualTo("c9")
+            assertThat(e.counts.alLlegar).isEqualTo(5)
+            // Con guardados y sin `showTile`, la marca del recuadro queda prendida para un arranque sin red.
+            assertThat(marcas.last()).isTrue()
+
+            // «Cargar más» de la sección: sin repetir un `guardadoId` (manda la página 1) y con el cursor nuevo.
+            coEvery { folios.cargarMasAlLlegar("v1", "c9", null) } returns Result.success(conGuardados(listOf(guardado("1"), guardado("2"))))
+            assertThat(vigia.cargarMasAlLlegar()).isTrue()
+            assertThat(vigia.estado.value.alLlegar.map { it.guardadoId }).containsExactly("1", "2").inOrder()
+            assertThat(vigia.estado.value.siguienteAlLlegar).isNull()
+
+            // La vuelta siguiente conserva lo cargado mientras la página 1 tenga cursor; sin cursor, se suelta.
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.alLlegar.map { it.guardadoId }).containsExactly("1", "2").inOrder()
+            respuesta = { Result.success(conGuardados(listOf(guardado("1")))) }
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.alLlegar.map { it.guardadoId }).containsExactly("1")
+
+            // Sin tienda, sin guardados y sin pagados en línea: la marca se apaga.
+            respuesta = { Result.success(pagina(showTile = false, poll = 600, porPagar = emptyList())) }
+            vigia.sondearYa()
+            assertThat(marcas.last()).isFalse()
+        }
+    }
+
+    @Test
+    fun inicioSinRedConMarcaEnseñaElRecuadro() = runTest {
+        respuesta = { Result.failure(IOException("sin red")) }
+        recuadroVisto = true
+        conVigia { vigia ->
+            val e = vigia.estado.value
+            assertThat(e.actualizadoEnMs).isNull()
+            assertThat(e.sinConexion).isTrue()
+            // Como lo llama WelcomeScreen: el estado del vigía tal cual.
+            val r = recuadroPorPagar(e, canOperate = true, canWork = true, motivoSinTurno = null)
+            assertThat(r).isNotNull()
+            assertThat(r!!.subtitulo).isEqualTo("Sin conexión")
+        }
+        // Un negocio sin tienda en línea (sin marca) no ve nada nuevo.
+        recuadroVisto = false
+        conVigia { vigia ->
+            assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, canWork = true, motivoSinTurno = null)).isNull()
+        }
+    }
+
+    // endregion
 }

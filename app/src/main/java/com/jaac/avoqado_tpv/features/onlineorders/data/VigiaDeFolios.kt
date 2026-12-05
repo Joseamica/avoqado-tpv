@@ -182,6 +182,7 @@ class VigiaDeFolios internal constructor(
             candado.withLock {
                 if (lista != listaVigente.get()) return@withLock
                 extras = emptyMap(); cursorExtra = emptyMap()
+                extrasAlLlegar = null; cursorExtraAlLlegar = null
                 _estado.value = componer(_estado.value)
             }
         }
@@ -264,6 +265,33 @@ class VigiaDeFolios internal constructor(
         true
     }
 
+    /**
+     * «Se prepara al llegar»: la página siguiente de guardados (sin búsqueda; la búsqueda va del ViewModel directo al SERVIDOR). Como
+     * [cargarMas]: true si la cargó o ya no había más, false si falló.
+     */
+    suspend fun cargarMasAlLlegar(): Boolean = candado.withLock {
+        val venueId = negocioConSesion() ?: return@withLock false
+        val cursor = _estado.value.siguienteAlLlegar ?: return@withLock true
+        val pagina = folios.cargarMasAlLlegar(venueId, cursor).getOrElse {
+            Timber.w(it, "[Folios] no se pudieron cargar más guardados")
+            _estado.value = _estado.value.copy(errorAlCargarMas = true)
+            return@withLock false
+        }
+        extrasAlLlegar = extrasAlLlegar.orEmpty() + pagina.alLlegar
+        cursorExtraAlLlegar = pagina.siguienteAlLlegar
+        _estado.value = componer(_estado.value.copy(errorAlCargarMas = false))
+        true
+    }
+
+    // «Se prepara al llegar»: la página 1 de la última vuelta buena y lo que se cargó con «Cargar más» (null = nada cargado).
+    // ponytail: las páginas extra de guardados no se releen en cada vuelta (las de folios sí): uno que ya llegó o se canceló puede seguir
+    // a la vista hasta que la página 1 se quede sin cursor o la pantalla se cierre; su botón contesta lo que el SERVIDOR sabe (nunca cobra
+    // dos veces). Si llega a confundir, se releen como [releerSeccion].
+    private var pagina1AlLlegar: List<com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado> = emptyList()
+    private var cursorAlLlegarPagina1: String? = null
+    private var extrasAlLlegar: List<com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado>? = null
+    private var cursorExtraAlLlegar: String? = null
+
     /** Lo que trajo la página 1 de la última vuelta buena (las páginas extra viven aparte, en [extras]). */
     private var pagina1Pagar: List<Folio> = emptyList()
     private var pagina1Entregar: List<Folio> = emptyList()
@@ -280,6 +308,8 @@ class VigiaDeFolios internal constructor(
     private fun olvidarListas() {
         pagina1Pagar = emptyList(); pagina1Entregar = emptyList(); cursoresPagina1 = emptyMap()
         extras = emptyMap(); cursorExtra = emptyMap()
+        pagina1AlLlegar = emptyList(); cursorAlLlegarPagina1 = null
+        extrasAlLlegar = null; cursorExtraAlLlegar = null
     }
 
     /** «Cargar más»: agrega la página al final con su cursor. */
@@ -328,7 +358,13 @@ class VigiaDeFolios internal constructor(
                 if (c != null) put(sec, c)
             }
         }
-        return base.copy(porPagar = pagina1Pagar + xPagar, porEntregar = pagina1Entregar + xEntregar, nextCursors = cur)
+        val guardados = pagina1AlLlegar.mapTo(HashSet()) { it.guardadoId }
+        val xAlLlegar = extrasAlLlegar.orEmpty().filter { guardados.add(it.guardadoId) }
+        return base.copy(
+            porPagar = pagina1Pagar + xPagar, porEntregar = pagina1Entregar + xEntregar, nextCursors = cur,
+            alLlegar = pagina1AlLlegar + xAlLlegar,
+            siguienteAlLlegar = if (extrasAlLlegar == null) cursorAlLlegarPagina1 else cursorExtraAlLlegar,
+        )
     }
 
     /**
@@ -385,6 +421,10 @@ class VigiaDeFolios internal constructor(
         val pagina = folios.listar(venueId, cobra, avisaTarjetas = anunciaQueAvisa(rutaALaVista)).getOrElse { error ->
             // Red caída o 5xx = «sin conexión»; un 4xx (401/403/404) sí es respuesta: la lista ya no es fiable y se dice «desactualizado».
             _estado.value = if (esRespuesta(error)) _estado.value.copy(desactualizado = true) else _estado.value.copy(sinConexion = true)
+            // Sin ninguna lista todavía (arranque sin red): el recuadro sale con «Sin conexión» sólo si este negocio ya lo había visto.
+            if (_estado.value.actualizadoEnMs == null) {
+                _estado.value = _estado.value.copy(recuadroVistoAntes = storage.getRecuadroPorPagarVisto(venueId))
+            }
             Timber.w(error, "[Folios] sin respuesta del servidor")
             return@withLock ESPERA_TRAS_FALLO_MS
         }
@@ -393,6 +433,12 @@ class VigiaDeFolios internal constructor(
         // R79 #6: las páginas extra NO regresan a la página 1; se releen después de esta vuelta (ver [releerSeccion]). Una sección
         // cuya página 1 ya no trae cursor no tiene camino a ellas: se sueltan YA (nunca quedan tarjetas viejas, p. ej. un «Listo»).
         for (sec in SeccionDeFolios.values()) if (sec !in pagina.siguientes) { extras = extras - sec; cursorExtra = cursorExtra - sec }
+        pagina1AlLlegar = pagina.alLlegar; cursorAlLlegarPagina1 = pagina.siguienteAlLlegar
+        if (pagina.siguienteAlLlegar == null) { extrasAlLlegar = null; cursorExtraAlLlegar = null }
+        storage.setRecuadroPorPagarVisto(
+            venueId,
+            pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty(),
+        )
         _estado.value = componer(
             pagina.aEstado(ahora, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
         )

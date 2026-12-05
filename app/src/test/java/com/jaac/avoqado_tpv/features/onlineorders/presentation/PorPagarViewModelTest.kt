@@ -18,6 +18,9 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioModificador
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
@@ -38,6 +41,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -1452,6 +1457,539 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(texto)
         assertThat(vm.ui.value.porEntregar.map { it.orderId }).containsExactly("m2c")
         verify(atLeast = 1) { vigia.sondearYa() }
+    }
+
+    // endregion
+
+    // region — «Se prepara al llegar» (pedir sin caja prendida): «Ya llegó», cambio de total, «Revisar», cancelar y búsqueda
+
+    private fun guardado(id: String = "g1", folio: String = "W4K7", nombre: String? = null) = Guardado(
+        guardadoId = id, folio = folio, nombre = nombre, total = BigDecimal("84.00"),
+        productos = listOf(FolioProducto("Latte", 1, null, emptyList())), valeHasta = null, abrimos = null, creadoEn = null, desenlace = null,
+    )
+
+    /** La lista de ahora con [guardados] en «Se prepara al llegar» (y lo de [porPagar]). */
+    private fun conGuardados(vararg guardados: Guardado, porPagar: List<Folio> = emptyList(), sinConexion: Boolean = false) {
+        estado.value = EstadoDeFolios(
+            counts = ConteoDeFolios(porPagar.size, 0, alLlegar = guardados.size), porPagar = porPagar, alLlegar = guardados.toList(),
+            sinConexion = sinConexion, actualizadoEnMs = 1_000L,
+        )
+    }
+
+    /** La cuenta que nació del guardado (W4K7, sin nombre). */
+    private fun cuenta(falta: String = "84.00") = folio("o1", folio = "W4K7", nombre = null, total = "84.00", falta = falta)
+
+    private fun paginaAlLlegar(guardados: List<Guardado>, siguiente: String? = null, coincidencias: Int? = null) = PaginaDeFolios(
+        horaDelServidor = ahora, showTile = false, pollSeconds = 600,
+        conteo = ConteoDeFolios(alLlegar = guardados.size, alLlegarCoincidencias = coincidencias),
+        porPagar = emptyList(), porEntregar = emptyList(), siguientes = emptyMap(), alLlegar = guardados, siguienteAlLlegar = siguiente,
+    )
+
+    private val cobrar = ResultadoYaLlego.Cobrar("o1", "W4K7")
+
+    @Test
+    fun yaLlegoOkAbreElCobroDelFolio() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+        assertThat(vm.ui.value.puedeYaLlego).isTrue()
+        var abierta: AperturaDeCobro? = null
+
+        val apertura = vm.yaLlego(g) { abierta = it }
+
+        assertThat(apertura!!.orderId).isEqualTo("o1")
+        assertThat(apertura.orderNumber).isEqualTo("W4K7")
+        assertThat(apertura.initialAmount).isEqualTo("84.00")
+        assertThat(abierta).isEqualTo(apertura)
+        // El folio mínimo de la cuenta: la relectura de «Cobrar» de hoy lo busca, nunca se lee el pedido aparte.
+        coVerify(exactly = 0) { folios.leerPedido(any(), any()) }
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        assertThat(vm.ui.value.aviso).isNull()
+    }
+
+    @Test
+    fun yaLlegoDeOtraCajaAbreElMismoFolio() = runTest {
+        // Otra caja ya tocó «Ya llegó» (y le abonó): el SERVIDOR contesta la MISMA cuenta y se cobra lo que falta AHORA.
+        val g = guardado()
+        conGuardados(g, porPagar = listOf(cuenta(falta = "50.00")))
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta(falta = "50.00"))))
+        val vm = vm()
+
+        val apertura = vm.yaLlego(g)!!
+
+        assertThat(apertura.orderId).isEqualTo("o1")
+        assertThat(apertura.initialAmount).isEqualTo("50.00")
+        assertThat(apertura.folio.yaPago).isEqualTo(BigDecimal("34.00"))
+    }
+
+    @Test
+    fun dobleToqueUnaSolaPeticion() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        val respuesta = CompletableDeferred<ResultadoYaLlego>()
+        coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers { respuesta.await() }
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+
+        val primero = launch(dispatcher) { vm.yaLlego(g) }
+        assertThat(vm.ui.value.ocupados).contains("guardado:g1")
+        assertThat(textoDeYaLlego(g, vm.ui.value)).isEqualTo("Abriendo…")
+        assertThat(vm.yaLlego(g)).isNull()
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
+
+        respuesta.complete(cobrar)
+        primero.join()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        assertThat(textoDeYaLlego(g, vm.ui.value)).isEqualTo("Ya llegó")
+    }
+
+    @Test
+    fun abriendoDuraHastaAbrirElCobro() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        val relectura = CompletableDeferred<Result<PaginaDeFolios>>()
+        coEvery { folios.listar("v1", false) } coAnswers { relectura.await() }
+        val vm = vm()
+
+        val primero = launch(dispatcher) { vm.yaLlego(g) }
+        // El POST ya contestó, pero la relectura sigue: el botón sigue en «Abriendo…» y otro toque no manda nada.
+        assertThat(vm.ui.value.ocupados).contains("guardado:g1")
+        assertThat(vm.yaLlego(g)).isNull()
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
+
+        relectura.complete(Result.success(pagina(porPagar = listOf(cuenta()))))
+        primero.join()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    @Test
+    fun llaveTomadaMientrasElLectorSePrepara() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+        val lectorListo = CompletableDeferred<Unit>()
+
+        // `abrir` = navegar al cobro y esperar el lector («Preparando sistema de pagos»).
+        val primero = launch(dispatcher) { vm.yaLlego(g) { lectorListo.await() } }
+        assertThat(vm.ui.value.ocupados).containsAtLeast("guardado:g1", "o1")
+        assertThat(vm.yaLlego(g)).isNull()
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
+
+        lectorListo.complete(Unit)
+        primero.join()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    @Test
+    fun topeSoloEnLaRelectura() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val vm = vm()
+        var abrio = false
+
+        val inicio = currentTime
+        assertThat(vm.yaLlego(g) { abrio = true }).isNull()
+
+        assertThat(currentTime - inicio).isEqualTo(TOPE_RELECTURA_MS)
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
+        assertThat(vm.ui.value.aviso!!.boton).isEqualTo("Revisar")
+        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+
+        // Con un cobro con saldo de esa cuenta guardado en el aparato, su comprobación corre como hoy, FUERA del tope, y su aviso manda.
+        vm.cerrarAviso()
+        every { saldo.saldoDe("o1") } returns SaldoGuardado.EnDuda(mockk())
+        coEvery { saldo.resolver("o1") } coAnswers { kotlinx.coroutines.delay(TOPE_RELECTURA_MS * 2); DesenlaceDeSaldo.Incierto }
+        assertThat(vm.yaLlego(g) { abrio = true }).isNull()
+        assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.SALDO_SIN_CONFIRMAR)
+        assertThat(abrio).isFalse()
+        coVerify(exactly = 1) { folios.listar(any(), any()) }
+    }
+
+    @Test
+    fun folioEnLaPaginaDosAbreElCobro() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns
+            Result.success(pagina(porPagar = listOf(folio("x"))).copy(siguientes = mapOf(SeccionDeFolios.POR_PAGAR to "c2")))
+        coEvery { folios.cargarMas("v1", SeccionDeFolios.POR_PAGAR, "c2") } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)!!.orderId).isEqualTo("o1")
+    }
+
+    @Test
+    fun sinConexionNoLlamaYaLlego() = runTest {
+        val g = guardado()
+        conGuardados(g, sinConexion = true)
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+        assertThat(textoDeYaLlego(g, vm.ui.value)).isEqualTo("Necesita conexión")
+        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun sinPermisoNoHayYaLlego() = runTest {
+        coEvery { permisos.hasPermission("payments:create") } returns false
+        val g = guardado()
+        conGuardados(g)
+        val vm = vm()
+
+        assertThat(vm.ui.value.puedeYaLlego).isFalse()
+        assertThat(vm.yaLlego(g)).isNull()
+        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun sinPermisoEscondeYaLlego() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinPermiso
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        assertThat(vm.ui.value.puedeYaLlego).isFalse()
+        assertThat(vm.yaLlego(g)).isNull()
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
+        // Al volver a verse la pantalla se pregunta otra vez (el rol pudo cambiar de nuevo).
+        vm.pantallaVisible()
+        assertThat(vm.ui.value.puedeYaLlego).isTrue()
+        coVerify(atLeast = 2) { permisos.hasPermission("payments:create") }
+    }
+
+    @Test
+    fun cambioDeTotalPideConfirmarYReenvia() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        val cambio = ResultadoYaLlego.CambioDeTotal(antes = "84.00", ahora = "90.00", quitar = listOf("PUNTOS"), fichaInactiva = false)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cambio
+        coEvery { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS")) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta(falta = "90.00"))))
+        val vm = vm()
+        var abrio = false
+
+        assertThat(vm.yaLlego(g) { abrio = true }).isNull()
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.cambioDeTotal).isEqualTo(CambioPendiente(g, cambio))
+        assertThat(textoDeCambioDeTotal(cambio))
+            .isEqualTo("Cambió desde la noche: ahora \$90.00 (era \$84.00; sus puntos ya se usaron en otra compra). ¿Cobrar \$90.00?")
+
+        val apertura = vm.cobrarConElTotalNuevo { abrio = true }
+
+        assertThat(apertura!!.initialAmount).isEqualTo("90.00")
+        assertThat(abrio).isTrue()
+        assertThat(vm.ui.value.cambioDeTotal).isNull()
+        coVerify(exactly = 1) { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS")) }
+
+        // Los demás textos del diálogo.
+        assertThat(textoDeCambioDeTotal(cambio.copy(quitar = listOf("PREMIO", "CUPON"))))
+            .isEqualTo("Cambió desde la noche: ahora \$90.00 (era \$84.00; su premio ya se usó y su cupón ya no aplica). ¿Cobrar \$90.00?")
+        assertThat(textoDeCambioDeTotal(cambio.copy(quitar = emptyList())))
+            .isEqualTo("Cambió desde la noche: ahora \$90.00 (era \$84.00; cambió un precio). ¿Cobrar \$90.00?")
+        assertThat(textoDeCambioDeTotal(cambio.copy(fichaInactiva = true)))
+            .isEqualTo("Su cuenta de cliente ya no está activa: ahora \$90.00 sin sus puntos. ¿Cobrar \$90.00?")
+        assertThat(TextosPorPagar.cobrar(pesosDelServidor("90.00"))).isEqualTo("Cobrar \$90.00")
+        assertThat(TextosPorPagar.NO_COBRAR).isEqualTo("No cobrar")
+    }
+
+    @Test
+    fun cambioDeTotalSinRedApagaCobrar() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns
+            ResultadoYaLlego.CambioDeTotal(antes = "84.00", ahora = "90.00", quitar = emptyList(), fichaInactiva = false)
+        val vm = vm()
+        vm.yaLlego(g)
+
+        estado.value = estado.value.copy(sinConexion = true)
+
+        assertThat(vm.cobrarConElTotalNuevo()).isNull()
+        assertThat(vm.ui.value.cambioDeTotal).isNotNull() // el diálogo sigue; su «Cobrar» se pinta en gris
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
+        vm.noCobrarElTotalNuevo()
+        assertThat(vm.ui.value.cambioDeTotal).isNull()
+    }
+
+    @Test
+    fun revisarTrasSinRespuestaSinTarjetaEnLaLista() = runTest {
+        val g = guardado()
+        cargado() // el guardado ya no viene en la lista: «Revisar» no depende de su tarjeta
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returnsMany listOf(ResultadoYaLlego.SinRespuesta, cobrar)
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
+        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+
+        assertThat(vm.revisar()!!.orderId).isEqualTo("o1")
+        assertThat(vm.ui.value.aviso).isNull()
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
+
+        // También cuando el SERVIDOR dice que ya quedó pagada en $0.
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returnsMany
+            listOf(ResultadoYaLlego.SinRespuesta, ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true))
+        vm.yaLlego(g)
+        assertThat(vm.revisar()).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Folio W4K7: no hay nada por cobrar")
+        assertThat(vm.ui.value.aviso!!.irAPorEntregar).isTrue()
+        // Sin nada por revisar, «Revisar» no manda nada.
+        vm.cerrarAviso()
+        assertThat(vm.revisar()).isNull()
+        coVerify(exactly = 4) { folios.yaLlego("v1", "g1", null, null) }
+    }
+
+    @Test
+    fun desconocidoPideRevisarConElGerente() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.Desconocido
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No sé cómo quedó el pedido W4K7: revisa con el gerente antes de cobrar")
+        verify(atLeast = 1) { vigia.sondearYa() }
+    }
+
+    @Test
+    fun enCeroAvisaSinNadaPorCobrar() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true)
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Folio W4K7: no hay nada por cobrar")
+        assertThat(vm.ui.value.aviso!!.irAPorEntregar).isTrue()
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+    }
+
+    @Test
+    fun desenlacesDicenSuTextoFijo() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        val vm = vm()
+        val casos = listOf(
+            ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false) to "Ya quedó pagado: entrégalo",
+            ResultadoYaLlego.YaEntregado to "Este pedido ya se entregó",
+            ResultadoYaLlego.SeCancelo to "Este pedido se canceló",
+            ResultadoYaLlego.Vencido to "Este pedido venció: cóbralo como venta nueva",
+            ResultadoYaLlego.NoDisponible(listOf("Café americano", "Pan")) to "Ya no hay Café americano, Pan: cóbralo como venta nueva",
+            ResultadoYaLlego.NoDisponible(emptyList()) to "Uno de los productos ya no está disponible",
+            ResultadoYaLlego.NoSePuede to "No se puede pasar a cuenta: cóbralo como venta nueva",
+            ResultadoYaLlego.YaNoEsta to "Este pedido ya no está en la lista",
+            // Nunca el texto crudo del SERVIDOR.
+            ResultadoYaLlego.Rechazo("Error interno xyz") to "No se pudo abrir el pedido W4K7: intenta de nuevo",
+        )
+        for ((r, texto) in casos) {
+            coEvery { folios.yaLlego("v1", "g1", null, null) } returns r
+            assertThat(vm.yaLlego(g)).isNull()
+            assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(texto)
+            vm.cerrarAviso()
+        }
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+    }
+
+    @Test
+    fun yaLlegoConElFolioCobrandoseAquiLoDice() = runTest {
+        val g = guardado()
+        conGuardados(g, porPagar = listOf(cuenta()))
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        val relectura = CompletableDeferred<Result<PaginaDeFolios>>()
+        coEvery { folios.listar("v1", false) } coAnswers { relectura.await() }
+        val vm = vm()
+        // «Cobrar» de la cuenta o1 en «Por pagar» ya está en curso en esta caja.
+        val cobro = launch(dispatcher) { vm.cobrar(cuenta()) }
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("El folio W4K7 ya está en «Por pagar»: cóbralo desde ahí")
+        relectura.complete(Result.success(pagina(porPagar = listOf(cuenta()))))
+        cobro.join()
+    }
+
+    @Test
+    fun cancelarGuardadoReleeYAvisa() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        assertThat(TextosPorPagar.cancelarGuardadoPregunta("W4K7", "Mamá")).isEqualTo("¿Cancelar el pedido W4K7 de Mamá? No se le cobra nada.")
+        assertThat(TextosPorPagar.cancelarGuardadoPregunta("W4K7", null)).isEqualTo("¿Cancelar el pedido W4K7? No se le cobra nada.")
+
+        // Cancelado: se dice y se relee.
+        coEvery { folios.cancelarGuardado("v1", "g1") } returns ResultadoCancelarGuardado.CANCELADO
+        var vm = vm()
+        vm.cancelarGuardado(g)
+        assertThat(vm.ui.value.toast).isEqualTo("Folio W4K7 cancelado")
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        verify(atLeast = 1) { vigia.sondearYa() }
+
+        // Ya había llegado a caja y esta caja puede cobrar: el «Ya llegó» del MISMO guardado sigue su fila (aquí, a cobrar).
+        coEvery { folios.cancelarGuardado("v1", "g1") } returns ResultadoCancelarGuardado.YA_LLEGO
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        var abierta: AperturaDeCobro? = null
+        vm.cancelarGuardado(g) { abierta = it }
+        assertThat(abierta!!.orderId).isEqualTo("o1")
+        // … o ya está pagada (fuera de la página 1 o ya entregada): dice dónde quedó.
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.YaEntregado
+        vm.cancelarGuardado(g)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Este pedido ya se entregó")
+        vm.cerrarAviso()
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
+
+        // Sin permisos de cobro: se dice el folio y a quién pedírselo (sin mandar «Ya llegó»).
+        coEvery { permisos.hasPermission("payments:create") } returns false
+        vm = vm()
+        vm.cancelarGuardado(g)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Este pedido ya llegó a caja como folio W4K7. Pide a un gerente que lo revise.")
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
+
+        // Con permisos pero sin red al saberlo: «Revisar», como un «Ya llegó» sin respuesta.
+        coEvery { permisos.hasPermission("payments:create") } returns true
+        vm = vm()
+        coEvery { folios.cancelarGuardado("v1", "g1") } coAnswers {
+            estado.value = estado.value.copy(sinConexion = true)
+            ResultadoCancelarGuardado.YA_LLEGO
+        }
+        vm.cancelarGuardado(g)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
+        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        estado.value = estado.value.copy(sinConexion = false)
+
+        // Los demás desenlaces.
+        val casos = listOf(
+            ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA to "La clienta ya lo había cancelado",
+            ResultadoCancelarGuardado.VENCIDO to "Este pedido ya venció",
+            ResultadoCancelarGuardado.YA_NO_ESTA to "Este pedido ya no está en la lista",
+            ResultadoCancelarGuardado.SIN_RESPUESTA to "No se pudo confirmar si se canceló",
+            ResultadoCancelarGuardado.RECHAZO to "No se pudo cancelar el pedido",
+            ResultadoCancelarGuardado.SIN_PERMISO to "Tu puesto ya no puede cancelar pedidos",
+        )
+        for ((r, texto) in casos) {
+            coEvery { folios.cancelarGuardado("v1", "g1") } returns r
+            vm.cerrarAviso()
+            vm.cancelarGuardado(g)
+            assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(texto)
+        }
+        assertThat(vm.ui.value.puedeCancelarGuardado).isFalse()
+        vm.pantallaVisible()
+        assertThat(vm.ui.value.puedeCancelarGuardado).isTrue()
+    }
+
+    @Test
+    fun busquedaVaSiempreAlServidor() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.cargarMasAlLlegar("v1", null, "W4K") } returns
+            Result.success(paginaAlLlegar(listOf(guardado("g9", folio = "W4K9")), siguiente = "s2", coincidencias = 3))
+        val vm = vm()
+
+        // Lo cargado ya coincide, y aun así va al SERVIDOR (puede haber más fuera de la página 1).
+        vm.buscar("W4K")
+
+        coVerify(exactly = 1) { folios.cargarMasAlLlegar("v1", null, "W4K") }
+        assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1", "g9").inOrder()
+        assertThat(vm.ui.value.coincidenciasAlLlegar).isEqualTo(3)
+        assertThat(vm.ui.value.hayMasAlLlegar).isTrue()
+
+        // «Cargar más» sigue con la MISMA q y su cursor, sin repetir guardados.
+        coEvery { folios.cargarMasAlLlegar("v1", "s2", "W4K") } returns
+            Result.success(paginaAlLlegar(listOf(guardado("g9", folio = "W4K9"), guardado("g8", folio = "W4K8"))))
+        vm.cargarMasAlLlegar()
+        assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1", "g9", "g8").inOrder()
+        assertThat(vm.ui.value.hayMasAlLlegar).isFalse()
+
+        // Tras «Ya llegó», otra vez el SERVIDOR con la misma búsqueda (un guardado hallado sólo así no se queda vivo).
+        coEvery { folios.yaLlego("v1", "g9", null, null) } returns ResultadoYaLlego.YaNoEsta
+        vm.yaLlego(guardado("g9", folio = "W4K9"))
+        coVerify(exactly = 2) { folios.cargarMasAlLlegar("v1", null, "W4K") }
+
+        // Otra búsqueda borra lo de la anterior, aunque la nueva no conteste.
+        coEvery { folios.cargarMasAlLlegar("v1", null, "W4Z") } returns Result.failure(IOException("sin red"))
+        vm.buscar("W4Z")
+        assertThat(vm.ui.value.alLlegar).isEmpty()
+        assertThat(vm.ui.value.coincidenciasAlLlegar).isNull()
+
+        // Con menos de 3 letras no se busca en el SERVIDOR.
+        vm.buscar("W4")
+        coVerify(exactly = 0) { folios.cargarMasAlLlegar("v1", null, "W4") }
+        assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1")
+
+        // Sin la sección a la vista, tampoco.
+        cargado()
+        vm.buscar("W4Q")
+        coVerify(exactly = 0) { folios.cargarMasAlLlegar("v1", null, "W4Q") }
+    }
+
+    @Test
+    fun busquedaConTildeNoBorraLoLocal() = runTest {
+        val g = guardado(nombre = "Mamá")
+        conGuardados(g)
+        coEvery { folios.cargarMasAlLlegar("v1", null, "mama") } returns Result.success(paginaAlLlegar(emptyList(), coincidencias = 0))
+        val vm = vm()
+
+        vm.buscar("mama")
+
+        assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1")
+        coEvery { folios.cargarMasAlLlegar("v1", null, "mamá") } returns Result.failure(IOException("sin red"))
+        vm.buscar("mamá")
+        assertThat(vm.ui.value.alLlegar.map { it.guardadoId }).containsExactly("g1")
+    }
+
+    @Test
+    fun busquedaLargaSeCortaA60() = runTest {
+        conGuardados(guardado())
+        val q = io.mockk.slot<String>()
+        coEvery { folios.cargarMasAlLlegar("v1", null, capture(q)) } returns Result.success(paginaAlLlegar(emptyList()))
+        val vm = vm()
+
+        vm.buscar("   " + "a".repeat(80) + "   ")
+
+        assertThat(q.captured).isEqualTo("a".repeat(60))
+    }
+
+    @Test
+    fun muestraVacioConSoloGuardados() = runTest {
+        conGuardados(guardado())
+        val vm = vm()
+        assertThat(vm.ui.value.seccionAlLlegar).isTrue()
+        assertThat(vm.ui.value.numeroAlLlegar).isEqualTo(1)
+        assertThat(muestraVacio(vm.ui.value)).isFalse()
+
+        // Sólo el conteo (los guardados en otra página): la sección sigue.
+        estado.value = EstadoDeFolios(counts = ConteoDeFolios(alLlegar = 4), actualizadoEnMs = 1_000L)
+        assertThat(muestraVacio(vm.ui.value)).isFalse()
+        assertThat(TextosPorPagar.seccionAlLlegar(4)).isEqualTo("Se prepara al llegar · 4")
+
+        cargado()
+        assertThat(muestraVacio(vm.ui.value)).isTrue()
+    }
+
+    @Test
+    fun sinListaSinRedDiceNoSePuedeVer() = runTest {
+        estado.value = EstadoDeFolios(sinConexion = true, actualizadoEnMs = null)
+        val vm = vm()
+
+        assertThat(vm.ui.value.alLlegarSinLista).isTrue()
+        assertThat(TextosPorPagar.SIN_CONEXION_NO_SE_PUEDE_VER).isEqualTo("Sin conexión: no se puede ver")
+
+        estado.value = EstadoDeFolios(sinConexion = true, actualizadoEnMs = 1_000L)
+        assertThat(vm.ui.value.alLlegarSinLista).isFalse()
     }
 
     // endregion

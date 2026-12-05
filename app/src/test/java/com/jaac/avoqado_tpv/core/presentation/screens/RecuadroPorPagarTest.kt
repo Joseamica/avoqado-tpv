@@ -298,4 +298,35 @@ class RecuadroPorPagarTest {
     }
 
     // endregion
+
+    // «Pedir sin caja prendida»: los guardados («Se prepara al llegar») también sacan el recuadro, y nunca suenan.
+
+    @Test fun recuadroApareceConGuardadosSinShowTile() {
+        val r = recuadro(EstadoDeFolios(showTile = false, counts = ConteoDeFolios(alLlegar = 2)))
+        assertNotNull(r)
+        assertTrue(r!!.habilitado)
+        assertNull(r.badge) // la insignia es el número por pagar: los guardados no se cobran todavía
+        assertEquals("2 se preparan al llegar", r.subtitulo)
+        assertFalse(r.subtituloEsAviso)
+        assertEquals("1 se prepara al llegar", recuadro(EstadoDeFolios(counts = ConteoDeFolios(alLlegar = 1)))!!.subtitulo)
+    }
+
+    @Test fun recuadroSinNadaNoAparece() {
+        assertNull(recuadro(EstadoDeFolios()))
+        // Sin red y sin marca: un negocio sin tienda en línea no ve nada nuevo.
+        assertNull(recuadro(EstadoDeFolios(sinConexion = true)))
+    }
+
+    @Test fun conPorEntregarYGuardadosMandaPorEntregarYLaInsigniaNoSumaGuardados() {
+        val r = recuadro(estado(porPagar = 3, porEntregar = 1).let { it.copy(counts = it.counts.copy(alLlegar = 2)) })!!
+        assertEquals("3", r.badge)
+        assertEquals("1 por entregar", r.subtitulo)
+    }
+
+    @Test fun sinRedSinListaConMarcaSaleConSinConexion() {
+        val r = recuadro(EstadoDeFolios(sinConexion = true, recuadroVistoAntes = true))!!
+        assertTrue(r.habilitado)
+        assertEquals("Sin conexión", r.subtitulo)
+        assertTrue(r.subtituloEsAviso)
+    }
 }

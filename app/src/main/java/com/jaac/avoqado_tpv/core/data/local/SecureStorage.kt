@@ -108,6 +108,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_IS_OFFLINE_MODE = "is_offline_mode"
         private const val KEY_SELECTED_LANGUAGE = "selected_language"
         private const val KEY_IS_DARK_MODE = "is_dark_mode"
+        private const val KEY_RECUADRO_POR_PAGAR_VISTO = "recuadro_por_pagar_visto_"
         private const val KEY_ORDERING_PRODUCT_DISPLAY_MODE = "ordering_product_display_mode"
 
         // Terminal activation keys
@@ -939,6 +940,17 @@ class SecureStorage @Inject constructor(
     fun getIsDarkMode(): Boolean {
         return encryptedPrefs.getBoolean(KEY_IS_DARK_MODE, true)
     }
+
+    /**
+     * «Pedir sin caja prendida»: este negocio ya vio el recuadro «Pedidos por pagar» (con tienda, guardados o pagados en línea). Lo
+     * escribe el vigía en cada lectura buena; si la app arranca sin red, el recuadro sale con «Sin conexión» sólo donde ya existía.
+     * Por negocio y fuera de la sesión: cambiar de usuario no lo borra.
+     */
+    fun setRecuadroPorPagarVisto(venueId: String, visto: Boolean) {
+        encryptedPrefs.edit().putBoolean(KEY_RECUADRO_POR_PAGAR_VISTO + venueId, visto).apply()
+    }
+
+    fun getRecuadroPorPagarVisto(venueId: String): Boolean = encryptedPrefs.getBoolean(KEY_RECUADRO_POR_PAGAR_VISTO + venueId, false)
 
     /**
      * Save product catalog display mode (Menu tab).

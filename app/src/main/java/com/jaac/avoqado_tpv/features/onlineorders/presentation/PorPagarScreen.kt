@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +82,9 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
+import com.jaac.avoqado_tpv.features.onlineorders.domain.DesenlaceDeGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioModificador
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
@@ -140,6 +143,13 @@ fun PorPagarScreen(
         onCerrarAviso = viewModel::cerrarAviso,
         onToastMostrado = viewModel::toastMostrado,
         onAbrirYCobrar = viewModel::abrirYCobrar,
+        // «Se prepara al llegar»: cada cobro que nace abre el mismo cobro de hoy (`onCobrar`), también tras «Revisar» o un cancelar que dice «ya llegó».
+        onYaLlego = { g -> scope.launch { viewModel.yaLlego(g, onCobrar) } },
+        onCancelarGuardado = { g -> viewModel.cancelarGuardado(g, onCobrar) },
+        onCargarMasAlLlegar = viewModel::cargarMasAlLlegar,
+        onRevisar = { scope.launch { viewModel.revisar(onCobrar) } },
+        onCobrarConElTotalNuevo = { scope.launch { viewModel.cobrarConElTotalNuevo(onCobrar) } },
+        onNoCobrarElTotalNuevo = viewModel::noCobrarElTotalNuevo,
     )
 }
 
@@ -163,6 +173,12 @@ internal fun PorPagarContenido(
     onToastMostrado: () -> Unit,
     /** D661: «Abrir y cobrar» un pagado en línea (lo cobra el SERVIDOR). Sin default: una acción de dinero no se pierde en silencio. */
     onAbrirYCobrar: (TarjetaPorAbrir) -> Unit,
+    onYaLlego: (Guardado) -> Unit,
+    onCancelarGuardado: (Guardado) -> Unit,
+    onCargarMasAlLlegar: () -> Unit,
+    onRevisar: () -> Unit,
+    onCobrarConElTotalNuevo: () -> Unit,
+    onNoCobrarElTotalNuevo: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(ui.toast) {
@@ -193,7 +209,10 @@ internal fun PorPagarContenido(
             if (folio != null) {
                 FolioDetalle(folio, ui, ahora, zona, onCobrar, onUsarSaldo, onCancelar, onListo, onEntregado)
             } else {
-                Lista(ui, ahora, ahoraMs, zona, onBuscar, onAbrir, onListo, onEntregado, onCargarMas, onReintentar, onAbrirYCobrar)
+                Lista(
+                    ui, ahora, ahoraMs, zona, onBuscar, onAbrir, onListo, onEntregado, onCargarMas, onReintentar, onAbrirYCobrar,
+                    onYaLlego, onCancelarGuardado, onCargarMasAlLlegar,
+                )
             }
         }
     }
@@ -204,7 +223,44 @@ internal fun PorPagarContenido(
             title = { Text(aviso.titulo) },
             text = { Text(aviso.cuerpo) },
             confirmButton = {
-                TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                if (aviso.revisar) {
+                    // «Revisar» vuelve a preguntar; sin red, en gris y diciéndolo (nunca escondido).
+                    val sinRed = ui.folios.sinConexion
+                    Column(horizontalAlignment = Alignment.End) {
+                        TextButton(onClick = onRevisar, enabled = !sinRed, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                        if (sinRed) Text(TextosPorPagar.NECESITA_CONEXION, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                }
+            },
+            dismissButton = if (aviso.revisar) {
+                { TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.ENTENDIDO) } }
+            } else null,
+        )
+    }
+
+    // «Cambió desde la noche»: nunca se cobra otro total sin que la cajera lo confirme.
+    ui.cambioDeTotal?.let { pendiente ->
+        val sinRed = ui.folios.sinConexion
+        AlertDialog(
+            onDismissRequest = onNoCobrarElTotalNuevo,
+            title = { Text(TextosPorPagar.tituloFolio(pendiente.guardado.folio)) },
+            text = { Text(textoDeCambioDeTotal(pendiente.cambio)) },
+            dismissButton = {
+                TextButton(onClick = onNoCobrarElTotalNuevo, modifier = Modifier.heightIn(min = 48.dp).testTag("cambio-de-total-no")) {
+                    Text(TextosPorPagar.NO_COBRAR)
+                }
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(
+                        onClick = onCobrarConElTotalNuevo,
+                        enabled = !sinRed,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("cambio-de-total-cobrar"),
+                    ) { Text(TextosPorPagar.cobrar(pesosDelServidor(pendiente.cambio.ahora))) }
+                    if (sinRed) Text(TextosPorPagar.NECESITA_CONEXION, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             },
         )
     }
@@ -225,6 +281,9 @@ private fun Lista(
     onCargarMas: (SeccionDeFolios) -> Unit,
     onReintentar: () -> Unit,
     onAbrirYCobrar: (TarjetaPorAbrir) -> Unit,
+    onYaLlego: (Guardado) -> Unit,
+    onCancelarGuardado: (Guardado) -> Unit,
+    onCargarMasAlLlegar: () -> Unit,
 ) {
     val e = ui.folios
     Column(Modifier.fillMaxSize()) {
@@ -238,10 +297,35 @@ private fun Lista(
         val deCuando = if (e.sinConexion && actualizado != null) " " + deHace(actualizado, ahoraMs) else ""
         when {
             actualizado == null && !e.sinConexion && !e.desactualizado -> Cargando()
+            // Arrancó sin red y sin ninguna lista: la sección de guardados no se puede ver (con «Reintentar»).
+            actualizado == null && ui.alLlegarSinLista -> NoSePudoCargar(onReintentar, TextosPorPagar.SIN_CONEXION_NO_SE_PUEDE_VER)
             actualizado == null -> NoSePudoCargar(onReintentar)
-            !ui.buscando && ui.porPagar.isEmpty() && ui.porEntregar.isEmpty() && e.nextCursors.isEmpty() && ui.tarjetasPorAbrir.isEmpty() ->
+            muestraVacio(ui) ->
                 Vacio(TextosPorPagar.VACIO, TextosPorPagar.VACIO_AYUDA)
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                // «Se prepara al llegar»: arriba de «Por pagar» y de los pagados en línea; nunca suena.
+                if (ui.alLlegar.isNotEmpty() || (ui.seccionAlLlegar && !ui.buscando)) {
+                    val n = if (ui.buscando) ui.coincidenciasAlLlegar ?: ui.alLlegar.size else ui.numeroAlLlegar
+                    item(key = "al-llegar-titulo") {
+                        Column(Modifier.testTag("seccion-al-llegar")) {
+                            Encabezado(TextosPorPagar.seccionAlLlegar(n))
+                            Text(
+                                TextosPorPagar.NOTA_AL_LLEGAR,
+                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    items(ui.alLlegar, key = { "g-" + it.guardadoId }) { FilaAlLlegar(it, ui, onYaLlego, onCancelarGuardado) }
+                    if (ui.hayMasAlLlegar) item(key = "mas-al-llegar") {
+                        OutlinedButton(
+                            onClick = onCargarMasAlLlegar,
+                            enabled = !e.sinConexion,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+                        ) { Text(TextosPorPagar.CARGAR_MAS) }
+                    }
+                }
                 // D661: lo primero, lo que suena: pagados con tarjeta en línea que esperan que una caja los abra (abrir = cobrar).
                 if (ui.tarjetasPorAbrir.isNotEmpty()) {
                     item { Encabezado(TextosPorPagar.SECCION_PAGADOS_EN_LINEA) }
@@ -321,6 +405,88 @@ private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zon
                 fontWeight = FontWeight.SemiBold,
             )
         }
+    }
+}
+
+/**
+ * Un guardado: folio y nombre, total a la derecha, renglones en UNA línea («2 × Café, 1 × Pan»; la PAX/N86 es chica) y «Ya llegó».
+ * «Venció» y «Cancelado» no traen botones. «Cancelar pedido» va en la misma tarjeta (sin pantalla aparte) y pregunta antes.
+ */
+@Composable
+private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> Unit, onCancelarGuardado: (Guardado) -> Unit) {
+    val apagado = MaterialTheme.colorScheme.onSurfaceVariant
+    val sinRed = ui.folios.sinConexion
+    val ocupado = "guardado:${g.guardadoId}" in ui.ocupados
+    var confirmar by remember(g.guardadoId) { mutableStateOf(false) }
+    Tarjeta(onClick = null) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(g.folio, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.08.em)
+                Spacer(Modifier.width(8.dp))
+                Text(g.nombre.orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(dinero(g.total), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            g.productos.joinToString(", ") { "${it.cantidad} × ${it.nombre}" },
+            Modifier.padding(top = 4.dp),
+            fontSize = 14.sp,
+            color = apagado,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        when (g.desenlace) {
+            DesenlaceDeGuardado.VENCIDO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
+            DesenlaceDeGuardado.CANCELADO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.CANCELADO)
+            null -> {
+                if (ui.puedeYaLlego) {
+                    Button(
+                        onClick = { onYaLlego(g) },
+                        enabled = !ocupado && !sinRed,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId}"),
+                    ) { Text(textoDeYaLlego(g, ui), fontWeight = FontWeight.Bold) }
+                }
+                if (ui.puedeCancelarGuardado) {
+                    TextButton(
+                        onClick = { confirmar = true },
+                        enabled = !ocupado && !sinRed,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
+                    ) {
+                        Text(
+                            if (sinRed) TextosPorPagar.NECESITA_CONEXION else TextosPorPagar.CANCELAR_PEDIDO,
+                            color = if (sinRed) apagado else MaterialTheme.colorScheme.error,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (confirmar) {
+        AlertDialog(
+            onDismissRequest = { confirmar = false },
+            text = { Text(TextosPorPagar.cancelarGuardadoPregunta(g.folio, g.nombre)) },
+            dismissButton = {
+                TextButton(onClick = { confirmar = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.NO_CANCELAR) }
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(
+                        // Lee el estado al TOCAR: si la red cayó con el diálogo abierto, el botón ya está en gris.
+                        onClick = {
+                            confirmar = false
+                            onCancelarGuardado(g)
+                        },
+                        enabled = !sinRed,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(TextosPorPagar.CANCELAR_PEDIDO, color = if (sinRed) apagado else MaterialTheme.colorScheme.error) }
+                    if (sinRed) Text(TextosPorPagar.NECESITA_CONEXION, fontSize = 13.sp, color = apagado)
+                }
+            },
+        )
     }
 }
 
@@ -715,14 +881,14 @@ private fun TextoDeVencimiento(v: Vencimiento) {
 }
 
 @Composable
-private fun Tarjeta(onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun Tarjeta(onClick: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         content = content,
     )
@@ -836,9 +1002,9 @@ private fun Cargando() {
 }
 
 @Composable
-private fun NoSePudoCargar(onReintentar: () -> Unit) {
+private fun NoSePudoCargar(onReintentar: () -> Unit, texto: String = TextosPorPagar.NO_SE_PUDO_CARGAR) {
     Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(TextosPorPagar.NO_SE_PUDO_CARGAR, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(texto, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onReintentar, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.REINTENTAR) }
     }
@@ -886,7 +1052,8 @@ private fun uiDePrueba(sinConexion: Boolean = false, seleccionado: Folio? = null
 private fun Previa(ui: PorPagarUi) = AvoqadoTheme(darkTheme = true) {
     PorPagarContenido(
         ui, AHORA_PREVIA.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        onAbrirYCobrar = {},
+        onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {}, onRevisar = {},
+        onCobrarConElTotalNuevo = {}, onNoCobrarElTotalNuevo = {},
     )
 }
 
@@ -931,6 +1098,23 @@ private fun PreviaPagadosEnLinea() {
     )
 }
 
+/** «Se prepara al llegar»: un pedido por llegar, uno vencido y uno cancelado (360×640, con su nota). */
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviaAlLlegar() {
+    fun g(id: String, nombre: String, d: DesenlaceDeGuardado? = null) = Guardado(
+        guardadoId = "g$id", folio = id, nombre = nombre, total = BigDecimal("84.00"),
+        productos = listOf(FolioProducto("Café americano", 2, null, emptyList()), FolioProducto("Pan", 1, null, emptyList())),
+        valeHasta = null, abrimos = null, creadoEn = null, desenlace = d,
+    )
+    Previa(
+        uiDePrueba().copy(
+            alLlegar = listOf(g("W4K7", "Ana"), g("W5M2", "Leo", DesenlaceDeGuardado.VENCIDO), g("W6P3", "Sofía", DesenlaceDeGuardado.CANCELADO)),
+            numeroAlLlegar = 1, seccionAlLlegar = true, puedeYaLlego = true, puedeCancelarGuardado = true,
+        ),
+    )
+}
+
 /** Sin red: «Saldo o tarjeta de regalo» en gris con «Necesita conexión». */
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
@@ -938,7 +1122,8 @@ private fun PreviaFolioSinRedClara() = AvoqadoTheme(darkTheme = false) {
     PorPagarContenido(
         uiDePrueba(sinConexion = true, seleccionado = folioDePrueba("W7K3P", "Ana", "134.00")).copy(puedeUsarSaldo = true),
         AHORA_PREVIA.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        onAbrirYCobrar = {},
+        onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {}, onRevisar = {},
+        onCobrarConElTotalNuevo = {}, onNoCobrarElTotalNuevo = {},
     )
 }
 

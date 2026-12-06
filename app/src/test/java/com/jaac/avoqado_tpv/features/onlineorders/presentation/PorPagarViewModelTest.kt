@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
@@ -46,7 +47,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -97,7 +97,7 @@ class PorPagarViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
         VenueTimeZone.invalidateCache()
     }
 

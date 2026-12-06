@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.serialized_sale.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.network.ApiService
@@ -21,7 +22,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -59,7 +59,7 @@ class MySalesViewModelReviewTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
         unmockkAll()
     }
 

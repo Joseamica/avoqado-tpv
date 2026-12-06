@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.data
 
+import com.jaac.avoqado_tpv.soltarMain
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -33,7 +34,6 @@ import io.mockk.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.*
 import org.junit.runner.RunWith
@@ -113,7 +113,7 @@ class Task6FixR2UiReplayRoomTest {
         ui.callbackObserved.countDown()
         ui.gestureFinished.countDown()
         responseRelease?.complete(Unit)
-        Dispatchers.resetMain()
+        soltarMain()
         ui.close()
         db.close()
     }

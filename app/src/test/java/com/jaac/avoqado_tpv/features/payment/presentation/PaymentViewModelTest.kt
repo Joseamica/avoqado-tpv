@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.blumonpay.pax.shared.trans_process.domain.TransProcessRepository
 import com.blumonpay.pax.shared.trans_process.domain.use_case.set_select_app_code.SetSelectAppCodeUseCase
@@ -53,7 +54,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -326,7 +326,7 @@ class PaymentViewModelTest {
         unmockkObject(TerminalConfig)
         unmockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
         unmockkAll()
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     /**

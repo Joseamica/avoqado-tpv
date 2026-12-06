@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.viewmodels
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
@@ -47,7 +48,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -174,7 +174,7 @@ class HomeViewModelTest {
             }
         } finally {
             createdViewModels.clear()
-            Dispatchers.resetMain()
+            soltarMain()
             unmockkAll()
         }
     }

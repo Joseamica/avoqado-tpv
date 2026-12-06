@@ -32,6 +32,24 @@ class MainDispatcherRule(
     }
 
     override fun finished(description: Description) {
-        Dispatchers.resetMain()
+        soltarMain()
     }
+}
+
+/**
+ * Lo que va en el @After de toda prueba en lugar de `Dispatchers.resetMain()` (D4, 6-dic, `hz:23731050:D4`).
+ *
+ * Una prueba cancela su ViewModel, pero lo que ese ViewModel tenía a medias en un hilo real (`Dispatchers.IO`, Room)
+ * sigue hasta terminar y, al terminar, regresa a `Dispatchers.Main`. En una prueba de JVM no hay Looper: si el @After
+ * ya hizo `resetMain()`, ese regreso truena con «Dispatchers.Main was accessed…» y lo paga la prueba que va después
+ * (el CI de `main` eae19871 y el del PR #179; antes se arregló clase por clase: D4 del PR #33, D15 y D35).
+ *
+ * Aquí, en vez de dejar Main vacío, queda uno que manda a `Dispatchers.Default`: el regreso tardío termina sin tronar.
+ * Ojo: en las pruebas de JVM que vienen después, Main ya no truena, manda a Default (cada prueba que lo usa pone el suyo
+ * en su @Before). Con Robolectric sí hay Looper y se suelta como siempre. [SoltarMainTest] fija ese orden con candados.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun soltarMain() {
+    val hayLooper = runCatching { android.os.Looper.getMainLooper() != null }.getOrDefault(false)
+    if (hayLooper) Dispatchers.resetMain() else Dispatchers.setMain(Dispatchers.Default)
 }

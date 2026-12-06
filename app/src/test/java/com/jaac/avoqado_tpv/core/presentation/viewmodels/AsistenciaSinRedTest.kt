@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.viewmodels
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
@@ -31,7 +32,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -120,7 +120,7 @@ class AsistenciaSinRedTest {
             }
         } finally {
             creados.clear()
-            Dispatchers.resetMain()
+            soltarMain()
             unmockkAll()
         }
     }

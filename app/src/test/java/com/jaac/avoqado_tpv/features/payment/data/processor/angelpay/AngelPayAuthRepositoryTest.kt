@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.processor.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.angelpay.angelpaysdk.models.AuthenticateSimpleResult
 import com.angelpay.angelpaysdk.models.MerchantOption
 import com.google.firebase.crashlytics.FirebaseCrashlytics
@@ -23,7 +24,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -110,7 +110,7 @@ class AngelPayAuthRepositoryTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
         unmockkAll()
     }
 

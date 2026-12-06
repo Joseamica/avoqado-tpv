@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
@@ -121,7 +122,7 @@ class CobroDeVentaLocalNexgoTest {
         vms.forEach { it.viewModelScope.cancel() }
         db.close()
         unmockkAll()
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun crearVM() = AngelPayPaymentViewModel(

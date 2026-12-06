@@ -128,7 +128,7 @@ object TextosPorPagar {
     val YA_NO_ESTA = AvisoDeFolio(
         "Este folio ya no está por pagar",
         // Codex r3 #1: «ya se entregó» = ya se pagó; sin saber cuál de las dos, nunca se invita a cobrarlo otra vez.
-        "Se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.",
+        "Venció, se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.",
     )
     fun noSePudoRevisar(sinRed: Boolean) =
         AvisoDeFolio("No se pudo revisar el folio", if (sinRed) FOLIO_SIN_RED else "Inténtalo de nuevo.")
@@ -865,6 +865,8 @@ class PorPagarViewModel @Inject constructor(
                 if (!contesto) return avisar(siFalla())
                 leida
             }
+            // Codex r4 #2: le quitaron el permiso mientras se releía la cuenta que «Ya llegó» acaba de crear: no se abre el cobro.
+            if (apertura != null && siFalla != null && !puedeYaLlego(local.value)) return avisar(siFalla())
             if (apertura == null || abrir(apertura)) return apertura
             siFalla?.let { avisar(it()) }
             return null
@@ -1057,8 +1059,9 @@ class PorPagarViewModel @Inject constructor(
             return di(TextosPorPagar.yaPagado(pagado.pagadoEn?.let { hora(it, zona) }))
         }
         vigia.sondearYa()
-        val vencio = !folio.tieneAbono && folio.venceEn?.isAfter(ahora) == false
-        return di(if (vencio) TextosPorPagar.VENCIDO else TextosPorPagar.YA_NO_ESTA)
+        // Codex r4 #1: fuera de las dos listas no se sabe si venció, se canceló o se entregó (pagado): la hora guardada no basta para
+        // invitar a «venta normal». VENCIDO sólo con el folio todavía en la lista del SERVIDOR y su hora pasada (arriba).
+        return di(TextosPorPagar.YA_NO_ESTA)
     }
 
     /** [orderId] en [seccion], desde la página ya leída y siguiendo sus cursores. */

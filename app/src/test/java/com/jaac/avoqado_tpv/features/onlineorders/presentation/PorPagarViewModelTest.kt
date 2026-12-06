@@ -243,9 +243,10 @@ class PorPagarViewModelTest {
         val vm = vm()
 
         assertThat(vm.cobrar(ana)).isNull()
+        // Codex r4 #1: fuera de las listas pudo entregarse (pagado) justo antes de vencer: nunca «cóbralo como venta normal».
         val aviso = vm.ui.value.aviso!!
-        assertThat(aviso.titulo).isEqualTo("Este pedido ya venció")
-        assertThat(aviso.cuerpo).isEqualTo("Cóbralo como venta normal en «Cobrar».")
+        assertThat(aviso.titulo).isEqualTo("Este folio ya no está por pagar")
+        assertThat(aviso.cuerpo).doesNotContain("venta normal")
     }
 
     @Test
@@ -489,7 +490,7 @@ class PorPagarViewModelTest {
         assertThat(vm.cobrar(ana)).isNull()
         assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Este folio ya no está por pagar")
         // Codex r3 #1: pudo entregarse (pagado): nunca «cóbralo como venta normal».
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Venció, se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.")
     }
 
     @Test
@@ -2571,6 +2572,28 @@ class PorPagarViewModelTest {
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
         coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
         assertThat(vm.yaLlego(g) { puedeCobrar = false; vm.pantallaVisible(); false }).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+    }
+
+    @Test
+    fun permisoQuitadoMientrasSeReleeCuentaNoAbreElCobro() = runTest {
+        // Codex r4 #2: «Ya llegó» creó la cuenta y, mientras se relee, la TPV se entera de que le quitaron `payments:create`.
+        val g = guardado()
+        conGuardados(g)
+        var puedeCobrar = true
+        coEvery { permisos.hasPermission("payments:create") } answers { puedeCobrar }
+        var vista: PorPagarViewModel? = null
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } coAnswers {
+            puedeCobrar = false
+            vista!!.pantallaVisible()
+            Result.success(pagina(porPagar = listOf(cuenta())))
+        }
+        val vm = vm().also { vista = it }
+        var abrio = false
+
+        assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
+        assertThat(abrio).isFalse()
         assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
     }
 

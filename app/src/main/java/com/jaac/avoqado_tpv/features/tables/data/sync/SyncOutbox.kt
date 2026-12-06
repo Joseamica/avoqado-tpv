@@ -91,6 +91,15 @@ class SyncOutbox @Inject constructor(
         get() = secureStorage.getSerialNumber() ?: "UNKNOWN-DEVICE"
 
     /**
+     * hz:6d7988af:D4: la identidad del aparato en forma de UUID, que es lo que pide la llave de una operación
+     * (`httpOperation.deviceId`). Sale del serial, así que es la misma tras reiniciar o reinstalar; sin serial no hay llave
+     * (el POST viaja como hoy).
+     */
+    val identidadUuid: String?
+        get() = secureStorage.getSerialNumber()?.takeIf { it.isNotBlank() }
+            ?.let { UUID.nameUUIDFromBytes("avoqado-tpv:$it".toByteArray(Charsets.UTF_8)).toString() }
+
+    /**
      * Escribe el intent ANTES de cualquier efecto (write-ahead) y devuelve su id.
      *
      * Ese id ES el `idempotencyKey` que el server usa tal cual — ver

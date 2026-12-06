@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.HttpOperationToken
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
@@ -1443,8 +1444,13 @@ class TablesRepository @Inject constructor(
         if (serviceChargeId.isBlank()) {
             return Result.failure(IllegalArgumentException("applyServiceCharge requiere serviceChargeId"))
         }
+        // hz:6d7988af:D4, la misma llave: el POST lleva la llave del toque y, si falla por red, la cola usa ESE id. Si el POST sí
+        // entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el cargo (ni aunque ya lo quitaran).
+        val toque = UUID.randomUUID().toString()
+        val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = try {
-            api.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId = serviceChargeId)).toApplyServiceChargeResult()
+            api.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId = serviceChargeId, httpOperation = llave))
+                .toApplyServiceChargeResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1465,7 +1471,7 @@ class TablesRepository @Inject constructor(
                     addProperty("orderId", orderId)
                     addProperty("serviceChargeId", serviceChargeId)
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_SERVICE_CHARGE, payload)
+                syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_SERVICE_CHARGE, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — APPLY_SERVICE_CHARGE encolado (venue=%s, order=%s)", venueId, orderId)
                 Result.success(ServiceChargeOutcome(queued = true, total = null, serviceChargeAmount = null))
             }

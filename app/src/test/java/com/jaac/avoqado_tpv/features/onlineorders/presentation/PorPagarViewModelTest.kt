@@ -217,7 +217,9 @@ class PorPagarViewModelTest {
     fun `sin resultado y lista vacia dicen que hacer`() {
         assertThat(TextosPorPagar.sinResultados("W7K3P")).isEqualTo("No encontramos «W7K3P»")
         assertThat(TextosPorPagar.SIN_RESULTADOS_AYUDA)
-            .isEqualTo("Si ya venció o ya se pagó, revisa «Por entregar». Si venció, cóbralo en «Cobrar» como venta normal.")
+            .isEqualTo("Revisa que esté bien escrito. Si ya se pagó, búscalo en «Por entregar».")
+        // Rumbo A (Codex r3 #1): la búsqueda puede ser vieja: nunca invita a cobrarlo como venta normal.
+        assertThat(TextosPorPagar.SIN_RESULTADOS_AYUDA).doesNotContain("venta normal")
         assertThat(TextosPorPagar.VACIO).isEqualTo("No hay pedidos por pagar")
         assertThat(TextosPorPagar.VACIO_AYUDA).isEqualTo("Cuando alguien pida por el QR, aparece aquí con su folio y su nombre.")
         assertThat(TextosPorPagar.SIN_CONEXION_TITULO).isEqualTo("Pedidos por pagar · Sin conexión:")
@@ -486,6 +488,8 @@ class PorPagarViewModelTest {
 
         assertThat(vm.cobrar(ana)).isNull()
         assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Este folio ya no está por pagar")
+        // Codex r3 #1: pudo entregarse (pagado): nunca «cóbralo como venta normal».
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.")
     }
 
     @Test
@@ -1709,6 +1713,30 @@ class PorPagarViewModelTest {
             .isEqualTo("Su cuenta de cliente ya no está activa: ahora \$90.00 sin sus puntos. ¿Cobrar \$90.00?")
         assertThat(TextosPorPagar.cobrar(pesosDelServidor("90.00"))).isEqualTo("Cobrar \$90.00")
         assertThat(TextosPorPagar.NO_COBRAR).isEqualTo("No cobrar")
+    }
+
+    @Test
+    fun permisoQuitadoConElCambioDeTotalAbiertoDiceSinPermisoYCierra() = runTest {
+        // Codex r3 (gemelo de ANDROID r4): el diálogo «Cobrar $90.00» abierto y le quitan el permiso: se cierra y se dice, sin llamada.
+        val g = guardado()
+        conGuardados(g)
+        var puedeCobrar = true
+        coEvery { permisos.hasPermission("payments:create") } answers { puedeCobrar }
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns
+            ResultadoYaLlego.CambioDeTotal(antes = "84.00", ahora = "90.00", quitar = listOf("PUNTOS"), fichaInactiva = false)
+        val vm = vm()
+        vm.yaLlego(g)
+        val dialogo = vm.ui.value.cambioDeTotal!!
+
+        puedeCobrar = false
+        vm.pantallaVisible()
+        var abrio = false
+
+        assertThat(vm.cobrarConElTotalNuevo(dialogo) { abrio = true; true }).isNull()
+        assertThat(vm.ui.value.cambioDeTotal).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        assertThat(abrio).isFalse()
+        coVerify(exactly = 0) { folios.yaLlego("v1", "g1", "90.00", any()) }
     }
 
     @Test

@@ -72,7 +72,9 @@ object TextosPorPagar {
     const val NADA_POR_ENTREGAR = "Nada por entregar."
     fun resultados(n: Int) = if (n == 1) "1 resultado" else "$n resultados"
     fun sinResultados(texto: String) = "No encontramos «$texto»"
-    const val SIN_RESULTADOS_AYUDA = "Si ya venció o ya se pagó, revisa «Por entregar». Si venció, cóbralo en «Cobrar» como venta normal."
+    /** Rumbo A (Codex r3 #1): una búsqueda sin resultados nunca invita a «venta normal» (la lista pudo quedarse vieja o el folio
+     *  acaba de convertirse); esa invitación sólo sale de lo que el SERVIDOR contesta del folio. Igual en ANDROID. */
+    const val SIN_RESULTADOS_AYUDA = "Revisa que esté bien escrito. Si ya se pagó, búscalo en «Por entregar»."
     const val PUEDE_HABER_MAS = "Puede haber más: toca «Cargar más» para seguir buscando."
     const val SIN_CONEXION_TITULO = "Pedidos por pagar · Sin conexión:"
     /** D661 · W1: sin red no se ven los pagados en línea; cobrarlos en caja haría un segundo cobro cuando otra caja los abra. */
@@ -125,7 +127,8 @@ object TextosPorPagar {
     )
     val YA_NO_ESTA = AvisoDeFolio(
         "Este folio ya no está por pagar",
-        "Se canceló o ya se entregó. Si la clienta no ha pagado, cóbralo como venta normal en «Cobrar».",
+        // Codex r3 #1: «ya se entregó» = ya se pagó; sin saber cuál de las dos, nunca se invita a cobrarlo otra vez.
+        "Se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.",
     )
     fun noSePudoRevisar(sinRed: Boolean) =
         AvisoDeFolio("No se pudo revisar el folio", if (sinRed) FOLIO_SIN_RED else "Inténtalo de nuevo.")
@@ -628,6 +631,11 @@ class PorPagarViewModel @Inject constructor(
      */
     suspend fun cobrarConElTotalNuevo(mostrado: CambioPendiente, abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? {
         val pendiente = local.value.cambioDeTotal?.takeIf { it == mostrado } ?: return null
+        // Codex r3 (gemelo de ANDROID r4): le quitaron el permiso con el diálogo abierto → se cierra y se dice, sin llamada.
+        if (!puedeYaLlego(local.value)) {
+            local.update { it.copy(cambioDeTotal = null) }
+            return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(pendiente.guardado.folio), TextosPorPagar.SIN_PERMISO_YA_LLEGO))
+        }
         if (!puedeMandarYaLlego()) return null
         return mandarYaLlego(pendiente.guardado, abrir, totalAceptado = pendiente.cambio.ahora, quitar = pendiente.cambio.quitar)
     }

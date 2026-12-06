@@ -112,8 +112,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ steps.robolectric.outputs.llave }}
-          restore-keys: robolectric-
+          # Una llave por flujo y carril: cada uno baja piezas distintas y el primero que guarda gana (D4, 6-dic).
+          key: robolectric-ci-${{ matrix.variante }}-${{ steps.robolectric.outputs.llave }}
+          restore-keys: |
+            robolectric-ci-${{ matrix.variante }}-
+            robolectric-
 
       # sandbox, NO production: es el que este repo documenta como el estándar
       # (CLAUDE.md → Commands / Pre-Commit Checklist: "testSandboxDebugUnitTest,

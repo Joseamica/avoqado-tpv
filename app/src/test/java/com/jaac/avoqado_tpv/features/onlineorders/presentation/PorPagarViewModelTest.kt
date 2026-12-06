@@ -11,7 +11,6 @@ import com.jaac.avoqado_tpv.features.giftcards.data.SaldoGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio
 import com.jaac.avoqado_tpv.features.onlineorders.data.FoliosRepository
 import com.jaac.avoqado_tpv.features.onlineorders.data.PedidoYaCambio
-import com.jaac.avoqado_tpv.features.onlineorders.data.RevisionesDeYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.BeneficioDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.data.VigiaDeFolios
@@ -109,8 +108,7 @@ class PorPagarViewModelTest {
     }
     private val despues = mockk<DespuesDeCobrarFolio>(relaxed = true)
 
-    private fun vm(revisiones: RevisionesDeYaLlego = RevisionesDeYaLlego()) =
-        PorPagarViewModel(vigia, folios, permisos, storage, cola, cobroEnCurso, libreta, saldo, despues, revisiones)
+    private fun vm() = PorPagarViewModel(vigia, folios, permisos, storage, cola, cobroEnCurso, libreta, saldo, despues)
 
     private fun folio(
         id: String,
@@ -1491,6 +1489,9 @@ class PorPagarViewModelTest {
 
     private val cobrar = ResultadoYaLlego.Cobrar("o1", "W4K7")
 
+    /** Rumbo A (founder, 5-dic): el aviso de toda salida de «Ya llegó» que no sabe cómo quedó. Igual en ANDROID. */
+    private val sinConfirmar = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
+
     @Test
     fun yaLlegoOkAbreElCobroDelFolio() = runTest {
         val g = guardado()
@@ -1604,9 +1605,10 @@ class PorPagarViewModelTest {
 
         assertThat(currentTime - inicio).isEqualTo(TOPE_RELECTURA_MS)
         assertThat(abrio).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
-        assertThat(vm.ui.value.aviso!!.boton).isEqualTo("Revisar")
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        // Rumbo A: la relectura que no contestó a tiempo da el aviso de sin confirmar, con «Entendido» (sin «Revisar»).
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Folio W4K7")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
+        assertThat(vm.ui.value.aviso!!.boton).isEqualTo("Entendido")
         assertThat(vm.ui.value.ocupados).isEmpty()
 
         // Con un cobro con saldo de esa cuenta guardado en el aparato, su comprobación corre como hoy, FUERA del tope, y su aviso manda.
@@ -1728,32 +1730,27 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun revisarTrasSinRespuestaSinTarjetaEnLaLista() = runTest {
+    fun sinRespuestaYLaTarjetaYaNoEstaSeCobraDesdePorPagar() = runTest {
+        // Rumbo A: la respuesta se perdió y la cuenta sí nació (la tarjeta ya no viene, su folio ya está en «Por pagar»). Sin «Revisar»:
+        // el aviso dice dónde buscarlo y se cobra con el «Cobrar» de ese folio.
         val g = guardado()
-        cargado() // el guardado ya no viene en la lista: «Revisar» no depende de su tarjeta
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returnsMany listOf(ResultadoYaLlego.SinRespuesta, cobrar)
+        cargado(porPagar = listOf(cuenta()))
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinRespuesta
         coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
         val vm = vm()
 
         assertThat(vm.yaLlego(g)).isNull()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
+        vm.cerrarAviso()
+        assertThat(vm.cobrar(cuenta())!!.orderId).isEqualTo("o1")
 
-        assertThat(vm.revisar()!!.orderId).isEqualTo("o1")
-        assertThat(vm.ui.value.aviso).isNull()
-        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
-
-        // También cuando el SERVIDOR dice que ya quedó pagada en $0.
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returnsMany
-            listOf(ResultadoYaLlego.SinRespuesta, ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true))
-        vm.yaLlego(g)
-        assertThat(vm.revisar()).isNull()
+        // Quedó pagada en $0 mientras: otro «Ya llegó» (sin cuerpo) lo dice.
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true)
+        assertThat(vm.yaLlego(g)).isNull()
         assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Folio W4K7: no hay nada por cobrar")
         assertThat(vm.ui.value.aviso!!.irAPorEntregar).isTrue()
-        // Sin nada por revisar, «Revisar» no manda nada.
-        vm.cerrarAviso()
-        assertThat(vm.revisar()).isNull()
-        coVerify(exactly = 4) { folios.yaLlego("v1", "g1", null, null) }
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
+        coVerify(exactly = 2) { folios.yaLlego(any(), any(), any(), any()) }
     }
 
     @Test
@@ -1863,7 +1860,7 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Este pedido ya llegó a caja como folio W4K7. Pide a un gerente que lo revise.")
         coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
 
-        // Con permisos pero sin red al saberlo: «Revisar», como un «Ya llegó» sin respuesta.
+        // Con permisos pero sin red al saberlo: el aviso de sin confirmar, como un «Ya llegó» sin respuesta (sin «Revisar»).
         coEvery { permisos.hasPermission("payments:create") } returns true
         vm = vm()
         coEvery { folios.cancelarGuardado("v1", "g1") } coAnswers {
@@ -1871,8 +1868,8 @@ class PorPagarViewModelTest {
             ResultadoCancelarGuardado.YA_LLEGO
         }
         vm.cancelarGuardado(g)
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
+        assertThat(vm.ui.value.aviso!!.boton).isEqualTo("Entendido")
         estado.value = estado.value.copy(sinConexion = false)
 
         // Los demás desenlaces.
@@ -2006,8 +2003,9 @@ class PorPagarViewModelTest {
     // region — Fix r1 de la revisión de la Task 7
 
     @Test
-    fun yaLlegoQueSeQuedaSinRedAntesDeCobrarDejaRevisar() = runTest {
-        // I1: el POST contestó «Cobrar», pero la red se cayó antes de releer: nunca se calla, y «Revisar» vuelve a preguntar.
+    fun yaLlegoQueSeQuedaSinRedAntesDeCobrarAvisaSinConfirmar() = runTest {
+        // I1: el POST contestó «Cobrar», pero la red se cayó antes de releer: nunca se calla. Con la red de vuelta, otro «Ya llegó» (sin
+        // cuerpo) abre la MISMA cuenta.
         val g = guardado()
         conGuardados(g)
         coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers {
@@ -2021,14 +2019,14 @@ class PorPagarViewModelTest {
         assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
 
         assertThat(abrio).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
         coVerify(exactly = 0) { folios.listar(any(), any()) }
-        // `porRevisar` sigue: con la red de vuelta, «Revisar» manda lo mismo y abre el cobro.
         estado.value = estado.value.copy(sinConexion = false)
+        vm.cerrarAviso()
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
-        assertThat(vm.revisar { abrio = true; true }!!.orderId).isEqualTo("o1")
+        assertThat(vm.yaLlego(g) { abrio = true; true }!!.orderId).isEqualTo("o1")
         assertThat(abrio).isTrue()
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
     }
 
     @Test
@@ -2056,29 +2054,6 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun revisarSinMandarNadaDejaElAviso() = runTest {
-        // M3: si «Revisar» no puede mandar nada, el aviso con «Revisar» se queda.
-        val g = guardado()
-        conGuardados(g)
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinRespuesta
-        val vm = vm()
-        vm.yaLlego(g)
-        val aviso = vm.ui.value.aviso
-        assertThat(aviso!!.revisar).isTrue()
-
-        every { storage.getVenueId() } returns null
-        assertThat(vm.revisar()).isNull()
-        assertThat(vm.ui.value.aviso).isEqualTo(aviso)
-
-        // M5: sin red, tampoco se manda nada y el aviso se queda.
-        every { storage.getVenueId() } returns "v1"
-        estado.value = estado.value.copy(sinConexion = true)
-        assertThat(vm.revisar()).isNull()
-        assertThat(vm.ui.value.aviso).isEqualTo(aviso)
-        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
-    }
-
-    @Test
     fun cancelarGuardadoSinRedNoLlamaAlServidor() = runTest {
         // M5
         val g = guardado()
@@ -2098,51 +2073,9 @@ class PorPagarViewModelTest {
     // region — Fix Codex r1 (codex-cajas-tpv-r1.md)
 
     @Test
-    fun revisarVaAlGuardadoDeSuAviso() = runTest {
-        // #1: A queda sin respuesta, B abre su cobro; el «Revisar» del aviso de A pregunta por A, nunca por B.
-        val a = guardado("gA", folio = "A111")
-        val b = guardado("gB", folio = "B222")
-        conGuardados(a, b)
-        coEvery { folios.yaLlego("v1", "gA", null, null) } returns ResultadoYaLlego.SinRespuesta
-        coEvery { folios.yaLlego("v1", "gB", null, null) } returns ResultadoYaLlego.Cobrar("oB", "B222")
-        coEvery { folios.listar("v1", false) } returns
-            Result.success(pagina(porPagar = listOf(folio("oB", folio = "B222", nombre = null, total = "84.00"))))
-        val vm = vm()
-
-        vm.yaLlego(a)
-        val avisoDeA = vm.ui.value.aviso!!
-        assertThat(avisoDeA.guardadoId).isEqualTo("gA")
-        assertThat(vm.yaLlego(b)!!.orderId).isEqualTo("oB")
-        assertThat(vm.ui.value.aviso).isEqualTo(avisoDeA)
-
-        coEvery { folios.yaLlego("v1", "gA", null, null) } returns ResultadoYaLlego.YaEntregado
-        assertThat(vm.revisar()).isNull()
-        coVerify(exactly = 2) { folios.yaLlego("v1", "gA", null, null) }
-        coVerify(exactly = 1) { folios.yaLlego("v1", "gB", null, null) }
-    }
-
-    @Test
-    fun revisarRepiteElTotalYLoQueSeQuita() = runTest {
-        // #2: «Revisar» manda el MISMO cuerpo que la última petición de ese guardado (el total aceptado y lo que se quitó).
-        val g = guardado()
-        conGuardados(g)
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returns
-            ResultadoYaLlego.CambioDeTotal(antes = "84.00", ahora = "90.00", quitar = listOf("PUNTOS"), fichaInactiva = false)
-        coEvery { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS")) } returns ResultadoYaLlego.SinRespuesta
-        val vm = vm()
-        vm.yaLlego(g)
-        vm.cobrarConElTotalNuevo(vm.ui.value.cambioDeTotal!!)
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
-
-        vm.revisar()
-
-        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS")) }
-        coVerify(exactly = 1) { folios.yaLlego("v1", "g1", null, null) }
-    }
-
-    @Test
-    fun cuentaQueDesapareceDejaRevisarNuncaVentaNormal() = runTest {
-        // #3: la cuenta recién nacida no viene en ninguna lista (u otra caja la entregó, o «venció»): «Revisar», nunca «venta normal».
+    fun cuentaQueDesapareceAvisaSinConfirmarNuncaVentaNormal() = runTest {
+        // #3: la cuenta recién nacida no viene en ninguna lista (u otra caja la entregó, o «venció»): el aviso de sin confirmar, nunca
+        // «venta normal».
         val g = guardado()
         conGuardados(g)
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
@@ -2152,14 +2085,13 @@ class PorPagarViewModelTest {
 
         assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
         assertThat(abrio).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
-        assertThat(vm.ui.value.aviso!!.guardadoId).isEqualTo("g1")
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Folio W4K7")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
 
         coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta().copy(venceEn = ahora.minusSeconds(60)))))
         vm.cerrarAviso()
         vm.yaLlego(g)
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
 
         // Ya pagada en «Por entregar» es una respuesta: se dice dónde quedó.
         coEvery { folios.listar("v1", false) } returns Result.success(pagina(porEntregar = listOf(cuenta(falta = "0.00"))))
@@ -2173,8 +2105,8 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun lectorQueNoAbreDejaRevisar() = runTest {
-        // #4: el lector no se inicializó («Sistema de pagos no inicializado…»): el cobro no se abrió y «Revisar» se queda.
+    fun lectorQueNoAbreAvisaSinConfirmar() = runTest {
+        // #4: el lector no se inicializó («Sistema de pagos no inicializado…»): el cobro no se abrió; otro «Ya llegó» abre la misma cuenta.
         val g = guardado()
         conGuardados(g)
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
@@ -2183,39 +2115,11 @@ class PorPagarViewModelTest {
 
         assertThat(vm.yaLlego(g) { false }).isNull()
 
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("No se pudo confirmar si ya llegó")
-        assertThat(vm.ui.value.aviso!!.revisar).isTrue()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
         assertThat(vm.ui.value.ocupados).isEmpty()
-        assertThat(vm.revisar { true }!!.orderId).isEqualTo("o1")
+        vm.cerrarAviso()
+        assertThat(vm.yaLlego(g) { true }!!.orderId).isEqualTo("o1")
         coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
-    }
-
-    @Test
-    fun revisarSobreviveAlSalirYVolver() = runTest {
-        // #5: «Entendido» o salir de «Pedidos por pagar» no pierden «Revisar»: al volver, el aviso se arma otra vez.
-        val revisiones = RevisionesDeYaLlego()
-        val g = guardado()
-        conGuardados(g)
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinRespuesta
-        val vm1 = vm(revisiones)
-        vm1.yaLlego(g)
-        vm1.cerrarAviso()
-        assertThat(vm1.ui.value.aviso).isNull()
-        vm1.pantallaVisible()
-        assertThat(vm1.ui.value.aviso!!.guardadoId).isEqualTo("g1")
-
-        // Otra pantalla (la anterior se destruyó al ir a Inicio).
-        val vm2 = vm(revisiones)
-        vm2.pantallaVisible()
-        assertThat(vm2.ui.value.aviso!!.revisar).isTrue()
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
-        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
-        assertThat(vm2.revisar()!!.orderId).isEqualTo("o1")
-
-        // Ya resuelto: no vuelve.
-        vm2.cerrarAviso()
-        vm2.pantallaVisible()
-        assertThat(vm2.ui.value.aviso).isNull()
     }
 
     @Test
@@ -2295,7 +2199,7 @@ class PorPagarViewModelTest {
 
     @Test
     fun dosYaLlegoALaVezSoloSaleUno() = runTest {
-        // A: un solo «Ya llegó» en vuelo por pantalla. Mientras sale el de A: «Ya llegó», «Cancelar pedido» y «Revisar» no mandan nada.
+        // A: un solo «Ya llegó» en vuelo por pantalla. Mientras sale el de A: los demás «Ya llegó» y «Cancelar pedido» no mandan nada.
         val a = guardado("gA", folio = "A111")
         val b = guardado("gB", folio = "B222")
         conGuardados(a, b)
@@ -2364,28 +2268,8 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun yaLlegoUsaElCuerpoConfirmado() = runTest {
-        // B: la caja confirmó «Cobrar $80.00» y no hubo respuesta; la tarjeta sigue: su «Ya llegó» manda el MISMO total y lo que se quita.
-        val g = guardado()
-        conGuardados(g)
-        coEvery { folios.yaLlego("v1", "g1", null, null) } returns
-            ResultadoYaLlego.CambioDeTotal(antes = "84.00", ahora = "80.00", quitar = listOf("PUNTOS"), fichaInactiva = false)
-        coEvery { folios.yaLlego("v1", "g1", "80.00", listOf("PUNTOS")) } returnsMany listOf(ResultadoYaLlego.SinRespuesta, cobrar)
-        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta(falta = "80.00"))))
-        val vm = vm()
-        vm.yaLlego(g)
-        vm.cobrarConElTotalNuevo(vm.ui.value.cambioDeTotal!!)
-        vm.cerrarAviso()
-
-        assertThat(vm.yaLlego(g)!!.initialAmount).isEqualTo("80.00")
-
-        coVerify(exactly = 1) { folios.yaLlego("v1", "g1", null, null) }
-        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", "80.00", listOf("PUNTOS")) }
-    }
-
-    @Test
-    fun revisarNoPisaAvisoMasEspecifico() = runTest {
-        // C: la cuenta ya existe y su efectivo espera a un gerente: ese aviso se queda y «Revisar» no vuelve a salir al regresar.
+    fun avisoDeEfectivoPorRevisarGanaAlDeSinConfirmar() = runTest {
+        // C: la cuenta ya existe y su efectivo espera a un gerente: ese aviso se queda y nada lo repone al regresar.
         val g = guardado()
         conGuardados(g)
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
@@ -2398,7 +2282,6 @@ class PorPagarViewModelTest {
         vm.cerrarAviso()
         vm.pantallaVisible()
         assertThat(vm.ui.value.aviso).isNull()
-        assertThat(vm.revisar()).isNull()
     }
 
     @Test
@@ -2439,26 +2322,6 @@ class PorPagarViewModelTest {
         assertThat(cuerpoSinConexion(PorPagarUi(alLlegarSinLista = true))).doesNotContain("venta normal")
         assertThat(TextosPorPagar.FOLIO_SIN_RED).doesNotContain("venta normal")
         assertThat(TextosPorPagar.noSePudoRevisar(sinRed = true).cuerpo).doesNotContain("venta normal")
-    }
-
-    @Test
-    fun salirDuranteAbriendoNoPierdeRevisar() = runTest {
-        // #5: el pendiente se guarda ANTES del POST: salir durante «Abriendo…» (se cancela la espera) no pierde «Revisar».
-        val revisiones = RevisionesDeYaLlego()
-        val g = guardado()
-        conGuardados(g)
-        coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        val vm1 = vm(revisiones)
-
-        val toque = launch(dispatcher) { vm1.yaLlego(g) }
-        vm1.pantallaVisible()
-        assertThat(vm1.ui.value.aviso).isNull() // mientras sale, no se ofrece «Revisar»
-        toque.cancel() // la cajera volvió al Inicio
-
-        val vm2 = vm(revisiones)
-        vm2.pantallaVisible()
-        assertThat(vm2.ui.value.aviso!!.guardadoId).isEqualTo("g1")
-        assertThat(vm2.ui.value.aviso!!.revisar).isTrue()
     }
 
     @Test
@@ -2514,8 +2377,8 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun avisoDeOtroFolioNoBorraLaRevision() = runTest {
-        // Regresión 1: el aviso específico de B (saldo sin confirmar) no hace que A pierda su «Revisar» cuando falla su lector.
+    fun avisoDeOtroFolioNoTapaElDeSinConfirmar() = runTest {
+        // Regresión 1: el aviso específico de B (saldo sin confirmar) no se toma por el de A: cuando falla el lector de A, A avisa lo suyo.
         val a = guardado("gA", folio = "A111")
         val b = folio("oB", folio = "B222", nombre = null, total = "50.00")
         conGuardados(a, porPagar = listOf(b))
@@ -2524,8 +2387,7 @@ class PorPagarViewModelTest {
         coEvery { folios.yaLlego("v1", "gA", null, null) } returns ResultadoYaLlego.Cobrar("oA", "A111")
         coEvery { folios.listar("v1", false) } returns
             Result.success(pagina(porPagar = listOf(folio("oA", folio = "A111", nombre = null, total = "84.00"), b)))
-        val revisiones = RevisionesDeYaLlego()
-        val vm = vm(revisiones)
+        val vm = vm()
         val lector = CompletableDeferred<Boolean>()
 
         val toque = launch(dispatcher) { vm.yaLlego(a) { lector.await() } }
@@ -2534,8 +2396,8 @@ class PorPagarViewModelTest {
         lector.complete(false)
         toque.join()
 
-        assertThat(revisiones.de("gA")).isNotNull()
-        assertThat(vm.ui.value.aviso!!.guardadoId).isEqualTo("gA")
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Folio A111")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
     }
 
     @Test
@@ -2557,6 +2419,168 @@ class PorPagarViewModelTest {
 
         respuesta.complete(ResultadoCancelarGuardado.CANCELADO)
         assertThat(vm.ui.value.ocupados).isEmpty()
+    }
+
+    // endregion
+    // region — Rumbo A (founder, 5-dic): el SERVIDOR decide el guardado; la terminal no recuerda «Revisar» ni el total confirmado
+
+    @Test
+    fun sinRespuestaAvisaYElSiguienteToqueVaSinCuerpoAlMismoGuardado() = runTest {
+        // El aviso dice qué hacer, con «Entendido» (sin «Revisar»); nada queda ocupado, la tarjeta vuelve a decir «Ya llegó» y el siguiente
+        // toque manda el MISMO guardado sin cuerpo (el SERVIDOR contesta dónde quedó).
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returnsMany listOf(ResultadoYaLlego.SinRespuesta, cobrar)
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        val aviso = vm.ui.value.aviso!!
+        assertThat(aviso.titulo).isEqualTo("Folio W4K7")
+        assertThat(aviso.cuerpo).isEqualTo(sinConfirmar)
+        assertThat(aviso.boton).isEqualTo("Entendido")
+        assertThat(aviso.irAPorEntregar).isFalse()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        assertThat(vm.ui.value.yaLlegoDe).isNull()
+        assertThat(vm.ui.value.puedeYaLlego).isTrue()
+        assertThat(textoDeYaLlego(g, vm.ui.value)).isEqualTo("Ya llegó")
+
+        vm.cerrarAviso()
+        assertThat(vm.ui.value.aviso).isNull()
+        assertThat(vm.yaLlego(g)!!.orderId).isEqualTo("o1")
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null) }
+        coVerify(exactly = 2) { folios.yaLlego(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun cobrarConfirmadoConRespuestaPerdidaElSiguienteVaSinCuerpo() = runTest {
+        // La caja confirmó «Cobrar $90.00» y se perdió la respuesta. El siguiente «Ya llegó» va SIN cuerpo: si el SERVIDOR vuelve a cotizar,
+        // otra vez el diálogo (nunca se cobra sin confirmar); si otra caja ya lo pasó a cuenta (`YA_LLEGO` + `POR_PAGAR`), abre ESE folio.
+        val g = guardado()
+        conGuardados(g)
+        val cambio = ResultadoYaLlego.CambioDeTotal(antes = "84.00", ahora = "90.00", quitar = listOf("PUNTOS"), fichaInactiva = false)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returnsMany listOf(cambio, cambio, cobrar)
+        coEvery { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS")) } returns ResultadoYaLlego.SinRespuesta
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta(falta = "90.00"))))
+        val vm = vm()
+        var abrio = false
+
+        vm.yaLlego(g)
+        assertThat(vm.cobrarConElTotalNuevo(vm.ui.value.cambioDeTotal!!) { abrio = true; true }).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
+        assertThat(vm.ui.value.cambioDeTotal).isNull()
+        vm.cerrarAviso()
+
+        assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.cambioDeTotal).isEqualTo(CambioPendiente(g, cambio))
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+        vm.noCobrarElTotalNuevo()
+
+        val apertura = vm.yaLlego(g) { abrio = true; true }
+        assertThat(apertura!!.orderId).isEqualTo("o1")
+        assertThat(apertura.initialAmount).isEqualTo("90.00")
+        assertThat(abrio).isTrue()
+        coVerify(exactly = 3) { folios.yaLlego("v1", "g1", null, null) }
+        coVerify(exactly = 1) { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS")) }
+    }
+
+    @Test
+    fun falloAntesDeAbrirConAvisoDeReintentoAvisaSinConfirmarYElEspecificoSeQueda() = runTest {
+        // La cuenta nació pero la libreta de la terminal no se dejó leer: el aviso de reintento («No se pudo revisar el folio») lo
+        // reemplaza el de sin confirmar, que sí dice cómo reintentar. «Cobrar» de «Por pagar» no cambia.
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        coEvery { libreta.hayDineroEnJuegoDeLaVenta("o1") } throws IllegalStateException("libreta ilegible")
+        val vm = vm()
+        var abrio = false
+
+        assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Folio W4K7")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
+        assertThat(vm.ui.value.ocupados).isEmpty()
+
+        vm.cerrarAviso()
+        assertThat(vm.cobrar(cuenta())).isNull()
+        assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.noSePudoRevisar(sinRed = false))
+
+        // Un aviso específico (efectivo de esa cuenta que espera a un gerente) gana: no se tapa.
+        vm.cerrarAviso()
+        coEvery { libreta.hayDineroEnJuegoDeLaVenta("o1") } returns false
+        coEvery { cola.hayCobroSinRegistrar("v1", "o1") } returns true
+        assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
+        assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.COBRO_SIN_REGISTRAR)
+        assertThat(abrio).isFalse()
+    }
+
+    @Test
+    fun permisoQuitadoEnLaEsperaDiceSinPermiso() = runTest {
+        // En la espera le quitaron `payments:create` (la pantalla lo volvió a leer): se dice eso, nunca «vuelve a tocar «Ya llegó»».
+        val g = guardado()
+        conGuardados(g)
+        var puedeCobrar = true
+        coEvery { permisos.hasPermission("payments:create") } answers { puedeCobrar }
+        var vista: PorPagarViewModel? = null
+        coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers {
+            puedeCobrar = false
+            vista!!.pantallaVisible()
+            ResultadoYaLlego.SinRespuesta
+        }
+        val vm = vm().also { vista = it }
+
+        assertThat(vm.yaLlego(g)).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        assertThat(vm.ui.value.puedeYaLlego).isFalse()
+
+        // Igual si la cuenta ya nació y le quitan el permiso mientras se prepara el lector (que no abre).
+        puedeCobrar = true
+        vm.pantallaVisible()
+        vm.cerrarAviso()
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
+        assertThat(vm.yaLlego(g) { puedeCobrar = false; vm.pantallaVisible(); false }).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+    }
+
+    @Test
+    fun volverTrasSinRespuestaNoReponeNada() = runTest {
+        // Ni «Entendido» y volver, ni otra pantalla, ni salir durante «Abriendo…» reponen un aviso: no hay «Revisar» ni memoria.
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinRespuesta
+        val vm1 = vm()
+        vm1.yaLlego(g)
+        vm1.cerrarAviso()
+        vm1.pantallaVisible()
+        assertThat(vm1.ui.value.aviso).isNull()
+
+        val vm2 = vm()
+        vm2.pantallaVisible()
+        assertThat(vm2.ui.value.aviso).isNull()
+        assertThat(textoDeYaLlego(g, vm2.ui.value)).isEqualTo("Ya llegó")
+
+        coEvery { folios.yaLlego("v1", "g1", null, null) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val toque = launch(dispatcher) { vm2.yaLlego(g) }
+        assertThat(textoDeYaLlego(g, vm2.ui.value)).isEqualTo("Abriendo…")
+        toque.cancel() // la cajera volvió al Inicio
+        assertThat(vm2.ui.value.ocupados).isEmpty()
+
+        val vm3 = vm()
+        vm3.pantallaVisible()
+        assertThat(vm3.ui.value.aviso).isNull()
+        assertThat(textoDeYaLlego(g, vm3.ui.value)).isEqualTo("Ya llegó")
+    }
+
+    @Test
+    fun ningunaSalidaSinConfirmarInvitaACobrarComoVentaNueva() {
+        // La cuenta pudo nacer: el aviso de sin confirmar nunca invita a cobrarlo como venta (nueva o normal).
+        assertThat(sinConfirmar).doesNotContain("venta")
+        assertThat(TextosPorPagar.NO_SE_PUDO_CONFIRMAR_LLEGADA).doesNotContain("venta")
+        assertThat(TextosPorPagar.POR_PAGAR).isEqualTo("Por pagar") // la sección que nombra el aviso se llama así en la terminal
     }
 
     // endregion

@@ -1650,7 +1650,7 @@ fun AppNavigation(
             val porPagarViewModel: com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel = hiltViewModel()
             // Volvió de un cobro que terminó: se ve la lista (el folio ya pasó a «Por entregar»), no el folio cobrado.
             // Suspende hasta abrir el cobro: «Cobrar» sigue ocupado mientras se prepara el lector. true = la pantalla de cobro SÍ se abrió
-            // («Ya llegó» conserva su «Revisar» si el lector no se inicializó).
+            // (si el lector no se inicializó, «Ya llegó» avisa que no se pudo confirmar).
             val abrirCobroDelFolio: suspend (com.jaac.avoqado_tpv.features.onlineorders.presentation.AperturaDeCobro) -> Boolean = abrir@{ apertura ->
                     if (!awaitPaxPaymentReady(context, initializationManager, "Folio payment")) return@abrir false
                     // Un segundo toque mientras se preparaba el lector no abre otro cobro.

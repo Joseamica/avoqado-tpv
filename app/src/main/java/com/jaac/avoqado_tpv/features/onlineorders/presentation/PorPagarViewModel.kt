@@ -278,8 +278,8 @@ object TextosPorPagar {
     const val CAMBIO_UN_PRECIO = "cambió un precio"
     const val NO_COBRAR = "No cobrar"
     const val YA_NO_ESTA_EN_LA_LISTA = "Este pedido ya no está en la lista"
-    const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó"
-    const val REVISAR = "Revisar"
+    /** Rumbo A (founder, 5-dic): igual en ANDROID. La pestaña de folios de la terminal se llama «Por pagar» ([POR_PAGAR]). */
+    const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
     const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede cobrar pedidos en línea"
     const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos"
     const val CLIENTA_YA_CANCELO = "La clienta ya lo había cancelado"
@@ -293,9 +293,11 @@ object TextosPorPagar {
     fun folioYaEnPorPagar(folio: String) = "El folio $folio ya está en «Por pagar»: cóbralo desde ahí"
     /** Un rechazo del SERVIDOR: nunca su texto crudo ni «cóbralo como venta nueva» (la cuenta pudo nacer). */
     fun noSePudoAbrir(folio: String) = "No se pudo abrir el pedido $folio: intenta de nuevo"
-    /** «Ya llegó» sin respuesta (o la relectura de su cuenta no contestó a tiempo): «Revisar» vuelve a preguntar por ESE guardado. */
-    fun noSePudoConfirmarLlegada(folio: String, guardadoId: String) =
-        AvisoDeFolio(tituloFolio(folio), NO_SE_PUDO_CONFIRMAR_LLEGADA, boton = REVISAR, revisar = true, guardadoId = guardadoId)
+    /**
+     * «Ya llegó» que no sabe cómo quedó (sin respuesta, la relectura de su cuenta no contestó a tiempo, o algo falló antes de abrir el
+     * cobro): con «Entendido», como todos. La terminal no recuerda nada: el SERVIDOR contesta dónde quedó al volver a tocar «Ya llegó».
+     */
+    fun noSePudoConfirmarLlegada(folio: String) = AvisoDeFolio(tituloFolio(folio), NO_SE_PUDO_CONFIRMAR_LLEGADA)
 }
 
 /** Un diálogo con un solo botón. [irAPorEntregar]: al cerrarlo se vuelve a la lista, sin búsqueda, para ver «Por entregar». */
@@ -304,12 +306,8 @@ data class AvisoDeFolio(
     val cuerpo: String,
     val boton: String = TextosPorPagar.ENTENDIDO,
     val irAPorEntregar: Boolean = false,
-    /** «Ya llegó» sin respuesta: el botón es «Revisar» ([PorPagarViewModel.revisar]), que manda lo MISMO con el mismo `guardadoId`. */
-    val revisar: Boolean = false,
-    /** Con [revisar]: el guardado de ESTE aviso (su «Revisar» manda sólo ése, nunca el de otro «Ya llegó» posterior). */
-    val guardadoId: String? = null,
     /** Dice exactamente dónde quedó la cuenta (ya pagada, dinero sin registrar, otro cobro abierto): si lo da el cobro de un «Ya llegó»,
-     *  ya no hay «Revisar» de ese guardado. */
+     *  se queda; uno que no lo dice (reintentar, venció, ya no está) cede a «No se pudo confirmar si ya llegó…». */
     val especifico: Boolean = irAPorEntregar,
 )
 
@@ -405,9 +403,6 @@ class PorPagarViewModel @Inject constructor(
     // Parte 2 (P2): el cobro con saldo guardado en el aparato, y lo que se hace cuando un folio queda pagado.
     private val saldo: com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository,
     private val despuesDeCobrar: com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio,
-    // «Revisar» de «Ya llegó» que sobrevive a salir de la pantalla (singleton de la app).
-    private val revisiones: com.jaac.avoqado_tpv.features.onlineorders.data.RevisionesDeYaLlego =
-        com.jaac.avoqado_tpv.features.onlineorders.data.RevisionesDeYaLlego(),
 ) : ViewModel() {
 
     private data class Local(
@@ -557,14 +552,7 @@ class PorPagarViewModel @Inject constructor(
         vigia.sondearYa()
         leerPermisos()
         leerSaldosPendientes()
-        // Un «Ya llegó» sin confirmar sigue con su «Revisar» aunque se haya tocado «Entendido» o salido de la pantalla.
-        storage.getVenueId()?.takeIf { it.isNotBlank() }?.let { revisiones.ultima(it) }?.let { p ->
-            local.update { l ->
-                // Mientras sale (su pendiente ya está guardado) no se ofrece «Revisar»: lo dice la respuesta.
-                if (l.aviso != null || l.cambioDeTotal != null || LLAVE_YA_LLEGO in l.ocupados) l
-                else l.copy(aviso = TextosPorPagar.noSePudoConfirmarLlegada(p.guardado.folio, p.guardado.guardadoId))
-            }
-        }
+        // Rumbo A: nada de «Ya llegó» se repone al volver (no hay «Revisar» ni memoria): la tarjeta, si sigue viva, dice «Ya llegó».
         // Parte 2: si se volvió del saldo con el cobro en duda, el folio abierto lo comprueba otra vez.
         local.value.seleccionado?.let { revisarSaldo(it) }
     }
@@ -620,33 +608,28 @@ class PorPagarViewModel @Inject constructor(
         return cobrarFolio(folio, { abrir(it); true })
     }
 
-    // MARK: «Se prepara al llegar»: «Ya llegó», cambio de total, «Revisar», cancelar y búsqueda en el SERVIDOR
+    // MARK: «Se prepara al llegar»: «Ya llegó», cambio de total, cancelar y búsqueda en el SERVIDOR
+    // Rumbo A (founder, 5-dic): el SERVIDOR es la única verdad del guardado. «Ya llegó» es idempotente por `guardadoId` (si ya lo convirtió,
+    // contesta `YA_LLEGO` con su folio y su estado), así que la terminal no recuerda nada: ni «Revisar», ni el total confirmado.
 
     /**
-     * «Ya llegó» (nunca se encola: sin red el botón está en gris). Si la cuenta ya existe, se cobra como «Cobrar» de hoy, en el mismo
-     * orden, y [abrir] es el mismo de «Cobrar». La llave [LLAVE_YA_LLEGO] deja el botón en «Abriendo…» hasta que [abrir] regresa (lector
-     * listo) o sale un aviso. El POST usa el tope de 25 s del cliente HTTP; sólo la relectura lleva [TOPE_RELECTURA_MS].
+     * «Ya llegó» (nunca se encola: sin red el botón está en gris). Va SIEMPRE sin cuerpo. Si la cuenta ya existe, se cobra como «Cobrar»
+     * de hoy, en el mismo orden, y [abrir] es el mismo de «Cobrar». La llave [LLAVE_YA_LLEGO] deja el botón en «Abriendo…» hasta que
+     * [abrir] regresa (lector listo) o sale un aviso. El POST usa el tope de 25 s del cliente HTTP; sólo la relectura lleva
+     * [TOPE_RELECTURA_MS].
      */
     suspend fun yaLlego(g: Guardado, abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? = mandarYaLlego(g, abrir)
 
-    /** El «Revisar» del aviso «No se pudo confirmar si ya llegó»: lo MISMO, con el mismo `guardadoId`. Sin red o sin nada que revisar, nada. */
-    suspend fun revisar(abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? {
-        // El guardado de ESTE aviso, con el último cuerpo que se le mandó (total aceptado y lo que se quitó).
-        val id = local.value.aviso?.takeIf { it.revisar }?.guardadoId ?: return null
-        val p = revisiones.de(id) ?: return null
-        return mandarYaLlego(p.guardado, abrir)
-    }
-
     /**
      * «Cobrar $90.00»: el MISMO «Ya llegó» con el total que vio la caja (el texto `ahora` tal cual) y lo que se quita. [mostrado] es lo
-     * que enseñaba el diálogo: si ya no es el pendiente (otro guardado u otra cotización), no se confirma nada. Lo confirmado queda como
-     * el cuerpo de ese guardado: su «Ya llegó» y su «Revisar» lo vuelven a mandar.
+     * que enseñaba el diálogo: si ya no es el pendiente (otro guardado u otra cotización), no se confirma nada. Lo confirmado no se
+     * recuerda: si la respuesta se pierde, el siguiente «Ya llegó» va sin cuerpo y, si el SERVIDOR vuelve a cotizar, sale otra vez el
+     * diálogo (nunca se cobra sin confirmar).
      */
     suspend fun cobrarConElTotalNuevo(mostrado: CambioPendiente, abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? {
         val pendiente = local.value.cambioDeTotal?.takeIf { it == mostrado } ?: return null
         if (!puedeMandarYaLlego()) return null
-        revisiones.confirmar(pendiente.guardado.guardadoId, com.jaac.avoqado_tpv.features.onlineorders.data.RevisionesDeYaLlego.Cuerpo(pendiente.cambio.ahora, pendiente.cambio.quitar))
-        return mandarYaLlego(pendiente.guardado, abrir)
+        return mandarYaLlego(pendiente.guardado, abrir, totalAceptado = pendiente.cambio.ahora, quitar = pendiente.cambio.quitar)
     }
 
     fun noCobrarElTotalNuevo() = local.update { it.copy(cambioDeTotal = null) }
@@ -655,11 +638,17 @@ class PorPagarViewModel @Inject constructor(
 
     /**
      * Un solo «Ya llegó» en vuelo por pantalla ([LLAVE_YA_LLEGO], del toque hasta que el cobro se abre o sale un aviso): mientras, los
-     * demás «Ya llegó», «Revisar», «Cancelar pedido», el «Cobrar $X» del cambio de total y el «Cobrar» manual de TODO folio van en gris
-     * (el sondeo puede traer la cuenta nueva antes que la respuesta). El cuerpo es el último que la caja confirmó para ESTE guardado.
+     * demás «Ya llegó», «Cancelar pedido», el «Cobrar $X» del cambio de total y el «Cobrar» manual de TODO folio van en gris (el sondeo
+     * puede traer la cuenta nueva antes que la respuesta). Sin cuerpo, salvo el «Cobrar $X» del diálogo ([totalAceptado] y [quitar]).
      * [llaveTomada]: «Cancelar pedido» ya la tiene y se la pasa.
      */
-    private suspend fun mandarYaLlego(g: Guardado, abrir: suspend (AperturaDeCobro) -> Boolean, llaveTomada: Boolean = false): AperturaDeCobro? {
+    private suspend fun mandarYaLlego(
+        g: Guardado,
+        abrir: suspend (AperturaDeCobro) -> Boolean,
+        llaveTomada: Boolean = false,
+        totalAceptado: String? = null,
+        quitar: List<String>? = null,
+    ): AperturaDeCobro? {
         val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() }
         if (!llaveTomada && (venueId == null || !puedeMandarYaLlego() || llaveDeGuardado(g.guardadoId) in local.value.ocupados ||
                 !ocupar(LLAVE_YA_LLEGO))
@@ -667,28 +656,16 @@ class PorPagarViewModel @Inject constructor(
         local.update { it.copy(yaLlegoDe = g.guardadoId) }
         try {
             if (venueId == null) return null
-            val cuerpo = revisiones.cuerpo(g.guardadoId)
-            // Ya sale la petición: el aviso «Revisar» de ESTE guardado queda contestado por ella (si no sale nada, se queda), y el
-            // diálogo de cambio de total que había ya no aplica (si vuelve a cambiar, vuelve).
-            local.update { l ->
-                l.copy(
-                    aviso = l.aviso?.takeUnless { a -> a.revisar && a.guardadoId == g.guardadoId },
-                    cambioDeTotal = l.cambioDeTotal?.takeIf { c -> c.guardado.guardadoId != g.guardadoId },
-                )
-            }
-            // Antes del POST (Codex r2 #5): si la espera se corta (la cajera sale durante «Abriendo…»), «Revisar» sigue al volver. Se
-            // borra sólo con el cobro abierto o una respuesta definitiva.
-            revisiones.guardar(com.jaac.avoqado_tpv.features.onlineorders.data.RevisionesDeYaLlego.Pendiente(venueId, g))
-            return when (val r = folios.yaLlego(venueId, g.guardadoId, cuerpo?.totalAceptado, cuerpo?.quitar)) {
-                ResultadoYaLlego.SinRespuesta -> avisar(TextosPorPagar.noSePudoConfirmarLlegada(g.folio, g.guardadoId))
+            // Ya sale la petición: el diálogo de cambio de total que había ya no aplica (si vuelve a cambiar, vuelve).
+            local.update { l -> l.copy(cambioDeTotal = l.cambioDeTotal?.takeIf { c -> c.guardado.guardadoId != g.guardadoId }) }
+            return when (val r = folios.yaLlego(venueId, g.guardadoId, totalAceptado, quitar)) {
+                ResultadoYaLlego.SinRespuesta -> avisarLlegadaSinConfirmar(g.folio)
                 is ResultadoYaLlego.Cobrar -> cobrarLaCuenta(g, r, abrir)
                 is ResultadoYaLlego.CambioDeTotal -> {
-                    revisiones.quitar(g.guardadoId)
                     local.update { it.copy(cambioDeTotal = CambioPendiente(g, r)) }
                     null
                 }
                 else -> {
-                    revisiones.quitar(g.guardadoId)
                     if (r == ResultadoYaLlego.SinPermiso) local.update { it.copy(negadoYaLlego = true) }
                     avisar(avisoDeYaLlego(r, g.folio))
                 }
@@ -703,13 +680,13 @@ class PorPagarViewModel @Inject constructor(
 
     /** La cuenta ya existe: «Cobrar» de hoy con un folio mínimo (la relectura trae el de verdad), con tope sólo en la relectura. */
     private suspend fun cobrarLaCuenta(g: Guardado, r: ResultadoYaLlego.Cobrar, abrir: suspend (AperturaDeCobro) -> Boolean): AperturaDeCobro? {
-        // Cualquier falla antes de abrir el cobro: «No se pudo confirmar si ya llegó» con «Revisar» (nunca «cóbralo como venta normal»).
-        val revisar = TextosPorPagar.noSePudoConfirmarLlegada(r.folio, g.guardadoId)
-        if (vigia.estado.value.sinConexion) return avisar(revisar)
+        // Cualquier falla antes de abrir el cobro: «No se pudo confirmar si ya llegó…» (nunca «cóbralo como venta normal»). Se arma al
+        // fallar: si en la espera le quitaron el permiso, se dice eso.
+        val sinConfirmar = { avisoSinConfirmar(r.folio) }
+        if (vigia.estado.value.sinConexion) return avisar(sinConfirmar())
         // La llave de la cuenta desde que se conoce: el «Cobrar» manual del mismo folio queda en gris hasta que esto termine. Si ya la
         // tiene un «Cobrar» de «Por pagar» en curso, ése la cobra.
         if (!ocupar(r.orderId)) {
-            revisiones.olvidar(g.guardadoId)
             return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(r.folio), TextosPorPagar.folioYaEnPorPagar(r.folio), especifico = true))
         }
         val cuenta = Folio(
@@ -717,13 +694,15 @@ class PorPagarViewModel @Inject constructor(
             creadoEn = null, venceEn = null, total = java.math.BigDecimal.ZERO, falta = java.math.BigDecimal.ZERO, estadoDePago = null,
             necesitaImprimir = false, productos = emptyList(),
         )
-        var ultimo: AvisoDeFolio? = null
-        val apertura = cobrarFolio(cuenta, abrir, siFalla = revisar, llaveTomada = true) { ultimo = it }
-        // Abierto, o ESTE cobro dijo dónde quedó la cuenta (pagada, dinero sin registrar, otro cobro): ya no hay nada que revisar. Un aviso
-        // de otro folio que esté en pantalla no cuenta (Codex r2, regresión 1).
-        if (apertura != null || ultimo?.especifico == true) revisiones.olvidar(g.guardadoId)
-        return apertura
+        return cobrarFolio(cuenta, abrir, siFalla = sinConfirmar, llaveTomada = true)
     }
+
+    /** Toda salida de «Ya llegó» que no sabe cómo quedó. Si en la espera le quitaron el permiso (la pantalla lo relee), se dice eso. */
+    private fun avisoSinConfirmar(folio: String): AvisoDeFolio =
+        if (puedeYaLlego(local.value)) TextosPorPagar.noSePudoConfirmarLlegada(folio)
+        else AvisoDeFolio(TextosPorPagar.tituloFolio(folio), TextosPorPagar.SIN_PERMISO_YA_LLEGO)
+
+    private fun avisarLlegadaSinConfirmar(folio: String): AperturaDeCobro? = avisar(avisoSinConfirmar(folio))
 
     /** «Cancelar pedido» (sin dinero: el guardado no tiene cuenta). Sólo el SERVIDOR sabe si la clienta ya había llegado. */
     fun cancelarGuardado(g: Guardado, abrir: suspend (AperturaDeCobro) -> Boolean = { true }) {
@@ -742,11 +721,10 @@ class PorPagarViewModel @Inject constructor(
                 local.update { it.copy(ocupados = it.ocupados - llave) }
             }
             // Ya había llegado a caja y esta caja puede cobrar: el «Ya llegó» del MISMO guardado dice dónde quedó (sigue su fila). Si hay
-            // otro «Ya llegó» saliendo, o sin red, queda su «Revisar».
+            // otro «Ya llegó» saliendo, o sin red, el aviso de sin confirmar (tocar «Ya llegó» otra vez es seguro).
             if (r == ResultadoCancelarGuardado.YA_LLEGO && puedeYaLlego(local.value)) {
                 if (vigia.estado.value.sinConexion || !ocupar(LLAVE_YA_LLEGO)) {
-                    revisiones.guardar(com.jaac.avoqado_tpv.features.onlineorders.data.RevisionesDeYaLlego.Pendiente(venueId, g))
-                    avisar(TextosPorPagar.noSePudoConfirmarLlegada(g.folio, g.guardadoId))
+                    avisarLlegadaSinConfirmar(g.folio)
                 } else {
                     mandarYaLlego(g, abrir, llaveTomada = true)
                 }
@@ -843,16 +821,16 @@ class PorPagarViewModel @Inject constructor(
     }
 
     /**
-     * [siFalla]: sólo «Ya llegó» y «Revisar» (con su llave de la cuenta ya tomada, [llaveTomada]): la relectura lleva tope y cualquier
-     * falla antes de abrir el cobro (sin red, la cuenta no aparece, el lector no abrió) deja ese aviso. «Cobrar» de hoy no cambia. El tope
-     * cubre la relectura, nunca el saldo ni la cola. [abrir] dice si la pantalla de cobro SÍ se abrió.
+     * [siFalla]: sólo «Ya llegó» (con su llave de la cuenta ya tomada, [llaveTomada]); se arma al fallar. La relectura lleva tope y
+     * cualquier falla antes de abrir el cobro (sin red, la cuenta no aparece, «venció», no se pudo leer, el lector no abrió) deja ese
+     * aviso; uno específico de ESTE cobro (ya pagada, dinero de la cuenta sin registrar, cobro con saldo) se queda. «Cobrar» de hoy no
+     * cambia. El tope cubre la relectura, nunca el saldo ni la cola. [abrir] dice si la pantalla de cobro SÍ se abrió.
      */
     private suspend fun cobrarFolio(
         folio: Folio,
         abrir: suspend (AperturaDeCobro) -> Boolean,
-        siFalla: AvisoDeFolio? = null,
+        siFalla: (() -> AvisoDeFolio)? = null,
         llaveTomada: Boolean = false,
-        alTerminar: (AvisoDeFolio?) -> Unit = {},
     ): AperturaDeCobro? {
         val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() }
         if (!llaveTomada) {
@@ -860,11 +838,11 @@ class PorPagarViewModel @Inject constructor(
             if (vigia.estado.value.sinConexion || venueId == null || LLAVE_YA_LLEGO in local.value.ocupados) return null
             if (!ocupar(folio.orderId)) return null
         }
-        // El último aviso que dio ESTE cobro (no el que esté en pantalla, que puede ser de otro folio).
-        var ultimo: AvisoDeFolio? = null
-        val di: (AvisoDeFolio) -> AperturaDeCobro? = { ultimo = it; avisar(it) }
+        // Cada aviso de ESTE cobro (no el que esté en pantalla, que puede ser de otro folio). Con [siFalla], el que no dice dónde quedó la
+        // cuenta que acaba de nacer cede al de sin confirmar.
+        val di: (AvisoDeFolio) -> AperturaDeCobro? = { a -> avisar(if (siFalla == null || a.especifico) a else siFalla()) }
         try {
-            if (venueId == null || vigia.estado.value.sinConexion) return siFalla?.let(di)
+            if (venueId == null || vigia.estado.value.sinConexion) return siFalla?.let { avisar(it()) }
             // Parte 2: un cobro con saldo de este folio guardado en el aparato se comprueba primero (misma llave); con cualquier
             // desenlace se avisa y NO se sigue a cobrar en el mismo toque (lo que falta cambió, o no se sabe si ya se cobró).
             comprobarSaldo(folio)?.let { return di(it) }
@@ -873,19 +851,17 @@ class PorPagarViewModel @Inject constructor(
             val apertura = if (siFalla == null) {
                 releer(venueId, folio, pagadoConSaldo[folio.orderId], di)
             } else {
-                // La relectura de «Ya llegó», con tope: sin respuesta a tiempo (o sin red) no se sabe dónde quedó la cuenta que acaba de
-                // nacer. Sólo «ya pagada, en «Por entregar»» es una respuesta; no aparecer, «venció» o no poder leer, no: «Revisar».
+                // La relectura de «Ya llegó», con tope: sin respuesta a tiempo no se sabe dónde quedó la cuenta que acaba de nacer.
                 var contesto = false
                 val leida = withTimeoutOrNull(TOPE_RELECTURA_MS) { releer(venueId, folio, pagadoConSaldo[folio.orderId], di).also { contesto = true } }
-                if (leida == null && (!contesto || ultimo?.irAPorEntregar != true)) di(siFalla)
+                if (!contesto) return avisar(siFalla())
                 leida
             }
             if (apertura == null || abrir(apertura)) return apertura
-            siFalla?.let(di)
+            siFalla?.let { avisar(it()) }
             return null
         } finally {
             local.update { it.copy(ocupados = it.ocupados - folio.orderId) }
-            alTerminar(ultimo)
         }
     }
 
@@ -1398,7 +1374,7 @@ private val HORA = DateTimeFormatter.ofPattern("HH:mm")
 
 fun hora(instante: Instant, zona: ZoneId): String = HORA.format(instante.atZone(zona))
 
-/** Lo más que espera la RELECTURA de «Ya llegó» y «Revisar» (no el POST, que ya tiene el tope de 25 s del cliente HTTP). */
+/** Lo más que espera la RELECTURA de «Ya llegó» (no el POST, que ya tiene el tope de 25 s del cliente HTTP). */
 const val TOPE_RELECTURA_MS = 30_000L
 
 /** «Cobrar» de este folio está en gris: ya hay algo en curso con él. */

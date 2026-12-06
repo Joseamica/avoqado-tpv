@@ -143,11 +143,10 @@ fun PorPagarScreen(
         onCerrarAviso = viewModel::cerrarAviso,
         onToastMostrado = viewModel::toastMostrado,
         onAbrirYCobrar = viewModel::abrirYCobrar,
-        // «Se prepara al llegar»: cada cobro que nace abre el mismo cobro de hoy (`onCobrar`), también tras «Revisar» o un cancelar que dice «ya llegó».
+        // «Se prepara al llegar»: cada cobro que nace abre el mismo cobro de hoy (`onCobrar`), también tras un cancelar que dice «ya llegó».
         onYaLlego = { g -> scope.launch { viewModel.yaLlego(g, onCobrar) } },
         onCancelarGuardado = { g -> viewModel.cancelarGuardado(g, onCobrar) },
         onCargarMasAlLlegar = viewModel::cargarMasAlLlegar,
-        onRevisar = { scope.launch { viewModel.revisar(onCobrar) } },
         // El diálogo manda el cambio que ENSEÑA: si ya no es el pendiente, no se confirma nada.
         onCobrarConElTotalNuevo = { mostrado -> scope.launch { viewModel.cobrarConElTotalNuevo(mostrado, onCobrar) } },
         onNoCobrarElTotalNuevo = viewModel::noCobrarElTotalNuevo,
@@ -177,7 +176,6 @@ internal fun PorPagarContenido(
     onYaLlego: (Guardado) -> Unit,
     onCancelarGuardado: (Guardado) -> Unit,
     onCargarMasAlLlegar: () -> Unit,
-    onRevisar: () -> Unit,
     onCobrarConElTotalNuevo: (CambioPendiente) -> Unit,
     onNoCobrarElTotalNuevo: () -> Unit,
 ) {
@@ -224,20 +222,9 @@ internal fun PorPagarContenido(
             title = { Text(aviso.titulo) },
             text = { Text(aviso.cuerpo) },
             confirmButton = {
-                if (aviso.revisar) {
-                    // «Revisar» vuelve a preguntar; sin red, en gris y diciéndolo (nunca escondido).
-                    val sinRed = ui.folios.sinConexion
-                    Column(horizontalAlignment = Alignment.End) {
-                        TextButton(onClick = onRevisar, enabled = !sinRed && !yaLlegoEnVuelo(ui), modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
-                        if (sinRed) Text(TextosPorPagar.NECESITA_CONEXION, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
-                }
+                // Un solo botón para todos, también «No se pudo confirmar si ya llegó…» (Rumbo A: sin «Revisar»).
+                TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
             },
-            dismissButton = if (aviso.revisar) {
-                { TextButton(onClick = onCerrarAviso, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.ENTENDIDO) } }
-            } else null,
         )
     }
 
@@ -1055,7 +1042,7 @@ private fun uiDePrueba(sinConexion: Boolean = false, seleccionado: Folio? = null
 private fun Previa(ui: PorPagarUi) = AvoqadoTheme(darkTheme = true) {
     PorPagarContenido(
         ui, AHORA_PREVIA.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {}, onRevisar = {},
+        onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {},
         onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {},
     )
 }
@@ -1118,6 +1105,11 @@ private fun PreviaAlLlegar() {
     )
 }
 
+/** Rumbo A: «Ya llegó» que no se pudo confirmar, en la PAX (360×640): el texto largo parte en renglones y sólo trae «Entendido». */
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviaLlegadaSinConfirmar() = Previa(uiDePrueba().copy(aviso = TextosPorPagar.noSePudoConfirmarLlegada("W4K7")))
+
 /** Sin red: «Saldo o tarjeta de regalo» en gris con «Necesita conexión». */
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
@@ -1125,7 +1117,7 @@ private fun PreviaFolioSinRedClara() = AvoqadoTheme(darkTheme = false) {
     PorPagarContenido(
         uiDePrueba(sinConexion = true, seleccionado = folioDePrueba("W7K3P", "Ana", "134.00")).copy(puedeUsarSaldo = true),
         AHORA_PREVIA.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-        onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {}, onRevisar = {},
+        onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {},
         onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {},
     )
 }

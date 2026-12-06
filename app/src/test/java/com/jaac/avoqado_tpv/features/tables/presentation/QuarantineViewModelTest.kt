@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -13,7 +14,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -59,7 +59,7 @@ class QuarantineViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun createViewModel(): QuarantineViewModel = QuarantineViewModel(

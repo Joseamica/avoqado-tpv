@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
@@ -24,7 +25,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -73,7 +73,7 @@ class TablesViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun createViewModel(): TablesViewModel = TablesViewModel(

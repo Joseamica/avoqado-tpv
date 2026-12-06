@@ -94,6 +94,22 @@ jobs:
         with:
           cache-read-only: true
 
+      # D4 (6-dic): Robolectric baja en cada corrida sus piezas de Android (android-all-instrumented, cientos de MB) de
+      # Maven Central, y Maven Central a veces le contesta 429 al CI: tumba ~1,400 pruebas de golpe (10 de 200 corridas
+      # de ci.yml, 21-nov a 6-dic). Guardadas aquí, Robolectric ya no las pide. La llave sólo cambia con la versión de
+      # Robolectric o con los SDK que piden las pruebas.
+      - name: Llave de las piezas de Robolectric
+        id: robolectric
+        run: |
+          echo "llave=$( { grep -ohE 'org\.robolectric:robolectric:[0-9.]+' */build.gradle.kts; git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*'; } | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Piezas de Robolectric guardadas
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ steps.robolectric.outputs.llave }}
+          restore-keys: robolectric-
+
       # Puerta: si una prueba de la app de campo truena, no se produce ningún APK.
       - name: Pruebas de la app de campo (puerta)
         run: ./gradlew :campo:testDebugUnitTest

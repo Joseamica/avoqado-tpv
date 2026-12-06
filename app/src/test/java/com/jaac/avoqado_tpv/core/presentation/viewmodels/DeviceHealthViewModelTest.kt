@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.viewmodels
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.network.AvoqadoUpdateInfo
@@ -23,7 +24,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -98,7 +98,7 @@ class DeviceHealthViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
         unmockkAll()
     }
 

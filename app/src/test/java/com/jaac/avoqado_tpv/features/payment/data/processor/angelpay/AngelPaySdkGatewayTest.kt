@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.processor.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.angelpay.angelpaysdk.AngelPaySDK
 import com.angelpay.angelpaysdk.models.MerchantSummary
 import io.mockk.Called
@@ -9,7 +10,6 @@ import io.mockk.unmockkAll
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.test.resetMain
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
@@ -637,7 +637,7 @@ class AngelPayPublicPrinterTest {
         } finally {
             callbacks.toList().forEach { it.onPrintResult(-1005) }
             vm.viewModelScope.cancel()
-            kotlinx.coroutines.Dispatchers.resetMain()
+            soltarMain()
         }
     }
 

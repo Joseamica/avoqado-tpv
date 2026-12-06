@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
@@ -48,7 +49,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.MediaType.Companion.toMediaType
@@ -127,7 +127,7 @@ class CobroDeVentaLocalTest {
         vm.viewModelScope.cancel()
         db.close()
         unmockkAll()
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun seleccionar(v: VentaLocal, propina: String = "0.00") {

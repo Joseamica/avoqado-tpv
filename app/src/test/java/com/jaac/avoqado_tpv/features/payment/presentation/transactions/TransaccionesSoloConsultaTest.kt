@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.transactions
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
@@ -16,7 +17,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -45,7 +45,7 @@ class TransaccionesSoloConsultaTest {
     }
 
     @After fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     @Test fun `abrir la pantalla con una referencia ya no devuelve ni cancela nada`() = runTest(dispatcher) {

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -37,7 +38,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -148,7 +148,7 @@ class AngelPayWatchdogTest {
     @After
     fun tearDown() {
         unmockkAll()
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun createViewModel(): AngelPayPaymentViewModel = AngelPayPaymentViewModel(

@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Fixed**
+- **Pruebas que tronaban al azar en el CI (sólo pruebas y CI; D4, tarjeta hz:23731050:D4)**: dos causas, medidas en 200 corridas de `ci.yml` (21-nov → 6-dic). (1) Robolectric bajaba de Maven Central sus piezas de Android y Maven Central contestaba 429: ~1,400 pruebas caían de golpe (10 corridas). `ci.yml`, `signed-builds.yml` y `campo-release.yml` ahora las guardan con `actions/cache`. (2) Un ViewModel ya cerrado volvía de un hilo de IO cuando el `@After` ya había quitado `Dispatchers.Main`, y tronaba la prueba siguiente con «Dispatchers.Main was accessed…» (2 corridas; antes se arregló clase por clase: D4 del PR #33, D15 y D35). Ahora todas las pruebas sueltan Main con `soltarMain()` (`MainDispatcherRule.kt`): en las de JVM deja un Main que manda a `Dispatchers.Default`; en las de Robolectric hace lo de siempre. `SoltarMainTest` fija ese orden con candados. Ninguna comprobación cambia; el APK tampoco.
+
 ---
 
 ## [2.23.0] - 2026-12-06

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import java.math.BigDecimal
 import android.content.Context
@@ -264,7 +265,7 @@ class AngelPayPaymentViewModelTest {
         try {
             esperarQueTerminenLosViewModels()
         } finally {
-            Dispatchers.resetMain()
+            soltarMain()
             unmockkAll()
         }
     }

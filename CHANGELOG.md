@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+---
+
+## [2.23.0] - 2026-12-06
+
 ### **Added**
 - **Pedidos en línea · la terminal ya no invita a «venta normal» con datos que pudieron quedarse viejos (Codex r3 y r4 de la terminal, rumbo A)**: «No encontramos» dice «Revisa que esté bien escrito. Si ya se pagó, búscalo en «Por entregar».»; un folio que ya no aparece en ninguna lista dice «Venció, se canceló o ya se entregó: revísalo en «Por entregar» antes de volver a cobrar.» (antes, con su hora pasada, decía «cóbralo como venta normal» aunque otra caja lo hubiera cobrado). «Este pedido ya venció» sólo sale con el folio todavía en la lista del SERVIDOR. Si le quitan el permiso de cobrar con «Cobrar $X» abierto, o mientras se relee la cuenta que «Ya llegó» acaba de crear, no se abre el cobro y se dice «Tu puesto ya no puede cobrar pedidos en línea».
 - **Pedidos en línea · la terminal lee los pedidos guardados «Se prepara al llegar» y sabe decir «Ya llegó» y «Cancelar pedido»** (pedir sin caja prendida, base de la TPV): toda lectura de «Pedidos por pagar» manda ya la cabecera `x-online-orders-al-llegar: 1` (con o sin permiso de cobro), lee la sección `alLlegar` (con su conteo y su cursor) y el repositorio trae «Ya llegó» y «Cancelar pedido» con la misma tabla de desenlaces que ANDROID; un desenlace que esta versión no conoce nunca invita a cobrar una venta nueva, y un 403 es «sin permiso» sin abrir el PIN de gerente. Un SERVIDOR viejo, sin `alLlegar`, deja la sección vacía. Todavía no se ve en pantalla (viene en los siguientes bloques).

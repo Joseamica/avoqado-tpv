@@ -2598,23 +2598,6 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun laUltimaPuertaDelCobroRevisaElPermisoDeHoy() = runTest {
-        // Codex r5: tras preparar el lector (o desde el «Cobrar» manual), si ya no puede cobrar, no se abre la pantalla de cobro.
-        var puedeCobrar = true
-        coEvery { permisos.hasPermission("payments:create") } answers { puedeCobrar }
-        val vm = vm()
-        vm.pantallaVisible()
-        assertThat(vm.puedeAbrirCobro("A123")).isTrue()
-        assertThat(vm.ui.value.aviso).isNull()
-
-        puedeCobrar = false
-        vm.pantallaVisible()
-
-        assertThat(vm.puedeAbrirCobro("A123")).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
-    }
-
-    @Test
     fun volverTrasSinRespuestaNoReponeNada() = runTest {
         // Ni «Entendido» y volver, ni otra pantalla, ni salir durante «Abriendo…» reponen un aviso: no hay «Revisar» ni memoria.
         val g = guardado()

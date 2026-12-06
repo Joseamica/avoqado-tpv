@@ -642,16 +642,6 @@ class PorPagarViewModel @Inject constructor(
 
     fun noCobrarElTotalNuevo() = local.update { it.copy(cambioDeTotal = null) }
 
-    /**
-     * Codex r5: la última puerta de TODO cobro de esta pantalla («Cobrar» manual, «Ya llegó», «Cobrar $X», el resto con saldo), justo
-     * antes de abrir la pantalla de cobro y después de preparar el lector: si en la espera le quitaron el permiso, no se abre y se dice.
-     */
-    fun puedeAbrirCobro(folio: String): Boolean {
-        if (local.value.puedeCobrar) return true
-        local.update { it.copy(aviso = AvisoDeFolio(TextosPorPagar.tituloFolio(folio), TextosPorPagar.SIN_PERMISO_YA_LLEGO)) }
-        return false
-    }
-
     private fun puedeMandarYaLlego() = puedeYaLlego(local.value) && !vigia.estado.value.sinConexion && LLAVE_YA_LLEGO !in local.value.ocupados
 
     /**

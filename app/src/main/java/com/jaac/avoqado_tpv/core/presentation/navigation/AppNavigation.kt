@@ -1655,8 +1655,6 @@ fun AppNavigation(
                     if (!awaitPaxPaymentReady(context, initializationManager, "Folio payment")) return@abrir false
                     // Un segundo toque mientras se preparaba el lector no abre otro cobro.
                     if (navController.currentDestination?.route != NavRoute.PorPagar.route) return@abrir false
-                    // Codex r5: si en la espera del lector le quitaron el permiso de cobrar, no se abre (todo camino pasa por aquí).
-                    if (!porPagarViewModel.puedeAbrirCobro(apertura.orderNumber)) return@abrir false
                     navController.currentBackStackEntry?.savedStateHandle?.let { handle ->
                         clearPaymentArgs(handle)
                         handle["initialAmount"] = apertura.initialAmount

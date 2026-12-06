@@ -9,14 +9,19 @@ import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.onlineorders.domain.BeneficioDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.DesenlaceDeGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioModificador
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.marcaDeCierre
+import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
 import kotlinx.coroutines.CancellationException
 import retrofit2.Response
 import java.math.BigDecimal
@@ -48,6 +53,54 @@ class FoliosRepository @Inject constructor(
     /** Más de una sección, desde su cursor. Paginar nunca late. */
     suspend fun cargarMas(venueId: String, seccion: SeccionDeFolios, cursor: String): Result<PaginaDeFolios> =
         llamar { api.toPay(venueId, null, seccion.clave, cursor) }.mapCatching { it.aPagina() }
+
+    /** «Cargar más» (y la búsqueda con [q]) de «Se prepara al llegar», desde su cursor. Como toda lectura, manda la cabecera `x-online-orders-al-llegar`. */
+    suspend fun cargarMasAlLlegar(venueId: String, cursor: String?, q: String? = null): Result<PaginaDeFolios> =
+        llamar { api.toPay(venueId, null, "alLlegar", cursor, q = q) }.mapCatching { it.aPagina() }
+
+    /**
+     * «Ya llegó» sobre un guardado. Nunca lanza (la cancelación sí se repropaga). El 403 se lee aquí, sin interceptores de por medio
+     * (ver [TokenAuthenticator]: sólo atiende 401), así que nunca abre el PIN de gerente: es [ResultadoYaLlego.SinPermiso].
+     * [totalAceptado] es el texto `ahora` tal como llegó; [quitar] los beneficios de `CAMBIO_DE_TOTAL`.
+     */
+    suspend fun yaLlego(venueId: String, guardadoId: String, totalAceptado: String? = null, quitar: List<String>? = null): ResultadoYaLlego =
+        llamar { api.yaLlego(venueId, guardadoId, YaLlegoBody(totalAceptado, quitar)) }.fold(
+            onSuccess = { it?.data?.aResultado() ?: ResultadoYaLlego.SinRespuesta },
+            onFailure = { e ->
+                val http = e as? BackendHttpException
+                when {
+                    http == null -> ResultadoYaLlego.SinRespuesta
+                    http.statusCode == 403 -> ResultadoYaLlego.SinPermiso
+                    http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoYaLlego.YaNoEsta
+                    http.statusCode >= 500 -> ResultadoYaLlego.SinRespuesta
+                    else -> ResultadoYaLlego.Rechazo(http.message)
+                }
+            },
+        )
+
+    suspend fun cancelarGuardado(venueId: String, guardadoId: String): ResultadoCancelarGuardado =
+        llamar { api.cancelarGuardado(venueId, guardadoId) }.fold(
+            onSuccess = {
+                when (it?.data?.outcome) {
+                    "CANCELADO" -> ResultadoCancelarGuardado.CANCELADO
+                    "CANCELADO_POR_CLIENTA" -> ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA
+                    "YA_LLEGO" -> ResultadoCancelarGuardado.YA_LLEGO
+                    "VENCIDO" -> ResultadoCancelarGuardado.VENCIDO
+                    // Un desenlace que esta versión no conoce no se da por cancelado: se pide revisar.
+                    else -> ResultadoCancelarGuardado.SIN_RESPUESTA
+                }
+            },
+            onFailure = { e ->
+                val http = e as? BackendHttpException
+                when {
+                    http == null -> ResultadoCancelarGuardado.SIN_RESPUESTA
+                    http.statusCode == 403 -> ResultadoCancelarGuardado.SIN_PERMISO
+                    http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoCancelarGuardado.YA_NO_ESTA
+                    http.statusCode >= 500 -> ResultadoCancelarGuardado.SIN_RESPUESTA
+                    else -> ResultadoCancelarGuardado.RECHAZO
+                }
+            },
+        )
 
     /**
      * Aceptar con el cuerpo `{}` de siempre. D661: [abrirPagadoEnLinea] = «Abrir y cobrar» un pedido pagado con tarjeta en línea (el
@@ -142,18 +195,100 @@ private fun ToPayEnvelope?.aPagina(): PaginaDeFolios {
         horaDelServidor = d.serverTime.aInstante(),
         showTile = d.showTile == true,
         pollSeconds = d.pollSeconds,
-        conteo = ConteoDeFolios(d.counts?.toPay ?: porPagar.size, d.counts?.toDeliver ?: porEntregar.size),
+        conteo = ConteoDeFolios(
+            d.counts?.toPay ?: porPagar.size,
+            d.counts?.toDeliver ?: porEntregar.size,
+            alLlegar = d.counts?.alLlegar ?: 0,
+            alLlegarCoincidencias = d.counts?.alLlegarCoincidencias,
+        ),
         porPagar = porPagar,
         porEntregar = porEntregar,
         siguientes = buildMap {
             d.nextCursors?.toPay?.takeIf { it.isNotBlank() }?.let { put(SeccionDeFolios.POR_PAGAR, it) }
             d.nextCursors?.toDeliver?.takeIf { it.isNotBlank() }?.let { put(SeccionDeFolios.POR_ENTREGAR, it) }
         },
+        alLlegar = d.alLlegar.orEmpty().mapNotNull { it?.aGuardado() },
+        siguienteAlLlegar = d.nextCursors?.alLlegar?.takeIf { it.isNotBlank() },
         tarjetasPorAbrir = d.tarjetasPorAbrir.orEmpty().mapNotNull { it?.aTarjeta() },
         comandasPorImprimir = d.comandasPorImprimir.orEmpty().mapNotNull { c ->
             c?.orderId?.takeIf { it.isNotBlank() }?.let { ComandaPorImprimir(it, c.orderNumber.orEmpty()) }
         },
     )
+}
+
+/**
+ * Un guardado sin id, sin folio, sin total legible o con un `desenlace` que esta versión no conoce se descarta (null) en vez de tumbar la
+ * lista: sin id no se puede tocar «Ya llegó», y un desenlace nuevo no se debe pintar como si siguiera vivo.
+ */
+private fun GuardadoDto.aGuardado(): Guardado? {
+    val id = guardadoId?.takeIf { it.isNotBlank() } ?: return null
+    val numero = folio?.takeIf { it.isNotBlank() } ?: return null
+    val importe = total.aPesos() ?: return null
+    val resultado = when (desenlace) {
+        null -> null
+        "VENCIDO" -> DesenlaceDeGuardado.VENCIDO
+        "CANCELADO" -> DesenlaceDeGuardado.CANCELADO
+        else -> return null
+    }
+    return Guardado(
+        guardadoId = id,
+        folio = numero,
+        nombre = customerName?.takeIf { it.isNotBlank() },
+        total = importe,
+        productos = lines.orEmpty().filterNotNull().map { i ->
+            FolioProducto(
+                nombre = i.name?.takeIf { it.isNotBlank() } ?: TextosPorPagar.PRODUCTO_NO_DISPONIBLE,
+                cantidad = i.quantity ?: 1,
+                nota = i.note?.takeIf { it.isNotBlank() },
+                // Un extra sin nombre se omite: la tarjeta sigue.
+                extras = i.modifiers.orEmpty().filterNotNull().mapNotNull { m ->
+                    m.name?.takeIf { it.isNotBlank() }?.let { FolioModificador(it, m.quantity ?: 1) }
+                },
+            )
+        },
+        valeHasta = valeHasta.aInstante(),
+        abrimos = abrimos.aInstante(),
+        creadoEn = createdAt.aInstante(),
+        desenlace = resultado,
+    )
+}
+
+/**
+ * La tabla de «Ya llegó». Sólo `OK` y `YA_LLEGO` con su cuenta y su folio dejan cobrar o entregar; sin ellos, o con un `outcome` nuevo,
+ * [ResultadoYaLlego.Desconocido] (la cuenta pudo nacer: nunca se invita a cobrarlo como venta nueva).
+ */
+private fun YaLlegoDto.aResultado(): ResultadoYaLlego {
+    val cuenta = orderId?.takeIf { it.isNotBlank() }
+    val numero = folio?.takeIf { it.isNotBlank() }
+    return when (outcome) {
+        "OK" -> when {
+            cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
+            pagado == true -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = true)
+            else -> ResultadoYaLlego.Cobrar(cuenta, numero)
+        }
+        "YA_LLEGO" -> when {
+            cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
+            estadoFolio == "POR_PAGAR" -> ResultadoYaLlego.Cobrar(cuenta, numero)
+            estadoFolio == "POR_ENTREGAR" -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = false)
+            estadoFolio == "ENTREGADO" -> ResultadoYaLlego.YaEntregado
+            estadoFolio == "CANCELADO" -> ResultadoYaLlego.SeCancelo
+            else -> ResultadoYaLlego.Desconocido
+        }
+        "CANCELADO" -> ResultadoYaLlego.SeCancelo
+        "VENCIDO" -> ResultadoYaLlego.Vencido
+        "CAMBIO_DE_TOTAL" -> {
+            val antesTexto = antes?.takeIf { it.isNotBlank() }
+            val ahoraTexto = ahora?.takeIf { it.isNotBlank() }
+            if (antesTexto == null || ahoraTexto == null) {
+                ResultadoYaLlego.Desconocido
+            } else {
+                ResultadoYaLlego.CambioDeTotal(antesTexto, ahoraTexto, quitar.orEmpty().filterNotNull(), fichaInactiva = motivo == "FICHA_INACTIVA")
+            }
+        }
+        "PRODUCTO_NO_DISPONIBLE" -> ResultadoYaLlego.NoDisponible(productos.orEmpty().filterNotNull().filter { it.isNotBlank() })
+        "NO_SE_PUEDE_CONVERTIR" -> ResultadoYaLlego.NoSePuede
+        else -> ResultadoYaLlego.Desconocido
+    }
 }
 
 /** Un pagado en línea sin cuenta o sin folio no se puede abrir: se descarta (null) en vez de tumbar la lista. */

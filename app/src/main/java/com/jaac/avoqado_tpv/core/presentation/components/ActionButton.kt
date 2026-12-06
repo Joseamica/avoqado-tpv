@@ -30,5 +30,7 @@ data class ActionButton(
     val subtitle: String? = null,
     /** true = el [subtitle] es un aviso y se pinta en naranja. */
     val subtitleIsWarning: Boolean = false,
+    /** Renglones del [subtitle] antes de cortarse con «…» (1 en todos, salvo el recuadro de «Pedidos por pagar»). */
+    val subtitleMaxLines: Int = 1,
     val onClick: () -> Unit
 )

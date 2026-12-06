@@ -5,6 +5,7 @@ import com.jaac.avoqado_tpv.features.giftcards.data.SolicitudDeSaldo
 import com.jaac.avoqado_tpv.features.giftcards.data.TextosDeSaldo
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
 import com.jaac.avoqado_tpv.features.onlineorders.domain.tarjetasQueAvisan
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
 
@@ -17,6 +18,8 @@ data class RecuadroPorPagar(
     val subtitulo: String?,
     /** true = el renglón es un aviso (se pinta en naranja). */
     val subtituloEsAviso: Boolean,
+    /** Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: este recuadro usa dos. */
+    val renglonesDelSubtitulo: Int = 2,
 )
 
 /**
@@ -34,7 +37,10 @@ fun recuadroPorPagar(
     // es por lo que la terminal suena. Mientras haya uno, el recuadro sigue aunque la tienda cambie de modo o se apague.
     val porAbrir = tarjetasQueAvisan(estado, ahoraMs).size
     val pagadosEnLinea = if (porAbrir > 0) TextosPorPagar.pagadosEnLinea(porAbrir) else null
-    if (!estado.showTile && porAbrir == 0) return null
+    // «Pedir sin caja prendida»: también con guardados («Se prepara al llegar»; nunca suenan), y al arrancar sin red en un negocio que
+    // ya lo había visto (marca del vigía): sin lista no se sabe si hay pedidos, y el recuadro dice «Sin conexión».
+    val sinListaPeroVisto = estado.actualizadoEnMs == null && estado.sinConexion && estado.recuadroVistoAntes
+    if (!estado.showTile && porAbrir == 0 && !hayAlLlegar(estado) && !sinListaPeroVisto) return null
     if (!canWork) return RecuadroPorPagar(false, "Registra tu entrada", pagadosEnLinea, false)
     // Ruling 67: sin turno sigue apagado (el turno se abre primero) y, si suena uno pagado en línea, dice por dónde se entra.
     if (!canOperate) {
@@ -50,7 +56,16 @@ fun recuadroPorPagar(
         estado.sinConexion -> RecuadroPorPagar(true, badge, "Sin conexión", true)
         estado.desactualizado -> RecuadroPorPagar(true, null, "Sin actualizar", true)
         pagadosEnLinea != null -> RecuadroPorPagar(true, badge, pagadosEnLinea, false)
-        estado.counts.porEntregar > 0 -> RecuadroPorPagar(true, badge, "${estado.counts.porEntregar} por entregar", false)
+        // Decisión 4: con los dos, el renglón dice los dos («1 por entregar · 2 se preparan al llegar»).
+        estado.counts.porEntregar > 0 || estado.counts.alLlegar > 0 -> RecuadroPorPagar(
+            true,
+            badge,
+            listOfNotNull(
+                "${estado.counts.porEntregar} por entregar".takeIf { estado.counts.porEntregar > 0 },
+                TextosPorPagar.alLlegar(estado.counts.alLlegar).takeIf { estado.counts.alLlegar > 0 },
+            ).joinToString(" · "),
+            false,
+        )
         else -> RecuadroPorPagar(true, badge, null, false)
     }
 }

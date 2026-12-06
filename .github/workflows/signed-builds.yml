@@ -182,8 +182,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ steps.robolectric.outputs.llave }}
-          restore-keys: robolectric-
+          # Una llave por flujo y carril: cada uno baja piezas distintas y el primero que guarda gana (D4, 6-dic).
+          key: robolectric-firmado-${{ steps.robolectric.outputs.llave }}
+          restore-keys: |
+            robolectric-firmado-
+            robolectric-
 
       # Puerta antes de firmar nada: si un test truena, no se produce NINGÚN
       # artefacto — ni el de PAX ni el de Nexgo.

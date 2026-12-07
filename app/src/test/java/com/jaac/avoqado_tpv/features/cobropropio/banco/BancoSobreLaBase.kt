@@ -149,7 +149,7 @@ class BancoSobreLaBase private constructor(
     }
 
     /** La fila del folio como está en el DISCO, por otra conexión de SQLite. */
-    fun fila(id: AttemptId): IntentoEntity? = SQLiteDatabase.openDatabase(archivo.path, null, SQLiteDatabase.OPEN_READWRITE).use { otra ->
+    fun fila(id: AttemptId): IntentoEntity? = SQLiteDatabase.openDatabase(archivo.path, null, SQLiteDatabase.OPEN_READONLY).use { otra ->
         otra.rawQuery("SELECT * FROM intentos WHERE attemptId = ?", arrayOf(id.valor)).use { c -> if (c.moveToFirst()) comoIntento(c) else null }
     }
 

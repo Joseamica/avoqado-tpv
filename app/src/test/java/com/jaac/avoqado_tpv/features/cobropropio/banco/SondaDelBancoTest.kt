@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.Companion.RE
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,14 +89,24 @@ class SondaDelBancoTest {
     }
 
     @Test(timeout = T) fun `antesDelCommit revierte`() = banco { b ->
-        val operaciones = CopyOnWriteArrayList<String>()
-        b.antesDelCommit = { operaciones += it; if (it == "anotar") throw SQLiteDiskIOException("disco simulado") }
         val s = b.venta(0)
+        // Cada operación con lo que OTRA conexión ve del folio dentro de su transacción, antes de su commit.
+        val vistas = CopyOnWriteArrayList<Pair<String, EstadoDelIntento?>>()
+        b.antesDelCommit = {
+            vistas += it to b.fila(s.id)?.estado
+            if (it == "anotar") throw SQLiteDiskIOException("disco simulado")
+        }
         runCatching { b.esperar(b.cobrar(s)) }
         b.bombearDurante(MEDIO_SEGUNDO)
         val f = b.fila(s.id)
         val final = b.esperar(b.cobrar(s)).lastOrNull()
-        assertTrue("la falla corrió dentro de la transacción de anotar: $operaciones", "anotar" in operaciones)
+        // «anotar»: su INSERT ya está hecho y no se ve (el gancho corre antes del commit). «transicionar»: el INSERT de anotar se
+        // revirtió. «vetarPorCorte»: su propio INSERT tampoco se ve antes de su commit.
+        for (op in listOf("anotar", "transicionar", "vetarPorCorte")) {
+            val v = vistas.firstOrNull { it.first == op }
+            assertTrue("«$op» corrió: $vistas", v != null)
+            assertNull("otra conexión no ve el folio dentro de «$op», antes de su commit: $vistas", v!!.second)
+        }
         assertEquals("nada salió al banco", 0, b.ventas)
         // El INSERT de anotar se revirtió; la fila que queda es el veto posterior (`vetarPorCorte`, NO_SALIO), nunca una viva.
         assertTrue(

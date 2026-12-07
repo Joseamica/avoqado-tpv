@@ -139,7 +139,7 @@ class CarrerasEnTiempoRealTest {
         // en una JVM fría (esta clase sola, o la primera del módulo) tardaba más que `esperaLibreta` (1 s de reloj real) y la
         // venta no alcanzaba a anotarse: «cortar y cancelar fondo…» salía roja con la fila en `null`.
         base.openHelper.writableDatabase
-        val libreta = Libreta(base, ahora, Instant::now, Libreta.PROCESO_ID, antesDelCommit)
+        val libreta = Libreta(base, ahora, Instant::now, Libreta.PROCESO_ID, antesDelCommit = antesDelCommit)
         val lector = object : LectorDeTarjeta {
             override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
                 antesDeLeer()

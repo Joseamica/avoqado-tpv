@@ -2,6 +2,7 @@ package com.avoqado.cobropropio.libreta
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
@@ -16,6 +17,14 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Task 4 (§8, #12): dónde para una escritura de la libreta, FUERA de su transacción, para que una prueba copie la base
+ * (`VACUUM INTO`) como si el proceso muriera ahí. [ANTES_DE_ABRIR] equivale a morir antes del commit (SQLite descarta lo no
+ * confirmado); [DESPUES_DEL_COMMIT], a morir justo después de que el commit regresó. Sólo pruebas: producción no pasa ninguna.
+ */
+@VisibleForTesting
+public enum class Compuerta { ANTES_DE_ABRIR, DESPUES_DEL_COMMIT }
 
 internal sealed interface Arbitraje {
     data object Vigente : Arbitraje
@@ -102,6 +111,8 @@ public class Libreta private constructor(
     private val alTerminar: AlTerminarUnaVenta,
     /** Sólo la libreta que abrió su propia base la cierra; la de [sobre] vive en la base de la app. */
     private val cierraLaBase: Boolean,
+    /** Task 4: sólo las pruebas la usan; corre FUERA de cada transacción de escritura, antes de abrirla y después del commit. */
+    private val compuerta: (Compuerta, String) -> Unit,
 ) {
     /** La de hoy, sobre su propia base ([abrir] y las pruebas), sin gancho: mismo orden y mismos valores por defecto. */
     internal constructor(
@@ -109,8 +120,10 @@ public class Libreta private constructor(
         ahora: () -> Long,
         relojDePared: () -> Instant = Instant::now,
         procesoId: String = PROCESO_ID,
+        /** Antes de [antesDelCommit]: las pruebas que lo pasan como lambda final siguen igual. */
+        compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         antesDelCommit: (operacion: String) -> Unit = {},
-    ) : this(db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, AlTerminarUnaVenta { _, _ -> }, cierraLaBase = true)
+    ) : this(db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, AlTerminarUnaVenta { _, _ -> }, cierraLaBase = true, compuerta)
 
     /** Sobre una base ajena, con su gancho (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
     internal constructor(
@@ -122,7 +135,8 @@ public class Libreta private constructor(
         procesoId: String = PROCESO_ID,
         /** Task 0: el banco de pruebas de la app (testFixtures) pone aquí su reloj de pared virtual. */
         relojDePared: () -> Instant = Instant::now,
-    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, alTerminar, cierraLaBase = false)
+        compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, alTerminar, cierraLaBase = false, compuerta)
 
     private val dueno = AtomicBoolean(false)
 
@@ -515,8 +529,15 @@ public class Libreta private constructor(
         if (cierraLaBase) db.close()
     }
 
-    private fun <T> escribir(operacion: String, bloque: () -> T): T =
-        db.runInTransaction(Callable { bloque().also { antesDelCommit(operacion) } })
+    /**
+     * Una transacción de escritura. Task 4: las [Compuerta] corren FUERA de ella; si la de antes lanza, la transacción no se
+     * abre, y si la de después lanza, ya quedó hecha. Ninguna se atrapa.
+     */
+    private fun <T> escribir(operacion: String, bloque: () -> T): T {
+        compuerta(Compuerta.ANTES_DE_ABRIR, operacion)
+        return db.runInTransaction(Callable { bloque().also { antesDelCommit(operacion) } })
+            .also { compuerta(Compuerta.DESPUES_DEL_COMMIT, operacion) }
+    }
 
     /**
      * El único punto de lectura por folio; si la fila es ilegible (Room no la lee o no pasa [validar]) lanza [FilaIlegible], de
@@ -655,6 +676,9 @@ public class Libreta private constructor(
         private val PAYMENT_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
         private val KSN = Regex("^[0-9A-F]{20}$")
 
+        /** Task 4: la de producción; una sola instancia, para que quien espía [sobre] (mockk) la compare igual. */
+        private val SIN_COMPUERTA: (Compuerta, String) -> Unit = { _, _ -> }
+
         /** Las libretas abiertas del proceso, por ruta canónica del archivo: una por archivo, con un solo dueño (r1 R1-4). */
         private val ABIERTAS = HashMap<String, Libreta>()
 
@@ -665,10 +689,15 @@ public class Libreta private constructor(
          * v4: la libreta del motor sobre la base de la APP ([db], con las tablas de [IntentoEntity] y [ContadorEntity], y su [dao]).
          * Cada escritura es una transacción de esa base y [alTerminar] corre dentro de ella. El reloj es el de [abrir]
          * (`SystemClock.elapsedRealtime`). La base es de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
-         * registro por base, así que la guarda quien la construye (`MotorDelProceso`).
+         * registro por base, así que la guarda quien la construye (`MotorDelProceso`). Task 4: [compuerta] es sólo para pruebas
+         * (ver [Compuerta]); producción no la pasa.
          */
-        public fun sobre(db: RoomDatabase, dao: LibretaDao, alTerminar: AlTerminarUnaVenta): Libreta =
-            Libreta(db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, alTerminar, cierraLaBase = false)
+        public fun sobre(
+            db: RoomDatabase,
+            dao: LibretaDao,
+            alTerminar: AlTerminarUnaVenta,
+            compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
+        ): Libreta = Libreta(db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, alTerminar, cierraLaBase = false, compuerta)
 
         /**
          * Una por archivo en todo el proceso: un segundo `abrir` del mismo archivo regresa LA MISMA (y su `ahora`). El directorio

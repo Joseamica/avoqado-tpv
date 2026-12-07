@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.fixtures.Local
 import com.avoqado.cobropropio.libreta.AlTerminarUnaVenta
+import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.privacidad.HuellaHmac
@@ -93,8 +94,9 @@ public fun crearMotorDeCobroParaPruebas(
 }
 
 /**
- * `Libreta.sobre` con lo que la prueba inyecta: el reloj monotónico y el de pared, el proceso y [antesDelCommit], que corre
- * DENTRO de cada transacción de escritura, antes del commit, con el nombre de la operación (`anotar`, `marcarEnviado`…).
+ * `Libreta.sobre` con lo que la prueba inyecta: el reloj monotónico y el de pared, el proceso, [compuerta] (Task 4), que corre
+ * FUERA de cada transacción de escritura, antes de abrirla y después del commit, y [antesDelCommit], que corre DENTRO de cada
+ * transacción de escritura, antes del commit; los dos con el nombre de la operación (`anotar`, `marcarEnviado`…).
  */
 public fun Libreta.Companion.sobreParaPruebas(
     db: RoomDatabase,
@@ -103,10 +105,11 @@ public fun Libreta.Companion.sobreParaPruebas(
     ahora: () -> Long,
     relojDePared: () -> Instant,
     procesoId: String,
+    compuerta: (Compuerta, String) -> Unit,
     antesDelCommit: (operacion: String) -> Unit,
 ): Libreta = Libreta(
     db = db, dao = dao, ahora = ahora, alTerminar = alTerminar, antesDelCommit = antesDelCommit, procesoId = procesoId,
-    relojDePared = relojDePared,
+    relojDePared = relojDePared, compuerta = compuerta,
 )
 
 /** El Blumon simulado por HTTPS (certificado de prueba) en 127.0.0.1, para ESTA identidad: el que entiende [crearMotorDeCobroParaPruebas]. */

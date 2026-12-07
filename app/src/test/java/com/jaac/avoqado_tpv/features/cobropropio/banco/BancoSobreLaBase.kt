@@ -18,6 +18,7 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.fixtures.arrancarEnIpv4
 import com.avoqado.cobropropio.fixtures.baseLiteral
+import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.BlumonDePrueba
@@ -49,6 +50,7 @@ import java.io.Closeable
 import java.io.File
 import java.lang.reflect.Modifier
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -61,13 +63,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * - el ejecutor ([fondo]): nada del motor corre si la prueba no bombea ([bombearHasta]) o avanza ([fondo] `.advanceUntilIdle()`);
  *   Room y la red sí corren en hilos de verdad;
  * - la falla o la pausa dentro de cada transacción de la libreta ([antesDelCommit], con el nombre de la operación);
- * - el proceso ([procesoId]): [reabrir] mata éste y abre otro sobre el mismo archivo, con los mismos simuladores y reloj.
+ * - el proceso ([procesoId]): [reabrir] mata éste y abre otro sobre el mismo archivo, con los mismos simuladores y reloj;
+ * - la muerte en una [Compuerta] de la libreta ([copiarEn], Task 4): una copia consistente de la base, que se reabre con [reabrir].
  *
  * [fila] lee por OTRA conexión de SQLite al mismo archivo (no por Room): lo que ve es lo que ya quedó en el disco.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BancoSobreLaBase private constructor(
-    private val archivo: File,
+    val archivo: File,
     val procesoId: String,
     private val c: Compartido,
     private val dueno: Boolean,
@@ -92,13 +95,20 @@ class BancoSobreLaBase private constructor(
 
     private val excepciones = CopyOnWriteArrayList<Throwable>()
 
+    /** Task 4: las copias pedidas con [copiarEn] que todavía no se hacen, por (operación, compuerta). */
+    private val porCopiar = ConcurrentHashMap<Pair<String, Compuerta>, File>()
+    private val copias = AtomicInteger()
+
+    /** Task 4: cada compuerta que corrió DENTRO de una transacción (debe quedar vacía: [close] lo revisa). */
+    private val dentroDeUnaTransaccion = CopyOnWriteArrayList<String>()
+
     /** Supervisado, como el `fondo` de producción: un intento que truena no tumba a los demás. */
     private val alcance = CoroutineScope(
         fondo.coroutineContext + SupervisorJob(fondo.coroutineContext.job) + CoroutineExceptionHandler { _, e -> excepciones += e },
     )
 
     val libreta: Libreta = Libreta.sobreParaPruebas(
-        db, db.libretaDao(), MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId,
+        db, db.libretaDao(), MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId, ::alPasar,
     ) { antesDelCommit(it) }
 
     val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
@@ -158,6 +168,21 @@ class BancoSobreLaBase private constructor(
         otra.rawQuery("SELECT * FROM intentos WHERE attemptId = ?", arrayOf(id.valor)).use { c -> if (c.moveToFirst()) comoIntento(c) else null }
     }
 
+    /**
+     * Task 4 (§8, #12): la muerte en la compuerta [cuando] de [op]. La PRIMERA vez que la libreta de este proceso pasa por ahí,
+     * copia la base con `VACUUM INTO` por OTRA conexión (no la del motor), y la escritura sigue. Regresa el archivo de la copia,
+     * junto a [archivo] (en la carpeta temporal de la prueba); se reabre con [reabrir].
+     */
+    fun copiarEn(op: String, cuando: Compuerta): File = File(archivo.parentFile, "copia-${copias.incrementAndGet()}-$op-$cuando.db")
+        .also { check(porCopiar.putIfAbsent(op to cuando, it) == null) { "ya hay una copia pedida en $op/$cuando" } }
+
+    /** La compuerta de la libreta: anota si corrió dentro de una transacción y hace la copia pedida en ella, si la hay. */
+    private fun alPasar(cuando: Compuerta, op: String) {
+        if (db.inTransaction()) dentroDeUnaTransaccion += "$op/$cuando"
+        val copia = porCopiar.remove(op to cuando) ?: return
+        SQLiteDatabase.openDatabase(archivo.path, null, SQLiteDatabase.OPEN_READONLY).use { it.execSQL("VACUUM INTO ?", arrayOf(copia.path)) }
+    }
+
     /** Este proceso muere (su ejecutor se cancela y su base se cierra) y otro abre [archivo] con [procesoId]. */
     fun reabrir(archivo: File = this.archivo, procesoId: String = "p2"): BancoSobreLaBase {
         morir()
@@ -168,6 +193,7 @@ class BancoSobreLaBase private constructor(
         morir()
         if (dueno) c.close()
         assertTrue("excepciones que escaparon del ejecutor: $excepciones", excepciones.isEmpty())
+        assertTrue("compuertas que corrieron dentro de una transacción: $dentroDeUnaTransaccion", dentroDeUnaTransaccion.isEmpty())
     }
 
     private fun morir() {

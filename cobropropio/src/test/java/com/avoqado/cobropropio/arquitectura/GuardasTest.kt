@@ -195,6 +195,8 @@ class GuardasTest {
                 "TextoDeLaCajera", "LoQueVe", "textoDeLaCajera", "obligaAlCierre",
                 // Task 3 (C5): lo que el emisor midió de una llamada (`@VisibleForTesting`); su gancho entra por los testFixtures.
                 "EnvioObservado",
+                // Task 4 (§8, #12): las compuertas de la libreta (`@VisibleForTesting`); la abre con ellas `sobreParaPruebas`.
+                "Compuerta",
             ),
             publicas,
         )

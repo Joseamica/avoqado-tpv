@@ -427,6 +427,29 @@ class EnvioUnicoTest {
         assertEquals("el cuerpo completo llegó", bytesDe(c), server.takeRequest(1, TimeUnit.SECONDS)!!.body.size)
     }
 
+    /**
+     * Ronda 1 (I1, M4): la de arriba sólo fija el `min` del `Medidor`, porque en tiempo real termina en milisegundos. Aquí corre
+     * tiempo REAL entre escrituras: el primer byte vence a +300 ms y el cuerpo a +3 s, y la segunda escritura espera 1 s real. Un
+     * temporizador (vigía o `writeTimeout`) recortado al primer byte corta a ~300 ms; el bueno deja terminar el cuerpo.
+     */
+    @Test fun `el temporizador de la venta no se recorta al primer byte en tiempo real`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        val reloj = RelojDePrueba()
+        val e = envio(reloj = reloj.ms::get)
+        val pausado = AtomicBoolean(false)
+        // La primera escritura a t0 + 100; antes de la segunda, 1 s real y el reloj del motor a t0 + 1.1 (pasó el primer byte).
+        e.ganchoAntesDeEscribir = { escritos ->
+            if (escritos == 0L) reloj.ms.set(t0 + 100)
+            else if (pausado.compareAndSet(false, true)) { Thread.sleep(1_000); reloj.ms.set(t0 + 1_100) }
+        }
+        val c = cuerpo(relleno = 200_000)
+        val r = runBlocking { e.post(url(), "Bearer prueba", c, 15.seconds, {}, LimitesDelEnvio(t0 + 300, t0 + 3_000, t0 + 15_000)) }
+        assertTrue("hubo pausa real entre escrituras", pausado.get())
+        assertEquals(r.toString(), 200, (r as? Respuesta.Http)?.codigo)
+        assertTrue("el flush final regresó", r.cuerpoVaciado)
+        assertEquals("el cuerpo completo llegó", bytesDe(c), server.takeRequest(1, TimeUnit.SECONDS)!!.body.size)
+    }
+
     @Test fun `pasar t0+10 a media escritura corta`() {
         ServidorCrudo(delServidor).use { crudo ->
             val reloj = RelojDePrueba()

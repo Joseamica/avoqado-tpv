@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.di.DatabaseModule
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,6 +63,66 @@ class MigracionAlMotorTest {
             db.openHelper.readableDatabase.query("SELECT attemptId FROM intentos").close()
             db.openHelper.readableDatabase.query("SELECT ksnBaseHex FROM contadores").close()
         } finally { db.close() }
+    }
+
+    /** DP1: las 13 columnas del folio, con su tipo y si aceptan NULL (las dos NOT NULL llevan su valor por omisión). */
+    @Test fun `c la 48 trae las columnas del folio`() {
+        crearBase("47.json") {}
+        val db = DatabaseModule.provideDatabase(context)
+        try {
+            val columnas = mutableMapOf<String, Triple<String, Int, String?>>()
+            db.openHelper.readableDatabase.query("PRAGMA table_info(intentos)").use { c ->
+                while (c.moveToNext()) {
+                    columnas[c.getString(c.getColumnIndexOrThrow("name"))] = Triple(
+                        c.getString(c.getColumnIndexOrThrow("type")),
+                        c.getInt(c.getColumnIndexOrThrow("notnull")),
+                        c.getString(c.getColumnIndexOrThrow("dflt_value")),
+                    )
+                }
+            }
+            val esperadas = mapOf(
+                "shiftMembership" to Triple("TEXT", 0, null),
+                "localShiftSessionId" to Triple("TEXT", 0, null),
+                "cashDrawerSessionId" to Triple("TEXT", 0, null),
+                "serverShiftId" to Triple("TEXT", 0, null),
+                "contextoJson" to Triple("TEXT", 0, null),
+                "creadoEnParedMs" to Triple("INTEGER", 0, null),
+                "registro" to Triple("TEXT", 0, null),
+                "registroIntentos" to Triple("INTEGER", 1, "0"),
+                "registroArriendoHastaMs" to Triple("INTEGER", 0, null),
+                "reversoSalio" to Triple("INTEGER", 1, "0"),
+                "lectorCierre" to Triple("TEXT", 0, null),
+                "servidorEvidencia" to Triple("TEXT", 0, null),
+                "servidorPagoId" to Triple("TEXT", 0, null),
+            )
+            assertThat(columnas.filterKeys { it in esperadas }).isEqualTo(esperadas)
+        } finally { db.close() }
+    }
+
+    /** Nada de lo de la 47 cambia: la 48 sólo agrega tablas. */
+    @Test fun `d la 48 no toca ninguna tabla de la 47`() {
+        val nueva = porTabla("48.json")
+        for ((tabla, entidad) in porTabla("47.json")) {
+            assertWithMessage(tabla).that(nueva[tabla]?.getString("createSql")).isEqualTo(entidad.getString("createSql"))
+        }
+    }
+
+    /** C17 (antes Task 12 e): ningún índice de una tabla de la 47 cambia, se agrega ni se quita en la 48. */
+    @Test fun `e la 48 no cambia ningun indice de la 47`() {
+        val nueva = porTabla("48.json")
+        for ((tabla, entidad) in porTabla("47.json")) {
+            assertWithMessage(tabla).that(indices(nueva.getValue(tabla))).isEqualTo(indices(entidad))
+        }
+    }
+
+    private fun porTabla(archivo: String): Map<String, JSONObject> {
+        val entidades = esquema(archivo).getJSONArray("entities")
+        return (0 until entidades.length()).map { entidades.getJSONObject(it) }.associateBy { it.getString("tableName") }
+    }
+
+    private fun indices(entidad: JSONObject): Map<String, String> {
+        val lista = entidad.optJSONArray("indices") ?: JSONArray()
+        return (0 until lista.length()).map { lista.getJSONObject(it) }.associate { it.getString("name") to it.getString("createSql") }
     }
 
     /** La fila columna por columna, con su tipo de SQLite (sin BLOB en `payment_attempts`). */

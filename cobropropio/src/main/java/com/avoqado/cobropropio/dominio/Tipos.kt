@@ -113,6 +113,12 @@ public sealed interface ResultadoDeLectura {
     public data object Vencida : ResultadoDeLectura
 }
 
+/**
+ * DP5: cómo dejó el lector a UN folio. Se guarda por nombre en `intentos.lectorCierre` (sólo se agregan valores). `NO_SE_ABRIO`:
+ * ese folio nunca abrió la antena; `SIN_ACREDITAR`: el lector retiene al siguiente con su `cerrarPendiente`.
+ */
+public enum class CierreDelLector { NO_SE_ABRIO, ACREDITADO, SIN_ACREDITAR }
+
 public interface LectorDeTarjeta {
     /**
      * T7/H7: la reserva FÍSICA del lector para [folio], que el motor pide ya con el turno del banco tomado y antes de [leer]. Suspende

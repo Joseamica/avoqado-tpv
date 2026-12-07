@@ -19,6 +19,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
     // Task 0 (DP8): los simuladores, las lecturas de prueba y la fábrica de pruebas los comparten estas pruebas y las de :app.
     testFixtures { enable = true }
+    // Task 1: MigrationTestHelper (LibretaV1aV2Test) lee los esquemas exportados como assets; bajo Robolectric sólo llegan si AGP
+    // fusiona los assets de las pruebas.
+    sourceSets { getByName("test").assets.srcDir("$projectDir/schemas") }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 // Fase 3, bloque 1: la superficie pública es una lista cerrada (GuardasTest); cada declaración pública lleva `public` escrito.
@@ -62,6 +66,7 @@ dependencies {
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     testImplementation("org.robolectric:robolectric:4.11.1")
     testImplementation("androidx.test:core:1.5.0")
+    testImplementation("androidx.room:room-testing:2.7.0") // MigrationTestHelper (LibretaV1aV2Test)
 
     // DP8: lo que usan los testFixtures (ven los `internal` de main; nada de esto llega a producción).
     testFixturesApi("com.squareup.okhttp3:mockwebserver:4.12.0")

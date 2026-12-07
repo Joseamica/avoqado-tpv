@@ -189,6 +189,8 @@ class GuardasTest {
                 "CredencialDelCliente", "CredencialDelServidor",
                 // v4 (Task 3): la libreta del motor sobre la base de la app, su gancho y los reportes sin motor.
                 "AlTerminarUnaVenta", "FINALES_DE_VENTA", "LibretaDao", "ContadorEntity", "entregarReportesSinMotor",
+                // Task 1: los enums de las columnas del folio (DP1, DP5).
+                "EstadoDelRegistro", "EvidenciaDelServidor", "CierreDelLector",
             ),
             publicas,
         )

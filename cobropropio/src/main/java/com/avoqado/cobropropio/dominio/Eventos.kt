@@ -83,4 +83,6 @@ public enum class MotivoNoSalio {
     LECTURA_REPETIDA,
     /** El preflight de Blumon (`validateCancelation`) no dijo que esa venta se pueda cancelar: la cancelación no salió. */
     CANCELACION_NO_PERMITIDA,
+    /** C7: vencieron los 60 s desde que la cajera tocó «Cobrar» antes del punto sin retorno; la venta no salió. */
+    PLAZO,
 }

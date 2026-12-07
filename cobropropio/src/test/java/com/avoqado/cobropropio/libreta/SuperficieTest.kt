@@ -68,15 +68,19 @@ class SuperficieTest {
             "MotivoNoSalio" to listOf(
                 "SIN_RED", "LECTURA_CORTADA", "LECTURA_VENCIDA", "CANCELADA_EN_LECTOR", "NO_ADMITIDA", "TERMINAL_OCUPADA", "SIN_LLAVES",
                 "CONTADOR_AGOTADO", "INTERRUMPIDO", "CANCELACION_YA_EXISTE", "SIN_VENTA_APROBADA", "OTRA_TARJETA", "OTRO_AMBITO",
-                "LECTURA_REPETIDA", "CANCELACION_NO_PERMITIDA",
+                "LECTURA_REPETIDA", "CANCELACION_NO_PERMITIDA", "PLAZO",
             ),
-            "EstadoDelReverso" to listOf("NINGUNO", "COMPROMETIDO", "RECLAMADO", "CONFIRMADO", "RECHAZADO", "NO_CONCLUYENTE"),
+            "EstadoDelReverso" to listOf("NINGUNO", "COMPROMETIDO", "RECLAMADO", "CONFIRMADO", "RECHAZADO", "NO_CONCLUYENTE", "PENDIENTE"),
             "EstadoDelReporte" to listOf("NO_APLICA", "PENDIENTE", "ENTREGADO", "CONCILIAR", "FINAL_SIN_ENTREGAR"),
             "ResultadoParaReportar" to listOf("CONFIRMADO", "RECHAZADO", "PUDO_ENTRAR"),
             "EstadoDelReversoEnServidor" to listOf("REVERSING", "REVERSED", "REVERSE_FAILED", "REVERSE_UNCONFIRMED", "CONTRADICTION"),
             "OrigenDeLaAprobacion" to listOf("BANCO", "SERVIDOR"),
             "Marca" to listOf("VISA", "MASTERCARD", "AMEX"),
             "Medio" to listOf("PLASTICO", "CELULAR"),
+            // Task 1 (DP1, DP5): las columnas del folio.
+            "EstadoDelRegistro" to listOf("PENDIENTE", "REGISTRADO"),
+            "EvidenciaDelServidor" to listOf("APROBADO"),
+            "CierreDelLector" to listOf("NO_SE_ABRIO", "ACREDITADO", "SIN_ACREDITAR"),
         )
         val tipos = (IntentoEntity::class.java.declaredFields + ContadorEntity::class.java.declaredFields)
             .map { it.type }.filter { it.isEnum }.distinct()

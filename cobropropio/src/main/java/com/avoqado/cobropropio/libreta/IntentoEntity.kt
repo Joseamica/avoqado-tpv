@@ -1,9 +1,11 @@
 package com.avoqado.cobropropio.libreta
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
@@ -16,7 +18,14 @@ import com.avoqado.cobropropio.dominio.Origen
  */
 public enum class EstadoDelIntento { ANOTADO, ENVIADO, APROBADO, RECHAZADO, NO_SALIO, NO_SE, NO_SE_COBRO, CANCELADA }
 
-public enum class EstadoDelReverso { NINGUNO, COMPROMETIDO, RECLAMADO, CONFIRMADO, RECHAZADO, NO_CONCLUYENTE }
+/** DP2: `PENDIENTE` = la venta ya salió y todavía no se sabe si hará falta un reverso. Es trabajo abierto: no va en `CERRADA`. */
+public enum class EstadoDelReverso { NINGUNO, COMPROMETIDO, RECLAMADO, CONFIRMADO, RECHAZADO, NO_CONCLUYENTE, PENDIENTE }
+
+/** El registro `/fast` de un aprobado del motor (DP1): NULL en las filas heredadas; sólo un aprobado nuevo nace `PENDIENTE`. */
+public enum class EstadoDelRegistro { PENDIENTE, REGISTRADO }
+
+/** La evidencia que el SERVIDOR tiene de un folio (§2). Sólo positiva: no hay «el servidor dice que no». */
+public enum class EvidenciaDelServidor { APROBADO }
 
 public enum class EstadoDelReporte { NO_APLICA, PENDIENTE, ENTREGADO, CONCILIAR, FINAL_SIN_ENTREGAR }
 
@@ -97,6 +106,24 @@ public data class IntentoEntity(
     val procesoId: String = "",
     val creadoEnMs: Long = 0,
     val actualizadoEnMs: Long = 0,
+    // DP1 (libreta v2, Room 48): las columnas del folio. Nulas o con su valor por omisión: una fila heredada sube sin ellas.
+    /** La Caja del folio, congelada al anotar (DP3). */
+    val shiftMembership: String? = null,
+    val localShiftSessionId: String? = null,
+    val cashDrawerSessionId: String? = null,
+    val serverShiftId: String? = null,
+    /** El contexto de registro (lo que lee `restoreContext`), sin datos de tarjeta. */
+    val contextoJson: String? = null,
+    /** Hora de PARED al anotar: el `createdAt` de la Caja es de pared y [creadoEnMs] es monotónico. */
+    val creadoEnParedMs: Long? = null,
+    val registro: EstadoDelRegistro? = null,
+    @ColumnInfo(defaultValue = "0") val registroIntentos: Int = 0,
+    val registroArriendoHastaMs: Long? = null,
+    /** El cuerpo de un reverso salió completo al banco. Sólo lo escribe `cerrarVuelta`. */
+    @ColumnInfo(defaultValue = "0") val reversoSalio: Boolean = false,
+    val lectorCierre: CierreDelLector? = null,
+    val servidorEvidencia: EvidenciaDelServidor? = null,
+    val servidorPagoId: String? = null,
 ) {
     /** El mismo formato que `Identidad.ambito()`. */
     public fun ambito(): String = "$posId|$serieBlumon|$ambiente"

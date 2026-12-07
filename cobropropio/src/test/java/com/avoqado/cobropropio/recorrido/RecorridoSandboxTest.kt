@@ -40,6 +40,7 @@ import com.avoqado.cobropropio.motor.Relojes
 import com.avoqado.cobropropio.privacidad.HuellaHmac
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.AcuseDelResultado
 import com.avoqado.cobropropio.servidor.ColaDeResultados
@@ -170,10 +171,10 @@ class RecorridoSandboxTest {
 
         override suspend fun renovarToken(espera: Duration) = real.renovarToken(espera)
 
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             val retener = retenerLaSiguiente.getAndSet(false)
             val inicio = mono()
-            val r = real.cobrar(sesion, cuerpo, espera, noEmpezarDespuesDe)
+            val r = real.cobrar(sesion, cuerpo, espera, limites)
             ventas += MedidaDeVenta(r, inicio, mono() - inicio, retener)
             if (retener) {
                 delay(retencionMs)
@@ -182,11 +183,11 @@ class RecorridoSandboxTest {
             return r
         }
 
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             val leida = AtomicReference<Respuesta?>(null)
             envioReverso.bytesDelUltimoEnvio = -1
             val inicio = mono()
-            val r = paraReverso.reversar(congelado, espera, noEmpezarDespuesDe) {
+            val r = paraReverso.reversar(congelado, espera, limites) {
                 leida.set(it)
                 alLeer(it)
             }

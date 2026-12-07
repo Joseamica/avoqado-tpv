@@ -7,6 +7,7 @@ import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -90,6 +91,9 @@ class ClienteBlumonTest {
 
     private val credencial = CredencialDelCliente("usuario-de-prueba", "clave-de-prueba")
     private val ahora = { System.nanoTime() / 1_000_000 }
+
+    /** Task 3: los límites de una venta o una vuelta, absolutos desde ahora (lejos de vencer: estas pruebas no miden plazos). */
+    private fun limites() = ahora().let { LimitesDelEnvio(it + 10_000, it + 10_000, it + 10_000) }
 
     /** Bloque 4-L · L-b: el nombre del comercio puede faltar (`null`) y el modelo entra a la contraseña del token. */
     private fun identidad(ambiente: Ambiente, comercio: String?, modelo: String) =
@@ -270,7 +274,7 @@ class ClienteBlumonTest {
         })
         val congelado = CuerpoCongelado(venta, "tok-congelado")
         assertFalse(congelado.toString().contains("tok-congelado"))
-        val r = runBlocking { cliente().reversar(congelado, 5.seconds, ahora() + 10_000) {} }
+        val r = runBlocking { cliente().reversar(congelado, 5.seconds, limites()) {} }
         assertTrue(r is Respuesta.Http)
         val pedida = pedidas.single()
         assertEquals("Bearer tok-congelado", pedida.autorizacion)
@@ -283,7 +287,7 @@ class ClienteBlumonTest {
 
     @Test fun `reverso a retail present reverse con barra final`() {
         val congelado = CuerpoCongelado(CuerpoDeBlumon.desde(JsonObject().apply { addProperty("amount", 1) }), "tok")
-        runBlocking { cliente().reversar(congelado, 5.seconds, ahora() + 10_000) {} }
+        runBlocking { cliente().reversar(congelado, 5.seconds, limites()) {} }
         assertEquals("/retail/present/reverse/", pedidas.single().ruta)
     }
 
@@ -293,7 +297,7 @@ class ClienteBlumonTest {
         runBlocking {
             cliente().validarCancelacion(sesion, 12345, 5.seconds)
             cliente().cancelar(sesion, 12345, cuerpo, 5.seconds)
-            cliente().cobrar(sesion, cuerpo, 5.seconds, ahora() + 10_000)
+            cliente().cobrar(sesion, cuerpo, 5.seconds, limites())
         }
         assertEquals(listOf("/device/validateCancelation", "/retail/present/cancel/12345", "/retail/present/charge"), rutas())
         assertTrue(pedidas.all { it.autorizacion == "Bearer tok-sesion" })

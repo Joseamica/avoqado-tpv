@@ -121,7 +121,7 @@ class SocketConPlazoEnAparatoTest {
     @Test fun ventaSalePorHttp11ConSniYCuentaSusBytes() {
         Servidor().use { srv ->
             val e = envio(srv.puerto)
-            val r = runBlocking { e.post(url(srv.puerto), "Bearer prueba", cuerpo(), 10.seconds, reloj.get() + 60_000) }
+            val r = runBlocking { e.post(url(srv.puerto), "Bearer prueba", cuerpo(), 10.seconds, {}, LimitesDelEnvio(reloj.get() + 60_000, reloj.get() + 60_000, reloj.get() + 10_000)) }
             assertTrue(r.toString(), r is Respuesta.Http && r.codigo == 200)
             val cabeceras = srv.cabeceras.get(5, TimeUnit.SECONDS)
             assertTrue(cabeceras, cabeceras.startsWith("POST /retail/present/charge HTTP/1.1\r\n"))
@@ -140,7 +140,7 @@ class SocketConPlazoEnAparatoTest {
             val plazo = reloj.get() + 60_000
             val e = envio(srv.puerto)
             e.ganchoAntesDeEscribir = { escritos -> if (escritos == 0L) reloj.set(plazo + 1) }
-            val r = runBlocking { e.post(url(srv.puerto), "Bearer prueba", cuerpo(), 10.seconds, plazo) }
+            val r = runBlocking { e.post(url(srv.puerto), "Bearer prueba", cuerpo(), 10.seconds, {}, LimitesDelEnvio(plazo, plazo, reloj.get() + 10_000)) }
             assertSame(Respuesta.NoEnviada, r)
             assertEquals(0L, e.bytesDelUltimoEnvio)
             assertEquals("ni un byte de aplicación", 0L, srv.bytes.get(5, TimeUnit.SECONDS))

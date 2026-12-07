@@ -28,6 +28,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.privacidad.HuellaHmac
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -98,15 +99,15 @@ class CarrerasEnTiempoRealTest {
         override suspend fun iniciarSesion(espera: Duration) =
             SesionBlumon("token", ByteArray(16) { (it + 1).toByte() }, "FFFF9876543210E00000".hexABytes(), 10)
         override suspend fun renovarToken(espera: Duration): TokenDeBlumon? = TokenDeBlumon("token-2")
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             ventas.incrementAndGet()
             ventaSalio.complete(Unit)
             delay(600_000)
-            return Respuesta.SinRespuesta("TIEMPO")
+            return Respuesta.SinRespuesta("TIEMPO", false)
         }
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             reversos.incrementAndGet()
-            return Respuesta.Http(200, """{"status":true,"id":12347,"dataResponse":{"description":"REVERSADA","simulation":false}}""")
+            return Respuesta.Http(200, """{"status":true,"id":12347,"dataResponse":{"description":"REVERSADA","simulation":false}}""", true)
         }
         override suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit): Respuesta =
             throw UnsupportedOperationException()

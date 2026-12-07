@@ -193,6 +193,8 @@ class GuardasTest {
                 "EstadoDelRegistro", "EvidenciaDelServidor", "CierreDelLector",
                 // Task 2: lo que ve la cajera y lo que obliga al cierre (tabla §3).
                 "TextoDeLaCajera", "LoQueVe", "textoDeLaCajera", "obligaAlCierre",
+                // Task 3 (C5): lo que el emisor midió de una llamada (`@VisibleForTesting`); su gancho entra por los testFixtures.
+                "EnvioObservado",
             ),
             publicas,
         )

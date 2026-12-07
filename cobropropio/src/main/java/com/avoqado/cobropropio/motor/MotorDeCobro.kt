@@ -36,6 +36,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.ResultadoDeAnotarCancelacion
 import com.avoqado.cobropropio.libreta.ResultadoDeEnviarCancelacion
 import com.avoqado.cobropropio.privacidad.HuellaHmac
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import kotlinx.coroutines.CancellationException
@@ -986,8 +987,11 @@ public class MotorDeCobro internal constructor(
         try {
             val venta = async {
                 intentar {
-                    blumon.cobrar(salida.sesion, salida.cuerpo, relojes.esperaRespuesta.milliseconds, t0 + relojes.esperaRespuesta)
-                } ?: Respuesta.SinRespuesta("EXCEPCION")
+                    blumon.cobrar(
+                        salida.sesion, salida.cuerpo, relojes.esperaRespuesta.milliseconds,
+                        LimitesDelEnvio(t0 + relojes.primerByteVenta, t0 + relojes.envioVenta, t0 + relojes.esperaRespuesta),
+                    )
+                } ?: Respuesta.SinRespuesta("EXCEPCION", false)
             }
             val respuesta = withTimeoutOrNull(t0 + relojes.esperaRespuesta - ahora()) { venta.await() }
             if (respuesta == null) { // A: sin respuesta a los 15 s
@@ -1090,8 +1094,8 @@ public class MotorDeCobro internal constructor(
      */
     private suspend fun conBuzon(espera: Long, llamada: suspend (Duration, (Respuesta) -> Unit) -> Respuesta): Respuesta {
         val buzon = AtomicReference<Respuesta?>(null)
-        val r = withTimeoutOrNull(espera) { intentar { llamada(espera.milliseconds) { buzon.compareAndSet(null, it) } } ?: Respuesta.SinRespuesta("EXCEPCION") }
-        return buzon.get() ?: r ?: Respuesta.SinRespuesta("TIEMPO")
+        val r = withTimeoutOrNull(espera) { intentar { llamada(espera.milliseconds) { buzon.compareAndSet(null, it) } } ?: Respuesta.SinRespuesta("EXCEPCION", false) }
+        return buzon.get() ?: r ?: Respuesta.SinRespuesta("TIEMPO", false)
     }
 
     /**

@@ -16,6 +16,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.privacidad.HuellaHmac
 import com.avoqado.cobropropio.red.Endpoints
+import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.red.EnvioUnico
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -50,7 +51,8 @@ import kotlin.time.Duration
  * el ejecutor ([fondo]) y la libreta los pone la prueba. Los relojes son los de producción.
  *
  * El DNS de Blumon sólo conoce `localhost` (127.0.0.1); cualquier otro nombre truena. [alResolver] ve cada nombre que se
- * pidió, para comprobar que nada sale a otro host.
+ * pidió, para comprobar que nada sale a otro host. [alTerminarReverso] (Task 3, C5) ve lo que el emisor midió de cada vuelta
+ * del reverso, también la de cero bytes que el simulador no llega a recibir. Va ANTES de [alResolver], que sigue siendo la lambda final.
  */
 public fun crearMotorDeCobroParaPruebas(
     lector: LectorDeTarjeta,
@@ -61,6 +63,7 @@ public fun crearMotorDeCobroParaPruebas(
     ahora: () -> Long,
     relojDePared: () -> Instant,
     fondo: CoroutineScope,
+    alTerminarReverso: (EnvioObservado) -> Unit = {},
     alResolver: (String) -> Unit = {},
 ): MotorDeCobro {
     val endpoints = Endpoints(urlDeBlumon + "oauth/token", urlDeBlumon)
@@ -73,7 +76,7 @@ public fun crearMotorDeCobroParaPruebas(
     }
     val blumon = ClienteBlumon(
         endpoints, EnvioUnico(endpoints, ahora, PilaDePrueba.DEL_CLIENTE.trustManager, dns), PilaDePrueba.CREDENCIAL,
-        PilaDePrueba.IDENTIDAD, SecureRandom(),
+        PilaDePrueba.IDENTIDAD, SecureRandom(), alTerminarReverso,
     )
     // El reporte al SERVIDOR corre en un hilo de verdad con su plazo de pared (10 s), como en producción (`Dispatchers.Default`).
     // En el ejecutor de la prueba, su plazo sería virtual: un `advanceUntilIdle()` lo saltaba con el POST en vuelo y lo cancelaba.

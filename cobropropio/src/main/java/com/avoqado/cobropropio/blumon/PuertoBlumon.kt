@@ -1,6 +1,7 @@
 package com.avoqado.cobropropio.blumon
 
 import com.avoqado.cobropropio.cripto.Dukpt
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import java.io.Closeable
 import kotlin.time.Duration
@@ -81,14 +82,15 @@ internal interface PuertoBlumon {
     /** Sólo el tokener (`grant_type=password`): un token nuevo, sin init ni llaves. `null` si algo falla o vence `espera`. */
     suspend fun renovarToken(espera: Duration): TokenDeBlumon?
 
-    suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta
+    /** Task 3: [limites] son los plazos absolutos de la venta (`t0+5`, `t0+10`, `t0+15`) en el reloj del motor. */
+    suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta
 
     /**
      * Reenvía el cuerpo congelado de la venta + motivo + `sendReverse`, con el token congelado. [alLeer] recibe la respuesta
      * en el instante en que el transporte la lee, ANTES de reanudar a quien llamó (R3-2): un reloj de afuera que vence
      * después ya no la puede tirar.
      */
-    suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta
+    suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta
 
     /** El preflight de la cancelación. [alLeer], como en [reversar]: lo leído llega antes de reanudar a quien llamó. */
     suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit = {}): Respuesta

@@ -16,6 +16,16 @@ internal data class Relojes(
     val techoDelReverso: Long = 45_000,
     /** Lo más que H espera una lectura de la fila y `cortar` su veto; al vencer, lo más conservador (S1–S3). */
     val esperaLibreta: Long = 5_000,
+    // C12 (Task 3): los plazos absolutos desde t0. Los dos de la venta van al transporte desde aquí; los demás, en las Tasks 5 y 6.
+    /** El primer byte de la venta sale antes de t0 + 5 s; después, ni uno (y un corte sin bytes es `NoEnviada`). */
+    val primerByteVenta: Long = 5_000,
+    /** Una venta empezada a tiempo termina de escribir su cuerpo antes de t0 + 10 s. */
+    val envioVenta: Long = 10_000,
+    val limiteCompromiso: Long = 40_000,
+    /** Lo más que escribe UNA vuelta del reverso desde que empieza (nunca después del techo). */
+    val envioVuelta: Long = 5_000,
+    val guardadoHasta: Long = 60_000,
+    val plazoToque: Long = 60_000,
 ) {
     /**
      * r2 familia E: una vuelta del reverso que empezó antes del techo puede seguir escribiendo hasta `esperaReverso` después.

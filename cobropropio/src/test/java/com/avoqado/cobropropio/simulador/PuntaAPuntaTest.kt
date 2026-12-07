@@ -55,6 +55,7 @@ import com.avoqado.cobropropio.privacidad.Enmascarar
 import com.avoqado.cobropropio.privacidad.HuellaHmac
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -538,7 +539,7 @@ class PuntaAPuntaTest {
 
     /**
      * La barrera va en el `SocketConPlazo` (su gancho antes de cada `write`), DESPUÉS del chequeo con que arranca el transporte:
-     * el POST del reverso ya pasó `noEmpezarDespuesDe` y se detiene dentro del socket. Mientras, la venta retenida contesta (sólo
+     * el POST del reverso ya pasó el chequeo de `primerByteAntesDe` y se detiene dentro del socket. Mientras, la venta retenida contesta (sólo
      * queda como evidencia tardía) y su llamada termina: cuando se mide, no hay otro envío en vuelo que pise el contador. El
      * techo vence con el reverso detenido; al soltarlo, el socket revisa el plazo y no escribe ni un byte de la petición (ni
      * headers ni cuerpo). Con estos relojes nada más vence entre el plazo de la venta y el techo.
@@ -916,13 +917,14 @@ class PuntaAPuntaTest {
                 CuerpoDeBlumon.desde(JsonObject().apply { campos.forEach { (k, v) -> addProperty(k, v) } })
             val portador = "Bearer $TOKEN"
             val respuestas = listOf(
-                e.post(endpoints.tokener, "Basic $BASIC", cuerpo(), 5.seconds, null),
+                e.post(endpoints.tokener, "Basic $BASIC", cuerpo(), 5.seconds, {}, e.hastaSuEspera(5.seconds)),
                 e.postFormulario(endpoints.tokener, "Basic $BASIC", mapOf("grant_type" to "password"), 5.seconds),
-                e.post(endpoints.core + "device/init", portador, cuerpo("serialNumber" to identidad.serieBlumon), 5.seconds, null),
-                e.post(endpoints.core + "device/getKey", portador, cuerpo("posId" to identidad.posId), 5.seconds, null),
+                e.post(endpoints.core + "device/init", portador, cuerpo("serialNumber" to identidad.serieBlumon), 5.seconds, {}, e.hastaSuEspera(5.seconds)),
+                e.post(endpoints.core + "device/getKey", portador, cuerpo("posId" to identidad.posId), 5.seconds, {}, e.hastaSuEspera(5.seconds)),
                 e.post(
                     endpoints.core + "device/initDukptKeys", portador,
-                    cuerpo("posId" to identidad.posId, "rsa" to BlumonSimuladoDispatcher.cifrarParaLlaves(ByteArray(16) { 7 })), 5.seconds, null,
+                    cuerpo("posId" to identidad.posId, "rsa" to BlumonSimuladoDispatcher.cifrarParaLlaves(ByteArray(16) { 7 })), 5.seconds, {},
+                    e.hastaSuEspera(5.seconds),
                 ),
             )
             assertTrue("la sonda recibió las cinco respuestas", respuestas.all { it is Respuesta.Http && it.codigo == 200 })
@@ -1002,15 +1004,15 @@ class PuntaAPuntaTest {
 
         override suspend fun iniciarSesion(espera: Duration) = d.iniciarSesion(espera).also { anotar(TO_STRING, it.toString()) }
 
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             anotar(TO_STRING, sesion.toString())
             anotar(TO_STRING, cuerpo.toString())
-            return d.cobrar(sesion, cuerpo, espera, noEmpezarDespuesDe).also { anotar(RESPUESTAS, it.toString()) }
+            return d.cobrar(sesion, cuerpo, espera, limites).also { anotar(RESPUESTAS, it.toString()) }
         }
 
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             anotar(TO_STRING, congelado.toString())
-            return d.reversar(congelado, espera, noEmpezarDespuesDe) { anotar(RESPUESTAS, it.toString()); alLeer(it) }
+            return d.reversar(congelado, espera, limites) { anotar(RESPUESTAS, it.toString()); alLeer(it) }
                 .also { anotar(RESPUESTAS, it.toString()) }
         }
 

@@ -7,6 +7,7 @@ import com.avoqado.cobropropio.libreta.Arbitraje
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,7 +54,7 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
             congelado = CuerpoCongelado(congelado.cuerpo, nuevo)
         }
         if (!enLibreta { libreta.reclamarReverso(id) }) break
-        val (clase, tokenMalo) = if (ahora() >= tope) ClaseDelReverso.NoEnviado to false else unaVuelta(congelado, salida.esperado, tope)
+        val (clase, tokenMalo) = if (ahora() >= tope) ClaseDelReverso.NoEnviado to false else unaVuelta(congelado, salida.esperado, t0)
         if (tokenMalo) tokenVencido(congelado.token)
         when (clase) {
             is ClaseDelReverso.Confirmado -> {
@@ -91,19 +92,26 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
 private suspend fun MotorDeCobro.unaVuelta(
     congelado: CuerpoCongelado,
     esperado: Clasificador.Esperado,
-    tope: Long,
+    t0: Long,
 ): Pair<ClaseDelReverso, Boolean> {
     fun clasificar(r: Respuesta): Pair<ClaseDelReverso, Boolean> {
         if (Clasificador.pideLlavesNuevas(r)) pedirLlavesNuevas() // T8 arreglos 1 (D): sólo una bandera
         return Clasificador.reverso(r, esperado, catalogo, relojDePared) to (r is Respuesta.Http && r.codigo in MotorDeCobro.TOKEN_VENCIDO)
     }
     val buzon = AtomicReference<Pair<ClaseDelReverso, Boolean>?>(null)
+    // Task 3: los plazos absolutos de ESTA vuelta. Su primer byte, antes del techo; su cuerpo, a lo más `envioVuelta` desde que
+    // empieza y nunca después del techo; su lectura, a lo más `esperaReverso` y nunca después del fin del veto.
+    val tope = t0 + relojes.techoDelReverso
+    val inicio = ahora()
+    val limites = LimitesDelEnvio(
+        tope, minOf(inicio + relojes.envioVuelta, tope), minOf(inicio + relojes.esperaReverso, t0 + relojes.finDelVeto),
+    )
     val respuesta = withTimeoutOrNull(relojes.esperaReverso) {
         intentar {
-            blumon.reversar(congelado, relojes.esperaReverso.milliseconds, tope) { buzon.compareAndSet(null, clasificar(it)) }
-        } ?: Respuesta.SinRespuesta("EXCEPCION")
+            blumon.reversar(congelado, relojes.esperaReverso.milliseconds, limites) { buzon.compareAndSet(null, clasificar(it)) }
+        } ?: Respuesta.SinRespuesta("EXCEPCION", false)
     }
-    return buzon.get() ?: clasificar(respuesta ?: Respuesta.SinRespuesta("TIEMPO"))
+    return buzon.get() ?: clasificar(respuesta ?: Respuesta.SinRespuesta("TIEMPO", false))
 }
 
 /**

@@ -7,8 +7,10 @@ import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.Apariciones
+import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.red.EnvioUnico
 import com.avoqado.cobropropio.red.Escalar
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -20,7 +22,6 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import javax.crypto.Cipher
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -35,6 +36,8 @@ internal class ClienteBlumon(
     private val credencial: CredencialDelCliente,
     private val identidad: Identidad,
     private val aleatorio: SecureRandom,
+    /** Sólo pruebas (C5): lo que el emisor midió de cada vuelta del reverso. Producción no lo pasa. */
+    private val alTerminarReverso: (EnvioObservado) -> Unit = {},
 ) : PuertoBlumon {
 
     private val basic: String
@@ -82,18 +85,18 @@ internal class ClienteBlumon(
         Descubierto(posId, comercio, intercambio?.sesion != null, intercambio?.baseKsn)
     }
 
-    override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long) =
-        envio.post(endpoints.core + "retail/present/charge", "Bearer ${sesion.token}", cuerpo, espera, noEmpezarDespuesDe)
+    override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio) =
+        envio.post(endpoints.core + "retail/present/charge", "Bearer ${sesion.token}", cuerpo, espera, {}, limites)
 
-    override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit) =
+    override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit) =
         envio.post(
             endpoints.core + "retail/present/reverse/",
             "Bearer ${congelado.token}",
             congelado.cuerpo.conMotivoDeReverso(),
             espera,
-            noEmpezarDespuesDe,
             alLeer,
-            topeDeEnvio = TOPE_DE_ENVIO_DEL_REVERSO,
+            limites,
+            alTerminarReverso,
         )
 
     override suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit): Respuesta {
@@ -104,7 +107,7 @@ internal class ClienteBlumon(
                 addProperty("operationNumber", operationNumber)
             },
         )
-        return envio.post(endpoints.core + "device/validateCancelation", "Bearer ${sesion.token}", cuerpo, espera, null, alLeer)
+        return envio.post(endpoints.core + "device/validateCancelation", "Bearer ${sesion.token}", cuerpo, espera, alLeer, envio.hastaSuEspera(espera))
     }
 
     override suspend fun cancelar(
@@ -115,7 +118,7 @@ internal class ClienteBlumon(
         alLeer: (Respuesta) -> Unit,
     ): Respuesta {
         if (operationNumber !in 1..FOLIO_MAXIMO) return Respuesta.NoEnviada
-        return envio.post(endpoints.core + "retail/present/cancel/$operationNumber", "Bearer ${sesion.token}", cuerpo, espera, null, alLeer)
+        return envio.post(endpoints.core + "retail/present/cancel/$operationNumber", "Bearer ${sesion.token}", cuerpo, espera, alLeer, envio.hastaSuEspera(espera))
     }
 
     /**
@@ -128,7 +131,7 @@ internal class ClienteBlumon(
         val clave = MessageDigest.getInstance("SHA-256").digest((serie + "PAX" + identidad.modelo).toByteArray(Charsets.US_ASCII)).aHex()
         val r = if (identidad.ambiente == Ambiente.PRODUCCION) {
             val url = endpoints.tokener + "?grant_type=password&username=${enc(serie)}&password=${enc(clave)}"
-            envio.post(url, basic, CuerpoDeBlumon.desde(JsonObject()), espera, null)
+            envio.post(url, basic, CuerpoDeBlumon.desde(JsonObject()), espera, {}, envio.hastaSuEspera(espera))
         } else {
             envio.postFormulario(endpoints.tokener, basic, mapOf("grant_type" to "password", "username" to serie, "password" to clave), espera)
         }
@@ -186,7 +189,7 @@ internal class ClienteBlumon(
 
     private suspend fun core(ruta: String, token: String, cuerpo: CuerpoDeBlumon, fin: TimeMark): Respuesta {
         val espera = restante(fin) ?: return Respuesta.NoEnviada
-        return envio.post(endpoints.core + ruta, "Bearer $token", cuerpo, espera, null)
+        return envio.post(endpoints.core + ruta, "Bearer $token", cuerpo, espera, {}, envio.hastaSuEspera(espera))
     }
 
     /** Lo que queda hasta [fin], o `null` si ya venció. */
@@ -223,11 +226,6 @@ internal class ClienteBlumon(
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     internal companion object {
-        /**
-         * 9e r1 (Codex #1): la conexión, el saludo TLS y cada escritura de UNA vuelta del reverso, nunca después de su tope. Una
-         * conexión que se cuelga sin entregar ya no se come la vuelta entera (`esperaReverso`); lo que sí salió se sigue leyendo.
-         */
-        val TOPE_DE_ENVIO_DEL_REVERSO = 5.seconds
         private const val FOLIO_MAXIMO = 9_999_999_999L
         private const val MAX_VIGENCIA_S = 366L * 24 * 3600
         private val HEX = Regex("^[0-9A-Fa-f]+$")

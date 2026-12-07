@@ -24,6 +24,7 @@ import com.avoqado.cobropropio.motor.BlumonDePrueba
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.crearMotorDeCobroParaPruebas
 import com.avoqado.cobropropio.motor.sobreParaPruebas
+import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
@@ -102,6 +103,7 @@ class BancoSobreLaBase private constructor(
 
     val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
         c.lector, CON_RED, libreta, blumon.url, c.servidorHttp.baseLiteral(), reloj::ahora, reloj::pared, alcance,
+        alTerminarReverso = { c.reversos += it },
     ) { c.hosts += it }
 
     /** Las ventas que llegaron al Blumon simulado (de todos los procesos del banco). */
@@ -113,6 +115,9 @@ class BancoSobreLaBase private constructor(
 
     /** Cada nombre que el motor pidió resolver. */
     val hosts: List<String> get() = c.hosts.toList()
+
+    /** Task 3 (C5): cada vuelta del reverso como la midió el emisor (de todos los procesos), también la de cero bytes. */
+    val reversos: List<EnvioObservado> get() = c.reversos.toList()
 
     private var vivo = true
 
@@ -202,6 +207,7 @@ class BancoSobreLaBase private constructor(
             arrancarEnIpv4()
         }
         val hosts = CopyOnWriteArrayList<String>()
+        val reversos = CopyOnWriteArrayList<EnvioObservado>()
         val lector = LectorDePrueba()
 
         override fun close() {

@@ -56,10 +56,11 @@ class ClasificadorTest {
                 "\"dataResponse\":{}" in cuerpo -> cuerpo.replaceFirst("\"dataResponse\":{}", "\"dataResponse\":{$eco}")
                 else -> cuerpo.replaceFirst("\"dataResponse\":{", "\"dataResponse\":{$eco,")
             },
+            true,
         )
     }
 
-    private fun sinEco(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo)
+    private fun sinEco(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
     private fun error(codigo: String) = """{"status":false,"error":{"code":"$codigo"}}"""
     private fun venta(r: Respuesta, e: Esperado = esperado) = Clasificador.venta(r, e, catalogo)
     private fun cancelacion(r: Respuesta) = Clasificador.cancelacion(r, esperado, catalogo)
@@ -72,7 +73,7 @@ class ClasificadorTest {
     }
 
     @Test fun `venta paso 2 sin respuesta y 408 y 5xx son NoSe`() {
-        assertEquals(DesenlaceDeVenta.NoSe, venta(Respuesta.SinRespuesta("TIEMPO")))
+        assertEquals(DesenlaceDeVenta.NoSe, venta(Respuesta.SinRespuesta("TIEMPO", false)))
         for (codigo in listOf(408, 500, 502, 503, 504)) assertEquals("$codigo", DesenlaceDeVenta.NoSe, venta(http(codigo, VENTA_APROBADA)))
     }
 
@@ -262,7 +263,7 @@ class ClasificadorTest {
 
     @Test fun `cancelacion pasos 1 a 5`() {
         assertEquals(DesenlaceDeCancelacion.NoEnviada, cancelacion(Respuesta.NoEnviada))
-        assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(Respuesta.SinRespuesta("RED")))
+        assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(Respuesta.SinRespuesta("RED", false)))
         for (codigo in listOf(401, 403, 408, 429, 500)) assertEquals("$codigo", DesenlaceDeCancelacion.NoSe, cancelacion(http(codigo, CANCELACION_OK)))
         assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(http(200, "<html>")))
         assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(http(200, error("94.0"))))
@@ -305,7 +306,7 @@ class ClasificadorTest {
         assertEquals(false, Clasificador.preflightDeCancelacion(http(404, PREFLIGHT_SI)))
         assertEquals(false, Clasificador.preflightDeCancelacion(http(200, "<html>")))
         assertEquals(false, Clasificador.preflightDeCancelacion(http(200, """{"status":true,"error":{"code":"68"}}""")))
-        assertNull("sin respuesta no es un «no» (r1 B)", Clasificador.preflightDeCancelacion(Respuesta.SinRespuesta("RED")))
+        assertNull("sin respuesta no es un «no» (r1 B)", Clasificador.preflightDeCancelacion(Respuesta.SinRespuesta("RED", false)))
         assertNull(Clasificador.preflightDeCancelacion(Respuesta.NoEnviada))
     }
 
@@ -603,7 +604,7 @@ class ClasificadorTest {
 
     @Test fun `reverso paso 2 el transporte va primero aunque el cuerpo traiga codigo`() {
         val sinRespuesta = ClaseDelReverso.Reintentar("SIN_RESPUESTA", false, hora)
-        assertEquals(sinRespuesta, reverso(Respuesta.SinRespuesta("TIEMPO")))
+        assertEquals(sinRespuesta, reverso(Respuesta.SinRespuesta("TIEMPO", false)))
         for (codigo in listOf(401, 403, 408, 429, 500, 503)) {
             assertEquals("$codigo", sinRespuesta, reverso(http(codigo, error("TX_014"))))
             assertEquals("$codigo", sinRespuesta, reverso(http(codigo, REVERSO_TX_007)))
@@ -1003,6 +1004,6 @@ class ClasificadorTest {
             assertFalse(otra, Clasificador.pideLlavesNuevas(http(200, aprobadaDelSandbox.replace("\"renewKey\":false", "\"renewKey\":$otra"))))
         }
         assertFalse(Clasificador.pideLlavesNuevas(http(200, """{"status":true,"renewKey":true}""")))
-        assertFalse(Clasificador.pideLlavesNuevas(Respuesta.SinRespuesta("TIEMPO")))
+        assertFalse(Clasificador.pideLlavesNuevas(Respuesta.SinRespuesta("TIEMPO", false)))
     }
 }

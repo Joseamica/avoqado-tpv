@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.admision.MotivoNoAdmitida
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.Clasificador
-import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CuerpoCongelado
 import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.blumon.PuertoBlumon
@@ -49,6 +48,7 @@ import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.OrigenDeLaAprobacion
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.privacidad.HuellaHmac
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.AcuseDelResultado
 import com.avoqado.cobropropio.servidor.ColaDeResultados
@@ -174,7 +174,7 @@ class MotorDeCobroVentaTest {
         val ventas = mutableListOf<Long>()
         /** `n` = número de venta (1, 2, …). */
         var venta: suspend (n: Int) -> Respuesta = { delay(1_000); http(200, APROBADA) }
-        /** (ahora, noEmpezarDespuesDe) de cada POST de reverso. */
+        /** (ahora, `primerByteAntesDe` de sus límites) de cada POST de reverso. */
         val reversos = mutableListOf<Pair<Long, Long>>()
         var alReversar: () -> Unit = {}
         /** `n` = número de vuelta (1, 2, …) en todo el mundo. */
@@ -208,7 +208,7 @@ class MotorDeCobroVentaTest {
             return renovar()?.let { TokenDeBlumon(it, vigencia) }
         }
 
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             ventas += ahora()
             tokensDeVenta += sesion.token
             val bytes = Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readByteArray()
@@ -220,8 +220,8 @@ class MotorDeCobroVentaTest {
         /** Lo que el transporte entrega al leer, de la vuelta en curso (R3-2). */
         var alLeer: (Respuesta) -> Unit = {}
 
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
-            reversos += ahora() to noEmpezarDespuesDe
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
+            reversos += ahora() to limites.primerByteAntesDe
             val bytes = Buffer().also { congelado.cuerpo.comoRequestBody().writeTo(it) }.readByteArray()
             reversosEnviados += congelado.token to bytes
             val ref = referenciaDe(bytes)
@@ -348,14 +348,14 @@ class MotorDeCobroVentaTest {
         fun conEco(r: Respuesta, ref: String): Respuesta {
             if (r !is Respuesta.Http) return r
             val cuerpo = Respuesta.Http::class.java.getDeclaredField("cuerpo").apply { isAccessible = true }.get(r) as String
-            return if (ECO in cuerpo) Respuesta.Http(r.codigo, cuerpo.replace(ECO, ref)) else r
+            return if (ECO in cuerpo) Respuesta.Http(r.codigo, cuerpo.replace(ECO, ref), r.cuerpoVaciado) else r
         }
         val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484")
         val SILENCIO: suspend (Int) -> Respuesta = { delay(600_000); http(200, APROBADA) }
         /** La venta sin respuesta como la deja el transporte real: la corta a los 15 s (su `callTimeout`). */
-        val CORTE_DEL_TRANSPORTE: suspend (Int) -> Respuesta = { delay(15_000); Respuesta.SinRespuesta("TIEMPO") }
+        val CORTE_DEL_TRANSPORTE: suspend (Int) -> Respuesta = { delay(15_000); Respuesta.SinRespuesta("TIEMPO", false) }
 
-        fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo)
+        fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
         fun error(codigo: String) = """{"status":false,"error":{"code":"$codigo"}}"""
         fun guardado(e: EstadoDelReversoEnServidor) = AcuseDelResultado.Guardado(e, "evt-1", null)
         fun noSalio(m: MotivoNoSalio, a: MotivoNoAdmitida? = null) = NoSalioAlBanco(m, a)
@@ -436,7 +436,7 @@ class MotorDeCobroVentaTest {
 
     /** Una respuesta inútil (5xx) y el corte del transporte antes del primer byte (`SinRespuesta`) avisan en el instante. */
     @Test fun `la respuesta inutil o el corte avisan en el instante`() = prueba {
-        val respuestas = listOf(http(503, APROBADA), Respuesta.SinRespuesta("RED"))
+        val respuestas = listOf(http(503, APROBADA), Respuesta.SinRespuesta("RED", false))
         for ((i, respuesta) in respuestas.withIndex()) {
             blumon.venta = { delay(1_000); respuesta }
             val s = solicitud()
@@ -657,7 +657,7 @@ class MotorDeCobroVentaTest {
     /** D-4: el acuse que `recuperar()` entrega no publica nada: ni por el `Registro` ni por `resolucionesTardias`. */
     @Test fun `recuperar no publica finales por un acuse`() = prueba {
         blumon.venta = SILENCIO
-        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO") } // tabla F: queda PUDO_ENTRAR por reportar
+        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) } // tabla F: queda PUDO_ENTRAR por reportar
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
@@ -776,7 +776,7 @@ class MotorDeCobroVentaTest {
         blumon.venta = SILENCIO
         val otras = listOf(
             http(200, error("68")), http(200, error("6")), http(200, error("N0")), http(200, error("ZZ_999")),
-            Respuesta.SinRespuesta("TIEMPO"), http(500, REVERSADA), http(200, "<html>"),
+            Respuesta.SinRespuesta("TIEMPO", false), http(500, REVERSADA), http(200, "<html>"),
         )
         for (otra in otras) {
             val primera = blumon.reversos.size + 1
@@ -870,8 +870,8 @@ class MotorDeCobroVentaTest {
         blumon.reverso = {
             val (salio, tope) = blumon.reversos.last()
             when {
-                salio < cuelga -> { delay(1_000); Respuesta.SinRespuesta("RED") }
-                salio < vuelve -> { delay(minOf(ClienteBlumon.TOPE_DE_ENVIO_DEL_REVERSO.inWholeMilliseconds, tope - salio)); Respuesta.SinRespuesta("TIEMPO") }
+                salio < cuelga -> { delay(1_000); Respuesta.SinRespuesta("RED", false) }
+                salio < vuelve -> { delay(minOf(Relojes().envioVuelta, tope - salio)); Respuesta.SinRespuesta("TIEMPO", false) }
                 else -> { delay(2_000); http(200, REVERSADA) }
             }
         }
@@ -892,7 +892,7 @@ class MotorDeCobroVentaTest {
         blumon.reverso = {
             if (ahora() < vuelveLaRed) {
                 delay(2_500)
-                Respuesta.SinRespuesta("RED")
+                Respuesta.SinRespuesta("RED", false)
             } else {
                 delay(7_600)
                 http(200, REVERSADA)
@@ -973,7 +973,7 @@ class MotorDeCobroVentaTest {
 
     @Test fun `tabla F pudoEntrar`() = prueba {
         blumon.venta = SILENCIO
-        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
@@ -1235,7 +1235,7 @@ class MotorDeCobroVentaTest {
         blumon.venta = {
             delay(15_000)
             libreta.comprometerAReversar(s.id) // la fila queda ENVIADO + COMPROMETIDO antes del compromiso del motor
-            Respuesta.SinRespuesta("TIEMPO")
+            Respuesta.SinRespuesta("TIEMPO", false)
         }
         assertEquals(NoSeCobro, terminal(s))
         assertEquals(1, blumon.reversos.size)
@@ -1257,7 +1257,7 @@ class MotorDeCobroVentaTest {
     @Test fun `nunca reversa despues del techo`() {
         prueba(PAUSA_DE_5_S) {
             blumon.venta = SILENCIO
-            blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO") }
+            blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
             val s = solicitud()
             terminal(s)
             esperarTodo()
@@ -1268,7 +1268,7 @@ class MotorDeCobroVentaTest {
         // El reloj se pasa del techo entre el reclamo y el POST: la vuelta se cierra sin salir.
         prueba {
             blumon.venta = SILENCIO
-            blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO") }
+            blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
             var reclamos = 0
             ganchos["reclamarReverso"] = { if (++reclamos == 2) salto += 60_000 }
             val s = solicitud()
@@ -1319,7 +1319,7 @@ class MotorDeCobroVentaTest {
     @Test fun `el reloj de 30 s empieza al salir`() = prueba {
         lector.demora = 20_000
         blumon.venta = SILENCIO
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val s = solicitud()
         val eventos = cobrar(s)
         assertEquals(PorConfirmar(s.importeCentavos) to 20_000L + 30_000, eventos.last())
@@ -1328,7 +1328,7 @@ class MotorDeCobroVentaTest {
 
     @Test fun `a los 30 s PorConfirmar y el reverso sigue en fondo`() = prueba {
         blumon.venta = SILENCIO
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val s = solicitud()
         val eventos = cobrar(s)
         assertEquals(PorConfirmar(s.importeCentavos) to CAJERA, eventos.last())
@@ -1344,7 +1344,7 @@ class MotorDeCobroVentaTest {
     /** Turno del banco: con el reverso de A vivo, B espera («Terminando de devolver…») y cobra al terminar A, con la misma sesión. */
     @Test fun `otra venta espera a que el reverso termine y cobra con la misma sesion`() = prueba {
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val a = solicitud()
         val primera = prueba.async { terminal(a) }
         prueba.advanceTimeBy(20_000)
@@ -1360,7 +1360,7 @@ class MotorDeCobroVentaTest {
     /** Pedir llaves nuevas con el reverso de A vivo: B espera el turno y las renueva DESPUÉS de la última vuelta de A. */
     @Test fun `llaves nuevas con un reverso vivo se renuevan al terminar el turno de A`() = prueba {
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val a = solicitud()
         val primera = prueba.async { terminal(a) }
         prueba.advanceTimeBy(20_000)
@@ -1483,7 +1483,7 @@ class MotorDeCobroVentaTest {
     /** 9e r5b: B espera a que termine el reverso de A (a lo más su fin de veto) y luego cobra sin volver a pedir llaves. */
     @Test fun `un 401 en la venta no bloquea la siguiente venta`() = prueba {
         blumon.venta = { n -> delay(1_000); if (n == 1) http(401, APROBADA) else http(200, APROBADA) }
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") } // el reverso de A sigue vivo
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) } // el reverso de A sigue vivo
         val a = solicitud()
         val deA = prueba.async { terminal(a) }
         prueba.advanceTimeBy(5_000)
@@ -1679,7 +1679,7 @@ class MotorDeCobroVentaTest {
      */
     @Test fun `con A esperando su reverso B espera sin tomar el lector y cobra cuando A confirma`() = prueba {
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { n -> delay(1_000); if (n < 3) Respuesta.SinRespuesta("RED") else http(200, REVERSADA) }
+        blumon.reverso = { n -> delay(1_000); if (n < 3) Respuesta.SinRespuesta("RED", false) else http(200, REVERSADA) }
         val a = solicitud()
         val deA = prueba.async { terminal(a) }
         prueba.advanceTimeBy(5_000)
@@ -1704,7 +1704,7 @@ class MotorDeCobroVentaTest {
     /** Con A ya reversando cuando llega B, B ve «Terminando de devolver el cobro anterior…». */
     @Test fun `B que llega con A reversando ve que espera la devolucion`() = prueba {
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { n -> delay(1_000); if (n < 3) Respuesta.SinRespuesta("RED") else http(200, REVERSADA) }
+        blumon.reverso = { n -> delay(1_000); if (n < 3) Respuesta.SinRespuesta("RED", false) else http(200, REVERSADA) }
         val deA = prueba.async { terminal(solicitud()) }
         prueba.advanceTimeBy(T0 + 16_500)
         val eventos = cobrar(solicitud())
@@ -1719,7 +1719,7 @@ class MotorDeCobroVentaTest {
      */
     @Test fun `con A colgado B espera a lo mas hasta el fin de veto de A y sigue normal`() = prueba {
         blumon.venta = { n -> if (n == 1) SILENCIO(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { delay(600_000); Respuesta.SinRespuesta("RED") }
+        blumon.reverso = { delay(600_000); Respuesta.SinRespuesta("RED", false) }
         val a = solicitud()
         val deA = prueba.async { terminal(a) }
         prueba.advanceTimeBy(5_000)
@@ -1738,7 +1738,7 @@ class MotorDeCobroVentaTest {
     @Test fun `una fila ya final con su reporte pendiente no hace esperar a B ni le niega el token`() = prueba {
         blumon.vigencia = 47_000L
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
         servidor.acuse = { delay(600_000); guardado(EstadoDelReversoEnServidor.REVERSED) }
         val a = solicitud()
         assertEquals(PorConfirmar(a.importeCentavos), terminal(a))
@@ -1782,7 +1782,7 @@ class MotorDeCobroVentaTest {
     /** Cancelar mientras B espera el turno: B termina en el acto, sin leer la tarjeta y sin mandar nada. */
     @Test fun `cortar a B mientras espera el turno no manda nada`() = prueba {
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { n -> delay(1_000); if (n < 3) Respuesta.SinRespuesta("RED") else http(200, REVERSADA) }
+        blumon.reverso = { n -> delay(1_000); if (n < 3) Respuesta.SinRespuesta("RED", false) else http(200, REVERSADA) }
         val a = solicitud()
         val deA = prueba.async { terminal(a) }
         prueba.advanceTimeBy(5_000)
@@ -1810,7 +1810,7 @@ class MotorDeCobroVentaTest {
         blumon.reverso = {
             val (salio, _) = blumon.reversos.last()
             when {
-                salio < T0 + 36_000 -> { delay(1_000); Respuesta.SinRespuesta("RED") }
+                salio < T0 + 36_000 -> { delay(1_000); Respuesta.SinRespuesta("RED", false) }
                 salio < T0 + 38_000 -> { delay(500); http(401, APROBADA) }
                 else -> { delay(1_000); http(200, REVERSADA) }
             }
@@ -1844,7 +1844,7 @@ class MotorDeCobroVentaTest {
             val (salio, _) = blumon.reversos.last()
             delay(1_000)
             when {
-                salio < T0 + 41_000 -> Respuesta.SinRespuesta("RED")
+                salio < T0 + 41_000 -> Respuesta.SinRespuesta("RED", false)
                 salio < T0 + 42_000 -> http(401, APROBADA)
                 else -> http(200, REVERSADA)
             }
@@ -1876,7 +1876,7 @@ class MotorDeCobroVentaTest {
             maximo = maxOf(maximo, enVuelo)
             try {
                 if (n == 1) withContext(NonCancellable) { delay(100_000) } else delay(1_000)
-                Respuesta.SinRespuesta("RED")
+                Respuesta.SinRespuesta("RED", false)
             } finally {
                 enVuelo--
             }
@@ -2287,7 +2287,7 @@ class MotorDeCobroVentaTest {
     /** R7-3: `recuperar()` esperando a Room (40 s) nunca retiene a una pantalla que vuelve a escuchar un intento vivo. */
     @Test fun `volver a escuchar un intento vivo no espera a recuperar`() = prueba {
         blumon.venta = SILENCIO
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val s = solicitud()
         val primera = prueba.async { terminal(s) }
         prueba.advanceTimeBy(T0 + 5_000)
@@ -2306,7 +2306,7 @@ class MotorDeCobroVentaTest {
     /** R4-1: a los 30 s la cajera recibe su final ANTES de que el reloj toque Room; la escritura va después. */
     @Test fun `la cajera recibe por confirmar antes de la escritura del reloj`() = prueba {
         blumon.venta = SILENCIO
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO") }
+        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
         val s = solicitud()
         var alEscribir: EventoDeCobro? = null
         var escrituras = 0
@@ -2537,7 +2537,7 @@ class MotorDeCobroVentaTest {
     @Test fun `una vuelta en vuelo pasado el techo retiene el turno`() = prueba(PAUSA_DE_5_S) {
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
         // Vueltas a T0+15, +24, +33 (4 s cada una, 5 s de pausa) y la cuarta a T0+42, que su plazo corta a T0+52.
-        blumon.reverso = { n -> if (n < 4) { delay(4_000); Respuesta.SinRespuesta("TIEMPO") } else { delay(600_000); http(200, REVERSADA) } }
+        blumon.reverso = { n -> if (n < 4) { delay(4_000); Respuesta.SinRespuesta("TIEMPO", false) } else { delay(600_000); http(200, REVERSADA) } }
         val s = solicitud()
         val desenlace = prueba.async { terminal(s) }
         prueba.advanceTimeBy(TOPE + 1_000)

@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,12 +24,16 @@ import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 class EnvioUnicoTest {
@@ -72,10 +77,18 @@ class EnvioUnicoTest {
         override fun lookup(hostname: String) = resolver()
     }
 
+    /** Task 3: la forma de hoy de la sesión y T9 (sin plazo del primer byte; toda la llamada a su espera). */
+    private suspend fun EnvioUnico.postSinPlazo(url: String, autorizacion: String?, cuerpo: CuerpoDeBlumon, espera: Duration) =
+        post(url, autorizacion, cuerpo, espera, {}, hastaSuEspera(espera))
+
+    /** Task 3: los tres plazos, absolutos, a [primer], [cuerpo] y [lectura] ms de [desde]. */
+    private fun limites(desde: Long, primer: Long, cuerpo: Long, lectura: Long) =
+        LimitesDelEnvio(desde + primer, desde + cuerpo, desde + lectura)
+
     @Test fun `un 503 con Retry-After 0 no se reenvia`() {
         server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
         server.enqueue(MockResponse().setBody("{}"))
-        val r = runBlocking { envio().post(url(), "Bearer prueba", cuerpo(), 5.seconds, null) }
+        val r = runBlocking { envio().postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds) }
         assertEquals(503, (r as Respuesta.Http).codigo)
         assertEquals(1, server.requestCount)
     }
@@ -97,14 +110,14 @@ class EnvioUnicoTest {
     @Test fun `no sigue redirecciones`() {
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "/device/init"))
         server.enqueue(MockResponse().setBody("{}"))
-        val r = runBlocking { envio().post(url(), "Bearer prueba", cuerpo(), 5.seconds, null) }
+        val r = runBlocking { envio().postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds) }
         assertEquals(307, (r as Respuesta.Http).codigo)
         assertEquals(1, server.requestCount)
     }
 
     @Test fun `mas de 64 KB es SinRespuesta`() {
         server.enqueue(MockResponse().setBody("{\"x\":\"" + "a".repeat(70_000) + "\"}"))
-        val r = runBlocking { envio().post(url(), "Bearer prueba", cuerpo(), 5.seconds, null) }
+        val r = runBlocking { envio().postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds) }
         assertTrue(r is Respuesta.SinRespuesta)
         assertEquals(1, server.requestCount)
     }
@@ -122,7 +135,7 @@ class EnvioUnicoTest {
                 "https://usuario:clave@localhost:${server.port}/retail/present/charge",
                 "no es url",
             )) {
-                assertSame(destino, Respuesta.NoEnviada, runBlocking { e.post(destino, null, cuerpo(), 5.seconds, null) })
+                assertSame(destino, Respuesta.NoEnviada, runBlocking { e.postSinPlazo(destino, null, cuerpo(), 5.seconds) })
             }
             assertEquals(0, server.requestCount)
             assertEquals(0, otro.requestCount)
@@ -130,7 +143,7 @@ class EnvioUnicoTest {
     }
 
     @Test fun `http sin s no sale`() {
-        val r = runBlocking { envio().post("http://localhost:${server.port}/retail/present/charge", null, cuerpo(), 5.seconds, null) }
+        val r = runBlocking { envio().postSinPlazo("http://localhost:${server.port}/retail/present/charge", null, cuerpo(), 5.seconds) }
         assertSame(Respuesta.NoEnviada, r)
         assertEquals(0, server.requestCount)
         assertThrows(IllegalArgumentException::class.java) { Endpoints("http://localhost/oauth/token", "https://localhost/") }
@@ -140,7 +153,7 @@ class EnvioUnicoTest {
     @Test fun `cancelar la corrutina cancela la llamada`() {
         ServidorCrudo(delServidor).use { crudo ->
             runBlocking {
-                val llamada = async { envio(puerto = crudo.puerto).post(url(crudo.puerto), "Bearer prueba", cuerpo(), 30.seconds, null) }
+                val llamada = async { envio(puerto = crudo.puerto).postSinPlazo(url(crudo.puerto), "Bearer prueba", cuerpo(), 30.seconds) }
                 // 5ª parte: estas dos miden tiempo real por naturaleza (que la petición llegue y que cancelar sea pronto); sólo se
                 // hicieron holgadas. Sin cancelar de verdad, la llamada esperaría sus 30 s.
                 val limite = ahora() + 20_000
@@ -157,8 +170,8 @@ class EnvioUnicoTest {
         }
     }
 
-    @Test fun `noEmpezarDespuesDe vencido da NoEnviada sin peticion`() {
-        val r = runBlocking { envio().post(url(), "Bearer prueba", cuerpo(), 5.seconds, ahora() - 1) }
+    @Test fun `primer byte vencido da NoEnviada sin peticion`() {
+        val r = runBlocking { envio().post(url(), "Bearer prueba", cuerpo(), 5.seconds, {}, limites(ahora(), -1, 5_000, 5_000)) }
         assertSame(Respuesta.NoEnviada, r)
         assertEquals(0, server.requestCount)
     }
@@ -171,7 +184,7 @@ class EnvioUnicoTest {
         val reloj = RelojDePrueba()
         val lento = dns { reloj.vencer(); Thread.sleep(2_000); listOf(localhost) }
         val e = envio(dns = lento, reloj = reloj.ms::get)
-        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 1.seconds, reloj.plazo) }
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 1.seconds, {}, LimitesDelEnvio(reloj.plazo, reloj.plazo, reloj.ms.get() + 1_000)) }
         assertSame(Respuesta.NoEnviada, r)
         assertEquals(0L, e.bytesDelUltimoEnvio)
         Thread.sleep(200)
@@ -186,7 +199,9 @@ class EnvioUnicoTest {
             // Ya pasó la revisión previa al envío y el saludo TLS: justo antes del primer write, el plazo vence (5ª parte: en el
             // reloj de prueba, sin esperar tiempo real).
             e.ganchoAntesDeEscribir = { escritos -> if (escritos == 0L) reloj.vencer() }
-            val r = runBlocking { e.post(url(crudo.puerto), "Bearer prueba", cuerpo(), 10.seconds, reloj.plazo) }
+            val r = runBlocking {
+                e.post(url(crudo.puerto), "Bearer prueba", cuerpo(), 10.seconds, {}, LimitesDelEnvio(reloj.plazo, reloj.plazo, reloj.ms.get() + 10_000))
+            }
             assertSame(Respuesta.NoEnviada, r)
             assertEquals(0L, e.bytesDelUltimoEnvio)
             assertEquals("ni un byte de aplicacion", 0L, crudo.terminado.get(5, TimeUnit.SECONDS))
@@ -194,17 +209,17 @@ class EnvioUnicoTest {
     }
 
     /**
-     * 9e #1: `noEmpezarDespuesDe` sólo frena el ENVÍO. Una petición que salió antes del plazo se lee hasta su `espera`: un
+     * 9e #1: el plazo del primer byte y el del cuerpo sólo frenan el ENVÍO. Una petición que salió antes se lee hasta `lecturaHasta`: un
      * `REVERSADA` que llega 2 s después del techo no se pierde como «sin respuesta». Tiempo real por naturaleza (el plazo de
      * la llamada es de OkHttp): una llamada de calentamiento antes, para que el saludo TLS de la buena quepa holgado en 3 s.
      */
-    @Test fun `la lectura sigue despues de noEmpezarDespuesDe`() {
+    @Test fun `la lectura sigue despues del plazo del envio`() {
         server.enqueue(MockResponse().setBody("{}"))
         server.enqueue(MockResponse().setBody("{}").setHeadersDelay(5, TimeUnit.SECONDS))
         val e = envio()
         val r = runBlocking {
-            e.post(url(), "Bearer prueba", cuerpo(), 5.seconds, null)
-            e.post(url(), "Bearer prueba", cuerpo(), 15.seconds, ahora() + 3_000)
+            e.postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds)
+            e.post(url(), "Bearer prueba", cuerpo(), 15.seconds, {}, limites(ahora(), 3_000, 3_000, 15_000))
         }
         assertEquals(r.toString(), 200, (r as? Respuesta.Http)?.codigo)
         assertEquals(2, server.requestCount)
@@ -212,7 +227,7 @@ class EnvioUnicoTest {
 
     /**
      * 9e r1 (Codex #1): un servidor que acepta la conexión y nunca contesta el saludo TLS (la conexión que se cuelga sin
-     * entregar). Con su tope de envío, la llamada se corta a ese tope y nunca después de `noEmpezarDespuesDe`; sin él, se comía
+     * entregar). Con su tope de envío, la llamada se corta a ese tope y nunca después del primer byte; sin él, se comía
      * toda su `espera`. Tiempo real por naturaleza (el saludo lo cuelga el socket).
      */
     @Test fun `una conexion que se cuelga sin entregar se corta a su tope de envio`() {
@@ -222,7 +237,7 @@ class EnvioUnicoTest {
             val e = envio(puerto = mudo.localPort)
             for ((tope, esperado) in listOf(30_000L to 2_000L, 1_500L to 1_500L)) {
                 val inicio = ahora()
-                val r = runBlocking { e.post(url(mudo.localPort), "Bearer prueba", cuerpo(), 10.seconds, inicio + tope, topeDeEnvio = 2.seconds) }
+                val r = runBlocking { e.post(url(mudo.localPort), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(inicio, tope, minOf(2_000L, tope), 10_000)) }
                 val tardo = ahora() - inicio
                 assertTrue("$r tardó $tardo ms; se esperaba ~$esperado", tardo in (esperado - 500)..(esperado + 2_500))
                 assertTrue(r.toString(), r is Respuesta.SinRespuesta || r === Respuesta.NoEnviada)
@@ -240,7 +255,7 @@ class EnvioUnicoTest {
         server.enqueue(MockResponse().setBody("{}"))
         val e = envio(dns = dns { Thread.sleep(3_000); listOf(localhost) })
         val inicio = ahora()
-        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(inicio, 30_000, 1_000, 10_000)) }
         val tardo = ahora() - inicio
         assertTrue("$r tardó $tardo ms; el tope de envío es 1 s", tardo in 800L..2_000L)
         assertTrue(r.toString(), r is Respuesta.SinRespuesta)
@@ -257,7 +272,7 @@ class EnvioUnicoTest {
         val e = envio()
         e.ganchoAntesDeEscribir = { escritos -> if (escritos == 0L) Thread.sleep(2_500) } // la primera escritura ES el vaciado
         val inicio = ahora()
-        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(inicio, 30_000, 1_000, 10_000)) }
         val tardo = ahora() - inicio
         assertTrue("$r tardó $tardo ms; el tope de envío es 1 s", tardo in 800L..2_000L)
         assertTrue(r.toString(), r is Respuesta.SinRespuesta)
@@ -266,18 +281,20 @@ class EnvioUnicoTest {
     }
 
     /**
-     * H6: el `flush` del cuerpo completo regresa antes del tope y pasa a LEYENDO; el hilo se pausa después. El vigía ya no corta y
-     * la respuesta que llega después del tope (un REVERSADA en +46) se lee.
+     * H6: el `flush` del cuerpo completo regresa antes del tope y pasa a LEYENDO. El vigía ya no corta y la respuesta que llega
+     * después del tope (un REVERSADA en +46) se lee. Task 3: el gancho del vaciado ahora corre ENTRE el flush y LEYENDO, así que
+     * una pausa ahí es otro caso (`cortado entre el flush y LEYENDO`); aquí el hilo no se pausa y la espera la pone el servidor.
      */
     @Test fun `un envio completo se lee aunque la respuesta llegue despues del tope`() {
         server.enqueue(MockResponse().setBody("{\"reversada\":true}").setHeadersDelay(2_000, TimeUnit.MILLISECONDS))
         val e = envio()
-        val pausado = AtomicBoolean(false)
-        e.ganchoDelVaciado = { cuerpoTerminado, regreso -> if (regreso && cuerpoTerminado && pausado.compareAndSet(false, true)) Thread.sleep(1_500) }
+        val vaciadoEn = AtomicLong(-1)
+        e.ganchoDelVaciado = { cuerpoTerminado, regreso -> if (regreso && cuerpoTerminado) vaciadoEn.compareAndSet(-1, ahora()) }
         val inicio = ahora()
-        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
-        assertTrue(pausado.get())
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(inicio, 30_000, 1_000, 10_000)) }
+        assertTrue("el flush final regresó antes del tope: ${vaciadoEn.get() - inicio} ms", vaciadoEn.get() in inicio until inicio + 1_000)
         assertEquals(200, (r as? Respuesta.Http)?.codigo)
+        assertTrue(r.cuerpoVaciado)
         assertEquals(1, server.requestCount)
     }
 
@@ -292,12 +309,12 @@ class EnvioUnicoTest {
         val trabado = AtomicBoolean(false)
         e.ganchoDelVaciado = { cuerpoTerminado, regreso -> if (!regreso && cuerpoTerminado && trabado.compareAndSet(false, true)) Thread.sleep(3_000) }
         val inicio = ahora()
-        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 1.seconds) }
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(inicio, 30_000, 1_000, 10_000)) }
         val tardo = ahora() - inicio
         assertTrue(trabado.get())
         assertTrue("$r tardó $tardo ms; el tope de envío es 1 s", tardo in 800L..2_000L)
         assertTrue(r.toString(), r is Respuesta.SinRespuesta)
-        val otra = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, ahora() + 30_000, topeDeEnvio = 1.seconds) }
+        val otra = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(ahora(), 30_000, 1_000, 10_000)) }
         assertEquals(200, (otra as? Respuesta.Http)?.codigo)
     }
 
@@ -308,7 +325,7 @@ class EnvioUnicoTest {
             thread(isDaemon = true) { runCatching { while (true) aceptadas += mudo.accept() } }
             val e = envio(puerto = mudo.localPort, dns = dns { Thread.sleep(1_500); listOf(localhost) })
             val inicio = ahora()
-            val r = runBlocking { e.post(url(mudo.localPort), "Bearer prueba", cuerpo(), 10.seconds, inicio + 30_000, topeDeEnvio = 2.seconds) }
+            val r = runBlocking { e.post(url(mudo.localPort), "Bearer prueba", cuerpo(), 10.seconds, {}, limites(inicio, 30_000, 2_000, 10_000)) }
             val tardo = ahora() - inicio
             assertTrue("$r tardó $tardo ms; el tope de envío es 2 s", tardo in 1_800L..3_000L)
             assertTrue(r.toString(), r is Respuesta.SinRespuesta)
@@ -323,8 +340,8 @@ class EnvioUnicoTest {
         server.enqueue(MockResponse().setBody("{}"))
         val e = envio()
         runBlocking {
-            e.post(url(), "Bearer prueba", cuerpo(), 5.seconds, null)
-            e.post(url(), "Bearer prueba", cuerpo(), 5.seconds, null)
+            e.postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds)
+            e.postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds)
         }
         repeat(2) {
             val pedida = server.takeRequest(1, TimeUnit.SECONDS)!!
@@ -340,7 +357,9 @@ class EnvioUnicoTest {
         val pausado = AtomicBoolean(false)
         // 5ª parte: el plazo vence en el reloj de prueba después de los primeros bytes, sin esperar tiempo real.
         e.ganchoAntesDeEscribir = { escritos -> if (escritos > 0 && pausado.compareAndSet(false, true)) reloj.vencer() }
-        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(relleno = 200_000), 10.seconds, reloj.plazo) }
+        val r = runBlocking {
+            e.post(url(), "Bearer prueba", cuerpo(relleno = 200_000), 10.seconds, {}, LimitesDelEnvio(reloj.plazo, reloj.plazo, reloj.ms.get() + 10_000))
+        }
         assertTrue(r.toString(), r is Respuesta.SinRespuesta)
         assertTrue(e.bytesDelUltimoEnvio > 0)
     }
@@ -348,14 +367,14 @@ class EnvioUnicoTest {
     @Test fun `cero bytes sin plazo vencido es SinRespuesta y no NoEnviada`() {
         val cerrado = java.net.ServerSocket(0, 1, localhost).use { it.localPort }
         val e = envio(puerto = cerrado)
-        val r = runBlocking { e.post(url(cerrado), "Bearer prueba", cuerpo(), 5.seconds, ahora() + 60_000) }
+        val r = runBlocking { e.post(url(cerrado), "Bearer prueba", cuerpo(), 5.seconds, {}, limites(ahora(), 60_000, 60_000, 5_000)) }
         assertTrue(r.toString(), r is Respuesta.SinRespuesta)
         assertEquals(0L, e.bytesDelUltimoEnvio)
     }
 
     @Test fun `SinRespuesta no trae cuerpo ni url`() {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
-        val r = runBlocking { envio().post(url(), "Bearer secreto", cuerpo(), 5.seconds, null) }
+        val r = runBlocking { envio().postSinPlazo(url(), "Bearer secreto", cuerpo(), 5.seconds) }
         assertTrue(r is Respuesta.SinRespuesta)
         val texto = r.toString()
         for (prohibido in listOf("localhost", "${server.port}", "retail", "secreto", "reference", "0f8fad5b")) {
@@ -364,8 +383,122 @@ class EnvioUnicoTest {
         assertEquals(1, server.requestCount)
     }
 
+    // ───────────── Task 3: plazos ABSOLUTOS hasta el socket y la evidencia del cuerpo vaciado ─────────────
+    // En el reloj de prueba, t0 = 1_000_000 (el arranque de `RelojDePrueba`, distinto de cero). La venta: (t0+5, t0+10, t0+15).
+
+    private val t0 = 1_000_000L
+    private val deVenta = LimitesDelEnvio(t0 + 5_000, t0 + 10_000, t0 + 15_000)
+
+    private fun bytesDe(c: CuerpoDeBlumon) = Buffer().also { c.comoRequestBody().writeTo(it) }.size
+
+    @Test fun `primer byte tarde no sale nada`() {
+        ServidorCrudo(delServidor).use { crudo ->
+            val reloj = RelojDePrueba()
+            assertEquals(t0, reloj.ms.get())
+            val e = envio(puerto = crudo.puerto, reloj = reloj.ms::get)
+            // Ya pasó el chequeo con que arranca la llamada; justo antes del primer write, el reloj llega a t0 + 5.
+            e.ganchoAntesDeEscribir = { escritos -> if (escritos == 0L) reloj.ms.set(t0 + 5_000) }
+            val vistos = CopyOnWriteArrayList<EnvioObservado>()
+            val r = runBlocking { e.post(url(crudo.puerto), "Bearer prueba", cuerpo(), 15.seconds, {}, deVenta) { vistos += it } }
+            assertSame(Respuesta.NoEnviada, r)
+            assertFalse(r.cuerpoVaciado)
+            assertEquals(0L, e.bytesDelUltimoEnvio)
+            assertEquals(listOf(EnvioObservado(bytes = 0, cuerpoVaciado = false)), vistos)
+            assertEquals("ni un byte de aplicacion", 0L, crudo.terminado.get(5, TimeUnit.SECONDS))
+        }
+    }
+
+    /** Prueba de conservación: en BASE el `min` con el plazo del primer byte y el recorte del vigía cortaban esta venta a +5. */
+    @Test fun `un cuerpo empezado a tiempo termina aunque pase t0+5`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        val reloj = RelojDePrueba()
+        val e = envio(reloj = reloj.ms::get)
+        val escrituras = AtomicInteger()
+        // La primera escritura a t0 + 4.9; la segunda (y las demás) a t0 + 5.1, antes de t0 + 10.
+        e.ganchoAntesDeEscribir = { escritos ->
+            escrituras.incrementAndGet()
+            reloj.ms.set(if (escritos == 0L) t0 + 4_900 else t0 + 5_100)
+        }
+        val c = cuerpo(relleno = 200_000)
+        val r = runBlocking { e.post(url(), "Bearer prueba", c, 15.seconds, {}, deVenta) }
+        assertTrue("hubo más de una escritura: ${escrituras.get()}", escrituras.get() >= 2)
+        assertEquals(r.toString(), 200, (r as? Respuesta.Http)?.codigo)
+        assertTrue("el flush final regresó", r.cuerpoVaciado)
+        assertEquals("el cuerpo completo llegó", bytesDe(c), server.takeRequest(1, TimeUnit.SECONDS)!!.body.size)
+    }
+
+    @Test fun `pasar t0+10 a media escritura corta`() {
+        ServidorCrudo(delServidor).use { crudo ->
+            val reloj = RelojDePrueba()
+            val e = envio(puerto = crudo.puerto, reloj = reloj.ms::get)
+            e.ganchoAntesDeEscribir = { escritos -> reloj.ms.set(if (escritos == 0L) t0 + 4_900 else t0 + 10_000) }
+            val c = cuerpo(relleno = 200_000)
+            val r = runBlocking { e.post(url(crudo.puerto), "Bearer prueba", c, 15.seconds, {}, deVenta) }
+            assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+            assertFalse(r.cuerpoVaciado)
+            assertTrue(e.bytesDelUltimoEnvio > 0)
+            val recibidos = crudo.terminado.get(5, TimeUnit.SECONDS)
+            assertTrue("cuerpo incompleto: $recibidos de ${bytesDe(c)}", recibidos in 1 until bytesDe(c))
+        }
+    }
+
+    /**
+     * El vigía corta con el hilo detenido ENTRE el `flush` final que ya regresó y el paso a LEYENDO: el cuerpo sí salió. El gancho
+     * espera a que el corte se entregue (sin depender de cuánto duerma). Una llamada antes calienta el saludo TLS, para que el
+     * flush final llegue holgado antes del plazo del cuerpo (2 s reales: el reloj de prueba no se mueve).
+     */
+    @Test fun `cortado entre el flush y LEYENDO`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("{}"))
+        val reloj = RelojDePrueba()
+        val e = envio(reloj = reloj.ms::get)
+        runBlocking { e.postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds) }
+        val enElHueco = AtomicBoolean(false)
+        val entregado = CountDownLatch(1)
+        e.ganchoDelVaciado = { terminado, regreso ->
+            if (terminado && regreso && enElHueco.compareAndSet(false, true)) entregado.await(10, TimeUnit.SECONDS)
+        }
+        val vistos = CopyOnWriteArrayList<EnvioObservado>()
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 15.seconds, {}, LimitesDelEnvio(t0 + 1_000, t0 + 2_000, t0 + 15_000)) { vistos += it } }
+        entregado.countDown()
+        assertTrue("se detuvo en el hueco", enElHueco.get())
+        assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+        assertTrue("el cuerpo sí salió", r.cuerpoVaciado)
+        assertEquals(listOf(true), vistos.map { it.cuerpoVaciado })
+    }
+
+    @Test fun `corte antes del flush final`() {
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("{}"))
+        val reloj = RelojDePrueba()
+        val e = envio(reloj = reloj.ms::get)
+        runBlocking { e.postSinPlazo(url(), "Bearer prueba", cuerpo(), 5.seconds) }
+        val antesDelFlush = AtomicBoolean(false)
+        val entregado = CountDownLatch(1)
+        e.ganchoDelVaciado = { terminado, regreso ->
+            if (terminado && !regreso && antesDelFlush.compareAndSet(false, true)) entregado.await(10, TimeUnit.SECONDS)
+        }
+        val vistos = CopyOnWriteArrayList<EnvioObservado>()
+        val r = runBlocking { e.post(url(), "Bearer prueba", cuerpo(), 15.seconds, {}, LimitesDelEnvio(t0 + 1_000, t0 + 2_000, t0 + 15_000)) { vistos += it } }
+        entregado.countDown()
+        assertTrue("se detuvo antes del flush final", antesDelFlush.get())
+        assertTrue(r.toString(), r is Respuesta.SinRespuesta)
+        assertFalse(r.cuerpoVaciado)
+        assertEquals(listOf(false), vistos.map { it.cuerpoVaciado })
+        assertTrue("sí escribió antes del flush", vistos.single().bytes > 0)
+    }
+
+    @Test fun `cero bytes se ven del lado emisor`() {
+        val reloj = RelojDePrueba().apply { ms.set(t0 + 5_000) } // el primer byte ya venció al llamar
+        val vistos = CopyOnWriteArrayList<EnvioObservado>()
+        val r = runBlocking { envio(reloj = reloj.ms::get).post(url(), "Bearer prueba", cuerpo(), 15.seconds, {}, deVenta) { vistos += it } }
+        assertSame(Respuesta.NoEnviada, r)
+        assertEquals(listOf(EnvioObservado(bytes = 0, cuerpoVaciado = false)), vistos)
+        assertEquals("el servidor simulado no recibió nada", 0, server.requestCount)
+    }
+
     @Test fun `Http toString oculto`() {
-        val texto = Respuesta.Http(200, "{\"data\":\"4111111111111111\",\"access_token\":\"tok\"}").toString()
+        val texto = Respuesta.Http(200, "{\"data\":\"4111111111111111\",\"access_token\":\"tok\"}", true).toString()
         assertFalse(texto, texto.contains("4111"))
         assertFalse(texto, texto.contains("tok"))
         assertTrue(texto, texto.contains("200"))

@@ -41,6 +41,7 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.privacidad.HuellaHmac
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.AcuseDelResultado
 import com.avoqado.cobropropio.servidor.ColaDeResultados
@@ -159,10 +160,10 @@ class MotorDeCobroCancelacionTest {
 
         override suspend fun renovarToken(espera: Duration): TokenDeBlumon? = TokenDeBlumon("token-2")
 
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta =
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta =
             conEco(venta(), referenciaDe(cuerpo))
 
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             reversos++
             return conEco(http(200, REVERSADA), referenciaDe(congelado.cuerpo))
         }
@@ -286,7 +287,7 @@ class MotorDeCobroCancelacionTest {
         /** Un folio con el formato viejo (36): Room lo lee, la validación de hoy no lo pasa. */
         const val ID_DE_36 = "0f8fad5b-d9cb-469f-a165-b0867728950e"
 
-        fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo)
+        fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
         fun error(codigo: String) = """{"status":false,"error":{"code":"$codigo"}}"""
         fun noSalio(m: MotivoNoSalio) = NoSalioAlBanco(m, null)
 
@@ -299,7 +300,7 @@ class MotorDeCobroCancelacionTest {
         fun conEco(r: Respuesta, ref: String): Respuesta {
             if (r !is Respuesta.Http) return r
             val cuerpo = Respuesta.Http::class.java.getDeclaredField("cuerpo").apply { isAccessible = true }.get(r) as String
-            return if (ECO in cuerpo) Respuesta.Http(r.codigo, cuerpo.replace(ECO, ref)) else r
+            return if (ECO in cuerpo) Respuesta.Http(r.codigo, cuerpo.replace(ECO, ref), r.cuerpoVaciado) else r
         }
     }
 

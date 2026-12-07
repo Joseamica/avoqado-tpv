@@ -96,6 +96,11 @@ class MotorDelProceso @Inject constructor(
 
     /** Pone en fila armar el motor y `recuperarSinMotor` (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
+    /**
+     * Ronda 1 (I2): una entrega de reportes a la vez en el proceso (la de la vuelta, con o sin motor, y la recuperación del
+     * armado). Nunca se toma dentro de [candado]: armar no espera una entrega HTTP.
+     */
+    private val unaEntrega = Mutex()
     private val calentando = AtomicBoolean(false)
     private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
     private var fallo = false
@@ -114,9 +119,13 @@ class MotorDelProceso @Inject constructor(
     /**
      * El motor de este proceso: lo arma la primera vez (bajo [candado]) y después lo regresa sólo para la MISMA afiliación;
      * cambiar de caja pide reiniciar la app. `null` si la afiliación no pasaría `POST /fast` o si ya falló una vez en el
-     * proceso (sin identidad, sin disco firme o una fábrica que lanzó). Nunca recupera: eso es de la vuelta.
+     * proceso (sin identidad, sin disco firme o una fábrica que lanzó). Ronda 1 (I2): el motor nace RECUPERANDO; si lo arma quien
+     * cobra, aquí mismo se lanza su primera recuperación, que lo suelta sin esperar a la vuelta.
      */
-    suspend fun motor(af: AfiliacionDelMotor): MotorDeCobro? = withContext(despachador()) {
+    suspend fun motor(af: AfiliacionDelMotor): MotorDeCobro? = motor(af, recuperaAlArmar = true)
+
+    /** La vuelta arma sin recuperar aquí: su paso «recuperar» va justo después. */
+    private suspend fun motor(af: AfiliacionDelMotor, recuperaAlArmar: Boolean): MotorDeCobro? = withContext(despachador()) {
         candado.withLock {
             armado?.let { (conQue, m) -> return@withLock m.takeIf { conQue == af } }
             if (fallo) return@withLock null
@@ -124,12 +133,12 @@ class MotorDelProceso @Inject constructor(
                 Timber.i("🧾 [Motor] no se arma: la afiliación no pasaría POST /fast")
                 return@withLock null
             }
-            armar(af).also { if (it == null) fallo = true }
+            armar(af, recuperaAlArmar).also { if (it == null) fallo = true }
         }
     }
 
     /** Bajo [candado]. `null` = no se pudo: no se vuelve a intentar en este proceso. */
-    private fun armar(af: AfiliacionDelMotor): MotorDeCobro? {
+    private fun armar(af: AfiliacionDelMotor, recuperaAlArmar: Boolean): MotorDeCobro? {
         val m = try {
             val identidad = identidadDelMotor(
                 af, deviceInfoManager.getSerialNumber(), config.getCachedConfig()?.terminal?.model, BuildConfig.VERSION_NAME, produccion,
@@ -154,6 +163,8 @@ class MotorDelProceso @Inject constructor(
         alcance.launch(start = CoroutineStart.UNDISPATCHED) {
             m.resolucionesTardias.collect { (_, evento) -> if (evento is EventoDeCobro.Aprobado) pedirLaPasada() }
         }
+        // Fuera de [candado] (se despacha aparte); si falla, la siguiente vuelta recupera.
+        if (recuperaAlArmar) alcance.launch { paso("recuperar al armar") { unaEntrega.withLock { m.recuperar() } } }
         return m
     }
 
@@ -182,14 +193,14 @@ class MotorDelProceso @Inject constructor(
         val cfg = runCatching { config.getCachedConfig() }.getOrNull()
         val af = runCatching { afiliacionDelMotor(cfg) }.getOrNull()
         paso("la marca del lector") { if (cfg != null) anotarElLector(if (af != null) DuenoDelLector.MOTOR else DuenoDelLector.SDK) }
-        paso("armar") { if (af != null) motor(af) }
+        paso("armar") { if (af != null) motor(af, recuperaAlArmar = false) }
         paso("recuperar") {
             // Sin motor no hay intentos vivos: `recuperarSinMotor` cierra TODO lo abierto. Por eso nunca con el motor armado ni
             // mientras se arma, y la pregunta va dentro del candado. H3: la espera HTTP del reporte va FUERA del candado, así que
             // nunca detiene el armado de una venta; si el motor se arma antes de que salga, `exigirSinMotor` la detiene (este paso
             // lanza y se reintenta en la siguiente vuelta, ya con el motor).
             val m = candado.withLock { armado?.second ?: null.also { libretaDelProceso.recuperarSinMotor() } }
-            if (m != null) m.recuperar() else entregarSinMotor(libretaDelProceso)
+            unaEntrega.withLock { if (m != null) m.recuperar() else entregarSinMotor(libretaDelProceso) }
         }
         paso("calentar") { calentar() }
         paso("barrer") { barrerSinFila() }

@@ -345,6 +345,18 @@ class SinSdkConMotorTest {
         verify { delSdk wasNot Called } // incluye StopDetectCard: `stopCardPollingBeforeEmv` no corrió
     }
 
+    /** Ronda 1 (I1): el motor contestó sin tomar el toque (TerminalOcupada): a los 60 s el vigía no pinta encima del «No se cobró». */
+    @Test fun `el vigia no pisa un no se cobro que el motor contesto sin tomar el toque`() = conArmado {
+        coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro // el doble nunca toca el toque: sigue PREPARANDO
+        metodoDePago()
+        vm.startPayment("100.00")
+        assertEquals(TextosNoSeCobro.TITULO, esperarError().message)
+
+        principal.scheduler.advanceTimeBy(61_000)
+        Thread.sleep(100)
+        assertEquals(TextosNoSeCobro.TITULO, (vm.state.value as? PaymentState.Error)?.message)
+    }
+
     @Test fun `i cancelar, atras y el cancel del POS no detienen el SDK`() {
         // Ronda 1 (D): con el corte limpio, cada salida va a donde va hoy desde «Acerque la tarjeta»: «Cancelar» a cancelado y la
         // flecha a «Método de pago». Sin pantalla de error y sin un segundo toque.

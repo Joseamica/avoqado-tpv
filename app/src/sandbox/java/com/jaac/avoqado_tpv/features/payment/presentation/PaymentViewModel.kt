@@ -5724,7 +5724,9 @@ class PaymentViewModel @Inject constructor(
             }
         }
         if (despedido) return  // ronda 1 (C): la pantalla murió; un «Cobrado» lo registra la pasada que `cobrar` ya agendó
-        if (toque.vencido) return // H4: el vigía ganó el toque y el folio nunca entró (`Cortado`): la pantalla la decide el vigía
+        // H4: el vigía ganó el toque y el folio nunca entró (`Cortado`): la pantalla la decide el vigía. Ronda 1 (I1): si el motor
+        // contestó sin tomarlo (TerminalOcupada, PorConfirmar, E1), lo toma aquí para que el vigía no pinte encima a los 60 s.
+        if (!toque.entregar() && toque.vencido) return
         // Ronda 1 (D): «Cancelar» o la flecha con el corte limpio (el motor contestó CORTADO y el final dice que nada llegó al banco)
         // van a donde van hoy, sin pantalla de error. Si la venta ya había salido al banco, el final real del motor.
         val corte = corteDeLaCajera?.takeIf { it.folio == folio }

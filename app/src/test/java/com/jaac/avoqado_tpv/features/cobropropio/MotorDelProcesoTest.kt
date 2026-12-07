@@ -43,6 +43,7 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -134,7 +135,7 @@ class MotorDelProcesoTest {
 
     // ---------------------------------------------------------------- v1 (a y d reescritas por K12), g de la v1
 
-    @Test fun `a se arma una sola vez y motor no recupera`() = runTest {
+    @Test fun `a se arma una sola vez y el armado del cobro recupera una sola vez`() = runTest {
         val m = motorDelProceso()
 
         val primero = m.motor(AF)
@@ -143,7 +144,39 @@ class MotorDelProcesoTest {
         runCurrent()
 
         assertEquals(1, creaciones)
-        coVerify(exactly = 0) { motorDoble.recuperar() }
+        coVerify(exactly = 1) { motorDoble.recuperar() } // ronda 1 (I2): nace RECUPERANDO; lo suelta esta, no la vuelta
+    }
+
+    /**
+     * Ronda 1 (I2): el motor que arma un cobro se recupera en el acto (suelta RECUPERANDO) sin esperar a la vuelta. La vuelta que
+     * llega con esa recuperación colgada en la entrega la espera: nunca dos entregas a la vez, y ningún reporte sale dos veces.
+     */
+    @Test fun `a2 el motor que arma el cobro se recupera sin esperar a la vuelta y ningun reporte sale dos veces`() = runTest {
+        cache = cfg(true)
+        val pendientes = mutableSetOf("r1")
+        val entregados = mutableListOf<String>()
+        coEvery { motorDoble.recuperar() } coAnswers {
+            val foto = pendientes.toList()
+            delay(10_000) // la entrega HTTP colgada
+            entregados += foto
+            pendientes -= foto.toSet()
+            emptyList()
+        }
+        val m = motorDelProceso()
+
+        assertSame(motorDoble, m.motor(AF)) // lo arma el cobro: no hay vuelta todavía
+        runCurrent()
+        coVerify(exactly = 1) { motorDoble.recuperar() }
+
+        m.arrancar() // la vuelta llega con la recuperación del armado colgada
+        runCurrent()
+        coVerify(exactly = 1) { motorDoble.recuperar() }
+        advanceTimeBy(10_001)
+        runCurrent()
+        coVerify(exactly = 2) { motorDoble.recuperar() }
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(listOf("r1"), entregados)
     }
 
     @Test fun `b otra afiliacion despues de armar no da motor`() = runTest {
@@ -538,9 +571,11 @@ class MotorDelProcesoTest {
         assertSame(motorDoble, venta.await())
         assertEquals(1, creaciones)
         assertFalse(entregaEnCurso.isCompleted) // el primer reporte sigue pendiente
+        coVerify(exactly = 0) { motorDoble.recuperar() } // ronda 1 (I2): la recuperación del armado espera esa entrega
 
         entregaEnCurso.complete(Unit)
         runCurrent()
+        coVerify(exactly = 1) { motorDoble.recuperar() }
 
         // La venta del motor ya anotó su intento: la vuelta siguiente recupera con el motor y no lo toca.
         val enVenta = folio()
@@ -548,7 +583,7 @@ class MotorDelProcesoTest {
         advanceTimeBy(5_000)
         runCurrent()
 
-        coVerify(exactly = 1) { motorDoble.recuperar() }
+        coVerify(exactly = 2) { motorDoble.recuperar() } // la del armado y la de la vuelta, una tras otra
         verify(exactly = 1) { libreta.recuperarSinMotor() }
         assertEquals(1, entregas)
         assertEquals(EstadoDelIntento.ANOTADO, db.libretaDao().buscar(enVenta)!!.estado)

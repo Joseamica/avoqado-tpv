@@ -163,11 +163,27 @@ public data class SolicitudDeVenta(
     override val venueId: String,
     val importeCentavos: Long,
     val origen: Origen,
+    /** El toque de «Cobrar» (`elapsedRealtime`, el [Toque.t] del folio): de aquí cuenta el plazo de preparación. */
+    val tocadoEn: Long,
+    /** DP3: la Caja del folio, congelada en su fila al anotar; `null` sin turno de caja (el laboratorio). */
+    val caja: CajaDelFolio? = null,
 ) : Solicitud {
     init {
         require(importeCentavos in 1..IMPORTE_MAXIMO_CENTAVOS) { "importe fuera de rango" }
     }
 }
+
+/**
+ * DP3: la Caja de un folio de venta, tal como la app la ve al tocar «Cobrar». `shiftMembership` es `MANAGED` o `NO_SHIFT_SYSTEM`;
+ * `contextoJson`, lo que lee `restoreContext`, sin datos de la tarjeta.
+ */
+public data class CajaDelFolio(
+    val shiftMembership: String,
+    val localShiftSessionId: String?,
+    val cashDrawerSessionId: String?,
+    val serverShiftId: String?,
+    val contextoJson: String,
+)
 
 /** La cancelación con la tarjeta de una venta aprobada: `id` es un folio NUEVO; `original`, el de la venta. */
 public data class SolicitudDeCancelacion(override val id: AttemptId, override val venueId: String, val original: AttemptId) : Solicitud

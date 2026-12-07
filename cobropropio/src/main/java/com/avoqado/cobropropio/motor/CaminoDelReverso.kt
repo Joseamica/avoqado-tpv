@@ -40,6 +40,7 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
     // D. Cada vuelta: plazo ⇒ reclamo durable ⇒ plazo ⇒ POST ⇒ clasificación, y su cierre en una transacción. El cuerpo es
     // siempre el congelado; sólo el token cambia (T5/H5). Con el turno de la venta tomado: ningún otro reverso sale a la vez.
     queHaceElTurno = MotorDeCobro.QueHace.REVERSANDO
+    terminandoAnterior(r)
     var congelado = salida.congelado
     while (ahora() < tope) {
         // H5: antes de CADA vuelta, el token de la cabecera nunca es uno que ya contestó 401/403. Si no hay uno bueno, esta vuelta

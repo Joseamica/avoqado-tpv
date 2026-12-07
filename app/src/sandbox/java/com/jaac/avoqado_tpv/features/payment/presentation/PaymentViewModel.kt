@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.toQueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
@@ -22,7 +23,6 @@ import com.jaac.avoqado_tpv.features.cobropropio.FinalDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.PasoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RelojDelCobro
-import com.jaac.avoqado_tpv.features.cobropropio.ToqueDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.VentaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.eleccionDelMotor
@@ -353,7 +353,7 @@ class PaymentViewModel @Inject constructor(
     // 🧾 SDK propio (Task 7): la venta del motor de ESTE VM. K1: su reloj es el del folio y ninguna reentrada lo reinicia.
     @Volatile private var ventaDelMotor: VentaDelMotor? = null
     /** H4: el toque de la venta del motor en preparación (su vigía de 60 s). */
-    @Volatile private var toqueDelMotor: ToqueDelMotor? = null
+    @Volatile private var toqueDelMotor: Toque? = null
     /** El `Job` de `continuePaymentFlow` (K13: la venta del motor sigue viva mientras corre). */
     @Volatile private var flujoDelCobro: Job? = null
     /** La salida por la fila de la guarda de `showUnresolvedAuthorization`, una a la vez. */
@@ -3713,7 +3713,7 @@ class PaymentViewModel @Inject constructor(
         val conElMotor = eleccion as? EleccionDelMotor.ConElMotor
         val folioDelMotor = conElMotor?.let { AttemptId.nuevo().valor }
         // H4: el vigía de 60 s cuenta desde ESTE toque, antes de la primera suspensión.
-        val toque = folioDelMotor?.let { ToqueDelMotor(it, monotonicClockMs()) }
+        val toque = folioDelMotor?.let { Toque(AttemptId(it), monotonicClockMs()) }
         toqueDelMotor = toque
         if (folioDelMotor != null) updateSessionSnapshot(reason = "startPayment-motor", paymentAttemptIdOverride = folioDelMotor)
         else ensurePaymentAttemptId()
@@ -5667,21 +5667,21 @@ class PaymentViewModel @Inject constructor(
      * con [cobrarConElMotor]): se detiene su preparación y dice «No se pidió la tarjeta» con «No se pudo preparar el cobro.». Si ya
      * entró, decide el reloj del cobro, que cuenta desde el mismo toque.
      */
-    private fun vigilarElToque(toque: ToqueDelMotor, preparacion: Job) {
+    private fun vigilarElToque(toque: Toque, preparacion: Job) {
         viewModelScope.launch {
             delay(toque.vence - monotonicClockMs())
             if (!toque.vencer()) return@launch
-            Timber.w("⏱️ [Motor] 60 s desde el toque sin llegar al motor: no se pide tarjeta | folio=…%s", toque.folio.takeLast(4))
+            Timber.w("⏱️ [Motor] 60 s desde el toque sin llegar al motor: no se pide tarjeta | folio=…%s", toque.folio.valor.takeLast(4))
             preparacion.cancel()
             preparacion.join() // la preparación ya no escribe nada después de esto
             // Si la cajera ya canceló o la pantalla es de otra venta, no se pinta nada: sólo queda fuera del motor.
-            if (sessionSnapshot.paymentAttemptId != toque.folio || !_isPaymentInProgress.value) return@launch
+            if (sessionSnapshot.paymentAttemptId != toque.folio.valor || !_isPaymentInProgress.value) return@launch
             flujoDelCobro?.cancel()
             val error = PaymentState.Error(
                 TextosDelMotor.NO_SE_PUDO_PREPARAR, context = createPaymentContext(), canRetry = false, showCashFallback = true,
             )
             // Sin fila todavía no hay nada que descartar (como el motor sin armar); con fila, se descarta antes de decirlo.
-            if (paymentAttemptLedger.leerIntento(toque.folio) != null) return@launch showPreparationError(toque.folio, error)
+            if (paymentAttemptLedger.leerIntento(toque.folio.valor) != null) return@launch showPreparationError(toque.folio.valor, error)
             negativeOutcomeEvidence = "PRE_AUTHORIZATION"
             _isPaymentInProgress.value = false
             _state.value = error
@@ -5693,17 +5693,18 @@ class PaymentViewModel @Inject constructor(
      * descarta. El reloj del folio (K1) se guarda justo antes de `cobrar`; `Autorizando` prende las banderas de cobro en curso.
      */
     private suspend fun cobrarConElMotor(motor: MotorDeCobro, folio: String?) {
-        // H4: si el vigía del toque ya venció, esta venta no entra al motor (él ya pintó «No se pudo preparar el cobro.»).
-        val toque = toqueDelMotor?.takeIf { it.folio == folio }
-        if (folio == null || !esFolioDelMotor(folio) || !_isPaymentInProgress.value || toque == null || !toque.entrarAlMotor()) {
+        // H4: si el vigía del toque ya venció, esta venta no entra al motor (él ya pintó «No se pudo preparar el cobro.»). El CAS del
+        // toque lo hace el motor (`cobrar(s, toque)`); si el vigía gana después de aquí, el motor contesta `Cortado`.
+        val toque = toqueDelMotor?.takeIf { it.folio.valor == folio }
+        if (folio == null || !esFolioDelMotor(folio) || !_isPaymentInProgress.value || toque == null || toque.vencido) {
             Timber.w("⬅️  [Motor] la venta se canceló mientras se preparaba: no se pide tarjeta")
             folio?.let { withContext(NonCancellable) { paymentAttemptLedger.markDiscardedBeforeCharge(it, "preparation_abandoned") } }
             return
         }
         val total = calculateTotal(getAmountForFlow(), getTipForFlow())
-        val solicitud = solicitudDelMotor(folio, currentVenueId, total)
+        val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t)
         val cobro = fabricaDelCobro(motor)
-        val reloj = RelojDelCobro(AttemptId(folio), toque.t) // T4: los 60 s desde el toque, no desde aquí
+        val reloj = RelojDelCobro(toque) // T4: los 60 s desde el toque, no desde aquí
         val venta = VentaDelMotor(reloj, solicitud, motor, cobro)
         ventaDelMotor = venta
         val final = cobro.cobrar(solicitud, reloj) { paso ->
@@ -5723,6 +5724,7 @@ class PaymentViewModel @Inject constructor(
             }
         }
         if (despedido) return  // ronda 1 (C): la pantalla murió; un «Cobrado» lo registra la pasada que `cobrar` ya agendó
+        if (toque.vencido) return // H4: el vigía ganó el toque y el folio nunca entró (`Cortado`): la pantalla la decide el vigía
         // Ronda 1 (D): «Cancelar» o la flecha con el corte limpio (el motor contestó CORTADO y el final dice que nada llegó al banco)
         // van a donde van hoy, sin pantalla de error. Si la venta ya había salido al banco, el final real del motor.
         val corte = corteDeLaCajera?.takeIf { it.folio == folio }

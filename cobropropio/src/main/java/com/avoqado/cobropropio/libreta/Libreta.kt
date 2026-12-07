@@ -113,6 +113,8 @@ public class Libreta private constructor(
     private val cierraLaBase: Boolean,
     /** Task 4: sólo las pruebas la usan; corre FUERA de cada transacción de escritura, antes de abrirla y después del commit. */
     private val compuerta: (Compuerta, String) -> Unit,
+    /** DP3: corre DENTRO de la transacción de `anotar` de una VENTA, antes del INSERT; `false` = no se anota (ninguna fila). */
+    private val alAnotar: (IntentoEntity) -> Boolean,
 ) {
     /** La de hoy, sobre su propia base ([abrir] y las pruebas), sin gancho: mismo orden y mismos valores por defecto. */
     internal constructor(
@@ -123,7 +125,10 @@ public class Libreta private constructor(
         /** Antes de [antesDelCommit]: las pruebas que lo pasan como lambda final siguen igual. */
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         antesDelCommit: (operacion: String) -> Unit = {},
-    ) : this(db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, AlTerminarUnaVenta { _, _ -> }, cierraLaBase = true, compuerta)
+    ) : this(
+        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, AlTerminarUnaVenta { _, _ -> }, cierraLaBase = true, compuerta,
+        SIEMPRE_ANOTA,
+    )
 
     /** Sobre una base ajena, con su gancho (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
     internal constructor(
@@ -136,7 +141,8 @@ public class Libreta private constructor(
         /** Task 0: el banco de pruebas de la app (testFixtures) pone aquí su reloj de pared virtual. */
         relojDePared: () -> Instant = Instant::now,
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
-    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, alTerminar, cierraLaBase = false, compuerta)
+        alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, alTerminar, cierraLaBase = false, compuerta, alAnotar)
 
     private val dueno = AtomicBoolean(false)
 
@@ -580,8 +586,12 @@ public class Libreta private constructor(
                 i.reporte == EstadoDelReporte.NO_APLICA && !i.cortarAntesDeSalir && i.enviadoEnMs == null,
         ) { "un intento se anota en ANOTADO" }
         val t = ahora()
-        val n = i.copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t)
+        // DP3: con Caja, la hora de PARED al anotar (su `createdAt` es de pared; `creadoEnMs` es monotónico).
+        val pared = if (i.shiftMembership != null) relojDePared().toEpochMilli() else null
+        val n = i.copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t, creadoEnParedMs = pared)
         validar(n)
+        // Sólo la venta: la cancelación no trae Caja y `anotarCancelacion` exige su INSERT.
+        if (n.operacion == Operacion.VENTA && !alAnotar(n)) return false
         return dao.insertar(n) != -1L
     }
 
@@ -679,6 +689,9 @@ public class Libreta private constructor(
         /** Task 4: la de producción; una sola instancia, para que quien espía [sobre] (mockk) la compare igual. */
         private val SIN_COMPUERTA: (Compuerta, String) -> Unit = { _, _ -> }
 
+        /** DP3: la de [abrir] y la de omisión de [sobre]; una sola instancia, por la misma razón que [SIN_COMPUERTA]. */
+        private val SIEMPRE_ANOTA: (IntentoEntity) -> Boolean = { true }
+
         /** Las libretas abiertas del proceso, por ruta canónica del archivo: una por archivo, con un solo dueño (r1 R1-4). */
         private val ABIERTAS = HashMap<String, Libreta>()
 
@@ -690,14 +703,18 @@ public class Libreta private constructor(
          * Cada escritura es una transacción de esa base y [alTerminar] corre dentro de ella. El reloj es el de [abrir]
          * (`SystemClock.elapsedRealtime`). La base es de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
          * registro por base, así que la guarda quien la construye (`MotorDelProceso`). Task 4: [compuerta] es sólo para pruebas
-         * (ver [Compuerta]); producción no la pasa.
+         * (ver [Compuerta]); producción no la pasa. DP3: [alAnotar] corre dentro de la transacción de `anotar` de cada venta, antes
+         * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`.
          */
         public fun sobre(
             db: RoomDatabase,
             dao: LibretaDao,
             alTerminar: AlTerminarUnaVenta,
             compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
-        ): Libreta = Libreta(db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, alTerminar, cierraLaBase = false, compuerta)
+            alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
+        ): Libreta = Libreta(
+            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, alTerminar, cierraLaBase = false, compuerta, alAnotar,
+        )
 
         /**
          * Una por archivo en todo el proceso: un segundo `abrir` del mismo archivo regresa LA MISMA (y su `ahora`). El directorio

@@ -25,6 +25,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
@@ -261,6 +262,7 @@ class RecorridoSandboxTest {
         )
         val tardias = CopyOnWriteArrayList<Pair<AttemptId, EventoDeCobro>>()
         fondo.launch { motor.resolucionesTardias.collect { tardias += it } }
+        motor.recuperar() // Task 5: el motor nace RECUPERANDO
 
         nota("# Recorrido del motor contra el sandbox · ${Instant.now()}")
         nota("ambiente=SANDBOX · importe=100 centavos · reference = el AttemptId (32 hexadecimales) · relojes por defecto")
@@ -268,13 +270,13 @@ class RecorridoSandboxTest {
         /** Una venta por el motor, con su evidencia. */
         suspend fun vender(paso: String, lectura: (Long) -> Lectura, pan: String, retener: Boolean = false): Venta {
             lector.lectura = lectura
-            val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS)
+            val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS, tocadoEn = 0)
             nota("\n## $paso")
             nota("reference: el AttemptId, ${s.id.valor.length} caracteres, tal cual")
             val antes = blumon.ventas.size
             blumon.retenerLaSiguiente.set(retener)
             val inicio = mono()
-            val eventos = withTimeout(120_000) { motor.cobrar(s).toList() }
+            val eventos = withTimeout(120_000) { motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
             nota("eventos: ${eventos.joinToString(" → ") { ev(it) }} (terminal a los ${mono() - inicio} ms)")
             val medida = blumon.ventas.drop(antes).firstOrNull()
             val esperado = Clasificador.Esperado(s.id, s.importeCentavos, pan, Ambiente.SANDBOX)
@@ -569,7 +571,7 @@ class RecorridoSandboxTest {
         is EventoDeCobro.Cancelada -> "Cancelada(${e.operationNumber})"
         EventoDeCobro.EsperandoReversoAnterior, EventoDeCobro.EsperandoElTurno, EventoDeCobro.PideTarjeta, EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco,
         EventoDeCobro.NoSeCobro,
-        EventoDeCobro.ContratoDistinto -> e.toString()
+        EventoDeCobro.ContratoDistinto, EventoDeCobro.TerminalOcupada, EventoDeCobro.Cortado -> e.toString()
     }
 
     private fun desenlace(d: Any): String = when (d) {

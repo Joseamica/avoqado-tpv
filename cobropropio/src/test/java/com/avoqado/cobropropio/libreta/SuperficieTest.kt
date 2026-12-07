@@ -32,7 +32,7 @@ class SuperficieTest {
      */
     @Test fun `el motor solo deja cobrar cancelar cortar recuperar y escuchar`() {
         assertEquals(
-            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar"),
+            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion"), // Task 5: `ocupacion`
             publicas(MotorDeCobro::class.java),
         )
     }

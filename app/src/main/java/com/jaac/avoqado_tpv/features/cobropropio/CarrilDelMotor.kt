@@ -44,6 +44,7 @@ internal class VentaDelMotor(
     val cobro: CobroConElMotor,
 )
 
-/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos. */
-internal fun solicitudDelMotor(folio: String, venueId: String, total: String): SolicitudDeVenta =
-    SolicitudDeVenta(AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD)
+/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos; [tocadoEn] es el del toque (la Caja: Task 16). */
+internal fun solicitudDelMotor(folio: String, venueId: String, total: String, tocadoEn: Long): SolicitudDeVenta = SolicitudDeVenta(
+    AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja = null,
+)

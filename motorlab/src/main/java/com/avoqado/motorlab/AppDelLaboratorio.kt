@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.SaludDeLaLibreta
@@ -150,7 +151,8 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
 }
 
 private class MotorDelProceso(private val m: MotorDeCobro) : Motor {
-    override fun cobrar(s: SolicitudDeVenta): Flow<EventoDeCobro> = m.cobrar(s)
+    // El laboratorio decide «Cancelar antes del motor» en su carril (nunca vence el toque): el CAS del motor siempre entra.
+    override fun cobrar(s: SolicitudDeVenta): Flow<EventoDeCobro> = m.cobrar(s, Toque(s.id, s.tocadoEn))
     override suspend fun cortar(s: SolicitudDeVenta): ResultadoDelCorte = m.cortar(s)
     override suspend fun recuperar(): List<AttemptId> = m.recuperar()
     override val resolucionesTardias: SharedFlow<Pair<AttemptId, EventoDeCobro>> get() = m.resolucionesTardias

@@ -32,6 +32,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
@@ -55,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -230,8 +232,8 @@ class MotorDeCobroCancelacionTest {
 
         /** Una venta aprobada por el motor (la fila trae sus huellas de verdad). */
         suspend fun ventaAprobada(venue: String = "venue-1"): SolicitudDeVenta {
-            val v = SolicitudDeVenta(AttemptId.nuevo(), venue, 10_000, Origen.VINCULADO_AL_POS)
-            assertEquals(APROBADO_VISA, motor.cobrar(v).toList().last())
+            val v = SolicitudDeVenta(AttemptId.nuevo(), venue, 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+            assertEquals(APROBADO_VISA, motor.cobrar(v, Toque(v.id, v.tocadoEn)).toList().last())
             esperarTodo()
             return v
         }
@@ -246,7 +248,7 @@ class MotorDeCobroCancelacionTest {
 
         /** Una venta escrita directo en la libreta, `ENVIADO`, con las huellas de la tarjeta de prueba. */
         fun ventaEnviadaDirecta(posId: String = identidad.posId): SolicitudDeVenta {
-            val v = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
+            val v = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
             val f = IntentoEntity(
                 attemptId = v.id.valor, operacion = Operacion.VENTA, venueId = v.venueId, importeCentavos = v.importeCentavos,
                 vinculado = true, posId = posId, serieBlumon = identidad.serieBlumon, ambiente = identidad.ambiente,
@@ -264,6 +266,7 @@ class MotorDeCobroCancelacionTest {
 
     private fun prueba(identidad: Identidad = sandbox, bloque: suspend Mundo.() -> Unit) = runTest {
         val m = Mundo(this, identidad)
+        m.motor.recuperar() // Task 5: el motor nace RECUPERANDO
         try {
             m.bloque()
         } finally {
@@ -352,7 +355,7 @@ class MotorDeCobroCancelacionTest {
         assertEquals(listOf<EventoDeCobro>(Cancelada(22222)), tardiasDe(c.id))
         // Regla 7: la fila de la venta original no cambia al cancelarla, así que su lápida sigue diciendo Aprobado.
         assertEquals(EstadoDelIntento.APROBADO, fila(v.id).estado)
-        assertEquals(listOf<EventoDeCobro>(APROBADO_VISA), motor.cobrar(v).toList())
+        assertEquals(listOf<EventoDeCobro>(APROBADO_VISA), motor.cobrar(v, Toque(v.id, v.tocadoEn)).toList())
     }
 
     /** También el preflight contra el CAS: el preflight dijo que sí y aun así la tarjeta no es la de la venta. */
@@ -430,9 +433,11 @@ class MotorDeCobroCancelacionTest {
         val primera = prueba.async { cancelar(c1) }
         prueba.advanceTimeBy(5_000) // la primera ya está en el banco
         assertEquals(EstadoDelIntento.ENVIADO, fila(c1.id).estado)
-        assertEquals(noSalio(MotivoNoSalio.CANCELACION_YA_EXISTE), terminal(cancelacionDe(v)))
+        // Task 5 (§4): con la primera dueña del motor, la segunda contesta en el acto y no ejecuta nada.
+        assertEquals(EventoDeCobro.TerminalOcupada, terminal(cancelacionDe(v)))
         assertEquals(PorConfirmar(v.importeCentavos), primera.await().last().first)
         assertEquals(EstadoDelIntento.NO_SE, fila(c1.id).estado)
+        motor.ocupacion.first { it == Ocupacion.LIBRE }
         assertEquals(noSalio(MotivoNoSalio.CANCELACION_YA_EXISTE), terminal(cancelacionDe(v))) // en duda sigue vetando
         assertEquals(1, blumon.cancelaciones.size)
     }
@@ -855,7 +860,7 @@ class MotorDeCobroCancelacionTest {
         esperarTodo()
         val distinto = EventoDeCobro.ContratoDistinto
         assertEquals(listOf<EventoDeCobro>(distinto), motor.cancelar(SolicitudDeCancelacion(v.id, v.venueId, v.id)).toList())
-        assertEquals(listOf<EventoDeCobro>(distinto), motor.cobrar(SolicitudDeVenta(c.id, "venue-1", 10_000, Origen.VINCULADO_AL_POS)).toList())
+        assertEquals(listOf<EventoDeCobro>(distinto), motor.cobrar(SolicitudDeVenta(c.id, "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0), Toque(c.id, 0)).toList())
         // Sin lápida (un folio que este proceso no corrió), desde la fila: igual.
         val ajena = SolicitudDeCancelacion(AttemptId.nuevo(), "venue-1", v.id)
         assertTrue(libreta.vetarPorCorte(IntentoEntity(

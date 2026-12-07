@@ -95,7 +95,7 @@ class CorteLimpioSobreLaBaseTest {
             every { armado.motorDelProceso.libreta() } returns libreta
             every { lector.informes } returns MutableStateFlow<Informe?>(null)
             every { lector.cerrarPendiente() } returns CierrePendiente.NO_SE_ABRIO
-            every { armado.motor.cobrar(any()) } answers {
+            every { armado.motor.cobrar(any(), any()) } answers {
                 val s = firstArg<SolicitudDeVenta>()
                 flow<EventoDeCobro> {
                     escribir(s) { it } // el motor admite la venta: ANOTADO

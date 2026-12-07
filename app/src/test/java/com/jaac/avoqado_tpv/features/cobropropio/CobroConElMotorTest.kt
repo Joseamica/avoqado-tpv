@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.FINALES_DE_VENTA
@@ -115,7 +116,7 @@ class CobroConElMotorTest {
     private val informes = MutableStateFlow<Informe?>(null)
     private val motor = mockk<MotorDeCobro>()
     private val lector = mockk<LectorPax>()
-    private val solicitud = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 12_300, Origen.VINCULADO_AL_POS)
+    private val solicitud = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 12_300, Origen.VINCULADO_AL_POS, tocadoEn = 0)
     private val folio = solicitud.id.valor
     private val arranco = CompletableDeferred<Unit>()
     private val pintados = mutableListOf<PasoDelMotor>()
@@ -211,7 +212,7 @@ class CobroConElMotorTest {
 
     /** El motor falso: su `cobrar` avisa que la barrera ya pasó y corre [pasos] (escribe la fila de `intentos` y emite). */
     private fun guion(pasos: suspend FlowCollector<EventoDeCobro>.() -> Unit) {
-        every { motor.cobrar(solicitud) } returns flow { arranco.complete(Unit); pasos() }
+        every { motor.cobrar(solicitud, any()) } returns flow { arranco.complete(Unit); pasos() }
     }
 
     /** `PideTarjeta`, `ENVIADO` a los 2 s con `Autorizando`, y `PorConfirmar`: la fila queda `ENVIADO` + `NINGUNO`. */
@@ -223,7 +224,7 @@ class CobroConElMotorTest {
     private fun cobro(io: CoroutineDispatcher = prueba, agendar: () -> Unit = { pasadas += ahora() }) =
         CobroConElMotor(espia, motor, libreta, lector, alcance, agendar, ::ahora, io)
 
-    private fun TestScope.enMarcha(c: CobroConElMotor = cobro(), reloj: RelojDelCobro = RelojDelCobro(solicitud.id, ahora())) =
+    private fun TestScope.enMarcha(c: CobroConElMotor = cobro(), reloj: RelojDelCobro = RelojDelCobro(Toque(solicitud.id, ahora()))) =
         async { c.cobrar(solicitud, reloj) { pintados += it } }
 
     private suspend fun salida(reloj: RelojDelCobro, flujoTerminado: Boolean) =
@@ -273,7 +274,7 @@ class CobroConElMotorTest {
         coEvery { espia.markKernelEntered(folio) } returns false
         assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
         app().let { assertEquals(STATE_DESCARTADA, it.state); assertEquals("motor_barrera", it.lastError) }
-        verify(exactly = 0) { motor.cobrar(solicitud) }
+        verify(exactly = 0) { motor.cobrar(solicitud, any()) }
         assertTrue(pintados.isEmpty())
     }
 
@@ -283,11 +284,11 @@ class CobroConElMotorTest {
         enMarcha().await()
         alTerminarElAlcance()
         verify(exactly = 0) { lector.siguienteFolio(solicitud.id) }
-        verifyOrder { motor.cobrar(solicitud); lector.soltarFolio(solicitud.id) }
+        verifyOrder { motor.cobrar(solicitud, any()); lector.soltarFolio(solicitud.id) }
     }
 
     @Test fun `l2 el motor que lanza tambien suelta el lector y corta a los 60 s`() = runTest(prueba) {
-        every { motor.cobrar(solicitud) } returns flow { throw IllegalStateException("prueba") }
+        every { motor.cobrar(solicitud, any()) } returns flow { throw IllegalStateException("prueba") }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
         assertEquals(60_000L, ahora())
         coVerify(exactly = 1) { motor.cortar(solicitud) }
@@ -306,7 +307,7 @@ class CobroConElMotorTest {
         coEvery { espia.markDiscardedBeforeCharge(folio, any()) } returns false
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
         assertEquals(STATE_PREPARANDO, app().state)
-        verify(exactly = 0) { motor.cobrar(solicitud) }
+        verify(exactly = 0) { motor.cobrar(solicitud, any()) }
     }
 
     // ───────────── los finales del motor ─────────────
@@ -367,7 +368,7 @@ class CobroConElMotorTest {
         guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); aprobar(3_000_000_000L); emit(aprobado(3_000_000_000L)) }
         val delEvento = enMarcha().await() as FinalDelMotor.Cobrado
         assertNull(delEvento.datos.operacion)
-        val deLaFila = salida(RelojDelCobro(solicitud.id, ahora()), flujoTerminado = true) as FinalDelMotor.Cobrado
+        val deLaFila = salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true) as FinalDelMotor.Cobrado
         assertEquals(delEvento.datos, deLaFila.datos)
     }
 
@@ -381,7 +382,7 @@ class CobroConElMotorTest {
         val c = cobro(agendar = { throw IllegalArgumentException("secreto") }) // la pasada de registro
         Timber.plant(arbol)
         try {
-            val final = async { c.cobrar(solicitud, RelojDelCobro(solicitud.id, ahora())) { throw UnsupportedOperationException("secreto") } }
+            val final = async { c.cobrar(solicitud, RelojDelCobro(Toque(solicitud.id, ahora()))) { throw UnsupportedOperationException("secreto") } }
             assertTrue(final.await() is FinalDelMotor.Cobrado) // el final no cambia: sólo queda el rastro
             alTerminarElAlcance()
         } finally {
@@ -711,7 +712,7 @@ class CobroConElMotorTest {
 
     @Test fun `x una reentrada no mueve el reloj`() = runTest(prueba) {
         escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 5_000) }
-        val reloj = RelojDelCobro(solicitud.id, 0).apply { tAutorizando = 6_000 }
+        val reloj = RelojDelCobro(Toque(solicitud.id, 0)).apply { tAutorizando = 6_000 }
         val fines = mutableListOf<Pair<FinalDelMotor, Long>>()
         val primera = launch { delay(20_000); fines += salida(reloj, flujoTerminado = false) to ahora() }
         val segunda = launch { delay(40_000); fines += salida(reloj, flujoTerminado = true) to ahora() }
@@ -721,7 +722,7 @@ class CobroConElMotorTest {
     }
 
     @Test fun `y lectura nula con el flujo vivo sigue y con el flujo terminado no se cobro`() = runTest(prueba) {
-        val reloj = RelojDelCobro(solicitud.id, 0).apply { tAutorizando = 1_000 }
+        val reloj = RelojDelCobro(Toque(solicitud.id, 0)).apply { tAutorizando = 1_000 }
         val vivo = async { salida(reloj, flujoTerminado = false) }
         advanceTimeBy(30_000)
         runCurrent()
@@ -732,7 +733,7 @@ class CobroConElMotorTest {
     }
 
     @Test fun `x2 una reentrada despues del limite lee la fila una vez antes de rendirse`() = runTest(prueba) {
-        val reloj = RelojDelCobro(solicitud.id, 0).apply { tAutorizando = 0 } // límite: 60 s
+        val reloj = RelojDelCobro(Toque(solicitud.id, 0)).apply { tAutorizando = 0 } // límite: 60 s
         escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0) }
         delay(70_000)
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), salida(reloj, flujoTerminado = false))
@@ -760,7 +761,7 @@ class CobroConElMotorTest {
 
     @Test fun `un Aprobado tardio del mismo folio dentro de la espera es cobrado`() = runTest(prueba) {
         escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0) }
-        val reloj = RelojDelCobro(solicitud.id, 0).apply { tAutorizando = 0 }
+        val reloj = RelojDelCobro(Toque(solicitud.id, 0)).apply { tAutorizando = 0 }
         val r = async { salida(reloj, flujoTerminado = true) }
         advanceTimeBy(10_000)
         runCurrent()

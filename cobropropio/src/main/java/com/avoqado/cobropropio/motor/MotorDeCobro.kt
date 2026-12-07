@@ -28,6 +28,7 @@ import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.Solicitud
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.DatosDelEnvio
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
@@ -58,7 +59,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformWhile
@@ -83,6 +86,12 @@ import kotlin.time.Duration.Companion.milliseconds
  * - `SIN_INTENTO_VIVO`: aquí no hay nada que cortar (fila en otro estado, o ya terminó); la app consulta el folio.
  */
 public enum class ResultadoDelCorte { CORTADO, YA_SALIO, SIN_CONFIRMAR, SIN_INTENTO_VIVO }
+
+/**
+ * §4: lo que hace el motor. `LIBRE` = un cobro entra; si no, [MotorDeCobro.cobrar] contesta `TerminalOcupada` en el acto.
+ * `PREPARANDO_TERMINAL`: la recuperación al armarse o la sesión de Blumon; `COBRANDO`: un folio; `TERMINANDO_ANTERIOR`: su reverso.
+ */
+public enum class Ocupacion { LIBRE, PREPARANDO_TERMINAL, COBRANDO, TERMINANDO_ANTERIOR }
 
 /**
  * El motor de la venta: cobra, espera y reversa, EXACTAMENTE según la tabla de decisiones (secciones
@@ -154,6 +163,53 @@ public class MotorDeCobro internal constructor(
 
     /** Regla M: cada intento que este proceso corrió, vivo o lápida ([Registro.retirado]). `internal` sólo para las pruebas. */
     internal val intentos = ConcurrentHashMap<AttemptId, Registro>()
+
+    /** §4: quién tiene el motor. Uno a la vez (invariante 1): un folio (su `trabajo`, con su reverso), la sesión o la recuperación. */
+    private sealed interface Dueno {
+        data object Recuperando : Dueno
+        data object Calentando : Dueno
+        class Folio(val s: Solicitud) : Dueno {
+            /** Su admisión terminó: ya dio de alta su `Registro` o va a soltar el motor. Lo espera otra llamada del MISMO folio. */
+            val admitido = CompletableDeferred<Unit>()
+        }
+    }
+
+    /** El candado del [dueno]: corto, nunca suspende ni toca Room. Hoja: no se toma con [monitorDeAdmision] ni al revés. */
+    private val candadoDelDueno = Any()
+
+    /** C3: nace `RECUPERANDO`; lo suelta [recuperar] cuando Room cerró las filas sin final (invariante 13). */
+    private var dueno: Dueno? = Dueno.Recuperando
+
+    private val _ocupacion = MutableStateFlow(Ocupacion.PREPARANDO_TERMINAL)
+
+    /** Lo que hace el motor ahora (§4). Mismo contrato de quien escucha que [cobrar]. */
+    public val ocupacion: StateFlow<Ocupacion> = _ocupacion.asStateFlow()
+
+    /** `true` si [d] tomó el motor libre. */
+    private fun tomar(d: Dueno, o: Ocupacion): Boolean {
+        synchronized(candadoDelDueno) {
+            if (dueno != null) return false
+            dueno = d
+            _ocupacion.value = o
+            return true
+        }
+    }
+
+    /** §4, paso 13: `dueno = null` y `LIBRE`, sólo si [d] sigue siendo el dueño. */
+    private fun soltar(d: Dueno) {
+        synchronized(candadoDelDueno) {
+            if (dueno !== d) return
+            dueno = null
+            _ocupacion.value = Ocupacion.LIBRE
+        }
+    }
+
+    /** El folio dueño entra a su reverso. */
+    internal fun terminandoAnterior(r: Registro) {
+        synchronized(candadoDelDueno) {
+            if ((dueno as? Dueno.Folio)?.s?.id == r.id) _ocupacion.value = Ocupacion.TERMINANDO_ANTERIOR
+        }
+    }
 
     /** El monitor de admisión: hoja del grafo de candados (sólo memoria: sin Room, sin `launch`, sin publicar). */
     private val monitorDeAdmision = Any()
@@ -373,7 +429,7 @@ public class MotorDeCobro internal constructor(
 
     private sealed interface Entrada
     private class Adjuntar(val r: Registro) : Entrada
-    private class Arrancar(val r: Registro) : Entrada
+    private class Arrancar(val r: Registro, val dueno: Dueno.Folio) : Entrada
     private class Contestar(val e: EventoDeCobro) : Entrada
 
     /**
@@ -391,49 +447,114 @@ public class MotorDeCobro internal constructor(
      * (`Dispatchers.Unconfined`, o `Dispatchers.Main.immediate` si se publica desde el hilo principal): ahí el colector corre
      * DENTRO de la publicación, en ese hilo, y lo que tarde puede retrasar al intento (el reverso y, con él, la hora de su
      * final). Que quien escucha se vaya no cambia nada del intento.
+     *
+     * §4, un solo dueño, bajo un candado corto: el folio que este proceso conoce se contesta de memoria (el dueño se adjunta; con
+     * otro contrato, `CONTRATO_DISTINTO`); con otro dueño, una búsqueda por llave y su final, o `TerminalOcupada` sin anotar nada;
+     * con el motor libre, [Toque.entregar]: si el vigía ya lo venció, `Cortado` (ninguna fila); si no, el folio toma el dueño.
      */
-    public fun cobrar(s: SolicitudDeVenta): Flow<EventoDeCobro> = entrar(s)
+    public fun cobrar(s: SolicitudDeVenta, toque: Toque): Flow<EventoDeCobro> = entrar(s, toque)
 
     /**
      * T9: la cancelación con la tarjeta de una venta aprobada. Las mismas reglas que [cobrar] (N, C, M y la cajera), con su
      * orden: la fila primero ([Libreta.anotarCancelacion]), una lectura nueva y su admisión, las huellas, el preflight de
      * Blumon, el contador, el punto de no retorno con [Libreta.marcarCancelacionEnviada] (original, venue, ámbito y huellas en
      * el mismo CAS) y la cancelación. Nunca se reversa: sin respuesta, `NO_SE` + `PorConfirmar`. Mismo contrato de quien
-     * escucha que [cobrar].
+     * escucha que [cobrar]. §4: toma el dueño igual; con el motor ocupado contesta en el acto `TerminalOcupada` («No se canceló:
+     * la terminal está ocupada») y no ejecuta nada.
      */
-    public fun cancelar(s: SolicitudDeCancelacion): Flow<EventoDeCobro> = entrar(s)
+    public fun cancelar(s: SolicitudDeCancelacion): Flow<EventoDeCobro> = entrar(s, null)
 
-    private fun entrar(s: Solicitud): Flow<EventoDeCobro> = flow {
+    private fun entrar(s: Solicitud, toque: Toque?): Flow<EventoDeCobro> = flow {
         admisionesEnVuelo.incrementAndGet()
-        val entrada = try { admitir(s) } finally { admisionesEnVuelo.decrementAndGet() }
+        val entrada = try { admitir(s, toque) } finally { admisionesEnVuelo.decrementAndGet() }
         when (entrada) {
             is Adjuntar -> emitAll(adjuntar(entrada.r, s))
             is Contestar -> emit(entrada.e)
-            is Arrancar -> emitAll(arrancar(entrada.r)) // sin ningún punto de suspensión desde el monitor
+            is Arrancar -> emitAll(arrancar(entrada.r, entrada.dueno)) // sin ningún punto de suspensión desde el monitor
         }
     }
 
-    private suspend fun admitir(s: Solicitud): Entrada {
+    /**
+     * §4: la puerta del dueño. Sólo un folio que tomó el dueño llega a la admisión de H; si no la arranca, lo suelta ahí mismo.
+     * Si el dueño es este MISMO folio y todavía no da de alta su `Registro`, se espera su admisión (con tope: `esperaLibreta`) y
+     * se vuelve a mirar: manda lo que deje (su `Registro` o la fila), nunca la solicitud de quien llegó primero (R8-1).
+     */
+    private suspend fun admitir(s: Solicitud, toque: Toque?): Entrada {
+        while (true) {
+            var entrando: Dueno.Folio? = null
+            val mio = synchronized(candadoDelDueno) {
+                intentos[s.id]?.let { return Adjuntar(it) } // regla M: el dueño vivo o una lápida
+                when (val d = dueno) {
+                    null -> {
+                        // Sólo el vigía vence un toque; uno ya entregado (otra llamada del mismo folio) entra.
+                        if (toque != null && !toque.entregar() && toque.vencido) return Contestar(EventoDeCobro.Cortado)
+                        Dueno.Folio(s).also {
+                            dueno = it
+                            _ocupacion.value = Ocupacion.COBRANDO
+                        }
+                    }
+                    is Dueno.Folio -> { if (d.s.id == s.id) entrando = d; null }
+                    else -> null
+                }
+            }
+            if (mio == null) {
+                val e = entrando
+                if (e != null) e.admitido.await() else conOtroDueno(s)?.let { return it }
+                continue
+            }
+            var arranca = false
+            try {
+                return admitirConElDueno(s, mio).also { arranca = it is Arrancar }
+            } finally {
+                if (!arranca) soltar(mio)
+                mio.admitido.complete(Unit)
+            }
+        }
+    }
+
+    /**
+     * §4, paso 2: el dueño es otro. UNA búsqueda por llave, fuera del candado: con fila, su final; sin fila, `TerminalOcupada` (el
+     * motor nunca anotó ese folio y nada salió). Una lectura que vence o truena: `PorConfirmar`. `null` = mientras tanto este
+     * mismo folio tomó el motor: [admitir] vuelve a mirar.
+     */
+    private suspend fun conOtroDueno(s: Solicitud): Entrada? {
+        val leida = conTope { antesDeBuscar(s.id); enLibreta { libreta.buscar(s.id) }.also { despuesDeBuscar(s.id) } }
         intentos[s.id]?.let { return Adjuntar(it) }
+        if (leida == null || leida.isFailure) return Contestar(PorConfirmar(importeDe(s)))
+        leida.getOrNull()?.let { return Contestar(contestarDesdeLaFila(it, s)) }
+        if (synchronized(candadoDelDueno) { (dueno as? Dueno.Folio)?.s?.id == s.id }) return null
+        return Contestar(EventoDeCobro.TerminalOcupada)
+    }
+
+    /** H con el dueño tomado: la fila de un folio que este proceso no conoce se lee con tope y se decide bajo [monitorDeAdmision]. */
+    private suspend fun admitirConElDueno(s: Solicitud, mio: Dueno.Folio): Entrada {
         val leida = conTope { antesDeBuscar(s.id); enLibreta { libreta.buscar(s.id) }.also { despuesDeBuscar(s.id) } }
         synchronized(monitorDeAdmision) {
             intentos[s.id]?.let { return Adjuntar(it) }
             if (leida == null || leida.isFailure) return Contestar(PorConfirmar(importeDe(s)))
             leida.getOrNull()?.let { return Contestar(contestarDesdeLaFila(it, s)) }
             // H2: un corte que llegó antes que su `Registro` lo deja nacer cortado: no espera el turno ni pide la tarjeta.
-            return Arrancar(Registro(s).also { if (cortesSinRegistro.remove(s.id)) it.pedirCortar(); intentos[s.id] = it })
+            return Arrancar(Registro(s).also { if (cortesSinRegistro.remove(s.id)) it.pedirCortar(); intentos[s.id] = it }, mio)
         }
     }
 
-    private fun arrancar(r: Registro): Flow<EventoDeCobro> {
+    /** El contrato de una solicitud: el momento del toque y la Caja no cuentan (la fila los congela al anotar). */
+    private fun mismaSolicitud(a: Solicitud, b: Solicitud): Boolean =
+        if (a is SolicitudDeVenta && b is SolicitudDeVenta) a.copy(tocadoEn = 0, caja = null) == b.copy(tocadoEn = 0, caja = null) else a == b
+
+    private fun arrancar(r: Registro, mio: Dueno.Folio): Flow<EventoDeCobro> {
         // ATOMIC: aunque `fondo` ya esté cancelado, el cuerpo arranca y su `finally` deja el final (r2 R2-2).
         @OptIn(DelicateCoroutinesApi::class)
         val trabajo = fondo.launch(start = CoroutineStart.ATOMIC) {
             try {
                 correr(r)
             } finally {
-                withContext(NonCancellable) { cerrarSinFinal(r) }
-                retirar(r)
+                try {
+                    withContext(NonCancellable) { cerrarSinFinal(r) }
+                    retirar(r)
+                } finally {
+                    soltar(mio) // §4, paso 13: lo que sigue (el reporte, el aviso de +30) ya corre aparte en `fondo`
+                }
             }
         }
         // R6-1: si se cancela `fondo`, la cajera sale en el acto, desde la memoria y sin esperar a Room (ni a una
@@ -478,8 +599,20 @@ public class MotorDeCobro internal constructor(
         // todavía no anotó su fila (anotar es una escritura, que espera a que esta transacción termine).
         antesDeRecuperar()
         val cerrados = enLibreta { libreta.recuperarAlArrancar(::idsVivos) }
-        val entregados = cola.entregarPendientes().keys
+        soltar(Dueno.Recuperando) // C3: Room ya cerró las filas sin final; las ventas entran aunque la entrega siga colgada
+        // Con `fondo` ya terminado (el motor murió) no hay venta que esperar: se entrega aquí mismo, como antes de C3.
+        val entregados = (if (fondo.isActive) enFondo { cola.entregarPendientes() } else cola.entregarPendientes()).keys
         return (cerrados + entregados).distinct()
+    }
+
+    /** C3: corre [bloque] en [fondo], fuera del dueño; quien llama espera su resultado (o su excepción) sin retenerlo. */
+    private suspend fun <T> enFondo(bloque: suspend () -> T): T {
+        val listo = CompletableDeferred<Result<T>>()
+        fondo.launch {
+            // La cancelación de `fondo` llega a quien llama como una falla, no como SU cancelación.
+            listo.complete(try { Result.success(bloque()) } catch (e: Throwable) { Result.failure(if (e is CancellationException) IllegalStateException(e) else e) })
+        }.invokeOnCompletion { c -> listo.complete(Result.failure(IllegalStateException("fondo terminó", c))) } // si nunca corrió
+        return listo.await().getOrThrow()
     }
 
     /**
@@ -512,7 +645,7 @@ public class MotorDeCobro internal constructor(
      * espera a Room por un final que ya está en memoria). Si ese final es `PorConfirmar`, se refresca de la fila en `fondo`.
      */
     private fun adjuntar(r: Registro, s: Solicitud): Flow<EventoDeCobro> = flow {
-        if (r.solicitud != s) return@flow emit(CONTRATO_DISTINTO)
+        if (!mismaSolicitud(r.solicitud, s)) return@flow emit(CONTRATO_DISTINTO)
         val final = r.actual?.takeIf { r.retirado } ?: return@flow emitAll(observar(r))
         if (final is PorConfirmar) refrescarDesdeLaFila(r)
         emit(final)
@@ -686,7 +819,14 @@ public class MotorDeCobro internal constructor(
             r.ajeno = true
             antesDeBuscar(s.id)
             val f = enLibreta { libreta.buscar(s.id) }
-            r.emitir(f?.let { contestarDesdeLaFila(it, s) } ?: PorConfirmar(s.importeCentavos))
+            if (f == null) {
+                // DP3: sin fila, `anotar` no insertó porque la app no lo dejó (`alAnotar`: la Caja ya no está abierta). Nada se anotó
+                // ni salió; este folio queda como lápida con su «no salió».
+                r.ajeno = false
+                r.emitir(NoSalioAlBanco(MotivoNoSalio.INTERRUMPIDO, null))
+                return null
+            }
+            r.emitir(contestarDesdeLaFila(f, s))
             return null
         }
         r.anotado = true
@@ -858,7 +998,14 @@ public class MotorDeCobro internal constructor(
             venueId = s.venueId, importeCentavos = importeDe(s), vinculado = origen == Origen.VINCULADO_AL_POS,
             posId = identidad.posId, serieBlumon = identidad.serieBlumon, ambiente = identidad.ambiente,
             versionSdk = identidad.versionSdk, origen = origen, operacionOriginal = (s as? SolicitudDeCancelacion)?.original?.valor,
-        )
+        ).let { f ->
+            // DP3: la Caja del folio, congelada en su fila (la hora de pared la pone la libreta al anotar).
+            val caja = (s as? SolicitudDeVenta)?.caja ?: return@let f
+            f.copy(
+                shiftMembership = caja.shiftMembership, localShiftSessionId = caja.localShiftSessionId,
+                cashDrawerSessionId = caja.cashDrawerSessionId, serverShiftId = caja.serverShiftId, contextoJson = caja.contextoJson,
+            )
+        }
     }
 
     // ───────────── La sesión (Global Constraints, r4 R4-05): sólo con el turno tomado ─────────────
@@ -915,13 +1062,19 @@ public class MotorDeCobro internal constructor(
      */
     public suspend fun calentar() {
         fondo.launch {
-            if (!turnoDelBanco.tryLock()) return@launch
+            // §4: sólo toma el dueño si de verdad hay que ir a la red; con el dueño ocupado, nada.
+            if (cerrado || (sesion != null && !porVencer()) || !tomar(Dueno.Calentando, Ocupacion.PREPARANDO_TERMINAL)) return@launch
             try {
-                queHaceElTurno = QueHace.PREPARANDO
-                calentarConTurno()
+                if (!turnoDelBanco.tryLock()) return@launch
+                try {
+                    queHaceElTurno = QueHace.PREPARANDO
+                    calentarConTurno()
+                } finally {
+                    queHaceElTurno = null
+                    turnoDelBanco.unlock()
+                }
             } finally {
-                queHaceElTurno = null
-                turnoDelBanco.unlock()
+                soltar(Dueno.Calentando)
             }
         }.join()
     }

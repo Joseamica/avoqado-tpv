@@ -272,7 +272,7 @@ internal class Laboratorio(
     /** El intento existe desde aquí: un «Cancelar» que llegue antes del folio se recuerda en él. */
     private fun cobrar(centavos: Long) {
         val m = motor ?: return
-        val i = Intento(SolicitudDeVenta(AttemptId.nuevo(), VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD))
+        val i = Intento(SolicitudDeVenta(AttemptId.nuevo(), VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD, tocadoEn = ahora()))
         intento = i
         trabajo = Trabajo.Cobro(i.s.id)
         publicar()

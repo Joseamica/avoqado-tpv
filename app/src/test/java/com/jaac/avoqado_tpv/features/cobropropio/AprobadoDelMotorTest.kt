@@ -8,6 +8,7 @@ import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.FINALES_DE_VENTA
@@ -107,7 +108,7 @@ class AprobadoDelMotorTest {
                 }
                 filaDeLaApp = db.paymentAttemptDao().getById(folio)
                 salidaPorLaFilaDelMotor(
-                    libreta, RelojDelCobro(solicitud.id, 0), true, MutableSharedFlow(), CoroutineScope(Dispatchers.IO), {}, { 0L }, null,
+                    libreta, RelojDelCobro(Toque(solicitud.id, 0)), true, MutableSharedFlow(), CoroutineScope(Dispatchers.IO), {}, { 0L }, null,
                 )
             }
             armado.metodoDePago()

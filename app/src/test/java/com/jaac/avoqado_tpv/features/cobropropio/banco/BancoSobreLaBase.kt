@@ -14,6 +14,7 @@ import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.fixtures.arrancarEnIpv4
@@ -131,9 +132,15 @@ class BancoSobreLaBase private constructor(
 
     private var vivo = true
 
-    fun venta(centavos: Int): SolicitudDeVenta = SolicitudDeVenta(AttemptId.nuevo(), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS)
+    /** Task 5: el motor nace RECUPERANDO; el del primer proceso se arma aquí. El de [reabrir] lo arma la prueba con [recuperar]. */
+    init {
+        if (dueno) recuperar()
+    }
 
-    fun cobrar(s: SolicitudDeVenta): Deferred<List<EventoDeCobro>> = alcance.async { motor.cobrar(s).toList() }
+    fun venta(centavos: Int): SolicitudDeVenta =
+        SolicitudDeVenta(AttemptId.nuevo(), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS, tocadoEn = reloj.ahora())
+
+    fun cobrar(s: SolicitudDeVenta): Deferred<List<EventoDeCobro>> = alcance.async { motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
 
     fun recuperar(): List<AttemptId> = esperar(alcance.async { motor.recuperar() })
 

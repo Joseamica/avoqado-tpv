@@ -21,6 +21,7 @@ import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.arrancarEnIpv4
 import com.avoqado.cobropropio.fixtures.baseLiteral
@@ -139,7 +140,9 @@ class CarrerasEnTiempoRealTest {
         // en una JVM fría (esta clase sola, o la primera del módulo) tardaba más que `esperaLibreta` (1 s de reloj real) y la
         // venta no alcanzaba a anotarse: «cortar y cancelar fondo…» salía roja con la fila en `null`.
         base.openHelper.writableDatabase
-        val libreta = Libreta(base, ahora, Instant::now, Libreta.PROCESO_ID, antesDelCommit = antesDelCommit)
+        // Task 5: el motor nace RECUPERANDO; se arma aquí sin que la prueba vea esa primera recuperación.
+        val armado = java.util.concurrent.atomic.AtomicBoolean(false)
+        val libreta = Libreta(base, ahora, Instant::now, Libreta.PROCESO_ID, antesDelCommit = { op -> if (armado.get()) antesDelCommit(op) })
         val lector = object : LectorDeTarjeta {
             override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
                 antesDeLeer()
@@ -151,6 +154,8 @@ class CarrerasEnTiempoRealTest {
             object : Red { override fun hayRed() = true }, blumon, libreta, ColaDeResultados(libreta, servidor),
             HuellaHmac(SecretKeySpec(ByteArray(32) { 3 }, "HmacSHA256")), CatalogoDeRechazos.BLUMON, relojes, fondo, ahora, Instant::now,
         )
+        runBlocking { motor.recuperar() }
+        armado.set(true)
         return Mundo(motor, blumon, libreta)
     }
 
@@ -166,8 +171,8 @@ class CarrerasEnTiempoRealTest {
     @Test(timeout = 30_000) fun `cancelar fondo con Room ocupado suelta a la cajera sin esperar`() = runBlocking {
         val ocupado = CompletableDeferred<Unit>()
         val m = mundo(antesDelCommit = { op -> if (op == "comprometerAReversar") { ocupado.complete(Unit); Thread.sleep(4_000) } })
-        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
-        val eventos = async(Dispatchers.Default) { m.motor.cobrar(s).toList() }
+        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+        val eventos = async(Dispatchers.Default) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
         ocupado.await()
         val inicio = System.nanoTime()
         fondo.cancel()
@@ -189,8 +194,8 @@ class CarrerasEnTiempoRealTest {
     @Test(timeout = 30_000) fun `cortar y cancelar fondo a la vez nunca traba ningun hilo`() = runBlocking {
         val lectura = CompletableDeferred<Unit>()
         val m = mundo(antesDeLeer = { lectura.await() })
-        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
-        val quienEscucha = launch(Dispatchers.Unconfined) { m.motor.cobrar(s).collect {} }
+        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+        val quienEscucha = launch(Dispatchers.Unconfined) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).collect {} }
         esperarFila(m, s, EstadoDelIntento.ANOTADO)
         val corte = java.util.concurrent.atomic.AtomicReference<ResultadoDelCorte?>(null)
         val a = Thread { corte.set(runBlocking { m.motor.cortar(s) }) }
@@ -227,10 +232,10 @@ class CarrerasEnTiempoRealTest {
             antesDeLeer = { lectura.await() },
             esperaLibreta = 5_000,
         )
-        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
+        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
         val barrido = async(Dispatchers.Default) { m.motor.recuperar() }
         assertTrue(enElBarrido.await(5, TimeUnit.SECONDS))
-        val quienCobra = launch(Dispatchers.Default) { m.motor.cobrar(s).collect {} }
+        val quienCobra = launch(Dispatchers.Default) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).collect {} }
         val cerrados = barrido.await()
         esperarFila(m, s, EstadoDelIntento.ANOTADO)
         assertFalse(s.id in cerrados)

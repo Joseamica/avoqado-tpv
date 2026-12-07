@@ -5,6 +5,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
@@ -69,11 +70,14 @@ data class AprobadoDelMotor(val tarjeta: CardDetails, val autorizacion: String, 
 internal fun esFolioDelMotor(id: String?): Boolean = id != null && id.length == 32 && id.all { it in '0'..'9' || it in 'a'..'f' }
 
 /**
- * El reloj de la pantalla de UN folio (r2 #1), en el `elapsedRealtime` del motor. Lo guarda el VM (`tLlamada` = cuando la cajera
- * tocó «Cobrar», T4/H4: el mismo instante del vigía de 60 s); toda reentrada usa el mismo y nunca lo reinicia. La espera del turno
- * del banco cuenta dentro de esos 60 s: no los alarga.
+ * El reloj de la pantalla de UN folio (r2 #1), en el `elapsedRealtime` del motor. Lo guarda el VM con el [toque] de «Cobrar»
+ * (`tLlamada` = [Toque.t], T4/H4: el mismo instante del vigía de 60 s); toda reentrada usa el mismo y nunca lo reinicia. La espera
+ * del turno del banco cuenta dentro de esos 60 s: no los alarga.
  */
-internal class RelojDelCobro(val folio: AttemptId, val tLlamada: Long) {
+internal class RelojDelCobro(val toque: Toque) {
+    val folio: AttemptId get() = toque.folio
+    val tLlamada: Long get() = toque.t
+
     /** El primer `Autorizando` (sale después del commit de `ENVIADO`, así que es ≥ `t0` del motor). */
     @Volatile var tAutorizando: Long? = null
 
@@ -82,28 +86,6 @@ internal class RelojDelCobro(val folio: AttemptId, val tLlamada: Long) {
 
     /** El límite de dinero: el más temprano de los conocidos. Todos son ≥ `t0 + 60 s` del motor. `null` = todavía en preparación. */
     fun limite(enviadoEnMs: Long?): Long? = listOfNotNull(enviadoEnMs, tAutorizando, tCorte).minOrNull()?.plus(PLAZO_MS)
-}
-
-/**
- * H4: el toque de «Cobrar» de UN folio del motor, antes de la primera suspensión. El vigía de 60 s del VM y la entrada al motor
- * compiten por él con UN CAS: si vence primero, la venta ya no entra al motor («No se pudo preparar el cobro.»); si entra primero,
- * su [RelojDelCobro] cuenta desde [t] y el corte de los 60 s lo pide [CobroConElMotor] al motor.
- */
-internal class ToqueDelMotor(val folio: String, val t: Long) {
-    private val estado = java.util.concurrent.atomic.AtomicInteger(PREPARANDO)
-
-    /** Cuándo vence la preparación (el mismo plazo de [RelojDelCobro]). */
-    val vence: Long get() = t + PLAZO_MS
-
-    fun entrarAlMotor(): Boolean = estado.compareAndSet(PREPARANDO, EN_EL_MOTOR)
-
-    fun vencer(): Boolean = estado.compareAndSet(PREPARANDO, VENCIDO)
-
-    private companion object {
-        const val PREPARANDO = 0
-        const val EN_EL_MOTOR = 1
-        const val VENCIDO = 2
-    }
 }
 
 /** Para preparar y para el dinero: 60 s cada uno (esperaSesion 15 + esperaLectura 30 + 15 de margen; V20). */
@@ -191,7 +173,7 @@ internal class CobroConElMotor(
     private suspend fun conElMotor(s: SolicitudDeVenta, reloj: RelojDelCobro, alPaso: (PasoDelMotor) -> Unit): FinalDelMotor {
         val eventos = Channel<EventoDeCobro>(Channel.UNLIMITED)
         val flujo = alcanceDeLaApp.launch {
-            val error = runCatching { motor.cobrar(s).collect { eventos.send(it) } }.exceptionOrNull()
+            val error = runCatching { motor.cobrar(s, reloj.toque).collect { eventos.send(it) } }.exceptionOrNull()
             eventos.close(error)
         }
         try {
@@ -240,6 +222,17 @@ internal class CobroConElMotor(
                 EventoDeCobro.ContratoDistinto -> {
                     // r1 #2: ese folio es de otra venta y su fila no se lee; E3 sólo suelta la de la app.
                     enLaApp(folio, "E3 no soltó la fila de la app") { ledger.markKernelRefused(folio, "motor_contrato_distinto") }
+                    return FinalDelMotor.NoSePudo(antesDelBanco = true)
+                }
+                // §4: el motor no anotó este folio y nada salió. Como la terminal ocupada de hoy (`NoSalioAlBanco(TERMINAL_OCUPADA)`,
+                // cuyo final soltaba la fila de la app): aquí no hay final del motor, así que la suelta la app (como E3).
+                EventoDeCobro.TerminalOcupada -> {
+                    soltarLaDeLaApp(folio, "motor_terminal_ocupada")
+                    return negativo(folio, FinalDelMotor.NoSeCobro, antesDelBanco = true)
+                }
+                // §4: el vigía venció el toque antes de entrar (ninguna fila): como el corte limpio.
+                EventoDeCobro.Cortado -> {
+                    enLaApp(folio, "el corte no soltó la fila de la app") { ledger.markKernelRefused(folio, "motor_cortado") }
                     return FinalDelMotor.NoSePudo(antesDelBanco = true)
                 }
                 is EventoDeCobro.PorConfirmar, is EventoDeCobro.Cancelada -> return salida(s, reloj, flujoTerminado = true)
@@ -300,6 +293,12 @@ internal class CobroConElMotor(
             }
         }
         return false
+    }
+
+    /** La fila de la app de un folio que el motor nunca anotó, soltada antes del negativo (que la lee), con el tope de una lectura. */
+    private suspend fun soltarLaDeLaApp(folio: String, motivo: String) {
+        val soltada = alcanceDeLaApp.async(io) { runCatching { ledger.markKernelRefused(folio, motivo) } } // nunca lanza al alcance
+        withTimeoutOrNull(LECTURA_MS) { soltada.await() }
     }
 
     /**

@@ -197,6 +197,8 @@ class GuardasTest {
                 "EnvioObservado",
                 // Task 4 (§8, #12): las compuertas de la libreta (`@VisibleForTesting`); la abre con ellas `sobreParaPruebas`.
                 "Compuerta",
+                // Task 5 (§4): el toque de «Cobrar», la caja del folio y lo que hace el motor.
+                "Toque", "CajaDelFolio", "Ocupacion",
             ),
             publicas,
         )

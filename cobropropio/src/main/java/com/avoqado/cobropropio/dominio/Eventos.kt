@@ -58,11 +58,21 @@ public sealed interface EventoDeCobro {
      */
     public data object ContratoDistinto : EventoDeCobro
 
+    /**
+     * §4 (#3): el motor tiene otro dueño (otra venta, su reverso, la recuperación o la sesión) y este folio no tiene fila. El motor
+     * nunca lo anotó y nada salió al banco. Se contesta en el acto, sin esperar.
+     */
+    public data object TerminalOcupada : EventoDeCobro
+
+    /** §4: el vigía de la app venció el [Toque] antes de que el folio entrara: nunca entró al motor y no hay fila en ninguna tabla. */
+    public data object Cortado : EventoDeCobro
+
     /** Sin `else`: un evento nuevo obliga a decidir si cierra el intento. */
     public val esTerminal: Boolean
         get() = when (this) {
             is Iniciado, EsperandoReversoAnterior, EsperandoElTurno, PideTarjeta, Autorizando, RevisandoConElBanco -> false
-            is Aprobado, is Cancelada, is Rechazado, is NoSalioAlBanco, NoSeCobro, is PorConfirmar, ContratoDistinto -> true
+            is Aprobado, is Cancelada, is Rechazado, is NoSalioAlBanco, NoSeCobro, is PorConfirmar, ContratoDistinto,
+            TerminalOcupada, Cortado -> true
         }
 }
 

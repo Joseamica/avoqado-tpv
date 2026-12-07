@@ -35,6 +35,7 @@ import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.Solicitud
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
@@ -733,7 +734,8 @@ class PuntaAPuntaTest {
         private val ventasPedidas = ConcurrentHashMap.newKeySet<String>()
         /** Bloque 1b · fila 11: un toque nuevo por venta, también tras reiniciar el proceso. */
         val toques = AtomicInteger()
-        var actual = Motor(Libreta.PROCESO_ID)
+        /** Task 5: el motor nace RECUPERANDO; el primero se arma aquí (los de [otroProceso] los arma la prueba con [recuperar]). */
+        var actual = Motor(Libreta.PROCESO_ID).also { m -> runBlocking { m.fondo.async { m.motor.recuperar() }.await() } }
         val envio get() = actual.envio
         val lector get() = actual.lector
 
@@ -795,7 +797,7 @@ class PuntaAPuntaTest {
         }
 
         fun venta(centavos: Int, servidor: EscenarioDelServidor = EscenarioDelServidor.CONCEDE_Y_ACUSA): SolicitudDeVenta =
-            SolicitudDeVenta(folio(servidor), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS)
+            SolicitudDeVenta(folio(servidor), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS, tocadoEn = 0)
 
         fun cancelacionDe(s: SolicitudDeVenta) = SolicitudDeCancelacion(AttemptId.nuevo(), VENUE, s.id)
 
@@ -803,7 +805,7 @@ class PuntaAPuntaTest {
             salidas += EVENTOS to s.toString()
             ventasPedidas += s.id.valor
             val m = actual.motor
-            return actual.fondo.async { m.cobrar(s).onEach(alVer).toList() }
+            return actual.fondo.async { m.cobrar(s, Toque(s.id, s.tocadoEn)).onEach(alVer).toList() }
         }
 
         fun cancelar(c: SolicitudDeCancelacion): Deferred<List<EventoDeCobro>> {

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * catálogo); cualquier otro valor queda como su forma y su largo. Nunca el cuerpo. [alRecibirCuerpo] deja que el barrido de
  * privacidad lea cada cuerpo al llegar, sin guardarlo aquí. Sólo atiende POST: otro verbo da 405.
  */
-internal class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) -> Unit = {}) : Dispatcher() {
+public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) -> Unit = {}) : Dispatcher() {
 
     data class Pedida(val ruta: String, val attemptId: String, val reportado: String?)
 

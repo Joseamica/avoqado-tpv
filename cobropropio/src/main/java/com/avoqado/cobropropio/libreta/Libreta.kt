@@ -120,7 +120,9 @@ public class Libreta private constructor(
         alTerminar: AlTerminarUnaVenta,
         antesDelCommit: (operacion: String) -> Unit = {},
         procesoId: String = PROCESO_ID,
-    ) : this(db, dao, ahora, Instant::now, procesoId, antesDelCommit, alTerminar, cierraLaBase = false)
+        /** Task 0: el banco de pruebas de la app (testFixtures) pone aquí su reloj de pared virtual. */
+        relojDePared: () -> Instant = Instant::now,
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, alTerminar, cierraLaBase = false)
 
     private val dueno = AtomicBoolean(false)
 

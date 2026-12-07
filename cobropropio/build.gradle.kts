@@ -17,6 +17,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // Task 0 (DP8): los simuladores, las lecturas de prueba y la fábrica de pruebas los comparten estas pruebas y las de :app.
+    testFixtures { enable = true }
 }
 
 // Fase 3, bloque 1: la superficie pública es una lista cerrada (GuardasTest); cada declaración pública lleva `public` escrito.
@@ -60,6 +62,14 @@ dependencies {
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     testImplementation("org.robolectric:robolectric:4.11.1")
     testImplementation("androidx.test:core:1.5.0")
+
+    // DP8: lo que usan los testFixtures (ven los `internal` de main; nada de esto llega a producción).
+    testFixturesApi("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testFixturesApi("com.squareup.okhttp3:okhttp:4.12.0")
+    testFixturesImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+    testFixturesImplementation("com.google.code.gson:gson:2.13.1")
+    testFixturesImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1")
+    testFixturesImplementation("androidx.room:room-runtime:2.7.0")
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core) // sólo trae el AndroidJUnitRunner, con la versión de :app

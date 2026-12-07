@@ -807,6 +807,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
     testImplementation("io.mockk:mockk:1.13.14")
     testImplementation("app.cash.turbine:turbine:1.0.0")  // Flow testing
+    testImplementation(testFixtures(project(":cobropropio")))  // SDK propio (DP8): el banco de pruebas, los simuladores y la fábrica de pruebas
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")  // Repositorio real contra un servidor de mentiras (503, socket cortado)
     testImplementation("com.google.truth:truth:1.1.5")  // Assertions
     testImplementation("org.robolectric:robolectric:4.11.1")  // Android testing in JVM

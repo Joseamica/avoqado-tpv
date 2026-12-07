@@ -1,0 +1,250 @@
+package com.jaac.avoqado_tpv.features.cobropropio.banco
+
+import android.app.Application
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.test.core.app.ApplicationProvider
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.EventoDeCobro
+import com.avoqado.cobropropio.dominio.LectorDeTarjeta
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
+import com.avoqado.cobropropio.fixtures.arrancarEnIpv4
+import com.avoqado.cobropropio.fixtures.baseLiteral
+import com.avoqado.cobropropio.libreta.IntentoEntity
+import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.motor.BlumonDePrueba
+import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.crearMotorDeCobroParaPruebas
+import com.avoqado.cobropropio.motor.sobreParaPruebas
+import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
+import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher
+import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.assertTrue
+import java.io.Closeable
+import java.io.File
+import java.lang.reflect.Modifier
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Task 0: el banco de pruebas del motor sobre la base REAL de la app (`AvoqadoDatabase` en un archivo, con WAL), con todo lo
+ * que decide inyectado:
+ * - el reloj ([reloj]): virtual, monotónico y de pared; sólo avanza cuando la prueba lo dice;
+ * - el transporte: el Blumon simulado ([blumon], HTTPS en 127.0.0.1) y el SERVIDOR simulado ([servidor]); el DNS del motor
+ *   sólo resuelve `localhost` ([hosts]);
+ * - el ejecutor ([fondo]): nada del motor corre si la prueba no bombea ([bombearHasta]) o avanza ([fondo] `.advanceUntilIdle()`);
+ *   Room y la red sí corren en hilos de verdad;
+ * - la falla o la pausa dentro de cada transacción de la libreta ([antesDelCommit], con el nombre de la operación);
+ * - el proceso ([procesoId]): [reabrir] mata éste y abre otro sobre el mismo archivo, con los mismos simuladores y reloj.
+ *
+ * [fila] lee por OTRA conexión de SQLite al mismo archivo (no por Room): lo que ve es lo que ya quedó en el disco.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BancoSobreLaBase private constructor(
+    private val archivo: File,
+    val procesoId: String,
+    private val c: Compartido,
+    private val dueno: Boolean,
+) : Closeable {
+
+    constructor(dir: File, procesoId: String = "p1") : this(File(dir, "app.db"), procesoId, Compartido(), dueno = true)
+
+    val reloj: RelojVirtual get() = c.reloj
+    val blumon: BlumonDePrueba get() = c.blumon
+    val servidor: ServidorSimuladoDispatcher get() = c.servidor
+
+    /** El ejecutor del motor: corre sólo cuando la prueba bombea o avanza su planificador (el del [reloj]). */
+    val fondo: TestScope = TestScope(StandardTestDispatcher(c.reloj.planificador))
+
+    /** Corre DENTRO de cada transacción de escritura de la libreta, antes del commit; lanzar la revierte. */
+    @Volatile var antesDelCommit: (operacion: String) -> Unit = {}
+
+    val db: AvoqadoDatabase = Room.databaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java, archivo.path)
+        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+        .allowMainThreadQueries()
+        .build()
+
+    private val excepciones = CopyOnWriteArrayList<Throwable>()
+
+    /** Supervisado, como el `fondo` de producción: un intento que truena no tumba a los demás. */
+    private val alcance = CoroutineScope(
+        fondo.coroutineContext + SupervisorJob(fondo.coroutineContext.job) + CoroutineExceptionHandler { _, e -> excepciones += e },
+    )
+
+    val libreta: Libreta = Libreta.sobreParaPruebas(
+        db, db.libretaDao(), MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId,
+    ) { antesDelCommit(it) }
+
+    val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
+        c.lector, CON_RED, libreta, blumon.url, c.servidorHttp.baseLiteral(), reloj::ahora, reloj::pared, alcance,
+    ) { c.hosts += it }
+
+    /** Las ventas que llegaron al Blumon simulado (de todos los procesos del banco). */
+    val ventas: Int get() = blumon.simulador.pedidas(VENTA).size
+
+    /** Los `POST …/fast` que llegaron al SERVIDOR simulado. */
+    val postsFast: List<RecordedRequest>
+        get() = c.alServidor.filter { it.method == "POST" && it.path.orEmpty().substringBefore('?').endsWith("/fast") }
+
+    /** Cada nombre que el motor pidió resolver. */
+    val hosts: List<String> get() = c.hosts.toList()
+
+    private var vivo = true
+
+    fun venta(centavos: Int): SolicitudDeVenta = SolicitudDeVenta(AttemptId.nuevo(), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS)
+
+    fun cobrar(s: SolicitudDeVenta): Deferred<List<EventoDeCobro>> = alcance.async { motor.cobrar(s).toList() }
+
+    fun recuperar(): List<AttemptId> = esperar(alcance.async { motor.recuperar() })
+
+    /** Bombea el ejecutor (sin mover el reloj) hasta que [d] termina. */
+    fun <T> esperar(d: Deferred<T>): T {
+        bombearHasta("terminó la llamada") { d.isCompleted }
+        return d.getCompleted()
+    }
+
+    /** Corre lo que toca AHORA en el reloj virtual, una y otra vez, hasta [cond]; con tope de pared para fallar con su nombre. */
+    fun bombearHasta(nombre: String, cond: () -> Boolean) {
+        val limite = System.nanoTime() + BARRERA * 1_000_000
+        while (true) {
+            reloj.planificador.runCurrent()
+            if (cond()) return
+            if (System.nanoTime() > limite) throw AssertionError("la barrera «$nombre» no se liberó en $BARRERA ms")
+            Thread.sleep(PASO)
+        }
+    }
+
+    /** Bombea [ms] de pared sin mover el reloj virtual. */
+    fun bombearDurante(ms: Long) {
+        val fin = System.nanoTime() + ms * 1_000_000
+        while (System.nanoTime() < fin) {
+            reloj.planificador.runCurrent()
+            Thread.sleep(PASO)
+        }
+    }
+
+    /** La fila del folio como está en el DISCO, por otra conexión de SQLite. */
+    fun fila(id: AttemptId): IntentoEntity? = SQLiteDatabase.openDatabase(archivo.path, null, SQLiteDatabase.OPEN_READWRITE).use { otra ->
+        otra.rawQuery("SELECT * FROM intentos WHERE attemptId = ?", arrayOf(id.valor)).use { c -> if (c.moveToFirst()) comoIntento(c) else null }
+    }
+
+    /** Este proceso muere (su ejecutor se cancela y su base se cierra) y otro abre [archivo] con [procesoId]. */
+    fun reabrir(archivo: File = this.archivo, procesoId: String = "p2"): BancoSobreLaBase {
+        morir()
+        return BancoSobreLaBase(archivo, procesoId, c, dueno = false)
+    }
+
+    override fun close() {
+        morir()
+        if (dueno) c.close()
+        assertTrue("excepciones que escaparon del ejecutor: $excepciones", excepciones.isEmpty())
+    }
+
+    private fun morir() {
+        if (!vivo) return
+        vivo = false
+        val trabajo = alcance.coroutineContext.job
+        trabajo.cancel()
+        bombearHasta("el proceso $procesoId terminó") { trabajo.isCompleted }
+        db.close()
+    }
+
+    /** El reloj del banco: monotónico ([ahora]) y de pared ([pared]); [avanzar] mueve los dos y vence lo que tocaba. */
+    class RelojVirtual internal constructor(internal val planificador: TestCoroutineScheduler) {
+        fun ahora(): Long = planificador.currentTime
+
+        fun pared(): Instant = PARED.plusMillis(planificador.currentTime)
+
+        fun avanzar(ms: Long) {
+            planificador.advanceTimeBy(ms)
+            planificador.runCurrent()
+        }
+    }
+
+    /** Lo que sobrevive a un proceso: el reloj, los simuladores y los toques de la tarjeta. Lo cierra el banco original. */
+    private class Compartido : Closeable {
+        val reloj = RelojVirtual(TestCoroutineScheduler().apply { advanceTimeBy(INICIO) })
+        val blumon = BlumonDePrueba()
+        val servidor = ServidorSimuladoDispatcher()
+        val alServidor = CopyOnWriteArrayList<RecordedRequest>()
+        val servidorHttp = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    alServidor += request
+                    return if ("/reverso/" in request.path.orEmpty()) servidor.dispatch(request) else MockResponse().setResponseCode(404)
+                }
+            }
+            arrancarEnIpv4()
+        }
+        val hosts = CopyOnWriteArrayList<String>()
+        val lector = LectorDePrueba()
+
+        override fun close() {
+            blumon.close()
+            servidorHttp.shutdown()
+        }
+    }
+
+    /** Una Visa de plástico de prueba; cada toque trae otro criptograma, también tras reabrir (si no, «lectura repetida»). */
+    private class LectorDePrueba : LectorDeTarjeta {
+        private val toques = AtomicInteger()
+
+        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura =
+            ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(toques.incrementAndGet()))
+    }
+
+    private companion object {
+        const val INICIO = 1_000_000L
+        const val BARRERA = 10_000L
+        const val PASO = 3L
+        const val VENUE = "venue-1"
+        val PARED: Instant = Instant.parse("2026-12-04T18:00:00Z")
+        val CON_RED = object : Red {
+            override fun hayRed() = true
+        }
+
+        /** Las columnas de `intentos` son los campos de [IntentoEntity], en el orden de su constructor. */
+        val CAMPOS = IntentoEntity::class.java.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
+        val CONSTRUCTOR = IntentoEntity::class.java.declaredConstructors.single { it.parameterTypes.toList() == CAMPOS.map { f -> f.type } }
+
+        fun comoIntento(c: Cursor): IntentoEntity = CONSTRUCTOR.newInstance(
+            *CAMPOS.map { f ->
+                val i = c.getColumnIndexOrThrow(f.name)
+                when {
+                    c.isNull(i) -> null
+                    f.type == String::class.java -> c.getString(i)
+                    f.type == java.lang.Long.TYPE || f.type == java.lang.Long::class.java -> c.getLong(i)
+                    f.type == java.lang.Integer.TYPE || f.type == java.lang.Integer::class.java -> c.getInt(i)
+                    f.type == java.lang.Boolean.TYPE || f.type == java.lang.Boolean::class.java -> c.getInt(i) != 0
+                    f.type.isEnum -> c.getString(i).let { n -> f.type.enumConstants.single { (it as Enum<*>).name == n } }
+                    else -> throw AssertionError("columna sin leer: ${f.name} (${f.type})")
+                }
+            }.toTypedArray(),
+        ) as IntentoEntity
+    }
+}

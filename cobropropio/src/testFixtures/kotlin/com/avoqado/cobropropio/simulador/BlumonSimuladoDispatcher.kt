@@ -52,7 +52,7 @@ import javax.crypto.Cipher
  * del TLS. Del cuerpo sólo lee, sin guardarlo, lo que necesita para contestar (la `reference`, el importe, `sendReverse` y lo de
  * la sesión). Sólo atiende POST: otro verbo da 405.
  */
-internal class BlumonSimuladoDispatcher(
+public class BlumonSimuladoDispatcher(
     private val identidad: Identidad,
     private val token: String,
     private val ipek: ByteArray,

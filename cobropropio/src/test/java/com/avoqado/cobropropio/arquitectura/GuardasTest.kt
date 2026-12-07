@@ -191,6 +191,8 @@ class GuardasTest {
                 "AlTerminarUnaVenta", "FINALES_DE_VENTA", "LibretaDao", "ContadorEntity", "entregarReportesSinMotor",
                 // Task 1: los enums de las columnas del folio (DP1, DP5).
                 "EstadoDelRegistro", "EvidenciaDelServidor", "CierreDelLector",
+                // Task 2: lo que ve la cajera y lo que obliga al cierre (tabla §3).
+                "TextoDeLaCajera", "LoQueVe", "textoDeLaCajera", "obligaAlCierre",
             ),
             publicas,
         )

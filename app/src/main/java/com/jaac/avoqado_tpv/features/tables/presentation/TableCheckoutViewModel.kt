@@ -1275,7 +1275,9 @@ class TableCheckoutViewModel @Inject constructor(
         _isApplyingDiscount.value = true
         empiezaUnCambio()
         viewModelScope.launch {
-            repository.applyDiscount(vId, session.orderId, discountId).fold(
+            // hz:518a5782:D1: lo tocado termina de guardarse (o se encola sin red) aunque el mesero cierre la hoja o salga de la
+            // cuenta, como la liberación de la mesa. Si ya salió, lo de abajo no corre y la mesa se entera por el aviso o al regresar.
+            withContext(NonCancellable) { repository.applyDiscount(vId, session.orderId, discountId) }.fold(
                 onSuccess = { outcome ->
                     _isApplyingDiscount.value = false
                     terminaUnCambio()
@@ -1323,7 +1325,9 @@ class TableCheckoutViewModel @Inject constructor(
         _isRemovingDiscount.value = true
         empiezaUnCambio()
         viewModelScope.launch {
-            repository.removeDiscount(vId, session.orderId, orderDiscountId).fold(
+            // hz:518a5782:D1: lo tocado termina de guardarse (o se encola sin red) aunque el mesero cierre la hoja o salga de la
+            // cuenta, como la liberación de la mesa. Si ya salió, lo de abajo no corre y la mesa se entera por el aviso o al regresar.
+            withContext(NonCancellable) { repository.removeDiscount(vId, session.orderId, orderDiscountId) }.fold(
                 onSuccess = {
                     _isRemovingDiscount.value = false
                     terminaUnCambio()
@@ -1421,7 +1425,9 @@ class TableCheckoutViewModel @Inject constructor(
         _isApplyingServiceCharge.value = true
         empiezaUnCambio()
         viewModelScope.launch {
-            repository.applyServiceCharge(vId, session.orderId, serviceChargeId).fold(
+            // hz:518a5782:D1: lo tocado termina de guardarse (o se encola sin red) aunque el mesero cierre la hoja o salga de la
+            // cuenta, como la liberación de la mesa. Si ya salió, lo de abajo no corre y la mesa se entera por el aviso o al regresar.
+            withContext(NonCancellable) { repository.applyServiceCharge(vId, session.orderId, serviceChargeId) }.fold(
                 onSuccess = { outcome ->
                     _isApplyingServiceCharge.value = false
                     terminaUnCambio()
@@ -1471,7 +1477,9 @@ class TableCheckoutViewModel @Inject constructor(
         _isRemovingServiceCharge.value = true
         empiezaUnCambio()
         viewModelScope.launch {
-            repository.removeServiceCharge(vId, session.orderId, orderServiceChargeId).fold(
+            // hz:518a5782:D1: lo tocado termina de guardarse (o se encola sin red) aunque el mesero cierre la hoja o salga de la
+            // cuenta, como la liberación de la mesa. Si ya salió, lo de abajo no corre y la mesa se entera por el aviso o al regresar.
+            withContext(NonCancellable) { repository.removeServiceCharge(vId, session.orderId, orderServiceChargeId) }.fold(
                 onSuccess = {
                     _isRemovingServiceCharge.value = false
                     terminaUnCambio()

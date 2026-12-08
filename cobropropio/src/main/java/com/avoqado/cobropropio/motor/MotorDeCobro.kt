@@ -15,6 +15,7 @@ import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
@@ -887,12 +888,12 @@ public class MotorDeCobro internal constructor(
         val s = r.solicitud
         val operacion = if (s is SolicitudDeCancelacion) Operacion.CANCELACION else Operacion.VENTA
         if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
-        val sesion = sesionConTurno(ahora() + relojes.esperaSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+        val sesion = sesionConTurno(ahora() + relojes.esperaSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES) // DP5: NO_SE_ABRIO
         // T7/H7: la reserva FÍSICA del lector se pide ya con el turno; cortada mientras se confirma, se suelta y no se lee.
         val reservado = esperarCortable(r) { lector.reservar(r.id) }
         if (reservado != true || r.cortado()) {
-            if (reservado == true) lector.soltar(r.id)
-            return noSalio(r, if (r.cortado()) MotivoNoSalio.INTERRUMPIDO else MotivoNoSalio.TERMINAL_OCUPADA)
+            val cierre = if (reservado == true) lector.soltar(r.id) else CierreDelLector.NO_SE_ABRIO
+            return noSalio(r, if (r.cortado()) MotivoNoSalio.INTERRUMPIDO else MotivoNoSalio.TERMINAL_OCUPADA, cierre = cierre)
         }
         try {
             // T9, paso 4 (r1 A): ¿Blumon deja cancelar esa venta? ANTES de pedir la tarjeta (no usa nada de ella) y de gastar
@@ -907,14 +908,23 @@ public class MotorDeCobro internal constructor(
                 }
             }
             r.emitir(EventoDeCobro.PideTarjeta)
-            val leida = withTimeoutOrNull(relojes.esperaLectura) {
-                lector.leer(operacion, r.importeCentavos, relojes.esperaLectura)
-            } ?: ResultadoDeLectura.Vencida
+            val leida = try {
+                withTimeoutOrNull(relojes.esperaLectura) {
+                    lector.leer(operacion, r.importeCentavos, relojes.esperaLectura)
+                }
+            } catch (e: Exception) {
+                // DP5: `leer` lanzó: el cierre de este folio lo dice `soltar`; si ni eso se guarda, manda la falla de `leer`.
+                if (e !is CancellationException) intentar { enLibreta { libreta.guardarCierreDelLector(r.id, lector.soltar(r.id)) } }
+                throw e
+            }
+            // DP5 (invariante 11): el cierre de ESTE folio, el de su `leer`; si no regresó (venció o la cortaron), el de `soltar`.
+            enLibreta { libreta.guardarCierreDelLector(r.id, leida?.cierre ?: lector.soltar(r.id)) }
             val lectura = when (leida) {
+                null -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
                 is ResultadoDeLectura.Leida -> leida.lectura
                 is ResultadoDeLectura.Cortada -> return noSalio(r, MotivoNoSalio.LECTURA_CORTADA)
-                ResultadoDeLectura.Cancelada -> return noSalio(r, MotivoNoSalio.CANCELADA_EN_LECTOR)
-                ResultadoDeLectura.Vencida -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
+                is ResultadoDeLectura.Cancelada -> return noSalio(r, MotivoNoSalio.CANCELADA_EN_LECTOR)
+                is ResultadoDeLectura.Vencida -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
             }
             if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
             val combinacion = when (val a = TablaDeAdmision.evaluar(lectura, operacion, r.importeCentavos)) {
@@ -961,10 +971,16 @@ public class MotorDeCobro internal constructor(
         }
     }
 
-    private suspend fun noSalio(r: Registro, motivo: MotivoNoSalio, admision: MotivoNoAdmitida? = null): Salida? {
+    /**
+     * DP5, en la misma escritura: si la lectura ya guardó su cierre, ése manda; si este folio sale antes de leer, [cierre]
+     * (nunca abrió la antena, o lo que dijo `soltar` de su reserva).
+     */
+    private suspend fun noSalio(
+        r: Registro, motivo: MotivoNoSalio, admision: MotivoNoAdmitida? = null, cierre: CierreDelLector = CierreDelLector.NO_SE_ABRIO,
+    ): Salida? {
         val f = enLibreta {
             libreta.transicionar(r.id, EstadoDelIntento.ANOTADO) {
-                it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo)
+                it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo, lectorCierre = it.lectorCierre ?: cierre)
             } ?: libreta.buscar(r.id)
         }
         // Regla N: el «no salió» sólo con su fila; si la fila dice otra cosa, manda la fila.

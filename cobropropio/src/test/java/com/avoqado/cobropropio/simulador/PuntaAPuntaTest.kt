@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -1004,8 +1005,11 @@ class PuntaAPuntaTest {
             val lectura = if (operacion == Operacion.VENTA) LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(toques.incrementAndGet())
             else LecturasDePrueba.visaPlasticoCancelacion(importeCentavos).con(tags = mapOf(0x9F36 to "0002"))
             // Para el barrido: lo que lleva la tarjeta (la lectura y su resultado) tampoco se imprime.
-            return ResultadoDeLectura.Leida(lectura).also { anotar(TO_STRING, lectura.toString()); anotar(TO_STRING, it.toString()) }
+            return ResultadoDeLectura.Leida(lectura, CierreDelLector.ACREDITADO)
+                .also { anotar(TO_STRING, lectura.toString()); anotar(TO_STRING, it.toString()) }
         }
+
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
 
     /**

@@ -8,6 +8,7 @@ import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
@@ -303,6 +304,14 @@ public class Libreta private constructor(
                 true
             }
         }
+    }
+
+    /**
+     * DP5 (Task 13): cómo dejó el lector a ESTE folio, en su fila, en el estado que tenga (un corte pudo haberla cerrado mientras
+     * leía). Se escribe una vez: si ya tiene uno, no se toca. No cambia estado ni reverso, así que no llama al gancho.
+     */
+    internal fun guardarCierreDelLector(id: AttemptId, cierre: CierreDelLector): Unit = escribir("guardarCierreDelLector") {
+        fila(id)?.takeIf { it.lectorCierre == null }?.let { guardar(it, it.copy(lectorCierre = cierre)) }
     }
 
     /** CAS genérico: aplica `cambio` sólo si la fila sigue en `desde`. Regresa la fila nueva, o null si no aplicó. */

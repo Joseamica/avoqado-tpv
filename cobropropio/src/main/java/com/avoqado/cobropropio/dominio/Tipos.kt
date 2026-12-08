@@ -106,11 +106,14 @@ public class Lectura(
     }
 }
 
+/** DP5 (Task 13): cada salida de `leer` trae cómo dejó el lector a SU folio. */
 public sealed interface ResultadoDeLectura {
-    public data class Leida(val lectura: Lectura) : ResultadoDeLectura
-    public data class Cortada(val codigoKernel: Int) : ResultadoDeLectura
-    public data object Cancelada : ResultadoDeLectura
-    public data object Vencida : ResultadoDeLectura
+    public val cierre: CierreDelLector
+
+    public data class Leida(val lectura: Lectura, override val cierre: CierreDelLector) : ResultadoDeLectura
+    public data class Cortada(val codigoKernel: Int, override val cierre: CierreDelLector) : ResultadoDeLectura
+    public data class Cancelada(override val cierre: CierreDelLector) : ResultadoDeLectura
+    public data class Vencida(override val cierre: CierreDelLector) : ResultadoDeLectura
 }
 
 /**
@@ -130,8 +133,11 @@ public interface LectorDeTarjeta {
     /** `espera` en milisegundos; al vencer regresa `Vencida`. */
     public suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura
 
-    /** Suelta la reserva de [folio] que no llegó a leer (después de leer, el lector se suelta solo). Idempotente. */
-    public fun soltar(folio: AttemptId) {}
+    /**
+     * Suelta la reserva de [folio] que no llegó a leer (después de leer, el lector se suelta solo). Idempotente. DP5: contesta el
+     * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (venció su reloj, lo cortaron o lanzó).
+     */
+    public fun soltar(folio: AttemptId): CierreDelLector
 }
 
 public interface Red {

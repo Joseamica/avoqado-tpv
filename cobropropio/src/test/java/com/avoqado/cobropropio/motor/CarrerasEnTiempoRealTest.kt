@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.blumon.TokenDeBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
 import com.avoqado.cobropropio.dominio.Identidad
@@ -146,8 +147,9 @@ class CarrerasEnTiempoRealTest {
         val lector = object : LectorDeTarjeta {
             override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
                 antesDeLeer()
-                return ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos))
+                return ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos), CierreDelLector.ACREDITADO)
             }
+            override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
         }
         val motor = MotorDeCobro(
             Identidad("AVOQADO", "388", "1234567890", "9000000001", "A910S", "fase2", Ambiente.SANDBOX), lector,

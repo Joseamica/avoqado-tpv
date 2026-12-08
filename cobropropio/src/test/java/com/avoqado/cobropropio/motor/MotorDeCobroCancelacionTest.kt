@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.blumon.TokenDeBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -141,8 +142,11 @@ class MotorDeCobroCancelacionTest {
         override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
             operaciones += operacion
             delay(demora)
-            return ResultadoDeLectura.Leida(if (operacion == Operacion.VENTA) venta(importeCentavos) else cancelacion(importeCentavos))
+            val lectura = if (operacion == Operacion.VENTA) venta(importeCentavos) else cancelacion(importeCentavos)
+            return ResultadoDeLectura.Leida(lectura, CierreDelLector.ACREDITADO)
         }
+
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
 
     private class BlumonFalso(private val ahora: () -> Long) : PuertoBlumon {

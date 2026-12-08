@@ -1,6 +1,7 @@
 package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
@@ -62,9 +63,10 @@ internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED
 /**
  * Cómo quedó el lector tras un intento (tres desenlaces, no dos): `NO_SE_ABRIO` = este intento no abrió el lector;
  * `ACREDITADO` = se cerró y cada paso salió bien («lector cerrado»); `SIN_ACREDITAR` = algún paso falló, y el siguiente
- * intento lo reintenta antes de preparar.
+ * intento lo reintenta antes de preparar. DP5 (Task 13): es el `CierreDelLector` del motor; el nombre corto queda para el
+ * informe y E4, que se van en la Task 16.
  */
-internal enum class Cierre { NO_SE_ABRIO, ACREDITADO, SIN_ACREDITAR }
+internal typealias Cierre = CierreDelLector
 
 /**
  * Lo que contesta [LectorPax.cerrarPendiente]: `NO_SE_ABRIO` = no había un cierre pendiente; `OCUPADO` = hay un dueño, apuntado o
@@ -134,8 +136,11 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
      * H7, bajo [candado]: los folios detenidos (su reserva ya no se confirma: CORTADA) y los que empezaron a leer (LEYENDO; los
      * demás nunca abrieron la PAX). ponytail: los últimos 16 de cada uno; un folio más viejo ya terminó hace mucho.
      */
-    private val cortados = ultimos<AttemptId>()
-    private val leidos = ultimos<AttemptId>()
+    private val cortados = ultimos<AttemptId, Unit>()
+    private val leidos = ultimos<AttemptId, Unit>()
+
+    /** DP5, bajo [candado]: el cierre de cada folio que ya leyó (los últimos 16, como arriba). */
+    private val cierres = ultimos<AttemptId, Cierre>()
 
     /**
      * Un cierre que falló y que el siguiente intento reintenta antes de preparar. Lo toca el hilo del lector mientras hay un dueño,
@@ -189,9 +194,17 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         }
     }
 
-    /** El motor terminó ese folio sin leer: igual que [soltarFolio]; idempotente. */
-    override fun soltar(folio: AttemptId) {
-        soltarFolio(folio)
+    /**
+     * DP5: el cierre de ESE folio. Apuntado sin leer: se suelta como [soltarFolio] y `NO_SE_ABRIO`. Todavía leyendo o cerrando
+     * (el motor dejó de esperar su `leer`): `SIN_ACREDITAR`, y el siguiente espera a que se suelte. Ya leyó: el cierre que trajo
+     * su `leer`. Idempotente.
+     */
+    override fun soltar(folio: AttemptId): CierreDelLector = synchronized(candado) {
+        when {
+            soltarFolio(folio) -> Cierre.NO_SE_ABRIO
+            turno?.folio == folio -> Cierre.SIN_ACREDITAR
+            else -> cierres[folio] ?: Cierre.NO_SE_ABRIO
+        }
     }
 
     /** H7: si ese folio llegó a abrir la PAX (si no, su regreso del lector no espera ningún informe). */
@@ -240,7 +253,7 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         }
         if (t == null) {
             ultimo.value = Hoja().apply { causa = Causa.SIN_FOLIO }.informe(null)
-            return ResultadoDeLectura.Cancelada
+            return ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO)
         }
         return suspendCancellableCoroutine { c ->
             // El motor deja de esperar (su reloj de lectura o el fin de su `fondo`): igual que detener ese folio.
@@ -275,9 +288,7 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
             intentar(t, operacion, importeCentavos, espera, h)
         } catch (e: Throwable) {
             // También un `UnsatisfiedLinkError` de las librerías de PAX. Sólo la clase: el mensaje puede traer la tarjeta.
-            h.causa = Causa.ERROR
-            h.error = e.javaClass.simpleName
-            ResultadoDeLectura.Cortada(SIN_CODIGO)
+            { c: Cierre -> ResultadoDeLectura.Cortada(SIN_CODIGO, c) }.also { h.causa = Causa.ERROR; h.error = e.javaClass.simpleName }
         }
         synchronized(candado) { t.fase = Fase.CERRANDO }
         if (h.sondeo) cerrar(h)
@@ -287,12 +298,13 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
             // lectura, aunque el kernel haya alcanzado a leer o el detener haya llegado mientras se cerraba. Y la marca manda sobre
             // toda salida anterior al sondeo (sin red, `preparar` fallida, cierre pendiente): `Cancelada`, no `Cortada`; el
             // informe conserva su código y su cierre.
-            val resultado = if (t.detenido && (leida is ResultadoDeLectura.Leida || !h.sondeo)) {
+            val resultado = if (t.detenido && (h.causa == Causa.LEIDA || !h.sondeo)) {
                 h.causa = Causa.DETENIDA
-                ResultadoDeLectura.Cancelada
+                ResultadoDeLectura.Cancelada(h.cierre)
             } else {
-                leida
+                leida(h.cierre)
             }
+            cierres[t.folio] = h.cierre // DP5: lo que `soltar` de ESTE folio contestará después
             // Se suelta ANTES de publicar: quien escucha `informes` puede correr aquí mismo, en este hilo y bajo este candado
             // (reentrante), y debe encontrar libre el lector, no a un dueño que ya terminó y cuyo resultado ya se decidió.
             if (turno === t) sinDueno() // el dueño se suelta con su cierre ya resuelto
@@ -301,45 +313,46 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         }
     }
 
-    private fun intentar(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long, h: Hoja): ResultadoDeLectura {
-        fun sale(causa: Causa, r: ResultadoDeLectura) = r.also { h.causa = causa }
+    /** Lo que sale del intento, todavía sin el cierre de su folio: se le pone en [correr], ya cerrado el lector. */
+    private fun intentar(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long, h: Hoja): (Cierre) -> ResultadoDeLectura {
+        fun sale(causa: Causa, r: (Cierre) -> ResultadoDeLectura) = r.also { h.causa = causa }
         // El laboratorio no cancela con tarjeta (pre-plan §10): una cancelación no toca la PAX.
-        if (operacion != Operacion.VENTA) return sale(Causa.NO_ES_VENTA, ResultadoDeLectura.Cortada(SIN_CODIGO))
+        if (operacion != Operacion.VENTA) return sale(Causa.NO_ES_VENTA) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         // Una espera ya agotada no llega a la PAX (tampoco al reintento del cierre pendiente): con 0 su sondeo no tiene plazo,
         // y el folio se quedaría sondeando y rechazaría a todos los siguientes. Sale `Vencida` sin abrir el lector.
-        if (espera <= 0L) return sale(Causa.VENCIDA, ResultadoDeLectura.Vencida)
+        if (espera <= 0L) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
         // El cierre que falló en el intento anterior se reintenta antes de preparar; si vuelve a fallar, no se prepara ni se sondea.
         if (cierrePendiente) {
             cerrar(h)
-            if (h.cierre == Cierre.SIN_ACREDITAR) return sale(Causa.CIERRE_PENDIENTE, ResultadoDeLectura.Cortada(SIN_CODIGO))
+            if (h.cierre == Cierre.SIN_ACREDITAR) return sale(Causa.CIERRE_PENDIENTE) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         }
         val preparado = pax.preparar(importeCentavos)
         if (preparado != RetCode.EMV_OK) {
             h.codigo = preparado
-            return sale(Causa.PREPARACION, ResultadoDeLectura.Cortada(preparado))
+            return sale(Causa.PREPARACION) { ResultadoDeLectura.Cortada(preparado, it) }
         }
         // Otra vez justo antes de sondear: el motor la miró antes de la sesión, que puede tardar.
-        if (!red.hayRed()) return sale(Causa.SIN_RED, ResultadoDeLectura.Cortada(SIN_CODIGO))
+        if (!red.hayRed()) return sale(Causa.SIN_RED) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         val sondea = synchronized(candado) {
             if (!t.detenido) t.fase = Fase.SONDEANDO
             !t.detenido
         }
-        if (!sondea) return sale(Causa.DETENIDA, ResultadoDeLectura.Cancelada)
+        if (!sondea) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
         h.sondeo = true
         val sondeo = pax.sondear(espera)
         // Un detener que llegó mientras sondeaba (aunque su stopPolling se haya perdido en la frontera) manda: no se llama al
         // kernel. Uno que llegue después de esta revisión lo deja correr, y lo frena la decisión final de `correr`.
-        if (synchronized(candado) { t.detenido }) return sale(Causa.DETENIDA, ResultadoDeLectura.Cancelada)
+        if (synchronized(candado) { t.detenido }) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
         when (sondeo) {
             Sondeo.TARJETA -> Unit
-            Sondeo.VENCIO -> return sale(Causa.VENCIDA, ResultadoDeLectura.Vencida)
-            Sondeo.PARADO, Sondeo.OTRO -> return sale(Causa.SONDEO, ResultadoDeLectura.Cortada(SIN_CODIGO))
+            Sondeo.VENCIO -> return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
+            Sondeo.PARADO, Sondeo.OTRO -> return sale(Causa.SONDEO) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         }
         val k = pax.leerConElKernel()
         h.codigo = k.codigo
         // Con código ≠ 0, `ClssProcess` regresa antes de crear el kernel de ESTA tarjeta y `getTlv` le preguntaría al de la
         // anterior (`ClssProcess.java:115-119`, `:206-211`): no se leen tags. Toda venta medida trae 0 (`Perfiles.kt`).
-        if (k.codigo != RetCode.EMV_OK) return sale(Causa.KERNEL, ResultadoDeLectura.Cortada(k.codigo))
+        if (k.codigo != RetCode.EMV_OK) return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it) }
         h.marca = marcaDe(k.tipo)
         h.entrada = Entrada.SIN_CONTACTO // sólo se sondea el lector sin contacto
         h.resultado = resultadoDe(k.resultado)
@@ -348,9 +361,9 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         // Una copia: `tags.keys` es una vista que retiene el mapa con los valores (la banda y el criptograma) en el informe.
         h.tagsPresentes = tags.keys.toSet()
         h.importeDelKernel = tags[0x9F02]?.toLongOrNull()
-        if (0x57 !in tags) return sale(Causa.SIN_BANDA, ResultadoDeLectura.Cortada(k.codigo))
+        if (0x57 !in tags) return sale(Causa.SIN_BANDA) { ResultadoDeLectura.Cortada(k.codigo, it) }
         val lectura = Lectura(h.marca, h.entrada!!, h.resultado!!, k.codigo, h.cvm!!, tags)
-        return sale(Causa.LEIDA, ResultadoDeLectura.Leida(lectura))
+        return sale(Causa.LEIDA) { ResultadoDeLectura.Leida(lectura, it) }
     }
 
     /**
@@ -368,8 +381,8 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     }
 }
 
-private fun <T> ultimos() = object : LinkedHashMap<T, Unit>() {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<T, Unit>?) = size > 16
+private fun <K, V> ultimos() = object : LinkedHashMap<K, V>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > 16
 }
 
 /** El código de `Cortada` cuando la PAX no dio uno (sin red, sin venta, sondeo raro, cierre pendiente, error). Ningún `RetCode` lo usa. */

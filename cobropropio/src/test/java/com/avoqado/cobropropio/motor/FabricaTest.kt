@@ -8,7 +8,9 @@ import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Identidad
+import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
@@ -46,7 +48,8 @@ class FabricaTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val identidad = Identidad("COMERCIO DE PRUEBA", "9001", "0000000000", "90001", "A910S", "1", Ambiente.SANDBOX)
     private val lector = object : LectorDeTarjeta {
-        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Vencida
+        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Vencida(CierreDelLector.ACREDITADO)
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
     private val red = object : Red {
         override fun hayRed() = true

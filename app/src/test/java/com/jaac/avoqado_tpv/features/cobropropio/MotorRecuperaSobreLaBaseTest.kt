@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
@@ -120,7 +121,8 @@ class MotorRecuperaSobreLaBaseTest {
 
         /** `recuperar()` nunca lee una tarjeta. */
         val LECTOR = object : LectorDeTarjeta {
-            override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Vencida
+            override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Vencida(CierreDelLector.NO_SE_ABRIO)
+            override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
         }
 
         val RED = object : Red {

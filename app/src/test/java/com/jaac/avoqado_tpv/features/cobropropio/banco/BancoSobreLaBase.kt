@@ -7,6 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
@@ -336,7 +337,9 @@ class BancoSobreLaBase private constructor(
         private val toques = AtomicInteger()
 
         override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura =
-            ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(toques.incrementAndGet()))
+            ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(toques.incrementAndGet()), CierreDelLector.ACREDITADO)
+
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
 
     private companion object {

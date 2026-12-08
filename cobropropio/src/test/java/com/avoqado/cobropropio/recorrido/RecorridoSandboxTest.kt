@@ -14,6 +14,7 @@ import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
@@ -120,7 +121,9 @@ class RecorridoSandboxTest {
 
     private class LectorFalso : LectorDeTarjeta {
         @Volatile var lectura: (Long) -> Lectura = { LecturasDePrueba.mastercardPlasticoVenta(it) }
-        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Leida(lectura(importeCentavos))
+        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) =
+            ResultadoDeLectura.Leida(lectura(importeCentavos), CierreDelLector.ACREDITADO)
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
 
     private class ServidorFalso : ReversoDelServidor {

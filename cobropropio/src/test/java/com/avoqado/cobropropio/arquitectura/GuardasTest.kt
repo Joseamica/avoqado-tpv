@@ -43,7 +43,7 @@ class GuardasTest {
         Regex("""withTimeout|\.timeout\(\)|callTimeout"""),
         listOf(
             Triple("red/EnvioUnico.kt", ".callTimeout(", "el reloj del transporte: corta ANTES de tener el cuerpo completo; lo leído se entrega por alLeer y por la reanudación"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLectura)", "la lectura de la tarjeta: sin red"),
+            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLectura)", "la lectura de la tarjeta: sin red; si vence, el cierre del folio lo da soltar (DP5)"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { blumon.renovarToken", "renovar el token: un token perdido no es evidencia, se pide otro"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.esperaRespuesta - ahora()) { venta.await() }", "la venta sigue en su async: lo que llegue tarde lo guarda guardarRespuestaTardia"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.finDelVeto - ahora()) { venta.await() }", "la lectura tardía de la venta, hija del turno (H1): el transporte ya la cortó a los 15 s y lo leído se guarda; el tope sólo cancela un puerto que nunca contesta, para no retener el turno más allá del fin del veto"),

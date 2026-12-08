@@ -14,6 +14,9 @@ import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.CierreDelLector.ACREDITADO
+import com.avoqado.cobropropio.dominio.CierreDelLector.NO_SE_ABRIO
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -141,9 +144,12 @@ class MotorDeCobroVentaTest {
         var alReservar: suspend (AttemptId) -> Boolean = { true }
         val soltados = mutableListOf<AttemptId>()
         override suspend fun reservar(folio: AttemptId): Boolean = alReservar(folio)
-        override fun soltar(folio: AttemptId) { soltados += folio }
+        override fun soltar(folio: AttemptId): CierreDelLector {
+            soltados += folio
+            return NO_SE_ABRIO
+        }
         var demora = 1_000L
-        var resultado: (Long) -> ResultadoDeLectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).toque(lecturas)) }
+        var resultado: (Long) -> ResultadoDeLectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).toque(lecturas), ACREDITADO) }
 
         override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
             lecturas++
@@ -541,9 +547,9 @@ class MotorDeCobroVentaTest {
         motor.antesDelPuntoSinRetorno = {}
 
         val leer = lector.resultado
-        lector.resultado = { ResultadoDeLectura.Vencida }
+        lector.resultado = { ResultadoDeLectura.Vencida(ACREDITADO) }
         sinAviso("lector vencido", noSalio(MotivoNoSalio.LECTURA_VENCIDA), cobrar(solicitud()).map { it.first })
-        lector.resultado = { i -> ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(i + 1)) }
+        lector.resultado = { i -> ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(i + 1), ACREDITADO) }
         sinAviso(
             "tarjeta no admitida", noSalio(MotivoNoSalio.NO_ADMITIDA, MotivoNoAdmitida.IMPORTE_NO_COINCIDE),
             cobrar(solicitud()).map { it.first },
@@ -2054,7 +2060,7 @@ class MotorDeCobroVentaTest {
     }
 
     @Test fun `amex no reserva contador`() = prueba {
-        lector.resultado = { ResultadoDeLectura.Leida(LecturasDePrueba.amexPlasticoVenta(it)) }
+        lector.resultado = { ResultadoDeLectura.Leida(LecturasDePrueba.amexPlasticoVenta(it), ACREDITADO) }
         val s = solicitud()
         val e = terminal(s)
         assertTrue(e is Aprobado && e.marca == Marca.AMEX)
@@ -2073,10 +2079,10 @@ class MotorDeCobroVentaTest {
 
     @Test fun `lectura que no sale cierra su fila`() = prueba {
         val casos = listOf<Pair<(Long) -> ResultadoDeLectura, EventoDeCobro>>(
-            { _: Long -> ResultadoDeLectura.Cortada(-1) } to noSalio(MotivoNoSalio.LECTURA_CORTADA),
-            { _: Long -> ResultadoDeLectura.Cancelada } to noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR),
-            { _: Long -> ResultadoDeLectura.Vencida } to noSalio(MotivoNoSalio.LECTURA_VENCIDA),
-            { i: Long -> ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(i + 1)) } to
+            { _: Long -> ResultadoDeLectura.Cortada(-1, ACREDITADO) } to noSalio(MotivoNoSalio.LECTURA_CORTADA),
+            { _: Long -> ResultadoDeLectura.Cancelada(NO_SE_ABRIO) } to noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR),
+            { _: Long -> ResultadoDeLectura.Vencida(ACREDITADO) } to noSalio(MotivoNoSalio.LECTURA_VENCIDA),
+            { i: Long -> ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(i + 1), ACREDITADO) } to
                 noSalio(MotivoNoSalio.NO_ADMITIDA, MotivoNoAdmitida.IMPORTE_NO_COINCIDE),
         )
         for ((resultado, esperado) in casos) {
@@ -2090,7 +2096,7 @@ class MotorDeCobroVentaTest {
 
     /** Bloque 1b · fila 11: el lector repite la lectura de la venta anterior ⇒ la venta no sale y su fila dice por qué. */
     @Test fun `una venta con la lectura de la venta anterior no sale`() = prueba {
-        lector.resultado = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it)) } // un lector que repite: sin toque
+        lector.resultado = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it), ACREDITADO) } // un lector que repite: sin toque
         assertEquals(APROBADO_VISA, terminal(solicitud()))
         val s = solicitud()
         assertEquals(noSalio(MotivoNoSalio.LECTURA_REPETIDA), terminal(s))

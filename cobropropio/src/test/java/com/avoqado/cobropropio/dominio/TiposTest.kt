@@ -65,7 +65,7 @@ class TiposTest {
     @Test fun `lectura toString oculto`() {
         val lectura = LecturasDePrueba.visaPlasticoVenta()
         assertEquals("Lectura(oculta)", lectura.toString())
-        val leida = ResultadoDeLectura.Leida(lectura).toString()
+        val leida = ResultadoDeLectura.Leida(lectura, CierreDelLector.ACREDITADO).toString()
         for (secreto in listOf(LecturasDePrueba.PAN_VISA, "A1B2C3D4E5F60718", "06010A03A00000", "D2912101"))
             assertFalse(leida.contains(secreto))
     }

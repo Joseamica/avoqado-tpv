@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CajaDelFolio
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Cortado
@@ -305,15 +306,35 @@ class DuenoDelMotorTest {
 
 // ───────────── El mundo de las pruebas del dueño (también lo usa `AlAnotarTest`) ─────────────
 
-/** El lector: 1 s por lectura, o [demora]. */
+/**
+ * El lector: 1 s por lectura, o [demora]. DP5 (Task 13): `leer` cierra con [cierreDeLeer] (por número de lectura) y `soltar` de
+ * cada folio contesta [alSoltar]; [lectura] cambia lo que `leer` hace después de su demora (colgarse, lanzar).
+ */
 internal class LectorDelDueno : LectorDeTarjeta {
     var lecturas = 0
     var demora = 1_000L
+    var cierreDeLeer: (Int) -> CierreDelLector = { CierreDelLector.ACREDITADO }
+    var alSoltar: (AttemptId) -> CierreDelLector = { CierreDelLector.NO_SE_ABRIO }
+    var alReservar: suspend (AttemptId) -> Boolean = { true }
+    var lectura: suspend (Long) -> ResultadoDeLectura =
+        { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).toque(lecturas), cierreDeLeer(lecturas)) }
+    val reservados = mutableListOf<AttemptId>()
+    val soltados = mutableListOf<AttemptId>()
+
+    override suspend fun reservar(folio: AttemptId): Boolean {
+        reservados += folio
+        return alReservar(folio)
+    }
+
+    override fun soltar(folio: AttemptId): CierreDelLector {
+        soltados += folio
+        return alSoltar(folio)
+    }
 
     override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
         lecturas++
         delay(demora)
-        return ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(lecturas))
+        return lectura(importeCentavos)
     }
 }
 
@@ -322,10 +343,13 @@ internal class BlumonDelDueno : PuertoBlumon {
     var inits = 0
     var ventas = 0
     var cancelaciones = 0
+    /** Task 13: Blumon no da sesión (el paso 2 sale `SIN_LLAVES`). */
+    var sinSesion = false
     var venta: suspend (referencia: String) -> Respuesta = { delay(1_000); Respuesta.Http(200, APROBADA.replace(ECO, it), true) }
 
-    override suspend fun iniciarSesion(espera: Duration): SesionBlumon {
+    override suspend fun iniciarSesion(espera: Duration): SesionBlumon? {
         inits++
+        if (sinSesion) return null
         return SesionBlumon("token-del-dueno", ByteArray(16) { (it + 1).toByte() }, "FFFF9876543210E00000".hexABytes(), 10)
     }
 

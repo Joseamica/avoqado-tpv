@@ -111,7 +111,7 @@ data class TablesUiState(
      */
     val isOffline: Boolean = false,
     /**
-     * hz:518a5782:D8 (PAX, 8-dic): el plano volvió tras [isOffline]. El aviso se queda [PLAN_AL_DIA_MS] en verde «Mesas al día», sin
+     * hz:518a5782:D8 (PAX, 8-dic): el plano volvió tras [isOffline]. El aviso se queda [PLAN_AL_DIA_MS] en verde «Mesas actualizadas», sin
      * botón y en su lugar, como el «Conectado» del aviso de conexión: si se iba de golpe, la lista subía ~120 px y el toque que iba a
      * «Reintentar» caía en el filtro de un área.
      */
@@ -199,7 +199,10 @@ class TablesViewModel @Inject constructor(
     /** hz:518a5782:D8 (Codex r3 #2 y r4 #3): el tope de una ráfaga de avisos del socket ([SOCKET_RELOAD_MAX_MS]). */
     private var socketTopeJob: Job? = null
 
-    /** hz:518a5782:D8: quita el «Mesas al día» a los [PLAN_AL_DIA_MS] de la última vuelta. */
+    /** La recarga que lanzó ese tope: mientras siga en camino, otro tope no apila otra (Codex r5 #2). */
+    private var cargaDelTope: Job? = null
+
+    /** hz:518a5782:D8: quita el «Mesas actualizadas» a los [PLAN_AL_DIA_MS] de la última vuelta. */
     private var planAlDiaJob: Job? = null
 
     /** hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). */
@@ -218,7 +221,7 @@ class TablesViewModel @Inject constructor(
     private var planoPintado = 0L
 
     /**
-     * hz:518a5782:D8 (Codex r1 #1 y r2 #1): cuántos fallos del plano se han pintado. Una carga sólo dice «Mesas al día» y quita el
+     * hz:518a5782:D8 (Codex r1 #1 y r2 #1): cuántos fallos del plano se han pintado. Una carga sólo dice «Mesas actualizadas» y quita el
      * aviso si ninguno se pintó después de que ELLA pidió el plano. Si se pintó uno, su lista se pinta igual (D88: es más nueva
      * que la que se ve), pero el aviso naranja se queda y el latido de D2 vuelve a pedir hasta confirmarlo (≤ 30 s). No depende
      * de cuándo llegó la lista ni de qué más espera la carga (la decoración, el permiso de cobrar): cada espera nueva abría
@@ -329,8 +332,9 @@ class TablesViewModel @Inject constructor(
                 if (socketTopeJob?.isActive != true) {
                     socketTopeJob = viewModelScope.launch {
                         delay(SOCKET_RELOAD_MAX_MS)
+                        if (cargaDelTope?.isActive == true) return@launch
                         socketReloadJob?.cancel()
-                        loadTables(silent = true)
+                        cargaDelTope = loadTables(silent = true)
                     }
                 }
                 socketReloadJob = viewModelScope.launch {
@@ -396,8 +400,8 @@ class TablesViewModel @Inject constructor(
                 onSuccess = { tables ->
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
-                    // «Mesas al día» confirma la lista (estados y totales), no el dibujo: si las paredes fallan se conserva el de
-                    // antes, como en `main` (Codex r3 #1 y r4 #1–#2: contar el dibujo abría una familia de cruces por sí sola).
+                    // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
+                    // cruce nuevo en cada ronda (Codex r1–r5). El dibujo no cuenta: si las paredes fallan se conserva el de antes.
                     val alDia = fallosPintados == fallosAlPedir
                     var volvioDelAviso = false
                     _uiState.update { current ->

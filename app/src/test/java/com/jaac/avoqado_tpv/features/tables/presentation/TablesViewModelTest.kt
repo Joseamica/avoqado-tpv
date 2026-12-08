@@ -581,7 +581,7 @@ class TablesViewModelTest {
 
     @Test
     fun si_falla_otra_vez_dentro_de_los_2_s_el_verde_se_apaga() = runTest {
-        // Codex D8 r1 #2: «Mesas al día» junto a un fallo nuevo.
+        // Codex D8 r1 #2: «Mesas actualizadas» junto a un fallo nuevo.
         val vm = conLaListaViejaSinRed()
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
         latido.value = Latido(escrituras = 6, contesto = true)
@@ -799,7 +799,7 @@ class TablesViewModelTest {
     fun un_fallo_mas_nuevo_no_hace_tirar_un_exito_que_llega_despues() = runTest {
         // D88 (Codex r3 #1): la carga 2 (buena, lenta) sigue en camino y la 3 falla sin red. Un fallo no es un plano pintado:
         // cuando llega la 2, pinta. hz:518a5782:D8 (Codex r2 #1): pero el fallo se pintó después de que la 2 pidió el plano, así
-        // que no dice «Mesas al día»: el aviso se queda y el latido lo confirma.
+        // que no dice «Mesas actualizadas»: el aviso se queda y el latido lo confirma.
         val lenta = CompletableDeferred<Result<List<DiningTable>>>()
         var llamadas = 0
         coEvery { repository.getTables(venueId) } coAnswers {
@@ -832,7 +832,7 @@ class TablesViewModelTest {
 
     @Test
     fun si_el_dibujo_falla_se_conserva_el_de_antes_y_las_mesas_si_estan_al_dia() = runTest {
-        // hz:518a5782:D8 (Codex r3 #1 y r4 #1–#2): el verde dice «Mesas al día»: confirma la lista (estados y totales), no el dibujo
+        // hz:518a5782:D8 (Codex r3 #1 y r4 #1–#2): el verde dice «Mesas actualizadas»: confirma la lista (estados y totales), no el dibujo
         // (paredes, barra). Si el dibujo falla, por red o con un error del SERVIDOR, se conserva el de antes, como en `main`.
         val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
@@ -868,6 +868,22 @@ class TablesViewModelTest {
 
         coVerify(exactly = 3) { repository.getTables(venueId) }
         assertThat(vm.uiState.value.isOffline).isFalse()
+    }
+
+    @Test
+    fun una_rafaga_sin_pausa_con_la_recarga_colgada_no_apila_otra_recarga_cada_5_s() = runTest {
+        // hz:518a5782:D8 (Codex r5 #2): con la lista colgada, el tope de la ráfaga no lanza otra recarga mientras la suya sigue en
+        // camino; si no, «Reintentar» esperaba detrás de varias.
+        val vm = conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+        repeat(40) {
+            socketEvents.emit(SocketEvent.Connected)
+            advanceTimeBy(500)
+        }
+
+        coVerify(exactly = 3) { repository.getTables(venueId) }
+        assertThat(vm.uiState.value.isOffline).isTrue()
     }
 
     @Test

@@ -1,0 +1,94 @@
+package com.jaac.avoqado_tpv.features.cobropropio.banco
+
+import android.app.Application
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Lectura
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
+import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
+import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado
+import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import timber.log.Timber
+
+/**
+ * Task 19 (corrección #22): privacidad por CONTENIDO. Un árbol de Timber guarda TODO lo que se imprime mientras el VM cobra por el
+ * banco (el motor real, la base real, Blumon y el SERVIDOR simulados): un aprobado con su `/fast` real, un rechazo y un reverso,
+ * con la lectura sintética de [LecturasDePrueba]. Lo impreso no trae el PAN, el BIN, los últimos 4, la tarjeta enmascarada que arma
+ * [tarjetaDelAprobado] ni un tag EMV de la lectura. Cubre también los `Timber.d` del registro del aprobado en los dos PVM.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class LogSinTarjetaTest {
+
+    @get:Rule val carpeta = TemporaryFolder()
+
+    private fun escena(prueba: Escena.() -> Unit) = BancoSobreLaBase(carpeta.newFolder()).use { b ->
+        val e = Escena(b, legacyShiftBoundaryFixture(), RegistradorDelMotor.TOPE_MS)
+        try {
+            e.prueba()
+        } finally {
+            e.cerrar()
+        }
+    }
+
+    @Test(timeout = 300_000L) fun `ningun log del cobro lleva datos de tarjeta`() {
+        val impreso = StringBuffer()
+        val arbol = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                impreso.append(message).append('\n')
+                if (t != null) impreso.append(t.toString()).append('\n')
+            }
+        }
+        Timber.plant(arbol)
+        try {
+            escena {
+                val folio = cobrar("100.00") // centavos 00: Blumon aprueba
+                hasta("aprobado y registrado") { exito()?.receipt != null }
+                assertEquals("su /fast real", 1, b.servidor.postsFast.count { it.llave == folio })
+            }
+            escena {
+                cobrar("100.05") // 05: rechazo
+                hasta("rechazado") { error() != null }
+            }
+            escena {
+                val folio = cobrar("100.20") // 20: silencio y el reverso REVERSADA
+                hasta("la venta llegó a Blumon") { b.blumon.simulador.pedidas(VENTA).isNotEmpty() }
+                avanzarHasta("reverso confirmado en pantalla") { error() != null }
+                assertTrue(b.fila(AttemptId(folio))!!.reversoSalio)
+            }
+        } finally {
+            Timber.uproot(arbol)
+        }
+
+        val texto = impreso.toString()
+        assertTrue("el árbol vio el registro del aprobado", texto.contains("[Backend Recording]"))
+
+        // Las lecturas que leyó el banco: un criptograma por toque (cada escena empieza en el toque 1).
+        val lecturas = listOf(10_000L, 10_005L, 10_020L).flatMap { c -> (1..4).map { LecturasDePrueba.visaPlasticoVenta(c).toque(it) } }
+        val lectura = lecturas.first()
+        val bin = requireNotNull(lectura.bin())
+        val ultimos4 = requireNotNull(lectura.ultimos4())
+        assertFalse("el log no trae el PAN", texto.contains(LecturasDePrueba.PAN_VISA))
+        assertFalse("el log no trae el BIN", texto.contains(bin))
+        assertFalse("el log no trae los últimos 4", texto.contains(ultimos4))
+        assertFalse("el log no trae la tarjeta enmascarada", texto.contains(tarjetaDelAprobado(lectura.kernel, bin, ultimos4).maskedPan))
+        // Los tags con valor propio (los de 8 o más caracteres que no son sólo ceros: banda, criptograma, importe, 9F10…). El mapa
+        // es `internal` del módulo del motor: se lee su campo.
+        val campoDeTags = Lectura::class.java.getDeclaredField("tags").apply { isAccessible = true }
+        val tags = lecturas.flatMap { (campoDeTags.get(it) as Map<*, *>).values.map { v -> v as String } }.filter { v -> v.length >= 8 && v.any { it != '0' } }.toSet()
+        assertTrue(tags.isNotEmpty())
+        assertEquals("tags EMV de la lectura en el log", 0, tags.count { texto.contains(it) })
+    }
+}

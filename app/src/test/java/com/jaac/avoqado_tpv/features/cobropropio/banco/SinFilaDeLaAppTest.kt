@@ -74,72 +74,6 @@ class SinFilaDeLaAppTest {
 
     private val storage = mockk<SecureStorage>(relaxed = true)
 
-    /** El VM sobre el banco: el motor, la libreta y el reloj del banco; el registro en vivo, el de producción contra el SERVIDOR simulado. */
-    private inner class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelRegistro: Long) {
-        val armado = ArmadoDelMotor(ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos)
-        val vm get() = armado.vm
-
-        /** Todo lo que pintó la pantalla, en orden. */
-        val historia = CopyOnWriteArrayList<PaymentState>()
-
-        init {
-            every { armado.motorDelProceso.libreta() } returns b.libreta
-            coEvery { armado.motorDelProceso.motor(any()) } returns b.motor
-            vm.monotonicClockMs = b.reloj::ahora
-            vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, {}, b.reloj::ahora) }
-            vm.registroDelMotor = { RegistradorDelMotor(b.libreta, recuperacion(b), topeDelRegistro).registrarYa(it) }
-            armado.alcance.launch(Dispatchers.Unconfined) { vm.state.collect { historia += it } }
-        }
-
-        /** «Cobrar» con [monto]: devuelve el folio en cuanto el VM lo reservó. */
-        fun cobrar(monto: String): String {
-            armado.metodoDePago { submitAmount(monto) }
-            vm.startPayment(monto)
-            armado.esperar("el VM reservó el folio") { armado.folio() != null }
-            return checkNotNull(armado.folio())
-        }
-
-        /** Bombea el motor (sin mover su reloj) hasta [cumple]. */
-        fun hasta(que: String, cumple: () -> Boolean) = b.bombearHasta(que, cumple)
-
-        /** Mueve el reloj del banco de 250 en 250 ms, dejando correr Room y la red entre pasos, hasta [cumple] (a lo más 120 s). */
-        fun avanzarHasta(que: String, cumple: () -> Boolean) {
-            val tope = b.reloj.ahora() + 120_000
-            while (!cumple()) {
-                if (b.reloj.ahora() >= tope) throw AssertionError("No se cumplió: $que. Estado=${vm.state.value}")
-                b.bombearDurante(50)
-                b.reloj.avanzar(250)
-            }
-        }
-
-        fun error(): PaymentState.Error? = vm.state.value as? PaymentState.Error
-        fun exito(): PaymentState.Success? = vm.state.value as? PaymentState.Success
-
-        fun nuncaDijoNoSeCobro() = assertTrue(
-            "la pantalla dijo «No se cobró»: $historia",
-            historia.none { it is PaymentState.Error && it.message == TextosNoSeCobro.TITULO },
-        )
-
-        /** Por folio: ni `payment_attempts` ni `pending_payments`, su fila `intentos` existe y [posts] POST `/fast`. */
-        fun sinFilaDeLaApp(folio: String, posts: Int, conFilaDelMotor: Boolean = true) {
-            val (enLaApp, enCola) = runBlocking {
-                withContext(Dispatchers.IO) {
-                    val base = b.db.openHelper.readableDatabase
-                    fun contar(sql: String) = base.query(sql, arrayOf(folio)).use { it.moveToFirst(); it.getInt(0) }
-                    contar("SELECT COUNT(*) FROM payment_attempts WHERE attempt_id = ?") to
-                        contar("SELECT COUNT(*) FROM pending_payments WHERE idempotency_key = ?")
-                }
-            }
-            assertEquals("payment_attempts de $folio", 0, enLaApp)
-            assertEquals("pending_payments de $folio", 0, enCola)
-            assertEquals("fila intentos de $folio", conFilaDelMotor, b.fila(AttemptId(folio)) != null)
-            assertEquals("POST /fast de $folio", posts, b.servidor.postsFast.count { it.llave == folio })
-            coVerify(exactly = 0) { armado.registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
-        }
-
-        fun cerrar() = armado.cerrar()
-    }
-
     private fun escena(
         turnos: (BancoSobreLaBase) -> ShiftRepository = { legacyShiftBoundaryFixture() },
         topeDelRegistro: Long = RegistradorDelMotor.TOPE_MS,
@@ -152,13 +86,6 @@ class SinFilaDeLaAppTest {
             e.cerrar()
         }
     }
-
-    private fun recuperacion(b: BancoSobreLaBase) = LedgerApprovalRecovery(
-        b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() },
-    )
-
-    private fun api(b: BancoSobreLaBase): PaymentApiService = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/")
-        .addConverterFactory(GsonConverterFactory.create()).build().create(PaymentApiService::class.java)
 
     // ── El recorrido completo ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -385,3 +312,76 @@ class SinFilaDeLaAppTest {
         const val COMPROMISO = "comprometerYReclamar"
     }
 }
+
+/** El VM sobre el banco (también lo usa `LogSinTarjetaTest`): el motor, la libreta y el reloj del banco; el registro en vivo, el de producción contra el SERVIDOR simulado. */
+internal class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelRegistro: Long) {
+    val armado = ArmadoDelMotor(ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos)
+    val vm get() = armado.vm
+
+    /** Todo lo que pintó la pantalla, en orden. */
+    val historia = CopyOnWriteArrayList<PaymentState>()
+
+    init {
+        every { armado.motorDelProceso.libreta() } returns b.libreta
+        coEvery { armado.motorDelProceso.motor(any()) } returns b.motor
+        vm.monotonicClockMs = b.reloj::ahora
+        vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, {}, b.reloj::ahora) }
+        vm.registroDelMotor = { RegistradorDelMotor(b.libreta, recuperacion(b), topeDelRegistro).registrarYa(it) }
+        armado.alcance.launch(Dispatchers.Unconfined) { vm.state.collect { historia += it } }
+    }
+
+    /** «Cobrar» con [monto]: devuelve el folio en cuanto el VM lo reservó. */
+    fun cobrar(monto: String): String {
+        armado.metodoDePago { submitAmount(monto) }
+        vm.startPayment(monto)
+        armado.esperar("el VM reservó el folio") { armado.folio() != null }
+        return checkNotNull(armado.folio())
+    }
+
+    /** Bombea el motor (sin mover su reloj) hasta [cumple]. */
+    fun hasta(que: String, cumple: () -> Boolean) = b.bombearHasta(que, cumple)
+
+    /** Mueve el reloj del banco de 250 en 250 ms, dejando correr Room y la red entre pasos, hasta [cumple] (a lo más 120 s). */
+    fun avanzarHasta(que: String, cumple: () -> Boolean) {
+        val tope = b.reloj.ahora() + 120_000
+        while (!cumple()) {
+            if (b.reloj.ahora() >= tope) throw AssertionError("No se cumplió: $que. Estado=${vm.state.value}")
+            b.bombearDurante(50)
+            b.reloj.avanzar(250)
+        }
+    }
+
+    fun error(): PaymentState.Error? = vm.state.value as? PaymentState.Error
+    fun exito(): PaymentState.Success? = vm.state.value as? PaymentState.Success
+
+    fun nuncaDijoNoSeCobro() = assertTrue(
+        "la pantalla dijo «No se cobró»: $historia",
+        historia.none { it is PaymentState.Error && it.message == TextosNoSeCobro.TITULO },
+    )
+
+    /** Por folio: ni `payment_attempts` ni `pending_payments`, su fila `intentos` existe y [posts] POST `/fast`. */
+    fun sinFilaDeLaApp(folio: String, posts: Int, conFilaDelMotor: Boolean = true) {
+        val (enLaApp, enCola) = runBlocking {
+            withContext(Dispatchers.IO) {
+                val base = b.db.openHelper.readableDatabase
+                fun contar(sql: String) = base.query(sql, arrayOf(folio)).use { it.moveToFirst(); it.getInt(0) }
+                contar("SELECT COUNT(*) FROM payment_attempts WHERE attempt_id = ?") to
+                    contar("SELECT COUNT(*) FROM pending_payments WHERE idempotency_key = ?")
+            }
+        }
+        assertEquals("payment_attempts de $folio", 0, enLaApp)
+        assertEquals("pending_payments de $folio", 0, enCola)
+        assertEquals("fila intentos de $folio", conFilaDelMotor, b.fila(AttemptId(folio)) != null)
+        assertEquals("POST /fast de $folio", posts, b.servidor.postsFast.count { it.llave == folio })
+        coVerify(exactly = 0) { armado.registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
+    }
+
+    fun cerrar() = armado.cerrar()
+}
+
+private fun recuperacion(b: BancoSobreLaBase) = LedgerApprovalRecovery(
+    b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() },
+)
+
+private fun api(b: BancoSobreLaBase): PaymentApiService = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/")
+    .addConverterFactory(GsonConverterFactory.create()).build().create(PaymentApiService::class.java)

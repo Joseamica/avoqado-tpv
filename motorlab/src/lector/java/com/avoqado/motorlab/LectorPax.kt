@@ -133,11 +133,10 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     private val libre = MutableStateFlow(0L)
 
     /**
-     * H7, bajo [candado]: los folios detenidos (su reserva ya no se confirma: CORTADA) y los que empezaron a leer (LEYENDO; los
-     * demás nunca abrieron la PAX). ponytail: los últimos 16 de cada uno; un folio más viejo ya terminó hace mucho.
+     * H7, bajo [candado]: los folios detenidos (su reserva ya no se confirma: CORTADA). ponytail: los últimos 16; un folio más
+     * viejo ya terminó hace mucho.
      */
     private val cortados = ultimos<AttemptId, Unit>()
-    private val leidos = ultimos<AttemptId, Unit>()
 
     /** DP5, bajo [candado]: el cierre de cada folio que ya leyó (los últimos 16, como arriba). */
     private val cierres = ultimos<AttemptId, Cierre>()
@@ -207,9 +206,6 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         }
     }
 
-    /** H7: si ese folio llegó a abrir la PAX (si no, su regreso del lector no espera ningún informe). */
-    fun leyo(folio: AttemptId): Boolean = synchronized(candado) { folio in leidos }
-
     /**
      * Sin esperar: marca al dueño (ya no sondeará y, si ya leyó, no entrega la lectura, también durante el cierre); en
      * `SONDEANDO` (sondeo, kernel o tags) además ordena `stopPolling`. Si ese folio todavía no es dueño, su reserva ya no se
@@ -249,7 +245,7 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
 
     override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
         val t = synchronized(candado) {
-            turno?.takeIf { it.fase == Fase.APUNTADO }?.also { it.fase = Fase.PREPARANDO; leidos[it.folio] = Unit }
+            turno?.takeIf { it.fase == Fase.APUNTADO }?.also { it.fase = Fase.PREPARANDO }
         }
         if (t == null) {
             ultimo.value = Hoja().apply { causa = Causa.SIN_FOLIO }.informe(null)

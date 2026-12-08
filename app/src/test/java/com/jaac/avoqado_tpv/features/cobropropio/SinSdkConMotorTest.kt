@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.blumonpay.pax.shared.neptune_polling.domain.use_case.start_detect_card.StartDetectCardUseCase
 import com.blumonpay.pax.shared.neptune_polling.domain.use_case.stop_detect_card.StopDetectCardParams
@@ -390,7 +391,8 @@ class SinSdkConMotorTest {
             vm.cancelPayment()
 
             esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
-            coVerify(exactly = 1) { ledger.markDiscardedBeforeCharge(folio, "user_cancel") }
+            // Task 16: el folio del motor no tiene fila de la app que descartar; su rechazo ya es la evidencia.
+            coVerify(exactly = 0) { ledger.markDiscardedBeforeCharge(folio, any()) }
             coVerify(exactly = 0) { cobro.cortar() }
             verify { delSdk wasNot Called }
         }
@@ -563,13 +565,13 @@ class SinSdkConMotorTest {
         }
     }
 
-    // ───────────── 9e r5b: la venta espera el reverso de la anterior ─────────────
+    // ───────────── C14 (Task 16): la venta espera a que el motor quede libre ─────────────
 
-    /** El cobro con el motor que avisa que espera el reverso anterior y se queda ahí hasta que alguien lo corta. */
-    private fun ArmadoDelMotor.cobroQueEsperaElReverso(flujoAntesQueElCorte: Boolean = false) {
+    /** El cobro con el motor que pide la tarjeta y se queda ahí hasta que alguien lo corta. */
+    private fun ArmadoDelMotor.cobroQuePideTarjeta(flujoAntesQueElCorte: Boolean = false) {
         val fin = CompletableDeferred<FinalDelMotor>()
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
-            thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.TerminandoReversoAnterior)
+            thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.PideTarjeta)
             withContext(NonCancellable) { fin.await() }
         }
         coEvery { cobro.cortar() } coAnswers {
@@ -578,36 +580,66 @@ class SinSdkConMotorTest {
             // que este corte conteste, que es el peor orden posible para quien pidió el corte.
             if (flujoAntesQueElCorte) {
                 val limite = System.currentTimeMillis() + 500
-                while (vm.state.value is PaymentState.Processing && System.currentTimeMillis() < limite) Thread.sleep(10)
+                while (vm.state.value is PaymentState.DetectingCard && System.currentTimeMillis() < limite) Thread.sleep(10)
             }
             ResultadoDelCorte.CORTADO
         }
     }
 
-    private fun ArmadoDelMotor.esperarLaEsperaDelReverso(): PaymentState.Processing {
-        esperar("la espera del reverso anterior") {
-            (vm.state.value as? PaymentState.Processing)?.message == TextosDelMotor.TERMINANDO_DE_DEVOLVER
+    private fun ArmadoDelMotor.esperarAlAnterior(): PaymentState.Processing {
+        esperar("la espera de la venta anterior") {
+            (vm.state.value as? PaymentState.Processing)?.message == TextosDelMotor.TERMINANDO_EL_ANTERIOR
         }
         return vm.state.value as PaymentState.Processing
     }
 
-    @Test fun `la espera del reverso anterior se ve con su texto y cancelar regresa sin mandar nada`() = conArmado {
-        cobroQueEsperaElReverso()
+    @Test fun `la segunda venta espera a que el motor quede libre`() = conArmado {
+        coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
         vm.startPayment("100.00")
 
-        val estado = esperarLaEsperaDelReverso()
-        assertEquals("Terminando de devolver el cobro anterior\u2026", estado.message)
+        val estado = esperarAlAnterior()
+        assertEquals("Terminando el cobro anterior\u2026", estado.message)
         assertTrue("«Cancelar» desde el inicio", estado.cancelable)
         assertEquals(AuthWatchdogLevel.NONE, estado.watchdogLevel) // sin colores de error
-        assertFalse(estado.esEfectivo)
         assertFalse(estadoDelCobro.isCharging())
+        Thread.sleep(200)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+
+        ocupacionDelMotor.value = Ocupacion.LIBRE
+        coVerify(timeout = 5_000, exactly = 1) { cobro.cobrar(any(), any(), any()) }
+        assertEquals(TextosNoSeCobro.TITULO, esperarError().message) // el final del motor, nunca `TerminalOcupada`
+        verify { delSdk wasNot Called }
+    }
+
+    @Test fun `cancelar mientras espera al anterior regresa sin mandar nada`() = conArmado {
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperarAlAnterior()
 
         vm.cancelPayment()
 
         esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
-        coVerify(exactly = 1) { cobro.cortar() }
+        ocupacionDelMotor.value = Ocupacion.LIBRE
+        Thread.sleep(200)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+        sinFila()
         verify { delSdk wasNot Called }
+    }
+
+    /** C14: al vencer la espera (el plazo del toque) nunca entra al motor: «No se pudo preparar el cobro.». */
+    @Test fun `la espera del anterior vence con el plazo del toque`() = conArmado {
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperarAlAnterior()
+        principal.scheduler.advanceTimeBy(61_000)
+        val error = esperarError()
+        assertEquals(TextosDelMotor.NO_SE_PUDO_PREPARAR, error.message)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+        sinFila()
     }
 
     /**
@@ -617,20 +649,20 @@ class SinSdkConMotorTest {
     @Test fun `un corte que contesta al instante sigue siendo un corte limpio`() =
         // El alcance corre el corte en el hilo que lo pide: contesta antes de que `cancelPayment` regrese.
         conArmado(ArmadoDelMotor(despachoDelAlcance = Executor { it.run() }.asCoroutineDispatcher())) {
-            cobroQueEsperaElReverso(flujoAntesQueElCorte = true)
+            cobroQuePideTarjeta(flujoAntesQueElCorte = true)
             metodoDePago()
             vm.startPayment("100.00")
-            esperarLaEsperaDelReverso()
+            esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
             vm.cancelPayment()
             esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
             coVerify(exactly = 1) { cobro.cortar() }
         }
 
-    @Test fun `el efectivo no espera el reverso de la venta anterior`() = conArmado {
-        cobroQueEsperaElReverso()
+    @Test fun `el efectivo no espera a que el motor quede libre`() = conArmado {
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
         vm.startPayment("100.00")
-        esperarLaEsperaDelReverso()
+        esperarAlAnterior()
         vm.cancelPayment()
         esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
 
@@ -640,7 +672,7 @@ class SinSdkConMotorTest {
         coVerify(timeout = 5_000) {
             registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
         }
-        coVerify(exactly = 1) { cobro.cobrar(any(), any(), any()) } // sólo la de tarjeta: el efectivo no pasa por el motor
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) } // el efectivo no pasa por el motor
         verify { delSdk wasNot Called }
     }
 
@@ -652,7 +684,8 @@ class SinSdkConMotorTest {
         return db to PaymentAttemptLedger(db.paymentAttemptDao(), mockk(relaxed = true))
     }
 
-    @Test fun `la fila que de verdad escribe la reserva lleva la marca del motor, y la de hoy no`() {
+    /** Task 16: la venta del motor ya no abre fila en payment_attempts; la del SDK la abre como hoy, sin la marca del motor. */
+    @Test fun `la venta del motor no abre fila en payment_attempts, y la de hoy si`() {
         for (dueno in listOf(DuenoDelLector.MOTOR, DuenoDelLector.SDK)) {
             val (db, ledger) = ledgerEnMemoria()
             try {
@@ -664,8 +697,12 @@ class SinSdkConMotorTest {
                     esperarError()
 
                     val fila = runBlocking { db.paymentAttemptDao().getById(checkNotNull(folio())) }
-                    assertNotNull(dueno.name, fila)
-                    assertEquals(dueno.name, dueno == DuenoDelLector.MOTOR, fila!!.esDelMotor())
+                    if (dueno == DuenoDelLector.MOTOR) {
+                        assertNull(dueno.name, fila)
+                    } else {
+                        assertNotNull(dueno.name, fila)
+                        assertFalse(dueno.name, fila!!.esDelMotor())
+                    }
                 }
             } finally {
                 db.close()
@@ -684,9 +721,9 @@ class SinSdkConMotorTest {
         vm.cancelPayment()
         armado.complete(motor)
 
-        // D6: sin el reloj de ESE folio, «No se pudo preparar el cobro.»; nunca una pantalla trabada ni un plazo corriendo.
-        val error = esperarError()
-        assertEquals(TextosDelMotor.NO_SE_PUDO_PREPARAR, error.message)
+        // Task 16: «Cancelar» vence el toque del folio antes de que el motor lo tome (el motor contestaría `Cortado`): eso prueba
+        // que nada salió, y la venta regresa al monto como hoy; nunca una pantalla trabada ni un plazo corriendo.
+        esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
         Thread.sleep(200) // la corrutina de la reserva ya despertó y salió
         assertFalse(vm.isPaymentInProgress.value)
         sinFila()
@@ -751,7 +788,12 @@ internal class ArmadoDelMotor(
     ledgerReal: PaymentAttemptLedger? = null,
     registro: RecordPaymentUseCase? = null,
     despachoDelAlcance: CoroutineDispatcher = Dispatchers.IO,
+    /** Task 16: la Caja del VM (la de verdad sobre una base, en `SinFilaDeLaAppTest`). */
+    val turnos: ShiftRepository = legacyShiftBoundaryFixture(),
 ) {
+    /** Task 16: `isAuthenticated()` del VM; `false` = la sesión se cerró antes de registrar. */
+    @Volatile var autenticado = true
+
     @Volatile var config: TerminalConfigData? = configConElMotor()
 
     /** La de verdad (arranca conectada), como en `SoloEfectivoSinRedTest`: apagarla es apagar internet y el SERVIDOR. */
@@ -818,14 +860,18 @@ internal class ArmadoDelMotor(
     }
     val socket: SocketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() }
     val refundQueue: RefundQueueRepository = mockk(relaxed = true)
-    val turnos: ShiftRepository = legacyShiftBoundaryFixture()
 
     // El motor del proceso: `enCurso` de verdad, el alcance de la app y un motor que no hace nada por sí solo.
     val folios: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val alcance = CoroutineScope(SupervisorJob() + despachoDelAlcance)
     // Como el de producción, sus avisos tardíos son un `SharedFlow` que nunca termina: el relajado de MockK terminaría y
     // `salidaPorLaFilaDelMotor` (que espera ahí un `Aprobado` tardío) fallaría con `NoSuchElementException`.
-    val motor: MotorDeCobro = mockk(relaxed = true) { every { resolucionesTardias } returns MutableSharedFlow() }
+    /** C14: la ocupación del motor que mira el VM antes de `cobrar`. */
+    val ocupacionDelMotor = MutableStateFlow(Ocupacion.LIBRE)
+    val motor: MotorDeCobro = mockk(relaxed = true) {
+        every { resolucionesTardias } returns MutableSharedFlow()
+        every { ocupacion } returns ocupacionDelMotor
+    }
     val libreta: Libreta = mockk(relaxed = true)
     val motorDelProceso: MotorDelProceso = mockk(relaxed = true) {
         every { enCurso } returns folios
@@ -892,7 +938,7 @@ internal class ArmadoDelMotor(
             authRepository = mockk(relaxed = true) {
                 every { getVenueId() } returns VENUE
                 every { getStaffId() } returns "staff-1"
-                every { isAuthenticated() } returns true
+                every { isAuthenticated() } answers { autenticado }
             },
             paymentQueueRepository = mockk(relaxed = true),
             refundQueueRepository = refundQueue,

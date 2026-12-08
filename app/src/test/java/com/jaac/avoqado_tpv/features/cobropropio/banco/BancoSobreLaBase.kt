@@ -150,9 +150,13 @@ class BancoSobreLaBase private constructor(
         }
     }
 
+    /** Task 16 (DP3): el gancho de `anotar` de la libreta (en producción, la caja de la venta sigue `OPEN`). */
+    @Volatile var alAnotar: (IntentoEntity) -> Boolean = { true }
+
     val libreta: Libreta = Libreta.sobreParaPruebas(
         db, dao, MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId, ::alPasar,
-    ) { antesDelCommit(it) }
+        antesDelCommit = { antesDelCommit(it) }, alAnotar = { alAnotar(it) },
+    )
 
     val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
         c.lector, CON_RED, libreta, blumon.url, c.servidorHttp.baseLiteral(), reloj::ahora, reloj::pared, alcance,

@@ -548,6 +548,28 @@ public class Libreta private constructor(
         if (f == null || !porRegistrar(f)) false else guardar(f, f).let { true }
     }
 
+    /**
+     * Task 16 (C9, C15): el SERVIDOR dice que hay un pago de este folio (aviso del socket o su consulta). Sólo agrega columnas, nunca
+     * cambia el estado: `servidorEvidencia = APROBADO` siempre (nunca regresa a `null`); con [pagoId], en la MISMA escritura,
+     * `servidorPagoId` y `registro = REGISTRADO` (un [pagoId] sin la forma de un id no se guarda, como en [marcarRegistrado]); sin
+     * él, `registro` queda `PENDIENTE` si estaba vacío. `false` = el folio no está en `intentos`. Escribe la base: fuera del hilo
+     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     */
+    public fun guardarEvidenciaDelServidor(id: AttemptId, pagoId: String?): Boolean = escribir("guardarEvidenciaDelServidor") {
+        val f = fila(id) ?: return@escribir false
+        // Un pago con forma inválida cuenta como sin pago: la fila queda PENDIENTE y la registra el registrador.
+        val pago = pagoId?.takeIf { PAYMENT_ID.matches(it) && f.registro != EstadoDelRegistro.REGISTRADO }
+        guardar(
+            f,
+            f.copy(
+                servidorEvidencia = EvidenciaDelServidor.APROBADO,
+                registro = if (pago != null) EstadoDelRegistro.REGISTRADO else f.registro ?: EstadoDelRegistro.PENDIENTE,
+                servidorPagoId = pago ?: f.servidorPagoId,
+            ),
+        )
+        true
+    }
+
     private fun porRegistrar(f: IntentoEntity) =
         f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.APROBADO && f.registro == EstadoDelRegistro.PENDIENTE
 

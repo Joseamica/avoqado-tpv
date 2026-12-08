@@ -21,18 +21,9 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
-import com.avoqado.motorlab.Causa
-import com.avoqado.motorlab.Cierre
-import com.avoqado.motorlab.CierrePendiente
-import com.avoqado.motorlab.Informe
 import com.avoqado.motorlab.LectorPax
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptDao
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_DESCARTADA
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_HOST_RESPONDIO
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_KERNEL_ACTIVO
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_PREPARANDO
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -87,13 +78,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Task 6 (v4): la pantalla del motor sólo dice «Cobrado», «Rechazado» o «No se cobró» con respaldo, y lo lee de la fila del motor
- * con UN reloj por folio (V20). Base de la app en memoria con la libreta real (`Libreta.sobre` + `MarcaDelFinal`), el ledger real
- * (espiado: k), un motor falso que escribe la fila de `intentos` de su guion con el reloj virtual, y un lector doble.
- *
- * El reloj virtual también es el monotónico. Ojo: el ledger salta a `Dispatchers.IO` de verdad; con un plazo virtual pendiente, el
- * planificador adelanta el tiempo mientras espera ese hilo. Por eso cada prueba espera `arranco` (la barrera ya pasó) antes de
- * mover el reloj, y las escrituras de E3 y E4 se esperan con [alTerminarElAlcance].
+ * Task 6 (v4) y Task 16: la pantalla del motor sólo dice «Cobrado», «Rechazado» o «No se cobró» con respaldo, y lo lee de la fila
+ * del motor por `textoDeLaCajera` con UN reloj por folio (V20). Base de la app en memoria con la libreta real (`Libreta.sobre` +
+ * `MarcaDelFinal`), un motor falso que escribe la fila de `intentos` de su guion con el reloj virtual (y dice si sigue siendo el dueño
+ * del folio: [vivo]), y un lector doble. Task 16: el cobro no escribe NINGUNA fila de `payment_attempts` (se revisa en `@After`).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -105,15 +93,10 @@ class CobroConElMotorTest {
     private lateinit var marca: MarcaDelFinal
     private lateinit var libreta: Libreta
 
-    /** El real prepara las filas; el cobro usa [espia] (los mismos mapas en memoria) para que k vea sólo lo suyo. */
-    private lateinit var ledger: PaymentAttemptLedger
-    private lateinit var espia: PaymentAttemptLedger
-
     private val planificador = TestCoroutineScheduler()
     private val prueba = StandardTestDispatcher(planificador)
     private val alcance = CoroutineScope(SupervisorJob() + prueba)
     private val tardias = MutableSharedFlow<Pair<AttemptId, EventoDeCobro>>(extraBufferCapacity = 64)
-    private val informes = MutableStateFlow<Informe?>(null)
     private val motor = mockk<MotorDeCobro>()
     private val lector = mockk<LectorPax>()
     private val solicitud = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 12_300, Origen.VINCULADO_AL_POS, tocadoEn = 0)
@@ -121,6 +104,8 @@ class CobroConElMotorTest {
     private val arranco = CompletableDeferred<Unit>()
     private val pintados = mutableListOf<PasoDelMotor>()
     private val pasadas = mutableListOf<Long>()
+    /** `MotorDeCobro.trabajaEn(folio)`: el motor falso sigue siendo el dueño del folio (su venta o su reverso). */
+    @Volatile private var vivo = true
 
     /** Cada `Libreta.buscar` que llegó a la base; con [bloqueo], cada una espera (prueba t). */
     private val lecturas = AtomicInteger()
@@ -144,23 +129,18 @@ class CobroConElMotorTest {
             }
         }
         libreta = Libreta.sobre(db, contada, marca)
-        ledger = PaymentAttemptLedger(dao, mockk(relaxed = true))
-        espia = spyk(ledger)
         // Sólo con el folio de la prueba: el cobro nunca toca otro (y `any()` no sabe fabricar un `AttemptId` válido).
-        every { lector.soltarFolio(solicitud.id) } returns true
-        every { lector.leyo(solicitud.id) } returns true
         every { lector.detener(solicitud.id) } just Runs
-        every { lector.cerrarPendiente() } returns CierrePendiente.NO_SE_ABRIO
-        every { lector.informes } returns informes
         every { motor.resolucionesTardias } returns tardias
+        every { motor.trabajaEn(solicitud.id) } answers { vivo }
         coEvery { motor.cortar(solicitud) } returns ResultadoDelCorte.CORTADO
-        runBlocking { assertTrue(ledger.openAttempt(folio, "venue-1", "BLUMON", 12_300, 0, "FAST", CONTEXTO)) }
     }
 
     @After fun cerrar() {
         bloqueo?.countDown()
         try {
-            soloEscribeLoPermitido()
+            // Task 16: el cobro con el motor nunca crea ni toca una fila de la app.
+            assertEquals(0, runBlocking { dao.getById(folio) }?.let { 1 } ?: 0)
         } finally {
             alcance.cancel()
             db.close()
@@ -199,6 +179,8 @@ class CobroConElMotorTest {
     }
     private fun rechazar() = escribir { it.copy(estado = EstadoDelIntento.RECHAZADO, codigo = "51", leyenda = "FONDOS INSUFICIENTES") }
     private fun comprometer() = escribir { it.copy(reverso = EstadoDelReverso.COMPROMETIDO) }
+    /** El cuerpo del reverso ya salió (la libreta lo sube con `reversoSalio`): sólo esto deja decir «No se cobró». */
+    private fun salioElReverso() = escribir { it.copy(reverso = EstadoDelReverso.COMPROMETIDO, reversoSalio = true) }
     private fun noSalio(motivo: MotivoNoSalio) = escribir { it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo) }
 
     private fun aprobado(operacion: Long = 4_321_000L) =
@@ -207,9 +189,6 @@ class CobroConElMotorTest {
     private val rechazado = EventoDeCobro.Rechazado("51", "FONDOS INSUFICIENTES")
 
     private val tarjeta = tarjetaDelAprobado(Marca.VISA, "400000", "0010")
-
-    private fun informe(de: AttemptId, cierre: Cierre) =
-        Informe(de, Causa.LEIDA, null, null, null, null, null, null, emptySet(), cierre, emptyList(), null)
 
     /** El motor falso: su `cobrar` avisa que la barrera ya pasó y corre [pasos] (escribe la fila de `intentos` y emite). */
     private fun guion(pasos: suspend FlowCollector<EventoDeCobro>.() -> Unit) {
@@ -223,92 +202,35 @@ class CobroConElMotorTest {
     }
 
     private fun cobro(io: CoroutineDispatcher = prueba, agendar: () -> Unit = { pasadas += ahora() }) =
-        CobroConElMotor(espia, motor, libreta, lector, alcance, agendar, ::ahora, io)
+        CobroConElMotor(motor, libreta, lector, alcance, agendar, ::ahora, io)
 
     private fun TestScope.enMarcha(c: CobroConElMotor = cobro(), reloj: RelojDelCobro = RelojDelCobro(Toque(solicitud.id, ahora()))) =
         async { c.cobrar(solicitud, reloj) { pintados += it } }
 
     private suspend fun salida(reloj: RelojDelCobro, flujoTerminado: Boolean) =
-        salidaPorLaFilaDelMotor(libreta, reloj, flujoTerminado, tardias, alcance, { pasadas += ahora() }, ::ahora, cortar = null, io = prueba)
+        salidaPorLaFilaDelMotor(
+            libreta, reloj, flujoTerminado, tardias, alcance, { pasadas += ahora() }, ::ahora, trabajoVivo = { vivo }, cortar = null, io = prueba,
+        )
 
-    /** E3 y E4 corren en el alcance de la app: se espera a que terminen, con su tiempo virtual. */
+    /** Lo que el cobro deja corriendo en el alcance de la app (el flujo del motor), con su tiempo virtual. */
     private suspend fun alTerminarElAlcance() = alcance.coroutineContext.job.children.toList().joinAll()
 
-    private suspend fun app() = dao.getById(folio)!!
+    private fun filaDelMotor() = db.libretaDao().buscar(folio)!!
 
-    /** Sin suspender: lo que lee `agendarPasada` en el instante en que la llaman. */
-    private fun estadoDeLaApp(): String = db.openHelper.readableDatabase
-        .query("SELECT state FROM payment_attempts WHERE attempt_id = ?", arrayOf<Any?>(folio))
-        .use { it.moveToFirst(); it.getString(0) }
+    // ───────────── sin fila de la app (Task 16) ─────────────
 
-    /** k: en TODAS las pruebas el cobro sólo escribe lo de E1, E3 y E4, cada una con su razón (ya no `motor_reversando`). */
-    private fun soloEscribeLoPermitido() {
-        // `match`, no `not(…)`/`or(…)` con valores sueltos: esos casaban también la razón permitida (medido en la primera corrida).
-        coVerify(exactly = 0) { espia.markDiscardedBeforeCharge(any(), match { it != "motor_barrera" }) }
-        coVerify(exactly = 0) {
-            espia.markKernelRefused(any(), match { it != "motor_lector_ocupado" && it != "motor_contrato_distinto" })
-        }
-        coVerify(exactly = 0) { espia.markAuthorizing(any()) }
-        coVerify(exactly = 0) { espia.markHostResponded(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { espia.markAuthorized(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { espia.markRecorded(any()) }
-        coVerify(exactly = 0) { espia.markRecordFailed(any(), any()) }
-        coVerify(exactly = 0) { espia.markIndeterminate(any(), any()) }
-        coVerify(exactly = 0) { espia.markChipRechazoTrasAprobacion(any()) }
-        coVerify(exactly = 0) { espia.markSinAutorizacion(any(), any(), any()) }
-        coVerify(exactly = 0) { espia.reabrirSinAutorizacion(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { espia.reconocerCobroRegistrado(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { espia.declararSinCobroLocal(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { espia.marcarVetoDelServidor(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { espia.marcarEvidenciaPositivaDelServidor(any(), any(), any()) }
-        coVerify(exactly = 0) { espia.markDeliveredToQueue(any()) }
-        coVerify(exactly = 0) { espia.cerrarSolicitudSiCeso(any()) }
-        coVerify(exactly = 0) { espia.sueltaElLectorAlTerminarElFlujo(any()) }
-        coVerify(exactly = 0) { espia.cuarentenaDeHuerfanos(any()) }
-        verify(exactly = 0) { espia.anotarEnDuda(any()) }
-        coVerify(exactly = 0) { espia.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) }
-    }
-
-    // ───────────── E1: la barrera y el lector ─────────────
-
-    @Test fun `a barrera en false no llama al motor`() = runTest(prueba) {
-        coEvery { espia.markKernelEntered(folio) } returns false
-        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
-        app().let { assertEquals(STATE_DESCARTADA, it.state); assertEquals("motor_barrera", it.lastError) }
-        verify(exactly = 0) { motor.cobrar(solicitud, any()) }
-        assertTrue(pintados.isEmpty())
-    }
-
-    /** T7/H7: la app ya no aparta el lector antes del motor (lo reserva el motor con el turno); al salir lo suelta. */
-    @Test fun `l la app no aparta el lector y lo suelta al salir`() = runTest(prueba) {
-        guion { anotar(); rechazar(); emit(rechazado) }
-        enMarcha().await()
-        alTerminarElAlcance()
-        verify(exactly = 0) { lector.siguienteFolio(solicitud.id) }
-        verifyOrder { motor.cobrar(solicitud, any()); lector.soltarFolio(solicitud.id) }
-    }
-
-    @Test fun `l2 el motor que lanza tambien suelta el lector y corta a los 60 s`() = runTest(prueba) {
+    @Test fun `l2 el motor que lanza corta a los 60 s`() = runTest(prueba) {
         every { motor.cobrar(solicitud, any()) } returns flow { throw IllegalStateException("prueba") }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
         assertEquals(60_000L, ahora())
         coVerify(exactly = 1) { motor.cortar(solicitud) }
-        alTerminarElAlcance()
-        verify(exactly = 1) { lector.soltarFolio(solicitud.id) }
     }
 
-    @Test fun `o negativo cuya marca no entro no dice no se cobro`() = runTest(prueba) {
-        guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); emit(EventoDeCobro.NoSeCobro) } // la marca de la app no entró
+    /** Task 16: el evento solo no decide; la fila `ENVIADO` sin el reverso salido nunca es «No se cobró». */
+    @Test fun `o un NoSeCobro que la fila no respalda no dice no se cobro`() = runTest(prueba) {
+        guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); emit(EventoDeCobro.NoSeCobro) }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
-        assertEquals(STATE_KERNEL_ACTIVO, app().state)
-    }
-
-    @Test fun `o2 con la barrera y el descarte en falso no dice no se cobro`() = runTest(prueba) {
-        coEvery { espia.markKernelEntered(folio) } returns false
-        coEvery { espia.markDiscardedBeforeCharge(folio, any()) } returns false
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
-        assertEquals(STATE_PREPARANDO, app().state)
-        verify(exactly = 0) { motor.cobrar(solicitud, any()) }
+        assertEquals(EstadoDelIntento.ENVIADO, filaDelMotor().estado)
     }
 
     // ───────────── los finales del motor ─────────────
@@ -320,44 +242,12 @@ class CobroConElMotorTest {
             enviar(); emit(EventoDeCobro.Autorizando); delay(1_000)
             aprobar(); emit(aprobado())
         }
-        val final = enMarcha(cobro(agendar = { alAgendar += estadoDeLaApp() })).await() as FinalDelMotor.Cobrado
+        val final = enMarcha(cobro(agendar = { alAgendar += filaDelMotor().estado.name })).await() as FinalDelMotor.Cobrado
         assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
         assertEquals(AprobadoDelMotor(tarjeta, "AUT123", folio, 4_321_000), final.datos)
-        // V27: la tarjeta que se pinta es la que MarcaDelFinal dejó en la fila de la app, columna por columna.
-        val fila = app()
-        assertEquals(final.datos.tarjeta.maskedPan, fila.maskedPan)
-        assertEquals(final.datos.tarjeta.cardBrand.name, fila.cardBrand)
-        assertEquals(final.datos.tarjeta.entryMode.name, fila.entryMode)
-        assertEquals(final.datos.autorizacion, fila.authCode)
-        assertEquals(final.datos.operacion.toString(), fila.operationId)
-        assertEquals(final.datos.referencia, fila.referenceNumber)
-        assertEquals(listOf(STATE_HOST_RESPONDIO), alAgendar) // una vez, después del commit
-    }
-
-    /** T4: la espera del turno se pinta con su texto, y cuenta DENTRO de los 60 s de preparación, desde el toque. */
-    @Test fun `la espera del turno se pinta y cuenta dentro del plazo de preparacion`() = runTest(prueba) {
-        guion {
-            emit(EventoDeCobro.EsperandoElTurno); delay(10_000)
-            emit(EventoDeCobro.EsperandoReversoAnterior); delay(30_000)
-            anotar(); emit(EventoDeCobro.PideTarjeta); delay(15_000)
-            enviar(); emit(EventoDeCobro.Autorizando); delay(1_000)
-            aprobar(); emit(aprobado())
-        }
-        assertTrue(enMarcha().await() is FinalDelMotor.Cobrado)
-        assertEquals(
-            listOf(PasoDelMotor.EsperandoElTurno, PasoDelMotor.TerminandoReversoAnterior, PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando),
-            pintados,
-        )
-        assertEquals(56_000L, ahora())
-        coVerify(exactly = 0) { motor.cortar(solicitud) }
-    }
-
-    /** T4: con el motor callado esperando el turno, la pantalla corta a los 60 s del toque, no después. */
-    @Test fun `la espera del turno no alarga el plazo de preparacion`() = runTest(prueba) {
-        guion { emit(EventoDeCobro.EsperandoReversoAnterior); delay(600_000) }
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
-        assertEquals(60_000L, ahora())
-        coVerify(exactly = 1) { motor.cortar(solicitud) }
+        // V27 (Task 16): lo que se pinta es lo mismo que la fila del motor diría, columna por columna.
+        assertEquals(final.datos, (salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true) as FinalDelMotor.Cobrado).datos)
+        assertEquals(listOf("APROBADO"), alAgendar) // una vez, después del commit
     }
 
     @Test fun `c2 la pasada que lanza no cambia el cobrado`() = runTest(prueba) {
@@ -378,7 +268,6 @@ class CobroConElMotorTest {
         val arbol = object : Timber.Tree() {
             override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { rastro += message }
         }
-        every { lector.soltarFolio(solicitud.id) } throws IllegalStateException("secreto") // E4
         guion { anotar(); emit(EventoDeCobro.PideTarjeta); enviar(); emit(EventoDeCobro.Autorizando); aprobar(); emit(aprobado()) }
         val c = cobro(agendar = { throw IllegalArgumentException("secreto") }) // la pasada de registro
         Timber.plant(arbol)
@@ -390,7 +279,7 @@ class CobroConElMotorTest {
             Timber.uproot(arbol)
         }
         val delMotor = rastro.filter { "[Motor]" in it }
-        for (clase in listOf("UnsupportedOperationException", "IllegalArgumentException", "IllegalStateException")) {
+        for (clase in listOf("UnsupportedOperationException", "IllegalArgumentException")) {
             assertTrue("falta $clase en $delMotor", delMotor.any { clase in it && "folio=…${folio.takeLast(4)}" in it })
         }
         // Ni el mensaje ni la excepción (Timber pegaría su traza, que lo trae), y del folio sólo los últimos 4.
@@ -401,31 +290,29 @@ class CobroConElMotorTest {
     @Test fun `d rechazado da la leyenda del banco`() = runTest(prueba) {
         guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); rechazar(); emit(rechazado) }
         assertEquals(FinalDelMotor.Rechazado("FONDOS INSUFICIENTES"), enMarcha().await())
-        assertEquals(STATE_DESCARTADA, app().state)
     }
 
     @Test fun `e no salio al banco es no se cobro`() = runTest(prueba) {
         guion { noSalio(MotivoNoSalio.SIN_RED); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.SIN_RED, null)) }
         assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
-        assertEquals("motor_no_salio:SIN_RED", app().lastError)
     }
 
-    @Test fun `g por confirmar con el reverso comprometido`() = runTest(prueba) {
-        every { lector.soltarFolio(solicitud.id) } returns false // leyó: su marca del lector sigue mientras E4 espera el informe
+    @Test fun `g por confirmar con el reverso ya salido es no se cobro`() = runTest(prueba) {
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); enviar(); emit(EventoDeCobro.Autorizando)
+            salioElReverso(); emit(EventoDeCobro.RevisandoConElBanco); emit(EventoDeCobro.PorConfirmar(12_300))
+        }
+        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
+    }
+
+    /** Task 16: comprometido no es «salió»; sin el reverso salido la pantalla espera el límite y dice «No se pudo terminar». */
+    @Test fun `g2 por confirmar con el reverso comprometido sin salir no dice no se cobro`() = runTest(prueba) {
         guion {
             anotar(); emit(EventoDeCobro.PideTarjeta); enviar(); emit(EventoDeCobro.Autorizando)
             comprometer(); emit(EventoDeCobro.RevisandoConElBanco); emit(EventoDeCobro.PorConfirmar(12_300))
         }
-        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
-        // Al pintarse, el gancho ya la soltó en la transacción del compromiso.
-        app().let { assertEquals(STATE_DESCARTADA, it.state); assertEquals("motor_reversando", it.lastError) }
-        // Un cobro inmediato: con la marca del lector puesta la reserva lee las filas, y ésta ya no aparta el aparato.
-        val otro = AttemptId.nuevo().valor
-        assertTrue(ledger.hayLectorEnUso(excepto = otro))
-        assertTrue(ledger.openAttempt(otro, "venue-1", "BLUMON", 5_000, 0, "FAST", CONTEXTO))
-        // El final posterior del motor ya no entra (0 filas): la marca sigue siendo la del compromiso.
-        escribir { it.copy(estado = EstadoDelIntento.NO_SE_COBRO, reverso = EstadoDelReverso.CONFIRMADO) }
-        assertEquals("motor_reversando", app().lastError)
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
+        assertEquals(60_000L, ahora())
     }
 
     @Test fun `i el flujo termina sin final y la fila dice APROBADO`() = runTest(prueba) {
@@ -438,13 +325,13 @@ class CobroConElMotorTest {
     @Test fun `j no se cobro reversada`() = runTest(prueba) {
         guion {
             anotar(); enviar(); emit(EventoDeCobro.Autorizando); comprometer(); emit(EventoDeCobro.RevisandoConElBanco)
-            escribir { it.copy(estado = EstadoDelIntento.NO_SE_COBRO, reverso = EstadoDelReverso.CONFIRMADO) }
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE_COBRO, reverso = EstadoDelReverso.CONFIRMADO, reversoSalio = true) }
             emit(EventoDeCobro.NoSeCobro)
         }
         assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
     }
 
-    @Test fun `s contrato distinto no lee la fila del motor y suelta la de la app`() = runTest(prueba) {
+    @Test fun `s contrato distinto no lee la fila del motor`() = runTest(prueba) {
         guion {
             db.libretaDao().insertar( // el mismo folio, de OTRA venta (otro importe) y aprobado
                 venta().copy(importeCentavos = 99_900, estado = EstadoDelIntento.APROBADO, operationNumber = 4_321_000L, autorizacion = "AUT123"),
@@ -454,18 +341,6 @@ class CobroConElMotorTest {
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
         alTerminarElAlcance()
         assertEquals(0, lecturas.get())
-        app().let { assertEquals(STATE_DESCARTADA, it.state); assertEquals("motor_contrato_distinto", it.lastError) }
-    }
-
-    @Test fun `k solo escribe lo de E1, E3 y E4`() = runTest(prueba) {
-        guion { emit(EventoDeCobro.ContratoDistinto) }
-        enMarcha().await()
-        alTerminarElAlcance()
-        coVerify(exactly = 1) { espia.markKernelEntered(folio) }
-        coVerify(exactly = 1) { espia.markKernelRefused(folio, "motor_contrato_distinto") }
-        coVerify(exactly = 1) { espia.marcarSdkRegreso(folio) }
-        coVerify(exactly = 0) { espia.markDiscardedBeforeCharge(any(), any()) }
-        // y lo prohibido, en esta y en todas: soloEscribeLoPermitido() en @After
     }
 
     // ───────────── cortar ─────────────
@@ -500,89 +375,6 @@ class CobroConElMotorTest {
         assertTrue(r.await() is FinalDelMotor.Cobrado)
     }
 
-    // ───────────── E4: el lector al salir ─────────────
-
-    @Test fun `m informe ACREDITADO del mismo folio escribe el regreso`() = runTest(prueba) {
-        every { lector.soltarFolio(solicitud.id) } returns false
-        guion {
-            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
-            informes.value = informe(solicitud.id, Cierre.ACREDITADO); rechazar(); emit(rechazado)
-        }
-        enMarcha().await()
-        alTerminarElAlcance()
-        coVerify(exactly = 1) { espia.marcarSdkRegreso(folio) }
-        assertNotNull(app().sdkReturnedAt)
-        assertFalse(ledger.hayLectorEnUso())
-    }
-
-    @Test fun `m2 solto antes de leer escribe el regreso`() = runTest(prueba) {
-        guion { noSalio(MotivoNoSalio.SIN_RED); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.SIN_RED, null)) }
-        enMarcha().await()
-        alTerminarElAlcance()
-        verify(exactly = 1) { lector.soltarFolio(solicitud.id) }
-        coVerify(exactly = 1) { espia.marcarSdkRegreso(folio) }
-    }
-
-    @Test fun `m3 SIN_ACREDITAR reintenta el cierre cada 5 s y escribe solo cuando acredita`() = runTest(prueba) {
-        every { lector.soltarFolio(solicitud.id) } returns false
-        val llamadas = mutableListOf<Long>()
-        val respuestas = ArrayDeque(listOf(CierrePendiente.SIN_ACREDITAR, CierrePendiente.SIN_ACREDITAR, CierrePendiente.ACREDITADO))
-        every { lector.cerrarPendiente() } answers { llamadas += ahora(); respuestas.removeFirst() }
-        guion {
-            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
-            informes.value = informe(solicitud.id, Cierre.SIN_ACREDITAR); rechazar(); emit(rechazado)
-        }
-        enMarcha().await()
-        val salio = ahora()
-        alTerminarElAlcance()
-        assertEquals(listOf(salio + 5_000, salio + 10_000, salio + 15_000), llamadas)
-        coVerify(exactly = 1) { espia.marcarSdkRegreso(folio) }
-    }
-
-    @Test fun `m4 SIN_ACREDITAR que nunca acredita deja de intentar a los 150 s sin escribir`() = runTest(prueba) {
-        every { lector.soltarFolio(solicitud.id) } returns false
-        val llamadas = mutableListOf<Long>()
-        every { lector.cerrarPendiente() } answers { llamadas += ahora(); CierrePendiente.SIN_ACREDITAR }
-        guion {
-            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
-            informes.value = informe(solicitud.id, Cierre.SIN_ACREDITAR); rechazar(); emit(rechazado)
-        }
-        enMarcha().await()
-        val salio = ahora()
-        alTerminarElAlcance()
-        assertEquals((1..30).map { salio + it * 5_000L }, llamadas)
-        coVerify(exactly = 0) { espia.marcarSdkRegreso(any()) }
-    }
-
-    @Test fun `m5 SIN_ACREDITAR y luego NO_SE_ABRIO (otro turno ya lo cerro) escribe el regreso`() = runTest(prueba) {
-        every { lector.soltarFolio(solicitud.id) } returns false
-        val respuestas = ArrayDeque(listOf(CierrePendiente.SIN_ACREDITAR, CierrePendiente.NO_SE_ABRIO))
-        every { lector.cerrarPendiente() } answers { respuestas.removeFirst() }
-        guion {
-            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
-            informes.value = informe(solicitud.id, Cierre.SIN_ACREDITAR); rechazar(); emit(rechazado)
-        }
-        enMarcha().await()
-        alTerminarElAlcance()
-        verify(exactly = 2) { lector.cerrarPendiente() }
-        coVerify(exactly = 1) { espia.marcarSdkRegreso(folio) }
-    }
-
-    @Test fun `v el informe de otra venta no tapa el de esta`() = runTest(prueba) {
-        every { lector.soltarFolio(solicitud.id) } returns false
-        every { lector.cerrarPendiente() } returns CierrePendiente.OCUPADO
-        guion {
-            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
-            delay(2_000); informes.value = informe(solicitud.id, Cierre.SIN_ACREDITAR)
-            delay(1_000); informes.value = informe(AttemptId.nuevo(), Cierre.ACREDITADO) // la de otra venta lo reemplaza
-            delay(1_000); rechazar(); emit(rechazado)
-        }
-        enMarcha().await()
-        alTerminarElAlcance()
-        verify(exactly = 1) { lector.cerrarPendiente() } // usó el SUYO (SIN_ACREDITAR), y OCUPADO lo detuvo
-        coVerify(exactly = 0) { espia.marcarSdkRegreso(any()) }
-    }
-
     // ───────────── la regla de los 30 s (V20) ─────────────
 
     @Test fun `p a los 59 s de enviadoEnMs sigue y al 60 dice no se pudo terminar sin escribir`() = runTest(prueba) {
@@ -593,10 +385,9 @@ class CobroConElMotorTest {
         runCurrent()
         assertFalse(r.isCompleted)
         assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
-        assertEquals(STATE_KERNEL_ACTIVO, app().state)
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), r.await())
         assertEquals(62_000L, ahora())
-        assertEquals(STATE_KERNEL_ACTIVO, app().state) // la fila de la app, intacta
+        assertEquals(EstadoDelIntento.ENVIADO, filaDelMotor().estado) // la pantalla no escribe
     }
 
     @Test fun `la pantalla de hoy no confunde PENDIENTE con reverso`() = runTest(prueba) {
@@ -612,17 +403,15 @@ class CobroConElMotorTest {
         runCurrent()
         assertFalse("con PENDIENTE no dice «No se cobró»", r.isCompleted)
         assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
-        assertEquals(STATE_KERNEL_ACTIVO, app().state)
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), r.await())
         assertEquals(62_000L, ahora())
-        assertEquals("el pendiente no soltó la fila de la app", STATE_KERNEL_ACTIVO, app().state)
     }
 
-    @Test fun `p2 si a los 40 s la fila se compromete a reversar dice no se cobro`() = runTest(prueba) {
+    @Test fun `p2 si a los 40 s sale el reverso dice no se cobro`() = runTest(prueba) {
         guionPorConfirmar()
         val r = enMarcha()
         arranco.await()
-        launch { delay(42_000 - ahora()); comprometer() }
+        launch { delay(42_000 - ahora()); salioElReverso() }
         assertEquals(FinalDelMotor.NoSeCobro, r.await())
         assertTrue(ahora() in 42_000L..43_000L)
     }
@@ -656,13 +445,23 @@ class CobroConElMotorTest {
             escribir { it.copy(estado = EstadoDelIntento.NO_SE) }; emit(EventoDeCobro.PorConfirmar(12_300))
         }
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
-        assertEquals("motor_no_se", app().lastError)
+        assertEquals(60_000L, ahora()) // el motor sigue siendo el dueño: espera al límite, nunca «No se cobró»
     }
 
-    @Test fun `r2 NO_SE con el reverso que pudo entrar es no se cobro`() = runTest(prueba) {
+    /** Task 16: con el motor ya suelto, `NO_SE` sin el reverso salido es «No se pudo terminar» en la primera lectura. */
+    @Test fun `r3 NO_SE con el motor ya suelto no se pudo terminar sin esperar`() = runTest(prueba) {
         guion {
             anotar(); enviar(); emit(EventoDeCobro.Autorizando)
-            escribir { it.copy(estado = EstadoDelIntento.NO_SE, reverso = EstadoDelReverso.NO_CONCLUYENTE, pudoEntrar = true) }
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE) }; vivo = false; emit(EventoDeCobro.PorConfirmar(12_300))
+        }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
+        assertTrue(ahora() < 2_000)
+    }
+
+    @Test fun `r2 NO_SE con el reverso ya salido es no se cobro`() = runTest(prueba) {
+        guion {
+            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE, reverso = EstadoDelReverso.NO_CONCLUYENTE, pudoEntrar = true, reversoSalio = true) }
             emit(EventoDeCobro.PorConfirmar(12_300))
         }
         assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
@@ -741,14 +540,16 @@ class CobroConElMotorTest {
         assertEquals(listOf(noSePudo to 65_000L, noSePudo to 65_000L), fines) // las dos a enviadoEnMs + 60 s
     }
 
-    @Test fun `y lectura nula con el flujo vivo sigue y con el flujo terminado no se cobro`() = runTest(prueba) {
+    /** Task 16: sin fila nada se anotó, pero nunca «No se cobró»: con el flujo y el motor terminados, «No se pudo preparar». */
+    @Test fun `y lectura nula con el flujo vivo sigue y con el flujo terminado no se pudo preparar`() = runTest(prueba) {
         val reloj = RelojDelCobro(Toque(solicitud.id, 0)).apply { tAutorizando = 1_000 }
-        val vivo = async { salida(reloj, flujoTerminado = false) }
+        val enCurso = async { salida(reloj, flujoTerminado = false) }
         advanceTimeBy(30_000)
         runCurrent()
-        assertFalse(vivo.isCompleted)
-        assertEquals(FinalDelMotor.NoSeCobro, salida(reloj, flujoTerminado = true))
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), vivo.await())
+        assertFalse(enCurso.isCompleted)
+        vivo = false
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), salida(reloj, flujoTerminado = true))
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enCurso.await())
         assertEquals(61_000L, ahora())
     }
 
@@ -776,7 +577,6 @@ class CobroConElMotorTest {
         assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
         assertEquals(60_000L, ahora())
         assertEquals(1, lecturas.get())
-        assertEquals(STATE_KERNEL_ACTIVO, app().state)
     }
 
     @Test fun `un Aprobado tardio del mismo folio dentro de la espera es cobrado`() = runTest(prueba) {
@@ -803,7 +603,6 @@ class CobroConElMotorTest {
     }
 
     private companion object {
-        const val CONTEXTO = """{"cobradoPor":"MOTOR"}"""
         /** La regla de la libreta (Task 6): `PENDIENTE` no es un reverso empezado. */
         val SIN_REVERSO = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
     }

@@ -6,18 +6,13 @@ import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
-import com.avoqado.cobropropio.libreta.EstadoDelIntento
-import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.TextoDeLaCajera
+import com.avoqado.cobropropio.libreta.textoDeLaCajera
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
-import com.avoqado.motorlab.Cierre
-import com.avoqado.motorlab.CierrePendiente
-import com.avoqado.motorlab.Informe
 import com.avoqado.motorlab.LectorPax
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -26,15 +21,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,13 +34,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicReference
 
-/** Lo que la pantalla pinta mientras el motor cobra. */
+/** Lo que la pantalla pinta mientras el motor cobra. «Terminando el cobro anterior…» lo pinta el VM leyendo `motor.ocupacion` (C14). */
 sealed interface PasoDelMotor {
-    /** T8: el motor espera el turno del banco mientras termina el reverso de una venta anterior; todavía no pide la tarjeta. */
-    data object TerminandoReversoAnterior : PasoDelMotor
-
-    /** T8: el motor espera el turno del banco por otra cosa (otra venta o preparar la sesión); todavía no pide la tarjeta. */
-    data object EsperandoElTurno : PasoDelMotor
     data object PideTarjeta : PasoDelMotor
     data object Autorizando : PasoDelMotor
 }
@@ -97,21 +84,15 @@ private const val LECTURA_MS = 1_000L
 /** El corte del motor: la pantalla espera su veto durable a lo más esto (el motor ya no trae tope propio, Task 15). */
 private const val CORTE_MS = 6_000L
 
-/** E4: hasta aquí espera el informe del lector y reintenta su cierre pendiente, cada [REINTENTO_DEL_CIERRE_MS]. */
-private const val TOPE_E4_MS = 150_000L
-private const val REINTENTO_DEL_CIERRE_MS = 5_000L
-
 /**
- * Una venta de la pantalla con el motor propio: la barrera de la libreta (E1), el flujo del motor y la regla de los 30 s (V20).
- * Sólo dice «Cobrado», «Rechazado» o «No se cobró» con respaldo: la fila del motor, el evento que el motor publica después de su
- * commit, o la fila de la app que el final ya soltó (E2). Ninguna espera es sin tope desde que el motor arranca, y la pantalla
- * no escribe ningún final: sólo E1, E3 (`motor_contrato_distinto`) y E4 (el regreso del lector).
+ * Una venta de la pantalla con el motor propio: el flujo del motor y la regla de los 30 s (V20). Task 16: sin fila de la app; lo
+ * que dice la pantalla sale de la fila del motor por `textoDeLaCajera` (o del `Aprobado`, que el motor publica después de su commit).
+ * Ninguna espera es sin tope desde que el motor arranca, y la pantalla no escribe nada.
  */
 internal class CobroConElMotor(
-    private val ledger: PaymentAttemptLedger,
     private val motor: MotorDeCobro,
     private val libreta: Libreta, // sólo buscar()
-    private val lector: LectorPax,
+    private val lector: LectorPax, // sólo detener() al cortar
     private val alcanceDeLaApp: CoroutineScope,
     private val agendarPasada: () -> Unit, // runApprovalFollowUp; lo da PVM
     private val relojMonotonico: () -> Long = SystemClock::elapsedRealtime,
@@ -125,7 +106,8 @@ internal class CobroConElMotor(
         require(reloj.folio == solicitud.id) { "el reloj es de otro folio" }
         enCurso.set(solicitud)
         try {
-            return withContext(NonCancellable) { conLaBarrera(solicitud, reloj, alPaso) }
+            Timber.w("🧾 [Motor] cobro iniciado | folio=…%s", solicitud.id.valor.takeLast(4))
+            return withContext(NonCancellable) { conElMotor(solicitud, reloj, alPaso) }
         } finally {
             enCurso.compareAndSet(solicitud, null)
         }
@@ -145,27 +127,6 @@ internal class CobroConElMotor(
         } catch (e: Exception) {
             Timber.w("🧾 [Motor] el corte no contestó | folio=…%s", s.id.valor.takeLast(4))
             ResultadoDelCorte.SIN_CONFIRMAR
-        }
-    }
-
-    private suspend fun conLaBarrera(s: SolicitudDeVenta, reloj: RelojDelCobro, alPaso: (PasoDelMotor) -> Unit): FinalDelMotor {
-        val folio = s.id.valor
-        // E1: primero la libreta y después el lector; sin las dos, el motor ni se llama.
-        if (!ledger.markKernelEntered(folio)) {
-            ledger.markDiscardedBeforeCharge(folio, "motor_barrera")
-            return negativo(folio, FinalDelMotor.NoSeCobro, antesDelBanco = true)
-        }
-        // T7/H7: el lector lo reserva el motor, ya con el turno del banco; la app no lo aparta antes.
-        Timber.w("🧾 [Motor] cobro iniciado | folio=…%s", folio.takeLast(4))
-        // E4 necesita el informe de ESTE folio: se guarda desde aquí, antes de que el de otra venta lo reemplace (r1 #5).
-        val informe = CompletableDeferred<Informe>()
-        val colector = alcanceDeLaApp.launch(start = CoroutineStart.UNDISPATCHED) {
-            informe.complete(lector.informes.filterNotNull().first { it.folio == s.id })
-        }
-        try {
-            return conElMotor(s, reloj, alPaso)
-        } finally {
-            soltarElLector(s.id, informe, colector)
         }
     }
 
@@ -204,8 +165,6 @@ internal class CobroConElMotor(
             val e = llegada.getOrNull() ?: return salida(s, reloj, flujoTerminado = llegada.exceptionOrNull() == null)
             when (e) {
                 is EventoDeCobro.Iniciado -> Unit
-                EventoDeCobro.EsperandoReversoAnterior -> paso(alPaso, folio, PasoDelMotor.TerminandoReversoAnterior)
-                EventoDeCobro.EsperandoElTurno -> paso(alPaso, folio, PasoDelMotor.EsperandoElTurno)
                 EventoDeCobro.PideTarjeta -> paso(alPaso, folio, PasoDelMotor.PideTarjeta)
                 EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco -> {
                     if (reloj.tAutorizando == null) {
@@ -216,103 +175,21 @@ internal class CobroConElMotor(
                 }
                 // El motor publica después del commit: el final ya está guardado.
                 is EventoDeCobro.Aprobado -> return cobrado(aprobadoDelEvento(e, s.id), agendarPasada)
-                is EventoDeCobro.Rechazado -> return negativo(folio, FinalDelMotor.Rechazado(e.leyenda), antesDelBanco = false)
-                EventoDeCobro.NoSeCobro -> return negativo(folio, FinalDelMotor.NoSeCobro, antesDelBanco = false)
-                is EventoDeCobro.NoSalioAlBanco -> return negativo(folio, FinalDelMotor.NoSeCobro, antesDelBanco = true)
-                EventoDeCobro.ContratoDistinto -> {
-                    // r1 #2: ese folio es de otra venta y su fila no se lee; E3 sólo suelta la de la app.
-                    enLaApp(folio, "E3 no soltó la fila de la app") { ledger.markKernelRefused(folio, "motor_contrato_distinto") }
+                // Task 16: un final que no es «Cobrado» lo dice la FILA (`textoDeLaCajera`), nunca el evento solo.
+                is EventoDeCobro.Rechazado, EventoDeCobro.NoSeCobro, is EventoDeCobro.NoSalioAlBanco, is EventoDeCobro.PorConfirmar,
+                is EventoDeCobro.Cancelada -> return salida(s, reloj, flujoTerminado = true)
+                // §4: el motor no anotó este folio (otro contrato, la terminal ocupada o el vigía venció el toque) y nada salió.
+                // Sin fila no hay «No se cobró» (Task 16): «No se pudo preparar el cobro.».
+                EventoDeCobro.ContratoDistinto, EventoDeCobro.TerminalOcupada, EventoDeCobro.Cortado ->
                     return FinalDelMotor.NoSePudo(antesDelBanco = true)
-                }
-                // §4: el motor no anotó este folio y nada salió. Como la terminal ocupada de hoy (`NoSalioAlBanco(TERMINAL_OCUPADA)`,
-                // cuyo final soltaba la fila de la app): aquí no hay final del motor, así que la suelta la app (como E3).
-                EventoDeCobro.TerminalOcupada -> {
-                    soltarLaDeLaApp(folio, "motor_terminal_ocupada")
-                    return negativo(folio, FinalDelMotor.NoSeCobro, antesDelBanco = true)
-                }
-                // §4: el vigía venció el toque antes de entrar (ninguna fila): como el corte limpio.
-                EventoDeCobro.Cortado -> {
-                    enLaApp(folio, "el corte no soltó la fila de la app") { ledger.markKernelRefused(folio, "motor_cortado") }
-                    return FinalDelMotor.NoSePudo(antesDelBanco = true)
-                }
-                is EventoDeCobro.PorConfirmar, is EventoDeCobro.Cancelada -> return salida(s, reloj, flujoTerminado = true)
             }
         }
     }
 
     private suspend fun salida(s: SolicitudDeVenta, reloj: RelojDelCobro, flujoTerminado: Boolean) = salidaPorLaFilaDelMotor(
         libreta, reloj, flujoTerminado, motor.resolucionesTardias, alcanceDeLaApp, agendarPasada, relojMonotonico,
-        cortar = { motor.cortar(s) }, io = io,
+        trabajoVivo = { motor.trabajaEn(s.id) }, cortar = { motor.cortar(s) }, io = io,
     )
-
-    /**
-     * Paso 4: un negativo se pinta sólo si la fila de la app ya quedó `DESCARTADA` (su final la soltó en la transacción del motor,
-     * o E1 la descartó). Viva o sin respuesta en 1 s ⇒ «No se pudo …», sin escribir nada.
-     */
-    private suspend fun negativo(folio: String, final: FinalDelMotor, antesDelBanco: Boolean): FinalDelMotor {
-        val lectura = alcanceDeLaApp.async(io) { runCatching { ledger.leerIntento(folio) }.getOrNull() }
-        val fila = withTimeoutOrNull(LECTURA_MS) { lectura.await() }
-        return if (fila?.state == PaymentAttemptEntity.STATE_DESCARTADA) final else FinalDelMotor.NoSePudo(antesDelBanco)
-    }
-
-    /**
-     * E4, al salir: el regreso del lector se escribe sólo con evidencia (el folio nunca abrió la PAX, o el informe de ESTE folio
-     * dice que el lector cerró). Sin ella, la marca vence sola al tope del ledger. Nunca toca `isCharging`.
-     */
-    private fun soltarElLector(folio: AttemptId, informe: Deferred<Informe>, colector: Job) {
-        enLaApp(folio.valor, "E4 no escribió el regreso del lector") {
-            val cerro = try {
-                cerroElLector(folio, informe)
-            } finally {
-                colector.cancel()
-            }
-            if (cerro) ledger.marcarSdkRegreso(folio.valor)
-        }
-    }
-
-    private suspend fun cerroElLector(folio: AttemptId, informe: Deferred<Informe>): Boolean {
-        // H7: un folio que nunca empezó a leer no abrió la PAX (el motor ya soltó su reserva, o nunca la tuvo).
-        if (lector.soltarFolio(folio) || !lector.leyo(folio)) return true
-        val fin = relojMonotonico() + TOPE_E4_MS
-        val i = withTimeoutOrNull(TOPE_E4_MS) { informe.await() } ?: return false
-        return i.cierre != Cierre.SIN_ACREDITAR || cierreAcreditado(fin)
-    }
-
-    /**
-     * `SIN_ACREDITAR`: `cerrarPendiente()` (la PAX, en el hilo de quien llama: aquí `io`) cada 5 s hasta [fin]. `NO_SE_ABRIO` = ya no
-     * queda nada pendiente ni dueño, así que el lector quedó cerrado. `OCUPADO` = otro turno vivo: su `leer` cierra lo pendiente
-     * antes de preparar, y aquí se deja de intentar.
-     */
-    private suspend fun cierreAcreditado(fin: Long): Boolean {
-        while (relojMonotonico() + REINTENTO_DEL_CIERRE_MS <= fin) {
-            delay(REINTENTO_DEL_CIERRE_MS)
-            when (lector.cerrarPendiente()) {
-                CierrePendiente.ACREDITADO, CierrePendiente.NO_SE_ABRIO -> return true
-                CierrePendiente.OCUPADO -> return false
-                CierrePendiente.SIN_ACREDITAR -> Unit
-            }
-        }
-        return false
-    }
-
-    /** La fila de la app de un folio que el motor nunca anotó, soltada antes del negativo (que la lee), con el tope de una lectura. */
-    private suspend fun soltarLaDeLaApp(folio: String, motivo: String) {
-        val soltada = alcanceDeLaApp.async(io) { runCatching { ledger.markKernelRefused(folio, motivo) } } // nunca lanza al alcance
-        withTimeoutOrNull(LECTURA_MS) { soltada.await() }
-    }
-
-    /**
-     * E3 y E4: en el alcance de la app (hijas suyas), fuera del hilo de la pantalla, sin cancelarse y sin lanzar nunca. Si lanza,
-     * queda [que] con la clase de la excepción y nunca su mensaje: el de la PAX o del ledger podría traer datos de la tarjeta.
-     */
-    private fun enLaApp(folio: String, que: String, bloque: suspend () -> Unit) {
-        alcanceDeLaApp.launch(io) {
-            withContext(NonCancellable) {
-                runCatching { bloque() }
-                    .onFailure { Timber.w("🧾 [Motor] %s | folio=…%s | %s", que, folio.takeLast(4), it.javaClass.simpleName) }
-            }
-        }
-    }
 }
 
 /**
@@ -324,8 +201,8 @@ internal class CobroConElMotor(
  * de preparación: a `tLlamada + 60 s` (el toque) corta con
  * [cortar] (con `cortar = null`, sólo fija `tCorte`; sin default a propósito: cada llamada decide, y la guarda de Task 7 pasa
  * el suyo). `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
- * arrancar este folio. Con «Cobrado», `agendarPasada`; con «No se cobró» no escribe nada (el final o el compromiso ya soltaron la
- * fila de la app en la transacción del motor, E2).
+ * arrancar este folio. Con «Cobrado», `agendarPasada`; nunca escribe nada. Task 16: decide `textoDeLaCajera` con [trabajoVivo]
+ * (el motor sigue siendo dueño del folio: `MotorDeCobro.trabajaEn`), leído ANTES que la fila en cada vuelta.
  */
 internal suspend fun salidaPorLaFilaDelMotor(
     libreta: Libreta,
@@ -335,6 +212,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
     alcanceDeLaApp: CoroutineScope,
     agendarPasada: () -> Unit,
     relojMonotonico: () -> Long,
+    trabajoVivo: () -> Boolean,
     cortar: (suspend () -> ResultadoDelCorte?)?,
     io: CoroutineDispatcher = Dispatchers.IO,
 ): FinalDelMotor = coroutineScope {
@@ -345,7 +223,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
         tardio.complete(e as EventoDeCobro.Aprobado)
     }
     try {
-        porLaFila(libreta, reloj, flujoTerminado, tardio, alcanceDeLaApp, agendarPasada, relojMonotonico, cortar, io)
+        porLaFila(libreta, reloj, flujoTerminado, tardio, alcanceDeLaApp, agendarPasada, relojMonotonico, trabajoVivo, cortar, io)
     } finally {
         oyente.cancel()
     }
@@ -353,12 +231,12 @@ internal suspend fun salidaPorLaFilaDelMotor(
 
 private suspend fun porLaFila(
     libreta: Libreta, reloj: RelojDelCobro, flujoTerminado: Boolean, tardio: Deferred<EventoDeCobro.Aprobado>,
-    alcanceDeLaApp: CoroutineScope, agendarPasada: () -> Unit, relojMonotonico: () -> Long,
+    alcanceDeLaApp: CoroutineScope, agendarPasada: () -> Unit, relojMonotonico: () -> Long, trabajoVivo: () -> Boolean,
     cortar: (suspend () -> ResultadoDelCorte?)?, io: CoroutineDispatcher,
 ): FinalDelMotor {
     val folio = reloj.folio
     var enviadoEnMs: Long? = null // de la última lectura que contestó: el mismo reloj del motor y de la pantalla
-    var lectura: Deferred<Result<IntentoEntity?>>? = null
+    var lectura: Deferred<Result<Pair<Boolean, IntentoEntity?>>>? = null
     var leyo = false // la primera vuelta lee aunque el límite ya haya pasado: una reentrada tardía ve lo que ya se guardó
     while (true) {
         if (tardio.isCompleted) return cobrado(aprobadoDelEvento(tardio.await(), folio), agendarPasada)
@@ -375,14 +253,15 @@ private suspend fun porLaFila(
         if (leyo && ahora >= tope) return FinalDelMotor.NoSePudo(antesDelBanco = false)
         leyo = true
         val fin = if (tope > ahora) minOf(ahora + LECTURA_MS, tope) else ahora + LECTURA_MS
-        val enVuelo = lectura ?: alcanceDeLaApp.async(io) { runCatching { libreta.buscar(folio) } }
+        // El dueño ANTES que la fila: el motor lo suelta después del commit del final, así que nunca se ve vivo un final viejo.
+        val enVuelo = lectura ?: alcanceDeLaApp.async(io) { runCatching { trabajoVivo() to libreta.buscar(folio) } }
         lectura = enVuelo
         val contesto = withTimeoutOrNull(fin - ahora) { enVuelo.await() }
         if (contesto != null) {
             lectura = null
             // `FilaIlegible` o cualquier error cuentan como «sigue».
-            contesto.onSuccess { fila ->
-                when (val final = decidir(fila, flujoTerminado, folio)) {
+            contesto.onSuccess { (vivo, fila) ->
+                when (val final = porElTexto(fila, vivo, flujoTerminado, folio)) {
                     null -> fila?.enviadoEnMs?.let { enviadoEnMs = it }
                     is FinalDelMotor.Cobrado -> return cobrado(final.datos, agendarPasada)
                     else -> return final
@@ -394,21 +273,22 @@ private suspend fun porLaFila(
     }
 }
 
-/** La tabla de V20. `null` = otra vuelta (`ANOTADO`, `ENVIADO` sin compromiso, sin fila con el flujo vivo, …). */
-private fun decidir(fila: IntentoEntity?, flujoTerminado: Boolean, folio: AttemptId): FinalDelMotor? = when {
-    // Con el flujo vivo el motor todavía puede anotar el folio (Codex r2).
-    fila == null -> if (flujoTerminado) FinalDelMotor.NoSeCobro else null
-    fila.estado == EstadoDelIntento.APROBADO ->
-        FinalDelMotor.Cobrado(aprobado(fila.marca, fila.bin, fila.ultimos4, fila.autorizacion, fila.operationNumber, folio))
-    fila.estado == EstadoDelIntento.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty())
-    fila.estado == EstadoDelIntento.NO_SALIO || fila.estado == EstadoDelIntento.NO_SE_COBRO -> FinalDelMotor.NoSeCobro
-    // Task 6: `PENDIENTE` (la venta salió y todavía no hay reverso empezado) no es reverso.
-    (fila.estado == EstadoDelIntento.ENVIADO || fila.estado == EstadoDelIntento.NO_SE) &&
-        fila.reverso !in setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE) ->
-        FinalDelMotor.NoSeCobro
-    // El motor no alcanzó a guardar su compromiso (r1 #2): nunca «No se cobró».
-    fila.estado == EstadoDelIntento.NO_SE -> FinalDelMotor.NoSePudo(antesDelBanco = false)
-    else -> null
+/**
+ * Task 16: la tabla de la cajera (`textoDeLaCajera`, §3). `null` = otra vuelta: todavía leyendo o autorizando, o sin fila con el
+ * flujo vivo (el motor todavía puede anotar el folio, Codex r2). Sin fila y con el flujo terminado nada se anotó: «No se pudo
+ * preparar el cobro.» (nunca «No se cobró» sin fila). Task 15 (M2): «No se pudo terminar» con el motor todavía dueño es una vuelta
+ * del reverso a medias: se vuelve a leer hasta que termine o venza el límite.
+ */
+private fun porElTexto(fila: IntentoEntity?, vivo: Boolean, flujoTerminado: Boolean, folio: AttemptId): FinalDelMotor? {
+    if (fila == null) return if (flujoTerminado && !vivo) FinalDelMotor.NoSePudo(antesDelBanco = true) else null
+    return when (textoDeLaCajera(fila, vivo).texto) {
+        TextoDeLaCajera.COBRADO ->
+            FinalDelMotor.Cobrado(aprobado(fila.marca, fila.bin, fila.ultimos4, fila.autorizacion, fila.operationNumber, folio))
+        TextoDeLaCajera.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty())
+        TextoDeLaCajera.NO_SE_COBRO -> FinalDelMotor.NoSeCobro
+        TextoDeLaCajera.LEYENDO, TextoDeLaCajera.AUTORIZANDO -> null
+        TextoDeLaCajera.NO_SE_PUDO_TERMINAR -> if (vivo) null else FinalDelMotor.NoSePudo(antesDelBanco = false)
+    }
 }
 
 /** r1 #6: con «Cobrado», la pasada de registro; si lanza, el cobro sigue siendo «Cobrado» y queda su clase (nunca el mensaje). */

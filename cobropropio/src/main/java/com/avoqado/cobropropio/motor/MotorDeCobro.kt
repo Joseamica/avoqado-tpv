@@ -191,6 +191,12 @@ public class MotorDeCobro internal constructor(
     /** Lo que hace el motor ahora (§4). Mismo contrato de quien escucha que [cobrar]. */
     public val ocupacion: StateFlow<Ocupacion> = _ocupacion.asStateFlow()
 
+    /**
+     * Task 16 (A7): `true` mientras [id] es el dueño del motor (su venta o su reverso). Es el `trabajoVivo` de `textoDeLaCajera`; el
+     * dueño se suelta después del commit del final, así que quien lo lee ANTES que la fila nunca ve un final sin fila.
+     */
+    public fun trabajaEn(id: AttemptId): Boolean = synchronized(candadoDelDueno) { (dueno as? Dueno.Folio)?.s?.id == id }
+
     /** `true` si [d] tomó el motor libre. */
     private fun tomar(d: Dueno, o: Ocupacion): Boolean {
         synchronized(candadoDelDueno) {

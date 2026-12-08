@@ -26,7 +26,10 @@ class SuperficieTest {
      */
     @Test fun `la libreta y la cola solo dejan leer por fuera del motor`() {
         assertEquals(
-            setOf("buscar", "pendientesDeReporte", "salud", "recuperarSinMotor", "tomarRegistro", "marcarRegistrado", "soltarRegistro"),
+            setOf(
+                "buscar", "pendientesDeReporte", "salud", "recuperarSinMotor", "tomarRegistro", "marcarRegistrado", "soltarRegistro",
+                "guardarEvidenciaDelServidor", // Task 16 (C15): la evidencia del SERVIDOR de un folio del motor
+            ),
             publicas(Libreta::class.java),
         )
         assertEquals(emptySet<String>(), publicas(ColaDeResultados::class.java))
@@ -38,7 +41,7 @@ class SuperficieTest {
      */
     @Test fun `el motor solo deja cobrar cancelar cortar recuperar y escuchar`() {
         assertEquals(
-            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion"), // Task 5: `ocupacion`
+            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion", "trabajaEn"), // Task 5: `ocupacion`; Task 16: `trabajaEn`
             publicas(MotorDeCobro::class.java),
         )
     }

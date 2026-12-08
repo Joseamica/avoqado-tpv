@@ -18,6 +18,7 @@ import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.core.data.network.dto.MerchantAccountDto
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigData
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalDto
@@ -130,7 +131,7 @@ class MotorDelProcesoTest {
     /** `Libreta.sobre` real, envuelta en un espía: la vuelta usa la del proceso, así se cuentan sus llamadas. */
     private fun espiarLaLibreta() {
         mockkObject(Libreta.Companion)
-        every { Libreta.sobre(any(), any(), any()) } answers { spyk(callOriginal()) }
+        every { Libreta.sobre(any(), any(), any(), any(), any()) } answers { spyk(callOriginal()) }
     }
 
     // ---------------------------------------------------------------- v1 (a y d reescritas por K12), g de la v1
@@ -285,13 +286,13 @@ class MotorDelProcesoTest {
     @Test fun `j la libreta del motor es la de la base de la app`() = runTest {
         mockkObject(Libreta.Companion)
         var creada: Libreta? = null
-        every { Libreta.sobre(any(), any(), any()) } answers { callOriginal().also { creada = it } }
+        every { Libreta.sobre(any(), any(), any(), any(), any()) } answers { callOriginal().also { creada = it } }
         val m = motorDelProceso()
 
         assertSame(motorDoble, m.motor(AF))
         val delProceso = m.libreta()
 
-        verify(exactly = 1) { Libreta.sobre(db, any(), marca) }
+        verify(exactly = 1) { Libreta.sobre(db, any(), marca, any(), any()) }
         assertSame(creada, libretaRecibida)
         assertSame(creada, delProceso)
     }
@@ -789,6 +790,34 @@ class MotorDelProcesoTest {
         val f = fila(folio)
         assertEquals(STATE_KERNEL_ACTIVO, f.state)
         assertNull(f.lastError)
+    }
+
+    // ───────────── Task 16 (DP3, C16): `alAnotar` = la sesión de Caja sigue OPEN ─────────────
+
+    private fun sesionDeCaja(id: String, status: String) = LocalShiftSessionEntity(
+        localSessionId = id, venueId = "venue-1", openingKind = "LOCAL", openingOperationId = id, openingStatus = "CONFIRMED",
+        originalOpenedAt = "2026-12-01T10:00:00Z", startingCash = "50.00", openedByStaffId = "staff-1", localStatus = status,
+        openSlot = if (status == "OPEN") 1 else null, createdAt = 1, updatedAt = 1,
+    )
+
+    private fun ventaDeCaja(membresia: String?, sesion: String?) = IntentoEntity(
+        attemptId = "c" + "0".repeat(31), operacion = Operacion.VENTA, venueId = "venue-1", importeCentavos = 10_000, vinculado = false,
+        posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba", origen = Origen.LOCAL_SIN_SOLICITUD,
+        creadoEnMs = 0, shiftMembership = membresia, localShiftSessionId = sesion,
+    )
+
+    @Test fun `sesionSigueAbierta es true con la caja OPEN, false cerrada y true sin sistema de turnos`() = runTest {
+        runBlocking {
+            db.localShiftSessionDao().insertar(sesionDeCaja("cabierta000000000000000001", "OPEN"))
+            db.localShiftSessionDao().insertar(sesionDeCaja("ccerrada000000000000000001", "CLOSED"))
+        }
+        val p = motorDelProceso()
+        assertTrue(p.sesionSigueAbierta(ventaDeCaja("MANAGED", "cabierta000000000000000001")))
+        assertFalse(p.sesionSigueAbierta(ventaDeCaja("MANAGED", "ccerrada000000000000000001")))
+        assertFalse("MANAGED sin sesión", p.sesionSigueAbierta(ventaDeCaja("MANAGED", null)))
+        assertFalse("la sesión de otra sucursal no cuenta",
+            p.sesionSigueAbierta(ventaDeCaja("MANAGED", "cabierta000000000000000001").copy(venueId = "venue-2")))
+        assertTrue(p.sesionSigueAbierta(ventaDeCaja("NO_SHIFT_SYSTEM", null)))
     }
 
     private companion object {

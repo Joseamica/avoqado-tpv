@@ -9,6 +9,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.crearMotorDeCobro
@@ -92,7 +93,14 @@ class MotorDelProceso @Inject constructor(
     private val produccion = BuildConfig.BLUMON_ENV == "PROD"
     private val ambiente = if (produccion) Ambiente.PRODUCCION else Ambiente.SANDBOX
     private val origen by lazy { origenDelServidor(urlBase) }
-    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), marcaDelFinal) }
+    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), marcaDelFinal, alAnotar = ::sesionSigueAbierta) }
+
+    /**
+     * Task 16 (DP3, C16): dentro de la transacción de `anotar` de cada venta. Una venta de Caja (`MANAGED`) sólo se anota con SU
+     * sesión todavía `OPEN`: si la cerraron entre «Cobrar» y anotar, ninguna fila y el motor contesta `NoSalioAlBanco`. Las demás
+     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión.
+     */
+    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean = sesionDeCajaAbierta(db, fila)
 
     /** Pone en fila armar el motor y `recuperarSinMotor` (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
@@ -314,3 +322,10 @@ internal const val ESPERA_ENTRE_PASADAS = 3 * 60_000L
 
 /** Los estados de la app que el barrido puede cerrar: los mismos de `filasDelMotorSinFila`. */
 private val VIVOS = listOf(STATE_PREPARANDO, STATE_KERNEL_ACTIVO, STATE_AUTORIZANDO, STATE_INDETERMINADO)
+
+/** Task 16 (DP3, C16): la regla de [MotorDelProceso.sesionSigueAbierta], sobre la base de la app (también la usa el banco de pruebas). */
+internal fun sesionDeCajaAbierta(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
+    if (fila.shiftMembership != "MANAGED") return true
+    val sesion = fila.localShiftSessionId ?: return false
+    return db.localShiftSessionDao().sesionAbierta(fila.venueId, sesion) > 0
+}

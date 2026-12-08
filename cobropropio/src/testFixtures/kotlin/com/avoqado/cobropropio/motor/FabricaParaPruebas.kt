@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.fixtures.Local
 import com.avoqado.cobropropio.libreta.AlTerminarUnaVenta
 import com.avoqado.cobropropio.libreta.Compuerta
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.privacidad.HuellaHmac
@@ -126,9 +127,11 @@ public fun Libreta.Companion.sobreParaPruebas(
     procesoId: String,
     compuerta: (Compuerta, String) -> Unit,
     antesDelCommit: (operacion: String) -> Unit,
+    /** Task 16 (DP3): el gancho de `anotar` (la caja sigue abierta); sin él, siempre anota. */
+    alAnotar: (IntentoEntity) -> Boolean = { true },
 ): Libreta = Libreta(
     db = db, dao = dao, ahora = ahora, alTerminar = alTerminar, antesDelCommit = antesDelCommit, procesoId = procesoId,
-    relojDePared = relojDePared, compuerta = compuerta,
+    relojDePared = relojDePared, compuerta = compuerta, alAnotar = alAnotar,
 )
 
 /** El Blumon simulado por HTTPS (certificado de prueba) en 127.0.0.1, para ESTA identidad: el que entiende [crearMotorDeCobroParaPruebas]. */

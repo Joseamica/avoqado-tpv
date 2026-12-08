@@ -6,16 +6,6 @@ import com.avoqado.cobropropio.admision.MotivoNoAdmitida
 public sealed interface EventoDeCobro {
     public data class Iniciado(val id: AttemptId, val identidad: Identidad, val operacion: Operacion, val importeCentavos: Long) :
         EventoDeCobro
-    /**
-     * 9e, turno del banco: la venta espera el turno del banco mientras la dueña REVERSA un intento anterior (T8). No toma el lector
-     * ni la sesión. No es un final ni dice nada del dinero de esta venta. A lo más una vez por intento, antes de `PideTarjeta`;
-     * la espera la corta `cortar` (y el vigía de 60 s de la app).
-     * Task 15: el motor ya no lo emite (§4: otra tarjeta contesta `TerminalOcupada` en el acto); se borra en la Task 16 (C8).
-     */
-    public data object EsperandoReversoAnterior : EventoDeCobro
-
-    /** T8: como [EsperandoReversoAnterior], pero la dueña del turno hace otra cosa. Task 15: ya no se emite (C8, Task 16). */
-    public data object EsperandoElTurno : EventoDeCobro
     public data object PideTarjeta : EventoDeCobro
     public data object Autorizando : EventoDeCobro
 
@@ -71,7 +61,7 @@ public sealed interface EventoDeCobro {
     /** Sin `else`: un evento nuevo obliga a decidir si cierra el intento. */
     public val esTerminal: Boolean
         get() = when (this) {
-            is Iniciado, EsperandoReversoAnterior, EsperandoElTurno, PideTarjeta, Autorizando, RevisandoConElBanco -> false
+            is Iniciado, PideTarjeta, Autorizando, RevisandoConElBanco -> false
             is Aprobado, is Cancelada, is Rechazado, is NoSalioAlBanco, NoSeCobro, is PorConfirmar, ContratoDistinto,
             TerminalOcupada, Cortado -> true
         }

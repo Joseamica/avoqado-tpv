@@ -157,8 +157,7 @@ class LectorPaxTest {
         assertTrue(lector.soltarFolio(a))
         assertTrue(withTimeout(5_000) { deB.await() })
         assertTrue(lector.reservar(b)) // ya es suyo
-        assertFalse(lector.leyo(b))
-        lector.soltar(b)
+        assertEquals("nunca leyó: no abrió la PAX", Cierre.NO_SE_ABRIO, lector.soltar(b))
         lector.soltar(b)
         assertTrue(lector.siguienteFolio(AttemptId.nuevo()))
     }
@@ -179,7 +178,6 @@ class LectorPaxTest {
         assertTrue(lector.reservar(c))
         assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
         assertEquals(c, lector.informes.value!!.folio)
-        assertTrue(lector.leyo(c))
     }
 
     /** Un solo dueño: mientras A es dueño, B se rechaza y A queda intacto; A se suelta al cerrar, o la app lo suelta si el motor no leyó. */

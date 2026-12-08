@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.cobropropio
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CajaDelFolio
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.motor.MotorDeCobro
@@ -15,7 +16,8 @@ internal object TextosDelMotor {
     const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
     const val SIN_DEVOLUCIONES = "Esta terminal no hace devoluciones con tarjeta."
     /** 9e r5b: la venta espera a que termine el reverso de la anterior (texto exacto del founder). */
-    const val TERMINANDO_DE_DEVOLVER = "Terminando de devolver el cobro anterior…"
+    /** C14 (Task 16): el motor todavía termina la venta anterior; la siguiente espera a que quede libre. */
+    const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"
 }
 
 /** Lo que pinta la barrera de `startPayment` cuando no deja reservar. */
@@ -44,7 +46,8 @@ internal class VentaDelMotor(
     val cobro: CobroConElMotor,
 )
 
-/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos; [tocadoEn] es el del toque (la Caja: Task 16). */
-internal fun solicitudDelMotor(folio: String, venueId: String, total: String, tocadoEn: Long): SolicitudDeVenta = SolicitudDeVenta(
-    AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja = null,
-)
+/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos; [tocadoEn] es el del toque; [caja], la pertenencia a la Caja (DP3, Task 16). */
+internal fun solicitudDelMotor(folio: String, venueId: String, total: String, tocadoEn: Long, caja: CajaDelFolio?): SolicitudDeVenta =
+    SolicitudDeVenta(
+        AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja,
+    )

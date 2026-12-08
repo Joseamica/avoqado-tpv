@@ -90,7 +90,10 @@ class CasoDeCodexTest {
     private fun loQueDecideLaApp(b: BancoSobreLaBase, s: SolicitudDeVenta): FinalDelMotor {
         val reloj = RelojDelCobro(Toque(s.id, s.tocadoEn)).apply { tCorte = b.reloj.ahora() - 60_001 }
         return runBlocking {
-            salidaPorLaFilaDelMotor(b.libreta, reloj, true, b.motor.resolucionesTardias, this, {}, b.reloj::ahora, cortar = null)
+            salidaPorLaFilaDelMotor(
+                b.libreta, reloj, true, b.motor.resolucionesTardias, this, {}, b.reloj::ahora,
+                trabajoVivo = { b.motor.trabajaEn(s.id) }, cortar = null,
+            )
         }
     }
 

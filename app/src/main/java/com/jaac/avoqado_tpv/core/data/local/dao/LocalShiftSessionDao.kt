@@ -65,6 +65,10 @@ interface LocalShiftSessionDao {
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId AND local_status = 'OPEN' ORDER BY created_at, local_session_id LIMIT 1")
     suspend fun abierta(venueId: String): LocalShiftSessionEntity?
 
+    /** Task 16 (DP3, C16): bloqueante a propósito: corre DENTRO de la transacción de `anotar` de la libreta del motor. */
+    @Query("SELECT COUNT(*) FROM local_shift_sessions WHERE venue_id = :venueId AND local_session_id = :id AND local_status = 'OPEN'")
+    fun sesionAbierta(venueId: String, id: String): Int
+
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId ORDER BY created_at DESC, local_session_id DESC LIMIT 1")
     suspend fun ultima(venueId: String): LocalShiftSessionEntity?
 

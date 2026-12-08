@@ -1,0 +1,261 @@
+package com.jaac.avoqado_tpv.features.cobropropio.banco
+
+import android.app.Application
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CajaDelFolio
+import com.avoqado.cobropropio.dominio.EventoDeCobro
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba
+import com.avoqado.cobropropio.libreta.Compuerta
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.IntentoEntity
+import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.obligaAlCierre
+import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostFast
+import com.google.gson.Gson
+import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
+import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
+import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
+import java.math.BigDecimal
+
+/**
+ * Task 7 (§8.2): el aprobado del motor se registra en `/fast` UNA vez, con su folio como llave de idempotencia y como
+ * `referenceNumber`, aunque el proceso muera entre el 2xx y `REGISTRADO`. El `FastPaymentRecorder` es el REAL, contra el SERVIDOR
+ * simulado del banco (idempotente por llave). La tarjeta sale de la fila (`tarjetaDelAprobado`); estas pruebas nunca la afirman.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class RegistroPorFolioTest {
+
+    @get:Rule val carpeta = TemporaryFolder()
+
+    private fun banco(bloque: (BancoSobreLaBase) -> Unit) = BancoSobreLaBase(carpeta.newFolder()).use(bloque)
+
+    @Test(timeout = T) fun `un aprobado se registra una vez con su folio y suelta la caja`() = banco { b ->
+        val folio = ventaAprobada(b)
+        assertTrue("antes de registrar, el aprobado obliga al cierre", obligaAlCierre(b.fila(folio)!!))
+
+        assertEquals(1, registrar(b))
+
+        val f = b.fila(folio)!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+        assertNotNull("guarda el pago del SERVIDOR", f.servidorPagoId)
+        assertFalse("registrado, ya no detiene el cierre de caja", obligaAlCierre(f))
+        assertEquals("un solo POST /fast", 1, b.postsFast.size)
+        assertEquals("con el folio como llave y como referencia", listOf(PostFast(VENUE, folio.valor, folio.valor)), b.servidor.postsFast.toList())
+
+        assertEquals("otra pasada no lo vuelve a mandar", 0, registrar(b))
+        assertEquals(1, b.postsFast.size)
+    }
+
+    @Test(timeout = T) fun `muere entre el 2xx y REGISTRADO`() = banco { p1 ->
+        val folio = ventaAprobada(p1)
+        val copia = p1.copiarEn("marcarRegistrado", Compuerta.ANTES_DE_ABRIR)
+        val primera = pared(p1)
+        assertEquals(1, registrar(p1, ahora = primera))
+        assertTrue("la compuerta hizo la copia", copia.exists())
+        assertEquals("el primer POST salió y el SERVIDOR contestó 2xx", 1, p1.postsFast.size)
+
+        p1.reabrir(copia, "p2").use { p2 ->
+            val antes = p2.fila(folio)!!
+            assertEquals("en la copia el folio sigue PENDIENTE", EstadoDelRegistro.PENDIENTE, antes.registro)
+            val arriendo = antes.registroArriendoHastaMs!!
+            assertEquals("el arriendo es la pausa de Blumon (5 min)", primera + LedgerApprovalRecovery.pausaBlumon(0), arriendo)
+
+            // 1. Inmediato: el arriendo sigue vigente, CERO POST nuevos.
+            assertEquals(0, registrar(p2))
+            assertEquals(1, p2.postsFast.size)
+
+            // 2. El reloj de pared pasa el arriendo; 3. la siguiente pasada manda el segundo POST, con la MISMA llave.
+            p2.reloj.avanzar(arriendo - pared(p2) + 1)
+            assertEquals(1, registrar(p2))
+
+            assertEquals(2, p2.postsFast.size)
+            assertEquals("los dos con el folio como llave y referencia", List(2) { PostFast(VENUE, folio.valor, folio.valor) }, p2.servidor.postsFast.toList())
+            assertEquals("el SERVIDOR guarda UN solo pago", 1, p2.servidor.pagosFast)
+            val f = p2.fila(folio)!!
+            assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+            assertEquals("con el pago que ya tenía el SERVIDOR", "pago-sim-1", f.servidorPagoId)
+            assertEquals("dos tomas del registro", 2, f.registroIntentos)
+        }
+    }
+
+    @Test(timeout = T) fun `dos sucursales no se mezclan`() = banco { b ->
+        val deA = insertarAprobado(b, "venue-A", EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val deB = insertarAprobado(b, "venue-B", EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+
+        assertEquals(1, registrar(b, "venue-A"))
+
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(deA)?.registro)
+        val otra = b.fila(deB)!!
+        assertEquals("la de B ni se toca", EstadoDelRegistro.PENDIENTE, otra.registro)
+        assertEquals(0, otra.registroIntentos)
+        assertNull(otra.registroArriendoHastaMs)
+        assertEquals(listOf(PostFast("venue-A", deA.valor, deA.valor)), b.servidor.postsFast.toList())
+    }
+
+    @Test(timeout = T) fun `los heredados no ocupan el lote`() = banco { b ->
+        // 30 aprobados de antes de la 48 (registro NULL), más viejos que el PENDIENTE: el lote es de 25.
+        val heredados = (1..30).map { insertarAprobado(b, VENUE, registro = null, creadoEnMs = it.toLong()) }
+        val pendiente = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 100)
+
+        assertEquals("el PENDIENTE entra en la primera pasada", 1, registrar(b))
+
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(pendiente)?.registro)
+        for (h in heredados) {
+            val f = b.fila(h)!!
+            assertNull("un heredado nunca es candidato", f.registro)
+            assertEquals(0, f.registroIntentos)
+        }
+        assertEquals(1, b.postsFast.size)
+    }
+
+    @Test(timeout = T) fun `sin sesion o sin red no gasta intentos`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+
+        assertEquals(0, registrar(b, sesion = { false }))
+
+        val f = b.fila(folio)!!
+        assertEquals(EstadoDelRegistro.PENDIENTE, f.registro)
+        assertEquals("no se gastó ningún intento", 0, f.registroIntentos)
+        assertNull("ni se tomó el arriendo", f.registroArriendoHastaMs)
+        assertEquals(0, b.postsFast.size)
+
+        // A media pasada: se va la sesión después del primer POST y el segundo folio espera intacto.
+        val segundo = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        assertEquals(1, registrar(b, sesion = { b.postsFast.isEmpty() }))
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
+        val espera = b.fila(segundo)!!
+        assertEquals(EstadoDelRegistro.PENDIENTE, espera.registro)
+        assertEquals(0, espera.registroIntentos)
+        assertEquals(1, b.postsFast.size)
+    }
+
+    @Test(timeout = T) fun `con el motor apagado tambien registra`() = banco { b ->
+        // La libreta de producción (`Libreta.sobre`) sin ningún MotorDeCobro dueño, como en un arranque sin la bandera del motor.
+        val sinMotor = Libreta.sobre(b.db, b.db.libretaDao(), MarcaDelFinal(b.db.paymentAttemptDao()))
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+
+        assertEquals(1, registrar(b, libreta = sinMotor))
+
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
+        assertEquals(listOf(PostFast(VENUE, folio.valor, folio.valor)), b.servidor.postsFast.toList())
+    }
+
+    @Test fun `la pausa es 5, 5, 8, 16, 32, 32 min`() {
+        assertEquals(listOf(5L, 5, 8, 16, 32, 32).map { it * 60_000L }, (0..5).map { LedgerApprovalRecovery.pausaBlumon(it) })
+        assertEquals("nunca pasa de 32 min ni se abandona", 32 * 60_000L, LedgerApprovalRecovery.pausaBlumon(40))
+    }
+
+    @Test(timeout = T) fun `registrarYa devuelve el recibo`() = banco { b ->
+        val registrador = RegistradorDelMotor(b.libreta, recuperacion(b))
+
+        val conRecibo = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val r1 = runBlocking { registrador.registrarYa(conRecibo) }
+        assertNotNull("con el SERVIDOR contestando, llega en su tope", r1)
+        assertEquals("el recibo del SERVIDOR viaja a la pantalla", "https://recibos.ejemplo/r/sim", r1!!.recibo?.receiptUrl)
+        assertEquals(b.fila(conRecibo)?.servidorPagoId, r1.paymentId)
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(conRecibo)?.registro)
+
+        b.servidor.reciboDelFast = null
+        val sinRecibo = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        val r2 = runBlocking { registrador.registrarYa(sinRecibo) }
+        assertEquals("sin recibo, la URL va vacía (la pantalla la ignora)", "", r2?.recibo?.receiptUrl)
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(sinRecibo)?.registro)
+
+        val r3 = runBlocking { registrador.registrarYa(conRecibo) }
+        assertEquals("ya registrado contesta de la fila", r1.paymentId, r3?.paymentId)
+        assertEquals("sin otro POST", 2, b.postsFast.size)
+    }
+
+    // ── el registrador del banco ──
+
+    /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
+    private fun recuperacion(b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }) =
+        LedgerApprovalRecovery(
+            b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
+            libretaDelMotor = { libreta }, daoDelMotor = { b.db.libretaDao() },
+        )
+
+    private fun registrar(
+        b: BancoSobreLaBase,
+        venue: String = VENUE,
+        ahora: Long = pared(b),
+        libreta: Libreta = b.libreta,
+        sesion: () -> Boolean = { true },
+    ): Int = runBlocking { recuperacion(b, libreta, sesion).recoverDelMotor(venue, ahora) }
+
+    private fun api(b: BancoSobreLaBase): PaymentApiService = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/")
+        .addConverterFactory(GsonConverterFactory.create()).build().create(PaymentApiService::class.java)
+
+    /** El reloj de PARED del banco: el que decide el arriendo del registro. */
+    private fun pared(b: BancoSobreLaBase): Long = b.reloj.pared().toEpochMilli()
+
+    /** Una venta REAL del motor, con su Caja sin turno: Blumon la aprueba y la libreta deja el registro `PENDIENTE` (Task 6). */
+    private fun ventaAprobada(b: BancoSobreLaBase): AttemptId {
+        val id = AttemptId.nuevo()
+        val caja = CajaDelFolio("NO_SHIFT_SYSTEM", null, null, null, contexto(id, VENUE))
+        val s = SolicitudDeVenta(id, VENUE, IMPORTE, Origen.VINCULADO_AL_POS, tocadoEn = b.reloj.ahora(), caja = caja)
+        assertTrue(b.esperar(b.cobrar(s)).last() is EventoDeCobro.Aprobado)
+        assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(id)?.registro)
+        return id
+    }
+
+    /** Un aprobado escrito directo en `intentos`, con la tarjeta sintética de [LecturasDePrueba] (nunca un número nuevo). */
+    private fun insertarAprobado(b: BancoSobreLaBase, venue: String, registro: EstadoDelRegistro?, creadoEnMs: Long): AttemptId {
+        val id = AttemptId.nuevo()
+        val lectura = LecturasDePrueba.visaPlasticoVenta()
+        val fila = IntentoEntity(
+            attemptId = id.valor, operacion = Operacion.VENTA, venueId = venue, importeCentavos = IMPORTE, vinculado = true,
+            posId = "pos-prueba", serieBlumon = "serie-prueba", ambiente = Ambiente.SANDBOX, versionSdk = "v-prueba",
+            origen = Origen.VINCULADO_AL_POS, estado = EstadoDelIntento.APROBADO, operationNumber = 4242L, autorizacion = "AUT42",
+            marca = lectura.kernel, bin = lectura.bin(), ultimos4 = lectura.ultimos4(), procesoId = "p0",
+            creadoEnMs = creadoEnMs, actualizadoEnMs = creadoEnMs, shiftMembership = "NO_SHIFT_SYSTEM",
+            contextoJson = contexto(id, venue), creadoEnParedMs = pared(b), registro = registro,
+        )
+        assertNotEquals(-1L, b.db.libretaDao().insertar(fila))
+        return id
+    }
+
+    /** El contexto que guarda la Caja al anotar: el `FastPayment` completo, con el folio como llave de idempotencia. */
+    private fun contexto(id: AttemptId, venue: String): String = Gson().toJson(
+        PaymentContext.FastPayment(
+            venueId = venue, staffId = "staff-prueba", amount = BigDecimal(IMPORTE).movePointLeft(2),
+            merchantAccountId = "cuenta-prueba", deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor,
+            shiftMembership = "NO_SHIFT_SYSTEM",
+        ),
+    )
+
+    private companion object {
+        const val T = 60_000L
+        const val VENUE = "venue-1"
+
+        /** $100.00: el Blumon simulado aprueba (centavos `00`). */
+        const val IMPORTE = 10_000L
+    }
+}

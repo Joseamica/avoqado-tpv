@@ -1,10 +1,21 @@
 package com.jaac.avoqado_tpv.features.payment.data.ledger
 
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.libreta.IntentoEntity
+import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.LibretaDao
 import com.google.gson.Gson
+import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
+import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
+import com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.*
+import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -29,8 +40,17 @@ class LedgerApprovalRecovery(
      * puede seguir dentro (el cierre EMV pendiente). null = el reclamo de siempre (pruebas viejas).
      */
     private val tokenDelProceso: () -> String? = { null },
+    /**
+     * Task 7 (§8.2): la libreta del motor de ESTE proceso (la de `MotorDelProceso`) y el DAO de su tabla en la base de la app.
+     * null = [recoverDelMotor] no registra nada (las pruebas viejas).
+     */
+    private val libretaDelMotor: () -> Libreta? = { null },
+    private val daoDelMotor: () -> LibretaDao? = { null },
 ) {
-    /** Hilt cablea la sesión y la red REALES. Constructor secundario a propósito (mismo patrón que [PaymentAttemptLedger]). */
+    /**
+     * Hilt cablea la sesión y la red REALES. Constructor secundario a propósito (mismo patrón que [PaymentAttemptLedger]). El motor
+     * va por `Lazy`: construir esta clase no arma `MotorDelProceso`; sólo [recoverDelMotor] lo pide.
+     */
     @Inject constructor(
         dao: PaymentAttemptDao,
         fast: FastPaymentRecorder,
@@ -38,9 +58,11 @@ class LedgerApprovalRecovery(
         secureStorage: com.jaac.avoqado_tpv.core.data.local.SecureStorage,
         networkMonitor: com.jaac.avoqado_tpv.core.util.NetworkMonitor,
         ledger: PaymentAttemptLedger,
+        db: AvoqadoDatabase,
+        motor: dagger.Lazy<MotorDelProceso>,
     ) : this(
         dao, fast, order, { secureStorage.isAuthenticated() && networkMonitor.isConnected() },
-        { ledger.tokenDelProceso() },
+        { ledger.tokenDelProceso() }, { motor.get().libreta() }, { db.libretaDao() },
     )
 
     suspend fun recover(venueId: String, now: Long): Int {
@@ -63,9 +85,8 @@ class LedgerApprovalRecovery(
                 (row.hostApproved != true && row.state != PaymentAttemptEntity.STATE_AUTORIZADO) ||
                 (row.verifyAttempts >= 5 && row.processor != PaymentAttemptEntity.PROCESSOR_BLUMON)) continue
             try {
-                val waitMs = 120_000L * (1L shl row.verifyAttempts.coerceIn(0, 4))
                 val acquiredAt = maxOf(now, System.currentTimeMillis())
-                val ownedLease = acquiredAt + maxOf(waitMs, 300_000L)
+                val ownedLease = acquiredAt + pausaBlumon(row.verifyAttempts)
                 val token = tokenDelProceso()
                 val reclamada = if (token != null) dao.claimRecoveryConElSdkFuera(row.attemptId, venueId, acquiredAt, ownedLease, token)
                     else dao.claimRecovery(row.attemptId, venueId, acquiredAt, ownedLease)
@@ -124,6 +145,72 @@ class LedgerApprovalRecovery(
     }
 
     /**
+     * Task 7 (§8.2): registra en `/fast` los aprobados del motor de [venueId] que la libreta tiene con registro `PENDIENTE` y sin
+     * arriendo vigente (`LibretaDao.candidatosAlRegistro`, de 25 en 25, los más viejos primero). Cada folio va con SU folio como
+     * llave de idempotencia y como `referenceNumber`: repetirlo (el proceso murió entre el 2xx y `REGISTRADO`) no crea otro pago.
+     * [now] es la hora de PARED y decide qué arriendo venció. Sin sesión o sin red no toma ningún folio (no gasta intentos), y se
+     * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró.
+     * Nadie de producción la llama todavía: la conectan la Caja, el PVM y la vuelta del motor (Tasks 11, 16 y 17).
+     */
+    suspend fun recoverDelMotor(venueId: String, now: Long): Int = withContext(Dispatchers.IO) {
+        if (!puedeRegistrar()) {
+            Timber.i("📒 [RegistroDelMotor] sin sesión o sin red: los aprobados del motor esperan (no se gasta ningún intento)")
+            return@withContext 0
+        }
+        val libreta = libretaDelMotor() ?: return@withContext 0
+        val folios = try {
+            daoDelMotor()?.candidatosAlRegistro(venueId, now).orEmpty().mapNotNull { runCatching { AttemptId(it.attemptId) }.getOrNull() }
+        } catch (e: Exception) {
+            Timber.e("🚨 [RegistroDelMotor] no se pudieron leer los candidatos (%s)", e.javaClass.simpleName)
+            return@withContext 0
+        }
+        var registrados = 0
+        for (folio in folios) {
+            if (!puedeRegistrar()) {
+                Timber.i("📒 [RegistroDelMotor] se fue la sesión o la red a media pasada: los demás aprobados esperan")
+                break
+            }
+            if (registrarFolio(libreta, folio, now) != null) registrados++
+        }
+        registrados
+    }
+
+    /**
+     * Task 7: UN folio del motor (también lo pide `RegistradorDelMotor.registrarYa`). Toma el arriendo hasta
+     * `now + pausaBlumon(intentos)` ([Libreta.tomarRegistro]), arma el contexto de `contextoJson` y la tarjeta de la fila
+     * ([tarjetaDelAprobado]), y hace UN POST `/fast` con el folio como llave y referencia. 2xx ⇒ `REGISTRADO` con su pago;
+     * cualquier otra cosa ⇒ [Libreta.soltarRegistro] y el arriendo vence solo. null si no lo tomó o no registró. El log lleva
+     * sólo los últimos 4 del FOLIO y la clase de la excepción, nunca su mensaje.
+     */
+    internal suspend fun registrarFolio(libreta: Libreta, folio: AttemptId, now: Long): RegistroDelFolio? = withContext(Dispatchers.IO) {
+        val corto = "…" + folio.valor.takeLast(4)
+        try {
+            val f = libreta.buscar(folio) ?: return@withContext null
+            if (!libreta.tomarRegistro(folio, now, now + pausaBlumon(f.registroIntentos))) return@withContext null
+            val context = contextoDelMotor(f)
+            if (context == null) {
+                Timber.e("🚨 [RegistroDelMotor] folio=%s sin contexto completo o con la caja contradictoria: no se registra solo", corto)
+                libreta.soltarRegistro(folio)
+                return@withContext null
+            }
+            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4)
+            val recibo = fast.recordPayment(context, tarjeta, f.autorizacion.orEmpty(), folio.valor).getOrNull()
+            if (recibo == null) {
+                Timber.w("📒 [RegistroDelMotor] folio=%s sigue por registrar: reintenta tras su pausa", corto)
+                libreta.soltarRegistro(folio)
+                return@withContext null
+            }
+            libreta.marcarRegistrado(folio, recibo.paymentId)
+            RegistroDelFolio(recibo.paymentId, recibo)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.e("🚨 [RegistroDelMotor] folio=%s sigue por registrar (%s)", corto, error.javaClass.simpleName)
+            null
+        }
+    }
+
+    /**
      * Codex r4–r5 (D3, encargo 9308a7): ¿cuándo hace falta OTRA pasada? Se pregunta al terminar [recover]. Cuenta toda
      * aprobación que sigue candidata sin lease: la que se saltó por reciente, la que cumplió sus 2 min DURANTE la pasada y la
      * que no cupo en la página de 50. Lo que esta pasada ya intentó quedó con lease y no cuenta (no hay vuelta sin fin; su
@@ -144,14 +231,10 @@ class LedgerApprovalRecovery(
 
     private suspend fun restoreContext(row: PaymentAttemptEntity): PaymentContext? {
         val context = contextoCompleto(row) ?: return null
-        val known = row.shiftMembership == "MANAGED" || row.shiftMembership == "NO_SHIFT_SYSTEM"
-        val belonging = com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
-            row.shiftMembership, row.localShiftSessionId, context.shiftId, row.cashDrawerSessionId)
-        if (known && cajaContradictoria(row, context, belonging)) {
+        return conCaja(context, row.shiftMembership, row.localShiftSessionId, row.cashDrawerSessionId) ?: run {
             dao.anotarProblemaDeSnapshot(row.venueId, row.attemptId, "snapshot_caja_ilegible_o_contradictorio")
-            return null // No se inventa un registro financiero a partir de un snapshot contradictorio.
+            null // No se inventa un registro financiero a partir de un snapshot contradictorio.
         }
-        return context.withShiftBelonging(belonging)
     }
 
     companion object {
@@ -163,9 +246,7 @@ class LedgerApprovalRecovery(
         fun seRegistraSola(row: PaymentAttemptEntity): Boolean = runCatching {
             if (servidorNuncaLaLibera(row)) return@runCatching false
             val context = contextoCompleto(row) ?: return@runCatching false
-            val known = row.shiftMembership == "MANAGED" || row.shiftMembership == "NO_SHIFT_SYSTEM"
-            !known || !cajaContradictoria(row, context, com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
-                row.shiftMembership, row.localShiftSessionId, context.shiftId, row.cashDrawerSessionId))
+            conCaja(context, row.shiftMembership, row.localShiftSessionId, row.cashDrawerSessionId) != null
         }.getOrDefault(false)
 
         /**
@@ -178,11 +259,34 @@ class LedgerApprovalRecovery(
                 (row.serverVeto != null || (row.serverOutcome != null &&
                     (row.serverAmountCents != row.amountCents || row.serverTipCents != row.tipCents)))
 
-        private fun cajaContradictoria(
-            row: PaymentAttemptEntity, context: PaymentContext,
-            belonging: com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging,
-        ) = belonging.kind == "UNKNOWN" || context.shiftMembership != row.shiftMembership ||
-            context.localShiftSessionId != row.localShiftSessionId || context.cashDrawerSessionId != row.cashDrawerSessionId
+        /**
+         * La caja guardada junto al contexto ([membership], [localSession], [drawer]: las columnas de la fila). Con una caja conocida
+         * (`MANAGED` o `NO_SHIFT_SYSTEM`) que el contexto contradice, o ilegible, null: no se inventa un registro financiero. Si no,
+         * el contexto con esa pertenencia. La misma regla para la fila de la app ([restoreContext]) y la del motor ([contextoDelMotor]).
+         */
+        private fun conCaja(context: PaymentContext, membership: String?, localSession: String?, drawer: String?): PaymentContext? {
+            val known = membership == "MANAGED" || membership == "NO_SHIFT_SYSTEM"
+            val belonging = ShiftBelonging.fromStored(membership, localSession, context.shiftId, drawer)
+            val contradictoria = belonging.kind == "UNKNOWN" || context.shiftMembership != membership ||
+                context.localShiftSessionId != localSession || context.cashDrawerSessionId != drawer
+            return if (known && contradictoria) null else context.withShiftBelonging(belonging)
+        }
+
+        /**
+         * Task 7 (§8.2): el contexto de un folio del motor, del `contextoJson` que la Caja congeló al anotar, con las MISMAS
+         * exigencias que [contextoCompleto]: empleado, llave = folio, comercio, serie, el importe de la fila (monto + propina) y una
+         * caja que no se contradiga ([conCaja]). La hora del intento es la de pared al anotar. null si falta algo; nunca lanza.
+         */
+        private fun contextoDelMotor(f: IntentoEntity): PaymentContext? = runCatching {
+            val c = Gson().fromJson(f.contextoJson ?: return null, PaymentContext.FastPayment::class.java).copy(
+                blumonOperationNumber = f.operationNumber?.takeIf { it <= Int.MAX_VALUE }?.toInt(),
+                capturadoEnAparato = f.creadoEnParedMs,
+            )
+            if (c.venueId != f.venueId || c.staffId.isNullOrBlank() || c.idempotencyKey != f.attemptId ||
+                c.merchantAccountId.isNullOrBlank() || c.deviceSerialNumber.isNullOrBlank() ||
+                (c.amount + c.tip).movePointRight(2).longValueExact() != f.importeCentavos) return null
+            conCaja(c, f.shiftMembership, f.localShiftSessionId, f.cashDrawerSessionId)
+        }.getOrNull()
 
         /** El contexto guardado, sólo si trae todo lo que hace falta para registrarlo; puede lanzar con un JSON roto. */
         private fun contextoCompleto(row: PaymentAttemptEntity): PaymentContext? {
@@ -218,6 +322,12 @@ class LedgerApprovalRecovery(
         /** La espera que [recover] le da a un SDK o registro vivo antes de tomar una fila (`now - ESPERA_MS`). */
         const val ESPERA_MS = 120_000L
         const val MARGEN_MS = 15_000L
+
+        /**
+         * Task 7: la pausa entre intentos de registro de un aprobado, con [n] intentos ya hechos: 5 → 5 → 8 → 16 → 32 min, y se
+         * queda en 32 (nunca se abandona). La de siempre de [recover] (que la usa para toda fila), y la del registro del motor.
+         */
+        fun pausaBlumon(n: Int): Long = maxOf(120_000L * (1L shl n.coerceIn(0, 4)), 300_000L)
 
     }
 }

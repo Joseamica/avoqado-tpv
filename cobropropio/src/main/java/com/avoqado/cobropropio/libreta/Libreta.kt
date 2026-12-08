@@ -99,9 +99,10 @@ public data class SaludDeLaLibreta(
  *
  * r2 familia A: las entradas públicas son [abrir] (una por archivo en el proceso) y, desde la v4, [sobre] (la libreta sobre la
  * base de la app; `MotorDelProceso` guarda una por proceso). Por fuera del módulo sólo se lee ([buscar], [pendientesDeReporte],
- * [salud]), salvo [recuperarSinMotor], que sólo llama `MotorDelProceso` sin motor armado. Toda otra escritura, los constructores
- * y [cerrar] son `internal`: ninguna fila cambia sin pasar por el motor, y nadie cierra ni reabre la libreta debajo de un motor
- * vivo.
+ * [salud]), salvo [recuperarSinMotor], que sólo llama `MotorDelProceso` sin motor armado, y las tres del registro `/fast` de un
+ * aprobado ([tomarRegistro], [marcarRegistrado] y [soltarRegistro], Task 7), que sólo tocan las columnas del registro. Toda otra
+ * escritura, los constructores y [cerrar] son `internal`: ningún estado del cobro cambia sin pasar por el motor, y nadie cierra
+ * ni reabre la libreta debajo de un motor vivo.
  *
  * v4: cada final de una VENTA ([FINALES_DE_VENTA]) y cada compromiso de reversarla llaman a su [AlTerminarUnaVenta] DENTRO de la
  * misma transacción (la libreta de [abrir] no trae gancho).
@@ -488,6 +489,48 @@ public class Libreta private constructor(
     }
 
     /**
+     * Task 7 (§8.2): el registrador `/fast` toma el folio: CAS sobre un aprobado del motor (`VENTA` + `APROBADO` + registro
+     * `PENDIENTE`) cuyo arriendo ya venció en el reloj de PARED ([ahoraParedMs]); lo arrienda hasta [hastaMs] y suma
+     * `registroIntentos`. `false` = no es candidato o alguien más lo tiene: no se manda nada. Escribe la base: fuera del hilo
+     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     */
+    public fun tomarRegistro(id: AttemptId, ahoraParedMs: Long, hastaMs: Long): Boolean = escribir("tomarRegistro") {
+        val f = fila(id)
+        val vigente = f?.registroArriendoHastaMs != null && f.registroArriendoHastaMs >= ahoraParedMs
+        if (f == null || !porRegistrar(f) || vigente) false
+        else {
+            guardar(f, f.copy(registroArriendoHastaMs = hastaMs, registroIntentos = f.registroIntentos + 1))
+            true
+        }
+    }
+
+    /**
+     * Task 7: el SERVIDOR contestó 2xx: `registro = REGISTRADO` con su pago. Un [pagoId] sin la forma de un id no se guarda (el
+     * registro sí: el cobro ya quedó en el SERVIDOR). `false` = ya no estaba por registrar (otro lo registró antes).
+     */
+    public fun marcarRegistrado(id: AttemptId, pagoId: String?): Boolean = escribir("marcarRegistrado") {
+        val f = fila(id)
+        if (f == null || !porRegistrar(f)) false
+        else {
+            guardar(f, f.copy(registro = EstadoDelRegistro.REGISTRADO, servidorPagoId = pagoId?.takeIf { PAYMENT_ID.matches(it) }))
+            true
+        }
+    }
+
+    /**
+     * Task 7: el intento no registró (sin respuesta, error del SERVIDOR o contexto incompleto). El arriendo NO se acorta: vence
+     * solo, y esa es la pausa antes del siguiente intento; sólo queda la hora en `actualizadoEnMs`. `true` = el folio sigue por
+     * registrar.
+     */
+    public fun soltarRegistro(id: AttemptId): Boolean = escribir("soltarRegistro") {
+        val f = fila(id)
+        if (f == null || !porRegistrar(f)) false else guardar(f, f).let { true }
+    }
+
+    private fun porRegistrar(f: IntentoEntity) =
+        f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.APROBADO && f.registro == EstadoDelRegistro.PENDIENTE
+
+    /**
      * Los avisos `PENDIENTE` al SERVIDOR, en orden; cada fila se lee aparte, con [legible]. Una fila ilegible (Room no la lee,
      * no pasa la validación de hoy o trae un valor desconocido que la deja abierta) nunca se entrega: [buscar] y las escrituras
      * lanzan; los barridos la saltan sin tocarla; `salud()` la cuenta (I3). m1: el listado es sólo de ids; cada fila se vuelve a
@@ -705,6 +748,7 @@ public class Libreta private constructor(
         forma(i.ultimoCodigoReverso, CODIGO, "ultimoCodigoReverso")
         forma(i.codigoParaReportar, CODIGO, "codigoParaReportar")
         forma(i.paymentId, PAYMENT_ID, "paymentId")
+        forma(i.servidorPagoId, PAYMENT_ID, "servidorPagoId")
         forma(i.ksnBase, KSN, "ksnBase")
         for (op in listOf(i.operationNumber, i.evidenciaTardiaOperacion, i.parcialOperacion)) {
             require(op == null || op in 1..OPERACION_MAXIMA) { "operación fuera de forma" }

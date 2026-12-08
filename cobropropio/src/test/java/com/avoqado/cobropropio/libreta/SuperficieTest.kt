@@ -20,9 +20,15 @@ class SuperficieTest {
     private fun publicas(c: Class<*>) =
         c.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name }.map { it.name.substringBefore('-') }.toSet()
 
-    /** v4: además, `recuperarSinMotor` (sólo `MotorDelProceso` la llama, sin motor armado). */
+    /**
+     * v4: además, `recuperarSinMotor` (sólo `MotorDelProceso` la llama, sin motor armado). Task 7 (§8.2): y las tres del registro
+     * `/fast` de un aprobado, que escribe el registrador de la app y sólo tocan las columnas del registro.
+     */
     @Test fun `la libreta y la cola solo dejan leer por fuera del motor`() {
-        assertEquals(setOf("buscar", "pendientesDeReporte", "salud", "recuperarSinMotor"), publicas(Libreta::class.java))
+        assertEquals(
+            setOf("buscar", "pendientesDeReporte", "salud", "recuperarSinMotor", "tomarRegistro", "marcarRegistrado", "soltarRegistro"),
+            publicas(Libreta::class.java),
+        )
         assertEquals(emptySet<String>(), publicas(ColaDeResultados::class.java))
     }
 

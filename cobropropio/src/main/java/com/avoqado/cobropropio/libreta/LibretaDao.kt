@@ -17,7 +17,8 @@ private const val CERRADA = """estado IN ('APROBADO', 'RECHAZADO', 'NO_SALIO', '
 
 /**
  * Sólo lo usa [Libreta], siempre dentro de sus transacciones. v4: es público porque la app lo pone en SU base (`Libreta.sobre`,
- * sus tablas de [IntentoEntity] y [ContadorEntity]); aun así, toda fila cambia por el motor.
+ * sus tablas de [IntentoEntity] y [ContadorEntity]); aun así, toda fila cambia por la libreta. Task 7: la única lectura de la app
+ * es [candidatosAlRegistro] (el registrador `/fast`), y cada folio se vuelve a leer validado con `Libreta.buscar`.
  */
 @Dao
 public interface LibretaDao {
@@ -55,6 +56,19 @@ public interface LibretaDao {
 
     @Query("SELECT * FROM intentos WHERE rowid = :rowid")
     public fun porRowid(rowid: Long): IntentoEntity?
+
+    /**
+     * Task 7 (§8.2, corrección #6): los aprobados del motor de ESA sucursal que todavía no se registran en `/fast`, sin arriendo
+     * vigente (reloj de PARED), los más viejos primero y de 25 en 25. Sin `COALESCE`: un aprobado heredado (`registro` NULL)
+     * nunca es candidato, así que no ocupa el lote. Quien llama vuelve a leer cada folio validado con `Libreta.buscar`.
+     */
+    @Query(
+        """SELECT * FROM intentos WHERE venueId = :venueId AND operacion = 'VENTA' AND estado = 'APROBADO'
+        AND registro = 'PENDIENTE'
+        AND (registroArriendoHastaMs IS NULL OR registroArriendoHastaMs < :ahoraParedMs)
+        ORDER BY creadoEnMs LIMIT 25""",
+    )
+    public fun candidatosAlRegistro(venueId: String, ahoraParedMs: Long): List<IntentoEntity>
 
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")
     public fun contador(base: String): ContadorEntity?

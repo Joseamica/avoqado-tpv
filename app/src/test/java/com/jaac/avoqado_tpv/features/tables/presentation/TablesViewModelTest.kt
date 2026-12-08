@@ -344,12 +344,14 @@ class TablesViewModelTest {
         val alDia = listOf(table(id = "nueva"))
         coEvery { repository.getTables(venueId) } returns Result.success(alDia)
         latido.value = Latido(escrituras = 7, contesto = true)
+        advanceTimeBy(801) // la misma espera que los avisos del socket
 
         assertThat(vm.uiState.value.tables).isEqualTo(alDia)
         assertThat(vm.uiState.value.isOffline).isFalse()
         coVerify(exactly = 3) { repository.getTables(venueId) }
 
         latido.value = Latido(escrituras = 8, contesto = true) // ya al día: el latido siguiente no vuelve a pedir
+        advanceTimeBy(801)
         coVerify(exactly = 3) { repository.getTables(venueId) }
     }
 
@@ -364,6 +366,7 @@ class TablesViewModelTest {
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         latido.value = Latido(escrituras = 6, contesto = true)
+        advanceTimeBy(801)
 
         assertThat(vm.uiState.value.tables).hasSize(1)
         assertThat(vm.uiState.value.errorMessage).isNull()
@@ -381,8 +384,117 @@ class TablesViewModelTest {
         vm.refresh()
 
         latido.value = Latido(escrituras = 6, contesto = true)
+        advanceTimeBy(801)
 
         coVerify(exactly = 2) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun si_el_latido_llega_mientras_la_carga_todavia_no_falla_se_repite_al_fallar() = runTest {
+        // Codex r1 #1: vuelve el WiFi y el latido contesta mientras la petición de antes sigue esperando su plazo.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        val sinRespuesta = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { sinRespuesta.await() }
+        vm.refresh()
+
+        latido.value = Latido(escrituras = 6, contesto = true) // la carga sigue en camino: todavía no hay nada que repetir
+        val alDia = listOf(table(id = "nueva"))
+        coEvery { repository.getTables(venueId) } returns Result.success(alDia)
+        sinRespuesta.complete(Result.failure(java.io.IOException("timeout")))
+        advanceTimeBy(801)
+
+        assertThat(vm.uiState.value.tables).isEqualTo(alDia)
+        coVerify(exactly = 3) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun un_exito_viejo_que_pinta_despues_de_un_fallo_nuevo_no_borra_el_pendiente() = runTest {
+        // Codex r1 #2: el jalón (vieja) llega tarde con éxito después de que la carga del aviso (nueva) falló sin red.
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vieja = CompletableDeferred<Result<List<DiningTable>>>()
+        var llamadas = 0
+        coEvery { repository.getTables(venueId) } coAnswers {
+            when (++llamadas) {
+                1 -> Result.success(listOf(table()))
+                2 -> vieja.await()
+                3 -> Result.failure(java.io.IOException("sin red"))
+                else -> Result.success(listOf(table(id = "al-dia")))
+            }
+        }
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        vm.refresh() // llamada 2, en camino
+        socketEvents.emit(SocketEvent.OrderUpdated(orderId = "o1", venueId = venueId, tableId = null, status = null, items = null, total = null, timestamp = ""))
+        advanceTimeBy(801) // llamada 3: falla sin red
+        vieja.complete(Result.success(listOf(table(id = "vieja")))) // D88 la deja pintar: la nueva falló
+
+        latido.value = Latido(escrituras = 6, contesto = true)
+        advanceTimeBy(801)
+
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("al-dia")
+    }
+
+    @Test
+    fun el_latido_y_la_reconexion_del_socket_juntos_piden_una_sola_vez() = runTest {
+        // Codex r1 #3: vuelve la red y llegan casi juntos el latido y el `Connected` del socket.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.refresh()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+
+        socketEvents.emit(SocketEvent.Connected)
+        latido.value = Latido(escrituras = 6, contesto = true)
+        advanceTimeBy(801)
+
+        coVerify(exactly = 3) { repository.getTables(venueId) }
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+    }
+
+    @Test
+    fun mientras_siga_sin_respuesta_a_lo_mas_una_recarga_por_latido() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("timeout"))
+        vm.refresh()
+
+        latido.value = Latido(escrituras = 6, contesto = true) // el latido contesta pero Mesas sigue sin respuesta
+        advanceTimeBy(10_000)
+        coVerify(exactly = 3) { repository.getTables(venueId) }
+
+        latido.value = Latido(escrituras = 7, contesto = true)
+        advanceTimeBy(10_000)
+        coVerify(exactly = 4) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun una_carga_callada_que_falla_no_apaga_el_cargando_de_un_reintentar_en_camino() = runTest {
+        // Codex r1 #4: sin plano, el mesero toca «Reintentar» y una carga callada falla antes que la suya.
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        assertThat(vm.uiState.value.errorMessage).isNotNull()
+
+        val delMesero = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { delMesero.await() }
+        vm.refresh() // «Cargando plano de mesas…»
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        socketEvents.emit(SocketEvent.OrderUpdated(orderId = "o1", venueId = venueId, tableId = null, status = null, items = null, total = null, timestamp = ""))
+        advanceTimeBy(801) // la callada falla primero
+
+        assertThat(vm.uiState.value.isLoading).isTrue()
+
+        delMesero.complete(Result.success(listOf(table())))
+        assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.uiState.value.tables).hasSize(1)
     }
 
     // endregion

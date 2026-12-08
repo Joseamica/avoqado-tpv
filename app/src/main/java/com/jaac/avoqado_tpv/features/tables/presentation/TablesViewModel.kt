@@ -209,11 +209,26 @@ class TablesViewModel @Inject constructor(
     private var cargasConIndicador = 0
 
     /**
-     * hz:518a5782:D2 (PAX, 7-dic): la última carga del plano se quedó sin respuesta del SERVIDOR (sin red o colgado), y lo que
-     * se ve puede ser viejo. Ver [repetirAlVolverElServidor]. Un rechazo con respuesta (403, 500) no cuenta: el latido no lo
-     * cambia y repetirlo en cada latido sólo gastaría red.
+     * hz:518a5782:D2 (Codex r1 #4): cargas con «Cargando plano de mesas…» (sin plano en pantalla) que siguen en camino. Una
+     * carga callada que falla antes no lo apaga ni enseña «Reintentar» mientras la del mesero sigue en camino.
      */
-    private var cargaSinRespuesta = false
+    private var cargasConLoader = 0
+
+    /** hz:518a5782:D2: cargas del plano que siguen en camino, de cualquier tipo. Ver [repetirSiElServidorContesta]. */
+    private var cargasEnCamino = 0
+
+    /**
+     * hz:518a5782:D2 (PAX, 7-dic): la carga más nueva ([cargasDelPlano]) que se quedó sin respuesta del SERVIDOR (sin red o
+     * colgado) y que ninguna carga igual o posterior corrigió; 0 = al día. Un éxito VIEJO que D88 deja pintar no la borra
+     * (Codex r1 #2). Un rechazo con respuesta (403, 500) no cuenta: el latido no lo cambia.
+     */
+    private var cargaPendiente = 0L
+
+    /** La escritura del latido cuando la [cargaPendiente] pidió el plano: sólo un latido POSTERIOR dice algo de ella. */
+    private var latidoAlPedirLaPendiente = 0L
+
+    /** El último latido que ya disparó una recarga automática: a lo más una por latido (Codex r1 #3). */
+    private var latidoUsado = 0L
 
     init {
         viewModelScope.launch {
@@ -222,27 +237,34 @@ class TablesViewModel @Inject constructor(
             }
         }
         listenToSocketEvents()
-        repetirAlVolverElServidor()
+        viewModelScope.launch { connectionStateManager.latido.collect { repetirSiElServidorContesta() } }
     }
 
     /**
-     * hz:518a5782:D2: si una carga se quedó sin respuesta, se repite callada en cuanto un latido NUEVO dice que el SERVIDOR
-     * contesta (al volver el WiFi el latido corre a los ~2 s; con el WiFi bien y el SERVIDOR mudo, cada 30 s). El `Connected`
-     * del socket ya lo hacía, pero un socket que sobrevive al corte nunca lo manda: en la PAX, «Mostrando el último plano
-     * guardado» se quedó más de 3 min con el total viejo. Mientras siga sin respuesta, a lo más una petición por latido.
+     * hz:518a5782:D2: si una carga se quedó sin respuesta, el plano se vuelve a pedir callado en cuanto un latido escrito
+     * DESPUÉS de esa petición dice que el SERVIDOR contesta (al volver el WiFi el latido corre a los ~2 s; con el WiFi bien y
+     * el SERVIDOR mudo, entre vueltas de hasta 30 s). El `Connected` del socket ya lo hacía, pero un socket que sobrevive al
+     * corte nunca lo manda: en la PAX, «Mostrando el último plano guardado» se quedó más de 3 min con el total viejo.
+     *
+     * Se revisa con cada latido y al terminar cada carga: si el latido llegó mientras la carga todavía no fallaba, se repite
+     * al fallar (Codex r1 #1); con otra carga en camino se espera a que termine. A lo más una recarga por latido, y por la
+     * misma espera que los avisos del socket: un latido y una reconexión juntos piden una sola vez (Codex r1 #3).
      */
-    private fun repetirAlVolverElServidor() {
-        viewModelScope.launch {
-            // El latido de antes de suscribirse no cuenta: no dice nada de una carga que falle después (como el turno, Codex r3 #1).
-            var vistas = connectionStateManager.latido.value.escrituras
-            connectionStateManager.latido.collect { latido ->
-                val nuevo = latido.escrituras > vistas
-                vistas = latido.escrituras
-                if (nuevo && latido.contesto && cargaSinRespuesta) {
-                    Timber.i("🔄 [Tables] El SERVIDOR volvió a contestar: se vuelve a pedir el plano")
-                    loadTables(silent = true)
-                }
-            }
+    private fun repetirSiElServidorContesta() {
+        val latido = connectionStateManager.latido.value
+        if (cargaPendiente == 0L || cargasEnCamino > 0 || !latido.contesto) return
+        if (latido.escrituras <= maxOf(latidoAlPedirLaPendiente, latidoUsado)) return
+        latidoUsado = latido.escrituras
+        recargarCallado("el latido: el SERVIDOR volvió a contestar")
+    }
+
+    /** Una carga callada tras [SOCKET_RELOAD_DEBOUNCE_MS]: los avisos en ráfaga (y un latido junto con ellos) piden una vez. */
+    private fun recargarCallado(motivo: String) {
+        socketReloadJob?.cancel()
+        socketReloadJob = viewModelScope.launch {
+            delay(SOCKET_RELOAD_DEBOUNCE_MS)
+            Timber.d("🔄 [Tables] Refresco callado tras %s", motivo)
+            loadTables(silent = true)
         }
     }
 
@@ -300,12 +322,7 @@ class TablesViewModel @Inject constructor(
                 // Debounce: varios eventos pueden llegar en ráfaga (una ronda
                 // completa dispara order_updated por línea) — un solo
                 // refresco por ráfaga, no uno por evento.
-                socketReloadJob?.cancel()
-                socketReloadJob = viewModelScope.launch {
-                    delay(SOCKET_RELOAD_DEBOUNCE_MS)
-                    Timber.d("🔄 [Tables] Refresco por socket tras %s", event::class.simpleName)
-                    loadTables(silent = true)
-                }
+                recargarCallado("el socket: ${event::class.simpleName}")
             }
         }
     }
@@ -324,6 +341,11 @@ class TablesViewModel @Inject constructor(
         // Otra carga con ruedita sigue en camino: se queda. Se lee al PINTAR, no al empezar ([cargasConIndicador]).
         fun ruedita() = cargasConIndicador > (if (conRuedita) 1 else 0)
         if (conRuedita) cargasConIndicador++
+        // Sin plano en pantalla, el «Cargando…» lo apaga la última carga con loader que termina, no una callada (Codex r1 #4).
+        val conLoader = !silent && !conRuedita
+        fun loader() = cargasConLoader > (if (conLoader) 1 else 0)
+        if (conLoader) cargasConLoader++
+        cargasEnCamino++
 
         viewModelScope.launch {
             if (!silent) {
@@ -349,6 +371,7 @@ class TablesViewModel @Inject constructor(
             refreshQuarantineCount(venueId)
 
             val miCarga = ++cargasDelPlano // sin suspensión entre este número y la petición: siguen el mismo orden
+            val latidoAlPedir = connectionStateManager.latido.value.escrituras
             val tablesResult = tablesRepository.getTables(venueId)
             val elementsResult = tablesRepository.getFloorElements(venueId)
             // D88: una petición POSTERIOR ya pintó un plano bueno (y apagó los indicadores de carga). Ver [planoPintado].
@@ -357,11 +380,11 @@ class TablesViewModel @Inject constructor(
             tablesResult.fold(
                 onSuccess = { tables ->
                     planoPintado = miCarga
-                    cargaSinRespuesta = false
+                    if (miCarga >= cargaPendiente) cargaPendiente = 0L
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     _uiState.update { current ->
                         current.copy(
-                            isLoading = false,
+                            isLoading = loader(),
                             isRefreshing = ruedita(),
                             tables = tables,
                             // Los floor elements son decoración del canvas — si fallan,
@@ -374,15 +397,18 @@ class TablesViewModel @Inject constructor(
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
-                    cargaSinRespuesta = error is IOException
+                    if (error is IOException && miCarga > cargaPendiente) {
+                        cargaPendiente = miCarga
+                        latidoAlPedirLaPendiente = latidoAlPedir
+                    }
                     _uiState.update { current ->
                         if (current.tables.isNotEmpty()) {
                             Timber.w(error, "⚠️ [Tables] Refresco falló — mostrando la última copia buena")
-                            current.copy(isLoading = false, isRefreshing = ruedita(), isOffline = true)
+                            current.copy(isLoading = loader(), isRefreshing = ruedita(), isOffline = true)
                         } else {
                             Timber.e(error, "❌ [Tables] Sin plano en memoria y el refresco falló")
                             current.copy(
-                                isLoading = false,
+                                isLoading = loader(),
                                 isRefreshing = false,
                                 isOffline = false,
                                 errorMessage = if (error is IOException) {
@@ -397,6 +423,9 @@ class TablesViewModel @Inject constructor(
             )
         }.invokeOnCompletion {
             if (conRuedita && --cargasConIndicador == 0) _uiState.update { it.copy(isRefreshing = false) }
+            if (conLoader && --cargasConLoader == 0) _uiState.update { it.copy(isLoading = false) }
+            cargasEnCamino--
+            repetirSiElServidorContesta()
         }
     }
 

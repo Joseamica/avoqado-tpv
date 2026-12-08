@@ -215,6 +215,14 @@ class TablesViewModel @Inject constructor(
     private var planoPintado = 0L
 
     /**
+     * hz:518a5782:D8 (Codex r1 #1): cuántos fallos del plano se han pintado. Si uno llega entre la lista de una carga y su pintado
+     * (la carga esperaba la decoración), esa lista es de antes del corte: se pinta igual (D88: es más nueva que la que se ve), pero
+     * no dice «Plano al día» ni quita el aviso, y el latido de D2 sigue pidiendo. Si el fallo llegó ANTES que la lista, el SERVIDOR
+     * contestó después: el plano sí está al día (D88, Codex r3 #1).
+     */
+    private var fallosPintados = 0
+
+    /**
      * D2 (Codex r1 #3): refrescos con la ruedita de jalar (jalar o «Reintentar» con el plano ya en pantalla) que siguen en
      * camino. Una carga callada (el regreso a Mesas, un aviso del socket) no apaga la ruedita de un jalón que todavía no
      * llega; la apaga el último refresco con ruedita que termina, también si D88 lo tira.
@@ -364,6 +372,7 @@ class TablesViewModel @Inject constructor(
             // cada una espera su tope (25 s) y el aviso salía a los 50 s; con red lenta, el plano tardaba dos vueltas.
             val decoracion = async { tablesRepository.getFloorElements(venueId) }
             val tablesResult = tablesRepository.getTables(venueId)
+            val fallosAlLlegarLaLista = fallosPintados
             // Sin la lista, la decoración no se usa: se cancela para que esta carga termine ya y el latido pueda volver a pedir.
             val elementsResult = if (tablesResult.isSuccess) decoracion.await() else null.also { decoracion.cancel() }
             // D88: una petición POSTERIOR ya pintó un plano bueno (y apagó los indicadores de carga). Ver [planoPintado].
@@ -373,9 +382,10 @@ class TablesViewModel @Inject constructor(
                 onSuccess = { tables ->
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
+                    val alDia = fallosPintados == fallosAlLlegarLaLista
                     var volvioDelAviso = false
                     _uiState.update { current ->
-                        volvioDelAviso = current.isOffline
+                        volvioDelAviso = alDia && current.isOffline
                         current.copy(
                             isLoading = false,
                             isRefreshing = ruedita(),
@@ -383,25 +393,27 @@ class TablesViewModel @Inject constructor(
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
                             floorElements = elementsResult?.getOrNull() ?: current.floorElements,
-                            isOffline = false,
-                            planAlDia = current.planAlDia || current.isOffline,
-                            errorMessage = null,
+                            isOffline = !alDia && tables.isNotEmpty(),
+                            planAlDia = alDia && (current.planAlDia || current.isOffline),
+                            errorMessage = if (alDia || tables.isNotEmpty()) null else current.errorMessage,
                         )
                     }
                     if (volvioDelAviso) quitarPlanAlDiaEnUnRato()
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
+                    fallosPintados++
                     _uiState.update { current ->
                         if (current.tables.isNotEmpty()) {
                             Timber.w(error, "⚠️ [Tables] Refresco falló — mostrando la última copia buena")
-                            current.copy(isLoading = false, isRefreshing = ruedita(), isOffline = true)
+                            current.copy(isLoading = false, isRefreshing = ruedita(), isOffline = true, planAlDia = false)
                         } else {
                             Timber.e(error, "❌ [Tables] Sin plano en memoria y el refresco falló")
                             current.copy(
                                 isLoading = false,
                                 isRefreshing = false,
                                 isOffline = false,
+                                planAlDia = false,
                                 errorMessage = if (error is IOException) {
                                     "Sin conexión. Verifica tu red e intenta de nuevo."
                                 } else {

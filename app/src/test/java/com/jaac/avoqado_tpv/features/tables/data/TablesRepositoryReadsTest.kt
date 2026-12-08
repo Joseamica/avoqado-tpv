@@ -73,6 +73,42 @@ class TablesRepositoryReadsTest {
     }
 
     @Test
+    fun getTables_el_permiso_de_cobrar_cualquier_mesa_se_resuelve_a_la_vez_que_la_lista() = runTest {
+        // hz:518a5782:D8 (Codex r1 #4): con la caché de permisos vencida (5 min) era otra vuelta de red DESPUÉS de la lista.
+        coEvery { api.getTables(venueId) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            Response.success(TablesResponse(success = true, data = listOf(DiningTable(id = "t1", number = "1"))))
+        }
+        coEvery { permissions.hasPermission(any()) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            true
+        }
+
+        val result = repo.getTables(venueId)
+
+        assertThat(result.isSuccess).isTrue()
+        assertThat(repo.ownership.value.canPayAny).isTrue()
+        assertThat(testScheduler.currentTime).isEqualTo(3_000) // no 6_000
+    }
+
+    @Test
+    fun getTables_si_la_lista_falla_no_espera_al_permiso() = runTest {
+        coEvery { api.getTables(venueId) } coAnswers {
+            kotlinx.coroutines.delay(1_000)
+            throw IOException("sin red")
+        }
+        coEvery { permissions.hasPermission(any()) } coAnswers {
+            kotlinx.coroutines.delay(25_000)
+            true
+        }
+
+        val result = repo.getTables(venueId)
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(testScheduler.currentTime).isEqualTo(1_000)
+    }
+
+    @Test
     fun getTables_cancelacion_se_repropaga_no_se_traga() = runTest {
         coEvery { api.getTables(venueId) } throws CancellationException("cancelado")
 

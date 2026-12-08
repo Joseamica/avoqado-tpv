@@ -442,20 +442,20 @@ class TablesViewModelTest {
 
     @Test
     fun una_carga_vieja_que_sigue_en_camino_no_frena_al_latido() = runTest {
-        // Codex r5 #1: la carga del socket ya falló en mesas pero sigue esperando la decoración del plano cuando el latido contesta.
+        // Codex r5 #1: la carga del socket sigue en camino cuando el latido contesta. Desde hz:518a5782:D8 una lista fallida ya no
+        // espera la decoración (se cancela), así que lo que sigue en camino es la lista misma, con un plano más viejo.
         val vm = conLaListaViejaSinRed()
-        val decoracion = CompletableDeferred<Result<List<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>>>()
-        coEvery { repository.getFloorElements(venueId) } coAnswers { decoracion.await() }
+        val lista = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { lista.await() }
         socketEvents.emit(SocketEvent.Connected)
-        advanceTimeBy(801) // la del socket: falla mesas y se queda esperando la decoración
+        advanceTimeBy(801) // la del socket: la lista sigue en camino
 
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         latido.value = Latido(escrituras = 6, contesto = true)
 
         coVerify(exactly = 4) { repository.getTables(venueId) }
         assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
-        decoracion.complete(Result.success(emptyList())) // la vieja falló: D88 no la deja tapar el plano bueno
+        lista.complete(Result.success(listOf(table(id = "vieja")))) // D88: la vieja no tapa el plano bueno
         assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
     }
 
@@ -509,6 +509,8 @@ class TablesViewModelTest {
     fun con_la_lista_fallida_la_decoracion_no_deja_la_carga_viva_y_el_latido_vuelve_a_pedir() = runTest {
         val vm = conLaListaViejaSinRed()
         servidorColgado()
+        // La decoración no se vence nunca: sólo la cancelación deja terminar la carga (Codex D8 r1: con 25 s pasaba sin cancel()).
+        coEvery { repository.getFloorElements(venueId) } coAnswers { kotlinx.coroutines.awaitCancellation() }
         latido.value = Latido(escrituras = 6, contesto = true) // primera vuelta: también se cuelga
         advanceTimeBy(25_001)
 
@@ -550,6 +552,43 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.planAlDia).isTrue()
         advanceTimeBy(2)
         assertThat(vm.uiState.value.planAlDia).isFalse()
+    }
+
+    @Test
+    fun una_lista_que_llego_antes_de_un_fallo_y_se_pinta_despues_no_dice_plano_al_dia() = runTest {
+        // Codex D8 r1 #1: la lista llegó antes del corte y la carga esperaba la decoración; mientras, una recarga posterior falló.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "de antes")))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        val decoracion = CompletableDeferred<Result<List<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>>>()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "antes del corte")))
+        coEvery { repository.getFloorElements(venueId) } coAnswers { decoracion.await() }
+        vm.initialize(ScreenProfile.RegularPortrait) // regreso a Mesas: la lista llega y espera la decoración
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.refresh() // se corta: falla
+        assertThat(vm.uiState.value.isOffline).isTrue()
+
+        decoracion.complete(Result.success(emptyList()))
+
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("antes del corte") // D88: es más nueva que la que se veía
+        assertThat(vm.uiState.value.isOffline).isTrue() // la última petición falló: el aviso sigue y el latido sigue pidiendo
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+    }
+
+    @Test
+    fun si_falla_otra_vez_dentro_de_los_2_s_el_verde_se_apaga() = runTest {
+        // Codex D8 r1 #2: «Plano al día» junto a un fallo nuevo.
+        val vm = conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+        latido.value = Latido(escrituras = 6, contesto = true)
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.refresh()
+
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+        assertThat(vm.uiState.value.isOffline).isTrue()
     }
 
     @Test

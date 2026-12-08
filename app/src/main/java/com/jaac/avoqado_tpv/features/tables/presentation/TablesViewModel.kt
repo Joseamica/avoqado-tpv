@@ -189,10 +189,7 @@ class TablesViewModel @Inject constructor(
 
     private var socketReloadJob: Job? = null
 
-    /**
-     * hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). «Reintentar» o jalar
-     * la cancela: una carga callada que falla no le apaga el «Cargando…» ni le enseña «Reintentar» al mesero (Codex r5 #2).
-     */
+    /** hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). */
     private var recargaDelLatido: Job? = null
     private var didLoadOnce = false
 
@@ -284,7 +281,6 @@ class TablesViewModel @Inject constructor(
 
     /** Pull-to-refresh / botón de reintentar. */
     fun refresh() {
-        recargaDelLatido?.cancel()
         loadTables(silent = false)
     }
 

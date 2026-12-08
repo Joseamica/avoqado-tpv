@@ -460,28 +460,6 @@ class TablesViewModelTest {
     }
 
     @Test
-    fun reintentar_cancela_la_recarga_del_latido_y_su_fallo_no_le_apaga_el_cargando() = runTest {
-        // Codex r5 #2: sin plano, arranca la recarga del latido y en eso el mesero toca «Reintentar».
-        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
-        val vm = createViewModel()
-        vm.initialize(ScreenProfile.RegularPortrait)
-        val delLatido = CompletableDeferred<Result<List<DiningTable>>>()
-        coEvery { repository.getTables(venueId) } coAnswers { delLatido.await() }
-        latido.value = Latido(escrituras = 6, contesto = true)
-
-        val delMesero = CompletableDeferred<Result<List<DiningTable>>>()
-        coEvery { repository.getTables(venueId) } coAnswers { delMesero.await() }
-        vm.refresh()
-        delLatido.complete(Result.failure(java.io.IOException("sin red")))
-
-        assertThat(vm.uiState.value.isLoading).isTrue()
-        delMesero.complete(Result.success(listOf(table())))
-        assertThat(vm.uiState.value.isLoading).isFalse()
-        assertThat(vm.uiState.value.tables).hasSize(1)
-    }
-
-    @Test
     fun con_un_aviso_del_socket_en_su_espera_el_latido_no_pide_aparte_ni_la_retrasa() = runTest {
         // Codex r1 #3 y r3 #3: vuelve la red y llegan casi juntos el `Connected` del socket y el latido.
         val vm = conLaListaViejaSinRed()

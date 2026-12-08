@@ -71,6 +71,8 @@ class TableCheckoutViewModelTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
+    /** hz:518a5782:D1: el registro por cuenta es de toda la app: dos pantallas de la misma cuenta comparten éste. */
+    private val cambiosDeLaCuenta = com.jaac.avoqado_tpv.features.tables.data.CambiosDeLaCuentaEnCamino()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     private val cambiosDeLaCola = kotlinx.coroutines.flow.MutableStateFlow(0)
     private lateinit var tableSession: TableSession
@@ -111,6 +113,7 @@ class TableCheckoutViewModelTest {
         saldoDeMesaSinRed = saldo,
         connectionStateManager = letrero,
         dineroDeTarjeta = dineroDeTarjeta,
+        cambiosDeLaCuenta = cambiosDeLaCuenta,
     )
 
     // region — el cobro con TARJETA apunta a la orden EXISTENTE, nunca crea una nueva
@@ -1146,6 +1149,46 @@ class TableCheckoutViewModelTest {
             cortada()
             throw e
         }
+    }
+
+    @Test
+    fun D1_al_volver_a_la_misma_cuenta_con_el_descuento_en_camino_cobrar_sigue_esperando() = runTest {
+        // Codex r1 #1: el MESERO elige un descuento, sale de «Cobrar» y vuelve a la MISMA cuenta antes de que conteste el SERVIDOR.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        val primera = createViewModel()
+        primera.applyDiscount("d1")
+        primera.viewModelScope.cancel()
+
+        val otraVez = createViewModel()
+        assertThat(otraVez.state.value.cambiosEnCamino).isEqualTo(1)
+
+        enCamino.complete(Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("20.00"), newOrderTotal = BigDecimal("80.00"))))
+        assertThat(otraVez.state.value.cambiosEnCamino).isEqualTo(0)
+    }
+
+    @Test
+    fun D1_si_el_servidor_rechaza_con_la_cuenta_cerrada_el_motivo_sale_al_volver() = runTest {
+        // Codex r1 #2: el MESERO sale a Mesas y el SERVIDOR rechaza el descuento: al volver a esa cuenta ve por qué.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        val primera = createViewModel()
+        primera.applyDiscount("d1")
+        primera.viewModelScope.cancel()
+        enCamino.complete(
+            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 400, message = "Esta cuenta ya tiene un pago aplicado")),
+        )
+
+        val otraVez = createViewModel()
+
+        assertThat(otraVez.state.value.notice).contains("ya tiene un pago")
+        assertThat(createViewModel().state.value.notice).isNull() // se enseña una vez
     }
 
     @Test

@@ -44,6 +44,8 @@ class TableCheckoutSesionNoQuedaPegadaTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
+    /** hz:518a5782:D1: el registro por cuenta es de toda la app: dos pantallas de la misma cuenta comparten éste. */
+    private val cambiosDeLaCuenta = com.jaac.avoqado_tpv.features.tables.data.CambiosDeLaCuentaEnCamino()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     private lateinit var tableSession: TableSession
     private val venueId = "venue-1"
@@ -77,6 +79,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         saldoDeMesaSinRed = SaldoDeMesaSinRed(syncOutbox),
         connectionStateManager = ConnectionStateManager(),
         dineroDeTarjeta = dineroDeTarjeta,
+        cambiosDeLaCuenta = cambiosDeLaCuenta,
     )
 
     private val porCobrar = Result.success(OrderDetail(id = "b", total = BigDecimal("20.00"), amountLeft = BigDecimal("20.00")))

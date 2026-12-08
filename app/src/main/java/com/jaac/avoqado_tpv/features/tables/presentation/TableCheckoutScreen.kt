@@ -301,7 +301,10 @@ fun TableCheckoutScreen(
             loadError = discountsLoadError,
             isApplying = isApplyingDiscount,
             // hz:518a5782:D1: se cierra aunque el descuento siga guardándose (antes «atrás» no hacía nada hasta ~12 s con red lenta).
-            onDismiss = { showDiscountSheet = false },
+            onDismiss = {
+                showDiscountSheet = false
+                discountTriggered = false // Codex r1 #4: el cierre automático es de ESTA hoja, no de una que se abra después
+            },
             onSelect = { discountId ->
                 discountTriggered = true
                 viewModel.applyDiscount(discountId)
@@ -315,7 +318,10 @@ fun TableCheckoutScreen(
             isLoading = isLoadingServiceCharges,
             loadError = serviceChargesLoadError,
             isApplying = isApplyingServiceCharge,
-            onDismiss = { showServiceChargeSheet = false }, // hz:518a5782:D1: igual que la hoja de descuentos
+            onDismiss = { // hz:518a5782:D1: igual que la hoja de descuentos
+                showServiceChargeSheet = false
+                serviceChargeTriggered = false
+            },
             onSelect = { serviceChargeId ->
                 serviceChargeTriggered = true
                 viewModel.applyServiceCharge(serviceChargeId)

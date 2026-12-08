@@ -441,6 +441,22 @@ class TablesViewModelTest {
     }
 
     @Test
+    fun con_la_carga_del_socket_ya_en_camino_el_latido_no_pide_otra_encima() = runTest {
+        // Codex r4 #2: el aviso del socket ya lanzó su carga (lenta) y en eso el latido contesta.
+        val vm = conLaListaViejaSinRed()
+        val delSocket = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { delSocket.await() }
+        socketEvents.emit(SocketEvent.Connected)
+        advanceTimeBy(801)
+
+        latido.value = Latido(escrituras = 6, contesto = true)
+
+        coVerify(exactly = 3) { repository.getTables(venueId) }
+        delSocket.complete(Result.success(listOf(table(id = "nueva"))))
+        assertThat(vm.uiState.value.isOffline).isFalse()
+    }
+
+    @Test
     fun con_un_aviso_del_socket_en_su_espera_el_latido_no_pide_aparte_ni_la_retrasa() = runTest {
         // Codex r1 #3 y r3 #3: vuelve la red y llegan casi juntos el `Connected` del socket y el latido.
         val vm = conLaListaViejaSinRed()

@@ -44,17 +44,67 @@ class GuardasTest {
         listOf(
             Triple("red/EnvioUnico.kt", ".callTimeout(", "el reloj del transporte: corta ANTES de tener el cuerpo completo; lo leído se entrega por alLeer y por la reanudación"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLectura)", "la lectura de la tarjeta: sin red; si vence, el cierre del folio lo da soltar (DP5)"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { blumon.renovarToken", "renovar el token: un token perdido no es evidencia, se pide otro"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.esperaRespuesta - ahora()) { venta.await() }", "la venta sigue en su async: lo que llegue tarde lo guarda guardarRespuestaTardia"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(t0 + relojes.finDelVeto - ahora()) { venta.await() }", "la lectura tardía de la venta, hija del turno (H1): el transporte ya la cortó a los 15 s y lo leído se guarda; el tope sólo cancela un puerto que nunca contesta, para no retener el turno más allá del fin del veto"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { llamada(", "conBuzon (T9): el preflight y la cancelación; lo que el transporte leyó ya está en el buzón y se clasifica aunque venza (R3-2), con el mismo plazo que la llamada"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLibreta) { listo.await() }", "conTope (S1–S3): no envuelve red ni Room, sólo la espera de un Deferred; al vencer da lo más conservador (PorConfirmar o SIN_CONFIRMAR) y lo que llega tarde no admite ni contesta nada"),
             Triple("motor/CaminoDelReverso.kt", "withTimeoutOrNull(limites.lecturaHasta - ahora() + MARGEN_DEL_RELOJ_DE_AFUERA)", "una vuelta del reverso (I2, Task 6): vence DESPUÉS de lecturaHasta, así que el transporte corta primero; lo que leyó (con su cuerpoVaciado) ya está en el buzón y se devuelve aunque venza (R3-2)"),
             Triple("servidor/ReversoDelServidorHttp.kt", "withTimeoutOrNull(espera) { credencial.renovar", "renovar el JWT tras un 401 de /resultado: la app guarda el nuevo; perderlo no pierde evidencia (v5 §2.5)"),
             Triple("servidor/ReversoDelServidorHttp.kt", "llamada.timeout().timeout(", "red de seguridad de OkHttp, del mismo largo que el reloj de quien pide"),
             Triple("servidor/ReversoDelServidorHttp.kt", "withTimeoutOrNull(espera) { enCurso() } ?: llegada.get()", "/resultado (R4-4): al vencer sale el código que llegó (r2 familia B)"),
         ),
     )
+
+    /**
+     * Task 15 (§9 y corrección #19): la venta ya no tiene turno del banco. (1) Ninguno de los nombres borrados queda en el motor,
+     * ni en un comentario. (2) Los `withTimeoutOrNull` de `MotorDeCobro.kt` son EXACTAMENTE dos: el de `conBuzon` (T9) y el de la
+     * lectura de la tarjeta. (3) En el cuerpo de las funciones de la venta (`cobrar` y los pasos 1–13, leídas por nombre) no hay
+     * `Mutex` ni candados que suspendan, y el único `withTimeoutOrNull` es el de la lectura.
+     */
+    @Test fun `el recorrido de la venta no tiene turno del banco`() {
+        val borrados = listOf(
+            "monitorDeAdmision", "admisionesEnVuelo", "lapidas", "topeDeLapidas", "turnoDelBanco", "QueHace", "queHaceElTurno",
+            "cortesSinRegistro", "conTope", "esperarCortable", "tomarElTurno", "guardarRespuestaTardia", "renovarTokenConTurno",
+        )
+        val motor = File(raiz, "motor/MotorDeCobro.kt").readLines()
+        for (archivo in listOf("motor/MotorDeCobro.kt", "motor/CaminoDelReverso.kt")) {
+            val texto = File(raiz, archivo).readText()
+            val quedan = borrados.filter { Regex("""\b$it\b""").containsMatchIn(texto) }
+            assertTrue("$archivo sigue con $quedan", quedan.isEmpty())
+        }
+        val lectura = "withTimeoutOrNull(relojes.esperaLectura)"
+        val buzon = "withTimeoutOrNull(espera) { intentar { llamada("
+        val relojes = motor.filter { "withTimeoutOrNull" in it && !it.startsWith("import ") && !it.trim().startsWith("*") && !it.trim().startsWith("//") }
+        assertEquals("los relojes que quedan: $relojes", 2, relojes.size)
+        assertTrue(relojes.toString(), relojes.any { lectura in it } && relojes.any { buzon in it })
+
+        val camino = File(raiz, "motor/CaminoDelReverso.kt").readLines()
+        val venta = listOf(
+            "cobrar", "entrar", "admitir", "conOtroDueno", "admitirConElDueno", "arrancar", "correr", "anotarLaFila",
+            "trabajoFinanciero", "antesDeSalir", "sesionLista", "iniciarSesion", "renovarElToken", "sinRetorno", "despuesDeSalir",
+            "noSalio", "cortar", "retirar",
+        ).map { it to cuerpo(motor, it) } + listOf("caminoDelReverso", "alPlazo").map { it to cuerpo(camino, it) }
+        for ((nombre, lineas) in venta) {
+            assertTrue("no encontré el cuerpo de $nombre", lineas.size > 1)
+            val prohibidas = lineas.filter { l ->
+                Regex("""\bMutex\b|\.tryLock\(|\.lock\(|withTimeout""").containsMatchIn(l) && lectura !in l
+            }
+            assertTrue("$nombre: $prohibidas", prohibidas.isEmpty())
+        }
+    }
+
+    /** Las líneas de la función [nombre] (su declaración y su cuerpo entre llaves), leída del fuente. */
+    private fun cuerpo(fuente: List<String>, nombre: String): List<String> {
+        val inicio = fuente.indexOfFirst { Regex("""\bfun (\w+\.)?$nombre\(""").containsMatchIn(it) }
+        if (inicio < 0) return emptyList()
+        var nivel = 0
+        var abrio = false
+        for (i in inicio until fuente.size) {
+            for (c in fuente[i]) {
+                if (c == '{') { nivel++; abrio = true }
+                if (c == '}') nivel--
+            }
+            if (abrio && nivel == 0) return fuente.subList(inicio, i + 1)
+        }
+        return fuente.subList(inicio, fuente.size)
+    }
 
     /**
      * Pieza 3 · fuera del lector nada parsea cuerpos de Blumon. `ReversoDelServidorHttp` lee cuerpos del SERVIDOR (no de
@@ -292,7 +342,7 @@ class GuardasTest {
         for ((nombre, cerrados) in listOf(
             "com.avoqado.cobropropio.cripto.Dukpt" to listOf("llaveDeTransaccion", "cifrarTrack2", "llaveDeDatos", "tdes", "getCEROS", "CEROS"),
             // 3ª parte (Codex r23): los `internal` que Java todavía veía.
-            "com.avoqado.cobropropio.motor.MotorDeCobro" to listOf("renovarTokenConTurno", "tokenVencido"),
+            "com.avoqado.cobropropio.motor.MotorDeCobro" to listOf("renovarElToken", "tokenVencido"),
             "com.avoqado.cobropropio.red.EnvioUnico" to listOf("getBase"),
             "com.avoqado.cobropropio.red.Respuesta\$Http" to listOf("apariciones"),
             "com.avoqado.cobropropio.blumon.TokenDeBlumon" to listOf("getValor", "valor"),

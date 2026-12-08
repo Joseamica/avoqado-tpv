@@ -37,6 +37,7 @@ import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.dominio.Solicitud
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
@@ -61,6 +62,7 @@ import com.avoqado.cobropropio.servidor.ReversoDelServidor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -213,7 +215,8 @@ class MotorDeCobroVentaTest {
 
         override suspend fun renovarToken(espera: Duration): TokenDeBlumon? {
             renovaciones++
-            return renovar()?.let { TokenDeBlumon(it, vigencia) }
+            // Task 15: como el transporte de verdad, la renovación corta sola en su `espera` (el motor ya no trae reloj afuera).
+            return withTimeoutOrNull(espera) { renovar() }?.let { TokenDeBlumon(it, vigencia) }
         }
 
         /** Task 6 (punto 5): los límites con que salió cada venta y cada vuelta del reverso. */
@@ -227,7 +230,10 @@ class MotorDeCobroVentaTest {
             val bytes = Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readByteArray()
             cuerposDeVenta += bytes
             if (sesion.token in rechazados) return http(401, "{}")
-            return conToken(sesion.token, conEco(venta(ventas.size), referenciaDe(bytes)))
+            // Task 15: como el transporte de verdad, la llamada corta sola en su `lecturaHasta` (el motor ya no tiene reloj afuera).
+            val n = ventas.size
+            val r = withTimeoutOrNull(limites.lecturaHasta - ahora()) { venta(n) } ?: return Respuesta.SinRespuesta("TIEMPO", false)
+            return conToken(sesion.token, conEco(r, referenciaDe(bytes)))
         }
 
         /** Lo que el transporte entrega al leer, de la vuelta en curso (R3-2). */
@@ -316,6 +322,10 @@ class MotorDeCobroVentaTest {
             libre()
             return cobrar(s)
         }
+
+        /** El corte de la app: llega de fuera del trabajo del folio (corre en el acto hasta su primera espera). */
+        fun cortarDesdeLaApp(s: Solicitud): Deferred<ResultadoDelCorte> =
+            prueba.async(start = CoroutineStart.UNDISPATCHED) { motor.cortar(s) }
 
         /** Task 5: espera a que el motor quede `LIBRE` (la lectura tardía o el reverso de la anterior ya no lo retienen). */
         suspend fun libre() {
@@ -550,9 +560,10 @@ class MotorDeCobroVentaTest {
         red.hay = true
 
         val cortada = solicitud()
-        motor.antesDelPuntoSinRetorno = { motor.cortar(cortada) }
+        motor.antesDelPuntoSinRetorno = { cortarDesdeLaApp(cortada) }
         sinAviso("corte antes de salir", noSalio(MotivoNoSalio.INTERRUMPIDO), cobrar(cortada).map { it.first })
         motor.antesDelPuntoSinRetorno = {}
+        libre() // el corte cancela el trabajo: la cajera sale desde la memoria y el motor se suelta al terminar su limpieza
 
         val leer = lector.resultado
         lector.resultado = { ResultadoDeLectura.Vencida(ACREDITADO) }
@@ -704,19 +715,16 @@ class MotorDeCobroVentaTest {
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
-        val r = motor.intentos.getValue(s.id)
-        assertTrue(r.retirado)
+        assertFalse(motor.intentos.containsKey(s.id)) // Task 15: terminado, sale de la memoria
         assertEquals(ResultadoParaReportar.PUDO_ENTRAR, fila(s).resultadoParaReportar)
         assertEquals(EstadoDelReporte.PENDIENTE, fila(s).reporte)
-        val historia = r.historia.value
         val publicadas = tardiasDe(s)
 
         servidor.acuse = { guardado(EstadoDelReversoEnServidor.REVERSED) }
         assertTrue(s.id in motor.recuperar())
         esperarTodo()
-        assertEquals(historia, r.historia.value)
         assertEquals(publicadas, tardiasDe(s))
-        assertEquals(PorConfirmar(s.importeCentavos), r.actual)
+        assertFalse(motor.intentos.containsKey(s.id))
         val f = fila(s)
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
         assertEquals(EstadoDelReporte.ENTREGADO, f.reporte)
@@ -725,7 +733,7 @@ class MotorDeCobroVentaTest {
 
     /**
      * Si al llegar al camino del reverso el techo ya venció, ni se compromete ni sale un reverso: lo cierra `alPlazo`. La
-     * aprobación que llega después (a los 18 s) sólo queda como evidencia: nunca se vuelve `Aprobado` ni se pierde.
+     * aprobación que llegaría a los 18 s no se lee (Task 15: el transporte corta a los 15 s); nunca se vuelve `Aprobado`.
      */
     @Test fun `con el techo ya vencido no se compromete ni sale un reverso`() = prueba(Relojes(techoDelReverso = 15_000)) {
         blumon.venta = { delay(18_000); http(200, APROBADA) } // el camino del reverso empieza a los t0 + 15 s: justo en el techo
@@ -741,7 +749,6 @@ class MotorDeCobroVentaTest {
         assertTrue(blumon.reversos.isEmpty())
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
         assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
-        assertEquals(12345L, f.evidenciaTardiaOperacion)
         assertFalse(tardiasDe(s).any { it is Aprobado })
         assertFalse(NoSeCobro in tardiasDe(s))
     }
@@ -1242,43 +1249,6 @@ class MotorDeCobroVentaTest {
     }
 
     // ───────────── Arbitraje ─────────────
-
-    @Test fun `aprobado tardio solo se guarda`() = prueba {
-        blumon.venta = { delay(18_000); http(200, APROBADA) } // llega a la mitad del reverso (T0 + 15 a T0 + 20 s)
-        blumon.reverso = { delay(5_000); http(200, REVERSADA) }
-        val s = solicitud()
-        val eventos = cobrar(s).map { it.first }
-        esperarTodo()
-        assertEquals(NoSeCobro, eventos.last())
-        assertFalse(eventos.any { it is Aprobado })
-        assertFalse(tardiasDe(s).any { it is Aprobado })
-        val f = fila(s)
-        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
-        assertEquals(12345L, f.evidenciaTardiaOperacion)
-        assertEquals("ABC123", f.evidenciaTardiaAutorizacion)
-        assertNull(f.operationNumber)
-    }
-
-    /**
-     * Tabla B, primer punto. A ya venció (15 s) y la aprobación queda guardada en la libreta ANTES del compromiso: el doble
-     * hace en ese hueco lo que hace la escucha tardía del motor (`guardarAprobacion`), de forma determinista.
-     */
-    @Test fun `aprobado antes del arbitraje no reversa`() = prueba {
-        val s = solicitud()
-        blumon.venta = {
-            delay(15_000)
-            assertEquals(com.avoqado.cobropropio.libreta.Arbitraje.Vigente, libreta.guardarAprobacion(s.id, 12345, "ABC123"))
-            http(200, APROBADA)
-        }
-        val eventos = cobrar(s).map { it.first }
-        assertTrue(RevisandoConElBanco in eventos) // sí venció A: es el arbitraje el que lo decide
-        assertEquals(APROBADO_VISA, eventos.last())
-        esperarTodo()
-        assertTrue(servidor.reportados.isEmpty())
-        assertTrue(blumon.reversos.isEmpty())
-        assertEquals(EstadoDelReverso.NINGUNO, fila(s).reverso)
-        assertEquals(EstadoDelIntento.APROBADO, fila(s).estado)
-    }
 
     @Test fun `tabla B YaResuelta ya comprometida sigue al reverso`() = prueba {
         val s = solicitud()
@@ -1796,28 +1766,12 @@ class MotorDeCobroVentaTest {
         assertNotEquals(TOKEN_INICIAL, blumon.tokensDeVenta.last())
     }
 
-    /**
-     * H1: la lectura tardía de la venta es hija del turno. A no tiene respuesta a los 15 s, su reverso entra a los 16 y su venta
-     * contesta a los 25: B no pide tarjeta antes de eso, aunque el reverso de A ya terminó.
-     */
-    @Test fun `la lectura tardia de A retiene el turno aunque su reverso ya termino`() = prueba {
-        blumon.venta = { n -> if (n == 1) { delay(25_000); http(200, APROBADA) } else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = { delay(1_000); http(200, REVERSADA) }
-        val a = solicitud()
-        val deA = prueba.async { terminal(a) }
-        prueba.advanceTimeBy(5_000)
-        val eventos = cobrarAlLiberarse(solicitud())
-        assertEquals("$eventos", PideTarjeta, eventos[1].first)
-        assertTrue("$eventos", eventos[1].second >= T0 + 25_000)
-        assertEquals(APROBADO_VISA, eventos.last().first)
-        assertEquals(NoSeCobro, deA.await())
-    }
-
-    /** H7: el corte que llega con la reserva del lector ya confirmada (antes de leer) suelta la PAX y no lee ni manda nada. */
-    @Test fun `un corte entre el turno y la confirmacion suelta el lector`() = prueba {
+    /** H7: el corte que llega mientras se confirma la reserva del lector (antes de leer) suelta la PAX y no lee ni manda nada. */
+    @Test fun `un corte mientras se confirma la reserva suelta el lector`() = prueba {
         val s = solicitud()
-        lector.alReservar = { prueba.launch { motor.cortar(s) }; true }
+        lector.alReservar = { prueba.launch { motor.cortar(s) }; delay(100); true }
         assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(s))
+        esperarTodo()
         assertEquals(listOf(s.id), lector.soltados)
         assertEquals(0, lector.lecturas)
         assertTrue(blumon.ventas.isEmpty())
@@ -2149,10 +2103,10 @@ class MotorDeCobroVentaTest {
         ganchos["cerrarHuerfana"] = { throw IllegalStateException("falla inyectada") }
         val huerfana = solicitud()
         assertEquals(PorConfirmar(huerfana.importeCentavos), terminal(huerfana))
-        // r10 (nota a s c1): los ganchos siguen tronando hasta que el `Registro` es lápida; si no, el `catch` del motor cierra
+        // r10 (nota a s c1): los ganchos siguen tronando hasta que el `Registro` termina; si no, el `catch` del motor cierra
         // la fila él solo y la prueba ya no ve el barrido.
         prueba.testScheduler.runCurrent()
-        assertEquals(true, motor.intentos[huerfana.id]?.retirado)
+        assertFalse(motor.intentos.containsKey(huerfana.id))
         ganchos.clear()
         assertEquals(EstadoDelIntento.ENVIADO, fila(huerfana).estado)
         assertEquals(EstadoDelReverso.RECLAMADO, fila(huerfana).reverso)
@@ -2335,10 +2289,10 @@ class MotorDeCobroVentaTest {
     /** Test 2, con el orden fijado: `cortar(s)` en el último instante antes del punto ⇒ `CORTADO`, cero POST, fila NO_SALIO. */
     @Test fun `cortar justo antes del punto de no retorno nunca deja salir la venta`() = prueba {
         val s = solicitud()
-        var corte: ResultadoDelCorte? = null
-        motor.antesDelPuntoSinRetorno = { corte = motor.cortar(s) }
+        var corte: Deferred<ResultadoDelCorte>? = null
+        motor.antesDelPuntoSinRetorno = { corte = cortarDesdeLaApp(s) }
         assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(s))
-        assertEquals(ResultadoDelCorte.CORTADO, corte)
+        assertEquals(ResultadoDelCorte.CORTADO, corte!!.await())
         assertTrue(blumon.ventas.isEmpty())
         assertEquals(EstadoDelIntento.NO_SALIO, fila(s).estado)
         assertTrue(fila(s).cortarAntesDeSalir)
@@ -2422,18 +2376,6 @@ class MotorDeCobroVentaTest {
         assertEquals(2, blumon.inits) // con `false` no se renueva otra vez
     }
 
-    /** Arreglos 2: `renewKey: true` en la respuesta TARDÍA de la venta (después del arbitraje) también pide llaves nuevas. */
-    @Test fun `renewKey true en la respuesta tardia pide llaves nuevas`() = prueba {
-        blumon.venta = { delay(20_000); http(200, APROBADA.replace("\"simulation\"", "\"renewKey\":true,\"simulation\"")) }
-        terminal(solicitud())
-        esperarTodo()
-        assertEquals(1, blumon.inits)
-        salto += 60_000 // pasado el veto de la primera venta
-        blumon.venta = { delay(1_000); http(200, APROBADA) }
-        assertEquals(APROBADO_VISA, terminal(solicitud()))
-        assertEquals(2, blumon.inits)
-    }
-
     /** Arreglos 2: `renewKey: true` en la respuesta del REVERSO también pide llaves nuevas. */
     @Test fun `renewKey true en el reverso pide llaves nuevas`() = prueba {
         blumon.venta = { delay(1_000); http(500, "{}") }
@@ -2503,20 +2445,6 @@ class MotorDeCobroVentaTest {
     }
 
     // ───────────── Codex rama r2 · Familia D: hechos tardíos por un solo embudo ─────────────
-
-    /** R2-3: un aprobado parcial que llega después del arbitraje deja su folio y su importe como evidencia; el estado no cambia. */
-    @Test fun `un parcial tardio guarda su folio y su importe como evidencia`() = prueba {
-        blumon.venta = { delay(20_000); http(200, PARCIAL) }
-        val s = solicitud()
-        assertEquals(NoSeCobro, terminal(s))
-        esperarTodo()
-        val f = fila(s)
-        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
-        assertEquals(777L, f.evidenciaTardiaOperacion)
-        assertEquals(50L, f.parcialImporteCentavos)
-        assertNull(f.parcialOperacion) // el de a tiempo queda vacío: éste llegó tarde
-        assertNull(f.evidenciaTardiaAutorizacion)
-    }
 
     /**
      * Un solo embudo: el desenlace tardío de un intento vivo (bloque S: el `REVERSADA` que llega después de soltar a la cajera)
@@ -2613,16 +2541,16 @@ class MotorDeCobroVentaTest {
         assertEquals(0, lector.lecturas)
     }
 
-    /** Test 8: con la libreta detenida, `SIN_CONFIRMAR` a los `esperaLibreta`; el intento ya no envía y la fila queda NO_SALIO. */
+    /** Test 8 (Task 15): si el veto no se puede escribir, `SIN_CONFIRMAR` en el acto; el intento ya no envía y la fila queda NO_SALIO. */
     @Test fun `cortar con la libreta detenida dice SIN_CONFIRMAR y la venta no sale`() = prueba {
         lector.demora = 10_000
         val s = solicitud()
         val visto = prueba.async { terminal(s) }
         prueba.advanceTimeBy(500)
-        motor.antesDeVetar = { delay(60_000) }
+        motor.antesDeVetar = { throw IllegalStateException("Room tronó") }
         val inicio = prueba.currentTime
         assertEquals(ResultadoDelCorte.SIN_CONFIRMAR, motor.cortar(s))
-        assertEquals(inicio + Relojes().esperaLibreta, prueba.currentTime)
+        assertEquals(inicio, prueba.currentTime)
         assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), visto.await())
         esperarTodo()
         assertTrue(blumon.ventas.isEmpty())
@@ -2654,7 +2582,7 @@ class MotorDeCobroVentaTest {
         assertTrue(eventos.none { it.first is NoSalioAlBanco })
         esperarTodo()
         assertEquals(EstadoDelIntento.NO_SALIO, fila(s).estado) // `cerrarSinFinal` escribió el veto: el folio queda cerrado
-        assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), motor.intentos[s.id]?.actual)
+        assertFalse(motor.intentos.containsKey(s.id))
         assertTrue(blumon.ventas.isEmpty())
     }
 
@@ -2686,7 +2614,7 @@ class MotorDeCobroVentaTest {
      * de Y (X no está), lee la fila de X —`ANOTADO` o «sin fila»— y se detiene; Y termina, X entra, envía, aprueba y se retira;
      * T decide ⇒ `Aprobado` desde X. Un solo POST de X.
      */
-    @Test fun `una lectura vieja nunca se usa si el folio corrio mientras tanto`() = prueba(Relojes(esperaLibreta = 60_000)) {
+    @Test fun `una lectura vieja nunca se usa si el folio corrio mientras tanto`() = prueba {
         for (conAnotado in listOf(true, false)) {
             val deY = prueba.async { terminal(solicitud()) }
             prueba.testScheduler.runCurrent() // Y toma el motor
@@ -2699,7 +2627,10 @@ class MotorDeCobroVentaTest {
                     if (conAnotado) while (libreta.buscar(s.id)?.estado != EstadoDelIntento.ANOTADO) delay(50)
                 }
             }
-            motor.despuesDeBuscar = { if (currentCoroutineContext()[Job] === deT) { foto = libreta.buscar(s.id)?.estado; delay(4_000) } }
+            var primera = true
+            motor.despuesDeBuscar = {
+                if (currentCoroutineContext()[Job] === deT && primera) { primera = false; foto = libreta.buscar(s.id)?.estado; delay(4_000) }
+            }
             val t = prueba.async { cobrar(s).map { it.first } }
             prueba.advanceTimeBy(100)
             assertEquals(APROBADO_VISA, cobrarAlLiberarse(s).last().first) // X entra después de la primera mirada de T
@@ -2710,45 +2641,23 @@ class MotorDeCobroVentaTest {
         assertEquals(4, blumon.ventas.size)
     }
 
-    /** Test 14 (regla M): la venta terminó y se retiró; con la libreta detenida, reabrir el folio contesta al instante. */
-    @Test fun `reabrir una venta terminada con Room detenido contesta al instante`() = prueba {
-        val s = solicitud()
-        assertEquals(APROBADO_VISA, terminal(s))
-        esperarTodo()
-        motor.antesDeBuscar = { delay(60_000) }
-        val antes = prueba.currentTime
-        assertEquals(APROBADO_VISA to antes, cobrar(s).last())
-    }
-
     /**
-     * Test 15 con un solo dueño (Task 5): B llega primero y toma el motor, pero su mirada se detiene; A, del MISMO folio, espera
-     * la admisión de B (no lee por su cuenta). B se rinde a los `esperaLibreta` con `PorConfirmar`, sin registrar nada, y A
-     * arranca entonces. Un solo POST.
+     * Test 15 con un solo dueño (Task 5; Task 15 sin tope): B llega primero y toma el motor, pero su mirada tarda; A, del MISMO
+     * folio, espera la admisión de B (no lee por su cuenta) y se adjunta a su intento. Un solo POST y el mismo final.
      */
-    @Test fun `un reenganche espera la primera mirada a lo mas su tope y luego arranca`() = prueba {
-        blumon.venta = SILENCIO
+    @Test fun `un reenganche espera la primera mirada y se adjunta`() = prueba {
         val s = solicitud()
-        var deB: Job? = null
-        motor.antesDeBuscar = { id -> if (id == s.id && deB == null) { deB = currentCoroutineContext()[Job]; delay(600_000) } }
+        var lecturas = 0
+        motor.antesDeBuscar = { id -> if (id == s.id) { lecturas++; delay(10_000) } }
         val b = prueba.async { cobrar(s) }
         prueba.advanceTimeBy(100)
         val a = prueba.async { cobrar(s) }
         val (eventosA, eventosB) = a.await() to b.await()
-        assertEquals(listOf(PorConfirmar(s.importeCentavos) to Relojes().esperaLibreta), eventosB)
-        assertEquals(Iniciado(s.id, identidad, Operacion.VENTA, s.importeCentavos) to Relojes().esperaLibreta, eventosA.first())
-        assertTrue(eventosA.last().first.esTerminal)
+        assertEquals(1, lecturas)
+        assertEquals(Iniciado(s.id, identidad, Operacion.VENTA, s.importeCentavos) to 10_000L, eventosA.first())
+        assertEquals(APROBADO_VISA, eventosA.last().first)
+        assertEquals(eventosB.last(), eventosA.last())
         assertEquals(1, blumon.ventas.size)
-    }
-
-    /** Test 16: folio de otro proceso con la libreta detenida ⇒ `PorConfirmar` a los `esperaLibreta`; nada se registra. */
-    @Test fun `folio de otro proceso con Room detenido da por confirmar al tope`() = prueba {
-        val s = solicitud()
-        filaDirecta(s) { it.copy(estado = EstadoDelIntento.APROBADO, operationNumber = 55, procesoId = "otro-proceso") }
-        motor.antesDeBuscar = { delay(60_000) }
-        assertEquals(PorConfirmar(s.importeCentavos) to Relojes().esperaLibreta, cobrar(s).last())
-        esperarTodo() // la lectura por fin termina y no admite nada
-        assertTrue(motor.intentos.isEmpty())
-        assertTrue(blumon.ventas.isEmpty())
     }
 
     /** Test 17 (v2-3): una lectura que truena no cancela `fondo` (un `Job` normal): otra venta viva sigue y termina bien. */
@@ -2762,54 +2671,6 @@ class MotorDeCobroVentaTest {
         assertEquals(APROBADO_VISA, v.await())
         assertTrue(fondo.isActive)
         assertFalse(motor.intentos.containsKey(consulta.id))
-    }
-
-    /** Test 18: con el tope en 2, la tercera venta borra la lápida más vieja, y ese folio se contesta desde su fila. */
-    @Test fun `el tope de lapidas borra la mas vieja y su folio se contesta de la fila`() = prueba {
-        motor.topeDeLapidas = 2
-        val ventas = List(3) { solicitud() }
-        for (s in ventas) assertEquals(APROBADO_VISA, terminal(s))
-        esperarTodo()
-        assertEquals(ventas.drop(1).map { it.id }.toSet(), motor.intentos.keys.toSet())
-        motor.antesDeBuscar = { delay(1_000) } // así se nota quién va a Room
-        val inicio = prueba.currentTime
-        assertEquals(APROBADO_VISA to inicio + 1_000, cobrar(ventas[0]).last()) // de la fila
-        assertEquals(APROBADO_VISA to inicio + 1_000, cobrar(ventas[1]).last()) // de la lápida, sin esperar
-    }
-
-    /**
-     * Test 22 (v3-1): con el tope en 1, T (que consulta con el motor de Y: Task 5) queda detenido con su foto `ANOTADO` de X; X
-     * aprueba y se retira, y otra venta se retira después ⇒ la lápida de X no se borra mientras T está en vuelo, y T contesta
-     * `Aprobado`. Después el tope alcanza.
-     */
-    @Test fun `ninguna lapida se borra con una admision en vuelo`() = prueba(Relojes(esperaLibreta = 60_000)) {
-        motor.topeDeLapidas = 1
-        val deY = prueba.async { terminal(solicitud()) }
-        prueba.testScheduler.runCurrent() // Y toma el motor
-        val x = solicitud()
-        var deT: Job? = null
-        var foto: EstadoDelIntento? = null
-        val sigue = CompletableDeferred<Unit>()
-        motor.antesDeBuscar = { id ->
-            if (id == x.id && deT == null) {
-                deT = currentCoroutineContext()[Job]
-                while (libreta.buscar(x.id)?.estado != EstadoDelIntento.ANOTADO) delay(50)
-            }
-        }
-        motor.despuesDeBuscar = { if (currentCoroutineContext()[Job] === deT) { foto = libreta.buscar(x.id)?.estado; sigue.await() } }
-        val t = prueba.async { cobrar(x).map { it.first } }
-        prueba.advanceTimeBy(100)
-        assertEquals(APROBADO_VISA, cobrarAlLiberarse(x).last().first) // X: alta, envía, aprueba y se retira
-        assertEquals(APROBADO_VISA, deY.await())
-        assertEquals(APROBADO_VISA, terminal(solicitud())) // otra venta se retira con T todavía en vuelo
-        sigue.complete(Unit)
-        assertEquals(EstadoDelIntento.ANOTADO, foto)
-        assertEquals(APROBADO_VISA, t.await().last())
-        assertEquals(3, blumon.ventas.size)
-        esperarTodo()
-        assertEquals(APROBADO_VISA, terminal(solicitud())) // sin admisiones en vuelo, el tope blando se pone al día
-        esperarTodo()
-        assertEquals(1, motor.intentos.size)
     }
 
     /**
@@ -2845,72 +2706,37 @@ class MotorDeCobroVentaTest {
     }
 
     /**
-     * H2 (antes test 24): `cortar` ve el mapa vacío y deja el veto en memoria antes de escribir el durable; el alta del mismo
-     * folio nace cortada y no manda nada.
+     * H2 (antes test 24; Task 15): `cortar` ve el motor libre (ni `Registro` ni dueño de ese folio): no hay veto en memoria, lo
+     * arbitra la fila. Si el veto durable tarda y el alta pasa el punto antes, el corte dice `YA_SALIO`, nunca `CORTADO` con un
+     * POST; si el veto llega antes del envío, `CORTADO` y nada sale.
      */
-    @Test fun `cortar antes del alta gana aunque el veto durable tarde`() = prueba {
+    @Test fun `cortar sin registro lo arbitra la fila aunque el veto durable tarde`() = prueba {
         blumon.venta = SILENCIO
         val s = solicitud()
-        motor.antesDeVetar = { delay(T0 + 500) } // mientras, el alta anota
+        motor.antesDeVetar = { delay(T0 + 500) } // mientras, el alta anota y sale
         val corte = prueba.async { motor.cortar(s) }
         prueba.advanceTimeBy(100)
         val venta = prueba.async { terminal(s) }
-        assertEquals(ResultadoDelCorte.CORTADO, corte.await())
-        assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), venta.await())
-        assertTrue(blumon.ventas.isEmpty())
-        assertEquals(0, lector.lecturas)
+        assertEquals(ResultadoDelCorte.YA_SALIO, corte.await())
+        venta.await()
+        assertEquals(1, blumon.ventas.size)
+
+        libre()
+        val otra = solicitud()
+        motor.antesDeVetar = { delay(200) }
+        val corteOtra = prueba.async { motor.cortar(otra) }
+        prueba.advanceTimeBy(100)
+        motor.antesDelPuntoSinRetorno = { delay(1_000) } // el veto llega antes del envío
+        assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(otra))
+        assertEquals(ResultadoDelCorte.CORTADO, corteOtra.await())
+        assertEquals(1, blumon.ventas.size)
+        motor.antesDelPuntoSinRetorno = {}
         // Una fila ENVIADO de otro proceso: aquí no hay intento ⇒ SIN_INTENTO_VIVO, y la app sigue consultando el folio.
         motor.antesDeVetar = {}
         val ajena = solicitud()
         filaDirecta(ajena) { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0, procesoId = "otro-proceso") }
         assertEquals(ResultadoDelCorte.SIN_INTENTO_VIVO, motor.cortar(ajena))
         assertEquals(EstadoDelIntento.ENVIADO, fila(ajena).estado)
-    }
-
-    /**
-     * Test 25 (cambiado en r10, R10-1; bloque S): el `REVERSADA` de A se guarda, pero la fila no se puede leer justo después (una
-     * falla pasajera de Room): ni el motor ni su `catch` publican el definitivo y A queda como lápida en duda. La PRIMERA
-     * reapertura da `PorConfirmar` al instante y dispara UN refresco en `fondo` (aunque se reabra otra vez mientras corre); al
-     * terminar, `NoSeCobro` sale por `resolucionesTardias` y la SIGUIENTE reapertura da `NoSeCobro`.
-     */
-    @Test fun `una lapida en duda contesta ya y se refresca de la fila en fondo`() = prueba {
-        blumon.venta = SILENCIO
-        val a = solicitud()
-        ganchos["cerrarVuelta"] = { danar(a, "NO_SE_COBRO") } // dentro de la transacción del REVERSADA
-        assertEquals(PorConfirmar(a.importeCentavos), terminal(a))
-        prueba.advanceTimeBy(1_000)
-        assertEquals(true, motor.intentos[a.id]?.retirado)
-        ganchos.clear()
-        db.openHelper.writableDatabase.execSQL("UPDATE intentos SET operationNumber = NULL WHERE attemptId = ?", arrayOf(a.id.valor))
-        assertEquals(EstadoDelIntento.NO_SE_COBRO, fila(a).estado) // Room se recuperó: el definitivo está guardado
-        assertEquals(PorConfirmar(a.importeCentavos), motor.intentos[a.id]?.actual)
-
-        var lecturas = 0
-        motor.antesDeBuscar = { id -> if (id == a.id) { lecturas++; delay(10_000) } } // Room lento
-        val inicio = prueba.currentTime
-        assertEquals(listOf<EventoDeCobro>(PorConfirmar(a.importeCentavos)), cobrar(a).map { it.first })
-        assertEquals(inicio, prueba.currentTime) // nadie esperó a Room
-        prueba.advanceTimeBy(1_000)
-        assertEquals(listOf<EventoDeCobro>(PorConfirmar(a.importeCentavos)), cobrar(a).map { it.first }) // otra reapertura
-        assertFalse(NoSeCobro in tardiasDe(a))
-        prueba.advanceTimeBy(10_000) // el refresco termina
-        assertEquals(1, lecturas) // a lo más un refresco en vuelo por lápida
-        assertTrue(NoSeCobro in tardiasDe(a))
-        assertEquals(NoSeCobro, motor.intentos[a.id]?.actual)
-        assertEquals(listOf<EventoDeCobro>(NoSeCobro), cobrar(a).map { it.first })
-    }
-
-    /** R10-1: volver a escuchar un intento que se retiró en `PorConfirmar`, con la libreta detenida ⇒ `PorConfirmar` sin esperar. */
-    @Test fun `reabrir una lapida en duda con Room detenido contesta al instante`() = prueba {
-        blumon.venta = CORTE_DEL_TRANSPORTE
-        blumon.reverso = { delay(1_000); http(200, error("TX_007")) } // Blumon rechaza el reverso: queda en duda (tabla D)
-        val s = solicitud()
-        val ultimo = cobrar(s).last()
-        assertEquals(PorConfirmar(s.importeCentavos), ultimo.first)
-        prueba.testScheduler.runCurrent()
-        assertEquals(true, motor.intentos[s.id]?.retirado)
-        motor.antesDeBuscar = { delay(60_000) }
-        assertEquals(ultimo, cobrar(s).last()) // 0 ms después del retiro
     }
 
     /**
@@ -2934,7 +2760,7 @@ class MotorDeCobroVentaTest {
         vetado.complete(Unit)
         assertEquals(PorConfirmar(s.importeCentavos), visto.await().last())
         esperarTodo()
-        assertEquals(EventoDeCobro.ContratoDistinto, motor.intentos[s.id]?.actual) // a quien observa, sí
+        assertFalse(motor.intentos.containsKey(s.id))
         oyente.cancel()
         assertTrue("$avisos", PorConfirmar(s.importeCentavos) in avisos) // el escucha sí oye
         assertTrue("$avisos", avisos.none { it == EventoDeCobro.ContratoDistinto })
@@ -2948,7 +2774,7 @@ class MotorDeCobroVentaTest {
         assertEquals(PorConfirmar(s.importeCentavos) to 0L, cobrar(s).last())
         esperarTodo()
         assertEquals(EstadoDelIntento.NO_SALIO, fila(s).estado)
-        assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), motor.intentos[s.id]?.actual)
+        assertFalse(motor.intentos.containsKey(s.id))
         assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(s))
         assertTrue(blumon.ventas.isEmpty())
     }
@@ -2962,21 +2788,6 @@ class MotorDeCobroVentaTest {
         danar(s, "APROBADO")
         assertEquals(listOf<EventoDeCobro>(PorConfirmar(s.importeCentavos)), cobrar(s).map { it.first })
         assertEquals(0, lector.lecturas)
-    }
-
-    /** 2 · La reconsulta de un intento que sigue en memoria (una lápida en duda): el refresco desde la fila no publica nada. */
-    @Test fun `la reconsulta en memoria de una fila que no pasa la validacion no publica un desenlace`() = prueba {
-        blumon.venta = CORTE_DEL_TRANSPORTE
-        blumon.reverso = { delay(1_000); http(200, error("TX_007")) } // Blumon rechaza el reverso: queda en duda (tabla D)
-        val s = solicitud()
-        assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
-        prueba.advanceTimeBy(1_000)
-        assertEquals(true, motor.intentos[s.id]?.retirado)
-        danar(s, "APROBADO")
-        assertEquals(listOf<EventoDeCobro>(PorConfirmar(s.importeCentavos)), cobrar(s).map { it.first }) // dispara el refresco
-        prueba.advanceTimeBy(1_000)
-        assertTrue(tardiasDe(s).none { it is Aprobado })
-        assertEquals(PorConfirmar(s.importeCentavos), motor.intentos[s.id]?.actual)
     }
 
     /** 3 · Codex r4 #2, salida «evento»: una fila APROBADO sin folio bancario ni id de pago nunca da «Aprobado». */

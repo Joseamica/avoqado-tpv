@@ -26,7 +26,6 @@ import java.io.InterruptedIOException
 import java.net.Proxy
 import java.security.KeyStore
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
@@ -100,6 +99,12 @@ internal class EnvioUnico internal constructor(
     private val ahora: () -> Long,
     internal val confianzaDePrueba: X509TrustManager?,
     private val dns: Dns,
+    /**
+     * Task 15: dónde corren los vigías de los plazos: `(enMs, accion)` programa [accion] a [enMs] y devuelve cómo cancelarla.
+     * Producción usa [DE_PARED] (el hilo `envio-unico-vigia`, reloj de pared); una prueba con reloj virtual pasa uno de ese reloj,
+     * el mismo de [ahora].
+     */
+    internal val programar: (enMs: Long, accion: () -> Unit) -> () -> Unit = DE_PARED,
 ) {
     constructor(endpoints: Endpoints, ahora: () -> Long) : this(endpoints, ahora, null, Dns.SYSTEM)
 
@@ -203,10 +208,10 @@ internal class EnvioUnico internal constructor(
         return suspendCancellableCoroutine { cont ->
             val entregada = AtomicBoolean(false)
             val respondio = AtomicBoolean(false)
-            val vigias = mutableListOf<ScheduledFuture<*>>()
+            val vigias = mutableListOf<() -> Unit>()
             fun entregar(r: Respuesta) {
                 if (!entregada.compareAndSet(false, true)) return // los vigías y OkHttp nunca entregan dos veces
-                synchronized(vigias) { vigias.forEach { it.cancel(false) } }
+                synchronized(vigias) { vigias.forEach { it() } }
                 // C5: lo que midió el emisor, con la MISMA evidencia que la respuesta (sólo pruebas; producción no lo pasa).
                 runCatching { alTerminarEnvio(EnvioObservado(medidor.bytesEscritos.get(), r.cuerpoVaciado)) }
                 runCatching { alLeer(r) } // nunca deja a la corrutina sin reanudar
@@ -218,17 +223,17 @@ internal class EnvioUnico internal constructor(
             // no `NoEnviada`: la vuelta siguiente todavía puede salir); otro a `lecturaHasta` (el de `callTimeout`), para TODA
             // petición (también token, `init` y llaves: la calentada suelta el candado a su plazo), si todavía no llegó respuesta.
             fun vigia(enMs: Long, cortar: () -> Boolean) = synchronized(vigias) {
-                vigias += VIGIA.schedule({
+                vigias += programar(enMs.coerceAtLeast(0)) {
                     if (cortar()) {
                         llamada.cancel()
                         entregar(corte(InterruptedIOException("plazo"), medidor))
                     }
-                }, enMs.coerceAtLeast(0), TimeUnit.MILLISECONDS)
+                }
             }
             vigia(limites.cuerpoCompletoAntesDe - ahora()) { medidor.cortar() }
             vigia(limites.lecturaHasta - ahora()) { !respondio.get() }
             cont.invokeOnCancellation {
-                synchronized(vigias) { vigias.forEach { it.cancel(false) } }
+                synchronized(vigias) { vigias.forEach { it() } }
                 llamada.cancel()
             }
             llamada.enqueue(object : Callback {
@@ -294,6 +299,12 @@ internal class EnvioUnico internal constructor(
     private companion object {
         /** Un solo hilo para todos los vigías de los plazos: sólo corta llamadas, nunca espera red. */
         val VIGIA = Executors.newSingleThreadScheduledExecutor { Thread(it, "envio-unico-vigia").apply { isDaemon = true } }
+
+        /** Los vigías de producción: en [VIGIA], con reloj de pared; cancelar no interrumpe un vigía que ya corre. */
+        val DE_PARED: (Long, () -> Unit) -> () -> Unit = { enMs, accion ->
+            val f = VIGIA.schedule(Runnable { accion() }, enMs, TimeUnit.MILLISECONDS)
+            ({ f.cancel(false); Unit })
+        }
         const val CONEXION_MS = 3_000L
         const val LIMITE_DEL_CUERPO = 64L * 1024
         val RUTAS_DEL_CORE = Regex(

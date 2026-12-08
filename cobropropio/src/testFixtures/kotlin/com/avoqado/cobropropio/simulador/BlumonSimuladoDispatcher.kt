@@ -89,6 +89,12 @@ public class BlumonSimuladoDispatcher(
      */
     @Volatile var alRecibirVenta: (folio: String) -> Unit = {}
 
+    /**
+     * Task 15: corre con el folio de cada reverso que llega, con su cuerpo ya leído y ANTES de contestarlo (hilo del servidor
+     * simulado). Una prueba lo detiene aquí para tener la vuelta en vuelo ya en lectura, donde su vigía del cuerpo ya no corta.
+     */
+    @Volatile var antesDeContestarReverso: (folio: String) -> Unit = {}
+
     /** Las peticiones a [ruta] (de [id], si se da). [CANCELACION] cuenta las de cualquier folio. */
     fun pedidas(ruta: String, id: AttemptId? = null) = registro.value.filter { it.de(ruta, id) }
 
@@ -125,6 +131,7 @@ public class BlumonSimuladoDispatcher(
             else -> ventaDelFolio?.escenario
         }
         if (ruta == VENTA && reference != null) alRecibirVenta(reference)
+        if (ruta == REVERSO && reference != null) antesDeContestarReverso(reference)
         registro.update { it + Pedida(ruta, reference, escenario) }
         return when {
             ruta == TOKEN -> json(JsonObject().apply { addProperty("access_token", token) })

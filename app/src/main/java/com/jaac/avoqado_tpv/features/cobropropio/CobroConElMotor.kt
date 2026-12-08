@@ -94,7 +94,7 @@ private const val PLAZO_MS = 60_000L
 /** Una lectura (la libreta o el ledger): la pantalla la espera a lo más esto, y la de la libreta se repite una vez por segundo. */
 private const val LECTURA_MS = 1_000L
 
-/** El corte del motor: `esperaLibreta` (5 s) + 1. */
+/** El corte del motor: la pantalla espera su veto durable a lo más esto (el motor ya no trae tope propio, Task 15). */
 private const val CORTE_MS = 6_000L
 
 /** E4: hasta aquí espera el informe del lector y reintenta su cierre pendiente, cada [REINTENTO_DEL_CIERRE_MS]. */

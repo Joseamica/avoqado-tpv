@@ -53,7 +53,9 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -61,6 +63,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -166,8 +169,10 @@ class MotorDeCobroCancelacionTest {
 
         override suspend fun renovarToken(espera: Duration): TokenDeBlumon? = TokenDeBlumon("token-2")
 
+        // Task 15: como el transporte de verdad, la llamada corta sola en su `lecturaHasta` (el motor ya no tiene reloj afuera).
         override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta =
-            conEco(venta(), referenciaDe(cuerpo))
+            kotlinx.coroutines.withTimeoutOrNull(limites.lecturaHasta - ahora()) { conEco(venta(), referenciaDe(cuerpo)) }
+                ?: Respuesta.SinRespuesta("TIEMPO", false)
 
         override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             reversos++
@@ -243,6 +248,10 @@ class MotorDeCobroCancelacionTest {
         }
 
         fun cancelacionDe(v: SolicitudDeVenta, venue: String = v.venueId) = SolicitudDeCancelacion(AttemptId.nuevo(), venue, v.id)
+
+        /** El corte de la app: llega de fuera del trabajo del folio (corre en el acto hasta su primera espera). */
+        fun cortarDesdeLaApp(c: SolicitudDeCancelacion): Deferred<ResultadoDelCorte> =
+            prueba.async(start = CoroutineStart.UNDISPATCHED) { motor.cortar(c) }
 
         fun fila(id: AttemptId): IntentoEntity = requireNotNull(libreta.buscar(id))
 
@@ -799,10 +808,10 @@ class MotorDeCobroCancelacionTest {
     @Test fun `cortar antes del punto no cancela`() = prueba {
         val v = ventaAprobada()
         val c = cancelacionDe(v)
-        var corte: ResultadoDelCorte? = null
-        motor.antesDelPuntoSinRetorno = { corte = motor.cortar(c) }
+        var corte: Deferred<ResultadoDelCorte>? = null
+        motor.antesDelPuntoSinRetorno = { corte = cortarDesdeLaApp(c) }
         assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(c))
-        assertEquals(ResultadoDelCorte.CORTADO, corte)
+        assertEquals(ResultadoDelCorte.CORTADO, corte!!.await())
         assertTrue(blumon.cancelaciones.isEmpty())
         assertEquals(EstadoDelIntento.NO_SALIO, fila(c.id).estado)
         assertTrue(fila(c.id).cortarAntesDeSalir)
@@ -810,15 +819,15 @@ class MotorDeCobroCancelacionTest {
         assertEquals(listOf(noSalio(MotivoNoSalio.INTERRUMPIDO)), tardiasDe(c.id))
     }
 
-    /** El punto de no retorno en memoria: el veto de `cortar` se atora en Room (SIN_CONFIRMAR) y aun así la cancelación no sale. */
+    /** El punto de no retorno en memoria: el veto de `cortar` no entra en Room (SIN_CONFIRMAR) y aun así la cancelación no sale. */
     @Test fun `cortar con la libreta detenida no deja salir la cancelacion`() = prueba {
         val v = ventaAprobada()
         val c = cancelacionDe(v)
-        var corte: ResultadoDelCorte? = null
-        motor.antesDeVetar = { delay(60_000) }
-        motor.antesDelPuntoSinRetorno = { corte = motor.cortar(c) }
+        var corte: Deferred<ResultadoDelCorte>? = null
+        motor.antesDeVetar = { throw IllegalStateException("Room tronó") }
+        motor.antesDelPuntoSinRetorno = { corte = cortarDesdeLaApp(c) }
         assertEquals(noSalio(MotivoNoSalio.INTERRUMPIDO), terminal(c))
-        assertEquals(ResultadoDelCorte.SIN_CONFIRMAR, corte)
+        assertEquals(ResultadoDelCorte.SIN_CONFIRMAR, corte!!.await())
         esperarTodo()
         assertTrue(blumon.cancelaciones.isEmpty())
         assertEquals(EstadoDelIntento.NO_SALIO, fila(c.id).estado)
@@ -938,6 +947,30 @@ class MotorDeCobroCancelacionTest {
         assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
         assertEquals(Cancelada(22222), tardiasDe(c.id).last())
         assertEquals(listOf<EventoDeCobro>(Cancelada(22222)), motor.cancelar(c).toList())
+    }
+
+    /**
+     * Task 15 (corrección #19): el transporte lee la respuesta antes de `peorCasoCajera`, pero la corrutina de la llamada se reanuda
+     * DESPUÉS del plazo (el reloj de afuera ya venció). `conBuzon` clasifica lo que llegó, igual que en `67b2df20`.
+     */
+    @Test fun `T9 con respuesta a tiempo y corrutina reanudada tarde`() = prueba {
+        val v = ventaAprobada()
+        var leida = -1L
+        blumon.cancelacion = {
+            delay(1_000)
+            blumon.alLeer(http(200, CANCELADA))
+            leida = prueba.currentTime
+            withContext(NonCancellable) { delay(CAJERA + 5_000) } // la reanudación llega pasado el plazo
+            http(200, CANCELADA)
+        }
+        val c = cancelacionDe(v)
+        cancelar(c)
+        esperarTodo()
+        assertTrue("leída antes del plazo", leida in 0 until prueba.currentTime && blumon.cancelaciones.single().second + CAJERA > leida)
+        assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
+        assertEquals(Cancelada(22222), tardiasDe(c.id).last())
+        assertEquals(listOf<EventoDeCobro>(Cancelada(22222)), motor.cancelar(c).toList())
+        assertEquals(0, blumon.reversos)
     }
 
     @Test fun `Cancelada sin eco es NoSe`() = prueba {

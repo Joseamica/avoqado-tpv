@@ -51,6 +51,18 @@ class EnvioUnicoTest {
 
     @After fun cerrar() = server.shutdown()
 
+    /**
+     * Task 15: sin programador (producción), los vigías de los plazos corren en el hilo `envio-unico-vigia` con reloj de pared:
+     * con `ahora` congelado en 0, el vigía igual dispara al pasar su plazo real.
+     */
+    @Test fun `los vigias de produccion van en su hilo con reloj de pared`() {
+        val hilo = CompletableFuture<String>()
+        val inicio = System.nanoTime()
+        EnvioUnico(endpoints(server.port)) { 0L }.programar(50) { hilo.complete(Thread.currentThread().name) }
+        assertEquals("envio-unico-vigia", hilo.get(5, TimeUnit.SECONDS))
+        assertTrue("esperó su plazo de pared", System.nanoTime() - inicio >= 50_000_000L)
+    }
+
     private fun endpoints(puerto: Int) = Endpoints("https://localhost:$puerto/oauth/token", "https://localhost:$puerto/")
     private fun envio(puerto: Int = server.port, dns: Dns = dnsFijo, reloj: () -> Long = ahora) =
         EnvioUnico(endpoints(puerto), reloj, delCliente.trustManager, dns)

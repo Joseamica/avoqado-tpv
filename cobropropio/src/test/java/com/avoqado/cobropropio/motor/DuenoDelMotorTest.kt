@@ -150,7 +150,6 @@ class DuenoDelMotorTest {
     }
 
     @Test fun `folio terminado consultado con otro dueno contesta su final`() = prueba {
-        motor.topeDeLapidas = 0 // su lápida sale de la memoria: sólo queda su fila
         val terminado = solicitud()
         val final = cobrar(terminado).last()
         assertTrue(final is Aprobado)

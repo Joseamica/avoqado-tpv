@@ -27,6 +27,8 @@ import com.avoqado.cobropropio.servidor.ReversoDelServidorHttp
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.mockwebserver.MockWebServer
@@ -49,7 +51,8 @@ import kotlin.time.Duration
 /**
  * El MISMO motor que arma `crearMotorDeCobro`, con la pila real: `ClienteBlumon` + `EnvioUnico` con TLS de prueba contra
  * [urlDeBlumon], y `ReversoDelServidorHttp` + `ColaDeResultados` contra [urlDelServidor]. El reloj ([ahora], [relojDePared]),
- * el ejecutor ([fondo]) y la libreta los pone la prueba. Los relojes son los de producción.
+ * el ejecutor ([fondo], cuyo `delay` debe ser el reloj de [ahora]: ahí corren los vigías del transporte) y la libreta los pone
+ * la prueba. Los relojes son los de producción.
  *
  * El DNS de Blumon sólo conoce `localhost` (127.0.0.1); cualquier otro nombre truena. [alResolver] ve cada nombre que se
  * pidió, para comprobar que nada sale a otro host. [alTerminarReverso] (Task 3, C5) ve lo que el emisor midió de cada vuelta
@@ -81,7 +84,13 @@ public fun crearMotorDeCobroParaPruebas(
             return listOf(Local.IPV4)
         }
     }
-    val envio = EnvioUnico(endpoints, ahora, PilaDePrueba.DEL_CLIENTE.trustManager, dns).apply {
+    // Task 15: los vigías de los plazos del transporte corren en el reloj de [fondo], que es el de [ahora]: un silencio vence
+    // cuando la prueba avanza el reloj, no a los 15 s de pared.
+    val vigias: (Long, () -> Unit) -> () -> Unit = { enMs, accion ->
+        val j = fondo.launch { delay(enMs); accion() }
+        ({ j.cancel() })
+    }
+    val envio = EnvioUnico(endpoints, ahora, PilaDePrueba.DEL_CLIENTE.trustManager, dns, vigias).apply {
         ganchoAntesDeEscribir = antesDeEscribir
         ganchoDelVaciado = alVaciar
     }

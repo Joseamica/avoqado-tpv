@@ -14,8 +14,6 @@ internal data class Relojes(
     val pausaEntreReversos: Long = 1_000,
     /** El último byte de un reverso se escribe antes de t0 + 45 s: un esfuerzo de puntualidad, no la corrección (parada 2). */
     val techoDelReverso: Long = 45_000,
-    /** Lo más que H espera una lectura de la fila y `cortar` su veto; al vencer, lo más conservador (S1–S3). */
-    val esperaLibreta: Long = 5_000,
     // C12 (Task 3): los plazos absolutos desde t0. Los dos de la venta van al transporte desde aquí; los demás, en las Tasks 5 y 6.
     /** El primer byte de la venta sale antes de t0 + 5 s; después, ni uno (y un corte sin bytes es `NoEnviada`). */
     val primerByteVenta: Long = 5_000,

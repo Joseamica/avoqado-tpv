@@ -68,6 +68,16 @@ class CasoDeCodexTest {
         fun abrir() = salida.countDown()
     }
 
+    /**
+     * Task 15: detiene la vuelta 1 ya escrita, con Blumon reteniendo su respuesta (en lectura: su vigía del cuerpo ya no corta).
+     * ponytail: el `flush` final y el paso a lectura corren seguidos en el hilo de OkHttp mientras Blumon lee el cuerpo; la
+     * prueba mueve el reloj tras sondear, así que el hueco entre los dos no se alcanza (estimado). Una costura del `Medidor` lo
+     * cerraría si algún día da un rojo.
+     */
+    private fun detenerAlContestar(b: BancoSobreLaBase, pausa: Pausa) {
+        b.blumon.simulador.antesDeContestarReverso = { pausa.detener() }
+    }
+
     /** La venta sale y llega a Blumon; regresa su t0 (el reloj no se movió). */
     private fun salida(b: BancoSobreLaBase, s: SolicitudDeVenta) = b.cobrar(s).also {
         b.bombearHasta("la venta llegó a Blumon") { b.blumon.simulador.pedidas(VENTA, s.id).isNotEmpty() }
@@ -147,7 +157,7 @@ class CasoDeCodexTest {
         val commit = Pausa()
         val vaciado = Pausa()
         b.antesDelCommit = { if (it == COMPROMISO) commit.detener() }
-        b.alVaciar = { terminado, regreso -> if (terminado && regreso) vaciado.detener() }
+        detenerAlContestar(b, vaciado)
         b.reloj.avanzar(15_000)
         b.bombearHasta("el compromiso llegó a su commit") { commit.llego }
         b.reloj.avanzar(29_000) // la vuelta 1 empieza a t0+44
@@ -184,8 +194,9 @@ class CasoDeCodexTest {
     }
 
     /**
-     * La vuelta 1 empieza a t0+44 (su cuerpo debe quedar escrito a t0+45: el vigía de pared corta a 1 s) y se detiene en el
-     * `flush` final, antes ([regreso] = false) o después ([regreso] = true); el vigía la corta ahí. Blumon contestaría `TX_007`.
+     * La vuelta 1 empieza a t0+44 (su cuerpo debe quedar escrito a t0+45) y se detiene en el `flush` final, antes ([regreso] =
+     * false) o después ([regreso] = true); el reloj llega a t0+45 y el vigía (Task 15: en el reloj virtual) la corta ahí.
+     * Blumon contestaría `TX_007`.
      */
     private fun vueltaCortada(b: BancoSobreLaBase, regreso: Boolean): IntentoEntity {
         val t0 = b.reloj.ahora()
@@ -200,22 +211,24 @@ class CasoDeCodexTest {
         b.reloj.avanzar(29_000)
         commit.abrir()
         b.bombearHasta("la vuelta 1 llegó al flush") { enElFlush.llego }
+        assertTrue("sin mover el reloj el vigía no corta", b.reversos.isEmpty())
+        b.reloj.avanzar(1_000) // t0+45: el plazo del cuerpo de la vuelta
         b.bombearHasta("el vigía cortó la vuelta") { b.reversos.isNotEmpty() }
         enElFlush.abrir()
         b.bombearHasta("el plazo cerró el folio") { b.fila(s.id)!!.estado != EstadoDelIntento.ENVIADO }
-        assertTrue(b.reloj.ahora() < t0 + 45_000)
+        assertEquals(t0 + 45_000, b.reloj.ahora())
         return b.fila(s.id)!!
     }
 
     @Test(timeout = T) fun `el reloj de pantalla solo lee`() = banco { b ->
         val s = b.venta(20)
         val cobro = salida(b, s)
-        // La vuelta 1 empieza a t0+25 (su reloj de afuera vence a t0+36) y se detiene entre el flush y LEYENDO: a t0+30 está
-        // en vuelo, con su reclamo ya escrito.
+        // La vuelta 1 empieza a t0+25 (su reloj de afuera vence a t0+36) y Blumon la retiene ya leída: a t0+30 está en vuelo
+        // (en lectura), con su reclamo ya escrito.
         val commit = Pausa()
         val vaciado = Pausa()
         b.antesDelCommit = { if (it == COMPROMISO) commit.detener() }
-        b.alVaciar = { terminado, regreso -> if (terminado && regreso) vaciado.detener() }
+        detenerAlContestar(b, vaciado)
         b.reloj.avanzar(15_000)
         b.bombearHasta("el compromiso llegó a su commit") { commit.llego }
         b.reloj.avanzar(10_000)

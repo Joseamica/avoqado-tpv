@@ -38,8 +38,7 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
     if (compromiso != Compromiso.RECLAMADO) return emitirFila(r) // incierta o ya resuelta: manda la fila
 
     // Cada vuelta: reclamo durable ⇒ plazo ⇒ POST ⇒ clasificación, y su cierre en una transacción. El MISMO cuerpo congelado y el
-    // MISMO token: después del CAS nunca se renueva (paso 7). Con el turno de la venta tomado: ningún otro reverso sale a la vez.
-    queHaceElTurno = MotorDeCobro.QueHace.REVERSANDO
+    // MISMO token: después del CAS nunca se renueva (paso 7). Con el dueño de la venta: ningún otro reverso sale a la vez.
     terminandoAnterior(r)
     val congelado = salida.congelado
     var reclamada = true // la vuelta 1 ya la reclamó el compromiso

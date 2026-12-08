@@ -581,7 +581,7 @@ class TablesViewModelTest {
 
     @Test
     fun si_falla_otra_vez_dentro_de_los_2_s_el_verde_se_apaga() = runTest {
-        // Codex D8 r1 #2: «Plano al día» junto a un fallo nuevo.
+        // Codex D8 r1 #2: «Mesas al día» junto a un fallo nuevo.
         val vm = conLaListaViejaSinRed()
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
         latido.value = Latido(escrituras = 6, contesto = true)
@@ -799,7 +799,7 @@ class TablesViewModelTest {
     fun un_fallo_mas_nuevo_no_hace_tirar_un_exito_que_llega_despues() = runTest {
         // D88 (Codex r3 #1): la carga 2 (buena, lenta) sigue en camino y la 3 falla sin red. Un fallo no es un plano pintado:
         // cuando llega la 2, pinta. hz:518a5782:D8 (Codex r2 #1): pero el fallo se pintó después de que la 2 pidió el plano, así
-        // que no dice «Plano al día»: el aviso se queda y el latido lo confirma.
+        // que no dice «Mesas al día»: el aviso se queda y el latido lo confirma.
         val lenta = CompletableDeferred<Result<List<DiningTable>>>()
         var llamadas = 0
         coEvery { repository.getTables(venueId) } coAnswers {
@@ -831,34 +831,43 @@ class TablesViewModelTest {
     }
 
     @Test
-    fun si_llega_la_lista_y_el_dibujo_falla_por_red_no_dice_plano_al_dia() = runTest {
-        // hz:518a5782:D8 (Codex r3 #1): vuelve el SERVIDOR, llega la lista y el dibujo del plano (paredes) falla por red. Se pinta
-        // la lista con el dibujo de antes, pero el aviso se queda: el dibujo no está al día. El latido lo vuelve a pedir.
-        val vm = conLaListaViejaSinRed()
+    fun si_el_dibujo_falla_se_conserva_el_de_antes_y_las_mesas_si_estan_al_dia() = runTest {
+        // hz:518a5782:D8 (Codex r3 #1 y r4 #1–#2): el verde dice «Mesas al día»: confirma la lista (estados y totales), no el dibujo
+        // (paredes, barra). Si el dibujo falla, por red o con un error del SERVIDOR, se conserva el de antes, como en `main`.
+        val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(listOf(pared))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.refresh()
+        assertThat(vm.uiState.value.isOffline).isTrue()
+
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
         coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
         vm.refresh()
-        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
-        assertThat(vm.uiState.value.isOffline).isTrue()
-        assertThat(vm.uiState.value.planAlDia).isFalse()
 
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
-        latido.value = Latido(escrituras = 6, contesto = true)
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+        assertThat(vm.uiState.value.floorElements).containsExactly(pared)
         assertThat(vm.uiState.value.isOffline).isFalse()
         assertThat(vm.uiState.value.planAlDia).isTrue()
     }
 
     @Test
-    fun si_el_servidor_contesta_el_dibujo_con_error_el_plano_si_esta_al_dia() = runTest {
-        // hz:518a5782:D8 (Codex r3 #1): un error que CONTESTÓ el SERVIDOR (p. ej. un 404 de un servidor sin la ruta) no es «sin
-        // red»: si lo contara, el aviso naranja se quedaría para siempre. Se conserva el dibujo de antes, como en `main`.
+    fun una_rafaga_de_avisos_del_socket_sin_pausa_recarga_a_los_5_s_como_mucho() = runTest {
+        // hz:518a5782:D8 (Codex r3 #2 y r4 #3): otras cajas mandan avisos cada 0.5 s. La espera de 0.8 s se reiniciaba con cada
+        // uno y la recarga no salía hasta que la ráfaga paraba; el latido no pide aparte mientras el socket espera.
         val vm = conLaListaViejaSinRed()
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
-        coEvery { repository.getFloorElements(venueId) } returns
-            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 404, message = "no existe"))
-        vm.refresh()
+
+        repeat(10) {
+            socketEvents.emit(SocketEvent.Connected)
+            advanceTimeBy(500)
+        }
+        advanceTimeBy(1)
+
+        coVerify(exactly = 3) { repository.getTables(venueId) }
         assertThat(vm.uiState.value.isOffline).isFalse()
-        assertThat(vm.uiState.value.planAlDia).isTrue()
     }
 
     @Test

@@ -354,7 +354,7 @@ private fun ToggleSegment(
 // ══════════════════════════════════════════════════════════════════════
 
 /**
- * Naranja «Mostrando el último plano guardado · Reintentar» mientras se ve una copia vieja; al volver, verde «Plano al día» sin botón
+ * Naranja «Mostrando el último plano guardado · Reintentar» mientras se ve una copia vieja; al volver, verde «Mesas al día» sin botón
  * por 2 s ([TablesUiState.planAlDia], hz:518a5782:D8): al cambiar de color la lista no se mueve, y un toque que iba a «Reintentar»
  * cae en el aviso verde, que no hace nada. El naranja se mide siempre, también debajo del verde (invisible, con el botón apagado y
  * sin lectura en voz alta): los dos miden lo mismo con cualquier tamaño de letra (Codex D8 r1 #3: con letra grande «Reintentar»
@@ -400,7 +400,7 @@ private fun AvisoDelPlano(alDia: Boolean, onRetry: () -> Unit) {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.padding(start = Spacing.Space2))
                 Text(
-                    text = "Plano al día",
+                    text = "Mesas al día",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
                     fontWeight = FontWeight.Medium,
@@ -894,7 +894,7 @@ private fun TablesScreenListPaxPreview() {
     }
 }
 
-@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "Lista — PAX A910S, «Plano al día» (D8)")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "Lista — PAX A910S, «Mesas al día» (D8)")
 @Composable
 private fun TablesScreenPlanAlDiaPreview() {
     AvoqadoTheme {

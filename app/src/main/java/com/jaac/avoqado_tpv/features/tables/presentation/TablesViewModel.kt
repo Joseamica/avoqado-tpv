@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -173,6 +174,8 @@ class TablesViewModel @Inject constructor(
     private val deviceInfoManager: DeviceInfoManager,
     private val socketManager: SocketManager,
     private val syncOutbox: SyncOutbox,
+    /** El latido de la TPV, el mismo que quita el aviso rojo de «Sin conexión» (D13): ver [repetirAlVolverElServidor]. */
+    private val connectionStateManager: ConnectionStateManager,
 ) : ViewModel() {
 
     private val _viewMode = MutableStateFlow(TableViewMode.LIST)
@@ -205,6 +208,13 @@ class TablesViewModel @Inject constructor(
      */
     private var cargasConIndicador = 0
 
+    /**
+     * hz:518a5782:D2 (PAX, 7-dic): la última carga del plano se quedó sin respuesta del SERVIDOR (sin red o colgado), y lo que
+     * se ve puede ser viejo. Ver [repetirAlVolverElServidor]. Un rechazo con respuesta (403, 500) no cuenta: el latido no lo
+     * cambia y repetirlo en cada latido sólo gastaría red.
+     */
+    private var cargaSinRespuesta = false
+
     init {
         viewModelScope.launch {
             tableSession.active.collect { active ->
@@ -212,6 +222,28 @@ class TablesViewModel @Inject constructor(
             }
         }
         listenToSocketEvents()
+        repetirAlVolverElServidor()
+    }
+
+    /**
+     * hz:518a5782:D2: si una carga se quedó sin respuesta, se repite callada en cuanto un latido NUEVO dice que el SERVIDOR
+     * contesta (al volver el WiFi el latido corre a los ~2 s; con el WiFi bien y el SERVIDOR mudo, cada 30 s). El `Connected`
+     * del socket ya lo hacía, pero un socket que sobrevive al corte nunca lo manda: en la PAX, «Mostrando el último plano
+     * guardado» se quedó más de 3 min con el total viejo. Mientras siga sin respuesta, a lo más una petición por latido.
+     */
+    private fun repetirAlVolverElServidor() {
+        viewModelScope.launch {
+            // El latido de antes de suscribirse no cuenta: no dice nada de una carga que falle después (como el turno, Codex r3 #1).
+            var vistas = connectionStateManager.latido.value.escrituras
+            connectionStateManager.latido.collect { latido ->
+                val nuevo = latido.escrituras > vistas
+                vistas = latido.escrituras
+                if (nuevo && latido.contesto && cargaSinRespuesta) {
+                    Timber.i("🔄 [Tables] El SERVIDOR volvió a contestar: se vuelve a pedir el plano")
+                    loadTables(silent = true)
+                }
+            }
+        }
     }
 
     /**
@@ -325,6 +357,7 @@ class TablesViewModel @Inject constructor(
             tablesResult.fold(
                 onSuccess = { tables ->
                     planoPintado = miCarga
+                    cargaSinRespuesta = false
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     _uiState.update { current ->
                         current.copy(
@@ -341,6 +374,7 @@ class TablesViewModel @Inject constructor(
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
+                    cargaSinRespuesta = error is IOException
                     _uiState.update { current ->
                         if (current.tables.isNotEmpty()) {
                             Timber.w(error, "⚠️ [Tables] Refresco falló — mostrando la última copia buena")

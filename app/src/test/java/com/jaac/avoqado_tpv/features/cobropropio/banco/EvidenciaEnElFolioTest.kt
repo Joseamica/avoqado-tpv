@@ -136,7 +136,10 @@ class EvidenciaEnElFolioTest {
         assertThat(db.localShiftSessionDao().let { runBlocking { it.leer(VENUE, SESION) } }!!.localStatus).isEqualTo("CLOSED")
     }
 
-    /** Commit 1: sin pago la fila queda PENDIENTE y obliga; la ruta A1 (commit 2) hace que el registrador la tome. */
+    /**
+     * Sin pago la fila queda PENDIENTE y obliga, ya como aprobado que «se está registrando» (rutas A1): el registrador la toma con
+     * el mismo POST por folio y la caja cierra (`CierreConElMotorTest` d2, `RegistroPorFolioTest`).
+     */
     @Test fun `evidencia sin pago acreditado`() {
         val f = sembrar(folio(EstadoDelIntento.NO_SE))
         val destino = runBlocking { evidencia(ledger()).marcar(VENUE, f.attemptId, null, 5_000L) }
@@ -149,7 +152,7 @@ class EvidenciaEnElFolioTest {
         assertThat(leida.registro).isEqualTo(EstadoDelRegistro.PENDIENTE)
         assertThat(leida.servidorPagoId).isNull()
         val cierre = runBlocking { caja().guardarCierreLocal(VENUE, SESION) }
-        assertThat(cierre).isInstanceOf(AppResult.Error::class.java)
+        assertThat((cierre as AppResult.Error).exception.userMessage).contains("se está registrando en Avoqado")
         assertThat(runBlocking { db.localShiftSessionDao().leer(VENUE, SESION) }!!.localStatus).isEqualTo("OPEN")
     }
 

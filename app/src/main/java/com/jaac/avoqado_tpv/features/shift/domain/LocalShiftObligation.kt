@@ -18,9 +18,9 @@ data class LocalShiftObligationPage(val total: Int, val rows: List<LocalShiftObl
  * cuentan aparte de [operaciones], con su propio texto, y ése sí dice «cobro» porque sólo cuenta ventas (`kind = 'SALE'`). Sólo
  * con conexión: con [sinRespuesta] cuentan como las demás.
  */
-internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean, aprobadas: Int = 0): String {
+internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean, aprobadas: Int = 0, atoradas: Int = 0): String {
     // 9e r1 (Codex #5): sin conexión con Avoqado nada se registra solo: las aprobadas van con el texto de revisar el internet.
-    if (sinRespuesta && aprobadas > 0) return textoDelCierreBloqueado(operaciones + aprobadas, delPos, sinRespuesta = true)
+    if (sinRespuesta && aprobadas + atoradas > 0) return textoDelCierreBloqueado(operaciones + aprobadas + atoradas, delPos, sinRespuesta = true)
     fun cuenta(cuantas: Int, cuales: String) = when (cuantas) {
         0 -> null
         1 -> "1 operación $cuales"
@@ -39,14 +39,22 @@ internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta
         operaciones > 0 -> "Si vino del POS, responde ahí qué pasó; si no, búscala en Pagos › «Por revisar». Si no aparece ahí o sigue igual, llama a soporte. $noRepetir Después vuelve a cerrar."
         else -> "Si vino del POS, responde ahí qué pasó; si no, o si sigue igual, llama a soporte. $noRepetir Después vuelve a cerrar."
     }
-    if (aprobadas == 0) return "No se puede cerrar la caja: hay $falta.\n\n$queHacer"
-    val registrando = if (aprobadas == 1) {
-        "1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos."
-    } else {
-        "$aprobadas cobros aprobados que todavía se están registrando en Avoqado. Se registran solos; vuelve a cerrar en unos minutos."
+    val registrando = when (aprobadas) {
+        0 -> null
+        1 -> "1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos."
+        else -> "$aprobadas cobros aprobados que todavía se están registrando en Avoqado. Se registran solos; vuelve a cerrar en unos minutos."
     }
-    if (operaciones + delPos == 0) return "No se puede cerrar la caja: hay $registrando"
-    return "No se puede cerrar la caja: hay $falta.\n\n$queHacer\n\nAdemás hay $registrando"
+    // Task 16 (rutas A4): un aprobado del motor que el registrador ya no registra solo (contexto inválido o rechazado 5 veces).
+    val atorado = when (atoradas) {
+        0 -> null
+        1 -> "1 cobro aprobado que no se pudo registrar en Avoqado. Avisa a tu gerente o a soporte; no lo vuelvas a cobrar."
+        else -> "$atoradas cobros aprobados que no se pudieron registrar en Avoqado. Avisa a tu gerente o a soporte; no los vuelvas a cobrar."
+    }
+    val ademas = listOfNotNull(registrando, atorado)
+    if (ademas.isEmpty()) return "No se puede cerrar la caja: hay $falta.\n\n$queHacer"
+    val cabeza = if (operaciones + delPos == 0) "No se puede cerrar la caja: hay ${ademas.first()}"
+        else "No se puede cerrar la caja: hay $falta.\n\n$queHacer\n\nAdemás hay ${ademas.first()}"
+    return cabeza + ademas.drop(1).joinToString("") { "\n\nAdemás hay $it" }
 }
 
 /**

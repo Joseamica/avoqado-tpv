@@ -31,6 +31,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.VentaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.eleccionDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.esFolioDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.mensajeDelFinal
 import com.jaac.avoqado_tpv.features.cobropropio.salidaDeLaBarrera
 import com.jaac.avoqado_tpv.features.cobropropio.salidaPorLaFilaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.solicitudDelMotor
@@ -4987,21 +4988,29 @@ class PaymentViewModel @Inject constructor(
         }
         val total = calculateTotal(getAmountForFlow(), getTipForFlow())
         val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja)
-        val cobro = fabricaDelCobro(motor)
-        val reloj = RelojDelCobro(toque) // T4: los 60 s desde el toque, no desde aquí
-        val venta = VentaDelMotor(reloj, solicitud, motor, cobro)
-        ventaDelMotor = venta
-        val final = cobro.cobrar(solicitud, reloj) { paso ->
-            when (paso) {
-                PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total)
-                PasoDelMotor.Autorizando -> {
-                    // r2 #8: lo mismo que `performOnlineAuthorization` al lanzar el cobro. Ronda 1 (C): con la pantalla muerta, no.
-                    synchronized(candadoDeLaDespedida) { if (!despedido) paymentStateHolder.setCharging(true) }
-                    financialOperationStarted = true
-                    authorizationUnresolved = true
-                    _state.value = PaymentState.Processing("Autorizando con el banco...")
+        // Task 16 (rutas A7): si algo lanza antes de que `cobrar` regrese, el toque no se queda pendiente: se vence (si el motor ya
+        // lo tomó, no cambia nada). Así el motor ya no entra con él y el vigía no pinta encima de la salida de la excepción.
+        val venta: VentaDelMotor
+        val final = try {
+            val cobro = fabricaDelCobro(motor)
+            val reloj = RelojDelCobro(toque) // T4: los 60 s desde el toque, no desde aquí
+            venta = VentaDelMotor(reloj, solicitud, motor, cobro)
+            ventaDelMotor = venta
+            cobro.cobrar(solicitud, reloj) { paso ->
+                when (paso) {
+                    PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total)
+                    PasoDelMotor.Autorizando -> {
+                        // r2 #8: lo mismo que `performOnlineAuthorization` al lanzar el cobro. Ronda 1 (C): con la pantalla muerta, no.
+                        synchronized(candadoDeLaDespedida) { if (!despedido) paymentStateHolder.setCharging(true) }
+                        financialOperationStarted = true
+                        authorizationUnresolved = true
+                        _state.value = PaymentState.Processing("Autorizando con el banco...")
+                    }
                 }
             }
+        } catch (e: Throwable) {
+            toque.vencer()
+            throw e
         }
         if (despedido) return  // ronda 1 (C): la pantalla murió; un «Cobrado» lo registra la pasada que `cobrar` ya agendó
         // H4: el vigía ganó el toque y el folio nunca entró (`Cortado`): la pantalla la decide el vigía. Ronda 1 (I1): si el motor
@@ -5051,10 +5060,10 @@ class PaymentViewModel @Inject constructor(
             }
             FinalDelMotor.NoSeCobro -> {
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"
-                _state.value = PaymentState.Error(message = TextosNoSeCobro.TITULO, context = createPaymentContext())
+                _state.value = PaymentState.Error(message = checkNotNull(mensajeDelFinal(final)), context = createPaymentContext())
             }
             is FinalDelMotor.NoSePudo -> _state.value = PaymentState.Error(
-                message = if (final.antesDelBanco) TextosDelMotor.NO_SE_PUDO_PREPARAR else TextosDelMotor.NO_SE_PUDO_TERMINAR,
+                message = checkNotNull(mensajeDelFinal(final)),
                 context = createPaymentContext(),
                 canRetry = false,
             )

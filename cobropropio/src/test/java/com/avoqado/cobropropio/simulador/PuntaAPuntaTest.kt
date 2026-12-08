@@ -125,7 +125,6 @@ import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
 import javax.crypto.spec.SecretKeySpec
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -668,7 +667,7 @@ class PuntaAPuntaTest {
         }
         private val endpoints = Endpoints("https://localhost:${blumonHttp.port}/oauth/token", "https://localhost:${blumonHttp.port}/")
         private val archivo = File(carpeta.root, "${UUID.randomUUID()}.db")
-        val io = IoConCompuerta()
+        val io: CoroutineDispatcher = Dispatchers.IO
         private val excepciones = CopyOnWriteArrayList<Throwable>()
         private val motores = mutableListOf<Motor>()
 
@@ -909,7 +908,6 @@ class PuntaAPuntaTest {
 
         fun cerrar() {
             blumonSim.soltarTodo()
-            io.soltar()
             motores.forEach { it.apagar() }
             blumonHttp.shutdown()
             servidorHttp.shutdown()
@@ -993,33 +991,6 @@ class PuntaAPuntaTest {
             anotar(TO_STRING, cuerpo.toString())
             return d.cancelar(sesion, operationNumber, cuerpo, espera) { anotar(RESPUESTAS, it.toString()); alLeer(it) }
                 .also { anotar(RESPUESTAS, it.toString()); cancelaciones += it }
-        }
-    }
-
-    /** El `io` de la libreta: `Dispatchers.IO`, con una compuerta que retiene la SIGUIENTE tarea (una sola) hasta [soltar]. */
-    private class IoConCompuerta : CoroutineDispatcher() {
-        private var armada = false
-        private var retenida: Pair<CoroutineContext, Runnable>? = null
-        val retuvo = CompletableDeferred<Unit>()
-
-        @Synchronized fun retenerLaSiguiente() {
-            armada = true
-        }
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            synchronized(this) {
-                if (armada) {
-                    armada = false
-                    retenida = context to block
-                    retuvo.complete(Unit)
-                    return
-                }
-            }
-            Dispatchers.IO.dispatch(context, block)
-        }
-
-        fun soltar() {
-            synchronized(this) { retenida.also { retenida = null } }?.let { (c, b) -> Dispatchers.IO.dispatch(c, b) }
         }
     }
 

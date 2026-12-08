@@ -495,6 +495,31 @@ class SinSdkConMotorTest {
         }
     }
 
+    /**
+     * Task 16 (rutas A7): `cobrar` lanza sin que el motor haya tomado el toque: el toque no se queda pendiente, así que a los 60 s
+     * el vigía no pinta «No se pudo preparar» encima del final que ya salió por la fila.
+     */
+    @Test fun `a7 una excepcion de cobrar no deja el toque pendiente`() {
+        mockkStatic("com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotorKt")
+        try {
+            conArmado {
+                coEvery { cobro.cobrar(any(), any(), any()) } throws IllegalStateException("prueba")
+                coEvery { salidaPorLaFilaDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+                    FinalDelMotor.NoSePudo(antesDelBanco = false)
+                metodoDePago()
+                vm.startPayment("100.00")
+                val pintado = esperarError()
+                assertEquals(TextosDelMotor.NO_SE_PUDO_TERMINAR, pintado.message)
+
+                principal.scheduler.advanceTimeBy(61_000)
+                Thread.sleep(100)
+                assertSame("el vigía no pintó encima", pintado, vm.state.value)
+            }
+        } finally {
+            unmockkStatic("com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotorKt")
+        }
+    }
+
     @Test fun `m al morir la pantalla la venta viva del motor se corta una vez`() = conArmado {
         cobroQueEsperaElCorte()
         metodoDePago()

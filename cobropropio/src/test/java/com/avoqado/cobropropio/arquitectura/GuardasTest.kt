@@ -141,6 +141,25 @@ class GuardasTest {
     }
 
     /**
+     * Task 16 (rutas B2): la tabla `intentos` sólo se escribe por estas cuatro líneas de la libreta: las tres altas
+     * (insertar-si-no-existe) y `guardar`, que pasa por `validar`, la guarda de NO_SE_COBRO y el gancho. El DAO no tiene SQL de
+     * escritura propio (sólo `@Insert`/`@Update`), y nadie fuera de la libreta lo toca (`la libreta lee filas por un solo punto`).
+     */
+    @Test fun `intentos se escribe por cuatro lineas de la libreta`() {
+        revisar(
+            Regex("""\bdao\.(insertar|actualizar)\("""),
+            listOf(
+                Triple("libreta/Libreta.kt", "check(dao.insertar(cerrada.also(::validar)) != -1L)", "el alta de una cancelación ya cerrada"),
+                Triple("libreta/Libreta.kt", "(dao.insertar(n) != -1L).also { if (it) avisar(null, n) }", "el veto de un corte sin fila"),
+                Triple("libreta/Libreta.kt", "return dao.insertar(n) != -1L", "`anotarDentro`: el alta de la venta y la cancelación"),
+                Triple("libreta/Libreta.kt", "check(dao.actualizar(n) == 1) { \"la fila no existe\" }", "`guardar`: todo cambio de una fila que existe"),
+            ),
+        )
+        val sql = File(raiz, "libreta/LibretaDao.kt").readText()
+        assertTrue("SQL de escritura en el DAO", !Regex("""(?i)(update|insert\s+into|delete\s+from|replace\s+into)\s+intentos""").containsMatchIn(sql))
+    }
+
+    /**
      * Bloque S (D-2): el reverso sale sin pedirle permiso al SERVIDOR. (1) Lo del permiso ya no está en `src/main`, ni en un
      * comentario; (2) ningún archivo del motor llama al SERVIDOR (`servidor.` como receptor; el paquete de un `import` no
      * cuenta, porque lo precede un punto).

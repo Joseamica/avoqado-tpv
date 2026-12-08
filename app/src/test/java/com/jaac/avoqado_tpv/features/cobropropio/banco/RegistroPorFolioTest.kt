@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.EvidenciaDelServidor
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.obligaAlCierre
@@ -19,11 +20,15 @@ import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostFast
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
+import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -193,6 +198,100 @@ class RegistroPorFolioTest {
         assertEquals("sin otro POST", 2, b.postsFast.size)
     }
 
+    // ── Task 16: rutas A1, A4, A6 y B4 ──
+
+    /** A1: el motor no la cerró `APROBADO`, pero el SERVIDOR dijo que hay pago (sin su id): se registra con el mismo POST por folio. */
+    @Test(timeout = T) fun `la venta con evidencia del SERVIDOR sin pago se registra por su folio`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1) {
+            it.copy(estado = EstadoDelIntento.NO_SE, operationNumber = null, autorizacion = null, servidorEvidencia = EvidenciaDelServidor.APROBADO)
+        }
+
+        assertEquals(1, registrar(b))
+
+        val f = b.fila(folio)!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+        assertEquals("el estado del motor no cambia", EstadoDelIntento.NO_SE, f.estado)
+        assertEquals(listOf(PostFast(VENUE, folio.valor, folio.valor)), b.servidor.postsFast.toList())
+        assertEquals("repetirlo no crea otro POST", 0, registrar(b, ahora = pared(b) + HORA))
+        assertEquals(1, b.postsFast.size)
+    }
+
+    /** A4/A5: un contexto que el registrador nunca acepta se marca una vez y ya no gasta arriendos sin POST. */
+    @Test(timeout = T) fun `un contexto invalido se atora sin POST y no gasta arriendos`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1) {
+            it.copy(contextoJson = contexto(AttemptId(it.attemptId), "otra-sucursal"))
+        }
+
+        assertEquals(0, registrar(b))
+        val f = b.fila(folio)!!
+        assertEquals("atorado", Long.MAX_VALUE, f.registroArriendoHastaMs)
+        assertEquals(1, f.registroIntentos)
+
+        assertEquals(0, registrar(b, ahora = pared(b) + HORA))
+        assertEquals("ya no es candidato", 1, b.fila(folio)!!.registroIntentos)
+        assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(folio)!!.registro)
+        assertEquals(0, b.postsFast.size)
+    }
+
+    /** A4: un 4xx definitivo (422) en el 5º intento atora el folio; nunca antes, y un 5xx nunca. */
+    @Test(timeout = T) fun `cinco 422 atoran el folio y un 503 nunca`() = banco { b ->
+        b.servidor.codigoDelFast = 422
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        repeat(4) { n -> assertEquals(0, registrar(b, ahora = pared(b) + n * HORA)) }
+        assertNotEquals("con 4 todavía se reintenta", Long.MAX_VALUE, b.fila(folio)!!.registroArriendoHastaMs)
+        assertEquals(0, registrar(b, ahora = pared(b) + 4 * HORA))
+        assertEquals(Long.MAX_VALUE, b.fila(folio)!!.registroArriendoHastaMs)
+        assertEquals(0, registrar(b, ahora = pared(b) + 5 * HORA))
+        assertEquals("el 6º no sale", 5, b.servidor.postsFast.count { it.llave == folio.valor })
+
+        b.servidor.codigoDelFast = 503
+        val otro = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        repeat(6) { n -> registrar(b, ahora = pared(b) + (6 + n) * HORA) }
+        assertEquals(6, b.servidor.postsFast.count { it.llave == otro.valor })
+        assertNotEquals(Long.MAX_VALUE, b.fila(otro)!!.registroArriendoHastaMs)
+    }
+
+    /** A6: sin libreta o sin poder leer los candidatos, la Caja oye «sin respuesta» (nunca «se registra solo»). */
+    @Test(timeout = T) fun `sin libreta o sin candidatos legibles es sin respuesta`() = banco { b ->
+        var avisos = 0
+        val sinLibreta = LedgerApprovalRecovery(
+            b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { null }, daoDelMotor = { b.db.libretaDao() },
+        )
+        assertEquals(0, runBlocking { sinLibreta.recoverDelMotor(VENUE, pared(b)) { avisos++ } })
+        assertEquals(1, avisos)
+
+        val sinDao = LedgerApprovalRecovery(
+            b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { b.libreta },
+            daoDelMotor = { throw IllegalStateException("la base no contestó") },
+        )
+        assertEquals(0, runBlocking { sinDao.recoverDelMotor(VENUE, pared(b)) { avisos++ } })
+        assertEquals(2, avisos)
+    }
+
+    /** B4: sin sesión, `registrarYa` no toma el arriendo (no gasta un intento) ni manda nada. */
+    @Test(timeout = T) fun `registrarYa sin sesion no gasta intentos`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        assertNull(runBlocking { RegistradorDelMotor(b.libreta, recuperacion(b, sesion = { false })).registrarYa(folio) })
+        val f = b.fila(folio)!!
+        assertEquals(0, f.registroIntentos)
+        assertNull(f.registroArriendoHastaMs)
+        assertEquals(0, b.postsFast.size)
+    }
+
+    /** B4: el tope vence DESPUÉS del commit de `REGISTRADO`: la pantalla recibe el recibo (el QR), no «quedó en cola». */
+    @Test(timeout = T) fun `el tope que vence tras REGISTRADO entrega el recibo`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val recibo = PaymentReceipt("cpagodelaprueba0000000001", "https://recibos.ejemplo/r/tarde", "llave", BigDecimal.ONE, BigDecimal.ZERO)
+        val lenta = mockk<LedgerApprovalRecovery>()
+        coEvery { lenta.registrarFolio(any(), folio, any(), any()) } coAnswers {
+            assertTrue(b.libreta.marcarRegistrado(folio, recibo.paymentId)) // el commit
+            delay(TOPE_CORTO + 300) // …y el tope vence antes de devolver
+            RegistroDelFolio(recibo.paymentId, recibo)
+        }
+        val r = runBlocking { RegistradorDelMotor(b.libreta, lenta, TOPE_CORTO).registrarYa(folio) }
+        assertEquals("https://recibos.ejemplo/r/tarde", r?.recibo?.receiptUrl)
+    }
+
     // ── el registrador del banco ──
 
     /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
@@ -227,7 +326,9 @@ class RegistroPorFolioTest {
     }
 
     /** Un aprobado escrito directo en `intentos`, con la tarjeta sintética de [LecturasDePrueba] (nunca un número nuevo). */
-    private fun insertarAprobado(b: BancoSobreLaBase, venue: String, registro: EstadoDelRegistro?, creadoEnMs: Long): AttemptId {
+    private fun insertarAprobado(
+        b: BancoSobreLaBase, venue: String, registro: EstadoDelRegistro?, creadoEnMs: Long, ajustar: (IntentoEntity) -> IntentoEntity = { it },
+    ): AttemptId {
         val id = AttemptId.nuevo()
         val lectura = LecturasDePrueba.visaPlasticoVenta()
         val fila = IntentoEntity(
@@ -238,7 +339,7 @@ class RegistroPorFolioTest {
             creadoEnMs = creadoEnMs, actualizadoEnMs = creadoEnMs, shiftMembership = "NO_SHIFT_SYSTEM",
             contextoJson = contexto(id, venue), creadoEnParedMs = pared(b), registro = registro,
         )
-        assertNotEquals(-1L, b.db.libretaDao().insertar(fila))
+        assertNotEquals(-1L, b.db.libretaDao().insertar(ajustar(fila)))
         return id
     }
 
@@ -254,6 +355,8 @@ class RegistroPorFolioTest {
     private companion object {
         const val T = 60_000L
         const val VENUE = "venue-1"
+        const val HORA = 3_600_000L
+        const val TOPE_CORTO = 200L
 
         /** $100.00: el Blumon simulado aprueba (centavos `00`). */
         const val IMPORTE = 10_000L

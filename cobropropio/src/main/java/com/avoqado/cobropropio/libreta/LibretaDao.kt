@@ -63,8 +63,8 @@ public interface LibretaDao {
      * nunca es candidato, así que no ocupa el lote. Quien llama vuelve a leer cada folio validado con `Libreta.buscar`.
      */
     @Query(
-        """SELECT * FROM intentos WHERE venueId = :venueId AND operacion = 'VENTA' AND estado = 'APROBADO'
-        AND registro = 'PENDIENTE'
+        """SELECT * FROM intentos WHERE venueId = :venueId AND operacion = 'VENTA'
+        AND (estado = 'APROBADO' OR servidorEvidencia = 'APROBADO') AND registro = 'PENDIENTE'
         AND (registroArriendoHastaMs IS NULL OR registroArriendoHastaMs < :ahoraParedMs)
         ORDER BY creadoEnMs LIMIT 25""",
     )

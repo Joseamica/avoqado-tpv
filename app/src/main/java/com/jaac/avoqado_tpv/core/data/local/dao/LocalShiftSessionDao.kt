@@ -116,14 +116,18 @@ interface LocalShiftSessionDao {
         List<com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity>
 
     /**
-     * Task 11 (DP4): de los folios del motor que obligan a este cierre, los aprobados que sólo falta registrar en `/fast` y que la
-     * recuperación puede tomar (con su contexto guardado). Son los candidatos de `LibretaDao.candidatosAlRegistro`, sin su
-     * arriendo: sólo eligen el texto «se está registrando» del cierre bloqueado.
+     * Task 11 (DP4): de los folios del motor que obligan a este cierre, los aprobados que sólo falta registrar en `/fast`: los
+     * candidatos de `LibretaDao.candidatosAlRegistro` (Task 16, rutas A1: también los que el SERVIDOR ya dio por pagados), sin su
+     * arriendo. Sólo eligen el texto del cierre bloqueado; cuáles se registran solos lo decide quien llama con
+     * `LedgerApprovalRecovery.seRegistraSolaDelMotor` (rutas A5: la MISMA validez del registrador). Tope de 50, como
+     * [aprobadasSinRegistrar].
      */
-    @Query("SELECT COUNT(*) FROM intentos i WHERE i.venueId = :venueId AND i.estado = 'APROBADO' AND i.registro = 'PENDIENTE'" +
-        " AND i.contextoJson IS NOT NULL AND i.attemptId IN (SELECT o.ownerId FROM (" +
-        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'MOTOR')")
-    suspend fun aprobadasDelMotorSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
+    @Query("SELECT i.* FROM intentos i WHERE i.venueId = :venueId AND i.operacion = 'VENTA'" +
+        " AND (i.estado = 'APROBADO' OR i.servidorEvidencia = 'APROBADO') AND i.registro = 'PENDIENTE'" +
+        " AND i.attemptId IN (SELECT o.ownerId FROM (" +
+        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'MOTOR') LIMIT 50")
+    suspend fun aprobadasDelMotorSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null):
+        List<com.avoqado.cobropropio.libreta.IntentoEntity>
 
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'REMOTE'")
     suspend fun ejecucionesRemotas(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int

@@ -125,6 +125,56 @@ class CierreConElMotorTest {
         } finally { db.close() }
     }
 
+    /**
+     * d2 · Task 16 (rutas A1): una venta que el motor dejó `NO_SE` y de la que el SERVIDOR dijo que hay pago (sin su id) bloquea con
+     * «se está registrando»; el registrador la toma con el mismo POST por folio y el MISMO cierre pasa.
+     */
+    @Test fun `d2 la evidencia del SERVIDOR sin pago se registra y la caja cierra`() = runBlocking<Unit> {
+        val db = migrada("47.json", turno = TURNO_CUID)
+        try {
+            val f = folio(EstadoDelIntento.NO_SE, registro = EstadoDelRegistro.PENDIENTE, evidencia = EvidenciaDelServidor.APROBADO, turno = TURNO_CUID)
+            meter(db, f)
+
+            val bloqueado = caja(db).guardarCierreLocal(VENUE, SESION)
+            assertThat((bloqueado as AppResult.Error).exception.userMessage)
+                .isEqualTo("No se puede cerrar la caja: hay 1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos.")
+
+            val servidor = ServidorSimuladoDispatcher()
+            assertThat(registrador(db, servidorCon(servidor)).recoverDelMotor(VENUE, System.currentTimeMillis())).isEqualTo(1)
+            assertThat(servidor.postsFast.map { it.llave }).containsExactly(f.attemptId)
+            assertThat(caja(db).guardarCierreLocal(VENUE, SESION)).isInstanceOf(AppResult.Success::class.java)
+        } finally { db.close() }
+    }
+
+    /**
+     * d3 · Task 16 (rutas A4/A5): un aprobado que el registrador nunca acepta (contexto de otra sucursal) o que ya atoró (5 rechazos)
+     * no dice «Se registra solo»: manda al gerente o a soporte.
+     */
+    @Test fun `d3 el aprobado que no se registra solo manda a soporte`() = runBlocking<Unit> {
+        val db = migrada("47.json", turno = TURNO_CUID)
+        try {
+            val malo = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID).let {
+                it.copy(contextoJson = it.contextoJson!!.replace("\"$VENUE\"", "\"otra-sucursal\""))
+            }
+            meter(db, malo)
+            assertThat((caja(db).guardarCierreLocal(VENUE, SESION) as AppResult.Error).exception.userMessage).isEqualTo(
+                "No se puede cerrar la caja: hay 1 cobro aprobado que no se pudo registrar en Avoqado. Avisa a tu gerente o a soporte; no lo vuelvas a cobrar.",
+            )
+
+            val atorado = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
+                .copy(registroIntentos = 5, registroArriendoHastaMs = Long.MAX_VALUE)
+            meter(db, atorado)
+            val bueno = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
+            meter(db, bueno)
+            assertThat((caja(db).guardarCierreLocal(VENUE, SESION) as AppResult.Error).exception.userMessage).isEqualTo(
+                "No se puede cerrar la caja: hay 1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a " +
+                    "cerrar en unos minutos.\n\nAdemás hay 2 cobros aprobados que no se pudieron registrar en Avoqado. Avisa a tu gerente o " +
+                    "a soporte; no los vuelvas a cobrar.",
+            )
+            assertThat(db.localShiftSessionDao().leer(VENUE, SESION)!!.localStatus).isEqualTo("OPEN")
+        } finally { db.close() }
+    }
+
     /** e · un folio con fila en las dos tablas cuenta UNA vez, en su rama ATTEMPT (el `NOT EXISTS`). */
     @Test fun `e un folio con fila en las dos tablas cuenta una vez`() = runBlocking<Unit> {
         val id = AttemptId.nuevo().valor

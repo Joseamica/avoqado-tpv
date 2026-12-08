@@ -123,6 +123,19 @@ class DuenoDelMotorTest {
         assertEquals(1, filas())
     }
 
+    /** Task 16 (rutas A7): el toque es del instante de ESTA solicitud; con otro, no entra, no anota y el toque sigue sin gastar. */
+    @Test fun `un toque de otro instante no entra`() = prueba {
+        val s = solicitud()
+        val ajeno = Toque(s.id, s.tocadoEn - 1)
+        val e = runCatching { cobrar(s, ajeno) }.exceptionOrNull()
+        assertTrue("rechazado: $e", e is IllegalArgumentException)
+        assertEquals(0, filas())
+        assertEquals(0, blumon.ventas)
+        assertEquals(Ocupacion.LIBRE, motor.ocupacion.value)
+        assertTrue("el toque no se gastó", ajeno.entregar())
+        assertTrue(cobrar(s).last() is Aprobado)
+    }
+
     @Test fun `con otro contrato ContratoDistinto`() = prueba {
         val s = solicitud()
         val primero = enVuelo(s)

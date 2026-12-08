@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.cobropropio.banco
 
 import android.app.Application
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.motor.Ocupacion
@@ -40,6 +41,7 @@ import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -236,6 +238,20 @@ class SinFilaDeLaAppTest {
             assertEquals("nada salió al banco", 0, b.ventas)
             sinFilaDeLaApp(folio, posts = 0, conFilaDelMotor = false)
             nuncaDijoNoSeCobro()
+
+            // Task 16 (rutas A7): la caja se vuelve a abrir y la cajera reintenta: es OTRO folio, y el viejo nunca llega al banco.
+            b.db.openHelper.writableDatabase.execSQL(
+                "UPDATE local_shift_sessions SET local_status = 'OPEN', open_slot = 1 WHERE venue_id = ?", arrayOf(VENUE),
+            )
+            vm.resetPayment()
+            val otro = cobrar("100.00")
+            assertNotEquals("el reintento es otro folio", folio, otro)
+            hasta("el reintento cobra") { exito() != null }
+            assertEquals(EstadoDelIntento.APROBADO, b.fila(AttemptId(otro))!!.estado)
+            assertEquals("una sola venta al banco", 1, b.blumon.simulador.pedidas(VENTA).size)
+            assertEquals("y es la del reintento", 1, b.blumon.simulador.pedidas(VENTA, AttemptId(otro)).size)
+            assertTrue("el folio viejo nunca llegó al banco", b.blumon.simulador.pedidas(VENTA, AttemptId(folio)).isEmpty())
+            assertNull("ni tiene fila", b.fila(AttemptId(folio)))
         }
 
     // ── Corrección #10: negocio sin turnos ──────────────────────────────────────────────────────────────────────────────
@@ -303,6 +319,25 @@ class SinFilaDeLaAppTest {
         hasta("la segunda cobra") { exito()?.receipt != null }
         assertEquals(2, b.ventas)
         assertTrue("nunca «terminal ocupada»: $historia", historia.none { it is PaymentState.Error })
+    }
+
+    // ── Task 16 (rutas A9): tras un aprobado o un rechazo el motor queda libre en el acto ────────────────────────────────
+
+    @Test(timeout = T) fun `dos ventas seguidas sin «Terminando el cobro anterior»`() = escena {
+        // Un rechazo y un aprobado que terminan limpios: en cuanto el motor contesta su final, queda LIBRE (sin mover el reloj).
+        for (centavos in listOf(5, 0)) {
+            val anterior = b.venta(centavos)
+            val final = b.esperar(b.cobrar(anterior)).last()
+            assertTrue("$final", if (centavos == 5) final is EventoDeCobro.Rechazado else final is EventoDeCobro.Aprobado)
+            assertEquals("libre en el acto tras $final", Ocupacion.LIBRE, b.motor.ocupacion.value)
+        }
+        cobrar("100.00")
+        hasta("la siguiente cobra") { exito() != null }
+        assertEquals(3, b.ventas)
+        assertTrue(
+            "nunca «Terminando el cobro anterior…»: $historia",
+            historia.none { it is PaymentState.Processing && it.message == TextosDelMotor.TERMINANDO_EL_ANTERIOR },
+        )
     }
 
     // ── La base ────────────────────────────────────────────────────────────────────────────────────────────────────────

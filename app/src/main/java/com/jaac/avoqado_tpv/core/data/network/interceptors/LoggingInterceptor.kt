@@ -38,7 +38,8 @@ object LoggingInterceptor {
         // "clave"  :  "cadena con \" escapadas"  |  -12.5
         // Tienda híbrida parte 2 (Codex r1 #2): `pageToken` y `proofToken` son la prueba de posesión de una tarjeta de regalo.
         // D1: `autorizacionDelDescuento` es el token del PIN del gerente que viaja en el cuerpo de `with-items`.
-        "\"(supervisorPin|pin|password|newPin|currentPin|commandToken|token|accessToken|refreshToken|pageToken|proofToken|autorizacionDelDescuento)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?)",
+        // Task 16 (rutas A3): `maskedPan` del `/fast` (BIN y últimos 4) nunca sale en el log.
+        "\"(supervisorPin|pin|password|newPin|currentPin|commandToken|token|accessToken|refreshToken|pageToken|proofToken|autorizacionDelDescuento|maskedPan)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?)",
     )
 
     /**

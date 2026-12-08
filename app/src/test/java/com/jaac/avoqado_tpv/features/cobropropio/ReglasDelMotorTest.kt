@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.data.network.dto.MerchantAccountDto
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalConfigData
 import com.jaac.avoqado_tpv.core.data.network.dto.TerminalDto
 import org.junit.Test
+import java.io.File
 
 class ReglasDelMotorTest {
 
@@ -117,5 +118,23 @@ class ReglasDelMotorTest {
         assertThat(seRegistraEnFast(af.copy(serieBlumon = "SERIE 0099"))).isFalse()
         assertThat(seRegistraEnFast(af.copy(merchantAccountId = "m1"))).isFalse()
         assertThat(seRegistraEnFast(af.copy(merchantAccountId = "caja 01"))).isFalse()
+    }
+
+    /**
+     * Task 16 (rutas B2): las filas de `intentos` sólo las escribe la libreta del motor (`Libreta.sobre`). La app lee su DAO
+     * (`buscar`, `candidatosAlRegistro`), pero ni lo usa para escribir ni le manda SQL de escritura a esa tabla.
+     */
+    @Test
+    fun `la app no escribe intentos fuera de la libreta`() {
+        val base = listOf(File("src"), File("app/src")).first { it.exists() }
+        val fuentes = listOf("main", "sandbox", "production").map { File(base, it) }.filter { it.exists() }
+            .flatMap { d -> d.walk().filter { it.extension == "kt" }.toList() }
+        assertThat(fuentes).isNotEmpty()
+        val escritura = Regex("""(?i)\b(insert(\s+or\s+\w+)?\s+into|update|delete\s+from|replace\s+into)\s+[`"']?intentos\b""")
+        val delDao = Regex("""(libretaDao\(\)|daoDelMotor\(\)|\bdao\(\))\??\.(insertar|actualizar|guardarContador)\(""")
+        val fuera = fuentes.flatMap { f ->
+            f.readLines().filter { escritura.containsMatchIn(it) || delDao.containsMatchIn(it) }.map { "${f.name}: ${it.trim()}" }
+        }
+        assertThat(fuera).isEmpty()
     }
 }

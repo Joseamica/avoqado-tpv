@@ -7,7 +7,9 @@ import com.avoqado.cobropropio.libreta.FilaIlegible
 import com.avoqado.cobropropio.libreta.Libreta
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -27,22 +29,37 @@ class RegistradorDelMotor(
      * POST y sin recibo.
      */
     suspend fun registrarYa(folio: AttemptId): RegistroDelFolio? {
-        val fila = withContext(Dispatchers.IO) {
-            try {
-                libreta.buscar(folio)
-            } catch (e: FilaIlegible) {
-                null
-            } catch (e: FallaPasajera) {
-                null // Task 9: la base no contestó; como antes, «quedó en cola» y la recuperación lo registra
-            }
-        } ?: return null
+        val fila = leer(folio) ?: return null
         if (fila.registro == EstadoDelRegistro.REGISTRADO) return RegistroDelFolio(fila.servidorPagoId.orEmpty(), null)
-        return withTimeoutOrNull(tope) { recovery.registrarFolio(libreta, folio, System.currentTimeMillis()) }
+        // Task 16 (rutas B4): el tope no cancela el registro; si vence DESPUÉS del commit de REGISTRADO, la pantalla espera su
+        // recibo (a lo más [ESPERA_DEL_RECIBO_MS]) y no dice «quedó en cola» de un pago que ya quedó.
+        val trabajo = CoroutineScope(Dispatchers.IO).async { recovery.registrarFolio(libreta, folio, System.currentTimeMillis()) }
+        try {
+            withTimeoutOrNull(tope) { trabajo.await() }?.let { return it }
+            val despues = leer(folio)
+            if (despues?.registro != EstadoDelRegistro.REGISTRADO) return null
+            return withTimeoutOrNull(ESPERA_DEL_RECIBO_MS) { trabajo.await() } ?: RegistroDelFolio(despues.servidorPagoId.orEmpty(), null)
+        } finally {
+            trabajo.cancel()
+        }
+    }
+
+    private suspend fun leer(folio: AttemptId) = withContext(Dispatchers.IO) {
+        try {
+            libreta.buscar(folio)
+        } catch (e: FilaIlegible) {
+            null
+        } catch (e: FallaPasajera) {
+            null // Task 9: la base no contestó; como antes, «quedó en cola» y la recuperación lo registra
+        }
     }
 
     companion object {
         /** El `callTimeout` de la API (25 s) más el margen de las escrituras: así contesta antes el propio registro. Sin medir en la PAX. */
         const val TOPE_MS = 30_000L
+
+        /** Tras el tope, con la fila ya `REGISTRADO`: lo que falta es construir el recibo, no otra red. */
+        const val ESPERA_DEL_RECIBO_MS = 1_000L
     }
 }
 

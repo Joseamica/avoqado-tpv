@@ -464,6 +464,11 @@ public class MotorDeCobro internal constructor(
                 intentos[s.id]?.let { return Adjuntar(it) } // el intento vivo de este folio
                 when (val d = dueno) {
                     null -> {
+                        // Task 16 (rutas A7): el toque que entra mide el mismo plazo que el motor (`tocadoEn + 60 s`, paso del PLAZO):
+                        // con otro instante, el vigía de la pantalla y el motor contarían relojes distintos. Se revisa antes de
+                        // entregarlo: rechazado, el toque sigue sin gastar y nada se anota. La app arma solicitud y toque del mismo
+                        // instante; un folio vivo o con otro dueño se contesta arriba sin mirar el toque.
+                        require(toque == null || toque.t == (s as? SolicitudDeVenta)?.tocadoEn) { "el toque es de otro instante" }
                         // Sólo el vigía vence un toque; uno ya entregado (otra llamada del mismo folio) entra.
                         if (toque != null && !toque.entregar() && toque.vencido) return Contestar(EventoDeCobro.Cortado)
                         Dueno.Folio(s).also {
@@ -671,7 +676,12 @@ public class MotorDeCobro internal constructor(
         }
         val vetado = intentar { antesDeVetar(s.id); enLibreta { libreta.vetarPorCorte(nuevaFila(r?.solicitud ?: s)) } }
             ?: return ResultadoDelCorte.SIN_CONFIRMAR
-        if (vetado) return ResultadoDelCorte.CORTADO
+        if (vetado) {
+            // Task 16 (rutas A8, M1): un `Registro` que nació entre la lectura de arriba y el veto no vio el corte: se corta aquí, como
+            // arriba (su `anotar` ya escribió la fila que el veto acaba de cerrar, así que nunca sale; esto sólo le ahorra la lectura).
+            intentos[s.id]?.let { v -> if (v.pedirCortar() && v.anotado) v.trabajo?.cancel() }
+            return ResultadoDelCorte.CORTADO
+        }
         // v3.1: la fila ya estaba en otro estado; si mientras tanto un intento de este folio pasó su punto, ya salió.
         return if (intentos[s.id]?.pasoElPunto() == true) ResultadoDelCorte.YA_SALIO else ResultadoDelCorte.SIN_INTENTO_VIVO
     }
@@ -838,7 +848,8 @@ public class MotorDeCobro internal constructor(
                 throw e
             }
             // DP5 (invariante 11): el cierre de ESTE folio, el de su `leer`; si no regresó (venció o la cortaron), el de `soltar`.
-            enLibreta { libreta.guardarCierreDelLector(r.id, leida?.cierre ?: lector.soltar(r.id)) }
+            // Task 16 (rutas A8, M3): un corte que llega justo al regresar `leer` no tira el cierre que ya se tiene.
+            withContext(NonCancellable) { enLibreta { libreta.guardarCierreDelLector(r.id, leida?.cierre ?: lector.soltar(r.id)) } }
             val lectura = when (leida) {
                 null -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
                 is ResultadoDeLectura.Leida -> leida.lectura

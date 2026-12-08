@@ -367,23 +367,6 @@ public class Libreta private constructor(
     }
 
     /**
-     * Un aprobado parcial (ISO 10) que llegó después del arbitraje (r2 R2-3): su folio en `evidenciaTardiaOperacion` y su importe
-     * en `parcialImporteCentavos`, ya cotejados (familia C), si están vacíos. Nunca cambia el estado ni el reverso.
-     * ponytail: el importe tardío comparte columna con el de a tiempo (el de a tiempo trae `parcialOperacion`); sin folio no se
-     * sabe cuándo llegó. Si la fase 3 lo necesita, una columna propia con su migración.
-     */
-    internal fun guardarParcialTardio(id: AttemptId, operationNumber: Long?, importeCentavos: Long?): IntentoEntity? =
-        escribir("guardarParcialTardio") {
-            fila(id)?.let { f ->
-                val n = f.copy(
-                    evidenciaTardiaOperacion = f.evidenciaTardiaOperacion ?: operationNumber,
-                    parcialImporteCentavos = f.parcialImporteCentavos ?: importeCentavos,
-                )
-                if (n == f) f else guardar(f, n)
-            }
-        }
-
-    /**
      * El arbitraje de antes (r4 R4-13), sin llamador en el motor desde la Task 6 (lo reemplaza [comprometerYReclamar]); se conserva
      * para las pruebas de la libreta y de la app que arman una fila comprometida. `Comprometido` sólo para quien compromete una
      * venta `ENVIADO` de este proceso sin respuesta guardada; si no, `YaResuelta` con la fila tal como está.
@@ -570,8 +553,23 @@ public class Libreta private constructor(
         true
     }
 
-    private fun porRegistrar(f: IntentoEntity) =
-        f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.APROBADO && f.registro == EstadoDelRegistro.PENDIENTE
+    /**
+     * Task 16 (rutas A4): el registrador ya no lo intenta solo (contexto incompleto, o un 4xx definitivo tras 5 intentos): su
+     * arriendo queda en `Long.MAX_VALUE`, así que nunca vuelve a ser candidato ni gasta arriendos sin POST, y el cierre de caja manda
+     * a soporte. `false` = ya no estaba por registrar.
+     */
+    public fun atorarRegistro(id: AttemptId): Boolean = escribir("atorarRegistro") {
+        val f = fila(id)
+        if (f == null || !porRegistrar(f)) false else guardar(f, f.copy(registroArriendoHastaMs = ATORADO)).let { true }
+    }
+
+    /**
+     * Un aprobado del motor por registrar en `/fast`. Task 16 (rutas A1): también la venta que el motor no cerró como `APROBADO`
+     * pero de la que el SERVIDOR ya dijo que hay pago (`servidorEvidencia = APROBADO`, sin su id): se registra con el mismo POST
+     * idempotente por folio, y así la caja no queda bloqueada para siempre.
+     */
+    private fun porRegistrar(f: IntentoEntity) = f.operacion == Operacion.VENTA && f.registro == EstadoDelRegistro.PENDIENTE &&
+        (f.estado == EstadoDelIntento.APROBADO || f.servidorEvidencia == EvidenciaDelServidor.APROBADO)
 
     /**
      * Los avisos `PENDIENTE` al SERVIDOR, en orden; cada fila se lee aparte, con [legible]. Una fila ilegible (Room no la lee,
@@ -827,6 +825,9 @@ public class Libreta private constructor(
 
         /** Sin fila de contador para esa base (nueva o libreta perdida), se salta hacia adelante (ANSI X9.24 lo permite). */
         internal const val SALTO_SIN_HISTORIAL = 256L
+
+        /** El arriendo de un registro que ya no se intenta solo ([atorarRegistro]). */
+        public const val ATORADO: Long = Long.MAX_VALUE
 
         private val RESUELTOS = setOf(EstadoDelIntento.APROBADO, EstadoDelIntento.RECHAZADO, EstadoDelIntento.CANCELADA)
         private val RECLAMABLES = setOf(EstadoDelReverso.COMPROMETIDO, EstadoDelReverso.NO_CONCLUYENTE)

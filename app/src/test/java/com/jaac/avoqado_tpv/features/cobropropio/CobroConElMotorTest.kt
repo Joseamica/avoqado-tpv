@@ -467,6 +467,88 @@ class CobroConElMotorTest {
         assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
     }
 
+    // ───────────── Task 16 (rutas A2 y B3): «No se cobró» sólo con la fila que lo dice ─────────────
+
+    /** A2: la fila se reclama a los 42 s, sin que el reverso salga: nunca «No se cobró»; al límite, «No se pudo terminar». */
+    @Test fun `a2 ENVIADO y RECLAMADO a los 42 s nunca dice no se cobro`() = runTest(prueba) {
+        guionPorConfirmar()
+        val r = enMarcha()
+        arranco.await()
+        launch { delay(42_000 - ahora()); escribir { it.copy(reverso = EstadoDelReverso.RECLAMADO) } }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), r.await())
+        assertEquals(62_000L, ahora())
+        assertEquals("No se pudo terminar el cobro.", mensajeDelFinal(FinalDelMotor.NoSePudo(antesDelBanco = false)))
+    }
+
+    /** A2: `NO_SE` con `NO_CONCLUYENTE` y el reverso sin salir: ni con el motor vivo ni suelto es «No se cobró». */
+    @Test fun `a2 NO_SE NO_CONCLUYENTE sin el reverso salido nunca dice no se cobro`() = runTest(prueba) {
+        guion {
+            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE, reverso = EstadoDelReverso.NO_CONCLUYENTE, pudoEntrar = true, reversoSalio = false) }
+            emit(EventoDeCobro.PorConfirmar(12_300))
+        }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
+        assertEquals("con el motor vivo espera al límite", 60_000L, ahora())
+    }
+
+    @Test fun `a2 NO_SE NO_CONCLUYENTE con el motor suelto tampoco dice no se cobro`() = runTest(prueba) {
+        guion {
+            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE, reverso = EstadoDelReverso.NO_CONCLUYENTE, pudoEntrar = true, reversoSalio = false) }
+            vivo = false
+            emit(EventoDeCobro.PorConfirmar(12_300))
+        }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), enMarcha().await())
+    }
+
+    /** A2: tras `PorConfirmar`, un `NoSalioAlBanco` con la fila `ENVIADO` no pinta «No se cobró» (la pantalla pinta UN final). */
+    @Test fun `a2 PorConfirmar y luego NoSalio con la fila ENVIADO no dice no se cobro`() = runTest(prueba) {
+        guion {
+            anotar(); enviar(); emit(EventoDeCobro.Autorizando); emit(EventoDeCobro.PorConfirmar(12_300))
+            emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.SIN_RED, null))
+        }
+        val final = enMarcha().await()
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), final)
+        assertEquals("No se pudo terminar el cobro.", mensajeDelFinal(final))
+        assertEquals(EstadoDelIntento.ENVIADO, filaDelMotor().estado)
+    }
+
+    /**
+     * A2 (Task 15 M2): `NO_SE` a media vuelta del reverso: la pantalla no decide con esa lectura vieja; vuelve a leer y, cuando el
+     * motor termina con `NO_SE_COBRO` y el reverso salido, dice «No se cobró» en esa lectura (a los ~5 s, no al límite).
+     */
+    @Test fun `a2 NO_SE a media vuelta relee y toma el final del reverso`() = runTest(prueba) {
+        guion {
+            anotar(); enviar(); emit(EventoDeCobro.Autorizando)
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE, reverso = EstadoDelReverso.COMPROMETIDO) }
+            emit(EventoDeCobro.PorConfirmar(12_300))
+        }
+        val r = enMarcha()
+        arranco.await()
+        launch {
+            delay(5_000 - ahora())
+            escribir { it.copy(estado = EstadoDelIntento.NO_SE_COBRO, reverso = EstadoDelReverso.CONFIRMADO, reversoSalio = true) }
+            vivo = false
+        }
+        assertEquals(FinalDelMotor.NoSeCobro, r.await())
+        assertTrue(ahora() in 5_000L..6_000L)
+    }
+
+    /** B3: el motor no anotó este folio (la terminal ocupada o el toque vencido): nada salió y no se lee la fila. */
+    @Test fun `b3 TerminalOcupada es no se pudo preparar sin leer la fila`() = runTest(prueba) {
+        guion { emit(EventoDeCobro.TerminalOcupada) }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
+        alTerminarElAlcance()
+        assertEquals(0, lecturas.get())
+    }
+
+    @Test fun `b3 Cortado es no se pudo preparar sin leer la fila`() = runTest(prueba) {
+        guion { emit(EventoDeCobro.Cortado) }
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
+        alTerminarElAlcance()
+        assertEquals(0, lecturas.get())
+    }
+
     @Test fun `t una lectura trabada no detiene el reloj`() = runTest(prueba) {
         bloqueo = CountDownLatch(1)
         guion {

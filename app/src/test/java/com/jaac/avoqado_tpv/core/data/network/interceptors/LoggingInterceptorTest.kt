@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.core.data.network.interceptors
 
 import com.google.common.truth.Truth.assertThat
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 
@@ -70,5 +72,31 @@ class LoggingInterceptorTest {
         val todo = lineas.joinToString("\n")
         assertThat(todo).doesNotContain("tok-secreto")
         assertThat(todo).contains("X-Permission-Override: ██")
+    }
+
+    /** Task 16 (rutas A3): el cuerpo del `/fast` de un folio del motor lleva `maskedPan` (BIN y últimos 4): no sale del proceso. */
+    @Test fun `el maskedPan del fast no sale en el log`() {
+        val lectura = com.avoqado.cobropropio.fixtures.LecturasDePrueba.visaPlasticoVenta()
+        val tarjeta = com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado(null, lectura.bin(), lectura.ultimos4())
+        val lineas = mutableListOf<String>()
+        val arbol = object : timber.log.Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { lineas.add(message) }
+        }
+        timber.log.Timber.plant(arbol)
+        try {
+            val cliente = okhttp3.OkHttpClient.Builder()
+                .addInterceptor(LoggingInterceptor.create())
+                .addInterceptor { chain ->
+                    okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("{}".toResponseBody(null)).build()
+                }.build()
+            val cuerpo = """{"amount":100,"maskedPan":"${tarjeta.maskedPan}","method":"CARD"}"""
+            cliente.newCall(okhttp3.Request.Builder().url("https://api.avoqado.io/api/v1/tpv/venues/v/fast")
+                .post(cuerpo.toRequestBody("application/json".toMediaType())).build()).execute().close()
+        } finally { timber.log.Timber.uproot(arbol) }
+        val todo = lineas.joinToString("\n")
+        assertThat(todo).contains("\"method\":\"CARD\"") // el cuerpo sí se loguea
+        assertThat(todo).doesNotContain(tarjeta.maskedPan)
+        assertThat(todo).doesNotContain(lectura.bin() + "******")
     }
 }

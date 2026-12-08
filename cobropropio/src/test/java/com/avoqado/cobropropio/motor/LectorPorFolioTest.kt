@@ -9,11 +9,15 @@ import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -85,6 +89,62 @@ class LectorPorFolioTest {
         val c = solicitud()
         cobrar(c)
         assertEquals(SIN_ACREDITAR, cierreDe(c))
+    }
+
+    /** Task 16 (rutas A8, M3): el corte llega justo cuando `leer` regresa: el cierre que trajo `leer` sí se guarda. */
+    @Test fun `el cierre de leer se guarda aunque el corte llegue al regresar`() = prueba {
+        val b = solicitud()
+        lector.lectura = { importe ->
+            prueba.launch { motor.cortar(b) } // corre antes de la escritura del cierre
+            ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importe).toque(lector.lecturas), ACREDITADO)
+        }
+        val eventos = prueba.async { cobrar(b) }.await()
+        assertTrue("${eventos.last()}", eventos.last() is NoSalioAlBanco)
+        assertEquals(ACREDITADO, cierreDe(b))
+        assertEquals(EstadoDelIntento.NO_SALIO, libreta.buscar(b.id)?.estado)
+        assertEquals(0, blumon.ventas)
+    }
+
+    /**
+     * Task 16 (rutas A8, M1): el corte leyó cuando el folio no tenía `Registro` ni dueño, y su veto se escribe cuando ya nació y
+     * anotó: el `Registro` también se corta, así que nunca pide la tarjeta.
+     */
+    @Test fun `el corte que leyo antes del alta corta al Registro que nacio despues`() = prueba {
+        val b = solicitud()
+        val anotada = CompletableDeferred<Unit>()
+        val cortado = CompletableDeferred<Unit>()
+        motor.antesDeVetar = { anotada.await() }
+        lector.alReservar = { anotada.complete(Unit); cortado.await(); true }
+        val corte = prueba.async { motor.cortar(b) }
+        prueba.runCurrent() // el corte ya leyó (sin `Registro` ni dueño) y espera antes de vetar
+        val enCurso = prueba.async { cobrar(b) }
+        assertEquals(ResultadoDelCorte.CORTADO, corte.await())
+        cortado.complete(Unit)
+        val eventos = enCurso.await()
+        assertTrue("${eventos.last()}", eventos.last() is NoSalioAlBanco)
+        assertEquals("nunca pidió la tarjeta", 0, lector.lecturas)
+        assertEquals(EstadoDelIntento.NO_SALIO, libreta.buscar(b.id)?.estado)
+        assertEquals(0, blumon.ventas)
+    }
+
+    /**
+     * Task 16 (rutas A8, M4): el corte llega mientras el folio se admite (dueño sin `Registro`) y su veto durable no se escribe
+     * (la libreta no contestó: `SIN_CONFIRMAR`): el `Registro` nace cortado por `Dueno.Folio.cortado` y no toca el lector.
+     */
+    @Test fun `el corte durante la admision nace cortado aunque el veto no se escriba`() = prueba {
+        val b = solicitud()
+        val buscando = CompletableDeferred<Unit>()
+        val sigue = CompletableDeferred<Unit>()
+        motor.antesDeBuscar = { if (it == b.id) { buscando.complete(Unit); sigue.await() } }
+        motor.antesDeVetar = { throw IllegalStateException("la libreta no contestó") }
+        val enCurso = prueba.async { cobrar(b) }
+        buscando.await()
+        assertEquals(ResultadoDelCorte.SIN_CONFIRMAR, motor.cortar(b))
+        sigue.complete(Unit)
+        val eventos = enCurso.await()
+        assertEquals(MotivoNoSalio.INTERRUMPIDO, (eventos.last() as NoSalioAlBanco).motivo)
+        assertTrue("ni reservó el lector", lector.reservados.isEmpty())
+        assertEquals(0, lector.lecturas)
     }
 
     @Test fun `cada folio recibe su propio cierre aunque otro folio lea despues`() = prueba {

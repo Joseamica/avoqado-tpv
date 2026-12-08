@@ -16,7 +16,7 @@ import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.REVE
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
 import com.jaac.avoqado_tpv.features.cobropropio.FinalDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RelojDelCobro
-import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.mensajeDelFinal
 import com.jaac.avoqado_tpv.features.cobropropio.salidaPorLaFilaDelMotor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -122,8 +122,9 @@ class CasoDeCodexTest {
         assertEquals(EstadoDelIntento.ENVIADO, a30.estado)
         assertEquals(EstadoDelReverso.PENDIENTE, a30.reverso)
         assertEquals(LoQueVe(TextoDeLaCajera.AUTORIZANDO, efectivo = false, otraTarjeta = false), textoDeLaCajera(a30, trabajoVivo = true))
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), loQueDecideLaApp(b, s))
-        assertEquals("No se pudo terminar el cobro.", TextosDelMotor.NO_SE_PUDO_TERMINAR)
+        val decide = loQueDecideLaApp(b, s)
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), decide)
+        assertEquals("lo que pinta la pantalla (los dos PVM)", "No se pudo terminar el cobro.", mensajeDelFinal(decide))
 
         // ── el compromiso lee el reloj a t0+39, dentro de su transacción, y su commit sale a t0+42 ──
         b.reloj.avanzar(9_000)

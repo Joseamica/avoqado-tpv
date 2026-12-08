@@ -859,12 +859,18 @@ class ShiftRepository(
             // 9e #4c: las aprobadas sin registrar siguen bloqueando, pero con su propio texto (no están en duda). 9e r5a (AJENO de
             // Codex r5): bloquea el COUNT de arriba; las candidatas y su JSON sólo se leen aquí, fuera de la transacción, con
             // conexión y sólo para elegir el texto (sin conexión el texto es el mismo con o sin ellas).
-            // Task 11 (DP4): los aprobados del motor sin registrar cuentan igual, con el mismo texto.
+            // Task 11 (DP4): los aprobados del motor sin registrar cuentan igual, con el mismo texto. Task 16 (rutas A4/A5): los que
+            // el registrador ya no puede registrar solo (contexto inválido o atorados) dicen que se avise al gerente o a soporte.
+            val delMotor = if (sinRespuesta || bloqueado.intentos == 0) emptyList()
+                else database.localShiftSessionDao().aprobadasDelMotorSinRegistrar(venueId, localSessionId)
             val aprobadas = if (sinRespuesta || bloqueado.intentos == 0) 0
                 else (database.localShiftSessionDao().aprobadasQueSeRegistranSolas(venueId, localSessionId) +
-                    database.localShiftSessionDao().aprobadasDelMotorSinRegistrar(venueId, localSessionId)).coerceAtMost(bloqueado.intentos)
+                    delMotor.count(com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery::seRegistraSolaDelMotor))
+                    .coerceAtMost(bloqueado.intentos)
+            val atoradas = delMotor.count { !com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraSolaDelMotor(it) }
+                .coerceAtMost(bloqueado.intentos - aprobadas)
             error(com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(
-                bloqueado.intentos - aprobadas, bloqueado.remotas, sinRespuesta, aprobadas))
+                bloqueado.intentos - aprobadas - atoradas, bloqueado.remotas, sinRespuesta, aprobadas, atoradas))
         }
     }
 

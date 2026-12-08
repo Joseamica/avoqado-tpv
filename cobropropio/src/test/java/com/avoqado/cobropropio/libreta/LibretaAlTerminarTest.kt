@@ -200,7 +200,7 @@ class LibretaAlTerminarTest {
 
         val reversada = reclamada(l)
         assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe {
-            assertTrue(l.cerrarVuelta(reversada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = false))
+            assertTrue(l.cerrarVuelta(reversada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = true))
         })
 
         // cerrarSinVuelta ⇒ NO_SE; y el MISMO folio, después, NO_SE_COBRO: dos llamadas, una por final.
@@ -209,7 +209,7 @@ class LibretaAlTerminarTest {
         assertEquals(listOf(ENVIADO to NO_SE), llamadasDe { assertTrue(l.cerrarSinVuelta(vencida.id())) })
         assertEquals(listOf(NO_SE to NO_SE_COBRO), llamadasDe {
             assertTrue(l.reclamarReverso(vencida.id()))
-            assertTrue(l.cerrarVuelta(vencida.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = false))
+            assertTrue(l.cerrarVuelta(vencida.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = true))
         })
     }
 
@@ -263,7 +263,7 @@ class LibretaAlTerminarTest {
         assertEquals("la tardía", ninguna, llamadasDe { assertEquals(Arbitraje.Tardia, l.guardarAprobacion(primero.id(), 1_234_567, "A1B2C3")) })
         assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe {
             assertTrue(l.reclamarReverso(primero.id()))
-            assertTrue(l.cerrarVuelta(primero.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = false))
+            assertTrue(l.cerrarVuelta(primero.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = true))
         })
 
         // Al revés: la aprobación gana y el compromiso ya no aplica.
@@ -343,6 +343,6 @@ class LibretaAlTerminarTest {
             assertTrue(l.reclamarReverso(v.id()))
             assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null, salio = false))
         })
-        assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe { l.transicionar(v.id(), ENVIADO) { it.copy(estado = NO_SE_COBRO) } })
+        assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe { l.transicionar(v.id(), ENVIADO) { it.copy(estado = NO_SE_COBRO, reversoSalio = true) } })
     }
 }

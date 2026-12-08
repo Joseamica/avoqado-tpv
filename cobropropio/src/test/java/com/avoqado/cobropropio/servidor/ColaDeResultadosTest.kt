@@ -94,7 +94,7 @@ class ColaDeResultadosTest {
         assertEquals(Arbitraje.Comprometido, libreta.comprometerAReversar(id))
         if (permiso) assertTrue(libreta.transicionar(id, EstadoDelIntento.ENVIADO) { it.copy(vinculoAcreditadoPorPermiso = true) } != null)
         assertTrue(libreta.reclamarReverso(id))
-        assertTrue(libreta.cerrarVuelta(id, clase, reportar, estado, salio = false))
+        assertTrue(libreta.cerrarVuelta(id, clase, reportar, estado, salio = clase is ClaseDelReverso.Confirmado))
         assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
         return id
     }
@@ -376,7 +376,7 @@ class ColaDeResultadosTest {
         // Mientras el PUDO_ENTRAR va en camino, otra vuelta confirma el reverso y deja una obligación nueva (CONFIRMADO).
         servidor.durante = {
             assertTrue(libreta.reclamarReverso(id))
-            assertTrue(libreta.cerrarVuelta(id, ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false))
+            assertTrue(libreta.cerrarVuelta(id, ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         }
         servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSING)
         val e = runBlocking { cola.entregar(id) }

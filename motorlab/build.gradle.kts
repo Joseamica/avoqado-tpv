@@ -51,6 +51,9 @@ dependencies {
     implementation(libs.material) // los recursos del AAR de Blumon usan Theme.Material3.*
 
     testImplementation(libs.junit)
+    // Task 10: la libreta de verdad (Room) en CompuertaDelLaboratorioTest; las mismas versiones que :cobropropio y :app.
+    testImplementation("org.robolectric:robolectric:4.11.1")
+    testImplementation("androidx.test:core:1.5.0")
 }
 
 // PrivacidadTest lee los fuentes como TEXTO: sin declararlos, un cambio que no mueve el bytecode saldría verde del caché.

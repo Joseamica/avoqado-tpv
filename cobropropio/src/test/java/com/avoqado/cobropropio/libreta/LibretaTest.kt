@@ -607,7 +607,7 @@ class LibretaTest {
     @Test fun `aplicar acuse cierra el reporte en la misma transaccion sin cambiar el estado`() {
         var l = libreta()
         val v = reclamada(l)
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         l = reabrir(l, falla = "aplicarAcuse")
         falla { l.aplicarAcuse(v.id(), ResultadoParaReportar.CONFIRMADO, EstadoDelReversoEnServidor.REVERSED, EstadoDelReporte.ENTREGADO) }
         l = reabrir(l)
@@ -634,13 +634,45 @@ class LibretaTest {
         assertNull(l.aplicarAcuse(AttemptId.nuevo(), ResultadoParaReportar.CONFIRMADO, null, EstadoDelReporte.ENTREGADO))
     }
 
+    /**
+     * Task 10 (m1 de la Task 9): «No se cobró» (`NO_SE_COBRO`) sólo con el reverso salido. La guarda vive en `guardar`, el único que
+     * puede escribirlo (las altas sólo crean `ANOTADO` o `NO_SALIO`): ningún atajo la salta. Truena y la fila no cambia.
+     */
+    @Test fun `NO_SE_COBRO sin reverso salido truena y la fila no cambia`() {
+        val l = libreta()
+        val v = reclamada(l)
+        val e = runCatching {
+            l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false)
+        }.exceptionOrNull()
+        assertTrue("debió tronar la guarda: $e", e is IllegalStateException && e.message == "NO_SE_COBRO sin reverso salido")
+        assertEquals(EstadoDelIntento.ENVIADO, l.buscar(v.id())!!.estado)
+
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
+        val f = l.buscar(v.id())!!
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
+        assertTrue(f.reversoSalio)
+    }
+
+    /** La columna `reversoSalio` llegó con DEFAULT 0: una fila de antes, ya en `NO_SE_COBRO` con false, sigue recibiendo su acuse. */
+    @Test fun `una fila vieja en NO_SE_COBRO sin reverso salido sigue recibiendo su acuse`() {
+        val l = libreta()
+        val v = reclamada(l)
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
+        abiertas.last().openHelper.writableDatabase.execSQL("UPDATE intentos SET reversoSalio = 0 WHERE attemptId = ?", arrayOf(v.attemptId))
+        assertFalse(l.buscar(v.id())!!.reversoSalio)
+
+        val f = l.aplicarAcuse(v.id(), ResultadoParaReportar.CONFIRMADO, EstadoDelReversoEnServidor.REVERSED, EstadoDelReporte.ENTREGADO)!!
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
+        assertEquals(EstadoDelReporte.ENTREGADO, f.reporte)
+    }
+
     @Test fun `aplicar acuse es un CAS sobre el reporte pendiente y el resultado acusado`() {
         val l = libreta()
         val v = reclamada(l)
         assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false))
         // Llega una obligación más nueva (CONFIRMADO) antes que el acuse del PUDO_ENTRAR.
         assertTrue(l.reclamarReverso(v.id()))
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         assertNull(l.aplicarAcuse(v.id(), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelReversoEnServidor.REVERSING, EstadoDelReporte.ENTREGADO))
         var f = l.buscar(v.id())!!
         assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
@@ -722,7 +754,7 @@ class LibretaTest {
         assertTrue(l.cerrarVuelta(entregada.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false))
         assertTrue(l.aplicarAcuse(entregada.id(), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelReversoEnServidor.REVERSING, EstadoDelReporte.ENTREGADO) != null)
         val confirmada = reclamada(l)
-        assertTrue(l.cerrarVuelta(confirmada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false))
+        assertTrue(l.cerrarVuelta(confirmada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         l = reabrir(l, proceso = UUID.randomUUID().toString())
         assertTrue(l.recuperarAlArrancar { emptyList() }.isEmpty())
         assertEquals(EstadoDelReporte.ENTREGADO, l.buscar(entregada.id())!!.reporte)

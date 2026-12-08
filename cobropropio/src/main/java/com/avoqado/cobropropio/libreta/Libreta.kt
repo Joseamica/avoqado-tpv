@@ -728,6 +728,11 @@ public class Libreta private constructor(
         val n = f.copy(actualizadoEnMs = ahora())
         validar(n)
         check(!previa.pudoEntrar || n.pudoEntrar) { "pudoEntrar sólo sube" }
+        // Task 10 (m1): «No se cobró» sólo con el reverso salido. Aquí y no en `validar`: una fila de antes de la columna (DEFAULT 0)
+        // que ya era NO_SE_COBRO sigue recibiendo su acuse. Las altas nunca escriben NO_SE_COBRO: esto cubre a todos los escritores.
+        check(n.estado != EstadoDelIntento.NO_SE_COBRO || previa.estado == EstadoDelIntento.NO_SE_COBRO || n.reversoSalio) {
+            "NO_SE_COBRO sin reverso salido"
+        }
         check(previa.ksnBase == null || previa.ksnBase == n.ksnBase) { "ksnBase se fija una vez" }
         check(previa.contadorUsado == null || previa.contadorUsado == n.contadorUsado) { "contadorUsado se fija una vez" }
         check(previa.huellaLectura == null || previa.huellaLectura == n.huellaLectura) { "huellaLectura se fija una vez" }
@@ -842,10 +847,25 @@ public class Libreta private constructor(
          * Una por archivo en todo el proceso: un segundo `abrir` del mismo archivo regresa LA MISMA (y su `ahora`). El directorio
          * sale de `applicationContext` (Codex r1 #7): otro `Context` (p. ej. de almacenamiento protegido) no abre otra libreta.
          */
-        internal fun abrir(context: Context, nombre: String, ahora: () -> Long = SystemClock::elapsedRealtime): Libreta {
+        internal fun abrir(context: Context, nombre: String, ahora: () -> Long = SystemClock::elapsedRealtime): Libreta =
+            abrirUna(context, nombre, ahora, SIN_COMPUERTA)
+
+        /**
+         * Task 10 (C4, §8.4): SÓLO el laboratorio (`:motorlab`), para parar la PAX en cada compuerta (ver [Compuerta]). Es el [abrir]
+         * de arriba con su [compuerta]; producción no lo llama, y sin él la compuerta es la que no hace nada. Si ese archivo ya
+         * estaba abierto con otra compuerta, truena: regresar la de antes daría una libreta que no para.
+         */
+        public fun abrir(context: Context, nombre: String, compuerta: (Compuerta, String) -> Unit): Libreta =
+            abrirUna(context, nombre, SystemClock::elapsedRealtime, compuerta).also {
+                check(it.compuerta === compuerta) { "la libreta ya estaba abierta con otra compuerta" }
+            }
+
+        private fun abrirUna(context: Context, nombre: String, ahora: () -> Long, compuerta: (Compuerta, String) -> Unit): Libreta {
             val archivo = File(context.applicationContext.noBackupFilesDir, nombre)
             return synchronized(ABIERTAS) {
-                ABIERTAS.getOrPut(archivo.canonicalPath) { Libreta(LibretaDatabase.constructor(context, archivo).build(), ahora) }
+                ABIERTAS.getOrPut(archivo.canonicalPath) {
+                    Libreta(LibretaDatabase.constructor(context, archivo).build(), ahora, compuerta = compuerta)
+                }
             }
         }
     }

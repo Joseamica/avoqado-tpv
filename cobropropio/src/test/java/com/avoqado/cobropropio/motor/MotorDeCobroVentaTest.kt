@@ -1069,7 +1069,7 @@ class MotorDeCobroVentaTest {
                 { _ -> Rechazado("51", "FONDOS INSUFICIENTES") },
             { f: IntentoEntity -> f.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.LECTURA_VENCIDA) } to
                 { _ -> noSalio(MotivoNoSalio.LECTURA_VENCIDA) },
-            { f: IntentoEntity -> f.copy(estado = EstadoDelIntento.NO_SE_COBRO) } to { _ -> NoSeCobro },
+            { f: IntentoEntity -> f.copy(estado = EstadoDelIntento.NO_SE_COBRO, reversoSalio = true) } to { _ -> NoSeCobro },
             { f: IntentoEntity -> f.copy(estado = EstadoDelIntento.CANCELADA, operationNumber = 77) } to { _ -> Cancelada(77) },
             { f: IntentoEntity -> f.copy(estado = EstadoDelIntento.NO_SE) } to { s -> PorConfirmar(s.importeCentavos) },
             { f: IntentoEntity -> f.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 0) } to { s -> PorConfirmar(s.importeCentavos) },

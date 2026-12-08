@@ -114,6 +114,7 @@ class GuardasTest {
         listOf(
             Triple("motor/CaminoDelReverso.kt", "ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio)", "el único escritor: un `Confirmado` sale de un Http `REVERSADA`, que OkHttp lee después del flush final del cuerpo; `salio` es su `cuerpoVaciado`"),
             Triple("libreta/LoQueVeLaCajera.kt", "EstadoDelIntento.NO_SALIO, EstadoDelIntento.NO_SE_COBRO ->", "lectura: la tabla §3"),
+            Triple("libreta/Libreta.kt", "check(n.estado != EstadoDelIntento.NO_SE_COBRO || previa.estado == EstadoDelIntento.NO_SE_COBRO || n.reversoSalio)", "la guarda de `guardar` (Task 10, m1): ningún escritor, ni un atajo, deja NO_SE_COBRO sin el reverso salido"),
             Triple("libreta/AlTerminarUnaVenta.kt", "EstadoDelIntento.NO_SE_COBRO,", "lectura: la lista de finales de venta"),
             Triple("motor/MotorDeCobro.kt", "EstadoDelIntento.NO_SE_COBRO -> EventoDeCobro.NoSeCobro", "lectura: `desdeLaFila`"),
         ),
@@ -224,6 +225,14 @@ class GuardasTest {
     @Test fun `la guardia ve sobre y recuperarSinMotor como miembros`() {
         assertTrue("Libreta.sobre", "sobre" in publicos(Class.forName("com.avoqado.cobropropio.libreta.Libreta\$Companion")))
         assertTrue("Libreta.recuperarSinMotor", "recuperarSinMotor" in publicos(Class.forName("com.avoqado.cobropropio.libreta.Libreta")))
+    }
+
+    /** Task 10 (C4): `abrir` público es el de producción y el del laboratorio, con su compuerta; el del reloj sigue `internal`. */
+    @Test fun `Libreta abrir publico es el de produccion y el del laboratorio`() {
+        val firmas = Class.forName("com.avoqado.cobropropio.libreta.Libreta\$Companion").declaredMethods
+            .filter { it.name == "abrir" && Modifier.isPublic(it.modifiers) && !it.isSynthetic }
+            .map { m -> m.parameterTypes.map { it.simpleName } }.toSet()
+        assertEquals(setOf(listOf("Context"), listOf("Context", "String", "Function2")), firmas)
     }
 
     /**

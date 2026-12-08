@@ -1132,6 +1132,27 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun D1_si_el_guardado_tarda_mas_del_tope_atras_ya_deja_salir() = runTest {
+        // Codex r3 #2: con red mala la petición tarda más de lo prometido; el MESERO no se queda atrapado en «Cobrar».
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        val viewModel = createViewModel()
+        var ahora = 1_000L
+        viewModel.reloj = { ahora }
+        viewModel.applyDiscount("d1")
+
+        assertThat(viewModel.puedeSalir()).isFalse()
+        ahora += TOPE_DE_ESPERA_AL_GUARDAR_MS - 1
+        assertThat(viewModel.puedeSalir()).isFalse()
+        ahora += 1
+        assertThat(viewModel.puedeSalir()).isTrue()
+        enCamino.complete(Result.success(TablesRepository.DiscountOutcome(queued = false, amount = null, newOrderTotal = null)))
+    }
+
+    @Test
     fun D1_sin_nada_guardandose_atras_sale_como_siempre() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns

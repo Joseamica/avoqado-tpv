@@ -1192,14 +1192,28 @@ class TableCheckoutViewModel @Inject constructor(
     /**
      * hz:518a5782:D1 «A» (founder, 8-dic): la hoja de descuentos o de cargos ya se cierra mientras guarda, pero de «Cobrar» no se
      * sale con un cambio de la cuenta en camino: el guardado termina con esta pantalla viva, que vuelve a leer la cuenta antes de
-     * dejar cobrar (dejar salir abría huecos entre pantallas: volver y cobrar con el total viejo, Codex D1 r1–r2). La espera la
-     * acota el tope de la petición (25 s); mientras, «atrás» lo dice en vez de no hacer nada.
+     * dejar cobrar (dejar salir abría huecos entre pantallas: volver y cobrar con el total viejo, Codex D1 r1–r2). Mientras,
+     * «atrás» lo dice en vez de no hacer nada. Con red mala la petición puede tardar más que su tope de 25 s (espera turno, o
+     * escribe en la cola al fallar; Codex r3 #2): si el MESERO lleva [TOPE_DE_ESPERA_AL_GUARDAR_MS] pidiendo salir, sale, y al
+     * volver la cuenta se lee de nuevo.
      */
     fun puedeSalir(): Boolean {
-        if (_state.value.cambiosEnCamino == 0) return true
+        if (_state.value.cambiosEnCamino == 0) {
+            pideSalirDesde = null
+            return true
+        }
+        val ahora = reloj()
+        val desde = pideSalirDesde ?: ahora.also { pideSalirDesde = it }
+        if (ahora - desde >= TOPE_DE_ESPERA_AL_GUARDAR_MS) return true
         _state.update { it.copy(notice = ESPERA_AL_GUARDAR) }
         return false
     }
+
+    /** Cuándo pidió salir por primera vez con un cambio en camino ([puedeSalir]); `null` sin cambios en camino. */
+    private var pideSalirDesde: Long? = null
+
+    /** El reloj de [puedeSalir], en ms; las pruebas lo cambian. */
+    internal var reloj: () -> Long = { System.nanoTime() / 1_000_000 }
 
     fun onExit() {
         tableSession.current()?.let { session ->
@@ -1551,3 +1565,6 @@ private fun moneyEnTexto(monto: BigDecimal): String = "$" + monto.setScale(2, Ro
 
 /** hz:518a5782:D1 «A»: el aviso de «atrás» con un descuento o un cargo de la cuenta todavía guardándose. */
 internal const val ESPERA_AL_GUARDAR = "Espera: se está guardando el cambio de la cuenta."
+
+/** hz:518a5782:D1 (Codex r3 #2): pasado este tiempo pidiendo salir, «atrás» sale aunque el cambio siga guardándose. */
+internal const val TOPE_DE_ESPERA_AL_GUARDAR_MS = 30_000L

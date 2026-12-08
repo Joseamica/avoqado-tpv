@@ -19,6 +19,9 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.motor.entregarReportesSinMotor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.CertificatePinner
 import okhttp3.mockwebserver.MockResponse
@@ -37,6 +40,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
@@ -90,7 +94,7 @@ class ColaDeResultadosTest {
         assertEquals(Arbitraje.Comprometido, libreta.comprometerAReversar(id))
         if (permiso) assertTrue(libreta.transicionar(id, EstadoDelIntento.ENVIADO) { it.copy(vinculoAcreditadoPorPermiso = true) } != null)
         assertTrue(libreta.reclamarReverso(id))
-        assertTrue(libreta.cerrarVuelta(id, clase, reportar, estado))
+        assertTrue(libreta.cerrarVuelta(id, clase, reportar, estado, salio = false))
         assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
         return id
     }
@@ -106,6 +110,21 @@ class ColaDeResultadosTest {
 
     /** Un id con la forma vieja (el UUID de 36 con guiones): Room lo lee, `AttemptId` lo rechaza. */
     private val ID_DE_36 = "0f8fad5b-d9cb-469f-a165-b0867728950e"
+
+    // ---- Task 6 (punto 4): una entrega a la vez ----
+
+    @Test fun `dos entregas a la vez del mismo id hacen un solo POST`() {
+        val id = conReporte()
+        servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSED)
+        servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSED)
+        // Como el intento adelantado del reverso confirmado y `recuperar()` del motor: dos hilos, la misma cola, el mismo id.
+        val enElServidor = AtomicInteger()
+        servidor.durante = { enElServidor.incrementAndGet(); Thread.sleep(300) }
+        val r = runBlocking(Dispatchers.Default) { listOf(async { cola.entregar(id) }, async { cola.entregar(id) }).awaitAll() }
+        assertEquals("un solo POST de /resultado", 1, enElServidor.get())
+        assertEquals(1, r.count { it.acuse != null })
+        assertEquals(EstadoDelReporte.ENTREGADO, libreta.buscar(id)!!.reporte)
+    }
 
     // ---- el mapeo del acuse ----
 
@@ -357,7 +376,7 @@ class ColaDeResultadosTest {
         // Mientras el PUDO_ENTRAR va en camino, otra vuelta confirma el reverso y deja una obligación nueva (CONFIRMADO).
         servidor.durante = {
             assertTrue(libreta.reclamarReverso(id))
-            assertTrue(libreta.cerrarVuelta(id, ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO))
+            assertTrue(libreta.cerrarVuelta(id, ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false))
         }
         servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSING)
         val e = runBlocking { cola.entregar(id) }

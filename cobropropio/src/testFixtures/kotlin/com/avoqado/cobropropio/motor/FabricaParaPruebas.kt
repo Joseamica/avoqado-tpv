@@ -54,6 +54,8 @@ import kotlin.time.Duration
  * El DNS de Blumon sólo conoce `localhost` (127.0.0.1); cualquier otro nombre truena. [alResolver] ve cada nombre que se
  * pidió, para comprobar que nada sale a otro host. [alTerminarReverso] (Task 3, C5) ve lo que el emisor midió de cada vuelta
  * del reverso, también la de cero bytes que el simulador no llega a recibir. Va ANTES de [alResolver], que sigue siendo la lambda final.
+ * [antesDeEscribir] y [alVaciar] (Task 6) son los ganchos del emisor de `EnvioUnico` (`ganchoAntesDeEscribir`, con los bytes ya
+ * escritos, y `ganchoDelVaciado`): corren en el hilo de OkHttp para TODA petición, así que la prueba los arma sólo cuando los usa.
  */
 public fun crearMotorDeCobroParaPruebas(
     lector: LectorDeTarjeta,
@@ -65,6 +67,8 @@ public fun crearMotorDeCobroParaPruebas(
     relojDePared: () -> Instant,
     fondo: CoroutineScope,
     alTerminarReverso: (EnvioObservado) -> Unit = {},
+    antesDeEscribir: (bytesEscritos: Long) -> Unit = {},
+    alVaciar: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> },
     alResolver: (String) -> Unit = {},
 ): MotorDeCobro {
     val endpoints = Endpoints(urlDeBlumon + "oauth/token", urlDeBlumon)
@@ -75,8 +79,12 @@ public fun crearMotorDeCobroParaPruebas(
             return listOf(Local.IPV4)
         }
     }
+    val envio = EnvioUnico(endpoints, ahora, PilaDePrueba.DEL_CLIENTE.trustManager, dns).apply {
+        ganchoAntesDeEscribir = antesDeEscribir
+        ganchoDelVaciado = alVaciar
+    }
     val blumon = ClienteBlumon(
-        endpoints, EnvioUnico(endpoints, ahora, PilaDePrueba.DEL_CLIENTE.trustManager, dns), PilaDePrueba.CREDENCIAL,
+        endpoints, envio, PilaDePrueba.CREDENCIAL,
         PilaDePrueba.IDENTIDAD, SecureRandom(), alTerminarReverso,
     )
     // El reporte al SERVIDOR corre en un hilo de verdad con su plazo de pared (10 s), como en producción (`Dispatchers.Default`).

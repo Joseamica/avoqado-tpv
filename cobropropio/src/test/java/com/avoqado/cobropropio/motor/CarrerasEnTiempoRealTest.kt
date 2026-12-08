@@ -170,7 +170,8 @@ class CarrerasEnTiempoRealTest {
      */
     @Test(timeout = 30_000) fun `cancelar fondo con Room ocupado suelta a la cajera sin esperar`() = runBlocking {
         val ocupado = CompletableDeferred<Unit>()
-        val m = mundo(antesDelCommit = { op -> if (op == "comprometerAReversar") { ocupado.complete(Unit); Thread.sleep(4_000) } })
+        // Task 6: el compromiso de hoy es `comprometerYReclamar`.
+        val m = mundo(antesDelCommit = { op -> if (op == "comprometerYReclamar") { ocupado.complete(Unit); Thread.sleep(4_000) } })
         val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
         val eventos = async(Dispatchers.Default) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
         ocupado.await()

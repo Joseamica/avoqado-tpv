@@ -34,6 +34,16 @@ internal sealed interface Arbitraje {
 }
 
 /**
+ * Task 6, paso 11 de §4: la venta sin respuesta. [RECLAMADO] = compromiso y vuelta 1 en la misma escritura; [INCIERTA] = ya no hay
+ * tiempo (o el token de la venta ya contestó 401/403): `NO_SE` sin reverso; [YA_RESUELTA] = la fila ya no es una venta enviada de
+ * este proceso sin respuesta (ganó la respuesta tardía, o no es suya).
+ */
+internal enum class Compromiso { RECLAMADO, INCIERTA, YA_RESUELTA }
+
+/** DP2: `PENDIENTE` es «salió y todavía no se sabe»; para «¿empezó un reverso?» vale lo mismo que `NINGUNO`. */
+internal val SIN_REVERSO: Set<EstadoDelReverso> = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
+
+/**
  * I3: la fila de la libreta no se puede leer (Room no la convierte, o no pasa la validación de hoy). Mensaje FIJO y sin la
  * excepción original como causa: Room pone el valor crudo en su mensaje (Codex r4 #3). Quien la recibe nunca da un desenlace.
  *
@@ -262,7 +272,8 @@ public class Libreta private constructor(
         f.copy(cortarAntesDeSalir = true, estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO)
 
     /**
-     * t0: el CAS `ANOTADO → ENVIADO` de una VENTA. Falla si se pidió cortar. Bloque 1b · fila 11 (R15-2): una lectura que ya
+     * t0: el CAS `ANOTADO → ENVIADO` de una VENTA, con el reverso `PENDIENTE` (Task 6, invariante 3: ningún POST de venta sin
+     * `ENVIADO` + `PENDIENTE` confirmados). Falla si se pidió cortar. Bloque 1b · fila 11 (R15-2): una lectura que ya
      * está en OTRA fila (venta o cancelación, de cualquier estado), o una sin huella, no sale: la fila queda
      * `NO_SALIO(LECTURA_REPETIDA)` en ESTA transacción (regla N) y regresa `false`. Una cancelación va por [marcarCancelacionEnviada].
      */
@@ -275,7 +286,7 @@ public class Libreta private constructor(
                 false
             }
             else -> {
-                guardar(f, enviar(f, t0, datos))
+                guardar(f, enviar(f, t0, datos).copy(reverso = EstadoDelReverso.PENDIENTE))
                 true
             }
         }
@@ -291,18 +302,22 @@ public class Libreta private constructor(
             }
         }
 
-    /** Antes del compromiso, la aprobación cuenta (`Vigente`); después sólo se guarda como evidencia (`Tardia`). */
+    /**
+     * Antes del compromiso (reverso `NINGUNO` o `PENDIENTE`), la aprobación cuenta (`Vigente`): cierra el pendiente y deja el
+     * registro `/fast` `PENDIENTE` (Task 6). Después sólo se guarda como evidencia (`Tardia`).
+     */
     internal fun guardarAprobacion(id: AttemptId, operationNumber: Long, autorizacion: String?): Arbitraje = escribir("guardarAprobacion") {
         val f = filaQueExiste(id)
         require(f.operacion == Operacion.VENTA) { "sólo una venta se aprueba" }
         when {
             f.estado in RESUELTOS -> Arbitraje.YaResuelta(f)
-            f.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.NINGUNO -> {
+            f.estado == EstadoDelIntento.ENVIADO && f.reverso in SIN_REVERSO -> {
                 guardar(
                     f,
                     f.copy(
                         estado = EstadoDelIntento.APROBADO, operationNumber = operationNumber, autorizacion = autorizacion,
-                        origenDeLaAprobacion = OrigenDeLaAprobacion.BANCO,
+                        origenDeLaAprobacion = OrigenDeLaAprobacion.BANCO, reverso = EstadoDelReverso.NINGUNO,
+                        registro = EstadoDelRegistro.PENDIENTE,
                     ),
                 )
                 Arbitraje.Vigente
@@ -321,8 +336,8 @@ public class Libreta private constructor(
         val f = filaQueExiste(id)
         when {
             f.estado in RESUELTOS -> Arbitraje.YaResuelta(f)
-            f.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.NINGUNO -> {
-                guardar(f, f.copy(estado = EstadoDelIntento.RECHAZADO, codigo = codigo, leyenda = leyenda))
+            f.estado == EstadoDelIntento.ENVIADO && f.reverso in SIN_REVERSO -> {
+                guardar(f, f.copy(estado = EstadoDelIntento.RECHAZADO, codigo = codigo, leyenda = leyenda, reverso = EstadoDelReverso.NINGUNO))
                 Arbitraje.Vigente
             }
             else -> Arbitraje.Tardia
@@ -347,12 +362,13 @@ public class Libreta private constructor(
         }
 
     /**
-     * El arbitraje, atómico (r4 R4-13): `Comprometido` sólo para quien compromete una venta `ENVIADO` de este proceso sin
-     * respuesta guardada; si no, `YaResuelta` con la fila tal como está (la aprobación o el rechazo que ganó).
+     * El arbitraje de antes (r4 R4-13), sin llamador en el motor desde la Task 6 (lo reemplaza [comprometerYReclamar]); se conserva
+     * para las pruebas de la libreta y de la app que arman una fila comprometida. `Comprometido` sólo para quien compromete una
+     * venta `ENVIADO` de este proceso sin respuesta guardada; si no, `YaResuelta` con la fila tal como está.
      */
     internal fun comprometerAReversar(id: AttemptId): Arbitraje = escribir("comprometerAReversar") {
         val f = filaQueExiste(id)
-        if (f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.NINGUNO &&
+        if (f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.ENVIADO && f.reverso in SIN_REVERSO &&
             f.procesoId == procesoId
         ) {
             guardar(f, f.copy(reverso = EstadoDelReverso.COMPROMETIDO))
@@ -362,7 +378,37 @@ public class Libreta private constructor(
         }
     }
 
-    /** Justo antes de cada POST de reverso: `COMPROMETIDO` o `NO_CONCLUYENTE` → `RECLAMADO`, con la hora del reclamo. */
+    /**
+     * Paso 11 de §4, en UNA transacción que lee [ahora] dentro: una venta `ENVIADO` de este proceso sin respuesta guardada
+     * (reverso `PENDIENTE`, `NINGUNO` de una fila vieja, o `COMPROMETIDO` de antes de la Task 6). Con [tokenRechazado] o con
+     * `ahora() ≥ t0 + limite` ⇒ `NO_SE` sin reverso ([Compromiso.INCIERTA]; un `COMPROMETIDO` viejo queda `NO_CONCLUYENTE`: no
+     * salió ningún POST). Si no ⇒ `RECLAMADO` con la hora del reclamo: el compromiso y la vuelta 1 a la vez. Lo demás no se toca
+     * ([Compromiso.YA_RESUELTA]).
+     */
+    internal fun comprometerYReclamar(
+        id: AttemptId,
+        t0: Long,
+        tokenRechazado: Boolean,
+        limite: Long = LIMITE_DEL_COMPROMISO,
+    ): Compromiso = escribir("comprometerYReclamar") {
+        val f = filaQueExiste(id)
+        val suya = f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.ENVIADO && f.procesoId == procesoId &&
+            (f.reverso in SIN_REVERSO || f.reverso == EstadoDelReverso.COMPROMETIDO)
+        when {
+            !suya -> Compromiso.YA_RESUELTA
+            tokenRechazado || ahora() >= t0 + limite -> {
+                val sinVuelta = if (f.reverso == EstadoDelReverso.COMPROMETIDO) EstadoDelReverso.NO_CONCLUYENTE else EstadoDelReverso.NINGUNO
+                guardar(f, f.copy(estado = EstadoDelIntento.NO_SE, reverso = sinVuelta))
+                Compromiso.INCIERTA
+            }
+            else -> {
+                guardar(f, f.copy(reverso = EstadoDelReverso.RECLAMADO, reclamadoEnIso = relojDePared().toString()))
+                Compromiso.RECLAMADO
+            }
+        }
+    }
+
+    /** Justo antes de cada POST de reverso de la vuelta 2 en adelante: `NO_CONCLUYENTE` (o un `COMPROMETIDO` viejo) → `RECLAMADO`. */
     internal fun reclamarReverso(id: AttemptId): Boolean = escribir("reclamarReverso") {
         val f = fila(id)
         if (f == null || f.procesoId != procesoId || f.reverso !in RECLAMABLES) false
@@ -376,8 +422,15 @@ public class Libreta private constructor(
      * Cierra una vuelta del reverso (desde `RECLAMADO`, o desde `NO_CONCLUYENTE` al techo) en UNA transacción: el reverso,
      * `pudoEntrar` (sólo sube), el último código con su hora observada, el reporte y el estado (r2 R2-11, r3 R3-10). Un
      * `RECHAZADO` con `pudoEntrar` se reporta como `PUDO_ENTRAR`: el SERVIDOR siempre se entera de que un reverso pudo entrar.
+     * Task 6: [salio] = el cuerpo de esta vuelta salió completo (`Respuesta.cuerpoVaciado`); `reversoSalio` sólo sube.
      */
-    internal fun cerrarVuelta(id: AttemptId, clase: ClaseDelReverso, reportar: ResultadoParaReportar?, estado: EstadoDelIntento?): Boolean =
+    internal fun cerrarVuelta(
+        id: AttemptId,
+        clase: ClaseDelReverso,
+        reportar: ResultadoParaReportar?,
+        estado: EstadoDelIntento?,
+        salio: Boolean,
+    ): Boolean =
         escribir("cerrarVuelta") {
             val f = fila(id)
             if (f == null || (f.reverso != EstadoDelReverso.RECLAMADO && f.reverso != EstadoDelReverso.NO_CONCLUYENTE)) false
@@ -400,6 +453,7 @@ public class Libreta private constructor(
                         codigoParaReportar = n.ultimoCodigoReverso.takeIf { r == ResultadoParaReportar.RECHAZADO },
                     )
                 }
+                n = n.copy(reversoSalio = f.reversoSalio || salio)
                 guardar(f, if (estado != null) n.copy(estado = estado) else n)
                 true
             }
@@ -515,6 +569,8 @@ public class Libreta private constructor(
         var n = f
         if (n.estado == EstadoDelIntento.ANOTADO) n = n.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO)
         if (n.estado == EstadoDelIntento.ENVIADO) n = n.copy(estado = EstadoDelIntento.NO_SE)
+        // C1 (Task 6, §5): `ENVIADO + PENDIENTE` es una incierta sin reverso: `NO_SE` + `NINGUNO`, sin reporte.
+        if (n.reverso == EstadoDelReverso.PENDIENTE) n = n.copy(reverso = EstadoDelReverso.NINGUNO)
         if (n.reverso == EstadoDelReverso.COMPROMETIDO) {
             n = n.copy(reverso = EstadoDelReverso.NO_CONCLUYENTE)
         } else if (n.reverso == EstadoDelReverso.RECLAMADO || (n.reverso == EstadoDelReverso.NO_CONCLUYENTE && n.pudoEntrar)) {
@@ -620,12 +676,13 @@ public class Libreta private constructor(
 
     /**
      * v4: el gancho, DENTRO de la transacción de la escritura y con la fila ya escrita, cuando una VENTA llega a un final
-     * ([FINALES_DE_VENTA], al cambiar de estado) o se compromete a reversarla (su reverso deja `NINGUNO`, r2 #2). Lo que lance
-     * no se atrapa: sale de [escribir] y la transacción entera se revierte.
+     * ([FINALES_DE_VENTA], al cambiar de estado) o se compromete a reversarla (su reverso deja `NINGUNO` o `PENDIENTE` hacia otro;
+     * pasar a `PENDIENTE` no es compromiso, Task 6). Lo que lance no se atrapa: sale de [escribir] y la transacción entera se
+     * revierte.
      */
     private fun avisar(previa: IntentoEntity?, nueva: IntentoEntity) {
         val llegaAUnFinal = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
-        val seComprometeAReversar = previa?.reverso == EstadoDelReverso.NINGUNO && nueva.reverso != EstadoDelReverso.NINGUNO
+        val seComprometeAReversar = previa != null && previa.reverso in SIN_REVERSO && nueva.reverso !in SIN_REVERSO
         if (nueva.operacion == Operacion.VENTA && (llegaAUnFinal || seComprometeAReversar)) alTerminar.alTerminar(previa, nueva)
     }
 
@@ -674,6 +731,8 @@ public class Libreta private constructor(
 
         private val RESUELTOS = setOf(EstadoDelIntento.APROBADO, EstadoDelIntento.RECHAZADO, EstadoDelIntento.CANCELADA)
         private val RECLAMABLES = setOf(EstadoDelReverso.COMPROMETIDO, EstadoDelReverso.NO_CONCLUYENTE)
+        /** §4, paso 11: a `t0 +` esto, una venta sin respuesta ya no se compromete (es la de `Relojes.limiteCompromiso`). */
+        internal const val LIMITE_DEL_COMPROMISO = 40_000L
         private val VETAN_OTRA_CANCELACION =
             setOf(EstadoDelIntento.ANOTADO, EstadoDelIntento.ENVIADO, EstadoDelIntento.CANCELADA, EstadoDelIntento.NO_SE)
         private const val CONTADOR_MAXIMO = Dukpt.CONTADOR_MAXIMO.toLong()

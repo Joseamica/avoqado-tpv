@@ -50,10 +50,13 @@ class SondaDelBancoTest {
         b.bombearHasta("la venta callada llegó a Blumon") { b.blumon.simulador.pedidas(VENTA, callada.id).isNotEmpty() }
         assertEquals(t0, b.fila(callada.id)!!.enviadoEnMs)
         b.bombearDurante(MEDIO_SEGUNDO)
-        assertEquals("sin mover el reloj nadie se compromete", EstadoDelReverso.NINGUNO, b.fila(callada.id)!!.reverso)
+        // Task 6: la venta salió con el pendiente (PENDIENTE), que no es compromiso.
+        assertEquals("sin mover el reloj nadie se compromete", EstadoDelReverso.PENDIENTE, b.fila(callada.id)!!.reverso)
 
         b.reloj.avanzar(20_000)
-        b.bombearHasta("el motor se comprometió a reversar") { b.fila(callada.id)!!.reverso != EstadoDelReverso.NINGUNO }
+        b.bombearHasta("el motor se comprometió a reversar") {
+            b.fila(callada.id)!!.reverso !in setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
+        }
         assertTrue("el plazo lo midió el reloj virtual, no 15 s de pared", System.nanoTime() - inicio < 15_000_000_000L)
     }
 

@@ -402,7 +402,9 @@ private fun decidir(fila: IntentoEntity?, flujoTerminado: Boolean, folio: Attemp
         FinalDelMotor.Cobrado(aprobado(fila.marca, fila.bin, fila.ultimos4, fila.autorizacion, fila.operationNumber, folio))
     fila.estado == EstadoDelIntento.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty())
     fila.estado == EstadoDelIntento.NO_SALIO || fila.estado == EstadoDelIntento.NO_SE_COBRO -> FinalDelMotor.NoSeCobro
-    (fila.estado == EstadoDelIntento.ENVIADO || fila.estado == EstadoDelIntento.NO_SE) && fila.reverso != EstadoDelReverso.NINGUNO ->
+    // Task 6: `PENDIENTE` (la venta salió y todavía no hay reverso empezado) no es reverso.
+    (fila.estado == EstadoDelIntento.ENVIADO || fila.estado == EstadoDelIntento.NO_SE) &&
+        fila.reverso !in setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE) ->
         FinalDelMotor.NoSeCobro
     // El motor no alcanzó a guardar su compromiso (r1 #2): nunca «No se cobró».
     fila.estado == EstadoDelIntento.NO_SE -> FinalDelMotor.NoSePudo(antesDelBanco = false)

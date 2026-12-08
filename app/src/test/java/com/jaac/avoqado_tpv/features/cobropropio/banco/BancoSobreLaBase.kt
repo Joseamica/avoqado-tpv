@@ -23,6 +23,7 @@ import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.BlumonDePrueba
+import com.avoqado.cobropropio.motor.EjecutorQueMuere
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.crearMotorDeCobroParaPruebas
 import com.avoqado.cobropropio.motor.sobreParaPruebas
@@ -31,6 +32,7 @@ import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENT
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -54,6 +56,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * Task 0: el banco de pruebas del motor sobre la base REAL de la app (`AvoqadoDatabase` en un archivo, con WAL), con todo lo
@@ -65,7 +68,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *   Room y la red sí corren en hilos de verdad;
  * - la falla o la pausa dentro de cada transacción de la libreta ([antesDelCommit], con el nombre de la operación);
  * - el proceso ([procesoId]): [reabrir] mata éste y abre otro sobre el mismo archivo, con los mismos simuladores y reloj;
- * - la muerte en una [Compuerta] de la libreta ([copiarEn], Task 4): una copia consistente de la base, que se reabre con [reabrir].
+ * - la muerte en una [Compuerta] de la libreta ([copiarEn], Task 4): una copia consistente de la base, que se reabre con [reabrir];
+ * - Task 6: la pausa en cada compuerta ([enCompuerta]) y en el emisor de cada envío a Blumon ([antesDeEscribir], [alVaciar]), y
+ *   la muerte de verdad: al morir, NADA de este proceso vuelve a correr ([EjecutorQueMuere]), también lo que corre en
+ *   `NonCancellable`.
  *
  * [fila] lee por OTRA conexión de SQLite al mismo archivo (no por Room): lo que ve es lo que ya quedó en el disco.
  */
@@ -89,6 +95,15 @@ class BancoSobreLaBase private constructor(
     /** Corre DENTRO de cada transacción de escritura de la libreta, antes del commit; lanzar la revierte. */
     @Volatile var antesDelCommit: (operacion: String) -> Unit = {}
 
+    /** Task 6: corre en cada compuerta de la libreta (FUERA de la transacción: antes de abrirla y después del commit). */
+    @Volatile var enCompuerta: (cuando: Compuerta, operacion: String) -> Unit = { _, _ -> }
+
+    /** Task 6: el gancho del emisor antes de cada `write` de una petición a Blumon, con los bytes ya escritos (hilo de OkHttp). */
+    @Volatile var antesDeEscribir: (bytesEscritos: Long) -> Unit = {}
+
+    /** Task 6: el gancho del emisor antes (`regreso = false`) y después de cada `flush` de una petición a Blumon (hilo de OkHttp). */
+    @Volatile var alVaciar: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> }
+
     val db: AvoqadoDatabase = Room.databaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java, archivo.path)
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .allowMainThreadQueries()
@@ -103,9 +118,13 @@ class BancoSobreLaBase private constructor(
     /** Task 4: cada compuerta que corrió DENTRO de una transacción (debe quedar vacía: [close] lo revisa). */
     private val dentroDeUnaTransaccion = CopyOnWriteArrayList<String>()
 
+    /** Task 6: el ejecutor de este proceso; al morir deja de correr cualquier cosa suya. */
+    private val ejecutor = EjecutorQueMuere(fondo.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+
     /** Supervisado, como el `fondo` de producción: un intento que truena no tumba a los demás. */
     private val alcance = CoroutineScope(
-        fondo.coroutineContext + SupervisorJob(fondo.coroutineContext.job) + CoroutineExceptionHandler { _, e -> excepciones += e },
+        fondo.coroutineContext + ejecutor + SupervisorJob(fondo.coroutineContext.job) +
+            CoroutineExceptionHandler { _, e -> excepciones += e },
     )
 
     val libreta: Libreta = Libreta.sobreParaPruebas(
@@ -115,6 +134,8 @@ class BancoSobreLaBase private constructor(
     val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
         c.lector, CON_RED, libreta, blumon.url, c.servidorHttp.baseLiteral(), reloj::ahora, reloj::pared, alcance,
         alTerminarReverso = { c.reversos += it },
+        antesDeEscribir = { antesDeEscribir(it) },
+        alVaciar = { terminado, regreso -> alVaciar(terminado, regreso) },
     ) { c.hosts += it }
 
     /** Las ventas que llegaron al Blumon simulado (de todos los procesos del banco). */
@@ -186,11 +207,12 @@ class BancoSobreLaBase private constructor(
     /** La compuerta de la libreta: anota si corrió dentro de una transacción y hace la copia pedida en ella, si la hay. */
     private fun alPasar(cuando: Compuerta, op: String) {
         if (db.inTransaction()) dentroDeUnaTransaccion += "$op/$cuando"
+        enCompuerta(cuando, op)
         val copia = porCopiar.remove(op to cuando) ?: return
         SQLiteDatabase.openDatabase(archivo.path, null, SQLiteDatabase.OPEN_READONLY).use { it.execSQL("VACUUM INTO ?", arrayOf(copia.path)) }
     }
 
-    /** Este proceso muere (su ejecutor se cancela y su base se cierra) y otro abre [archivo] con [procesoId]. */
+    /** Este proceso muere (su ejecutor deja de correr y su base se cierra) y otro abre [archivo] con [procesoId]. */
     fun reabrir(archivo: File = this.archivo, procesoId: String = "p2"): BancoSobreLaBase {
         morir()
         return BancoSobreLaBase(archivo, procesoId, c, dueno = false)
@@ -203,12 +225,15 @@ class BancoSobreLaBase private constructor(
         assertTrue("compuertas que corrieron dentro de una transacción: $dentroDeUnaTransaccion", dentroDeUnaTransaccion.isEmpty())
     }
 
+    /**
+     * Task 6: como un proceso que muere, no como una cancelación. Desde aquí ninguna continuación de este proceso corre (ni sus
+     * `finally`, ni lo que va en `NonCancellable`, ni lo que regresa de Room o de OkHttp), y su base se cierra.
+     */
     private fun morir() {
         if (!vivo) return
         vivo = false
-        val trabajo = alcance.coroutineContext.job
-        trabajo.cancel()
-        bombearHasta("el proceso $procesoId terminó") { trabajo.isCompleted }
+        ejecutor.muerto = true
+        alcance.coroutineContext.job.cancel()
         db.close()
     }
 

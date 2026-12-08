@@ -452,7 +452,11 @@ public class MotorDeCobro internal constructor(
      * otro contrato, `CONTRATO_DISTINTO`); con otro dueño, una búsqueda por llave y su final, o `TerminalOcupada` sin anotar nada;
      * con el motor libre, [Toque.entregar]: si el vigía ya lo venció, `Cortado` (ninguna fila); si no, el folio toma el dueño.
      */
-    public fun cobrar(s: SolicitudDeVenta, toque: Toque): Flow<EventoDeCobro> = entrar(s, toque)
+    public fun cobrar(s: SolicitudDeVenta, toque: Toque): Flow<EventoDeCobro> {
+        // M3 (Task 6): el toque es el de ESTE folio; uno de otro folio entraría sin su CAS (y otro folio lo vencería por él).
+        require(toque.folio == s.id) { "el toque es de otro folio" }
+        return entrar(s, toque)
+    }
 
     /**
      * T9: la cancelación con la tarjeta de una venta aprobada. Las mismas reglas que [cobrar] (N, C, M y la cajera), con su
@@ -773,10 +777,20 @@ public class MotorDeCobro internal constructor(
         }
     }
 
-    /** Con el turno tomado: de la sesión al final del intento. */
+    /**
+     * Con el turno tomado: de la sesión al final del intento. Task 6 (§4, paso 8): desde el punto sin retorno la VENTA corre en
+     * `NonCancellable` hasta su final (la respuesta, el compromiso, cada vuelta y `alPlazo`): una cancelación de [fondo] ya no
+     * deja una venta salida a medias. La cajera no espera: `onCancelling` le publica `PorConfirmar` desde la memoria ([arrancar]).
+     * La cancelación (T9) se queda como estaba.
+     */
     private suspend fun trabajoFinanciero(r: Registro, folioOriginal: Long?) {
         val salida = antesDeSalir(r, folioOriginal) ?: return
         antesDelPuntoSinRetorno()
+        if (r.solicitud is SolicitudDeVenta) withContext(NonCancellable) { sinRetorno(r, salida) } else sinRetorno(r, salida)
+    }
+
+    /** Pasos 8 en adelante: el CAS `paso` y, sin nada entre los dos, la escritura de `ENVIADO` (+ `PENDIENTE` en la venta). */
+    private suspend fun sinRetorno(r: Registro, salida: Salida) {
         // R4-2: el punto de no retorno vive en memoria (un CAS). Un corte que ganó antes gana siempre, con su veto durable.
         if (!r.pasarElPuntoSinRetorno()) {
             enLibreta { libreta.vetarPorCorte(nuevaFila(r.solicitud)) }
@@ -1169,9 +1183,12 @@ public class MotorDeCobro internal constructor(
                     emitirFila(r)
                 }
                 DesenlaceDeVenta.NoEnviada -> {
+                    // Cero bytes: el pendiente se cierra sin reverso.
                     enLibreta {
                         libreta.transicionar(r.id, EstadoDelIntento.ENVIADO) {
-                            it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO)
+                            it.copy(
+                                estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO, reverso = EstadoDelReverso.NINGUNO,
+                            )
                         }
                     }
                     emitirFila(r)
@@ -1253,26 +1270,21 @@ public class MotorDeCobro internal constructor(
 
     /**
      * G con la vara A (R4-1): a los `peorCasoCajera` desde t0 termina la transmisión en vivo. Si el motor todavía no decidió un
-     * final, quien escucha recibe `PorConfirmar` PRIMERO, publicado desde la memoria y sin tocar Room: el motor no tiene
-     * veredicto, y la fila puede no estar cerrada (suele seguir `ENVIADO`, o ya trae un final guardado que todavía no se
-     * publica). Después, en [fondo] y sin que nadie la espere, se intenta pasar la fila de `ENVIADO` a `NO_SE` si su reverso ya
-     * está comprometido; si no aplica o falla, se queda como estaba. Una fila abierta la puede cerrar el propio intento o un
-     * `recuperar` posterior (ver la clase). Qué ve la cajera lo decide quien usa el motor.
+     * final, quien escucha recibe `PorConfirmar`, publicado desde la memoria. Task 6 (§4): el reloj de pantalla SÓLO LEE: no
+     * escribe la fila (antes la pasaba a `NO_SE`); la cierra el propio intento (su final o `alPlazo`) o un `recuperar`. Qué ve la
+     * cajera lo decide quien usa el motor con la fila (`textoDeLaCajera`).
      */
     private fun soltarALaCajera(r: Registro) {
         if (r.terminado) return
         r.emitir(PorConfirmar(r.importeCentavos))
-        // Sin compromiso todavía (reverso NINGUNO) no se toca: un NO_SE antes del arbitraje dejaría la venta sin reverso.
-        fondo.launch { intentar { enLibreta { ponerNoSe(r.id, soloConReverso = true) } } }
     }
 
     // ───────────── Ayudas ─────────────
 
-    /** ENVIADO ⇒ NO_SE por CAS; si la fila ya cambió, se queda como esté. */
-    internal fun ponerNoSe(id: AttemptId, soloConReverso: Boolean = false) {
+    /** ENVIADO ⇒ NO_SE por CAS (un `PENDIENTE` queda `NINGUNO`: ningún reverso salió); si la fila ya cambió, se queda como esté. */
+    internal fun ponerNoSe(id: AttemptId) {
         libreta.transicionar(id, EstadoDelIntento.ENVIADO) {
-            if (soloConReverso && it.reverso == EstadoDelReverso.NINGUNO) it
-            else it.copy(estado = EstadoDelIntento.NO_SE)
+            it.copy(estado = EstadoDelIntento.NO_SE, reverso = if (it.reverso == EstadoDelReverso.PENDIENTE) EstadoDelReverso.NINGUNO else it.reverso)
         }
     }
 

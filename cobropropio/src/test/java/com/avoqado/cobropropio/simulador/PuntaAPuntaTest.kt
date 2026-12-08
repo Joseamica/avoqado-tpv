@@ -49,6 +49,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.OrigenDeLaAprobacion
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.motor.EjecutorQueMuere
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.Relojes
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
@@ -741,8 +742,10 @@ class PuntaAPuntaTest {
 
         /** Un proceso: su `fondo`, su pila (transporte, cliente de Blumon, cliente del SERVIDOR y lector) y su libreta. */
         inner class Motor(proceso: String) {
+            /** Task 6: con el apagón ([apagar] con `muere`), nada de este proceso vuelve a correr, tampoco lo `NonCancellable`. */
+            private val ejecutor = EjecutorQueMuere(hilo)
             val fondo = CoroutineScope(
-                SupervisorJob() + hilo + CoroutineExceptionHandler { _, e -> excepciones += e; salidas += EXCEPCIONES to e.stackTraceToString() },
+                SupervisorJob() + ejecutor + CoroutineExceptionHandler { _, e -> excepciones += e; salidas += EXCEPCIONES to e.stackTraceToString() },
             )
             val envio = EnvioUnico(endpoints, ahora, DEL_CLIENTE.trustManager, object : Dns {
                 override fun lookup(hostname: String) = listOf(LOCALHOST)
@@ -768,10 +771,19 @@ class PuntaAPuntaTest {
                 motores += this
             }
 
-            /** El proceso muere: su `fondo` se detiene, y lo que deja es la libreta (sus tablas y los bytes crudos de sus archivos). */
-            fun apagar() {
+            /**
+             * El proceso se detiene, y lo que deja es la libreta (sus tablas y los bytes crudos de sus archivos). Al cerrar la prueba,
+             * `fondo` se cancela y se espera. Task 6: con [muere] (el apagón) ya no se puede esperar, porque la venta corre en
+             * `NonCancellable` desde el paso 8 y terminaría con su red de verdad: el ejecutor muere y nada suyo vuelve a correr.
+             */
+            fun apagar(muere: Boolean = false) {
                 if (!db.isOpen) return
-                runBlocking { fondo.coroutineContext.job.cancelAndJoin() }
+                if (muere) {
+                    ejecutor.muerto = true
+                    fondo.coroutineContext.job.cancel()
+                } else {
+                    runBlocking { fondo.coroutineContext.job.cancelAndJoin() }
+                }
                 escucha.cancel()
                 salidas += TARDIAS to tardias.toString()
                 for (tabla in listOf("intentos", "contadores")) {
@@ -853,7 +865,7 @@ class PuntaAPuntaTest {
         fun esperarAlMotor() = runBlocking { actual.fondo.coroutineContext.job.children.toList().forEach { it.join() } }
 
         fun otroProceso(): Motor {
-            actual.apagar()
+            actual.apagar(muere = true)
             return Motor("proceso-tras-el-apagon").also { actual = it }
         }
 

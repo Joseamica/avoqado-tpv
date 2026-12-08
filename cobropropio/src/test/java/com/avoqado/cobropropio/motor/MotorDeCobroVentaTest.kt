@@ -210,8 +210,13 @@ class MotorDeCobroVentaTest {
             return renovar()?.let { TokenDeBlumon(it, vigencia) }
         }
 
+        /** Task 6 (punto 5): los límites con que salió cada venta y cada vuelta del reverso. */
+        val limitesDeVenta = mutableListOf<LimitesDelEnvio>()
+        val limitesDeReverso = mutableListOf<LimitesDelEnvio>()
+
         override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             ventas += ahora()
+            limitesDeVenta += limites
             tokensDeVenta += sesion.token
             val bytes = Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readByteArray()
             cuerposDeVenta += bytes
@@ -224,6 +229,7 @@ class MotorDeCobroVentaTest {
 
         override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             reversos += ahora() to limites.primerByteAntesDe
+            limitesDeReverso += limites
             val bytes = Buffer().also { congelado.cuerpo.comoRequestBody().writeTo(it) }.readByteArray()
             reversosEnviados += congelado.token to bytes
             val ref = referenciaDe(bytes)
@@ -736,10 +742,13 @@ class MotorDeCobroVentaTest {
         assertEquals(EstadoDelReverso.CONFIRMADO, fila(s).reverso)
     }
 
-    /** Codex r1, techo: el reloj pasa del techo mientras corre el primer compromiso; no sale ningún byte y la fila se cierra. */
+    /**
+     * Codex r1, techo: el reloj pasa del techo mientras corre el primer compromiso; no sale ningún byte y la fila se cierra.
+     * Task 6: el compromiso de hoy es `comprometerYReclamar` (reclama la vuelta 1 en la misma escritura).
+     */
     @Test fun `si el reloj salta el techo durante el primer compromiso no sale ningun byte`() = prueba {
         blumon.venta = SILENCIO
-        ganchos["comprometerAReversar"] = { salto += 60_000 }
+        ganchos["comprometerYReclamar"] = { salto += 60_000 }
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
@@ -1291,12 +1300,13 @@ class MotorDeCobroVentaTest {
             assertTrue(blumon.reversos.all { (cuando, _) -> cuando < TOPE })
             assertTrue(blumon.reversos.all { (_, noEmpezar) -> noEmpezar == TOPE })
         }
-        // El reloj se pasa del techo entre el reclamo y el POST: la vuelta se cierra sin salir.
+        // El reloj se pasa del techo entre el reclamo y el POST: la vuelta se cierra sin salir. Task 6: la vuelta 1 la reclama el
+        // compromiso, así que el primer `reclamarReverso` ya es el de la vuelta 2.
         prueba {
             blumon.venta = SILENCIO
             blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
             var reclamos = 0
-            ganchos["reclamarReverso"] = { if (++reclamos == 2) salto += 60_000 }
+            ganchos["reclamarReverso"] = { if (++reclamos == 1) salto += 60_000 }
             val s = solicitud()
             terminal(s)
             esperarTodo()
@@ -1358,10 +1368,13 @@ class MotorDeCobroVentaTest {
         val s = solicitud()
         val eventos = cobrar(s)
         assertEquals(PorConfirmar(s.importeCentavos) to CAJERA, eventos.last())
-        prueba.testScheduler.runCurrent() // R4-1: la escritura del reloj va DESPUÉS de soltar a la cajera
-        assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
+        prueba.testScheduler.runCurrent()
+        // Task 6: el reloj de pantalla sólo lee; la fila sigue viva con su vuelta reclamada hasta el final del reverso.
+        assertEquals(EstadoDelIntento.ENVIADO, fila(s).estado)
+        assertEquals(EstadoDelReverso.RECLAMADO, fila(s).reverso)
         esperarTodo()
         assertTrue(blumon.reversos.any { it.first > CAJERA })
+        assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
         assertEquals(ResultadoParaReportar.PUDO_ENTRAR, fila(s).resultadoParaReportar)
     }
 
@@ -2321,7 +2334,7 @@ class MotorDeCobroVentaTest {
 
     // ───────────── Codex rama r4 ─────────────
 
-    /** R4-1: a los 30 s la cajera recibe su final ANTES de que el reloj toque Room; la escritura va después. */
+    /** R4-1, y Task 6: a los 30 s la cajera recibe su final y el reloj ya no toca Room (sólo lee). */
     @Test fun `la cajera recibe por confirmar antes de la escritura del reloj`() = prueba {
         blumon.venta = SILENCIO
         blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) }
@@ -2334,10 +2347,11 @@ class MotorDeCobroVentaTest {
         val eventos = cobrar(s)
         assertEquals(PorConfirmar(s.importeCentavos) to CAJERA, eventos.last())
         prueba.testScheduler.runCurrent()
-        assertEquals(1, escrituras)
-        assertEquals("la cajera ya tenía su final cuando el reloj escribió", PorConfirmar(s.importeCentavos), alEscribir)
-        assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
+        assertEquals("el reloj de pantalla no escribe", 0, escrituras)
+        assertEquals(null, alEscribir)
+        assertEquals(EstadoDelIntento.ENVIADO, fila(s).estado)
         esperarTodo()
+        assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
     }
 
     /**
@@ -2483,9 +2497,13 @@ class MotorDeCobroVentaTest {
         assertEquals(PorConfirmar(s.importeCentavos), eventos?.last())
         // R6-1: la cajera sale desde la memoria ANTES de que el cierre lea la fila y retire el intento; se deja terminar.
         esperarTodo()
-        // Ya no está viva: la cierra recuperar(), que nunca salta una viva.
+        // Task 6: desde el paso 8 la venta corre en `NonCancellable`: cancelar `fondo` no detiene su reverso, que sale y Blumon
+        // confirma. El reporte (que `fondo` ya no puede adelantar) lo entrega recuperar().
         assertTrue(s.id in motor.recuperar())
-        assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, fila(s).estado)
+        assertEquals(EstadoDelReverso.CONFIRMADO, fila(s).reverso)
+        assertTrue(fila(s).reversoSalio)
+        assertEquals(1, blumon.reversos.size)
     }
 
     /**
@@ -3003,5 +3021,58 @@ class MotorDeCobroVentaTest {
         filaDirecta(s) { it.copy(estado = EstadoDelIntento.APROBADO, operationNumber = 1_234_567) }
         db.openHelper.writableDatabase.execSQL("UPDATE intentos SET operationNumber = NULL WHERE attemptId = ?", arrayOf(s.id.valor))
         assertEquals(listOf<EventoDeCobro>(PorConfirmar(s.importeCentavos)), cobrar(s).map { it.first })
+    }
+
+    // ───────────── Task 6: los puntos enrutados ─────────────
+
+    @Test fun `punto 5 los limites exactos de la venta y de cada vuelta`() = prueba {
+        blumon.venta = SILENCIO
+        blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
+        val s = solicitud()
+        cobrar(s)
+        esperarTodo()
+        val t0 = fila(s).enviadoEnMs!!
+        assertEquals(listOf(LimitesDelEnvio(t0 + 5_000, t0 + 10_000, t0 + 15_000)), blumon.limitesDeVenta)
+        // Vueltas de 1 s con pausa de 1 s: empiezan a +15, +17, …, +43. La primera escribe hasta inicio + 5 y lee hasta inicio + 10;
+        // la última, hasta el techo (+45) y lee hasta inicio + 10 = +53, antes del fin del veto (+55).
+        assertEquals(LimitesDelEnvio(t0 + 45_000, t0 + 20_000, t0 + 25_000), blumon.limitesDeReverso.first())
+        assertEquals(LimitesDelEnvio(t0 + 45_000, t0 + 45_000, t0 + 53_000), blumon.limitesDeReverso.last())
+        assertEquals((0 until 15).map { t0 + 15_000 + 2_000L * it }, blumon.reversos.map { it.first })
+        assertTrue(blumon.limitesDeReverso.all { it.cuerpoCompletoAntesDe <= t0 + 45_000 && it.lecturaHasta <= t0 + 55_000 })
+    }
+
+    @Test fun `punto 2 I2 cuerpo vaciado y servidor mudo hasta lecturaHasta cuenta como salida`() = prueba {
+        blumon.venta = SILENCIO
+        blumon.reverso = { n ->
+            if (n == 1) {
+                // El transporte corta la lectura justo en `lecturaHasta`, con el cuerpo ya vaciado, y entrega el corte al buzón; el
+                // puerto se queda colgado: sólo el reloj de afuera lo suelta.
+                delay(blumon.limitesDeReverso.last().lecturaHasta - ahora())
+                blumon.alLeer(Respuesta.SinRespuesta("TIEMPO", true))
+                delay(600_000)
+                Respuesta.SinRespuesta("TIEMPO", true)
+            } else {
+                Respuesta.NoEnviada // la siguiente ya no salió: lo único que salió fue la primera
+            }
+        }
+        val s = solicitud()
+        cobrar(s)
+        esperarTodo()
+        val f = fila(s)
+        assertTrue("el corte leído en lecturaHasta trae cuerpoVaciado: el reverso salió", f.reversoSalio)
+        assertTrue(f.pudoEntrar)
+        assertEquals(EstadoDelIntento.NO_SE, f.estado)
+        assertEquals(2, blumon.reversos.size)
+    }
+
+    @Test fun `punto 3 M3 un toque de otro folio no entra`() = prueba {
+        val s = solicitud()
+        val otro = solicitud()
+        val toque = Toque(otro.id, 0)
+        assertThrows(IllegalArgumentException::class.java) { motor.cobrar(s, toque) }
+        assertNull(libreta.buscar(s.id))
+        assertNull(libreta.buscar(otro.id))
+        // El toque no se gastó ni se venció: su folio entra con él.
+        assertEquals(APROBADO_VISA, motor.cobrar(otro, toque).toList().last())
     }
 }

@@ -314,6 +314,24 @@ class MarcaDelFinalTest {
         assertEquals(antesDelOtro, dao.getById(otro))
     }
 
+    @Test fun `l el pendiente no es compromiso, y comprometerse desde el pendiente suelta la venta`() = runBlocking<Unit> {
+        val libreta = db.libretaDao()
+        val folio = filaDelMotor()
+        val anotada = venta(folio).also { assertNotEquals(-1L, libreta.insertar(it)) }
+        val antes = dao.getById(folio)
+
+        // Task 6: la venta sale con `PENDIENTE`; eso no suelta la venta de la app.
+        val pendiente = enviada(folio).copy(reverso = EstadoDelReverso.PENDIENTE)
+        escribirEnLaLibreta(anotada, pendiente)
+        assertEquals(antes, dao.getById(folio))
+
+        // El compromiso de verdad (el reclamo de la vuelta 1) sí la suelta, en la misma transacción.
+        escribirEnLaLibreta(pendiente, pendiente.copy(reverso = EstadoDelReverso.RECLAMADO))
+        val suelta = dao.getById(folio)!!
+        assertEquals(STATE_DESCARTADA, suelta.state)
+        assertEquals("motor_reversando", suelta.lastError)
+    }
+
     private companion object {
         const val CONTEXTO = """{"cobradoPor":"MOTOR"}"""
     }

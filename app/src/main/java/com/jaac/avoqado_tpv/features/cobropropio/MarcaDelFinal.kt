@@ -34,7 +34,8 @@ class MarcaDelFinal @Inject constructor(private val dao: PaymentAttemptDao) : Al
         val folio = nueva.attemptId
         val now = System.currentTimeMillis()
         if (nueva.estado !in FINALES_DE_VENTA) {
-            if (previa?.reverso == EstadoDelReverso.NINGUNO && nueva.reverso != EstadoDelReverso.NINGUNO) soltarParaReversar(folio, now)
+            // Task 6: «se compromete a reversar» = deja «sin reverso» (NINGUNO o PENDIENTE); salir con PENDIENTE no lo es.
+            if (previa != null && previa.reverso in SIN_REVERSO && nueva.reverso !in SIN_REVERSO) soltarParaReversar(folio, now)
             return
         }
         // Un final que además estrena reverso manda el renglón del final.
@@ -81,5 +82,7 @@ class MarcaDelFinal @Inject constructor(private val dao: PaymentAttemptDao) : Al
     private companion object {
         /** El origen aceptado para todos los renglones de V12 v4. */
         val ORIGEN = listOf(STATE_PREPARANDO, STATE_KERNEL_ACTIVO, STATE_AUTORIZANDO, STATE_INDETERMINADO)
+        /** La regla de la libreta (Task 6): `PENDIENTE` no es un reverso empezado (la de la libreta es `internal` a su módulo). */
+        val SIN_REVERSO = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
     }
 }

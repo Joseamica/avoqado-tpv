@@ -184,7 +184,8 @@ class CobroConElMotorTest {
         val nueva = cambio(previa ?: venta())
         if (previa == null) check(base.insertar(nueva) != -1L) else check(base.actualizar(nueva) == 1)
         val final = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
-        val compromiso = previa?.reverso == EstadoDelReverso.NINGUNO && nueva.reverso != EstadoDelReverso.NINGUNO
+        // Task 6: pasar a `PENDIENTE` (la venta sale) no es compromiso.
+        val compromiso = previa != null && previa.reverso in SIN_REVERSO && nueva.reverso !in SIN_REVERSO
         if (final || compromiso) marca.alTerminar(previa, nueva)
     })
 
@@ -598,6 +599,25 @@ class CobroConElMotorTest {
         assertEquals(STATE_KERNEL_ACTIVO, app().state) // la fila de la app, intacta
     }
 
+    @Test fun `la pantalla de hoy no confunde PENDIENTE con reverso`() = runTest(prueba) {
+        // Task 6: la venta sale con `ENVIADO` + `PENDIENTE` (todavía no hay reverso empezado): sigue en «Autorizando…».
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(2_000)
+            escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = ahora(), reverso = EstadoDelReverso.PENDIENTE) }
+            emit(EventoDeCobro.Autorizando); emit(EventoDeCobro.PorConfirmar(12_300))
+        }
+        val r = enMarcha()
+        arranco.await()
+        advanceTimeBy(61_000 - ahora()) // enviadoEnMs = 2 s
+        runCurrent()
+        assertFalse("con PENDIENTE no dice «No se cobró»", r.isCompleted)
+        assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
+        assertEquals(STATE_KERNEL_ACTIVO, app().state)
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), r.await())
+        assertEquals(62_000L, ahora())
+        assertEquals("el pendiente no soltó la fila de la app", STATE_KERNEL_ACTIVO, app().state)
+    }
+
     @Test fun `p2 si a los 40 s la fila se compromete a reversar dice no se cobro`() = runTest(prueba) {
         guionPorConfirmar()
         val r = enMarcha()
@@ -784,5 +804,7 @@ class CobroConElMotorTest {
 
     private companion object {
         const val CONTEXTO = """{"cobradoPor":"MOTOR"}"""
+        /** La regla de la libreta (Task 6): `PENDIENTE` no es un reverso empezado. */
+        val SIN_REVERSO = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
     }
 }

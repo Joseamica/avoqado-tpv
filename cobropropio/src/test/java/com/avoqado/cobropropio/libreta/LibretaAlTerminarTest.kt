@@ -200,7 +200,7 @@ class LibretaAlTerminarTest {
 
         val reversada = reclamada(l)
         assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe {
-            assertTrue(l.cerrarVuelta(reversada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO))
+            assertTrue(l.cerrarVuelta(reversada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = false))
         })
 
         // cerrarSinVuelta ⇒ NO_SE; y el MISMO folio, después, NO_SE_COBRO: dos llamadas, una por final.
@@ -209,7 +209,7 @@ class LibretaAlTerminarTest {
         assertEquals(listOf(ENVIADO to NO_SE), llamadasDe { assertTrue(l.cerrarSinVuelta(vencida.id())) })
         assertEquals(listOf(NO_SE to NO_SE_COBRO), llamadasDe {
             assertTrue(l.reclamarReverso(vencida.id()))
-            assertTrue(l.cerrarVuelta(vencida.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO))
+            assertTrue(l.cerrarVuelta(vencida.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = false))
         })
     }
 
@@ -225,7 +225,7 @@ class LibretaAlTerminarTest {
         assertEquals(Arbitraje.Comprometido, l.comprometerAReversar(v.id()))
         assertEquals(ninguna, llamadasDe {
             assertTrue(l.reclamarReverso(v.id()))
-            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, null))
+            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, null, salio = false))
             assertTrue(l.aplicarAcuse(v.id(), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelReversoEnServidor.REVERSING, EstadoDelReporte.ENTREGADO) != null)
         })
 
@@ -263,7 +263,7 @@ class LibretaAlTerminarTest {
         assertEquals("la tardía", ninguna, llamadasDe { assertEquals(Arbitraje.Tardia, l.guardarAprobacion(primero.id(), 1_234_567, "A1B2C3")) })
         assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe {
             assertTrue(l.reclamarReverso(primero.id()))
-            assertTrue(l.cerrarVuelta(primero.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO))
+            assertTrue(l.cerrarVuelta(primero.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, NO_SE_COBRO, salio = false))
         })
 
         // Al revés: la aprobación gana y el compromiso ya no aplica.
@@ -306,6 +306,20 @@ class LibretaAlTerminarTest {
         assertEquals("sin marcas del gancho", emptyList<MarcaDePrueba>(), dao.marcas())
     }
 
+    // Task 6: el compromiso de hoy (con la vuelta 1 reclamada) avisa al gancho UNA vez, dentro de su transacción.
+    @Test fun `comprometerYReclamar llama al gancho una vez y deja la vuelta 1 reclamada`() {
+        val enElCommit = mutableListOf<List<String>>()
+        val l = libreta(antesDelCommit = { op -> if (op == "comprometerYReclamar") enElCommit += dao.marcas().map { it.attemptId } })
+        val v = enviada(l)
+        llamadas.clear()
+        assertEquals(Compromiso.RECLAMADO, l.comprometerYReclamar(v.id(), reloj, tokenRechazado = false))
+        val (previa, nueva) = llamadas.single()
+        assertEquals(EstadoDelReverso.PENDIENTE, previa!!.reverso)
+        assertEquals(EstadoDelReverso.RECLAMADO, nueva.reverso)
+        assertEquals(ENVIADO, nueva.estado)
+        assertEquals("antesDelCommit ve la marca del gancho", listOf(listOf(v.attemptId)), enElCommit)
+    }
+
     // m
     @Test fun `el compromiso llama al gancho una vez`() {
         val enElCommit = mutableListOf<List<String>>()
@@ -316,7 +330,7 @@ class LibretaAlTerminarTest {
         llamadas.clear()
         assertEquals(Arbitraje.Comprometido, l.comprometerAReversar(v.id()))
         val (previa, nueva) = llamadas.single()
-        assertEquals(EstadoDelReverso.NINGUNO, previa!!.reverso)
+        assertEquals(EstadoDelReverso.PENDIENTE, previa!!.reverso) // Task 6: la venta salió con el pendiente
         assertEquals(EstadoDelReverso.COMPROMETIDO, nueva.reverso)
         assertEquals(ENVIADO, nueva.estado)
         assertEquals("dentro del gancho la fila ya está comprometida", EstadoDelReverso.COMPROMETIDO, dentro)
@@ -325,9 +339,9 @@ class LibretaAlTerminarTest {
         // Lo que sigue del reverso sin un final no llama; un final, sí.
         assertEquals(ninguna, llamadasDe {
             assertTrue(l.reclamarReverso(v.id()))
-            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", true, pared), null, null))
+            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", true, pared), null, null, salio = false))
             assertTrue(l.reclamarReverso(v.id()))
-            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null))
+            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null, salio = false))
         })
         assertEquals(listOf(ENVIADO to NO_SE_COBRO), llamadasDe { l.transicionar(v.id(), ENVIADO) { it.copy(estado = NO_SE_COBRO) } })
     }

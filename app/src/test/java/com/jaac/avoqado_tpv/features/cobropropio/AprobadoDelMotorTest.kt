@@ -75,7 +75,9 @@ class AprobadoDelMotorTest {
         val nueva = cambio(previa ?: venta(folio))
         if (previa == null) check(base.insertar(nueva) != -1L) else check(base.actualizar(nueva) == 1)
         val final = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
-        val compromiso = previa?.reverso == EstadoDelReverso.NINGUNO && nueva.reverso != EstadoDelReverso.NINGUNO
+        // Task 6: la misma regla que la libreta y MarcaDelFinal: pasar a PENDIENTE (o salir de él sin reverso) no es compromiso.
+        val sinReverso = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
+        val compromiso = previa != null && previa.reverso in sinReverso && nueva.reverso !in sinReverso
         if (final || compromiso) marca.alTerminar(previa, nueva)
     })
 

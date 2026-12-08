@@ -229,9 +229,12 @@ fun TableCheckoutScreen(
         return
     }
 
+    // hz:518a5782:D1 «A» (founder, 8-dic): con un cambio de la cuenta en camino, «atrás» no sale de «Cobrar»: dice que espere.
     BackHandler(enabled = true) {
-        viewModel.onExit()
-        onNavigateBack()
+        if (viewModel.puedeSalir()) {
+            viewModel.onExit()
+            onNavigateBack()
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -262,8 +265,10 @@ fun TableCheckoutScreen(
         chargeableAmount = chargeableAmount,
         snackbarHostState = snackbarHostState,
         onNavigateBack = {
-            viewModel.onExit()
-            onNavigateBack()
+            if (viewModel.puedeSalir()) {
+                viewModel.onExit()
+                onNavigateBack()
+            }
         },
         onRetryLoad = viewModel::reintentar,
         onEntendidoAvisoDelCobro = viewModel::consumeAvisoDelCobro,
@@ -300,7 +305,11 @@ fun TableCheckoutScreen(
             isLoading = isLoadingDiscounts,
             loadError = discountsLoadError,
             isApplying = isApplyingDiscount,
-            onDismiss = { if (!isApplyingDiscount) showDiscountSheet = false },
+            // hz:518a5782:D1: se cierra aunque el descuento siga guardándose (antes «atrás» no hacía nada hasta ~12 s con red lenta).
+            onDismiss = {
+                showDiscountSheet = false
+                discountTriggered = false // Codex r1 #4: el cierre automático es de ESTA hoja, no de una que se abra después
+            },
             onSelect = { discountId ->
                 discountTriggered = true
                 viewModel.applyDiscount(discountId)
@@ -314,7 +323,10 @@ fun TableCheckoutScreen(
             isLoading = isLoadingServiceCharges,
             loadError = serviceChargesLoadError,
             isApplying = isApplyingServiceCharge,
-            onDismiss = { if (!isApplyingServiceCharge) showServiceChargeSheet = false },
+            onDismiss = { // hz:518a5782:D1: igual que la hoja de descuentos
+                showServiceChargeSheet = false
+                serviceChargeTriggered = false
+            },
             onSelect = { serviceChargeId ->
                 serviceChargeTriggered = true
                 viewModel.applyServiceCharge(serviceChargeId)

@@ -299,7 +299,7 @@ private fun cobrado(datos: AprobadoDelMotor, agendarPasada: () -> Unit): FinalDe
     return FinalDelMotor.Cobrado(datos)
 }
 
-/** V27: la tarjeta sale de [tarjetaDelAprobado], la misma fórmula que deja `MarcaDelFinal` en la fila de la app. */
+/** V27: la tarjeta sale de [tarjetaDelAprobado], la misma fórmula que usa el registro de `intentos`. */
 private fun aprobado(marca: Marca?, bin: String?, ultimos4: String?, autorizacion: String?, operacion: Long?, folio: AttemptId) =
     AprobadoDelMotor(
         tarjeta = tarjetaDelAprobado(marca, bin, ultimos4),

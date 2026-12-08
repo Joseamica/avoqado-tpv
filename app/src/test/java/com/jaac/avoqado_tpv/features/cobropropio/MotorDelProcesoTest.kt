@@ -10,6 +10,7 @@ import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.EstadoDelReporte
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
@@ -27,7 +28,6 @@ import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
-import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_DESCARTADA
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_HOST_RESPONDIO
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_KERNEL_ACTIVO
 import io.mockk.Runs
@@ -70,8 +70,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * El motor del PROCESO (v4, Task 5): se arma una sola vez, sobre la base de la app y con el disco firme; su vuelta recupera con
- * o sin motor, entrega los reportes, barre las ventas que el motor nunca anotó, pide la pasada de los aprobados sin registrar y
- * anota el dueño del lector del siguiente arranque. La vuelta corre en el reloj virtual (`alcance` = `backgroundScope`); la base
+ * o sin motor, entrega los reportes, registra los aprobados del motor que `intentos` tiene sin registrar (Task 17) y anota el
+ * dueño del lector del siguiente arranque. La vuelta corre en el reloj virtual (`alcance` = `backgroundScope`); la base
  * es la de la app, en memoria. La fábrica es un doble: ningún motor real ni la PAX.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -82,13 +82,14 @@ class MotorDelProcesoTest {
 
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var db: AvoqadoDatabase
-    private lateinit var marca: MarcaDelFinal
 
     private val tardias = MutableSharedFlow<Pair<AttemptId, EventoDeCobro>>(extraBufferCapacity = 64)
     private val motorDoble = mockk<MotorDeCobro>(relaxed = true)
     private val config = mockk<TerminalConfigRepository>()
     private val aparato = mockk<DeviceInfoManager>()
     private val lector = mockk<LectorDelProceso>()
+    /** Task 17: el registro de los aprobados del motor (`recoverDelMotor`); un doble que cuenta. */
+    private val aprobados = mockk<LedgerApprovalRecovery>()
 
     /** Lo que trae la caché del `/config` en cada lectura. */
     private var cache: TerminalConfigData? = null
@@ -98,7 +99,6 @@ class MotorDelProcesoTest {
 
     @Before fun abrir() {
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
-        marca = MarcaDelFinal(db.paymentAttemptDao())
         every { motorDoble.resolucionesTardias } returns tardias
         coEvery { motorDoble.recuperar() } returns emptyList()
         every { config.getCachedConfig() } answers { cache }
@@ -106,6 +106,7 @@ class MotorDelProcesoTest {
         every { lector.anotarParaElSiguiente(any()) } returns true
         mockkObject(LedgerSweepScheduler)
         every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } just Runs
+        coEvery { aprobados.recoverDelMotor(any(), any(), any()) } returns 0
     }
 
     @After fun cerrar() {
@@ -115,7 +116,7 @@ class MotorDelProcesoTest {
 
     /** El motor del proceso de cada prueba: la vuelta en el reloj virtual, la fábrica que cuenta y la entrega sin motor en cero. */
     private fun TestScope.motorDelProceso(url: String = "https://qa.ejemplo.test/api/v1/") = MotorDelProceso(
-        context, aparato, config, db, marca, TokenDeLaTerminal(mockk(relaxed = true)), lector, url,
+        context, aparato, config, db, { aprobados }, TokenDeLaTerminal(mockk(relaxed = true)), lector, url,
     ).apply {
         alcance = backgroundScope
         fabrica = { _, libreta, origen ->
@@ -125,13 +126,12 @@ class MotorDelProcesoTest {
             motorDoble
         }
         entregarSinMotor = { 0 }
-        reloj = { testScheduler.currentTime }
     }
 
     /** `Libreta.sobre` real, envuelta en un espía: la vuelta usa la del proceso, así se cuentan sus llamadas. */
     private fun espiarLaLibreta() {
         mockkObject(Libreta.Companion)
-        every { Libreta.sobre(any(), any(), any(), any(), any()) } answers { spyk(callOriginal()) }
+        every { Libreta.sobre(any(), any(), any(), any()) } answers { spyk(callOriginal()) }
     }
 
     // ---------------------------------------------------------------- v1 (a y d reescritas por K12), g de la v1
@@ -286,13 +286,13 @@ class MotorDelProcesoTest {
     @Test fun `j la libreta del motor es la de la base de la app`() = runTest {
         mockkObject(Libreta.Companion)
         var creada: Libreta? = null
-        every { Libreta.sobre(any(), any(), any(), any(), any()) } answers { callOriginal().also { creada = it } }
+        every { Libreta.sobre(any(), any(), any(), any()) } answers { callOriginal().also { creada = it } }
         val m = motorDelProceso()
 
         assertSame(motorDoble, m.motor(AF))
         val delProceso = m.libreta()
 
-        verify(exactly = 1) { Libreta.sobre(db, any(), marca, any(), any()) }
+        verify(exactly = 1) { Libreta.sobre(db, any(), any(), any()) }
         assertSame(creada, libretaRecibida)
         assertSame(creada, delProceso)
     }
@@ -366,37 +366,6 @@ class MotorDelProcesoTest {
         assertEquals(2, llamadas)
     }
 
-    @Test fun `m el barrido cierra solo lo que el motor nunca anoto`() = runTest {
-        val ahora = System.currentTimeMillis()
-        val deOtroProceso = folio()
-        val deEsteProceso = folio()
-        val conPareja = folio()
-        val corriendo = folio()
-        val corriendoDiezMinutos = folio()
-        val delSdk = folio()
-        insertar(
-            delMotor(deOtroProceso, ahora - 3 * 3_600_000L),
-            delMotor(deEsteProceso, ahora - 60_000L),
-            delMotor(conPareja, ahora - 60_000L),
-            delMotor(corriendo, ahora - 9 * 60_000L),
-            delMotor(corriendoDiezMinutos, ahora - 10 * 60_000L),
-            delMotor(delSdk, ahora - 60_000L, contexto = """{"cobradoPor":"SDK"}"""),
-        )
-        check(db.libretaDao().insertar(intento(conPareja)) > 0)
-        val m = motorDelProceso()
-        m.enCurso += listOf(corriendo, corriendoDiezMinutos)
-
-        m.barrerSinFila()
-
-        cerradaSinFila(deOtroProceso)
-        cerradaSinFila(deEsteProceso)
-        cerradaSinFila(corriendoDiezMinutos)
-        intacta(conPareja)
-        intacta(corriendo)
-        intacta(delSdk)
-        assertEquals(EstadoDelIntento.ANOTADO, db.libretaDao().buscar(conPareja)!!.estado)
-    }
-
     @Test fun `n un aprobado tardio agenda la pasada`() = runTest {
         cache = cfg(true)
         val m = motorDelProceso()
@@ -445,98 +414,44 @@ class MotorDelProcesoTest {
         confirmVerified(almacen)
     }
 
-    @Test fun `p el lote no se atora`() = runTest {
-        val ahora = System.currentTimeMillis()
-        val conEvidencia = (0 until 50).map { i -> EVIDENCIAS[i % EVIDENCIAS.size](delMotor(folio(), ahora - 3_600_000L + i)) }
-        val cerrable = delMotor(folio(), ahora - 60_000L)
-        insertar(*(conEvidencia + cerrable).toTypedArray())
-
-        assertEquals(listOf(cerrable.attemptId), db.paymentAttemptDao().filasDelMotorSinFila(MARCA_DEL_MOTOR).map { it.attempt_id })
-        motorDelProceso().barrerSinFila()
-
-        cerradaSinFila(cerrable.attemptId)
-        conEvidencia.forEach { assertEquals(STATE_KERNEL_ACTIVO, fila(it.attemptId).state) }
-    }
-
-    @Test fun `q la pasada se pide por la fila`() = runTest {
-        insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
-        val pedidos = mutableListOf<Long>()
-        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } answers { pedidos += testScheduler.currentTime }
+    @Test fun `la vuelta pide la pasada cuando hay un aprobado del motor sin registro en intentos`() = runTest {
+        cache = cfg(false)
+        check(db.libretaDao().insertar(aprobadoSinRegistrar(folio())) > 0)
+        val colgada = CompletableDeferred<Unit>()
+        coEvery { aprobados.recoverDelMotor(any(), any(), any()) } coAnswers { colgada.await(); 0 }
         val m = motorDelProceso()
 
         m.arrancar()
         runCurrent()
-        assertEquals(listOf(0L), pedidos)
+        coVerify(exactly = 1) { aprobados.recoverDelMotor("venue-1", any(), any()) }
 
-        advanceTimeBy(5_000)
+        // Con la pasada colgada (sus POST), la vuelta sigue y no lanza otra encima.
+        advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(listOf(0L), pedidos)
+        coVerify(exactly = 1) { aprobados.recoverDelMotor(any(), any(), any()) }
+
+        // Ya suelta, el aprobado sigue sin registrar: la vuelta siguiente la vuelve a pedir.
+        colgada.complete(Unit)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        coVerify(exactly = 2) { aprobados.recoverDelMotor("venue-1", any(), any()) }
     }
 
-    @Test fun `q2 un encolado perdido se vuelve a pedir`() = runTest {
-        // Cada pasada encadena una espera de ESPERA_MS + MARGEN_MS: pedirlas más seguido haría crecer la cadena sin tope.
-        assertTrue(ESPERA_ENTRE_PASADAS > LedgerApprovalRecovery.ESPERA_MS + LedgerApprovalRecovery.MARGEN_MS)
-        val aprobado = folio()
-        insertar(delMotor(aprobado, System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
-        val pedidos = mutableListOf<Long>()
-        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } answers { pedidos += testScheduler.currentTime }
-        val m = motorDelProceso()
-
-        m.arrancar()
-        runCurrent()
-        advanceTimeBy(250_000)
-        runCurrent()
-        assertEquals(listOf(0L, 180_000L), pedidos)
-
-        // Ya registrada, la consulta sale vacía y no se pide otra (sin esto habría una a los 360 s).
-        db.openHelper.writableDatabase.execSQL("UPDATE payment_attempts SET state = 'REGISTRADO' WHERE attempt_id = ?", arrayOf(aprobado))
-        advanceTimeBy(500_000)
-        runCurrent()
-        assertEquals(listOf(0L, 180_000L), pedidos)
-    }
-
-    @Test fun `q3 un folio nuevo no adelanta la pasada`() = runTest {
+    @Test fun `sin aprobados no la pide`() = runTest {
+        cache = cfg(false)
+        // Lo que ya no cuenta: un aprobado del motor en `payment_attempts` (la fuente de antes), uno ya registrado y uno de otra sucursal.
         insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
-        val pedidos = mutableListOf<Long>()
-        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } answers { pedidos += testScheduler.currentTime }
+        check(db.libretaDao().insertar(aprobadoSinRegistrar(folio()).copy(registro = EstadoDelRegistro.REGISTRADO)) > 0)
+        check(db.libretaDao().insertar(aprobadoSinRegistrar(folio()).copy(venueId = "venue-2")) > 0)
         val m = motorDelProceso()
 
         m.arrancar()
         runCurrent()
         advanceTimeBy(60_000)
-        insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
         runCurrent()
-        advanceTimeBy(119_999)
-        runCurrent()
-        assertEquals(listOf(0L), pedidos)
 
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(listOf(0L, 180_000L), pedidos)
-    }
-
-    @Test fun `q4 si pedir la pasada lanza, la vuelta siguiente la vuelve a pedir`() = runTest {
-        insertar(delMotor(folio(), System.currentTimeMillis(), STATE_HOST_RESPONDIO).copy(hostApproved = true))
-        val intentos = mutableListOf<Long>()
-        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } answers {
-            intentos += testScheduler.currentTime
-            if (intentos.size == 1) throw IllegalStateException("prueba")
-        }
-        val m = motorDelProceso()
-
-        m.arrancar()
-        runCurrent()
-        advanceTimeBy(5_000)
-        runCurrent()
-        assertEquals(listOf(0L, 5_000L), intentos)
-
-        // Los 3 min cuentan desde la que sí se encoló.
-        advanceTimeBy(179_999)
-        runCurrent()
-        assertEquals(listOf(0L, 5_000L), intentos)
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(listOf(0L, 5_000L, 185_000L), intentos)
+        coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
     }
 
     @Test fun `r el origen es el de la URL que usa la app`() = runTest {
@@ -683,7 +598,7 @@ class MotorDelProcesoTest {
     @Test fun `v sin reportes pendientes la entrega por defecto no arma nada ni pide nada`() = runTest {
         // Sin `motorDelProceso()`: ése cambia la entrega por un doble y aquí se prueba la de verdad.
         val conLaEntregaDeVerdad = { url: String ->
-            MotorDelProceso(context, aparato, config, db, marca, TokenDeLaTerminal(mockk(relaxed = true)), lector, url)
+            MotorDelProceso(context, aparato, config, db, { aprobados }, TokenDeLaTerminal(mockk(relaxed = true)), lector, url)
         }
         val servidor = MockWebServer()
         servidor.start()
@@ -774,22 +689,12 @@ class MotorDelProcesoTest {
         procesoId = "otro-proceso",
     )
 
+    /** Task 17: un aprobado del motor en `intentos` con el registro `/fast` pendiente (el candidato de `candidatosAlRegistro`). */
+    private fun aprobadoSinRegistrar(folio: String) =
+        intento(folio).copy(estado = EstadoDelIntento.APROBADO, operationNumber = 4_321_000L, registro = EstadoDelRegistro.PENDIENTE)
+
     private fun insertar(vararg filas: PaymentAttemptEntity) = runBlocking {
         filas.forEach { check(db.paymentAttemptDao().insert(it) > 0) }
-    }
-
-    private fun fila(folio: String) = runBlocking { db.paymentAttemptDao().getById(folio)!! }
-
-    private fun cerradaSinFila(folio: String) {
-        val f = fila(folio)
-        assertEquals(STATE_DESCARTADA, f.state)
-        assertEquals("motor_sin_fila", f.lastError)
-    }
-
-    private fun intacta(folio: String) {
-        val f = fila(folio)
-        assertEquals(STATE_KERNEL_ACTIVO, f.state)
-        assertNull(f.lastError)
     }
 
     // ───────────── Task 16 (DP3, C16): `alAnotar` = la sesión de Caja sigue OPEN ─────────────
@@ -828,15 +733,6 @@ class MotorDelProcesoTest {
         val APROBADO = EventoDeCobro.Aprobado(
             operationNumber = 1, autorizacion = null, paymentId = null, marca = null, medio = null, bin = null, ultimos4 = null,
             paisEmisor = null,
-        )
-
-        /** Evidencia del SERVIDOR o del banco: el CAS a `DESCARTADA` no la puede cerrar. */
-        val EVIDENCIAS: List<(PaymentAttemptEntity) -> PaymentAttemptEntity> = listOf(
-            { it.copy(hostApproved = true) },
-            { it.copy(serverProcessorEvidence = "APPROVED") },
-            { it.copy(serverVeto = "VETO_DE_PRUEBA") },
-            { it.copy(serverPaymentId = "pago-1") },
-            { it.copy(serverOutcome = "RECORDED") },
         )
     }
 }

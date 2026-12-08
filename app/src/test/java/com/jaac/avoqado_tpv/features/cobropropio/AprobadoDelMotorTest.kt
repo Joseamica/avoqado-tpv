@@ -12,7 +12,6 @@ import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
-import com.avoqado.cobropropio.libreta.FINALES_DE_VENTA
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
@@ -51,8 +50,7 @@ class AprobadoDelMotorTest {
         .setQueryExecutor(Executor { it.run() }).setTransactionExecutor(Executor { it.run() }).build()
 
     private val db = base()
-    private val marca = MarcaDelFinal(db.paymentAttemptDao())
-    private val libreta = Libreta.sobre(db, db.libretaDao(), marca)
+    private val libreta = Libreta.sobre(db, db.libretaDao())
 
     /** Lo que recibió el registrador de Pago rápido: la tarjeta, la autorización y la referencia. */
     private data class Registro(val tarjeta: CardDetails, val autorizacion: String, val referencia: String)
@@ -71,17 +69,12 @@ class AprobadoDelMotorTest {
 
     @After fun cerrar() = db.close()
 
-    /** Como la libreta: la fila y el gancho de la app en UNA transacción, con el gancho en un final nuevo o al comprometerse. */
+    /** Como la libreta: la fila en UNA transacción. */
     private fun escribir(folio: String, alta: () -> IntentoEntity, cambio: (IntentoEntity) -> IntentoEntity) = db.runInTransaction(Runnable {
         val base = db.libretaDao()
         val previa = base.buscar(folio)
         val nueva = cambio(previa ?: alta())
         if (previa == null) check(base.insertar(nueva) != -1L) else check(base.actualizar(nueva) == 1)
-        val final = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
-        // Task 6: la misma regla que la libreta y MarcaDelFinal: pasar a PENDIENTE (o salir de él sin reverso) no es compromiso.
-        val sinReverso = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
-        val compromiso = previa != null && previa.reverso in sinReverso && nueva.reverso !in sinReverso
-        if (final || compromiso) marca.alTerminar(previa, nueva)
     })
 
     /** Lo que anota el motor: la venta con la caja y el contexto que el VM puso en la solicitud (DP3). */
@@ -137,7 +130,7 @@ class AprobadoDelMotorTest {
         val otra = base()
         try {
             val recuperados = mutableListOf<Registro>()
-            val otraLibreta = Libreta.sobre(otra, otra.libretaDao(), MarcaDelFinal(otra.paymentAttemptDao()))
+            val otraLibreta = Libreta.sobre(otra, otra.libretaDao())
             runBlocking {
                 otra.libretaDao().insertar(fila)
                 recuperacion(otra, otraLibreta, recuperados).recoverDelMotor(ArmadoDelMotor.VENUE, System.currentTimeMillis())

@@ -423,7 +423,7 @@ internal class MundoDelDueno(
     private val fondo = CoroutineScope(prueba.coroutineContext + trabajo)
     val db: LibretaDatabase = LibretaDatabase.constructor(ApplicationProvider.getApplicationContext(), archivo).allowMainThreadQueries().build()
     val libreta = Libreta(
-        db = db, dao = db.dao(), ahora = ahora, alTerminar = { _, _ -> }, procesoId = proceso, relojDePared = { pared }, alAnotar = alAnotar,
+        db = db, dao = db.dao(), ahora = ahora, procesoId = proceso, relojDePared = { pared }, alAnotar = alAnotar,
     )
     val lector = LectorDelDueno()
     val blumon = BlumonDelDueno()

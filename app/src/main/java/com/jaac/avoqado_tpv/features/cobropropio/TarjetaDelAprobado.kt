@@ -7,8 +7,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardNature
 
 /**
- * V27: la tarjeta de una venta que aprobó el motor. Una sola fórmula para la fila de la app ([MarcaDelFinal]) y para la pantalla,
- * así el registro en vivo y la recuperación mandan lo mismo. El PAN enmascarado lleva el BIN sólo si viene de seis; la marca es la
+ * V27: la tarjeta de una venta que aprobó el motor. Una sola fórmula para el registro de `intentos` y para la pantalla, así el
+ * registro en vivo y la recuperación mandan lo mismo. El PAN enmascarado lleva el BIN sólo si viene de seis; la marca es la
  * del kernel (los nombres coinciden, sin marca es `UNKNOWN`); siempre sin contacto, de naturaleza desconocida (se registra como
  * crédito, como la Nexgo hoy: límite escrito) y sin país emisor.
  */

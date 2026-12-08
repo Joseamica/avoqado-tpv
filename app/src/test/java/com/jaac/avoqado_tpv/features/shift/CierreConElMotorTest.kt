@@ -26,7 +26,6 @@ import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.di.DatabaseModule
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.core.remotepayment.BandejaServerRecovery
-import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerServerRecovery
@@ -403,7 +402,7 @@ class CierreConElMotorTest {
     private fun registrador(db: AvoqadoDatabase, servidor: MockWebServer, sesion: () -> Boolean = { true }): LedgerApprovalRecovery {
         val api = Retrofit.Builder().baseUrl(servidor.baseLiteral() + "api/v1/").addConverterFactory(GsonConverterFactory.create())
             .build().create(PaymentApiService::class.java)
-        val libreta = Libreta.sobre(db, db.libretaDao(), MarcaDelFinal(db.paymentAttemptDao()))
+        val libreta = Libreta.sobre(db, db.libretaDao())
         return LedgerApprovalRecovery(db.paymentAttemptDao(), FastPaymentRecorder(api, ShiftReplayGate(db, storage)), mockk(), puedeRegistrar = sesion,
             libretaDelMotor = { libreta }, daoDelMotor = { db.libretaDao() })
     }

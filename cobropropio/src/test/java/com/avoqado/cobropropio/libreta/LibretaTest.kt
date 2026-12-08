@@ -365,20 +365,8 @@ class LibretaTest {
 
     // ---- Task 6: el pendiente antes de mandar (corrección #1 y C1) ----
 
-    /** Una libreta sobre el archivo de prueba con el gancho de fin de venta, que anota cada (previa, nueva) que lo llama. */
-    private fun libretaConGancho(avisos: MutableList<Pair<IntentoEntity?, IntentoEntity>>): Libreta {
-        val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
-        return Libreta(db = db, dao = db.dao(), ahora = { reloj }, alTerminar = { previa, nueva -> avisos += previa to nueva }, relojDePared = { pared })
-    }
-
-    /** El gancho vio un compromiso de reversar (la regla de la app: el reverso deja «sin reverso» hacia otro valor). */
-    private fun List<Pair<IntentoEntity?, IntentoEntity>>.compromisos() = filter { (previa, nueva) ->
-        previa != null && previa.reverso in SIN_REVERSO_DE_PRUEBA && nueva.reverso !in SIN_REVERSO_DE_PRUEBA
-    }
-
     @Test fun `aprobacion normal sobre PENDIENTE`() {
-        val avisos = mutableListOf<Pair<IntentoEntity?, IntentoEntity>>()
-        val l = libretaConGancho(avisos)
+        val l = libreta()
         val v = enviada(l)
         assertEquals("la venta sale con el pendiente puesto", EstadoDelReverso.PENDIENTE, l.buscar(v.id())!!.reverso)
         assertEquals(Arbitraje.Vigente, l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3"))
@@ -387,13 +375,10 @@ class LibretaTest {
         assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
         assertEquals(EstadoDelRegistro.PENDIENTE, f.registro)
         assertEquals(1_234_567L, f.operationNumber)
-        assertEquals("el gancho nunca vio un compromiso", emptyList<Any>(), avisos.compromisos())
-        assertEquals("el gancho vio el final", listOf(EstadoDelIntento.APROBADO), avisos.map { it.second.estado })
     }
 
     @Test fun `rechazo normal sobre PENDIENTE`() {
-        val avisos = mutableListOf<Pair<IntentoEntity?, IntentoEntity>>()
-        val l = libretaConGancho(avisos)
+        val l = libreta()
         val v = enviada(l)
         assertEquals(EstadoDelReverso.PENDIENTE, l.buscar(v.id())!!.reverso)
         assertEquals(Arbitraje.Vigente, l.guardarRechazo(v.id(), "51", "Fondos insuficientes"))
@@ -401,7 +386,6 @@ class LibretaTest {
         assertEquals(EstadoDelIntento.RECHAZADO, f.estado)
         assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
         assertEquals("51", f.codigo)
-        assertEquals(emptyList<Any>(), avisos.compromisos())
     }
 
     @Test fun `comoHuerfana de ENVIADO + PENDIENTE da NO_SE + NINGUNO, sin reporte de reverso`() {
@@ -1174,7 +1158,7 @@ class LibretaTest {
             override fun cancelacionesDe(original: String): List<IntentoEntity> =
                 if (cancelacionesOcupadas) throw SQLiteDiskIOException("disk I/O error: $original") else db.dao().cancelacionesDe(original)
         }
-        val l = Libreta(db = db, dao = dao, ahora = { reloj }, alTerminar = { _, _ -> }, relojDePared = { pared })
+        val l = Libreta(db = db, dao = dao, ahora = { reloj }, relojDePared = { pared })
         val v = enviada(l)
         buscarOcupada = true
         val e = assertThrows(FallaPasajera::class.java) { l.buscar(v.id()) }
@@ -1256,10 +1240,5 @@ class LibretaTest {
             assertEquals("$cuando", TextoDeLaCajera.NO_SE_PUDO_TERMINAR, textoDeLaCajera(f, trabajoVivo = false).texto)
             otro.cerrar()
         }
-    }
-
-    private companion object {
-        /** La regla de §4 (Task 6): `PENDIENTE` no es un reverso empezado. Aquí, para no depender del código que se prueba. */
-        val SIN_REVERSO_DE_PRUEBA = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
     }
 }

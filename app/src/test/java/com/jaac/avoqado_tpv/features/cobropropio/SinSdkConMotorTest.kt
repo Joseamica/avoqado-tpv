@@ -755,7 +755,6 @@ class SinSdkConMotorTest {
         assertEquals(0, fabricados)
         coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
         assertNull(ventaDelMotor())
-        assertFalse(folio in folios)
         verify { delSdk wasNot Called }
     }
 
@@ -886,8 +885,7 @@ internal class ArmadoDelMotor(
     val socket: SocketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() }
     val refundQueue: RefundQueueRepository = mockk(relaxed = true)
 
-    // El motor del proceso: `enCurso` de verdad, el alcance de la app y un motor que no hace nada por sí solo.
-    val folios: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // El motor del proceso: el alcance de la app y un motor que no hace nada por sí solo.
     val alcance = CoroutineScope(SupervisorJob() + despachoDelAlcance)
     // Como el de producción, sus avisos tardíos son un `SharedFlow` que nunca termina: el relajado de MockK terminaría y
     // `salidaPorLaFilaDelMotor` (que espera ahí un `Aprobado` tardío) fallaría con `NoSuchElementException`.
@@ -899,7 +897,6 @@ internal class ArmadoDelMotor(
     }
     val libreta: Libreta = mockk(relaxed = true)
     val motorDelProceso: MotorDelProceso = mockk(relaxed = true) {
-        every { enCurso } returns folios
         every { alcance } returns this@ArmadoDelMotor.alcance
         every { libreta() } returns this@ArmadoDelMotor.libreta
         coEvery { motor(any()) } returns this@ArmadoDelMotor.motor

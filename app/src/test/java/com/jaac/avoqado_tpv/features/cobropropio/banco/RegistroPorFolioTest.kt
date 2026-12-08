@@ -18,7 +18,6 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.obligaAlCierre
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostFast
 import com.google.gson.Gson
-import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
@@ -163,7 +162,7 @@ class RegistroPorFolioTest {
 
     @Test(timeout = T) fun `con el motor apagado tambien registra`() = banco { b ->
         // La libreta de producción (`Libreta.sobre`) sin ningún MotorDeCobro dueño, como en un arranque sin la bandera del motor.
-        val sinMotor = Libreta.sobre(b.db, b.db.libretaDao(), MarcaDelFinal(b.db.paymentAttemptDao()))
+        val sinMotor = Libreta.sobre(b.db, b.db.libretaDao())
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
 
         assertEquals(1, registrar(b, libreta = sinMotor))

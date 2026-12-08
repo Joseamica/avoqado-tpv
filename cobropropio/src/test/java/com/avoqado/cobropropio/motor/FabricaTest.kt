@@ -2,7 +2,10 @@ package com.avoqado.cobropropio.motor
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.room.Dao
+import androidx.room.Database
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
@@ -15,9 +18,10 @@ import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
-import com.avoqado.cobropropio.libreta.AlTerminarUnaVenta
-import com.avoqado.cobropropio.libreta.BaseAjenaDePrueba
+import com.avoqado.cobropropio.libreta.ContadorEntity
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
 import com.avoqado.cobropropio.servidor.ReversoDelServidorHttp
@@ -37,6 +41,16 @@ import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
+
+/** El DAO de la base ajena: el de la libreta, con un nombre propio para que Room no repita `LibretaDao_Impl`. */
+@Dao
+interface DaoDeLaBaseAjena : LibretaDao
+
+/** Una base que NO es la de la libreta: trae sus dos tablas, como la base de la app. */
+@Database(entities = [IntentoEntity::class, ContadorEntity::class], version = 1, exportSchema = false)
+abstract class BaseAjenaDePrueba : RoomDatabase() {
+    abstract fun dao(): DaoDeLaBaseAjena
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
@@ -134,7 +148,7 @@ class FabricaTest {
     @Test fun `la fabrica usa la libreta que recibe y no abre la suya`() {
         val base = Room.inMemoryDatabaseBuilder(context, BaseAjenaDePrueba::class.java).allowMainThreadQueries().build()
         try {
-            val x = Libreta.sobre(base, base.dao(), AlTerminarUnaVenta { _, _ -> })
+            val x = Libreta.sobre(base, base.dao())
             var accesos = 0
             val contando = object : ContextWrapper(context) {
                 override fun getApplicationContext(): Context = context.applicationContext.also { accesos++ }

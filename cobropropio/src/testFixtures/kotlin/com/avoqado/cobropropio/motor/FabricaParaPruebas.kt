@@ -11,7 +11,6 @@ import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.fixtures.Local
-import com.avoqado.cobropropio.libreta.AlTerminarUnaVenta
 import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
@@ -121,7 +120,6 @@ public fun crearMotorDeCobroParaPruebas(
 public fun Libreta.Companion.sobreParaPruebas(
     db: RoomDatabase,
     dao: LibretaDao,
-    alTerminar: AlTerminarUnaVenta,
     ahora: () -> Long,
     relojDePared: () -> Instant,
     procesoId: String,
@@ -130,7 +128,7 @@ public fun Libreta.Companion.sobreParaPruebas(
     /** Task 16 (DP3): el gancho de `anotar` (la caja sigue abierta); sin él, siempre anota. */
     alAnotar: (IntentoEntity) -> Boolean = { true },
 ): Libreta = Libreta(
-    db = db, dao = dao, ahora = ahora, alTerminar = alTerminar, antesDelCommit = antesDelCommit, procesoId = procesoId,
+    db = db, dao = dao, ahora = ahora, antesDelCommit = antesDelCommit, procesoId = procesoId,
     relojDePared = relojDePared, compuerta = compuerta, alAnotar = alAnotar,
 )
 

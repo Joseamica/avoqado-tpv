@@ -35,7 +35,6 @@ import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
-import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -154,7 +153,7 @@ class BancoSobreLaBase private constructor(
     @Volatile var alAnotar: (IntentoEntity) -> Boolean = { true }
 
     val libreta: Libreta = Libreta.sobreParaPruebas(
-        db, dao, MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId, ::alPasar,
+        db, dao, reloj::ahora, reloj::pared, procesoId, ::alPasar,
         antesDelCommit = { antesDelCommit(it) }, alAnotar = { alAnotar(it) },
     )
 

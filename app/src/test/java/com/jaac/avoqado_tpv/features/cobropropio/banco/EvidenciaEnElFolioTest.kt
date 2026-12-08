@@ -24,7 +24,6 @@ import com.jaac.avoqado_tpv.core.di.DatabaseModule
 import com.jaac.avoqado_tpv.core.di.SocketModule
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio
-import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerServerRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
@@ -75,7 +74,7 @@ class EvidenciaEnElFolioTest {
     private fun abrir(): AvoqadoDatabase = DatabaseModule.provideDatabase(context)
     private fun reabrir() { db.close(); db = abrir() }
 
-    private fun libreta() = Libreta.sobre(db, db.libretaDao(), MarcaDelFinal(db.paymentAttemptDao()))
+    private fun libreta() = Libreta.sobre(db, db.libretaDao())
     private fun ledger() = PaymentAttemptLedger(db.paymentAttemptDao(), mockk(relaxed = true))
     private fun evidencia(ledger: PaymentAttemptLedger) = EvidenciaEnElFolio(ledger, { libreta() }, { db.libretaDao() })
 

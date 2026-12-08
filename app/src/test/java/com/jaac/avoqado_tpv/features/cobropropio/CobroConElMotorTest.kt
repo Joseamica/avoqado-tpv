@@ -15,7 +15,6 @@ import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
-import com.avoqado.cobropropio.libreta.FINALES_DE_VENTA
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
@@ -79,8 +78,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Task 6 (v4) y Task 16: la pantalla del motor sólo dice «Cobrado», «Rechazado» o «No se cobró» con respaldo, y lo lee de la fila
- * del motor por `textoDeLaCajera` con UN reloj por folio (V20). Base de la app en memoria con la libreta real (`Libreta.sobre` +
- * `MarcaDelFinal`), un motor falso que escribe la fila de `intentos` de su guion con el reloj virtual (y dice si sigue siendo el dueño
+ * del motor por `textoDeLaCajera` con UN reloj por folio (V20). Base de la app en memoria con la libreta real (`Libreta.sobre`),
+ * un motor falso que escribe la fila de `intentos` de su guion con el reloj virtual (y dice si sigue siendo el dueño
  * del folio: [vivo]), y un lector doble. Task 16: el cobro no escribe NINGUNA fila de `payment_attempts` (se revisa en `@After`).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,7 +89,6 @@ class CobroConElMotorTest {
 
     private lateinit var db: AvoqadoDatabase
     private lateinit var dao: PaymentAttemptDao
-    private lateinit var marca: MarcaDelFinal
     private lateinit var libreta: Libreta
 
     private val planificador = TestCoroutineScheduler()
@@ -118,7 +116,6 @@ class CobroConElMotorTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
             .allowMainThreadQueries().setQueryExecutor(Executor { it.run() }).setTransactionExecutor(Executor { it.run() }).build()
         dao = db.paymentAttemptDao()
-        marca = MarcaDelFinal(dao)
         val base = db.libretaDao()
         val contada = object : LibretaDao by base {
             override fun buscar(id: String): IntentoEntity? {
@@ -128,7 +125,7 @@ class CobroConElMotorTest {
                 return base.buscar(id)
             }
         }
-        libreta = Libreta.sobre(db, contada, marca)
+        libreta = Libreta.sobre(db, contada)
         // Sólo con el folio de la prueba: el cobro nunca toca otro (y `any()` no sabe fabricar un `AttemptId` válido).
         every { lector.detener(solicitud.id) } just Runs
         every { motor.resolucionesTardias } returns tardias
@@ -157,16 +154,12 @@ class CobroConElMotorTest {
         origen = Origen.VINCULADO_AL_POS, creadoEnMs = ahora(),
     )
 
-    /** Como la libreta: la fila y el gancho de la app en UNA transacción, con el gancho sólo en un final nuevo o al comprometerse. */
+    /** Como la libreta: la fila en UNA transacción. */
     private fun escribir(cambio: (IntentoEntity) -> IntentoEntity) = db.runInTransaction(Runnable {
         val base = db.libretaDao()
         val previa = base.buscar(folio)
         val nueva = cambio(previa ?: venta())
         if (previa == null) check(base.insertar(nueva) != -1L) else check(base.actualizar(nueva) == 1)
-        val final = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
-        // Task 6: pasar a `PENDIENTE` (la venta sale) no es compromiso.
-        val compromiso = previa != null && previa.reverso in SIN_REVERSO && nueva.reverso !in SIN_REVERSO
-        if (final || compromiso) marca.alTerminar(previa, nueva)
     })
 
     private fun anotar() = escribir { it }
@@ -682,10 +675,5 @@ class CobroConElMotorTest {
         assertFalse(esFolioDelMotor(UUID.randomUUID().toString()))
         assertFalse(esFolioDelMotor("A".repeat(32)))
         assertFalse(esFolioDelMotor(null))
-    }
-
-    private companion object {
-        /** La regla de la libreta (Task 6): `PENDIENTE` no es un reverso empezado. */
-        val SIN_REVERSO = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
     }
 }

@@ -11,7 +11,6 @@ import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
-import com.avoqado.cobropropio.libreta.FINALES_DE_VENTA
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
@@ -45,7 +44,7 @@ import java.util.concurrent.Executor
 
 /**
  * Ronda 1 · continuación (D en producción): «Cancelar» y la flecha con el corte limpio, sobre la libreta REAL. El VM real (sabor
- * sandbox, K14) con el ledger, la libreta y `MarcaDelFinal` en una base en memoria, y el `CobroConElMotor` de verdad (el corte y
+ * sandbox, K14) con el ledger y la libreta en una base en memoria, y el `CobroConElMotor` de verdad (el corte y
  * la lectura del final). El doble es sólo el motor: escribe su fila de `intentos` como la libreta (ANOTADO al pedir tarjeta y el veto
  * `NO_SALIO(INTERRUMPIDO)` al cortar), contesta `CORTADO` y cierra con `NoSalioAlBanco`. Task 16: ninguna venta del motor abre fila
  * en `payment_attempts`; la venta siguiente reserva sin la duda ni «No se pudo cerrar…».
@@ -56,8 +55,7 @@ class CorteLimpioSobreLaBaseTest {
 
     private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
         .allowMainThreadQueries().setQueryExecutor(Executor { it.run() }).setTransactionExecutor(Executor { it.run() }).build()
-    private val marca = MarcaDelFinal(db.paymentAttemptDao())
-    private val libreta = Libreta.sobre(db, db.libretaDao(), marca)
+    private val libreta = Libreta.sobre(db, db.libretaDao())
     private val ledger = PaymentAttemptLedger(db.paymentAttemptDao(), mockk(relaxed = true))
     private val lector = mockk<LectorPax>()
     private val cortes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -66,13 +64,12 @@ class CorteLimpioSobreLaBaseTest {
 
     private fun corte(s: SolicitudDeVenta) = cortes.computeIfAbsent(s.id.valor) { CompletableDeferred() }
 
-    /** Como la libreta: la fila y el gancho de la app en UNA transacción, con el gancho sólo en un final nuevo. */
+    /** Como la libreta: la fila en UNA transacción. */
     private fun escribir(s: SolicitudDeVenta, cambio: (IntentoEntity) -> IntentoEntity) = db.runInTransaction(Runnable {
         val base = db.libretaDao()
         val previa = base.buscar(s.id.valor)
         val nueva = cambio(previa ?: anotada(s))
         if (previa == null) check(base.insertar(nueva) != -1L) else check(base.actualizar(nueva) == 1)
-        if (nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado) marca.alTerminar(previa, nueva)
     })
 
     private fun anotada(s: SolicitudDeVenta) = IntentoEntity(

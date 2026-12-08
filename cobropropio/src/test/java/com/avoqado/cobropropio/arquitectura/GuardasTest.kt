@@ -142,7 +142,7 @@ class GuardasTest {
 
     /**
      * Task 16 (rutas B2): la tabla `intentos` sólo se escribe por estas cuatro líneas de la libreta: las tres altas
-     * (insertar-si-no-existe) y `guardar`, que pasa por `validar`, la guarda de NO_SE_COBRO y el gancho. El DAO no tiene SQL de
+     * (insertar-si-no-existe) y `guardar`, que pasa por `validar` y la guarda de NO_SE_COBRO. El DAO no tiene SQL de
      * escritura propio (sólo `@Insert`/`@Update`), y nadie fuera de la libreta lo toca (`la libreta lee filas por un solo punto`).
      */
     @Test fun `intentos se escribe por cuatro lineas de la libreta`() {
@@ -150,7 +150,7 @@ class GuardasTest {
             Regex("""\bdao\.(insertar|actualizar)\("""),
             listOf(
                 Triple("libreta/Libreta.kt", "check(dao.insertar(cerrada.also(::validar)) != -1L)", "el alta de una cancelación ya cerrada"),
-                Triple("libreta/Libreta.kt", "(dao.insertar(n) != -1L).also { if (it) avisar(null, n) }", "el veto de un corte sin fila"),
+                Triple("libreta/Libreta.kt", "dao.insertar(n) != -1L", "el veto de un corte sin fila"),
                 Triple("libreta/Libreta.kt", "return dao.insertar(n) != -1L", "`anotarDentro`: el alta de la venta y la cancelación"),
                 Triple("libreta/Libreta.kt", "check(dao.actualizar(n) == 1) { \"la fila no existe\" }", "`guardar`: todo cambio de una fila que existe"),
             ),
@@ -184,7 +184,6 @@ class GuardasTest {
             Triple("motor/CaminoDelReverso.kt", "ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio)", "el único escritor: un `Confirmado` sale de un Http `REVERSADA`, que OkHttp lee después del flush final del cuerpo; `salio` es su `cuerpoVaciado`"),
             Triple("libreta/LoQueVeLaCajera.kt", "EstadoDelIntento.NO_SALIO, EstadoDelIntento.NO_SE_COBRO ->", "lectura: la tabla §3"),
             Triple("libreta/Libreta.kt", "check(n.estado != EstadoDelIntento.NO_SE_COBRO || previa.estado == EstadoDelIntento.NO_SE_COBRO || n.reversoSalio)", "la guarda de `guardar` (Task 10, m1): ningún escritor, ni un atajo, deja NO_SE_COBRO sin el reverso salido"),
-            Triple("libreta/AlTerminarUnaVenta.kt", "EstadoDelIntento.NO_SE_COBRO,", "lectura: la lista de finales de venta"),
             Triple("motor/MotorDeCobro.kt", "EstadoDelIntento.NO_SE_COBRO -> EventoDeCobro.NoSeCobro", "lectura: `desdeLaFila`"),
         ),
     )
@@ -273,8 +272,8 @@ class GuardasTest {
                 "Libreta", "SaludDeLaLibreta", "FilaIlegible", "FallaPasajera", "IntentoEntity", "EstadoDelIntento", "EstadoDelReverso",
                 "EstadoDelReporte", "ResultadoParaReportar", "OrigenDeLaAprobacion", "EstadoDelReversoEnServidor",
                 "CredencialDelCliente", "CredencialDelServidor",
-                // v4 (Task 3): la libreta del motor sobre la base de la app, su gancho y los reportes sin motor.
-                "AlTerminarUnaVenta", "FINALES_DE_VENTA", "LibretaDao", "ContadorEntity", "entregarReportesSinMotor",
+                // v4 (Task 3): la libreta del motor sobre la base de la app y los reportes sin motor.
+                "LibretaDao", "ContadorEntity", "entregarReportesSinMotor",
                 // Task 1: los enums de las columnas del folio (DP1, DP5).
                 "EstadoDelRegistro", "EvidenciaDelServidor", "CierreDelLector",
                 // Task 2: lo que ve la cajera y lo que obliga al cierre (tabla §3).

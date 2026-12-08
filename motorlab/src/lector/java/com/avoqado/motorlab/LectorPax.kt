@@ -26,7 +26,7 @@ import kotlin.coroutines.resume
 /**
  * Lo que el adaptador le pide a la PAX (bloque 4-L · L-c). La de verdad es [PaxDeLaTerminal]; las pruebas JVM usan una de
  * mentira, porque `AppManager`, `ClssProcess` y `DeviceManager` cargan librerías nativas. Todo corre en el hilo del lector,
- * salvo [pararSondeo] y el reintento de [LectorPax.cerrarPendiente] (sin dueño y bajo su candado: nunca a la vez que una lectura).
+ * salvo [pararSondeo].
  */
 internal interface Pax {
     /** `AppManager.init` (la primera vez), `EmvTransParam` de VENTA con este importe y `ClssProcess.preTransProcess`. 0 = bien. */
@@ -67,13 +67,6 @@ internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED
  * informe y E4, que se van en la Task 16.
  */
 internal typealias Cierre = CierreDelLector
-
-/**
- * Lo que contesta [LectorPax.cerrarPendiente]: `NO_SE_ABRIO` = no había un cierre pendiente; `OCUPADO` = hay un dueño, apuntado o
- * leyendo, y no se tocó la PAX (su `leer` reintenta lo pendiente antes de preparar); `ACREDITADO` = el reintento cerró y cada
- * paso salió bien; `SIN_ACREDITAR` = volvió a fallar y sigue pendiente.
- */
-internal enum class CierrePendiente { NO_SE_ABRIO, OCUPADO, ACREDITADO, SIN_ACREDITAR }
 
 /** Lo único que el laboratorio puede enseñar de una lectura: nunca la banda, el PAN, el criptograma ni el valor de un tag. */
 internal data class Informe(
@@ -142,8 +135,8 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     private val cierres = ultimos<AttemptId, Cierre>()
 
     /**
-     * Un cierre que falló y que el siguiente intento reintenta antes de preparar. Lo toca el hilo del lector mientras hay un dueño,
-     * y [cerrarPendiente] sólo sin dueño y bajo [candado]: nunca los dos a la vez.
+     * Un cierre que falló y que el siguiente intento reintenta antes de preparar. Sólo lo toca el hilo del lector, mientras hay un
+     * dueño.
      */
     private var cierrePendiente = false
 
@@ -228,19 +221,6 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     private fun parar(t: Turno) {
         t.detenido = true
         if (t.fase == Fase.SONDEANDO) runCatching { pax.pararSondeo() }
-    }
-
-    /**
-     * Reintenta, fuera de una lectura, el cierre que falló: el mismo [cerrar] que `leer` reintenta antes de preparar. Con un dueño
-     * vivo (apuntado o leyendo) contesta `OCUPADO` sin tocar la PAX ni mirar lo pendiente: el `leer` de ese dueño lo reintenta.
-     * Corre en el hilo de quien llama, con [candado] tomado: mientras tanto ningún folio se apunta, así que ninguna lectura empieza.
-     */
-    fun cerrarPendiente(): CierrePendiente = synchronized(candado) {
-        if (turno != null) return CierrePendiente.OCUPADO
-        if (!cierrePendiente) return CierrePendiente.NO_SE_ABRIO
-        val h = Hoja()
-        cerrar(h)
-        if (h.cierre == Cierre.ACREDITADO) CierrePendiente.ACREDITADO else CierrePendiente.SIN_ACREDITAR
     }
 
     override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {

@@ -9,8 +9,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * V27 (K2): la tarjeta de una venta aprobada por el motor. Fija los mismos valores que `MarcaDelFinalTest` a y h escriben en la
- * fila de la app (`masked_pan` y marca), para que la pantalla y la recuperación manden lo mismo.
+ * V27 (K2): la tarjeta de una venta aprobada por el motor (`masked_pan` y marca), para que la pantalla y el registro de `intentos`
+ * manden lo mismo.
  */
 class TarjetaDelAprobadoTest {
 

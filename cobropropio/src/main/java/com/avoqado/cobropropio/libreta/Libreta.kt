@@ -116,9 +116,6 @@ public data class SaludDeLaLibreta(
  * aprobado ([tomarRegistro], [marcarRegistrado] y [soltarRegistro], Task 7), que sólo tocan las columnas del registro. Toda otra
  * escritura, los constructores y [cerrar] son `internal`: ningún estado del cobro cambia sin pasar por el motor, y nadie cierra
  * ni reabre la libreta debajo de un motor vivo.
- *
- * v4: cada final de una VENTA ([FINALES_DE_VENTA]) y cada compromiso de reversarla llaman a su [AlTerminarUnaVenta] DENTRO de la
- * misma transacción (la libreta de [abrir] no trae gancho).
  */
 public class Libreta private constructor(
     /** A3: con la base, cualquiera escribe una fila sin el motor; `@JvmSynthetic` la esconde también de Java. */
@@ -131,8 +128,6 @@ public class Libreta private constructor(
     internal val procesoId: String,
     /** Sólo las pruebas lo usan: corre DENTRO de cada transacción de escritura, antes del commit. */
     private val antesDelCommit: (operacion: String) -> Unit,
-    /** v4: corre DENTRO de la transacción que lleva una venta a su final o la compromete a reversarse (ver [avisar]). */
-    private val alTerminar: AlTerminarUnaVenta,
     /** Sólo la libreta que abrió su propia base la cierra; la de [sobre] vive en la base de la app. */
     private val cierraLaBase: Boolean,
     /** Task 4: sólo las pruebas la usan; corre FUERA de cada transacción de escritura, antes de abrirla y después del commit. */
@@ -140,7 +135,7 @@ public class Libreta private constructor(
     /** DP3: corre DENTRO de la transacción de `anotar` de una VENTA, antes del INSERT; `false` = no se anota (ninguna fila). */
     private val alAnotar: (IntentoEntity) -> Boolean,
 ) {
-    /** La de hoy, sobre su propia base ([abrir] y las pruebas), sin gancho: mismo orden y mismos valores por defecto. */
+    /** La de hoy, sobre su propia base ([abrir] y las pruebas): mismo orden y mismos valores por defecto. */
     internal constructor(
         db: LibretaDatabase,
         ahora: () -> Long,
@@ -150,23 +145,21 @@ public class Libreta private constructor(
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         antesDelCommit: (operacion: String) -> Unit = {},
     ) : this(
-        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, AlTerminarUnaVenta { _, _ -> }, cierraLaBase = true, compuerta,
-        SIEMPRE_ANOTA,
+        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = true, compuerta, SIEMPRE_ANOTA,
     )
 
-    /** Sobre una base ajena, con su gancho (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
+    /** Sobre una base ajena (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
     internal constructor(
         db: RoomDatabase,
         dao: LibretaDao,
         ahora: () -> Long,
-        alTerminar: AlTerminarUnaVenta,
         antesDelCommit: (operacion: String) -> Unit = {},
         procesoId: String = PROCESO_ID,
         /** Task 0: el banco de pruebas de la app (testFixtures) pone aquí su reloj de pared virtual. */
         relojDePared: () -> Instant = Instant::now,
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
-    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, alTerminar, cierraLaBase = false, compuerta, alAnotar)
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = false, compuerta, alAnotar)
 
     private val dueno = AtomicBoolean(false)
 
@@ -275,7 +268,7 @@ public class Libreta private constructor(
                 // T9: también una cancelación sin fila (sin original leída, con importe 0: nunca sale).
                 val t = ahora()
                 val n = vetada(i).copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t).also(::validar)
-                (dao.insertar(n) != -1L).also { if (it) avisar(null, n) }
+                dao.insertar(n) != -1L
             }
             f.estado == EstadoDelIntento.ANOTADO -> guardar(f, vetada(f)).let { true }
             else -> f.estado == EstadoDelIntento.NO_SALIO
@@ -308,7 +301,7 @@ public class Libreta private constructor(
 
     /**
      * DP5 (Task 13): cómo dejó el lector a ESTE folio, en su fila, en el estado que tenga (un corte pudo haberla cerrado mientras
-     * leía). Se escribe una vez: si ya tiene uno, no se toca. No cambia estado ni reverso, así que no llama al gancho.
+     * leía). Se escribe una vez: si ya tiene uno, no se toca. No cambia estado ni reverso.
      */
     internal fun guardarCierreDelLector(id: AttemptId, cierre: CierreDelLector): Unit = escribir("guardarCierreDelLector") {
         fila(id)?.takeIf { it.lectorCierre == null }?.let { guardar(it, it.copy(lectorCierre = cierre)) }
@@ -630,10 +623,9 @@ public class Libreta private constructor(
     }
 
     /**
-     * v4 (r1 #7): la misma recuperación local que [recuperarAlArrancar], sin motor y sin entregar reportes; cada final llama al
-     * gancho. Sólo la llama `MotorDelProceso`, mientras el motor no se haya armado en este proceso: sin motor no hay intentos
-     * vivos. Con uno armado cerraría los suyos, así que truena sin escribir ([exigirSinMotor]). Escribe la base: llámala fuera
-     * del hilo principal.
+     * v4 (r1 #7): la misma recuperación local que [recuperarAlArrancar], sin motor y sin entregar reportes. Sólo la llama
+     * `MotorDelProceso`, mientras el motor no se haya armado en este proceso: sin motor no hay intentos vivos. Con uno armado
+     * cerraría los suyos, así que truena sin escribir ([exigirSinMotor]). Escribe la base: llámala fuera del hilo principal.
      */
     public fun recuperarSinMotor(): List<AttemptId> {
         exigirSinMotor()
@@ -766,20 +758,7 @@ public class Libreta private constructor(
         check(previa.contadorUsado == null || previa.contadorUsado == n.contadorUsado) { "contadorUsado se fija una vez" }
         check(previa.huellaLectura == null || previa.huellaLectura == n.huellaLectura) { "huellaLectura se fija una vez" }
         check(dao.actualizar(n) == 1) { "la fila no existe" }
-        avisar(previa, n)
         return n
-    }
-
-    /**
-     * v4: el gancho, DENTRO de la transacción de la escritura y con la fila ya escrita, cuando una VENTA llega a un final
-     * ([FINALES_DE_VENTA], al cambiar de estado) o se compromete a reversarla (su reverso deja `NINGUNO` o `PENDIENTE` hacia otro;
-     * pasar a `PENDIENTE` no es compromiso, Task 6). Lo que lance no se atrapa: sale de [escribir] y la transacción entera se
-     * revierte.
-     */
-    private fun avisar(previa: IntentoEntity?, nueva: IntentoEntity) {
-        val llegaAUnFinal = nueva.estado in FINALES_DE_VENTA && previa?.estado != nueva.estado
-        val seComprometeAReversar = previa != null && previa.reverso in SIN_REVERSO && nueva.reverso !in SIN_REVERSO
-        if (nueva.operacion == Operacion.VENTA && (llegaAUnFinal || seComprometeAReversar)) alTerminar.alTerminar(previa, nueva)
     }
 
     private fun esVentaAprobada(o: IntentoEntity) =
@@ -859,8 +838,8 @@ public class Libreta private constructor(
 
         /**
          * v4: la libreta del motor sobre la base de la APP ([db], con las tablas de [IntentoEntity] y [ContadorEntity], y su [dao]).
-         * Cada escritura es una transacción de esa base y [alTerminar] corre dentro de ella. El reloj es el de [abrir]
-         * (`SystemClock.elapsedRealtime`). La base es de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
+         * Cada escritura es una transacción de esa base. El reloj es el de [abrir] (`SystemClock.elapsedRealtime`). La base es
+         * de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
          * registro por base, así que la guarda quien la construye (`MotorDelProceso`). Task 4: [compuerta] es sólo para pruebas
          * (ver [Compuerta]); producción no la pasa. DP3: [alAnotar] corre dentro de la transacción de `anotar` de cada venta, antes
          * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`.
@@ -868,11 +847,10 @@ public class Libreta private constructor(
         public fun sobre(
             db: RoomDatabase,
             dao: LibretaDao,
-            alTerminar: AlTerminarUnaVenta,
             compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
             alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
         ): Libreta = Libreta(
-            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, alTerminar, cierraLaBase = false, compuerta, alAnotar,
+            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, cierraLaBase = false, compuerta, alAnotar,
         )
 
         /**

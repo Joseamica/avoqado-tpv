@@ -188,6 +188,9 @@ class TablesViewModel @Inject constructor(
     val uiState: StateFlow<TablesUiState> = _uiState.asStateFlow()
 
     private var socketReloadJob: Job? = null
+
+    /** hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). */
+    private var recargaDelLatido: Job? = null
     private var didLoadOnce = false
 
     /**
@@ -219,29 +222,26 @@ class TablesViewModel @Inject constructor(
     }
 
     /**
-     * hz:518a5782:D2 (PAX, 7-dic): cuando el latido pasa de «el SERVIDOR no contesta» a «contesta», el plano se vuelve a pedir
-     * una vez, igual que con la reconexión del socket (`Connected`, D88). Un socket que sobrevive al corte nunca manda
-     * `Connected`: el aviso de cambio llegó sin red, su recarga falló y «Mostrando el último plano guardado» se quedó más de
-     * 3 min con el total viejo. Va por la misma espera que los avisos del socket: un latido y una reconexión juntos piden una
-     * sola vez. Sin llevar cuentas de qué carga falló (Codex r1–r2: cada cuenta abría otro cruce de cargas).
+     * hz:518a5782:D2 (PAX, 7-dic): mientras lo que se ve quedó de una carga que falló («Mostrando el último plano guardado», o
+     * «Sin conexión» sin plano) y nadie lo está pidiendo ya, cada latido que dice «el SERVIDOR contesta» vuelve a pedir el
+     * plano callado (~2 s al volver el WiFi; después, cada vuelta del latido, de 30 s como mucho). Se apaga solo al llegar.
+     * Antes sólo lo repetía la reconexión del socket, y un socket que sobrevive al corte nunca manda `Connected`: la PAX
+     * se quedó más de 3 min con el total viejo. Va por el ESTADO de la pantalla, no por el momento del corte (Codex r1–r3:
+     * cada cuenta de cargas o cada «vuelta» que se podía perder abría otro hueco).
      */
     private fun recargarAlVolverElServidor() {
         viewModelScope.launch {
-            var contestaba = connectionStateManager.latido.value.contesto
             connectionStateManager.latido.collect { latido ->
-                if (latido.contesto && !contestaba) recargarCallado("el latido: el SERVIDOR volvió a contestar")
-                contestaba = latido.contesto
+                if (!latido.contesto) return@collect
+                val s = _uiState.value
+                val loQueSeVeFallo = s.isOffline || (s.tables.isEmpty() && s.errorMessage != null)
+                // Ya lo está pidiendo alguien: el mesero (loader o ruedita), un aviso del socket en su espera, o este mismo latido.
+                val yaSePide = s.isLoading || s.isRefreshing || socketReloadJob?.isActive == true ||
+                    recargaDelLatido?.isActive == true
+                if (!loQueSeVeFallo || yaSePide) return@collect
+                Timber.d("🔄 [Tables] El SERVIDOR contesta y la pantalla quedó de una carga que falló: se vuelve a pedir")
+                recargaDelLatido = loadTables(silent = true)
             }
-        }
-    }
-
-    /** Una carga callada tras [SOCKET_RELOAD_DEBOUNCE_MS]: los avisos en ráfaga (y un latido junto con ellos) piden una vez. */
-    private fun recargarCallado(motivo: String) {
-        socketReloadJob?.cancel()
-        socketReloadJob = viewModelScope.launch {
-            delay(SOCKET_RELOAD_DEBOUNCE_MS)
-            Timber.d("🔄 [Tables] Refresco callado tras %s", motivo)
-            loadTables(silent = true)
         }
     }
 
@@ -299,18 +299,23 @@ class TablesViewModel @Inject constructor(
                 // Debounce: varios eventos pueden llegar en ráfaga (una ronda
                 // completa dispara order_updated por línea) — un solo
                 // refresco por ráfaga, no uno por evento.
-                recargarCallado("el socket: ${event::class.simpleName}")
+                socketReloadJob?.cancel()
+                socketReloadJob = viewModelScope.launch {
+                    delay(SOCKET_RELOAD_DEBOUNCE_MS)
+                    Timber.d("🔄 [Tables] Refresco por socket tras %s", event::class.simpleName)
+                    loadTables(silent = true)
+                }
             }
         }
     }
 
-    private fun loadTables(silent: Boolean) {
+    private fun loadTables(silent: Boolean): Job? {
         val venueId = deviceInfoManager.getVenueId()
         if (venueId == null) {
             _uiState.update {
                 it.copy(isLoading = false, errorMessage = "No hay venue configurado en este terminal.")
             }
-            return
+            return null
         }
 
         // Sólo un refresco con el plano ya en pantalla prende la ruedita de jalar; la primera carga usa el loader (Codex r2 #3).
@@ -319,7 +324,7 @@ class TablesViewModel @Inject constructor(
         fun ruedita() = cargasConIndicador > (if (conRuedita) 1 else 0)
         if (conRuedita) cargasConIndicador++
 
-        viewModelScope.launch {
+        val carga = viewModelScope.launch {
             if (!silent) {
                 _uiState.update { it.copy(isLoading = !conRuedita, isRefreshing = conRuedita) }
             }
@@ -387,9 +392,11 @@ class TablesViewModel @Inject constructor(
                     }
                 },
             )
-        }.invokeOnCompletion {
+        }
+        carga.invokeOnCompletion {
             if (conRuedita && --cargasConIndicador == 0) _uiState.update { it.copy(isRefreshing = false) }
         }
+        return carga
     }
 
     /**

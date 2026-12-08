@@ -573,6 +573,42 @@ class TablesViewModelTest {
     }
 
     @Test
+    fun D7_si_el_dueno_deja_vacia_el_area_filtrada_el_filtro_vuelve_a_todas() = runTest {
+        // Codex r1 #2: el MESERO filtra «Terraza» y el DUEÑO mueve su última mesa a «Salón».
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(id = "t1", areaId = "terraza", areaName = "Terraza"), table(id = "t2", areaId = "salon", areaName = "Salón")))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        vm.setAreaFilter("terraza")
+
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(id = "t1", areaId = "salon", areaName = "Salón"), table(id = "t2", areaId = "salon", areaName = "Salón")))
+        socketEvents.emit(SocketEvent.FloorPlanUpdated)
+        advanceTimeBy(801)
+
+        assertThat(vm.uiState.value.selectedAreaId).isNull()
+    }
+
+    @Test
+    fun D7_si_los_elementos_del_plano_se_quedan_sin_respuesta_se_dice_y_el_latido_los_vuelve_a_pedir() = runTest {
+        // Codex r1 #3: llegan las mesas pero las paredes no: sin aviso el mesero veía la pared vieja.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        socketEvents.emit(SocketEvent.FloorPlanUpdated)
+        advanceTimeBy(801)
+        assertThat(vm.uiState.value.isOffline).isTrue()
+
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        latido.value = Latido(escrituras = 6, contesto = true)
+        assertThat(vm.uiState.value.isOffline).isFalse()
+    }
+
+    @Test
     fun eventos_irrelevantes_de_socket_NO_disparan_un_refresco() = runTest {
         coEvery { repository.getTables(venueId) } returns Result.success(emptyList())
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())

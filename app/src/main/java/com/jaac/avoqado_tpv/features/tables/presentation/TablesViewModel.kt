@@ -369,7 +369,13 @@ class TablesViewModel @Inject constructor(
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
                             floorElements = elementsResult.getOrElse { current.floorElements },
-                            isOffline = false,
+                            // hz:518a5782:D7 (Codex r1 #3): si los elementos se quedaron sin respuesta, las paredes pueden ser las
+                            // viejas: se dice con el aviso del plano guardado y el latido (D2) los vuelve a pedir. Un rechazo con
+                            // respuesta (un SERVIDOR viejo sin la ruta) no lo enseña, como antes.
+                            isOffline = elementsResult.exceptionOrNull() is IOException,
+                            // hz:518a5782:D7 (Codex r1 #2): si el DUEÑO dejó vacía el área que el mesero filtraba, vuelve a
+                            // «Todas»; con un solo área ya no hay fila de filtros para salir de «No hay mesas en esta área.».
+                            selectedAreaId = current.selectedAreaId?.takeIf { area -> tables.any { it.areaId == area } },
                             errorMessage = null,
                         )
                     }

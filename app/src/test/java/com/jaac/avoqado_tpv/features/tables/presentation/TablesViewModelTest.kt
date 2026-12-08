@@ -324,12 +324,10 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.errorMessage).isNull() // NUNCA un error duro
     }
 
-    // region — hz:518a5782:D2: al volver la red, la lista se pone al día sola aunque el socket nunca se haya caído
+    // region — hz:518a5782:D2: al volver el SERVIDOR, la lista se pone al día sola aunque el socket nunca se haya caído
 
-    @Test
-    fun con_la_lista_vieja_por_falta_de_red_cuando_el_servidor_vuelve_a_contestar_se_vuelve_a_pedir_sola() = runTest {
-        // PAX, 7-dic: el aviso llegó sin red, su recarga falló y la pantalla se quedó en «Mostrando el último plano guardado»;
-        // el socket sobrevivió, así que no hubo `Connected` que la repitiera (más de 3 min con el total viejo).
+    /** El plano cargado y luego un refresco que falla sin red: «Mostrando el último plano guardado». */
+    private fun conLaListaViejaSinRed(): TablesViewModel {
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         val vm = createViewModel()
@@ -337,8 +335,16 @@ class TablesViewModelTest {
         coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
         vm.refresh()
         assertThat(vm.uiState.value.isOffline).isTrue()
+        return vm
+    }
 
+    @Test
+    fun cuando_el_latido_vuelve_a_contestar_la_lista_se_pide_sola_una_vez() = runTest {
+        // PAX, 7-dic: el aviso llegó sin red, su recarga falló y la pantalla se quedó en «Mostrando el último plano guardado»;
+        // el socket sobrevivió, así que no hubo `Connected` que la repitiera (más de 3 min con el total viejo).
+        val vm = conLaListaViejaSinRed()
         latido.value = Latido(escrituras = 6, contesto = false) // sigue sin red: no se pide nada
+        advanceTimeBy(801)
         coVerify(exactly = 2) { repository.getTables(venueId) }
 
         val alDia = listOf(table(id = "nueva"))
@@ -350,8 +356,24 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.isOffline).isFalse()
         coVerify(exactly = 3) { repository.getTables(venueId) }
 
-        latido.value = Latido(escrituras = 8, contesto = true) // ya al día: el latido siguiente no vuelve a pedir
+        latido.value = Latido(escrituras = 8, contesto = true) // sigue contestando: no es una vuelta, no se pide otra vez
         advanceTimeBy(801)
+        coVerify(exactly = 3) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun una_vuelta_pide_una_sola_vez_aunque_mesas_siga_fallando() = runTest {
+        // Codex r2 #1: un 403 o un 500 (o Mesas que sigue sin respuesta) no se repite con cada latido.
+        conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } returns
+            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 500, message = "x"))
+        latido.value = Latido(escrituras = 6, contesto = false)
+        latido.value = Latido(escrituras = 7, contesto = true)
+        advanceTimeBy(801)
+        latido.value = Latido(escrituras = 8, contesto = true)
+        latido.value = Latido(escrituras = 9, contesto = true)
+        advanceTimeBy(10_000)
+
         coVerify(exactly = 3) { repository.getTables(venueId) }
     }
 
@@ -359,6 +381,7 @@ class TablesViewModelTest {
     fun sin_plano_por_falta_de_red_al_volver_el_servidor_la_lista_aparece_sola() = runTest {
         coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
         coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        latido.value = Latido(escrituras = 5, contesto = false) // la TPV arrancó sin red
         val vm = createViewModel()
         vm.initialize(ScreenProfile.RegularPortrait)
         assertThat(vm.uiState.value.errorMessage).isNotNull()
@@ -373,45 +396,29 @@ class TablesViewModelTest {
     }
 
     @Test
-    fun un_rechazo_del_servidor_no_se_repite_con_cada_latido() = runTest {
-        // Un 403 o un 500 sí trajo respuesta: el latido no lo cambia. Volver a pedir en cada latido sólo gasta red.
-        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
-        val vm = createViewModel()
-        vm.initialize(ScreenProfile.RegularPortrait)
-        coEvery { repository.getTables(venueId) } returns
-            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 500, message = "x"))
-        vm.refresh()
-
-        latido.value = Latido(escrituras = 6, contesto = true)
-        advanceTimeBy(801)
-
-        coVerify(exactly = 2) { repository.getTables(venueId) }
-    }
-
-    @Test
-    fun si_el_latido_llega_mientras_la_carga_todavia_no_falla_se_repite_al_fallar() = runTest {
+    fun si_el_latido_vuelve_mientras_la_carga_vieja_sigue_en_camino_gana_la_nueva() = runTest {
         // Codex r1 #1: vuelve el WiFi y el latido contesta mientras la petición de antes sigue esperando su plazo.
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         val vm = createViewModel()
         vm.initialize(ScreenProfile.RegularPortrait)
+        latido.value = Latido(escrituras = 6, contesto = false)
         val sinRespuesta = CompletableDeferred<Result<List<DiningTable>>>()
         coEvery { repository.getTables(venueId) } coAnswers { sinRespuesta.await() }
         vm.refresh()
 
-        latido.value = Latido(escrituras = 6, contesto = true) // la carga sigue en camino: todavía no hay nada que repetir
         val alDia = listOf(table(id = "nueva"))
         coEvery { repository.getTables(venueId) } returns Result.success(alDia)
-        sinRespuesta.complete(Result.failure(java.io.IOException("timeout")))
-        advanceTimeBy(801)
+        latido.value = Latido(escrituras = 7, contesto = true)
+        advanceTimeBy(801) // la carga nueva pinta
+        sinRespuesta.complete(Result.failure(java.io.IOException("timeout"))) // la vieja falla después: D88 la tira
 
         assertThat(vm.uiState.value.tables).isEqualTo(alDia)
-        coVerify(exactly = 3) { repository.getTables(venueId) }
+        assertThat(vm.uiState.value.isOffline).isFalse()
     }
 
     @Test
-    fun un_exito_viejo_que_pinta_despues_de_un_fallo_nuevo_no_borra_el_pendiente() = runTest {
+    fun un_exito_viejo_que_pinta_despues_de_un_fallo_nuevo_se_corrige_al_volver_el_servidor() = runTest {
         // Codex r1 #2: el jalón (vieja) llega tarde con éxito después de que la carga del aviso (nueva) falló sin red.
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         val vieja = CompletableDeferred<Result<List<DiningTable>>>()
@@ -426,12 +433,13 @@ class TablesViewModelTest {
         }
         val vm = createViewModel()
         vm.initialize(ScreenProfile.RegularPortrait)
+        latido.value = Latido(escrituras = 6, contesto = false)
         vm.refresh() // llamada 2, en camino
         socketEvents.emit(SocketEvent.OrderUpdated(orderId = "o1", venueId = venueId, tableId = null, status = null, items = null, total = null, timestamp = ""))
         advanceTimeBy(801) // llamada 3: falla sin red
         vieja.complete(Result.success(listOf(table(id = "vieja")))) // D88 la deja pintar: la nueva falló
 
-        latido.value = Latido(escrituras = 6, contesto = true)
+        latido.value = Latido(escrituras = 7, contesto = true)
         advanceTimeBy(801)
 
         assertThat(vm.uiState.value.tables.single().id).isEqualTo("al-dia")
@@ -440,61 +448,16 @@ class TablesViewModelTest {
     @Test
     fun el_latido_y_la_reconexion_del_socket_juntos_piden_una_sola_vez() = runTest {
         // Codex r1 #3: vuelve la red y llegan casi juntos el latido y el `Connected` del socket.
-        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
-        val vm = createViewModel()
-        vm.initialize(ScreenProfile.RegularPortrait)
-        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
-        vm.refresh()
+        val vm = conLaListaViejaSinRed()
+        latido.value = Latido(escrituras = 6, contesto = false)
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
 
         socketEvents.emit(SocketEvent.Connected)
-        latido.value = Latido(escrituras = 6, contesto = true)
+        latido.value = Latido(escrituras = 7, contesto = true)
         advanceTimeBy(801)
 
         coVerify(exactly = 3) { repository.getTables(venueId) }
         assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
-    }
-
-    @Test
-    fun mientras_siga_sin_respuesta_a_lo_mas_una_recarga_por_latido() = runTest {
-        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
-        val vm = createViewModel()
-        vm.initialize(ScreenProfile.RegularPortrait)
-        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("timeout"))
-        vm.refresh()
-
-        latido.value = Latido(escrituras = 6, contesto = true) // el latido contesta pero Mesas sigue sin respuesta
-        advanceTimeBy(10_000)
-        coVerify(exactly = 3) { repository.getTables(venueId) }
-
-        latido.value = Latido(escrituras = 7, contesto = true)
-        advanceTimeBy(10_000)
-        coVerify(exactly = 4) { repository.getTables(venueId) }
-    }
-
-    @Test
-    fun una_carga_callada_que_falla_no_apaga_el_cargando_de_un_reintentar_en_camino() = runTest {
-        // Codex r1 #4: sin plano, el mesero toca «Reintentar» y una carga callada falla antes que la suya.
-        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
-        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
-        val vm = createViewModel()
-        vm.initialize(ScreenProfile.RegularPortrait)
-        assertThat(vm.uiState.value.errorMessage).isNotNull()
-
-        val delMesero = CompletableDeferred<Result<List<DiningTable>>>()
-        coEvery { repository.getTables(venueId) } coAnswers { delMesero.await() }
-        vm.refresh() // «Cargando plano de mesas…»
-        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
-        socketEvents.emit(SocketEvent.OrderUpdated(orderId = "o1", venueId = venueId, tableId = null, status = null, items = null, total = null, timestamp = ""))
-        advanceTimeBy(801) // la callada falla primero
-
-        assertThat(vm.uiState.value.isLoading).isTrue()
-
-        delMesero.complete(Result.success(listOf(table())))
-        assertThat(vm.uiState.value.isLoading).isFalse()
-        assertThat(vm.uiState.value.tables).hasSize(1)
     }
 
     // endregion

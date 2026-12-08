@@ -295,7 +295,9 @@ class TablesViewModel @Inject constructor(
                     event is SocketEvent.OrderCreated ||
                     event is SocketEvent.OrderUpdated ||
                     event is SocketEvent.OrderStatusChanged ||
-                    event is SocketEvent.OrderDeleted
+                    event is SocketEvent.OrderDeleted ||
+                    // hz:518a5782:D7: el DUEÑO agregó, movió o quitó una mesa en el panel («Plano de mesas» › «Guardar»).
+                    event is SocketEvent.FloorPlanUpdated
                 if (!affectsTables) return@collect
 
                 // Debounce: varios eventos pueden llegar en ráfaga (una ronda

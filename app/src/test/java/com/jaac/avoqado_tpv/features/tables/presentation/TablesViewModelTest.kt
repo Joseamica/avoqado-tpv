@@ -555,6 +555,24 @@ class TablesViewModelTest {
     }
 
     @Test
+    fun D7_cuando_el_dueno_guarda_el_plano_en_el_panel_mesas_se_vuelve_a_pedir() = runTest {
+        // hz:518a5782:D7: el DUEÑO agrega una mesa en «Plano de mesas» › «Guardar»; el SERVIDOR avisa `floor_plan_updated`.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        coVerify(exactly = 1) { repository.getTables(venueId) }
+
+        val conLaNueva = listOf(table(), table(id = "t2", number = "2"))
+        coEvery { repository.getTables(venueId) } returns Result.success(conLaNueva)
+        socketEvents.emit(SocketEvent.FloorPlanUpdated)
+        advanceTimeBy(801)
+
+        assertThat(vm.uiState.value.tables).isEqualTo(conLaNueva)
+        coVerify(exactly = 2) { repository.getTables(venueId) }
+    }
+
+    @Test
     fun eventos_irrelevantes_de_socket_NO_disparan_un_refresco() = runTest {
         coEvery { repository.getTables(venueId) } returns Result.success(emptyList())
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())

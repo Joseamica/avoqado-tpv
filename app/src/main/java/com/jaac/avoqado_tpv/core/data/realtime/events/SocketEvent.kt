@@ -17,6 +17,12 @@ sealed interface SocketEvent {
 
     data object Connected : SocketEvent
     data object Disconnected : SocketEvent
+
+    /**
+     * hz:518a5782:D7: el DUEÑO guardó el plano de mesas en el panel (mesa nueva, movida o quitada). El SERVIDOR lo avisa como
+     * `floor_plan_updated` con una huella (`fingerprint`) que la TPV no necesita: Mesas vuelve a pedir el plano.
+     */
+    data object FloorPlanUpdated : SocketEvent
     data class ConnectionError(val message: String, val cause: Throwable? = null) : SocketEvent
 
     // ========================================

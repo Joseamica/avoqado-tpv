@@ -479,6 +479,7 @@ class SocketManager @Inject constructor(
         on("system_alert", onSystemAlert)
         on("venue_update", onVenueUpdate)
         on("table_status_change", onTableStatusChange)
+        on("floor_plan_updated", onFloorPlanUpdated) // hz:518a5782:D7: el DUEÑO guardó el plano en el panel
 
         // ========================================
         // Notification Events
@@ -1038,6 +1039,11 @@ class SocketManager @Inject constructor(
         } catch (e: Exception) {
             Timber.e(e, "❌ Error parsing venue_update")
         }
+    }
+
+    /** hz:518a5782:D7: el payload sólo trae la huella del plano; Mesas lo vuelve a pedir entero. */
+    private val onFloorPlanUpdated = Emitter.Listener {
+        _events.tryEmit(SocketEvent.FloorPlanUpdated)
     }
 
     private val onTableStatusChange = Emitter.Listener { args ->

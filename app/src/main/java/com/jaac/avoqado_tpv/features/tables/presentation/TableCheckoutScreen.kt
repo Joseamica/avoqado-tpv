@@ -229,9 +229,12 @@ fun TableCheckoutScreen(
         return
     }
 
+    // hz:518a5782:D1 «A» (founder, 8-dic): con un cambio de la cuenta en camino, «atrás» no sale de «Cobrar»: dice que espere.
     BackHandler(enabled = true) {
-        viewModel.onExit()
-        onNavigateBack()
+        if (viewModel.puedeSalir()) {
+            viewModel.onExit()
+            onNavigateBack()
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -262,8 +265,10 @@ fun TableCheckoutScreen(
         chargeableAmount = chargeableAmount,
         snackbarHostState = snackbarHostState,
         onNavigateBack = {
-            viewModel.onExit()
-            onNavigateBack()
+            if (viewModel.puedeSalir()) {
+                viewModel.onExit()
+                onNavigateBack()
+            }
         },
         onRetryLoad = viewModel::reintentar,
         onEntendidoAvisoDelCobro = viewModel::consumeAvisoDelCobro,

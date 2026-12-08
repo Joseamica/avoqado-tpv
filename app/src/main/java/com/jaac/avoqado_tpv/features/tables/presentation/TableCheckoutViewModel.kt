@@ -6,7 +6,6 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
-import com.jaac.avoqado_tpv.features.tables.data.CambiosDeLaCuentaEnCamino
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
@@ -23,8 +22,6 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -344,8 +341,6 @@ class TableCheckoutViewModel @Inject constructor(
     private val connectionStateManager: ConnectionStateManager,
     /** D9 (Codex r1 de la unión): dinero de TARJETA de esta cuenta que el SERVIDOR todavía no confirma. */
     private val dineroDeTarjeta: DineroDeTarjetaDeLaCuenta,
-    /** hz:518a5782:D1: los cambios de la cuenta en camino, que sobreviven a esta pantalla ([guardarCambio]). */
-    private val cambiosDeLaCuenta: CambiosDeLaCuentaEnCamino,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TableCheckoutState())
@@ -405,15 +400,6 @@ class TableCheckoutViewModel @Inject constructor(
             }
         }
         val provisional = tableSession.current()?.isProvisional ?: false
-        // hz:518a5782:D1: un cambio de ESTA cuenta que sigue en camino desde otra visita a «Cobrar» frena el cobro igual, y el
-        // resultado que llegó sin pantalla se enseña ahora.
-        tableSession.current()?.orderId?.let { orderId ->
-            viewModelScope.launch {
-                cambiosDeLaCuenta.enCamino.collect { porCuenta -> _state.update { it.copy(cambiosEnCamino = porCuenta[orderId] ?: 0) } }
-            }
-            // Por `notice` (la barra de abajo), no por `errorMessage`: la primera lectura de la cuenta lo borraría antes de verse.
-            cambiosDeLaCuenta.tomarAviso(orderId)?.let { aviso -> _state.update { it.copy(notice = aviso.texto) } }
-        }
         _state.update {
             it.copy(
                 // D86: una mesa abierta sin red aquí NUNCA arranca con `TableSession.total` (0 o un total viejo): espera su saldo.
@@ -675,74 +661,8 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** D92: un descuento o cargo sale al SERVIDOR / ya regresó: mientras va en camino, ni efectivo ni tarjeta. */
-    private fun empiezaUnCambio(orderId: String) = cambiosDeLaCuenta.empieza(orderId)
-
-    private fun avisoDeAgregarDescuento(r: Result<TablesRepository.DiscountOutcome>) = r.fold(
-        { CambiosDeLaCuentaEnCamino.Aviso(if (it.queued) "Sin conexión — descuento guardado; se sincronizará solo" else "Descuento aplicado", esError = false) },
-        { CambiosDeLaCuentaEnCamino.Aviso((it as? BackendHttpException)?.message ?: "No se pudo aplicar el descuento", esError = true) },
-    )
-
-    private fun avisoDeQuitarDescuento(r: Result<TablesRepository.DiscountOutcome>) = r.fold(
-        { CambiosDeLaCuentaEnCamino.Aviso("Descuento quitado", esError = false) },
-        {
-            val texto = when (it) {
-                is TablesRepository.RemoveDiscountRequiresConnectionException -> it.message
-                is BackendHttpException -> it.message
-                else -> null
-            }
-            CambiosDeLaCuentaEnCamino.Aviso(texto ?: "No se pudo quitar el descuento", esError = true)
-        },
-    )
-
-    private fun avisoDeAgregarCargo(r: Result<TablesRepository.ServiceChargeOutcome>) = r.fold(
-        {
-            CambiosDeLaCuentaEnCamino.Aviso(
-                if (it.queued) "Sin conexión — cargo por servicio guardado; se sincronizará solo" else "Cargo por servicio aplicado",
-                esError = false,
-            )
-        },
-        { CambiosDeLaCuentaEnCamino.Aviso((it as? BackendHttpException)?.message ?: "No se pudo aplicar el cargo por servicio", esError = true) },
-    )
-
-    private fun avisoDeQuitarCargo(r: Result<TablesRepository.ServiceChargeOutcome>) = r.fold(
-        { CambiosDeLaCuentaEnCamino.Aviso("Cargo por servicio quitado", esError = false) },
-        {
-            val texto = when (it) {
-                is TablesRepository.RemoveServiceChargeRequiresConnectionException -> it.message
-                is BackendHttpException -> it.message
-                else -> null
-            }
-            CambiosDeLaCuentaEnCamino.Aviso(texto ?: "No se pudo quitar el cargo por servicio", esError = true)
-        },
-    )
-
-    private fun mostrar(aviso: CambiosDeLaCuentaEnCamino.Aviso) =
-        _state.update { if (aviso.esError) it.copy(errorMessage = aviso.texto) else it.copy(notice = aviso.texto) }
-
-    /**
-     * hz:518a5782:D1: guarda un cambio de la cuenta que termina aunque el MESERO cierre la hoja o salga de «Cobrar»
-     * (`NonCancellable`, como la liberación de la mesa): o queda en el SERVIDOR, o se encola si falla por la red mientras la app
-     * sigue abierta. El contador por cuenta baja pase lo que pase; si esta pantalla ya se fue, el resultado se deja como aviso para
-     * cuando vuelva a la cuenta.
-     */
-    private suspend fun <T> guardarCambio(
-        orderId: String,
-        aviso: (Result<T>) -> CambiosDeLaCuentaEnCamino.Aviso,
-        llamada: suspend () -> Result<T>,
-    ): Result<T> {
-        val pantalla = currentCoroutineContext()[Job]
-        return withContext(NonCancellable) {
-            val resultado = try {
-                llamada()
-            } finally {
-                cambiosDeLaCuenta.termina(orderId)
-            }
-            if (pantalla?.isActive != true && resultado.exceptionOrNull() !is CancellationException) {
-                cambiosDeLaCuenta.dejarAviso(orderId, aviso(resultado))
-            }
-            resultado
-        }
-    }
+    private fun empiezaUnCambio() = _state.update { it.copy(cambiosEnCamino = it.cambiosEnCamino + 1) }
+    private fun terminaUnCambio() = _state.update { it.copy(cambiosEnCamino = (it.cambiosEnCamino - 1).coerceAtLeast(0)) }
 
     /** D92: con un cobro en curso no se cambia la cuenta (el cobro ya salió con el importe de antes). */
     private fun cobroEnCurso(): Boolean = _state.value.isProcessingCash || _state.value.isHandingOffToCard
@@ -1269,6 +1189,18 @@ class TableCheckoutViewModel @Inject constructor(
      * una venta retail posterior podría registrarse por error contra la
      * orden de esta mesa. Llamar siempre desde `onNavigateBack`/back físico.
      */
+    /**
+     * hz:518a5782:D1 «A» (founder, 8-dic): la hoja de descuentos o de cargos ya se cierra mientras guarda, pero de «Cobrar» no se
+     * sale con un cambio de la cuenta en camino: el guardado termina con esta pantalla viva, que vuelve a leer la cuenta antes de
+     * dejar cobrar (dejar salir abría huecos entre pantallas: volver y cobrar con el total viejo, Codex D1 r1–r2). La espera la
+     * acota el tope de la petición (25 s); mientras, «atrás» lo dice en vez de no hacer nada.
+     */
+    fun puedeSalir(): Boolean {
+        if (_state.value.cambiosEnCamino == 0) return true
+        _state.update { it.copy(notice = ESPERA_AL_GUARDAR) }
+        return false
+    }
+
     fun onExit() {
         tableSession.current()?.let { session ->
             if (session.mode == TableSession.Mode.PAYING) {
@@ -1353,13 +1285,31 @@ class TableCheckoutViewModel @Inject constructor(
         if (_isApplyingDiscount.value) return
 
         _isApplyingDiscount.value = true
-        empiezaUnCambio(session.orderId)
+        empiezaUnCambio()
         viewModelScope.launch {
-            val r = guardarCambio(session.orderId, ::avisoDeAgregarDescuento) { repository.applyDiscount(vId, session.orderId, discountId) }
-            _isApplyingDiscount.value = false
-            r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            mostrar(avisoDeAgregarDescuento(r))
-            cuentaPorConfirmar(releerYa = r.getOrNull()?.let { !it.queued } ?: false)
+            repository.applyDiscount(vId, session.orderId, discountId).fold(
+                onSuccess = { outcome ->
+                    _isApplyingDiscount.value = false
+                    terminaUnCambio()
+                    _state.update {
+                        it.copy(
+                            notice = if (outcome.queued) {
+                                "Sin conexión — descuento guardado; se sincronizará solo"
+                            } else {
+                                "Descuento aplicado"
+                            },
+                        )
+                    }
+                    cuentaPorConfirmar(releerYa = !outcome.queued)
+                },
+                onFailure = { e ->
+                    _isApplyingDiscount.value = false
+                    terminaUnCambio()
+                    if (e is CancellationException) throw e
+                    _state.update { it.copy(errorMessage = (e as? BackendHttpException)?.message ?: "No se pudo aplicar el descuento") }
+                    cuentaPorConfirmar(releerYa = false)
+                },
+            )
         }
     }
 
@@ -1383,13 +1333,31 @@ class TableCheckoutViewModel @Inject constructor(
         if (_isRemovingDiscount.value) return
 
         _isRemovingDiscount.value = true
-        empiezaUnCambio(session.orderId)
+        empiezaUnCambio()
         viewModelScope.launch {
-            val r = guardarCambio(session.orderId, ::avisoDeQuitarDescuento) { repository.removeDiscount(vId, session.orderId, orderDiscountId) }
-            _isRemovingDiscount.value = false
-            r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            mostrar(avisoDeQuitarDescuento(r))
-            cuentaPorConfirmar(releerYa = r.isSuccess)
+            repository.removeDiscount(vId, session.orderId, orderDiscountId).fold(
+                onSuccess = {
+                    _isRemovingDiscount.value = false
+                    terminaUnCambio()
+                    _state.update { it.copy(notice = "Descuento quitado") }
+                    cuentaPorConfirmar(releerYa = true)
+                },
+                onFailure = { e ->
+                    _isRemovingDiscount.value = false
+                    terminaUnCambio()
+                    if (e is CancellationException) throw e
+                    _state.update {
+                        it.copy(
+                            errorMessage = when (e) {
+                                is TablesRepository.RemoveDiscountRequiresConnectionException -> e.message
+                                is BackendHttpException -> e.message
+                                else -> "No se pudo quitar el descuento"
+                            },
+                        )
+                    }
+                    cuentaPorConfirmar(releerYa = false)
+                },
+            )
         }
     }
 
@@ -1463,13 +1431,31 @@ class TableCheckoutViewModel @Inject constructor(
         if (_isApplyingServiceCharge.value) return
 
         _isApplyingServiceCharge.value = true
-        empiezaUnCambio(session.orderId)
+        empiezaUnCambio()
         viewModelScope.launch {
-            val r = guardarCambio(session.orderId, ::avisoDeAgregarCargo) { repository.applyServiceCharge(vId, session.orderId, serviceChargeId) }
-            _isApplyingServiceCharge.value = false
-            r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            mostrar(avisoDeAgregarCargo(r))
-            cuentaPorConfirmar(releerYa = r.getOrNull()?.let { !it.queued } ?: false)
+            repository.applyServiceCharge(vId, session.orderId, serviceChargeId).fold(
+                onSuccess = { outcome ->
+                    _isApplyingServiceCharge.value = false
+                    terminaUnCambio()
+                    _state.update {
+                        it.copy(
+                            notice = if (outcome.queued) {
+                                "Sin conexión — cargo por servicio guardado; se sincronizará solo"
+                            } else {
+                                "Cargo por servicio aplicado"
+                            },
+                        )
+                    }
+                    cuentaPorConfirmar(releerYa = !outcome.queued)
+                },
+                onFailure = { e ->
+                    _isApplyingServiceCharge.value = false
+                    terminaUnCambio()
+                    if (e is CancellationException) throw e
+                    _state.update { it.copy(errorMessage = (e as? BackendHttpException)?.message ?: "No se pudo aplicar el cargo por servicio") }
+                    cuentaPorConfirmar(releerYa = false)
+                },
+            )
         }
     }
 
@@ -1495,13 +1481,31 @@ class TableCheckoutViewModel @Inject constructor(
         if (_isRemovingServiceCharge.value) return
 
         _isRemovingServiceCharge.value = true
-        empiezaUnCambio(session.orderId)
+        empiezaUnCambio()
         viewModelScope.launch {
-            val r = guardarCambio(session.orderId, ::avisoDeQuitarCargo) { repository.removeServiceCharge(vId, session.orderId, orderServiceChargeId) }
-            _isRemovingServiceCharge.value = false
-            r.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            mostrar(avisoDeQuitarCargo(r))
-            cuentaPorConfirmar(releerYa = r.isSuccess)
+            repository.removeServiceCharge(vId, session.orderId, orderServiceChargeId).fold(
+                onSuccess = {
+                    _isRemovingServiceCharge.value = false
+                    terminaUnCambio()
+                    _state.update { it.copy(notice = "Cargo por servicio quitado") }
+                    cuentaPorConfirmar(releerYa = true)
+                },
+                onFailure = { e ->
+                    _isRemovingServiceCharge.value = false
+                    terminaUnCambio()
+                    if (e is CancellationException) throw e
+                    _state.update {
+                        it.copy(
+                            errorMessage = when (e) {
+                                is TablesRepository.RemoveServiceChargeRequiresConnectionException -> e.message
+                                is BackendHttpException -> e.message
+                                else -> "No se pudo quitar el cargo por servicio"
+                            },
+                        )
+                    }
+                    cuentaPorConfirmar(releerYa = false)
+                },
+            )
         }
     }
 }
@@ -1544,3 +1548,6 @@ private fun BigDecimal.enCentavos(): Long = movePointRight(2).setScale(0, Roundi
 
 /** Pesos con dos decimales y signo, para los avisos (`$45.00`). */
 private fun moneyEnTexto(monto: BigDecimal): String = "$" + monto.setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+/** hz:518a5782:D1 «A»: el aviso de «atrás» con un descuento o un cargo de la cuenta todavía guardándose. */
+internal const val ESPERA_AL_GUARDAR = "Espera: se está guardando el cambio de la cuenta."

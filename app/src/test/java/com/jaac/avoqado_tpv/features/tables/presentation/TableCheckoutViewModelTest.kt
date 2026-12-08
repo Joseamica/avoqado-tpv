@@ -71,8 +71,6 @@ class TableCheckoutViewModelTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
-    /** hz:518a5782:D1: el registro por cuenta es de toda la app: dos pantallas de la misma cuenta comparten éste. */
-    private val cambiosDeLaCuenta = com.jaac.avoqado_tpv.features.tables.data.CambiosDeLaCuentaEnCamino()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     private val cambiosDeLaCola = kotlinx.coroutines.flow.MutableStateFlow(0)
     private lateinit var tableSession: TableSession
@@ -113,7 +111,6 @@ class TableCheckoutViewModelTest {
         saldoDeMesaSinRed = saldo,
         connectionStateManager = letrero,
         dineroDeTarjeta = dineroDeTarjeta,
-        cambiosDeLaCuenta = cambiosDeLaCuenta,
     )
 
     // region — el cobro con TARJETA apunta a la orden EXISTENTE, nunca crea una nueva
@@ -1116,130 +1113,34 @@ class TableCheckoutViewModelTest {
         coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d1") }
     }
 
-    // region — hz:518a5782:D1: lo que el mesero ya tocó termina de guardarse aunque salga de la cuenta
-
-    /**
-     * Abre la cuenta, deja la llamada de [llamar] esperando y sale de la pantalla (el ViewModel se limpia) mientras va en camino.
-     * Devuelve si la llamada al repositorio terminó o la cortaron.
-     */
-    private suspend fun kotlinx.coroutines.test.TestScope.saleConElGuardadoEnCamino(
-        preparar: (kotlinx.coroutines.CompletableDeferred<Unit>, () -> Unit, () -> Unit) -> Unit,
-        tocar: (TableCheckoutViewModel) -> Unit,
-    ): String {
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
-        coEvery { repository.getOrder(venueId, "orden-1") } returns
-            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
-        val enCamino = kotlinx.coroutines.CompletableDeferred<Unit>()
-        var resultado = "sin llamar"
-        preparar(enCamino, { resultado = "terminó" }, { resultado = "la cortaron" })
-        val viewModel = createViewModel()
-
-        tocar(viewModel)
-        viewModel.viewModelScope.cancel() // el MESERO sale de la cuenta con el guardado en camino
-        enCamino.complete(Unit)
-        return resultado
-    }
-
-    private fun <T> esperarYContar(enCamino: kotlinx.coroutines.CompletableDeferred<Unit>, termino: () -> Unit, cortada: () -> Unit, valor: T): suspend () -> T = {
-        try {
-            enCamino.await()
-            termino()
-            valor
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            cortada()
-            throw e
-        }
-    }
-
     @Test
-    fun D1_al_volver_a_la_misma_cuenta_con_el_descuento_en_camino_cobrar_sigue_esperando() = runTest {
-        // Codex r1 #1: el MESERO elige un descuento, sale de «Cobrar» y vuelve a la MISMA cuenta antes de que conteste el SERVIDOR.
+    fun D1_con_el_descuento_guardandose_atras_no_sale_de_cobrar_y_dice_que_espere() = runTest {
+        // hz:518a5782:D1 «A»: la hoja ya se cerró; el MESERO toca «atrás» en la cuenta mientras el descuento sigue en camino.
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
         val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
         coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
-        val primera = createViewModel()
-        primera.applyDiscount("d1")
-        primera.viewModelScope.cancel()
+        val viewModel = createViewModel()
+        viewModel.applyDiscount("d1")
 
-        val otraVez = createViewModel()
-        assertThat(otraVez.state.value.cambiosEnCamino).isEqualTo(1)
+        assertThat(viewModel.puedeSalir()).isFalse()
+        assertThat(viewModel.state.value.notice).isEqualTo(ESPERA_AL_GUARDAR)
 
         enCamino.complete(Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("20.00"), newOrderTotal = BigDecimal("80.00"))))
-        assertThat(otraVez.state.value.cambiosEnCamino).isEqualTo(0)
+        assertThat(viewModel.puedeSalir()).isTrue()
     }
 
     @Test
-    fun D1_si_el_servidor_rechaza_con_la_cuenta_cerrada_el_motivo_sale_al_volver() = runTest {
-        // Codex r1 #2: el MESERO sale a Mesas y el SERVIDOR rechaza el descuento: al volver a esa cuenta ve por qué.
+    fun D1_sin_nada_guardandose_atras_sale_como_siempre() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
-        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
-        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
-        val primera = createViewModel()
-        primera.applyDiscount("d1")
-        primera.viewModelScope.cancel()
-        enCamino.complete(
-            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 400, message = "Esta cuenta ya tiene un pago aplicado")),
-        )
+        val viewModel = createViewModel()
 
-        val otraVez = createViewModel()
-
-        assertThat(otraVez.state.value.notice).contains("ya tiene un pago")
-        assertThat(createViewModel().state.value.notice).isNull() // se enseña una vez
+        assertThat(viewModel.puedeSalir()).isTrue()
+        assertThat(viewModel.state.value.notice).isNull()
     }
-
-    @Test
-    fun D1_agregar_descuento_termina_aunque_el_mesero_salga_de_la_cuenta() = runTest {
-        val r = saleConElGuardadoEnCamino(
-            preparar = { enCamino, termino, cortada ->
-                val llamada = esperarYContar(enCamino, termino, cortada, Result.success(TablesRepository.DiscountOutcome(queued = true, amount = null, newOrderTotal = null)))
-                coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { llamada() }
-            },
-            tocar = { it.applyDiscount("d1") },
-        )
-        assertThat(r).isEqualTo("terminó")
-    }
-
-    @Test
-    fun D1_quitar_descuento_termina_aunque_el_mesero_salga_de_la_cuenta() = runTest {
-        val r = saleConElGuardadoEnCamino(
-            preparar = { enCamino, termino, cortada ->
-                val llamada = esperarYContar(enCamino, termino, cortada, Result.success(TablesRepository.DiscountOutcome(queued = false, amount = null, newOrderTotal = null)))
-                coEvery { repository.removeDiscount(venueId, "orden-1", "d1") } coAnswers { llamada() }
-            },
-            tocar = { it.removeDiscount("d1") },
-        )
-        assertThat(r).isEqualTo("terminó")
-    }
-
-    @Test
-    fun D1_agregar_cargo_por_servicio_termina_aunque_el_mesero_salga_de_la_cuenta() = runTest {
-        val r = saleConElGuardadoEnCamino(
-            preparar = { enCamino, termino, cortada ->
-                val llamada = esperarYContar(enCamino, termino, cortada, Result.success(TablesRepository.ServiceChargeOutcome(queued = true, total = null, serviceChargeAmount = null)))
-                coEvery { repository.applyServiceCharge(venueId, "orden-1", "c1") } coAnswers { llamada() }
-            },
-            tocar = { it.applyServiceCharge("c1") },
-        )
-        assertThat(r).isEqualTo("terminó")
-    }
-
-    @Test
-    fun D1_quitar_cargo_por_servicio_termina_aunque_el_mesero_salga_de_la_cuenta() = runTest {
-        val r = saleConElGuardadoEnCamino(
-            preparar = { enCamino, termino, cortada ->
-                val llamada = esperarYContar(enCamino, termino, cortada, Result.success(TablesRepository.ServiceChargeOutcome(queued = false, total = null, serviceChargeAmount = null)))
-                coEvery { repository.removeServiceCharge(venueId, "orden-1", "c1") } coAnswers { llamada() }
-            },
-            tocar = { it.removeServiceCharge("c1") },
-        )
-        assertThat(r).isEqualTo("terminó")
-    }
-
-    // endregion
 
     @Test
     fun applyDiscount_rechazado_marca_errorMessage() = runTest {

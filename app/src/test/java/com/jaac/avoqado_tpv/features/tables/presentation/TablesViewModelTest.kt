@@ -441,19 +441,44 @@ class TablesViewModelTest {
     }
 
     @Test
-    fun con_la_carga_del_socket_ya_en_camino_el_latido_no_pide_otra_encima() = runTest {
-        // Codex r4 #2: el aviso del socket ya lanzó su carga (lenta) y en eso el latido contesta.
+    fun una_carga_vieja_que_sigue_en_camino_no_frena_al_latido() = runTest {
+        // Codex r5 #1: la carga del socket ya falló en mesas pero sigue esperando la decoración del plano cuando el latido contesta.
         val vm = conLaListaViejaSinRed()
-        val delSocket = CompletableDeferred<Result<List<DiningTable>>>()
-        coEvery { repository.getTables(venueId) } coAnswers { delSocket.await() }
+        val decoracion = CompletableDeferred<Result<List<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>>>()
+        coEvery { repository.getFloorElements(venueId) } coAnswers { decoracion.await() }
         socketEvents.emit(SocketEvent.Connected)
-        advanceTimeBy(801)
+        advanceTimeBy(801) // la del socket: falla mesas y se queda esperando la decoración
 
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         latido.value = Latido(escrituras = 6, contesto = true)
 
-        coVerify(exactly = 3) { repository.getTables(venueId) }
-        delSocket.complete(Result.success(listOf(table(id = "nueva"))))
-        assertThat(vm.uiState.value.isOffline).isFalse()
+        coVerify(exactly = 4) { repository.getTables(venueId) }
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+        decoracion.complete(Result.success(emptyList())) // la vieja falló: D88 no la deja tapar el plano bueno
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+    }
+
+    @Test
+    fun reintentar_cancela_la_recarga_del_latido_y_su_fallo_no_le_apaga_el_cargando() = runTest {
+        // Codex r5 #2: sin plano, arranca la recarga del latido y en eso el mesero toca «Reintentar».
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        val delLatido = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { delLatido.await() }
+        latido.value = Latido(escrituras = 6, contesto = true)
+
+        val delMesero = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { delMesero.await() }
+        vm.refresh()
+        delLatido.complete(Result.failure(java.io.IOException("sin red")))
+
+        assertThat(vm.uiState.value.isLoading).isTrue()
+        delMesero.complete(Result.success(listOf(table())))
+        assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.uiState.value.tables).hasSize(1)
     }
 
     @Test

@@ -701,6 +701,49 @@ class SinSdkConMotorTest {
         verify { delSdk wasNot Called }
     }
 
+    /**
+     * Revisión de la Task 16 (P2): «Terminando el cobro anterior…» sólo cuando el motor termina una venta anterior. Calentándose al
+     * abrir la app o cobrando, la venta espera igual (con «Cancelar») pero con el texto de la preparación.
+     */
+    @Test fun `el texto del cobro anterior solo cuando lo hay`() = conArmado {
+        coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro
+        ocupacionDelMotor.value = Ocupacion.PREPARANDO_TERMINAL
+        metodoDePago()
+        vm.startPayment("100.00")
+
+        esperar("espera al motor") { (vm.state.value as? PaymentState.Processing)?.cancelable == true }
+        assertEquals("Iniciando pago...", (vm.state.value as PaymentState.Processing).message)
+        ocupacionDelMotor.value = Ocupacion.COBRANDO
+        Thread.sleep(200)
+        assertEquals("Iniciando pago...", (vm.state.value as PaymentState.Processing).message)
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
+        assertTrue(esperarAlAnterior().cancelable)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+
+        ocupacionDelMotor.value = Ocupacion.LIBRE
+        coVerify(timeout = 5_000, exactly = 1) { cobro.cobrar(any(), any(), any()) }
+    }
+
+    /** Revisión de la Task 16 (P1): un folio del motor sin su toque no tiene evidencia de que nada salió al banco: no lo afirma. */
+    @Test fun `un folio del motor sin su toque no afirma que nada salio al banco`() = conArmado {
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperarAlAnterior()
+        val campo = { nombre: String -> PaymentViewModel::class.java.getDeclaredField(nombre).apply { isAccessible = true } }
+        campo("toqueDelMotor").set(vm, null)
+
+        vm.cancelPayment()
+
+        // Sin evidencia no regresa al monto como «nada salió»: sale por la fila del motor, sin «Cobrar en Efectivo».
+        val error = esperarError()
+        assertFalse(error.showCashFallback)
+        assertNull(campo("negativeOutcomeEvidence").get(vm))
+        ocupacionDelMotor.value = Ocupacion.LIBRE
+        Thread.sleep(200)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+    }
+
     // ───────────── los Rulings ─────────────
 
     private fun ledgerEnMemoria(): Pair<AvoqadoDatabase, PaymentAttemptLedger> {

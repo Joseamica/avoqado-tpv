@@ -5,6 +5,7 @@ import com.avoqado.cobropropio.dominio.CajaDelFolio
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.Ocupacion
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import java.math.BigDecimal
 
@@ -18,7 +19,13 @@ internal object TextosDelMotor {
     /** 9e r5b: la venta espera a que termine el reverso de la anterior (texto exacto del founder). */
     /** C14 (Task 16): el motor todavía termina la venta anterior; la siguiente espera a que quede libre. */
     const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"
+    /** El texto con que arranca la preparación de la venta (`startPayment`), reusado mientras el motor no termina una anterior. */
+    const val INICIANDO_PAGO = "Iniciando pago..."
 }
+
+/** C14: la venta espera al motor; «Terminando el cobro anterior…» sólo si de verdad termina una anterior (revisión de la Task 16). */
+internal fun textoDeLaEspera(ocupacion: Ocupacion): String =
+    if (ocupacion == Ocupacion.TERMINANDO_ANTERIOR) TextosDelMotor.TERMINANDO_EL_ANTERIOR else TextosDelMotor.INICIANDO_PAGO
 
 /**
  * Task 16 (rutas A2): el texto de error que pinta la pantalla con un final del motor que no es cobro ni rechazo (esos tienen el

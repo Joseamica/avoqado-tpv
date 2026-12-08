@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.cobropropio.RelojDelCobro
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.textoDeLaEspera
 import com.jaac.avoqado_tpv.features.cobropropio.VentaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.eleccionDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.esFolioDelMotor
@@ -1015,7 +1016,7 @@ class PaymentViewModel @Inject constructor(
         }
         run {
             Timber.d("🎫 [Receipt] Updated Success state with receipt | URL=${receipt.receiptUrl}")
-            Timber.d("🎫 [Receipt] Card: ${cardDetails.cardBrand} ${cardDetails.maskedPan} | Entry: ${cardDetails.entryMode}")
+            Timber.d("🎫 [Receipt] Card: ${cardDetails.cardBrand} | Entry: ${cardDetails.entryMode}")
 
             // 🐛 DEBUG: Verify the state was actually updated
             val updatedState = exitoVisible(_state.value)
@@ -4646,10 +4647,11 @@ class PaymentViewModel @Inject constructor(
     /**
      * «Nada salió al banco» antes de poder habilitar otro cobro. Task 16: el folio del motor no tiene fila de la app que descartar;
      * se prueba venciendo su toque (el motor ya no lo toma: contesta `Cortado`). Si el motor ya lo tomó, `false`: decide su fila.
+     * Sin su toque no hay con qué probarlo: `false` (revisión de la Task 16).
      */
     private suspend fun descartarAntesDelCobro(attemptId: String, motivo: String): Boolean =
         if (!esFolioDelMotor(attemptId)) paymentAttemptLedger.markDiscardedBeforeCharge(attemptId, motivo)
-        else toqueDelMotor?.takeIf { it.folio.valor == attemptId }?.let { it.vencer() || it.vencido } ?: true
+        else toqueDelMotor?.takeIf { it.folio.valor == attemptId }?.let { it.vencer() || it.vencido } ?: false
 
     /** A failed read never reached SaleIcc. Persist that fact BEFORE enabling retry/navigation. */
     private suspend fun showPreparationError(attemptId: String?, error: PaymentState.Error) {
@@ -5743,12 +5745,15 @@ class PaymentViewModel @Inject constructor(
             Timber.w("⬅️  [Motor] la venta se canceló mientras se preparaba: no se pide tarjeta")
             return
         }
-        // C14: el motor todavía termina la venta anterior (su final o su reverso). La pantalla lo dice y espera a que quede LIBRE, a
-        // lo más el plazo del toque; `TerminalOcupada` queda sólo como red de seguridad. Al vencer, el texto de V20.
+        // C14: el motor todavía no está libre (se prepara, cobra o termina la venta anterior). La pantalla espera a que quede LIBRE,
+        // a lo más el plazo del toque, y dice «Terminando el cobro anterior…» sólo mientras de verdad termina una anterior;
+        // `TerminalOcupada` queda sólo como red de seguridad. Al vencer, el texto de V20.
         if (motor.ocupacion.value != Ocupacion.LIBRE) {
-            _state.value = PaymentState.Processing(TextosDelMotor.TERMINANDO_EL_ANTERIOR, cancelable = true)
             val libre = withTimeoutOrNull(minOf(ESPERA_DEL_ANTERIOR_MS, toque.vence - monotonicClockMs())) {
-                motor.ocupacion.first { it == Ocupacion.LIBRE }
+                motor.ocupacion.first { ocupacion ->
+                    if (ocupacion != Ocupacion.LIBRE) _state.value = PaymentState.Processing(textoDeLaEspera(ocupacion), cancelable = true)
+                    ocupacion == Ocupacion.LIBRE
+                }
             }
             if (libre == null) {
                 // Nunca entró al motor: se vence el toque aquí para que el vigía no pinte encima (si ganó él, ya pintó).
@@ -9094,7 +9099,7 @@ class PaymentViewModel @Inject constructor(
                     )
                 }
 
-                Timber.d("💾 [Backend Recording] Card details: brand=${cardDetails.cardBrand} | masked=${cardDetails.maskedPan} | entry=${cardDetails.entryMode}")
+                Timber.d("💾 [Backend Recording] Card details: brand=${cardDetails.cardBrand} | entry=${cardDetails.entryMode}")
 
                 // ⚠️ CRITICAL: Validate authentication before backend recording
                 // Payment already succeeded with Blumon SDK, so we don't block the user
@@ -9498,7 +9503,7 @@ class PaymentViewModel @Inject constructor(
                     )
                 }
 
-                Timber.d("💸 [Refund Recording] Card: ${cardDetails.cardBrand} ${cardDetails.maskedPan} | Entry: ${entryMode}")
+                Timber.d("💸 [Refund Recording] Card: ${cardDetails.cardBrand} | Entry: ${entryMode}")
 
                 // La MISMA llave que viaja al servidor es la PK de la fila encolada — así el
                 // reintento local y el remoto hablan de la misma cosa (Fase 0 del servidor).

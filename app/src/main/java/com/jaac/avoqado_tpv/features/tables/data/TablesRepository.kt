@@ -38,8 +38,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -160,39 +158,33 @@ class TablesRepository @Inject constructor(
      * no aquí — este método solo reporta qué pasó.
      */
     suspend fun getTables(venueId: String): Result<List<DiningTable>> = try {
-        coroutineScope {
-            // hz:518a5782:D8 (Codex r1 #4): el permiso se resuelve a la vez que la lista. Con su caché vencida (5 min) era otra
-            // vuelta de red DESPUÉS de la lista; si la lista falla, se cancela y no se espera.
-            val puedeCobrarCualquiera = async { permissionsRepository.hasPermission(PERMISSION_PAY_ANY) }
-            val response = api.getTables(venueId)
-            val body = response.body()
-            val data = body?.data
-            if (response.isSuccessful && data != null) {
-                // Side-effect deliberado: cada refresco del plano es también la
-                // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni
-                // [addItems] traen `settings`/`viewer`, así que si no se captura
-                // aquí no hay otro lugar que lo haga.
-                _ownership.value = TableOwnership(
-                    enforced = body.settings?.enforceTableOwnership ?: false,
-                    canManageAll = body.viewer?.canManageAllTables ?: true,
-                    staffId = body.viewer?.staffId,
-                    // Se recalcula en cada refresco en vez de cachearse: la lista de
-                    // permisos ya tiene su propio cache (5 min) y su propio
-                    // stale-while-revalidate. Si no se puede resolver, `false` deja
-                    // EXACTAMENTE el comportamiento anterior (sólo `tables:manage-all`
-                    // se salta el candado) — degradar, jamás abrir de más.
-                    canPayAny = puedeCobrarCualquiera.await(),
-                )
-                Result.success(data)
-            } else {
-                puedeCobrarCualquiera.cancel()
-                Result.failure(
-                    BackendHttpException(
-                        statusCode = response.code(),
-                        message = parseBackendErrorMessage(response.errorBody()?.string(), response.message()),
-                    ),
-                )
-            }
+        val response = api.getTables(venueId)
+        val body = response.body()
+        val data = body?.data
+        if (response.isSuccessful && data != null) {
+            // Side-effect deliberado: cada refresco del plano es también la
+            // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni
+            // [addItems] traen `settings`/`viewer`, así que si no se captura
+            // aquí no hay otro lugar que lo haga.
+            _ownership.value = TableOwnership(
+                enforced = body.settings?.enforceTableOwnership ?: false,
+                canManageAll = body.viewer?.canManageAllTables ?: true,
+                staffId = body.viewer?.staffId,
+                // Se recalcula en cada refresco en vez de cachearse: la lista de
+                // permisos ya tiene su propio cache (5 min) y su propio
+                // stale-while-revalidate. Si no se puede resolver, `false` deja
+                // EXACTAMENTE el comportamiento anterior (sólo `tables:manage-all`
+                // se salta el candado) — degradar, jamás abrir de más.
+                canPayAny = permissionsRepository.hasPermission(PERMISSION_PAY_ANY),
+            )
+            Result.success(data)
+        } else {
+            Result.failure(
+                BackendHttpException(
+                    statusCode = response.code(),
+                    message = parseBackendErrorMessage(response.errorBody()?.string(), response.message()),
+                ),
+            )
         }
     } catch (e: CancellationException) {
         throw e

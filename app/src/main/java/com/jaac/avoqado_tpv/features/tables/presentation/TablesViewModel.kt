@@ -215,10 +215,11 @@ class TablesViewModel @Inject constructor(
     private var planoPintado = 0L
 
     /**
-     * hz:518a5782:D8 (Codex r1 #1): cuántos fallos del plano se han pintado. Si uno llega entre la lista de una carga y su pintado
-     * (la carga esperaba la decoración), esa lista es de antes del corte: se pinta igual (D88: es más nueva que la que se ve), pero
-     * no dice «Plano al día» ni quita el aviso, y el latido de D2 sigue pidiendo. Si el fallo llegó ANTES que la lista, el SERVIDOR
-     * contestó después: el plano sí está al día (D88, Codex r3 #1).
+     * hz:518a5782:D8 (Codex r1 #1 y r2 #1): cuántos fallos del plano se han pintado. Una carga sólo dice «Plano al día» y quita el
+     * aviso si ninguno se pintó después de que ELLA pidió el plano. Si se pintó uno, su lista se pinta igual (D88: es más nueva
+     * que la que se ve), pero el aviso naranja se queda y el latido de D2 vuelve a pedir hasta confirmarlo (≤ 30 s). No depende
+     * de cuándo llegó la lista ni de qué más espera la carga (la decoración, el permiso de cobrar): cada espera nueva abría
+     * otro hueco con la regla anterior.
      */
     private var fallosPintados = 0
 
@@ -368,11 +369,11 @@ class TablesViewModel @Inject constructor(
             refreshQuarantineCount(venueId)
 
             val miCarga = ++cargasDelPlano // sin suspensión entre este número y la petición: siguen el mismo orden
+            val fallosAlPedir = fallosPintados
             // hz:518a5782:D8 (PAX, 8-dic): la decoración del plano se pide a la vez que la lista, no después. Con el SERVIDOR colgado
             // cada una espera su tope (25 s) y el aviso salía a los 50 s; con red lenta, el plano tardaba dos vueltas.
             val decoracion = async { tablesRepository.getFloorElements(venueId) }
             val tablesResult = tablesRepository.getTables(venueId)
-            val fallosAlLlegarLaLista = fallosPintados
             // Sin la lista, la decoración no se usa: se cancela para que esta carga termine ya y el latido pueda volver a pedir.
             val elementsResult = if (tablesResult.isSuccess) decoracion.await() else null.also { decoracion.cancel() }
             // D88: una petición POSTERIOR ya pintó un plano bueno (y apagó los indicadores de carga). Ver [planoPintado].
@@ -382,7 +383,7 @@ class TablesViewModel @Inject constructor(
                 onSuccess = { tables ->
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
-                    val alDia = fallosPintados == fallosAlLlegarLaLista
+                    val alDia = fallosPintados == fallosAlPedir
                     var volvioDelAviso = false
                     _uiState.update { current ->
                         volvioDelAviso = alDia && current.isOffline
@@ -393,7 +394,9 @@ class TablesViewModel @Inject constructor(
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
                             floorElements = elementsResult?.getOrNull() ?: current.floorElements,
-                            isOffline = !alDia && tables.isNotEmpty(),
+                            // Sin «al día» el aviso se queda, también con la lista vacía (Codex r2 #2), salvo que ya se vea el
+                            // error de «sin plano»: ése también hace que el latido vuelva a pedir.
+                            isOffline = !alDia && (tables.isNotEmpty() || current.errorMessage == null),
                             planAlDia = alDia && (current.planAlDia || current.isOffline),
                             errorMessage = if (alDia || tables.isNotEmpty()) null else current.errorMessage,
                         )

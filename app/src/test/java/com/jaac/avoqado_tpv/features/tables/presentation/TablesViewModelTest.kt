@@ -795,14 +795,16 @@ class TablesViewModelTest {
     @Test
     fun un_fallo_mas_nuevo_no_hace_tirar_un_exito_que_llega_despues() = runTest {
         // D88 (Codex r3 #1): la carga 2 (buena, lenta) sigue en camino y la 3 falla sin red. Un fallo no es un plano pintado:
-        // cuando llega la 2, pinta.
+        // cuando llega la 2, pinta. hz:518a5782:D8 (Codex r2 #1): pero el fallo se pintó después de que la 2 pidió el plano, así
+        // que no dice «Plano al día»: el aviso se queda y el latido lo confirma.
         val lenta = CompletableDeferred<Result<List<DiningTable>>>()
         var llamadas = 0
         coEvery { repository.getTables(venueId) } coAnswers {
             when (++llamadas) {
                 1 -> Result.success(listOf(table(id = "m5")))
                 2 -> lenta.await()
-                else -> Result.failure(java.io.IOException("sin red"))
+                3 -> Result.failure(java.io.IOException("sin red"))
+                else -> Result.success(listOf(m5ConCuenta()))
             }
         }
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
@@ -815,8 +817,44 @@ class TablesViewModelTest {
 
         lenta.complete(Result.success(listOf(m5ConCuenta())))
         assertThat(vm.uiState.value.tables.single().displayStatus()).isEqualTo(TableDisplayStatus.OCCUPIED)
-        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.uiState.value.planAlDia).isFalse()
         assertThat(vm.uiState.value.isRefreshing).isFalse()
+
+        latido.value = Latido(escrituras = 6, contesto = true) // el SERVIDOR contesta: la carga 4 ya no tiene fallos detrás
+        assertThat(llamadas).isEqualTo(4)
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+    }
+
+    @Test
+    fun una_lista_vacia_que_llega_despues_de_un_fallo_deja_el_aviso_y_el_latido_vuelve_a_pedir() = runTest {
+        // hz:518a5782:D8 (Codex r2 #2): el DUEÑO quitó la última mesa; la carga 2 trae la lista vacía y llega después de que la 3
+        // falló. Antes la pantalla quedaba vacía, sin aviso, y el latido ya no volvía a pedir.
+        val lenta = CompletableDeferred<Result<List<DiningTable>>>()
+        var llamadas = 0
+        coEvery { repository.getTables(venueId) } coAnswers {
+            when (++llamadas) {
+                1 -> Result.success(listOf(table(id = "m5")))
+                2 -> lenta.await()
+                3 -> Result.failure(java.io.IOException("sin red"))
+                else -> Result.success(emptyList())
+            }
+        }
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        vm.refresh() // carga 2
+        vm.refresh() // carga 3: falla
+
+        lenta.complete(Result.success(emptyList()))
+        assertThat(vm.uiState.value.tables).isEmpty()
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+
+        latido.value = Latido(escrituras = 6, contesto = true)
+        assertThat(llamadas).isEqualTo(4)
+        assertThat(vm.uiState.value.isOffline).isFalse()
     }
 
     @Test
@@ -840,6 +878,8 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.tables.single().displayStatus()).isEqualTo(TableDisplayStatus.OCCUPIED)
         assertThat(vm.uiState.value.errorMessage).isNull()
         assertThat(vm.uiState.value.isLoading).isFalse()
+        // hz:518a5782:D8: el fallo se pintó después de que la inicial pidió el plano: se ve el plano con el aviso naranja.
+        assertThat(vm.uiState.value.isOffline).isTrue()
     }
 
     @Test

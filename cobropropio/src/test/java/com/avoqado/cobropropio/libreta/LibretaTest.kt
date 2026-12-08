@@ -1241,4 +1241,37 @@ class LibretaTest {
             otro.cerrar()
         }
     }
+
+    // Task 17 fix 1: vuelven de LibretaAlTerminarTest sin las cuentas del gancho (no eran del gancho).
+
+    // l
+    @Test fun `recuperarSinMotor cierra ANOTADO ENVIADO y COMPROMETIDO de otro proceso`() {
+        val otro = libreta(proceso = "otro-proceso")
+        val anotada = venta().also { assertTrue(otro.anotar(it)) }
+        val sinRespuesta = enviada(otro)
+        val comprometida = enviada(otro).also { assertEquals(Arbitraje.Comprometido, otro.comprometerAReversar(it.id())) }
+        val l = libreta()
+        assertEquals(listOf(anotada.id(), sinRespuesta.id(), comprometida.id()), l.recuperarSinMotor())
+        // Los mismos finales que recuperarAlArrancar: NO_SALIO(INTERRUMPIDO), NO_SE, y el reverso NO_CONCLUYENTE sin reporte.
+        assertEquals(EstadoDelIntento.NO_SALIO, l.buscar(anotada.id())!!.estado)
+        assertEquals(MotivoNoSalio.INTERRUMPIDO, l.buscar(anotada.id())!!.motivoNoSalio)
+        assertEquals(EstadoDelIntento.NO_SE, l.buscar(sinRespuesta.id())!!.estado)
+        val c = l.buscar(comprometida.id())!!
+        assertEquals(EstadoDelIntento.NO_SE, c.estado)
+        assertEquals(EstadoDelReverso.NO_CONCLUYENTE, c.reverso)
+        assertEquals(EstadoDelReporte.NO_APLICA, c.reporte)
+        assertEquals("nada más que cerrar", emptyList<AttemptId>(), l.recuperarSinMotor())
+    }
+
+    // l, revisión M2: con un motor armado, sus vivos no van en la lista y su venta ENVIADO saldría NO_SE. Truena sin escribir.
+    @Test fun `recuperarSinMotor con un motor armado truena y no escribe nada`() {
+        val otro = libreta(proceso = "otro-proceso")
+        val deOtro = venta().also { assertTrue(otro.anotar(it)) }
+        val l = libreta()
+        l.tomarDueno()
+        val viva = enviada(l)
+        assertThrows(IllegalStateException::class.java) { l.recuperarSinMotor() }
+        assertEquals("la venta viva del motor sigue ENVIADO", EstadoDelIntento.ENVIADO, l.buscar(viva.id())!!.estado)
+        assertEquals("la de otro proceso sigue ANOTADO", EstadoDelIntento.ANOTADO, l.buscar(deOtro.id())!!.estado)
+    }
 }

@@ -16,9 +16,11 @@ import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.libreta.ContadorEntity
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
@@ -159,6 +161,25 @@ class FabricaTest {
             assertSame(x, m.libreta)
             assertSame("la cola escribe en la misma libreta", x, m.cola.campo("libreta"))
             assertEquals("no abrió cobro_propio.db", 0, accesos)
+        } finally {
+            base.close()
+        }
+    }
+
+    // Task 17 fix 1: vuelve de LibretaAlTerminarTest sin el gancho. `sobre` no es dueña de la base de la app.
+    @Test fun `sobre no cierra la base ajena`() {
+        val base = Room.inMemoryDatabaseBuilder(context, BaseAjenaDePrueba::class.java).allowMainThreadQueries().build()
+        try {
+            val l = Libreta.sobre(base, base.dao())
+            val v = IntentoEntity(
+                attemptId = AttemptId.nuevo().valor, operacion = Operacion.VENTA, venueId = "venue-1", importeCentavos = 12_300,
+                vinculado = true, posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "fase3",
+                origen = Origen.VINCULADO_AL_POS,
+            )
+            assertTrue(l.anotar(v))
+            l.cerrar()
+            assertTrue("la base de la app sigue abierta", base.isOpen)
+            assertEquals(EstadoDelIntento.ANOTADO, base.dao().buscar(v.attemptId)!!.estado)
         } finally {
             base.close()
         }

@@ -154,6 +154,9 @@ public class MotorDeCobro internal constructor(
     /** Sólo las pruebas lo usan: corre en [cortar], dentro de la escritura con tope, antes del veto. */
     internal var antesDeVetar: suspend (AttemptId) -> Unit = {}
 
+    /** Sólo las pruebas lo usan (Task 14, C7): `SESION` (cada pedido de sesión o token a Blumon), `CAS_PASO` y `MARCAR_ENVIADO`, en orden. */
+    internal var bitacora: (String) -> Unit = {}
+
     private val armado = ArmadoDelMensaje(identidad)
 
     init {
@@ -259,7 +262,7 @@ public class MotorDeCobro internal constructor(
 
     /** [fondo] terminó: ninguna sesión nueva se instala (R2-5). */
     @Volatile private var cerrado = false
-    /** 9e r1 (Codex #4): cuándo vence el token de [sesion] (reloj `ahora`); `null` si Blumon no mandó su vigencia. */
+    /** 9e r1 (Codex #4): cuándo vence el token de [sesion] (reloj `ahora`); sin `expires_in`, 23 h después de pedirlo (Task 14). */
     @Volatile private var venceEn: Long? = null
 
     init {
@@ -798,8 +801,10 @@ public class MotorDeCobro internal constructor(
             return emitirFila(r)
         }
         val t0 = ahora()
+        bitacora("CAS_PASO")
         if (r.solicitud is SolicitudDeVenta) {
             if (!enLibreta { libreta.marcarEnviado(r.id, t0, salida.datos) }) return emitirFila(r) // no salió: corte, fila en otro estado o lectura repetida
+            bitacora("MARCAR_ENVIADO")
         } else {
             // T9: preflight válido no es cancelación autorizada: este CAS vuelve a revisar original, venue, ámbito y huellas.
             val enviada = enLibreta { libreta.marcarCancelacionEnviada(r.id, t0, salida.datos) }
@@ -957,14 +962,15 @@ public class MotorDeCobro internal constructor(
                 paisEmisor = lectura.paisEmisor(), huellaTarjeta = pan?.let(huella::de),
                 huellaLectura = lectura.huellaDeLectura()?.let(huella::de),
             )
-            // 9e r3: el token puede vencer mientras el cliente acerca la tarjeta. Si ya venció, contestó 401/403 o vence antes de que
-            // la venta pueda contestar (`esperaRespuesta`), se renueva aquí: sólo el token, con las mismas llaves (T5).
-            if (tokenEsMalo() || venceAntesDe(ahora() + relojes.esperaRespuesta)) {
-                renovarTokenConTurno(this.sesion?.token, esperaDelToken(relojes.esperaRespuesta)) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+            // Paso 7 (§4, #4), todavía cortable: si el token vale menos de `ahora() + 60 s`, se renueva con las reglas del paso 2
+            // (sólo el token, las mismas llaves; el nuevo vale ≥ 120 s y no está en `tokensMalos`). Después del CAS ya no se renueva.
+            if (!tokenSirve(MARGEN_ANTES_DEL_CAS)) {
+                renovarTokenConTurno(this.sesion?.token, esperaDelToken(relojes.esperaRespuesta))
+                if (!tokenSirve(MARGEN_DEL_TOKEN)) return noSalio(r, MotivoNoSalio.SIN_LLAVES)
             }
-            // H5: el token que va en la cabecera nunca es uno que ya contestó 401/403.
-            val vigente = this.sesion?.takeIf { it.material === sesion.material && it.token !in tokensMalos }
-                ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+            val vigente = this.sesion?.takeIf { it.material === sesion.material } ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
+            // Luego, 60 s desde el toque de «Cobrar»: la venta ya no sale.
+            if (s is SolicitudDeVenta && ahora() >= s.tocadoEn + relojes.plazoToque) return noSalio(r, MotivoNoSalio.PLAZO)
             return Salida(vigente, cuerpo, Clasificador.Esperado(s.id, r.importeCentavos, pan, identidad.ambiente), datos, folioOriginal)
         } finally {
             lector.soltar(r.id) // paso 10: idempotente; sólo suelta una reserva que no llegó a leer
@@ -1040,14 +1046,12 @@ public class MotorDeCobro internal constructor(
 
     // ───────────── La sesión (Global Constraints, r4 R4-05): sólo con el turno tomado ─────────────
 
-    /** 9e r1 (Codex #4): el token vence en menos de [MARGEN_DEL_TOKEN]. Sin vigencia conocida, nunca (como antes). */
+    /** 9e r1 (Codex #4): el token vence en menos de [MARGEN_DEL_TOKEN]. */
     private fun porVencer(): Boolean = venceEn?.let { ahora() >= it - MARGEN_DEL_TOKEN } == true
 
-    /** 9e r2: su vigencia ya pasó (con un token así no sale ninguna venta). */
-    private fun vencio(): Boolean = venceAntesDe(ahora())
-
-    /** 9e r3: el token ya no sirve en [instante]. Sin vigencia conocida, nunca (como antes). */
-    private fun venceAntesDe(instante: Long): Boolean = venceEn?.let { instante >= it } == true
+    /** Pasos 2 y 7: el token instalado no contestó 401/403 y vale al menos hasta `ahora() + margen` (sin `expires_in`: 23 h). */
+    private fun tokenSirve(margen: Long): Boolean =
+        sesion?.let { !tokenRechazado(it.token) && ahora() + margen < (venceEn ?: Long.MAX_VALUE) } == true
 
     /**
      * Paso 5: la usable, o una nueva. Con el turno ningún reverso convive con quien lo tiene, así que las LLAVES se renuevan aquí
@@ -1061,15 +1065,15 @@ public class MotorDeCobro internal constructor(
             val espera = minOf(relojes.esperaSesion, limite - ahora()).takeIf { it > 0 } ?: return null
             if (!iniciarSesion(espera)) return null
         }
-        if (tokenEsMalo() || vencio() || porVencer()) {
-            if (renovarTokenConTurno(sesion?.token, esperaDelToken(limite - ahora())) == null) return null
-        }
-        return sesion
+        if (!tokenSirve(MARGEN_DEL_TOKEN)) renovarTokenConTurno(sesion?.token, esperaDelToken(limite - ahora()))
+        // Paso 2: el token (renovado o no) se acepta sólo si no está en `tokensMalos` y vale ≥ 120 s; si no, `SIN_LLAVES`.
+        return sesion?.takeIf { tokenSirve(MARGEN_DEL_TOKEN) }
     }
 
     /** Con el turno: pide e instala una sesión nueva (llaves nuevas). `false` = no se pudo o [fondo] ya terminó (R2-5). */
     private suspend fun iniciarSesion(espera: Long): Boolean {
         val pedida = ahora()
+        bitacora("SESION")
         val nueva = intentar { blumon.iniciarSesion(espera.milliseconds) } ?: return false
         if (cerrado) {
             nueva.material.close()
@@ -1077,7 +1081,7 @@ public class MotorDeCobro internal constructor(
         }
         val vieja = sesion
         sesion = nueva
-        venceEn = nueva.vigenciaMs?.let { pedida + it }
+        venceEn = pedida + (nueva.vigenciaMs ?: VIGENCIA_SIN_EXPIRES_IN)
         vieja?.material?.takeIf { it !== nueva.material }?.close()
         renovarLlaves = false
         return true
@@ -1131,9 +1135,6 @@ public class MotorDeCobro internal constructor(
     /** T5: [token] ya contestó 401/403. */
     @JvmSynthetic internal fun tokenRechazado(token: String): Boolean = token in tokensMalos
 
-    /** El token instalado ya contestó 401/403. */
-    private fun tokenEsMalo(): Boolean = sesion?.token?.let(::tokenRechazado) == true
-
     /**
      * El contador agotado (o, en las pruebas, otra causa): la siguiente venta pide llaves nuevas. Sólo una bandera: nunca corre
      * durante un reverso (T5).
@@ -1150,10 +1151,11 @@ public class MotorDeCobro internal constructor(
         val actual = sesion
         if (actual != null && actual.token != viejo && !tokenRechazado(actual.token) && !porVencer()) return actual.token
         val pedida = ahora()
+        bitacora("SESION")
         val nuevo = withTimeoutOrNull(espera) { intentar { blumon.renovarToken(espera.milliseconds) } } ?: return null
         if (actual != null) {
             sesion = actual.conToken(nuevo) // el MISMO material: ni se copia ni se cierra (v4-8)
-            venceEn = nuevo.vigenciaMs?.let { pedida + it }
+            venceEn = pedida + (nuevo.vigenciaMs ?: VIGENCIA_SIN_EXPIRES_IN)
         }
         return nuevo.valor
     }
@@ -1332,8 +1334,12 @@ public class MotorDeCobro internal constructor(
         /** R24-2: un evento propio, nunca un «no salió»: el folio pudo salir y hasta aprobarse. */
         val CONTRATO_DISTINTO: EventoDeCobro = EventoDeCobro.ContratoDistinto
         internal val TOKEN_VENCIDO = setOf(401, 403)
-        /** 9e r1 (Codex #4): el token se renueva cuando le quedan menos de 2 min. */
+        /** 9e r1 (Codex #4): el token se renueva cuando le quedan menos de 2 min (paso 2). */
         private const val MARGEN_DEL_TOKEN = 120_000L
+        /** Paso 7: antes del CAS el token vale al menos 60 s más; si no, se renueva con las reglas del paso 2. */
+        private const val MARGEN_ANTES_DEL_CAS = 60_000L
+        /** Paso 2: un token sin `expires_in` vale 23 h. */
+        private const val VIGENCIA_SIN_EXPIRES_IN = 23 * 3_600_000L
         private const val LEYENDA_GENERICA = "RECHAZADA"
 
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */

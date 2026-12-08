@@ -322,6 +322,13 @@ class MotorDeCobroVentaTest {
             motor.ocupacion.first { it == Ocupacion.LIBRE }
         }
 
+        /**
+         * Task 14 (paso 7): el toque de la venta es AHORA en el reloj del motor; 60 s desde él, antes del CAS, la venta no sale
+         * (`NO_SALIO(PLAZO)`). Dentro de `prueba { }` tapa a la de la clase, que deja el toque en 0.
+         */
+        fun solicitud(importe: Long = 10_000, origen: Origen = Origen.VINCULADO_AL_POS, venue: String = "venue-1") =
+            this@MotorDeCobroVentaTest.solicitud(importe, origen, venue).copy(tocadoEn = ahora())
+
         fun fila(s: SolicitudDeVenta): IntentoEntity = requireNotNull(libreta.buscar(s.id))
 
         fun esperarTodo() = prueba.advanceUntilIdle()
@@ -436,7 +443,8 @@ class MotorDeCobroVentaTest {
     }
 
     @Test fun `tabla A NoSe o DebeReversar`() = prueba {
-        val respuestas = listOf(http(429, APROBADA), http(401, APROBADA), http(403, APROBADA), http(200, error("68")), http(200, PARCIAL))
+        // Task 14: el 401/403 de la venta ya no va al reverso: queda incierto sin compromiso (CredencialesTest).
+        val respuestas = listOf(http(429, APROBADA), http(200, error("68")), http(200, PARCIAL))
         for ((i, respuesta) in respuestas.withIndex()) {
             blumon.venta = { delay(1_000); respuesta }
             val s = solicitud()
@@ -453,7 +461,7 @@ class MotorDeCobroVentaTest {
             assertEquals("respuesta $i", listOf(t0 + 1_000), vistos.filter { it.first == RevisandoConElBanco }.map { it.second })
             assertEquals("respuesta $i", RevisandoConElBanco, alReversar?.last())
         }
-        assertEquals(1, blumon.inits) // el 401 y el 403 sólo renuevan el token
+        assertEquals(1, blumon.inits)
     }
 
     @Test fun `tabla A sin respuesta a los 15 s`() = prueba {
@@ -1025,8 +1033,9 @@ class MotorDeCobroVentaTest {
     }
 
     @Test fun `tabla F comprometido sin vuelta`() = prueba {
-        blumon.venta = { delay(1_000); http(401, APROBADA) } // la primera vuelta pide token nuevo
-        blumon.renovar = { salto += 60_000; null } // y el reloj se pasa del techo mientras lo pide, antes del primer reclamo
+        blumon.venta = CORTE_DEL_TRANSPORTE
+        // Task 14: ya no hay renovación en el reverso; el reloj se pasa del techo dentro del compromiso, antes del primer POST.
+        ganchos["comprometerYReclamar"] = { salto += 60_000 }
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
@@ -1514,31 +1523,27 @@ class MotorDeCobroVentaTest {
 
     // ───────────── Sin salir al banco y casos de dinero ─────────────
 
-    @Test fun `401 de Blumon en la venta es duda y va al reverso`() = prueba {
+    /** Task 14 (paso 11, #5): un 401 de la venta la deja incierta sin compromiso ni reverso; la siguiente renueva el token. */
+    @Test fun `401 de Blumon en la venta queda en duda sin reverso`() = prueba {
         blumon.venta = { n -> delay(1_000); if (n == 1) http(401, APROBADA) else http(200, APROBADA) }
         val s = solicitud()
         val eventos = cobrar(s).map { it.first }
         assertFalse(eventos.any { it is Aprobado })
-        assertEquals(NoSeCobro, eventos.last())
-        assertEquals(1, blumon.reversos.size)
+        assertEquals(PorConfirmar(s.importeCentavos), eventos.last())
+        assertTrue(blumon.reversos.isEmpty())
         assertEquals(APROBADO_VISA, terminal(solicitud())) // enseguida, sin esperar su techo
         assertEquals(1, blumon.inits)
         assertEquals(1, blumon.renovaciones)
     }
 
-    /** 9e r5b y Task 5: B cobra al terminar el reverso de A (a lo más su fin de veto) sin volver a pedir llaves. */
+    /** 9e r5b, Task 5 y Task 14: sin reverso, el motor queda libre en cuanto A contesta 401 y B cobra sin pedir llaves. */
     @Test fun `un 401 en la venta no bloquea la siguiente venta`() = prueba {
         blumon.venta = { n -> delay(1_000); if (n == 1) http(401, APROBADA) else http(200, APROBADA) }
-        blumon.reverso = { delay(9_000); Respuesta.SinRespuesta("TIEMPO", false) } // el reverso de A sigue vivo
         val a = solicitud()
-        val deA = prueba.async { terminal(a) }
-        prueba.advanceTimeBy(5_000)
-        val b = solicitud()
-        assertEquals(Ocupacion.TERMINANDO_ANTERIOR, motor.ocupacion.value)
-        val eventos = cobrarAlLiberarse(b)
-        assertEquals(APROBADO_VISA, eventos.last().first)
-        assertTrue(eventos.last().second <= T0 + Relojes().finDelVeto + 1_000 + 1_000) // la espera, el lector y la venta
-        assertEquals(PorConfirmar(a.importeCentavos), deA.await())
+        assertEquals(PorConfirmar(a.importeCentavos), terminal(a))
+        assertEquals(Ocupacion.LIBRE, motor.ocupacion.value)
+        val eventos = cobrar(solicitud())
+        assertEquals(APROBADO_VISA to T0 + 1_000 + 2_000, eventos.last()) // el lector y la venta, sin esperar nada
         esperarTodo()
         assertEquals(1, blumon.inits) // initDukptKeys una sola vez en toda la prueba
     }
@@ -1546,7 +1551,7 @@ class MotorDeCobroVentaTest {
     @Test fun `un 401 en la venta renueva solo el token`() = prueba {
         blumon.venta = { n -> delay(1_000); if (n == 1) http(403, APROBADA) else http(200, APROBADA) }
         val a = solicitud()
-        assertEquals(NoSeCobro, terminal(a))
+        assertEquals(PorConfirmar(a.importeCentavos), terminal(a))
         val b = solicitud()
         assertEquals(APROBADO_VISA, terminal(b))
         assertEquals(1, blumon.inits)
@@ -1557,36 +1562,34 @@ class MotorDeCobroVentaTest {
         assertEquals(fila(a).contadorUsado!! + 1, fila(b).contadorUsado)
     }
 
-    @Test fun `un reverso que contesta 401 reintenta con token renovado y mismo cuerpo`() = prueba {
+    /** Task 14 (paso 12, L3): un reverso que contesta 401 no manda más vueltas, y después del CAS no se renueva el token. */
+    @Test fun `un reverso que contesta 401 no manda mas vueltas`() = prueba {
         blumon.venta = SILENCIO
         blumon.reverso = { n -> delay(1_000); if (n == 1) http(401, REVERSADA) else http(200, REVERSADA) }
         val s = solicitud()
-        assertEquals(NoSeCobro, terminal(s))
-        val (primero, segundo) = blumon.reversosEnviados
-        assertEquals(TOKEN_INICIAL, primero.first)
-        assertEquals("token-1", segundo.first)
-        assertTrue(primero.second.contentEquals(segundo.second)) // el cuerpo, byte por byte
-        assertEquals(1, blumon.renovaciones)
+        assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
+        esperarTodo()
+        assertEquals(listOf(TOKEN_INICIAL), blumon.reversosEnviados.map { it.first })
+        assertEquals(0, blumon.renovaciones)
+        assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
         assertEquals(1, blumon.inits)
     }
 
-    // ───────────── Ronda 2: el candado de la sesión tiene plazo, y el reverso de una venta con 401 sale con token nuevo ─────────────
+    // ───────────── Ronda 2: el candado de la sesión tiene plazo ─────────────
 
     /**
-     * H5: A recibe 401 y su reverso necesita token nuevo, pero el tokener se cuelga. Ninguna vuelta sale con el token rechazado;
-     * B espera el turno y, sin token, sale SIN_LLAVES a lo más una espera de sesión después.
+     * H5 y Task 14: A recibe 401 y queda en duda sin reverso; B necesita token nuevo, pero el tokener se cuelga: sale SIN_LLAVES
+     * a lo más una espera del token (10 s) después, sin pedir la tarjeta.
      */
     @Test fun `un tokener lento no congela la venta siguiente`() = prueba {
         blumon.venta = { n -> delay(1_000); if (n == 1) http(401, APROBADA) else http(200, APROBADA) }
         blumon.renovar = { delay(600_000); "token-que-llega-tarde" }
         val a = solicitud()
-        val deA = prueba.async { terminal(a) }
-        prueba.advanceTimeBy(4_000)
-        assertEquals(Ocupacion.TERMINANDO_ANTERIOR, motor.ocupacion.value)
-        val eventos = cobrarAlLiberarse(solicitud())
+        assertEquals(PorConfirmar(a.importeCentavos), terminal(a))
+        val inicio = prueba.currentTime
+        val eventos = cobrar(solicitud())
         assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES), eventos.last().first)
-        assertTrue(eventos.last().second <= T0 + Relojes().finDelVeto + 15_000)
-        deA.await()
+        assertTrue(eventos.last().second <= inicio + Relojes().esperaReverso)
         assertTrue(blumon.reversos.isEmpty()) // con el token rechazado no salió ninguna vuelta
         assertEquals(1, lector.lecturas)
     }
@@ -1704,17 +1707,16 @@ class MotorDeCobroVentaTest {
     }
 
     /**
-     * 9e r3 (regresión del token): el token puede vencer mientras el cliente acerca la tarjeta. La venta renueva el que está por
-     * vencer antes de pedir la tarjeta, pero Blumon lo da con 10 s de vida y la tarjeta llega 8 s después: antes de mandar, la
-     * venta pide otro y sale con él.
+     * 9e r3 con las reglas del paso 2 (Task 14): la venta renueva el token que está por vencer antes de pedir la tarjeta, pero
+     * Blumon lo da con 10 s de vida: no se acepta (vale menos de 120 s), sale SIN_LLAVES sin pedir la tarjeta ni mandar nada.
      */
-    @Test fun `el token que vence durante la lectura se renueva antes de mandar`() = prueba {
+    @Test fun `un token renovado con 10 s de vida no sale y no pide la tarjeta`() = prueba {
         blumon.vigencia = 100_000L // nace por vencer (le quedan menos de 2 min)
         blumon.renovar = { blumon.vigencia = 10_000; "token-${blumon.renovaciones}" }
-        lector.demora = 8_000
-        assertEquals(APROBADO_VISA, terminal(solicitud()))
-        assertEquals(2, blumon.renovaciones)
-        assertEquals(listOf("token-2"), blumon.tokensDeVenta)
+        assertEquals(noSalio(MotivoNoSalio.SIN_LLAVES), terminal(solicitud()))
+        assertEquals(1, blumon.renovaciones)
+        assertEquals(0, lector.lecturas)
+        assertTrue(blumon.tokensDeVenta.isEmpty())
     }
 
     // ───────────── Turno del banco: una sola cosa a la vez con el banco ─────────────
@@ -1779,7 +1781,7 @@ class MotorDeCobroVentaTest {
      * espera, renueva el token vencido y cobra.
      */
     @Test fun `una fila ya final con su reporte pendiente no hace esperar a B ni le niega el token`() = prueba {
-        blumon.vigencia = 47_000L
+        blumon.vigencia = 150_000L // Task 14: A sale con ≥ 120 s; a B (a +47.5) le quedan menos de 120 s y lo renueva
         blumon.venta = { n -> if (n == 1) CORTE_DEL_TRANSPORTE(n) else { delay(1_000); http(200, APROBADA) } }
         blumon.reverso = { delay(1_000); Respuesta.SinRespuesta("TIEMPO", false) }
         servidor.acuse = { delay(600_000); guardado(EstadoDelReversoEnServidor.REVERSED) }
@@ -1840,43 +1842,10 @@ class MotorDeCobroVentaTest {
     }
 
     /**
-     * El diagrama de Codex r4 #1: el reverso de A recibe 401 a +37.5 y renueva a +38.5. B llega a +37: ya no toma el candado ni
-     * el lector; espera, A confirma REVERSADA con el token nuevo y B cobra con ese mismo token.
+     * El diagrama de Codex r5 #1 con L3 (Task 14): a +42 Blumon rechaza el token del reverso de A; A ya no manda más vueltas ni
+     * renueva (queda en duda). La CAJERA inicia B a +42: cobra al liberarse, con un token renovado con la terminal quieta.
      */
-    @Test fun `la venta no le quita al reverso pendiente su ultima vuelta`() = prueba {
-        blumon.venta = { n -> if (n == 1) SILENCIO(n) else { delay(1_000); http(200, APROBADA) } }
-        blumon.reverso = {
-            val (salio, _) = blumon.reversos.last()
-            when {
-                salio < T0 + 36_000 -> { delay(1_000); Respuesta.SinRespuesta("RED", false) }
-                salio < T0 + 38_000 -> { delay(500); http(401, APROBADA) }
-                else -> { delay(1_000); http(200, REVERSADA) }
-            }
-        }
-        val pideA = T0 + 38_500
-        blumon.renovar = { if (ahora() < pideA) { delay(600_000); null } else "token-${blumon.renovaciones}" }
-        val a = solicitud()
-        val deA = prueba.async { cobrar(a) }
-        prueba.advanceTimeBy(T0 + 37_000 - prueba.currentTime)
-        assertEquals(Ocupacion.TERMINANDO_ANTERIOR, motor.ocupacion.value)
-        val eventosB = cobrarAlLiberarse(solicitud())
-        assertEquals(APROBADO_VISA, eventosB.last().first)
-        deA.await()
-        esperarTodo()
-        val f = fila(a)
-        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
-        assertEquals(EstadoDelReverso.CONFIRMADO, f.reverso)
-        assertEquals("token-1", blumon.reversosEnviados.last().first)
-        assertEquals(listOf(TOKEN_INICIAL, "token-1"), blumon.tokensDeVenta)
-        assertEquals(1, blumon.renovaciones)
-        assertTrue(blumon.ventas[1] > blumon.reversos.last().first)
-    }
-
-    /**
-     * El diagrama de Codex r5 #1: a +42 Blumon rechaza el token del reverso de A y A reintenta en 1 s; la CAJERA inicia B a +42.
-     * B espera sin tomar el candado; A renueva a +43, su vuelta sale y confirma; B cobra después.
-     */
-    @Test fun `B que llega cuando el reverso de A recibe 401 no le quita la renovacion`() = prueba {
+    @Test fun `B que llega cuando el reverso de A recibe 401 cobra con token nuevo y A no manda mas vueltas`() = prueba {
         blumon.venta = { n -> if (n == 1) SILENCIO(n) else { delay(1_000); http(200, APROBADA) } }
         blumon.reverso = {
             val (salio, _) = blumon.reversos.last()
@@ -1895,10 +1864,11 @@ class MotorDeCobroVentaTest {
         assertEquals(APROBADO_VISA, eventosB.last().first)
         deA.await()
         esperarTodo()
-        assertEquals(EstadoDelReverso.CONFIRMADO, fila(a).reverso)
-        assertEquals("token-1", blumon.reversosEnviados.last().first)
-        assertEquals(1, blumon.renovaciones)
-        assertTrue(blumon.ventas[1] > blumon.reversos.last().first)
+        assertEquals(EstadoDelIntento.NO_SE, fila(a).estado)
+        assertTrue(blumon.reversosEnviados.all { it.first == TOKEN_INICIAL }) // ninguna vuelta después de la del 401
+        assertTrue(blumon.reversos.last().first < T0 + 42_000)
+        assertEquals(1, blumon.renovaciones) // la de B, antes de pedir su tarjeta
+        assertEquals(listOf(TOKEN_INICIAL, "token-1"), blumon.tokensDeVenta)
     }
 
     /**
@@ -1922,8 +1892,11 @@ class MotorDeCobroVentaTest {
         val a = solicitud()
         val deA = prueba.async { terminal(a) }
         prueba.advanceTimeBy(5_000)
+        // Task 14: A retiene el motor más de 60 s; la cajera vuelve a tocar «Cobrar» al quedar libre (un toque nuevo).
+        assertEquals(listOf(EventoDeCobro.TerminalOcupada to 5_000L), cobrar(solicitud()))
+        libre()
         val b = solicitud()
-        assertEquals(PorConfirmar(b.importeCentavos), cobrarAlLiberarse(b).last().first)
+        assertEquals(PorConfirmar(b.importeCentavos), cobrar(b).last().first)
         deA.await()
         esperarTodo()
         assertEquals(1, maximo)
@@ -1931,14 +1904,15 @@ class MotorDeCobroVentaTest {
     }
 
     /**
-     * Con el turno, nadie instala un token mientras la venta lo tiene: la venta renueva el que vence durante la lectura y la que
-     * esperaba su turno cobra con ese mismo token, sin pedir otro.
+     * Con el turno, nadie instala un token mientras la venta lo tiene: la venta renueva el que está por vencer y la que esperaba
+     * su turno cobra con ese mismo token, sin pedir otro (Task 14: el renovado vale ≥ 120 s, así que el paso 7 no lo toca).
      */
     @Test fun `la que espera el turno usa el token que instalo la duena`() = prueba {
         blumon.vigencia = 100_000L // nace por vencer: B lo renueva antes de pedir la tarjeta
         blumon.renovar = {
             delay(3_000)
-            if (blumon.renovaciones == 1) { blumon.vigencia = 40_000; "token-b" } else { blumon.vigencia = 600_000; "token-largo" }
+            blumon.vigencia = 600_000
+            if (blumon.renovaciones == 1) "token-largo" else "token-de-mas"
         }
         lector.demora = 28_000
         val deB = prueba.async { cobrar(solicitud()) }
@@ -1946,7 +1920,7 @@ class MotorDeCobroVentaTest {
         val deC = prueba.async { cobrarAlLiberarse(solicitud()) }
         assertEquals(APROBADO_VISA, deB.await().last().first)
         assertEquals(APROBADO_VISA, deC.await().last().first)
-        assertEquals(2, blumon.renovaciones)
+        assertEquals(1, blumon.renovaciones)
         assertEquals(listOf("token-largo", "token-largo"), blumon.tokensDeVenta)
     }
 
@@ -1961,63 +1935,47 @@ class MotorDeCobroVentaTest {
         assertEquals(0, lector.lecturas)
     }
 
-    @Test fun `una venta con 401 reversa desde la primera vuelta con token renovado y mismo cuerpo`() = prueba {
+    /** Task 14 (paso 11, #5): con la venta en 401 no se compromete ni sale ninguna vuelta, y no se renueva después del CAS. */
+    @Test fun `una venta con 401 no manda vueltas ni renueva el token`() = prueba {
         blumon.venta = { delay(1_000); http(401, APROBADA) }
-        val s = solicitud()
-        assertEquals(NoSeCobro, terminal(s))
-        assertEquals(1, blumon.reversosEnviados.size)
-        val (token, cuerpo) = blumon.reversosEnviados.single()
-        assertEquals("token-1", token)
-        assertEquals(TOKEN_INICIAL, blumon.tokensDeVenta.single()) // el congelado era otro
-        assertTrue(cuerpo.contentEquals(blumon.cuerposDeVenta.single())) // el mismo cuerpo, byte por byte (mismo KSN y contador)
-    }
-
-    /**
-     * Con el token congelado (que ya dio 401) la primera vuelta contestaría 401 y `pudoEntrar` subiría para siempre. Con token
-     * nuevo, Blumon contesta TX_008: la fila F da `PorConfirmar` en la terminal, pero al SERVIDOR se le reporta `RECHAZADO`
-     * (TX_008), no `PUDO_ENTRAR`.
-     */
-    @Test fun `una venta con 401 cuyo reverso contesta TX_008 se reporta RECHAZADO y no PUDO_ENTRAR`() = prueba {
-        blumon.venta = { delay(1_000); http(401, APROBADA) }
-        blumon.reverso = {
-            delay(1_000)
-            if (blumon.reversosEnviados.last().first == TOKEN_INICIAL) http(401, REVERSADA) else http(200, error("TX_008"))
-        }
-        val s = solicitud()
-        assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
-        esperarTodo()
-        val f = fila(s)
-        assertFalse(f.pudoEntrar)
-        assertEquals(ResultadoParaReportar.RECHAZADO, f.resultadoParaReportar)
-        assertEquals("TX_008", f.codigoParaReportar)
-        assertEquals(EstadoDelIntento.NO_SE, f.estado)
-    }
-
-    /** H5: sin token nuevo, ninguna vuelta sale con el token que ya dio 401 (el banco la rechazaría); queda en duda. */
-    @Test fun `sin token nuevo no sale ninguna vuelta con el token rechazado`() = prueba {
-        blumon.venta = { delay(1_000); http(401, APROBADA) }
-        blumon.renovar = { null }
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
         assertTrue(blumon.reversosEnviados.isEmpty())
-        assertTrue(blumon.renovaciones > 1) // lo volvió a pedir mientras quedó plazo
+        assertEquals(0, blumon.renovaciones)
         assertEquals(EstadoDelIntento.NO_SE, fila(s).estado)
+        assertEquals(EstadoDelReverso.NINGUNO, fila(s).reverso)
     }
 
-    @Test fun `sin token nuevo el reverso termina como hoy`() = prueba {
+    /** Task 14 (L3): una vuelta con 401 corta las vueltas; su cuerpo salió, así que al SERVIDOR se le reporta `PUDO_ENTRAR`. */
+    @Test fun `una vuelta con 401 termina en duda y reporta que pudo entrar`() = prueba {
         blumon.venta = SILENCIO
-        blumon.renovar = { null }
         blumon.reverso = { delay(1_000); http(401, REVERSADA) }
         val s = solicitud()
         assertEquals(PorConfirmar(s.importeCentavos), terminal(s))
         esperarTodo()
-        assertTrue(blumon.renovaciones > 0)
-        assertTrue(blumon.reversosEnviados.all { it.first == TOKEN_INICIAL })
+        assertEquals(0, blumon.renovaciones)
+        assertEquals(listOf(TOKEN_INICIAL), blumon.reversosEnviados.map { it.first })
         val f = fila(s)
         assertTrue(f.pudoEntrar)
         assertEquals(ResultadoParaReportar.PUDO_ENTRAR, f.resultadoParaReportar)
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
+    }
+
+    /**
+     * Task 14 (de la revisión de la Task 10): una vuelta que LEE `REVERSADA` aunque su transporte no vio regresar el vaciado del
+     * cuerpo prueba que el reverso llegó: «No se cobró» (antes la libreta rechazaba `NO_SE_COBRO` sin `reversoSalio` y la fila
+     * quedaba `NO_SE`, «No se pudo terminar»).
+     */
+    @Test fun `una vuelta que lee REVERSADA sin cuerpo vaciado da No se cobro`() = prueba {
+        blumon.venta = CORTE_DEL_TRANSPORTE
+        blumon.reverso = { delay(1_000); Respuesta.Http(200, REVERSADA, false) }
+        val s = solicitud()
+        assertEquals(NoSeCobro, terminal(s))
+        esperarTodo()
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, fila(s).estado)
+        assertTrue(fila(s).reversoSalio)
+        assertEquals(1, blumon.reversos.size)
     }
 
     @Test fun `parcial guarda su evidencia antes de reversar`() = prueba {

@@ -810,7 +810,7 @@ class PuntaAPuntaTest {
         }
 
         fun venta(centavos: Int, servidor: EscenarioDelServidor = EscenarioDelServidor.CONCEDE_Y_ACUSA): SolicitudDeVenta =
-            SolicitudDeVenta(folio(servidor), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+            SolicitudDeVenta(folio(servidor), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS, tocadoEn = ahora()) // Task 14: el toque, en el reloj del motor
 
         fun cancelacionDe(s: SolicitudDeVenta) = SolicitudDeCancelacion(AttemptId.nuevo(), VENUE, s.id)
 

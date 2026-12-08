@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
@@ -198,8 +200,8 @@ private fun TablesScreenContent(
                         TableViewModeToggle(mode = viewMode, onChange = onViewModeChange)
                     },
                 )
-                if (uiState.isOffline) {
-                    OfflinePlanBanner(onRetry = onRetry)
+                if (uiState.isOffline || uiState.planAlDia) {
+                    AvisoDelPlano(alDia = !uiState.isOffline, onRetry = onRetry)
                 }
                 if (viewMode == TableViewMode.LIST && uiState.areas.size > 1) {
                     AreaFilterRow(
@@ -347,16 +349,33 @@ private fun ToggleSegment(
 // OFFLINE BANNER — mismo lenguaje visual que ConnectionBanner.kt
 // ══════════════════════════════════════════════════════════════════════
 
+/**
+ * Naranja «Mostrando el último plano guardado · Reintentar» mientras se ve una copia vieja; al volver, verde «Plano al día» sin botón
+ * por 2 s ([TablesUiState.planAlDia], hz:518a5782:D8). Los dos miden lo mismo (el alto mínimo es el del toque del botón, 48 dp): al
+ * cambiar de color la lista no se mueve, y un toque que iba a «Reintentar» cae en el aviso verde, que no hace nada.
+ */
 @Composable
-private fun OfflinePlanBanner(onRetry: () -> Unit) {
+private fun AvisoDelPlano(alDia: Boolean, onRetry: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.avoqadoColors.offlineOrange)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .background(if (alDia) MaterialTheme.avoqadoColors.statusSuccess else MaterialTheme.avoqadoColors.offlineOrange)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .heightIn(min = 48.dp),
+        horizontalArrangement = if (alDia) Arrangement.Center else Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (alDia) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.padding(start = Spacing.Space2))
+            Text(
+                text = "Plano al día",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+                fontWeight = FontWeight.Medium,
+            )
+            return@Row
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.CloudOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
             Spacer(Modifier.padding(start = Spacing.Space2))
@@ -849,6 +868,23 @@ private fun TablesScreenListPaxPreview() {
         TablesScreenContent(
             sizes = ResponsiveSizes.calculate(1024.dp, 600.dp),
             uiState = TablesUiState(isLoading = false, tables = previewTables, isOffline = true),
+            viewMode = TableViewMode.LIST,
+            onNavigateBack = {},
+            onViewModeChange = {},
+            onAreaFilterChange = {},
+            onRetry = {},
+            onTableClick = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "Lista — PAX A910S, «Plano al día» (D8)")
+@Composable
+private fun TablesScreenPlanAlDiaPreview() {
+    AvoqadoTheme {
+        TablesScreenContent(
+            sizes = ResponsiveSizes.calculate(640.dp, 360.dp),
+            uiState = TablesUiState(isLoading = false, tables = previewTables, planAlDia = true),
             viewMode = TableViewMode.LIST,
             onNavigateBack = {},
             onViewModeChange = {},

@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,6 +110,12 @@ data class TablesUiState(
      * `avoqado-server/.claude/rules/offline-first-y-hub-lan.md` §2.3.
      */
     val isOffline: Boolean = false,
+    /**
+     * hz:518a5782:D8 (PAX, 8-dic): el plano volvió tras [isOffline]. El aviso se queda [PLAN_AL_DIA_MS] en verde «Plano al día», sin
+     * botón y en su lugar, como el «Conectado» del aviso de conexión: si se iba de golpe, la lista subía ~120 px y el toque que iba a
+     * «Reintentar» caía en el filtro de un área.
+     */
+    val planAlDia: Boolean = false,
     /** Solo se llena cuando NO hay nada que mostrar (arranque en frío sin red/backend). */
     val errorMessage: String? = null,
     /** Mesa de la sesión activa de ESTE dispositivo ([TableSession]), si hay una. */
@@ -188,6 +195,9 @@ class TablesViewModel @Inject constructor(
     val uiState: StateFlow<TablesUiState> = _uiState.asStateFlow()
 
     private var socketReloadJob: Job? = null
+
+    /** hz:518a5782:D8: quita el «Plano al día» a los [PLAN_AL_DIA_MS] de la última vuelta. */
+    private var planAlDiaJob: Job? = null
 
     /** hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). */
     private var recargaDelLatido: Job? = null
@@ -350,8 +360,12 @@ class TablesViewModel @Inject constructor(
             refreshQuarantineCount(venueId)
 
             val miCarga = ++cargasDelPlano // sin suspensión entre este número y la petición: siguen el mismo orden
+            // hz:518a5782:D8 (PAX, 8-dic): la decoración del plano se pide a la vez que la lista, no después. Con el SERVIDOR colgado
+            // cada una espera su tope (25 s) y el aviso salía a los 50 s; con red lenta, el plano tardaba dos vueltas.
+            val decoracion = async { tablesRepository.getFloorElements(venueId) }
             val tablesResult = tablesRepository.getTables(venueId)
-            val elementsResult = tablesRepository.getFloorElements(venueId)
+            // Sin la lista, la decoración no se usa: se cancela para que esta carga termine ya y el latido pueda volver a pedir.
+            val elementsResult = if (tablesResult.isSuccess) decoracion.await() else null.also { decoracion.cancel() }
             // D88: una petición POSTERIOR ya pintó un plano bueno (y apagó los indicadores de carga). Ver [planoPintado].
             if (miCarga < planoPintado) return@launch
 
@@ -359,18 +373,22 @@ class TablesViewModel @Inject constructor(
                 onSuccess = { tables ->
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
+                    var volvioDelAviso = false
                     _uiState.update { current ->
+                        volvioDelAviso = current.isOffline
                         current.copy(
                             isLoading = false,
                             isRefreshing = ruedita(),
                             tables = tables,
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
-                            floorElements = elementsResult.getOrElse { current.floorElements },
+                            floorElements = elementsResult?.getOrNull() ?: current.floorElements,
                             isOffline = false,
+                            planAlDia = current.planAlDia || current.isOffline,
                             errorMessage = null,
                         )
                     }
+                    if (volvioDelAviso) quitarPlanAlDiaEnUnRato()
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
@@ -399,6 +417,14 @@ class TablesViewModel @Inject constructor(
             if (conRuedita && --cargasConIndicador == 0) _uiState.update { it.copy(isRefreshing = false) }
         }
         return carga
+    }
+
+    private fun quitarPlanAlDiaEnUnRato() {
+        planAlDiaJob?.cancel()
+        planAlDiaJob = viewModelScope.launch {
+            delay(PLAN_AL_DIA_MS)
+            _uiState.update { it.copy(planAlDia = false) }
+        }
     }
 
     /**
@@ -537,5 +563,7 @@ class TablesViewModel @Inject constructor(
 
     private companion object {
         const val SOCKET_RELOAD_DEBOUNCE_MS = 800L
+        /** Lo mismo que el «Conectado» del aviso de conexión (`ConnectionViewModel`). */
+        const val PLAN_AL_DIA_MS = 2_000L
     }
 }

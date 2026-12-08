@@ -476,6 +476,113 @@ class TablesViewModelTest {
 
     // endregion
 
+    // region — hz:518a5782:D8: con el SERVIDOR colgado, el aviso no espera a la decoración del plano
+
+    /** El SERVIDOR colgado: cada petición espera su tope (25 s en la PAX) y falla. */
+    private fun servidorColgado() {
+        coEvery { repository.getTables(venueId) } coAnswers {
+            kotlinx.coroutines.delay(25_000)
+            Result.failure(java.io.IOException("timeout"))
+        }
+        coEvery { repository.getFloorElements(venueId) } coAnswers {
+            kotlinx.coroutines.delay(25_000)
+            Result.failure(java.io.IOException("timeout"))
+        }
+    }
+
+    @Test
+    fun con_el_servidor_colgado_el_aviso_sale_al_fallar_la_lista_no_50_s_despues() = runTest {
+        // PAX, 8-dic: la lista (25 s) y luego la decoración (otros 25 s), una tras otra: 50 s con el total viejo y sin aviso.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        servidorColgado()
+
+        vm.initialize(ScreenProfile.RegularPortrait) // el regreso a Mesas: recarga callada
+        advanceTimeBy(25_001)
+
+        assertThat(vm.uiState.value.isOffline).isTrue()
+    }
+
+    @Test
+    fun con_la_lista_fallida_la_decoracion_no_deja_la_carga_viva_y_el_latido_vuelve_a_pedir() = runTest {
+        val vm = conLaListaViejaSinRed()
+        servidorColgado()
+        latido.value = Latido(escrituras = 6, contesto = true) // primera vuelta: también se cuelga
+        advanceTimeBy(25_001)
+
+        latido.value = Latido(escrituras = 7, contesto = true) // la siguiente vuelta ya no la frena una carga que sigue viva
+
+        coVerify(exactly = 4) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun con_red_lenta_la_lista_y_la_decoracion_se_piden_a_la_vez() = runTest {
+        coEvery { repository.getTables(venueId) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            Result.success(listOf(table(id = "nueva")))
+        }
+        coEvery { repository.getFloorElements(venueId) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            Result.success(emptyList())
+        }
+        val vm = createViewModel()
+
+        vm.initialize(ScreenProfile.RegularPortrait)
+        advanceTimeBy(3_001)
+
+        assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+    }
+
+    @Test
+    fun al_volver_el_aviso_se_queda_2_s_como_plano_al_dia_y_luego_se_va() = runTest {
+        // PAX, 8-dic (caso 6a de D2): el aviso se iba de golpe, la lista subía ~120 px y el toque a «Reintentar» cayó en un filtro.
+        val vm = conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+
+        latido.value = Latido(escrituras = 6, contesto = true)
+
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+        advanceTimeBy(1_999)
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+        advanceTimeBy(2)
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+    }
+
+    @Test
+    fun una_recarga_que_no_venia_del_aviso_no_pinta_plano_al_dia() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+    }
+
+    @Test
+    fun si_se_vuelve_a_caer_y_a_volver_el_plano_al_dia_cuenta_sus_2_s_desde_la_ultima_vuelta() = runTest {
+        val vm = conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        latido.value = Latido(escrituras = 6, contesto = true)
+        advanceTimeBy(1_500)
+
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.refresh()
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        vm.refresh()
+        advanceTimeBy(1_000) // la primera vuelta ya cumplió sus 2 s: no apaga la segunda
+
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+    }
+
+    // endregion
+
     @Test
     fun refresh_drena_el_outbox_antes_de_pedir_el_plano() = runTest {
         coEvery { repository.getTables(venueId) } returns Result.success(emptyList())

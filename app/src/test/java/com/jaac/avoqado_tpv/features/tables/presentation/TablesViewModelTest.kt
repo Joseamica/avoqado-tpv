@@ -525,9 +525,11 @@ class TablesViewModelTest {
             kotlinx.coroutines.delay(3_000)
             Result.success(listOf(table(id = "nueva")))
         }
+        // Codex r3: con una pared de verdad, para que la prueba falle si el dibujo dejara de pedirse o de pintarse.
+        val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
         coEvery { repository.getFloorElements(venueId) } coAnswers {
             kotlinx.coroutines.delay(3_000)
-            Result.success(emptyList())
+            Result.success(listOf(pared))
         }
         val vm = createViewModel()
 
@@ -536,6 +538,7 @@ class TablesViewModelTest {
 
         assertThat(vm.uiState.value.isLoading).isFalse()
         assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+        assertThat(vm.uiState.value.floorElements).containsExactly(pared)
     }
 
     @Test
@@ -823,6 +826,37 @@ class TablesViewModelTest {
 
         latido.value = Latido(escrituras = 6, contesto = true) // el SERVIDOR contesta: la carga 4 ya no tiene fallos detrás
         assertThat(llamadas).isEqualTo(4)
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+    }
+
+    @Test
+    fun si_llega_la_lista_y_el_dibujo_falla_por_red_no_dice_plano_al_dia() = runTest {
+        // hz:518a5782:D8 (Codex r3 #1): vuelve el SERVIDOR, llega la lista y el dibujo del plano (paredes) falla por red. Se pinta
+        // la lista con el dibujo de antes, pero el aviso se queda: el dibujo no está al día. El latido lo vuelve a pedir.
+        val vm = conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+        coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.refresh()
+        assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        latido.value = Latido(escrituras = 6, contesto = true)
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+    }
+
+    @Test
+    fun si_el_servidor_contesta_el_dibujo_con_error_el_plano_si_esta_al_dia() = runTest {
+        // hz:518a5782:D8 (Codex r3 #1): un error que CONTESTÓ el SERVIDOR (p. ej. un 404 de un servidor sin la ruta) no es «sin
+        // red»: si lo contara, el aviso naranja se quedaría para siempre. Se conserva el dibujo de antes, como en `main`.
+        val vm = conLaListaViejaSinRed()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+        coEvery { repository.getFloorElements(venueId) } returns
+            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 404, message = "no existe"))
+        vm.refresh()
         assertThat(vm.uiState.value.isOffline).isFalse()
         assertThat(vm.uiState.value.planAlDia).isTrue()
     }

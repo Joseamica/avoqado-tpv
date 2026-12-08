@@ -383,7 +383,9 @@ class TablesViewModel @Inject constructor(
                 onSuccess = { tables ->
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
-                    val alDia = fallosPintados == fallosAlPedir
+                    // El dibujo (paredes, barra) también tiene que haber contestado (Codex r3 #1). Sólo cuenta la falta de red:
+                    // un error que contestó el SERVIDOR (un 404 de un servidor sin la ruta) dejaría el aviso prendido para siempre.
+                    val alDia = fallosPintados == fallosAlPedir && elementsResult?.exceptionOrNull() !is IOException
                     var volvioDelAviso = false
                     _uiState.update { current ->
                         volvioDelAviso = alDia && current.isOffline

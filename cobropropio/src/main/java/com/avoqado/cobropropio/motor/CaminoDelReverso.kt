@@ -7,6 +7,7 @@ import com.avoqado.cobropropio.libreta.Compromiso
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.libreta.TX_008
 import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import kotlinx.coroutines.delay
@@ -15,14 +16,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 
-private const val TX_008 = "TX_008"
-
 /**
  * Pasos 11 y 12 de §4: el compromiso y las vueltas del reverso con su techo, y el plazo. Corre en `NonCancellable` (paso 8).
  * El compromiso es UNA transacción que lee el reloj dentro ([com.avoqado.cobropropio.libreta.Libreta.comprometerYReclamar]): a
  * `t0 + limiteCompromiso` o después ya no se compromete (incierta, `NO_SE` sin reverso); antes, reclama la vuelta 1 en la misma
  * escritura. El reverso no le pide permiso al SERVIDOR (bloque S, D-2). Un reverso que Blumon confirma es `NoSeCobro` en ese
  * instante; el reporte al SERVIDOR queda en la libreta (D-3). Cada vuelta cierra con `salio` = su cuerpo salió completo.
+ * Task 9: el compromiso y el cierre de cada vuelta guardan lo leído con [guardarLeido] (si no se puede, relanza).
  */
 internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, salida: MotorDeCobro.Salida, t0: Long) {
     val id = r.id
@@ -33,7 +33,7 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
     // Nunca se compromete sin plazo para una vuelta: con un techo menor que el límite (sólo en pruebas), manda el techo. Un
     // compromiso sin vuelta dejaría `NO_SE` + `NO_CONCLUYENTE`, que la pantalla de hoy (`decidir`) pinta «No se cobró».
     val limite = minOf(relojes.limiteCompromiso, relojes.techoDelReverso)
-    val compromiso = enLibreta { libreta.comprometerYReclamar(id, t0, tokenRechazado = false, limite = limite) }
+    val compromiso = guardarLeido(t0) { libreta.comprometerYReclamar(id, t0, tokenRechazado = false, limite = limite) }
     if (compromiso != Compromiso.RECLAMADO) return emitirFila(r) // incierta o ya resuelta: manda la fila
 
     // Cada vuelta: reclamo durable ⇒ plazo ⇒ POST ⇒ clasificación, y su cierre en una transacción. El cuerpo es siempre el
@@ -66,24 +66,24 @@ internal suspend fun MotorDeCobro.caminoDelReverso(r: MotorDeCobro.Registro, sal
         val salio = respuesta.cuerpoVaciado
         when (val clase = Clasificador.reverso(respuesta, salida.esperado, catalogo, relojDePared)) {
             is ClaseDelReverso.Confirmado -> {
-                enLibreta { libreta.cerrarVuelta(id, clase, ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio) }
+                guardarLeido(t0) { libreta.cerrarVuelta(id, clase, ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio) }
                 // El reporte es una obligación durable de la libreta: aquí sólo se adelanta un intento; `recuperar()` lo repite.
                 fondo.launch { intentar { cola.entregar(id) } }
                 emitirFila(r)
                 return
             }
             is ClaseDelReverso.Rechazado -> {
-                enLibreta { libreta.cerrarVuelta(id, clase, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio) }
+                guardarLeido(t0) { libreta.cerrarVuelta(id, clase, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio) }
                 return emitirFila(r)
             }
             is ClaseDelReverso.Reintentar -> {
-                enLibreta { libreta.cerrarVuelta(id, clase, null, null, salio) }
+                guardarLeido(t0) { libreta.cerrarVuelta(id, clase, null, null, salio) }
                 if (ahora() + relojes.pausaEntreReversos >= tope) break
                 delay(relojes.pausaEntreReversos)
             }
             // Cero bytes sólo pasa con el primer byte ya vencido (el techo): no queda otra vuelta (§4 paso 12, «pausa y otra»).
             ClaseDelReverso.NoEnviado -> {
-                enLibreta { libreta.cerrarVuelta(id, clase, null, null, salio) }
+                guardarLeido(t0) { libreta.cerrarVuelta(id, clase, null, null, salio) }
                 break
             }
         }

@@ -24,6 +24,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.motor.BlumonDePrueba
 import com.avoqado.cobropropio.motor.EjecutorQueMuere
 import com.avoqado.cobropropio.motor.MotorDeCobro
@@ -76,6 +77,7 @@ import kotlin.coroutines.ContinuationInterceptor
  *   `NonCancellable`.
  * - Task 8: la copia en la N-ésima pasada por una compuerta ([copiarEn] con `pasada`), y la invariante 3 en cada venta que
  *   llega al Blumon simulado ([alRecibirVenta]): su fila ya debe estar `ENVIADO` + `PENDIENTE` en el disco; [close] lo revisa.
+ * - Task 9 (C11): la lectura de una fila que falla ([alBuscar], en el `buscar` del DAO de la libreta).
  *
  * [fila] lee por OTRA conexión de SQLite al mismo archivo (no por Room): lo que ve es lo que ya quedó en el disco.
  */
@@ -98,6 +100,9 @@ class BancoSobreLaBase private constructor(
 
     /** Corre DENTRO de cada transacción de escritura de la libreta, antes del commit; lanzar la revierte. */
     @Volatile var antesDelCommit: (operacion: String) -> Unit = {}
+
+    /** Task 9 (C11): corre en cada `buscar` del DAO de la libreta, con el folio, ANTES de leer; lanzar es una lectura que falla. */
+    @Volatile var alBuscar: (folio: String) -> Unit = {}
 
     /** Task 6: corre en cada compuerta de la libreta (FUERA de la transacción: antes de abrirla y después del commit). */
     @Volatile var enCompuerta: (cuando: Compuerta, operacion: String) -> Unit = { _, _ -> }
@@ -134,8 +139,18 @@ class BancoSobreLaBase private constructor(
             CoroutineExceptionHandler { _, e -> excepciones += e },
     )
 
+    /** El DAO de la base con el gancho [alBuscar]; lo demás pasa tal cual. */
+    private val dao: LibretaDao = db.libretaDao().let { base ->
+        object : LibretaDao by base {
+            override fun buscar(id: String): IntentoEntity? {
+                alBuscar(id)
+                return base.buscar(id)
+            }
+        }
+    }
+
     val libreta: Libreta = Libreta.sobreParaPruebas(
-        db, db.libretaDao(), MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId, ::alPasar,
+        db, dao, MarcaDelFinal(db.paymentAttemptDao()), reloj::ahora, reloj::pared, procesoId, ::alPasar,
     ) { antesDelCommit(it) }
 
     val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
@@ -159,7 +174,7 @@ class BancoSobreLaBase private constructor(
      * Task 8 (invariante 3): cada venta que llegó al Blumon simulado (de todos los procesos), con la fila de su folio tal como
      * estaba en el disco del proceso vivo en ese instante (por [fila]; `null` si no estaba o no se pudo leer).
      */
-    val alRecibirVenta: List<Pair<String, IntentoEntity?>> get() = c.alRecibir.toList()
+    val alRecibirVenta: List<Pair<String, IntentoEntity?>> get() = c.alRecibir.map { (folio, f, _) -> folio to f }
 
     /** Cada nombre que el motor pidió resolver. */
     val hosts: List<String> get() = c.hosts.toList()
@@ -246,7 +261,11 @@ class BancoSobreLaBase private constructor(
         assertTrue("compuertas que corrieron dentro de una transacción: $dentroDeUnaTransaccion", dentroDeUnaTransaccion.isEmpty())
         assertTrue("copias pedidas cuya compuerta nunca pasó: ${porCopiar.keys}", porCopiar.isEmpty())
         if (dueno) {
-            val sinPendiente = c.alRecibir.filterNot { (_, f) -> f?.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.PENDIENTE }
+            // Task 9 (M5): una venta en vuelo de un proceso que ya murió llega cuando lee la base el que vive; si su fila la escribió
+            // otro proceso, esa venta no salió del vivo y no se juzga aquí. Una fila ausente sí cuenta (ningún proceso la anotó).
+            val sinPendiente = c.alRecibir.filterNot { (_, f, vivo) ->
+                (f != null && f.procesoId != vivo) || (f?.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.PENDIENTE)
+            }
             assertTrue("ventas que llegaron a Blumon sin ENVIADO + PENDIENTE en el disco: ${sinPendiente.map { it.first }}", sinPendiente.isEmpty())
         }
     }
@@ -277,14 +296,18 @@ class BancoSobreLaBase private constructor(
 
     /**
      * Lo que sobrevive a un proceso: el reloj, los simuladores y los toques de la tarjeta. Lo cierra el banco original. Task 8: el
-     * gancho [alRecibir] lee la fila de cada venta que llega a Blumon en la base del proceso vivo ([actual]).
+     * gancho [alRecibir] lee la fila de cada venta que llega a Blumon en la base del proceso vivo ([actual]); Task 9 (M5): con el
+     * `procesoId` de ese proceso.
      */
     private class Compartido : Closeable {
         val reloj = RelojVirtual(TestCoroutineScheduler().apply { advanceTimeBy(INICIO) })
         @Volatile var actual: BancoSobreLaBase? = null
-        val alRecibir = CopyOnWriteArrayList<Pair<String, IntentoEntity?>>()
+        val alRecibir = CopyOnWriteArrayList<Triple<String, IntentoEntity?, String?>>()
         val blumon = BlumonDePrueba().apply {
-            simulador.alRecibirVenta = { folio -> alRecibir += folio to actual?.let { runCatching { it.fila(AttemptId(folio)) }.getOrNull() } }
+            simulador.alRecibirVenta = { folio ->
+                val vivo = actual
+                alRecibir += Triple(folio, vivo?.let { runCatching { it.fila(AttemptId(folio)) }.getOrNull() }, vivo?.procesoId)
+            }
         }
         val servidor = ServidorSimuladoDispatcher()
         val alServidor = CopyOnWriteArrayList<RecordedRequest>()

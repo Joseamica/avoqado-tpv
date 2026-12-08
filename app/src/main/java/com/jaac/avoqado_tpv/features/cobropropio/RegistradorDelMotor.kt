@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.cobropropio
 
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.FallaPasajera
 import com.avoqado.cobropropio.libreta.FilaIlegible
 import com.avoqado.cobropropio.libreta.Libreta
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
@@ -31,6 +32,8 @@ class RegistradorDelMotor(
                 libreta.buscar(folio)
             } catch (e: FilaIlegible) {
                 null
+            } catch (e: FallaPasajera) {
+                null // Task 9: la base no contestó; como antes, «quedó en cola» y la recuperación lo registra
             }
         } ?: return null
         if (fila.registro == EstadoDelRegistro.REGISTRADO) return RegistroDelFolio(fila.servidorPagoId.orEmpty(), null)

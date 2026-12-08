@@ -104,6 +104,21 @@ class GuardasTest {
         assertTrue("el motor le habla al SERVIDOR: $llamadas", llamadas.isEmpty())
     }
 
+    /**
+     * Task 9 (M7 de la revisión de la Task 6): §3 pinta `NO_SE_COBRO` «No se cobró» sin pedir `reversoSalio`, porque el acuse
+     * `REVERSADA` es la prueba (invariante 5). Por eso sólo lo escribe UN lugar: la vuelta `Confirmado`, con `salio` del propio
+     * envío. Las demás apariciones sólo lo leen.
+     */
+    @Test fun `NO_SE_COBRO se escribe en un solo lugar`() = revisar(
+        Regex("""EstadoDelIntento\.NO_SE_COBRO"""),
+        listOf(
+            Triple("motor/CaminoDelReverso.kt", "ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio)", "el único escritor: un `Confirmado` sale de un Http `REVERSADA`, que OkHttp lee después del flush final del cuerpo; `salio` es su `cuerpoVaciado`"),
+            Triple("libreta/LoQueVeLaCajera.kt", "EstadoDelIntento.NO_SALIO, EstadoDelIntento.NO_SE_COBRO ->", "lectura: la tabla §3"),
+            Triple("libreta/AlTerminarUnaVenta.kt", "EstadoDelIntento.NO_SE_COBRO,", "lectura: la lista de finales de venta"),
+            Triple("motor/MotorDeCobro.kt", "EstadoDelIntento.NO_SE_COBRO -> EventoDeCobro.NoSeCobro", "lectura: `desdeLaFila`"),
+        ),
+    )
+
     /** Bloque S (D-3): un reverso confirmado es «No se cobró» en el acto; nadie espera el acuse del SERVIDOR (ni en un comentario). */
     @Test fun `el camino del reverso no espera al SERVIDOR`() {
         val camino = File(raiz, "motor/CaminoDelReverso.kt").readText()
@@ -160,7 +175,7 @@ class GuardasTest {
     /**
      * Fase 3, bloque 1: lo que la app puede tocar es ESTA lista (los puertos de Blumon, del transporte y del SERVIDOR ya no).
      * Con `explicitApi()`, cada declaración pública lleva `public` escrito: aquí se leen las de primer nivel. `FilaIlegible`
-     * entra porque `Libreta.buscar` la lanza y la app la tiene que poder atrapar.
+     * entra porque `Libreta.buscar` la lanza y la app la tiene que poder atrapar; `FallaPasajera` (Task 9), por lo mismo.
      */
     @Test fun `la superficie publica es la lista cerrada`() {
         // Un renglón de código, no un comentario: sin `//` antes de la llamada.
@@ -185,7 +200,7 @@ class GuardasTest {
                 "AttemptId", "Marca", "Medio", "Entrada", "Operacion", "Ambiente", "ResultadoKernel", "Cvm", "Identidad", "Lectura",
                 "ResultadoDeLectura", "LectorDeTarjeta", "Red", "Origen", "Solicitud", "SolicitudDeVenta", "SolicitudDeCancelacion",
                 "EventoDeCobro", "MotivoNoSalio", "MotivoNoAdmitida", "ResultadoDelCorte", "MotorDeCobro", "crearMotorDeCobro",
-                "Libreta", "SaludDeLaLibreta", "FilaIlegible", "IntentoEntity", "EstadoDelIntento", "EstadoDelReverso",
+                "Libreta", "SaludDeLaLibreta", "FilaIlegible", "FallaPasajera", "IntentoEntity", "EstadoDelIntento", "EstadoDelReverso",
                 "EstadoDelReporte", "ResultadoParaReportar", "OrigenDeLaAprobacion", "EstadoDelReversoEnServidor",
                 "CredencialDelCliente", "CredencialDelServidor",
                 // v4 (Task 3): la libreta del motor sobre la base de la app, su gancho y los reportes sin motor.

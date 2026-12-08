@@ -1,6 +1,7 @@
 package com.avoqado.cobropropio.libreta
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.room.RoomDatabase
@@ -43,6 +44,9 @@ internal enum class Compromiso { RECLAMADO, INCIERTA, YA_RESUELTA }
 /** DP2: `PENDIENTE` es «salió y todavía no se sabe»; para «¿empezó un reverso?» vale lo mismo que `NINGUNO`. */
 internal val SIN_REVERSO: Set<EstadoDelReverso> = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
 
+/** El reverso no entró y Blumon lo dice con un código que se reporta `RECHAZADO` al cerrar (`alPlazo` y la huérfana, Task 9). */
+internal const val TX_008: String = "TX_008"
+
 /**
  * I3: la fila de la libreta no se puede leer (Room no la convierte, o no pasa la validación de hoy). Mensaje FIJO y sin la
  * excepción original como causa: Room pone el valor crudo en su mensaje (Codex r4 #3). Quien la recibe nunca da un desenlace.
@@ -52,6 +56,14 @@ internal val SIN_REVERSO: Set<EstadoDelReverso> = setOf(EstadoDelReverso.NINGUNO
  * módulo la construye.
  */
 public class FilaIlegible internal constructor() : IllegalStateException("fila ilegible")
+
+/**
+ * Task 9 (corrección #16): SQLite no contestó al leer una fila (base ocupada, E/S, disco): no dice nada de la fila, que puede
+ * estar sana. [clase] es el nombre de la excepción de SQLite; el mensaje es FIJO y sin la causa, como [FilaIlegible], para que no
+ * viaje texto de SQLite. Pública porque [Libreta.buscar] la lanza: quien la atrape trata el folio como «por confirmar» y puede
+ * volver a leerlo. El motor reintenta el guardado (`guardarLeido`). Sólo el módulo la construye.
+ */
+public class FallaPasajera internal constructor(public val clase: String) : IllegalStateException("falla pasajera de la base")
 
 /** `FolioUsado`: ese id ya tenía fila (venta o cancelación) y no se tocó; se contesta desde ella (regla N). */
 internal enum class ResultadoDeAnotarCancelacion { Anotada, YaExiste, SinVentaAprobada, OtroAmbito, FolioUsado }
@@ -624,6 +636,9 @@ public class Libreta private constructor(
                     codigoParaReportar = null, horaObservadaIso = n.reclamadoEnIso,
                 )
             }
+        } else if (n.reverso == EstadoDelReverso.NO_CONCLUYENTE && n.ultimoCodigoReverso == TX_008 && n.reporte == EstadoDelReporte.NO_APLICA) {
+            // Task 9: lo mismo que `alPlazo` con un TX_008 temprano (sin `pudoEntrar`): `RECHAZADO` con su código (la hora ya la guardó la vuelta).
+            n = n.copy(reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.RECHAZADO, codigoParaReportar = TX_008)
         }
         return if (n == f) null else n
     }
@@ -648,19 +663,23 @@ public class Libreta private constructor(
      * El único punto de lectura por folio; si la fila es ilegible (Room no la lee o no pasa [validar]) lanza [FilaIlegible], de
      * mensaje fijo y sin la causa original, que puede traer el valor dañado. Una fila ilegible (Room no la lee, no pasa la
      * validación de hoy o trae un valor desconocido que la deja abierta) nunca se entrega: [buscar] y las escrituras lanzan;
-     * los barridos la saltan sin tocarla; `salud()` la cuenta (I3).
+     * los barridos la saltan sin tocarla; `salud()` la cuenta (I3). Task 9: si SQLite no contesta, [FallaPasajera] ([leida]).
      */
-    private fun fila(id: String): IntentoEntity? = try {
-        dao.buscar(id)?.also(::validar)
-    } catch (e: Exception) {
-        throw FilaIlegible()
-    }
+    private fun fila(id: String): IntentoEntity? = leida { dao.buscar(id)?.also(::validar) }
 
     private fun fila(id: AttemptId): IntentoEntity? = fila(id.valor)
 
     /** Las cancelaciones de [original], cada una validada como en [fila]: si una es ilegible, lanza [FilaIlegible]. */
-    private fun cancelacionesDe(original: String): List<IntentoEntity> = try {
-        dao.cancelacionesDe(original).onEach(::validar)
+    private fun cancelacionesDe(original: String): List<IntentoEntity> = leida { dao.cancelacionesDe(original).onEach(::validar) }
+
+    /**
+     * Task 9 (corrección #16): una lectura por folio. Si SQLite no contesta (base ocupada, E/S, disco), [FallaPasajera]: no dice
+     * nada de la fila y se puede volver a leer. Lo que sí se leyó y Room no convierte o no pasa [validar], [FilaIlegible].
+     */
+    private inline fun <T> leida(lectura: () -> T): T = try {
+        lectura()
+    } catch (e: SQLiteException) {
+        throw FallaPasajera(e.javaClass.simpleName)
     } catch (e: Exception) {
         throw FilaIlegible()
     }

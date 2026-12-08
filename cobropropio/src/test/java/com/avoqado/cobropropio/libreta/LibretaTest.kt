@@ -1,6 +1,8 @@
 package com.avoqado.cobropropio.libreta
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
@@ -1111,6 +1113,117 @@ class LibretaTest {
         assertEquals("fila ilegible", e.message)
         assertNull(e.cause)
         assertFalse(e.toString(), "VALORDANADO" in e.toString())
+    }
+
+    // ---- Task 9: lo leído se guarda reintentando el guardado (corrección #16, TX_008, cerrarSinVuelta) ----
+
+    /** Task 9 (#16): lo que Room leyó y no puede convertir sigue siendo una fila ilegible (permanente), también dentro de una escritura. */
+    @Test fun `una fila con un enum desconocido sigue siendo FilaIlegible`() {
+        val l = libreta()
+        val v = enviada(l)
+        l.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET marca = 'DISCOVER' WHERE attemptId = ?", arrayOf(v.attemptId))
+        assertThrows(FilaIlegible::class.java) { l.buscar(v.id()) }
+        assertThrows(FilaIlegible::class.java) { l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3") }
+    }
+
+    /**
+     * Task 9 (#16): SQLite que no contesta (base ocupada, E/S) al leer no dice nada de la fila: `FallaPasajera`, de mensaje fijo
+     * y sin la causa, con la clase de la excepción. Vale para la fila y para las cancelaciones; al volver la base, la fila sigue
+     * intacta.
+     */
+    @Test fun `una SQLiteException al leer es FallaPasajera`() {
+        var buscarOcupada = false
+        var cancelacionesOcupadas = false
+        val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
+        val dao = object : LibretaDao by db.dao() {
+            override fun buscar(id: String): IntentoEntity? =
+                if (buscarOcupada) throw SQLiteDatabaseLockedException("database is locked: $id") else db.dao().buscar(id)
+
+            override fun cancelacionesDe(original: String): List<IntentoEntity> =
+                if (cancelacionesOcupadas) throw SQLiteDiskIOException("disk I/O error: $original") else db.dao().cancelacionesDe(original)
+        }
+        val l = Libreta(db = db, dao = dao, ahora = { reloj }, alTerminar = { _, _ -> }, relojDePared = { pared })
+        val v = enviada(l)
+        buscarOcupada = true
+        val e = assertThrows(FallaPasajera::class.java) { l.buscar(v.id()) }
+        assertEquals("SQLiteDatabaseLockedException", e.clase)
+        assertEquals("falla pasajera de la base", e.message)
+        assertNull(e.cause)
+        assertFalse(e.toString(), v.attemptId in e.toString())
+        assertThrows(FallaPasajera::class.java) { l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3") }
+        buscarOcupada = false
+        assertEquals("la escritura no tocó la fila", EstadoDelIntento.ENVIADO, l.buscar(v.id())!!.estado)
+
+        val original = aprobada(l)
+        cancelacionesOcupadas = true
+        val c = assertThrows(FallaPasajera::class.java) { l.anotarCancelacion(cancelacionDe(original), original.ambito()) }
+        assertEquals("SQLiteDiskIOException", c.clase)
+    }
+
+    /**
+     * Task 9 (revisión de la Task 8, duda 2): tras un `TX_008` temprano la huérfana reporta lo mismo que `alPlazo` (`RECHAZADO` con
+     * su código): §3, `NO_SE` con el reverso salido lleva reporte. Dos ventas iguales: una la cierra `alPlazo` en vivo; la otra se
+     * queda en `NO_CONCLUYENTE` porque el proceso muere antes, y la recupera otro.
+     */
+    @Test fun `la huerfana tras un TX_008 temprano reporta como alPlazo`() {
+        var l = libreta()
+        val enVivo = reclamada(l)
+        val muerta = reclamada(l)
+        for (v in listOf(enVivo, muerta)) {
+            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("TX_008", true, pared), null, null, salio = true))
+        }
+        // Lo que hace `alPlazo` con NO_CONCLUYENTE + TX_008 y sin pudoEntrar.
+        assertTrue(l.cerrarVuelta(enVivo.id(), ClaseDelReverso.NoEnviado, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio = false))
+        l = reabrir(l, proceso = UUID.randomUUID().toString())
+        assertEquals(listOf(muerta.attemptId), l.recuperarAlArrancar { emptyList() }.map { it.valor })
+
+        val porPlazo = l.buscar(enVivo.id())!!
+        val huerfana = l.buscar(muerta.id())!!
+        assertEquals(EstadoDelReporte.PENDIENTE, huerfana.reporte)
+        assertEquals(ResultadoParaReportar.RECHAZADO, huerfana.resultadoParaReportar)
+        assertEquals("TX_008", huerfana.codigoParaReportar)
+        val campos = listOf<(IntentoEntity) -> Any?>(
+            { it.estado }, { it.reverso }, { it.pudoEntrar }, { it.reversoSalio }, { it.reporte }, { it.resultadoParaReportar },
+            { it.codigoParaReportar }, { it.horaObservadaIso },
+        )
+        assertEquals(campos.map { it(porPlazo) }, campos.map { it(huerfana) })
+    }
+
+    /**
+     * Task 9 (§8.2, duda 3 de la revisión de la Task 8): la muerte en cada compuerta de `cerrarSinVuelta` (sólo filas viejas en
+     * `COMPROMETIDO`). Antes de abrir, la copia sigue `ENVIADO` + `COMPROMETIDO`; después del commit, `NO_SE` + `NO_CONCLUYENTE`.
+     * Las dos se recuperan igual (§5, sin reverso salido): `NO_SE` + `NO_CONCLUYENTE`, sin reporte, «No se pudo terminar el cobro.».
+     */
+    @Test fun `cerrarSinVuelta muere en cada compuerta y se recupera igual`() {
+        for ((cuando, enLaCopia) in mapOf(
+            Compuerta.ANTES_DE_ABRIR to (EstadoDelIntento.ENVIADO to EstadoDelReverso.COMPROMETIDO),
+            Compuerta.DESPUES_DEL_COMMIT to (EstadoDelIntento.NO_SE to EstadoDelReverso.NO_CONCLUYENTE),
+        )) {
+            archivo = File(carpeta.root, "vivo-$cuando.db")
+            val copia = File(carpeta.root, "copia-$cuando.db")
+            val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
+            val vivo = Libreta(db, { reloj }, { pared }, compuerta = { c, op ->
+                if (op == "cerrarSinVuelta" && c == cuando) db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(copia.path))
+            })
+            val v = enviada(vivo)
+            assertEquals(Arbitraje.Comprometido, vivo.comprometerAReversar(v.id()))
+            assertTrue(vivo.cerrarSinVuelta(v.id()))
+            vivo.cerrar()
+
+            archivo = copia
+            val otro = libreta(proceso = UUID.randomUUID().toString())
+            val antes = otro.buscar(v.id())!!
+            assertEquals("$cuando", enLaCopia, antes.estado to antes.reverso)
+            otro.recuperarAlArrancar { emptyList() }
+            val f = otro.buscar(v.id())!!
+            assertEquals("$cuando", EstadoDelIntento.NO_SE, f.estado)
+            assertEquals("$cuando", EstadoDelReverso.NO_CONCLUYENTE, f.reverso)
+            assertFalse("$cuando", f.pudoEntrar)
+            assertFalse("$cuando", f.reversoSalio)
+            assertEquals("$cuando", EstadoDelReporte.NO_APLICA, f.reporte)
+            assertEquals("$cuando", TextoDeLaCajera.NO_SE_PUDO_TERMINAR, textoDeLaCajera(f, trabajoVivo = false).texto)
+            otro.cerrar()
+        }
     }
 
     private companion object {

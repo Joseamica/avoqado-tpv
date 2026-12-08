@@ -24,7 +24,9 @@ internal data class Relojes(
     val limiteCompromiso: Long = 40_000,
     /** Lo más que escribe UNA vuelta del reverso desde que empieza (nunca después del techo). */
     val envioVuelta: Long = 5_000,
+    /** Task 9 (§4, «Guardar un resultado leído»): lo leído se intenta guardar hasta `t0 +` esto, cada [pausaDelGuardado]. */
     val guardadoHasta: Long = 60_000,
+    val pausaDelGuardado: Long = 1_000,
     val plazoToque: Long = 60_000,
 ) {
     /**

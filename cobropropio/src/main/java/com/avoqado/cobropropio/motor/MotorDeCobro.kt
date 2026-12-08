@@ -1173,18 +1173,19 @@ public class MotorDeCobro internal constructor(
             }
             if (Clasificador.pideLlavesNuevas(respuesta)) pedirLlavesNuevas() // T8 arreglos 1 (D)
             if (respuesta is Respuesta.Http && respuesta.codigo in TOKEN_VENCIDO) tokenVencido(salida.sesion.token)
+            // Task 9 (§4, paso 10): lo leído ya está en `d`; si su guardado falla, sólo se repite el guardado ([guardarLeido]).
             when (val d = Clasificador.venta(respuesta, salida.esperado, catalogo)) {
                 is DesenlaceDeVenta.Aprobada -> {
-                    enLibreta { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
+                    guardarLeido(t0) { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
                     emitirFila(r)
                 }
                 is DesenlaceDeVenta.Rechazada -> {
-                    enLibreta { libreta.guardarRechazo(r.id, d.codigo, d.leyenda) }
+                    guardarLeido(t0) { libreta.guardarRechazo(r.id, d.codigo, d.leyenda) }
                     emitirFila(r)
                 }
                 DesenlaceDeVenta.NoEnviada -> {
                     // Cero bytes: el pendiente se cierra sin reverso.
-                    enLibreta {
+                    guardarLeido(t0) {
                         libreta.transicionar(r.id, EstadoDelIntento.ENVIADO) {
                             it.copy(
                                 estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO, reverso = EstadoDelReverso.NINGUNO,
@@ -1201,7 +1202,7 @@ public class MotorDeCobro internal constructor(
                     // El aviso sale en el instante, antes de tocar la libreta. La evidencia del parcial se guarda ANTES de
                     // reversar, y nunca promueve el estado.
                     r.emitir(EventoDeCobro.RevisandoConElBanco)
-                    enLibreta {
+                    guardarLeido(t0) {
                         libreta.transicionar(r.id, EstadoDelIntento.ENVIADO) {
                             it.copy(parcialOperacion = d.operationNumber, parcialImporteCentavos = d.importeAutorizadoCentavos)
                         }

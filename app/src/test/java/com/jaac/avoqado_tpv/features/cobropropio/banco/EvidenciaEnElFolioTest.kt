@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.di.DatabaseModule
+import com.jaac.avoqado_tpv.core.di.SocketModule
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio
 import com.jaac.avoqado_tpv.features.cobropropio.MarcaDelFinal
@@ -79,7 +80,13 @@ class EvidenciaEnElFolioTest {
     private fun evidencia(ledger: PaymentAttemptLedger) = EvidenciaEnElFolio(ledger, { libreta() }, { db.libretaDao() })
 
     /** El aviso S5 por el socket REAL (su listener capturado), con la evidencia cableada a esta base. */
-    private fun avisoDelSocket(attemptId: String, pagoId: String) {
+    private fun avisoDelSocket(
+        attemptId: String,
+        pagoId: String,
+        armar: (PaymentAttemptLedger) -> SocketManager = { ledger ->
+            SocketManager(storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), ledger, evidencia(ledger))
+        },
+    ) {
         val socket = mockk<Socket>(relaxed = true)
         val escuchas = mutableMapOf<String, Emitter.Listener>()
         every { socket.on(any(), any()) } answers { escuchas[firstArg()] = secondArg(); socket }
@@ -87,9 +94,7 @@ class EvidenciaEnElFolioTest {
         mockkStatic(IO::class)
         every { IO.socket(any<URI>(), any<IO.Options>()) } returns socket
         every { storage.getVenueId() } returns VENUE
-        val ledger = ledger()
-        SocketManager(storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), ledger, evidencia(ledger))
-            .connect("https://socket.prueba.test", "token")
+        armar(ledger()).connect("https://socket.prueba.test", "token")
         checkNotNull(escuchas["terminal:payment_confirmed"]).call(
             JSONObject().put("requestId", "req-1").put("attemptId", attemptId).put("paymentId", pagoId)
                 .put("amountCents", IMPORTE).put("tipCents", 0).put("via", "webhook"),
@@ -140,6 +145,21 @@ class EvidenciaEnElFolioTest {
      * Sin pago la fila queda PENDIENTE y obliga, ya como aprobado que «se está registrando» (rutas A1): el registrador la toma con
      * el mismo POST por folio y la caja cierra (`CierreConElMotorTest` d2, `RegistroPorFolioTest`).
      */
+    /** Fix 1: en producción el `SocketManager` lo arma `SocketModule`; la evidencia del aviso de un folio del motor llega a `intentos`. */
+    @Test fun `el socket armado por SocketModule manda la evidencia del motor a intentos`() {
+        val f = sembrar(folio(EstadoDelIntento.NO_SE))
+        avisoDelSocket(f.attemptId, PAGO) { ledger ->
+            SocketModule.provideSocketManager(storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), ledger, evidencia(ledger))
+        }
+        esperar("la evidencia del socket quedó en intentos") { filaDelMotor(f.attemptId)?.servidorEvidencia != null }
+
+        reabrir()
+        val leida = checkNotNull(filaDelMotor(f.attemptId))
+        assertThat(leida.registro).isEqualTo(EstadoDelRegistro.REGISTRADO)
+        assertThat(leida.servidorPagoId).isEqualTo(PAGO)
+        assertThat(filaDeLaApp(f.attemptId)).isNull()
+    }
+
     @Test fun `evidencia sin pago acreditado`() {
         val f = sembrar(folio(EstadoDelIntento.NO_SE))
         val destino = runBlocking { evidencia(ledger()).marcar(VENUE, f.attemptId, null, 5_000L) }

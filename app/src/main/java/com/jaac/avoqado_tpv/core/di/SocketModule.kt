@@ -67,6 +67,7 @@ object SocketModule {
         remotePaymentInbox: RemotePaymentInbox,
         remotePaymentCoordinator: RemotePaymentCoordinator,
         paymentAttemptLedger: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger,
+        evidenciaEnElFolio: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio,
     ): SocketManager {
         return SocketManager(
             secureStorage = secureStorage,
@@ -75,6 +76,7 @@ object SocketModule {
             remotePaymentInbox = remotePaymentInbox,
             remotePaymentCoordinator = remotePaymentCoordinator,
             paymentAttemptLedger = paymentAttemptLedger, // checkpoint 2 · N2: el aviso S5 se aplica durable en la libreta
+            evidenciaEnElFolio = evidenciaEnElFolio, // Task 16: la evidencia de un folio del motor va a `intentos`
         )
     }
 }

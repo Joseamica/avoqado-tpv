@@ -29,8 +29,8 @@ class LedgerServerRecovery @Inject constructor(
     private val ledger: PaymentAttemptLedger,
     private val api: TerminalAttemptApiService,
     /** Task 16 (C15): la evidencia va a la tabla donde vive el folio; un folio del motor no lleva veredicto en `payment_attempts`. */
-    private val evidencia: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio =
-        com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio(ledger),
+    /** Sin valor por omisión a propósito: un armado que no la pase no compila. */
+    private val evidencia: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio,
 ) {
     data class Resultado(
         val reaplicados: Int,

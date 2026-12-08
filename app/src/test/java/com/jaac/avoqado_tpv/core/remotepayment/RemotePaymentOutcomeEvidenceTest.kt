@@ -25,6 +25,7 @@ class RemotePaymentOutcomeEvidenceTest {
             secureStorage = mockk(relaxed = true), authRepositoryLazy = mockk(relaxed = true),
             sessionManager = mockk(relaxed = true), remotePaymentInbox = inbox,
             remotePaymentCoordinator = mockk(relaxed = true), paymentAttemptLedger = mockk(relaxed = true),
+            evidenciaEnElFolio = mockk(relaxed = true),
         )
         rejectRemotePaymentBeforeAuthorization(manager, "req-pre-sdk", "SDK not initialized")
         val json = JSONObject(withTimeout(5_000) { durable.await() })
@@ -43,6 +44,7 @@ class RemotePaymentOutcomeEvidenceTest {
             secureStorage = mockk(relaxed = true), authRepositoryLazy = mockk(relaxed = true),
             sessionManager = mockk(relaxed = true), remotePaymentInbox = inbox,
             remotePaymentCoordinator = mockk(relaxed = true), paymentAttemptLedger = mockk(relaxed = true),
+            evidenciaEnElFolio = mockk(relaxed = true),
         )
         manager.emitTerminalPaymentResult("req-proof", "failed", outcomeEvidence = "PROCESSOR_DECLINED")
         val json = JSONObject(withTimeout(5_000) { durable.await() })

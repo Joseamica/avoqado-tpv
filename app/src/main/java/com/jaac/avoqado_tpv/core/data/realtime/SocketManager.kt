@@ -88,8 +88,8 @@ class SocketManager @Inject constructor(
     /** Checkpoint 2 · N2: el aviso S5 se aplica DURABLE en la libreta (libreta + bandeja en una transacción) antes de la pantalla. */
     private val paymentAttemptLedger: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger,
     /** Task 16 (C15): la evidencia del aviso S5 va a la tabla donde vive el folio (`intentos` o `payment_attempts`). */
-    private val evidenciaEnElFolio: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio =
-        com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio(paymentAttemptLedger),
+    /** Sin valor por omisión a propósito: un armado que no la pase (como `SocketModule`) no compila. */
+    private val evidenciaEnElFolio: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio,
 ) {
 
     // ========================================

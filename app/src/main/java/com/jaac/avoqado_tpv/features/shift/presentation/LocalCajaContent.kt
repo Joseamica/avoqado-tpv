@@ -232,7 +232,7 @@ private fun CajaLineRow(line: String) {
  */
 internal fun textoDelPendienteDelCierre(owner: String): String = when (owner) {
     "CRYPTO" -> "Pago cripto pendiente de confirmación"
-    "ATTEMPT", "REMOTE" -> "Operación pendiente de resolver; no vuelvas a cobrarla"
+    "ATTEMPT", "REMOTE", "MOTOR" -> "Operación pendiente de resolver; no vuelvas a cobrarla"
     "REFUND" -> "Devolución pendiente de registro o revisión"
     "TABLE_CASH" -> "Efectivo de Mesas sin registrar: si no sube solo al volver la conexión, lo resuelve un gerente en Mesas › «Acciones rechazadas»"
     else -> "Pago pendiente de registro o revisión"

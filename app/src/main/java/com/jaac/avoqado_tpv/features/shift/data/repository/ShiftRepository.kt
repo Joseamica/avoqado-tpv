@@ -859,8 +859,10 @@ class ShiftRepository(
             // 9e #4c: las aprobadas sin registrar siguen bloqueando, pero con su propio texto (no están en duda). 9e r5a (AJENO de
             // Codex r5): bloquea el COUNT de arriba; las candidatas y su JSON sólo se leen aquí, fuera de la transacción, con
             // conexión y sólo para elegir el texto (sin conexión el texto es el mismo con o sin ellas).
+            // Task 11 (DP4): los aprobados del motor sin registrar cuentan igual, con el mismo texto.
             val aprobadas = if (sinRespuesta || bloqueado.intentos == 0) 0
-                else database.localShiftSessionDao().aprobadasQueSeRegistranSolas(venueId, localSessionId).coerceAtMost(bloqueado.intentos)
+                else (database.localShiftSessionDao().aprobadasQueSeRegistranSolas(venueId, localSessionId) +
+                    database.localShiftSessionDao().aprobadasDelMotorSinRegistrar(venueId, localSessionId)).coerceAtMost(bloqueado.intentos)
             error(com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(
                 bloqueado.intentos - aprobadas, bloqueado.remotas, sinRespuesta, aprobadas))
         }

@@ -150,11 +150,13 @@ class LedgerApprovalRecovery(
      * llave de idempotencia y como `referenceNumber`: repetirlo (el proceso murió entre el 2xx y `REGISTRADO`) no crea otro pago.
      * [now] es la hora de PARED y decide qué arriendo venció. Sin sesión o sin red no toma ningún folio (no gasta intentos), y se
      * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró.
-     * Nadie de producción la llama todavía: la conectan la Caja, el PVM y la vuelta del motor (Tasks 11, 16 y 17).
+     * La conectan la Caja (Task 11), el PVM y la vuelta del motor (Tasks 16 y 17). Task 11: [sinRespuesta] se llama si Avoqado no
+     * se pudo alcanzar (sin sesión o sin red, o un POST sin 2xx): la Caja lo dice como «sin conexión», igual que en las otras ramas.
      */
-    suspend fun recoverDelMotor(venueId: String, now: Long): Int = withContext(Dispatchers.IO) {
+    suspend fun recoverDelMotor(venueId: String, now: Long, sinRespuesta: () -> Unit = {}): Int = withContext(Dispatchers.IO) {
         if (!puedeRegistrar()) {
             Timber.i("📒 [RegistroDelMotor] sin sesión o sin red: los aprobados del motor esperan (no se gasta ningún intento)")
+            sinRespuesta()
             return@withContext 0
         }
         val libreta = libretaDelMotor() ?: return@withContext 0
@@ -168,9 +170,10 @@ class LedgerApprovalRecovery(
         for (folio in folios) {
             if (!puedeRegistrar()) {
                 Timber.i("📒 [RegistroDelMotor] se fue la sesión o la red a media pasada: los demás aprobados esperan")
+                sinRespuesta()
                 break
             }
-            if (registrarFolio(libreta, folio, now) != null) registrados++
+            if (registrarFolio(libreta, folio, now, sinRespuesta) != null) registrados++
         }
         registrados
     }
@@ -182,7 +185,9 @@ class LedgerApprovalRecovery(
      * cualquier otra cosa ⇒ [Libreta.soltarRegistro] y el arriendo vence solo. null si no lo tomó o no registró. El log lleva
      * sólo los últimos 4 del FOLIO y la clase de la excepción, nunca su mensaje.
      */
-    internal suspend fun registrarFolio(libreta: Libreta, folio: AttemptId, now: Long): RegistroDelFolio? = withContext(Dispatchers.IO) {
+    internal suspend fun registrarFolio(
+        libreta: Libreta, folio: AttemptId, now: Long, sinRespuesta: () -> Unit = {},
+    ): RegistroDelFolio? = withContext(Dispatchers.IO) {
         val corto = "…" + folio.valor.takeLast(4)
         try {
             val f = libreta.buscar(folio) ?: return@withContext null
@@ -197,6 +202,7 @@ class LedgerApprovalRecovery(
             val recibo = fast.recordPayment(context, tarjeta, f.autorizacion.orEmpty(), folio.valor).getOrNull()
             if (recibo == null) {
                 Timber.w("📒 [RegistroDelMotor] folio=%s sigue por registrar: reintenta tras su pausa", corto)
+                sinRespuesta()
                 libreta.soltarRegistro(folio)
                 return@withContext null
             }

@@ -57,6 +57,10 @@ internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta
  * lo resuelve la venta en el SERVIDOR. Sin esto, la declaración «no se cobró» —que descarta el intento y deja la solicitud
  * PROCESSING con su cerca— bloqueaba el cierre del turno. Es una regla de CAJA: el aviso de pendientes
  * (`RemotePaymentRequestDao.observePendingObligations`) cuenta otra cosa (filas SIN ningún intento) y no cambia.
+ *
+ * MOTOR (Task 11, §8.5): una venta del motor propio que obliga según `SQL_MOTOR_OBLIGA` (el gemelo de `obligaAlCierre`), con la
+ * Caja que el folio congeló al anotar. Un folio que también tiene fila en `payment_attempts` (las ventas de antes de la 48) se
+ * cuenta UNA vez, en su rama ATTEMPT de siempre.
  */
 internal const val SQL_SHIFT_OBLIGATIONS = """
 SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
@@ -93,6 +97,9 @@ SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
     UNION ALL
     SELECT 'CRYPTO', idempotency_key, created_at, shift_membership, local_shift_session_id, cash_drawer_session_id, server_shift_id, venue_id FROM local_crypto_operations
     WHERE financial_recorded IS NOT 1 OR financial_status IS NOT 'COMPLETED'
+    UNION ALL
+    SELECT 'MOTOR', attemptId, creadoEnParedMs, shiftMembership, localShiftSessionId, cashDrawerSessionId, serverShiftId, venueId FROM intentos i
+    WHERE operacion = 'VENTA' AND (""" + com.avoqado.cobropropio.libreta.SQL_MOTOR_OBLIGA + """) AND NOT EXISTS (SELECT 1 FROM payment_attempts a WHERE a.attempt_id = i.attemptId)
   ) rawObligation
 ) obligation WHERE venue = :venueId
     AND (membership != 'MANAGED' OR localSessionId = :sessionId OR EXISTS (

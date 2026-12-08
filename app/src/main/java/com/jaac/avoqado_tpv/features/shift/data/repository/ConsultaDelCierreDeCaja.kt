@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.shift.data.repository
 
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.remotepayment.BandejaServerRecovery
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerServerRecovery
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,13 +17,29 @@ import javax.inject.Singleton
  * con lo mismo que «Consultar»: [LedgerServerRecovery.recoverOne] sin estampar, que no mira el espaciado ni gasta el turno, y
  * [BandejaServerRecovery.conciliar] para las solicitudes sin intento (lo mismo que hace el worker). No hay otra consulta, ni otro
  * espaciado, ni otra regla: el dinero, el veto y la declaración de una persona los siguen decidiendo los CAS de siempre.
+ *
+ * Task 11 (DP4): los folios del motor (`MOTOR`) no se le preguntan a [LedgerServerRecovery]: se registran con
+ * [LedgerApprovalRecovery.recoverDelMotor] ([registrarDelMotor]), que no autoriza nada, sólo registra lo ya aprobado.
  */
 @Singleton
-class ConsultaDelCierreDeCaja @Inject constructor(
+class ConsultaDelCierreDeCaja(
     private val recuperacion: LedgerServerRecovery,
     private val bandeja: BandejaServerRecovery,
     private val socket: dagger.Lazy<SocketManager>,
+    /** Registra los aprobados del motor de la sucursal; true = Avoqado no contestó. Sin cablear no hace nada (pruebas de antes). */
+    private val registrarDelMotor: suspend (venueId: String) -> Boolean = { false },
 ) {
+    @Inject constructor(
+        recuperacion: LedgerServerRecovery,
+        bandeja: BandejaServerRecovery,
+        socket: dagger.Lazy<SocketManager>,
+        aprobados: dagger.Lazy<LedgerApprovalRecovery>,
+    ) : this(recuperacion, bandeja, socket, { venueId ->
+        var sinRespuesta = false
+        aprobados.get().recoverDelMotor(venueId, System.currentTimeMillis()) { sinRespuesta = true }
+        sinRespuesta
+    })
+
     /**
      * Pregunta por lo que aparta este cierre, con tope de [TOPE_MS] en total. Sin red no se espera: cada consulta falla al instante,
      * y el WiFi sin salida lo corta el tope. Cortada a media pasada no se pierde nada: lo que se alcanzó a escribir queda y la consulta
@@ -52,6 +69,10 @@ class ConsultaDelCierreDeCaja @Inject constructor(
                 val conciliacion = bandeja.conciliar(venueId)
                 if (conciliacion.sinRespuesta > 0 || conciliacion.conErrorDelServidor > 0) sinRespuesta = true
             }
+            // Task 11 (DP4): los aprobados del motor se registran (no se consultan); sin respuesta de Avoqado, como las demás.
+            if (pendientes.any { it.owner == OBLIGACION_DEL_MOTOR }) {
+                if (registrarDelMotor(venueId)) sinRespuesta = true
+            }
             true
         } ?: false
         return sinRespuesta || !termino
@@ -62,5 +83,6 @@ class ConsultaDelCierreDeCaja @Inject constructor(
         const val TOPE_MS = 5_000L
         const val OBLIGACION_DE_INTENTO = "ATTEMPT"
         const val OBLIGACION_REMOTA = "REMOTE"
+        const val OBLIGACION_DEL_MOTOR = "MOTOR"
     }
 }

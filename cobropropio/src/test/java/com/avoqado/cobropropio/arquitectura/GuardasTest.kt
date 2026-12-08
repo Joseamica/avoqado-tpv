@@ -216,6 +216,8 @@ class GuardasTest {
                 "Compuerta",
                 // Task 5 (§4): el toque de «Cobrar», la caja del folio y lo que hace el motor.
                 "Toque", "CajaDelFolio", "Ocupacion",
+                // Task 11 (§8.5): el gemelo en SQL de `obligaAlCierre`, que la Caja de la app lee en su rama `MOTOR`.
+                "SQL_MOTOR_OBLIGA",
             ),
             publicas,
         )

@@ -198,6 +198,13 @@ class TablesViewModel @Inject constructor(
     private var cargasDelPlano = 0L
     private var planoPintado = 0L
 
+    /**
+     * D2 (Codex r1 #3): refrescos con la ruedita de jalar (jalar o «Reintentar» con el plano ya en pantalla) que siguen en
+     * camino. Una carga callada (el regreso a Mesas, un aviso del socket) no apaga la ruedita de un jalón que todavía no
+     * llega; la apaga el último refresco con ruedita que termina, también si D88 lo tira.
+     */
+    private var cargasConIndicador = 0
+
     init {
         viewModelScope.launch {
             tableSession.active.collect { active ->
@@ -208,17 +215,24 @@ class TablesViewModel @Inject constructor(
     }
 
     /**
-     * Llamado una vez desde `TablesScreen` con el [ScreenProfile] real del
-     * dispositivo — decide el modo de vista inicial y dispara la primera
-     * carga. Segura de llamar en cada recomposición: el default de vista solo
-     * se aplica mientras el usuario no haya tocado el toggle, y la carga solo
-     * se dispara una vez por instancia de ViewModel.
+     * Llamado desde `TablesScreen` con el [ScreenProfile] real del dispositivo cada vez que la pantalla entra en
+     * composición — decide el modo de vista inicial (solo mientras el usuario no haya tocado el toggle) y carga el
+     * plano. La primera vez, con loader.
+     *
+     * D2 (hz:bfdfe409:D2): las siguientes son el REGRESO a Mesas (atrás desde la cuenta, o tras cobrar). Este
+     * ViewModel sobrevive en la pila mientras el mesero está en la cuenta, y el SERVIDOR no avisa por socket de todo lo
+     * que cambia el total (un descuento, un cargo por servicio): sin volver a pedir el plano, el cuadro de la mesa se
+     * quedaba con el total de antes hasta salir a Inicio. Se pide callado: lo que ya se ve se queda mientras llega, y
+     * sin red se queda la última lista buena ([loadTables]).
      */
     fun initialize(screenProfile: ScreenProfile) {
         if (!userOverrodeViewMode) {
             _viewMode.value = defaultViewMode(screenProfile)
         }
-        if (didLoadOnce) return
+        if (didLoadOnce) {
+            loadTables(silent = true)
+            return
+        }
         didLoadOnce = true
         loadTables(silent = false)
     }
@@ -273,9 +287,15 @@ class TablesViewModel @Inject constructor(
             return
         }
 
+        // Sólo un refresco con el plano ya en pantalla prende la ruedita de jalar; la primera carga usa el loader (Codex r2 #3).
+        val conRuedita = !silent && _uiState.value.tables.isNotEmpty()
+        // Otra carga con ruedita sigue en camino: se queda. Se lee al PINTAR, no al empezar ([cargasConIndicador]).
+        fun ruedita() = cargasConIndicador > (if (conRuedita) 1 else 0)
+        if (conRuedita) cargasConIndicador++
+
         viewModelScope.launch {
             if (!silent) {
-                _uiState.update { it.copy(isLoading = it.tables.isEmpty(), isRefreshing = it.tables.isNotEmpty()) }
+                _uiState.update { it.copy(isLoading = !conRuedita, isRefreshing = conRuedita) }
             }
 
             // Best-effort: drena el outbox antes de refrescar para que el GET
@@ -309,7 +329,7 @@ class TablesViewModel @Inject constructor(
                     _uiState.update { current ->
                         current.copy(
                             isLoading = false,
-                            isRefreshing = false,
+                            isRefreshing = ruedita(),
                             tables = tables,
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
@@ -324,7 +344,7 @@ class TablesViewModel @Inject constructor(
                     _uiState.update { current ->
                         if (current.tables.isNotEmpty()) {
                             Timber.w(error, "⚠️ [Tables] Refresco falló — mostrando la última copia buena")
-                            current.copy(isLoading = false, isRefreshing = false, isOffline = true)
+                            current.copy(isLoading = false, isRefreshing = ruedita(), isOffline = true)
                         } else {
                             Timber.e(error, "❌ [Tables] Sin plano en memoria y el refresco falló")
                             current.copy(
@@ -341,6 +361,8 @@ class TablesViewModel @Inject constructor(
                     }
                 },
             )
+        }.invokeOnCompletion {
+            if (conRuedita && --cargasConIndicador == 0) _uiState.update { it.copy(isRefreshing = false) }
         }
     }
 

@@ -769,6 +769,118 @@ class TablesViewModelTest {
 
     // endregion
 
+    // region — D2 (hz:bfdfe409:D2): al regresar de la cuenta, el plano se vuelve a pedir
+
+    @Test
+    fun D2_al_regresar_de_la_cuenta_se_vuelve_a_pedir_el_plano_y_la_mesa_pinta_el_total_nuevo() = runTest {
+        // El mesero aplica un descuento en la cuenta y regresa con «atrás». El SERVIDOR no avisa por socket de ese
+        // descuento: si nadie vuelve a pedir el plano, el cuadro de la mesa se queda con el total de antes.
+        val antes = OpenCheckSummary(id = "o13", orderNumber = "ORD-13", total = BigDecimal("100.00"))
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(id = "m13", number = "M13").copy(openOrders = listOf(antes))))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait) // entra a Mesas
+
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(table(id = "m13", number = "M13").copy(openOrders = listOf(antes.copy(total = BigDecimal("90.00"))))),
+        )
+        vm.initialize(ScreenProfile.RegularPortrait) // regresa de la cuenta: la pantalla vuelve a entrar
+
+        coVerify(exactly = 2) { repository.getTables(venueId) }
+        assertThat(vm.uiState.value.tables.single().primaryCheck?.total).isEqualTo(BigDecimal("90.00"))
+    }
+
+    @Test
+    fun D2_el_refresco_al_regresar_no_prende_ningun_indicador_de_carga() = runTest {
+        // Lo que ya se ve se queda mientras llega lo nuevo: ni el loader de pantalla completa ni el de arrastrar.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        coEvery { repository.getTables(venueId) } coAnswers {
+            kotlinx.coroutines.delay(3_000) // red lenta
+            Result.success(listOf(table()))
+        }
+
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+        assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.uiState.value.tables).hasSize(1)
+        advanceTimeBy(3_001)
+        coVerify(exactly = 2) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun D2_sin_red_al_regresar_se_queda_la_lista_buena_sin_error() = runTest {
+        val tables = listOf(table(id = "m13", number = "M13").copy(openOrders = listOf(OpenCheckSummary(id = "o13", total = BigDecimal("100.00")))))
+        coEvery { repository.getTables(venueId) } returns Result.success(tables)
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        assertThat(vm.uiState.value.tables).isEqualTo(tables)
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.uiState.value.errorMessage).isNull()
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+    }
+
+    @Test
+    fun D2_la_carga_callada_del_regreso_no_apaga_la_ruedita_de_un_jalon_que_sigue_en_camino() = runTest {
+        // Codex r1 #3: con red lenta el mesero regresa a Mesas (carga callada, 3 s) y al segundo jala para refrescar (carga
+        // con ruedita, 5 s). Cuando termina la callada, la ruedita debe seguir: lo que él pidió todavía no llega.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var llamadas = 0
+        coEvery { repository.getTables(venueId) } coAnswers {
+            kotlinx.coroutines.delay(if (++llamadas == 1) 3_000 else 5_000)
+            Result.success(listOf(table()))
+        }
+
+        vm.initialize(ScreenProfile.RegularPortrait) // regreso: callada, 3 s
+        advanceTimeBy(1_000)
+        vm.refresh() // jalón: ruedita, 5 s (termina a los 6 s)
+        assertThat(vm.uiState.value.isRefreshing).isTrue()
+
+        advanceTimeBy(2_500) // 3.5 s: ya terminó la callada
+        assertThat(vm.uiState.value.isRefreshing).isTrue()
+
+        advanceTimeBy(3_000) // 6.5 s: terminó el jalón
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+    }
+
+    @Test
+    fun D2_en_la_primera_carga_un_aviso_que_llega_antes_no_prende_la_ruedita_de_jalar() = runTest {
+        // Codex r2 #3: el mesero abre Mesas («Cargando plano de mesas…», lento) y un aviso del socket pide el plano y llega
+        // primero. Se ve el plano, sin la ruedita de jalar: nadie jaló.
+        val inicial = CompletableDeferred<Result<List<DiningTable>>>()
+        var llamadas = 0
+        coEvery { repository.getTables(venueId) } coAnswers {
+            if (++llamadas == 1) inicial.await() else Result.success(listOf(table()))
+        }
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        assertThat(vm.uiState.value.isLoading).isTrue()
+
+        socketEvents.emit(SocketEvent.Connected)
+        advanceTimeBy(801)
+        assertThat(vm.uiState.value.tables).hasSize(1)
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+
+        inicial.complete(Result.success(listOf(table())))
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+        assertThat(vm.uiState.value.isLoading).isFalse()
+    }
+
+    // endregion
+
     // region — quarantineCount (Plan C, Task 9): badge de acciones rechazadas
 
     @Test

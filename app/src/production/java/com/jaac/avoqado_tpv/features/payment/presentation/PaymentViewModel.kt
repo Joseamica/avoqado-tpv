@@ -4980,8 +4980,11 @@ class PaymentViewModel @Inject constructor(
         if (motor.ocupacion.value != Ocupacion.LIBRE) {
             val libre = withTimeoutOrNull(minOf(ESPERA_DEL_ANTERIOR_MS, toque.vence - monotonicClockMs())) {
                 motor.ocupacion.first { ocupacion ->
-                    if (ocupacion != Ocupacion.LIBRE) _state.value = PaymentState.Processing(textoDeLaEspera(ocupacion), cancelable = true)
-                    ocupacion == Ocupacion.LIBRE
+                    // Revisión de la Task 19: una venta ya cancelada, reemplazada o con su toque vencido deja de esperar y nunca
+                    // se repinta encima; la de abajo regresa sin entrar al motor.
+                    val viva = _isPaymentInProgress.value && sessionSnapshot.paymentAttemptId == folio && !toque.vencido
+                    if (viva && ocupacion != Ocupacion.LIBRE) _state.value = PaymentState.Processing(textoDeLaEspera(ocupacion), cancelable = true)
+                    !viva || ocupacion == Ocupacion.LIBRE
                 }
             }
             if (libre == null) {
@@ -4989,7 +4992,7 @@ class PaymentViewModel @Inject constructor(
                 if (toque.vencer() && !despedido) pintarFinalDelMotor(FinalDelMotor.NoSePudo(antesDelBanco = true), null)
                 return
             }
-            if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != folio) return
+            if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != folio || toque.vencido) return
         }
         val total = calculateTotal(getAmountForFlow(), getTipForFlow())
         val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja)
@@ -5852,7 +5855,7 @@ class PaymentViewModel @Inject constructor(
                 return RefundAuthorizationResult(response = null, userFriendlyError = userMessage)
             }
             val validateData = validateResult.rightValue().validateCancelData
-            Timber.i("✅ [ValidateCancel] OK — operationValidated=${validateData.operationValidated}, bin=${validateData.bin}")
+            Timber.i("✅ [ValidateCancel] OK — operationValidated=${validateData.operationValidated}")
             com.jaac.avoqado_tpv.core.observability.CrashlyticsContext.logPaymentBreadcrumb(
                 "ValidateCancel OK operationValidated=${validateData.operationValidated}"
             )
@@ -8694,7 +8697,7 @@ class PaymentViewModel @Inject constructor(
                     val binField = binInfoClass.getDeclaredField("bin")
                     binField.isAccessible = true
                     bin = binField.get(binInfo)?.toString() ?: ""
-                    Timber.d("🎯 [BinInformation] Extracted BIN: $bin")
+                    Timber.d("🎯 [BinInformation] Extracted BIN")
                 } catch (e: Exception) {
                     Timber.w("Could not extract bin from binInformation: ${e.message}")
                 }
@@ -8898,7 +8901,7 @@ class PaymentViewModel @Inject constructor(
         if (!bin.isNullOrEmpty() && bin.length >= 6) {
             val isLikelyMexican = isLikelyMexicanBin(bin)
             val result = !isLikelyMexican
-            Timber.i("🌍 [International] Level 3 (BIN lookup): bin='$bin' → ${if (result) "LIKELY INTERNATIONAL" else "LIKELY DOMESTIC"}")
+            Timber.i("🌍 [International] Level 3 (BIN lookup) → ${if (result) "LIKELY INTERNATIONAL" else "LIKELY DOMESTIC"}")
             return result
         }
 

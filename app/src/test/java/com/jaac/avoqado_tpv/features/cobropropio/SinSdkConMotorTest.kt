@@ -724,6 +724,25 @@ class SinSdkConMotorTest {
         coVerify(timeout = 5_000, exactly = 1) { cobro.cobrar(any(), any(), any()) }
     }
 
+    /** Revisión de la Task 19: cancelar durante la espera y luego otro estado del motor no repinta la espera sobre «Cancelado». */
+    @Test fun `la espera no repinta una venta cancelada`() = conArmado {
+        ocupacionDelMotor.value = Ocupacion.PREPARANDO_TERMINAL
+        metodoDePago()
+        vm.startPayment("100.00")
+        esperar("espera al motor") { (vm.state.value as? PaymentState.Processing)?.cancelable == true }
+
+        vm.cancelPayment()
+        esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+        ocupacionDelMotor.value = Ocupacion.COBRANDO
+        ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
+        Thread.sleep(300)
+
+        assertTrue("sigue cancelada: ${vm.state.value}", vm.state.value is PaymentState.Cancelled)
+        ocupacionDelMotor.value = Ocupacion.LIBRE
+        Thread.sleep(200)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+    }
+
     /** Revisión de la Task 16 (P1): un folio del motor sin su toque no tiene evidencia de que nada salió al banco: no lo afirma. */
     @Test fun `un folio del motor sin su toque no afirma que nada salio al banco`() = conArmado {
         ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR

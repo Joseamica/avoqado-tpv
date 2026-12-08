@@ -20,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import timber.log.Timber
+import java.io.File
 
 /**
  * Task 19 (corrección #22): privacidad por CONTENIDO. Un árbol de Timber guarda TODO lo que se imprime mientras el VM cobra por el
@@ -90,5 +91,20 @@ class LogSinTarjetaTest {
         val tags = lecturas.flatMap { (campoDeTags.get(it) as Map<*, *>).values.map { v -> v as String } }.filter { v -> v.length >= 8 && v.any { it != '0' } }.toSet()
         assertTrue(tags.isNotEmpty())
         assertEquals("tags EMV de la lectura en el log", 0, tags.count { texto.contains(it) })
+    }
+
+    /**
+     * Revisión de la Task 19 (guarda del código): en los dos PVM ninguna línea con `Timber.` interpola la tarjeta enmascarada, el BIN
+     * ni los últimos 4. Cubre los logs a los que el arnés no llega (el recibo, la devolución y el camino viejo del SDK).
+     */
+    @Test fun `ningun Timber de los dos PVM interpola datos de tarjeta`() {
+        val modulo = listOf(File("."), File("app")).first { File(it, "src/sandbox").exists() }
+        val dato = Regex("""\$\{?[\w.]*\b(maskedPan|bin|last4|lastFour|ultimos4)\b""")
+        val hallazgos = listOf("sandbox", "production").flatMap { sabor ->
+            val pvm = File(modulo, "src/$sabor/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt")
+            assertTrue("existe ${pvm.path}", pvm.isFile)
+            pvm.readLines().withIndex().filter { (_, l) -> "Timber." in l && dato.containsMatchIn(l) }.map { "$sabor:${it.index + 1}" }
+        }
+        assertEquals("líneas de Timber con datos de tarjeta", emptyList<String>(), hallazgos)
     }
 }

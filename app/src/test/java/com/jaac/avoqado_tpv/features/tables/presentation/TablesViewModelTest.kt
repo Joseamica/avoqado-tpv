@@ -595,6 +595,8 @@ class TablesViewModelTest {
         // Codex r1 #3: llegan las mesas pero las paredes no: sin aviso el mesero veía la pared vieja.
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(listOf(pared))
         val vm = createViewModel()
         vm.initialize(ScreenProfile.RegularPortrait)
 
@@ -606,6 +608,18 @@ class TablesViewModelTest {
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         latido.value = Latido(escrituras = 6, contesto = true)
         assertThat(vm.uiState.value.isOffline).isFalse()
+    }
+
+    @Test
+    fun D7_en_la_primera_carga_sin_paredes_no_se_dice_plano_guardado() = runTest {
+        // Codex r2 #1: llegan las mesas y fallan las paredes en la primera carga: no hay ningún plano guardado que enseñar.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.tables).hasSize(1)
     }
 
     @Test

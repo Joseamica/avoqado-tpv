@@ -83,6 +83,12 @@ public class BlumonSimuladoDispatcher(
     /** Peticiones con otro verbo que POST: se contestan 405 y se cuentan aquí. */
     val verbosIncorrectos = AtomicInteger()
 
+    /**
+     * Task 8 (invariante 3): corre con el folio de cada venta que llega, ANTES de registrarla y de contestarla (hilo del
+     * servidor simulado). La prueba lee ahí lo que ya quedó en el disco del lado de la terminal.
+     */
+    @Volatile var alRecibirVenta: (folio: String) -> Unit = {}
+
     /** Las peticiones a [ruta] (de [id], si se da). [CANCELACION] cuenta las de cualquier folio. */
     fun pedidas(ruta: String, id: AttemptId? = null) = registro.value.filter { it.de(ruta, id) }
 
@@ -118,6 +124,7 @@ public class BlumonSimuladoDispatcher(
             ruta == PREFLIGHT -> pedido?.get("operationNumber")?.asLong?.let(ventas::get)?.escenario
             else -> ventaDelFolio?.escenario
         }
+        if (ruta == VENTA && reference != null) alRecibirVenta(reference)
         registro.update { it + Pedida(ruta, reference, escenario) }
         return when {
             ruta == TOKEN -> json(JsonObject().apply { addProperty("access_token", token) })

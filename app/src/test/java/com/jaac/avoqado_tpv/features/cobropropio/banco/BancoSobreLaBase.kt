@@ -20,6 +20,8 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.fixtures.arrancarEnIpv4
 import com.avoqado.cobropropio.fixtures.baseLiteral
 import com.avoqado.cobropropio.libreta.Compuerta
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.BlumonDePrueba
@@ -72,6 +74,8 @@ import kotlin.coroutines.ContinuationInterceptor
  * - Task 6: la pausa en cada compuerta ([enCompuerta]) y en el emisor de cada envío a Blumon ([antesDeEscribir], [alVaciar]), y
  *   la muerte de verdad: al morir, NADA de este proceso vuelve a correr ([EjecutorQueMuere]), también lo que corre en
  *   `NonCancellable`.
+ * - Task 8: la copia en la N-ésima pasada por una compuerta ([copiarEn] con `pasada`), y la invariante 3 en cada venta que
+ *   llega al Blumon simulado ([alRecibirVenta]): su fila ya debe estar `ENVIADO` + `PENDIENTE` en el disco; [close] lo revisa.
  *
  * [fila] lee por OTRA conexión de SQLite al mismo archivo (no por Room): lo que ve es lo que ya quedó en el disco.
  */
@@ -111,9 +115,12 @@ class BancoSobreLaBase private constructor(
 
     private val excepciones = CopyOnWriteArrayList<Throwable>()
 
-    /** Task 4: las copias pedidas con [copiarEn] que todavía no se hacen, por (operación, compuerta). */
-    private val porCopiar = ConcurrentHashMap<Pair<String, Compuerta>, File>()
+    /** Task 4: las copias pedidas con [copiarEn] que todavía no se hacen, por (operación, compuerta, pasada). */
+    private val porCopiar = ConcurrentHashMap<Triple<String, Compuerta, Int>, File>()
     private val copias = AtomicInteger()
+
+    /** Task 8: cuántas veces pasó la libreta de este proceso por cada (operación, compuerta). */
+    private val pasadas = ConcurrentHashMap<Pair<String, Compuerta>, Int>()
 
     /** Task 4: cada compuerta que corrió DENTRO de una transacción (debe quedar vacía: [close] lo revisa). */
     private val dentroDeUnaTransaccion = CopyOnWriteArrayList<String>()
@@ -148,6 +155,12 @@ class BancoSobreLaBase private constructor(
     /** Task 7: la base del SERVIDOR simulado (con barra final), para armar el `FastPaymentRecorder` real de la prueba. */
     val urlDelServidor: String get() = c.servidorHttp.baseLiteral()
 
+    /**
+     * Task 8 (invariante 3): cada venta que llegó al Blumon simulado (de todos los procesos), con la fila de su folio tal como
+     * estaba en el disco del proceso vivo en ese instante (por [fila]; `null` si no estaba o no se pudo leer).
+     */
+    val alRecibirVenta: List<Pair<String, IntentoEntity?>> get() = c.alRecibir.toList()
+
     /** Cada nombre que el motor pidió resolver. */
     val hosts: List<String> get() = c.hosts.toList()
 
@@ -158,6 +171,7 @@ class BancoSobreLaBase private constructor(
 
     /** Task 5: el motor nace RECUPERANDO; el del primer proceso se arma aquí. El de [reabrir] lo arma la prueba con [recuperar]. */
     init {
+        c.actual = this
         if (dueno) recuperar()
     }
 
@@ -200,18 +214,22 @@ class BancoSobreLaBase private constructor(
     }
 
     /**
-     * Task 4 (§8, #12): la muerte en la compuerta [cuando] de [op]. La PRIMERA vez que la libreta de este proceso pasa por ahí,
-     * copia la base con `VACUUM INTO` por OTRA conexión (no la del motor), y la escritura sigue. Regresa el archivo de la copia,
-     * junto a [archivo] (en la carpeta temporal de la prueba); se reabre con [reabrir].
+     * Task 4 (§8, #12): la muerte en la compuerta [cuando] de [op]. La vez número [pasada] (Task 8; la primera por omisión) que la
+     * libreta de este proceso pasa por ahí, copia la base con `VACUUM INTO` por OTRA conexión (no la del motor), y la escritura
+     * sigue. Regresa el archivo de la copia, junto a [archivo] (en la carpeta temporal de la prueba); se reabre con [reabrir]. Si
+     * esa pasada nunca llega, [close] truena: reabrir una copia que no existe daría una base vacía (un «sin fila» falso).
      */
-    fun copiarEn(op: String, cuando: Compuerta): File = File(archivo.parentFile, "copia-${copias.incrementAndGet()}-$op-$cuando.db")
-        .also { check(porCopiar.putIfAbsent(op to cuando, it) == null) { "ya hay una copia pedida en $op/$cuando" } }
+    fun copiarEn(op: String, cuando: Compuerta, pasada: Int = 1): File =
+        File(archivo.parentFile, "copia-${copias.incrementAndGet()}-$op-$cuando-$pasada.db").also {
+            check(porCopiar.putIfAbsent(Triple(op, cuando, pasada), it) == null) { "ya hay una copia pedida en $op/$cuando/$pasada" }
+        }
 
     /** La compuerta de la libreta: anota si corrió dentro de una transacción y hace la copia pedida en ella, si la hay. */
     private fun alPasar(cuando: Compuerta, op: String) {
         if (db.inTransaction()) dentroDeUnaTransaccion += "$op/$cuando"
         enCompuerta(cuando, op)
-        val copia = porCopiar.remove(op to cuando) ?: return
+        val pasada = pasadas.merge(op to cuando, 1, Int::plus)!!
+        val copia = porCopiar.remove(Triple(op, cuando, pasada)) ?: return
         SQLiteDatabase.openDatabase(archivo.path, null, SQLiteDatabase.OPEN_READONLY).use { it.execSQL("VACUUM INTO ?", arrayOf(copia.path)) }
     }
 
@@ -226,6 +244,11 @@ class BancoSobreLaBase private constructor(
         if (dueno) c.close()
         assertTrue("excepciones que escaparon del ejecutor: $excepciones", excepciones.isEmpty())
         assertTrue("compuertas que corrieron dentro de una transacción: $dentroDeUnaTransaccion", dentroDeUnaTransaccion.isEmpty())
+        assertTrue("copias pedidas cuya compuerta nunca pasó: ${porCopiar.keys}", porCopiar.isEmpty())
+        if (dueno) {
+            val sinPendiente = c.alRecibir.filterNot { (_, f) -> f?.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.PENDIENTE }
+            assertTrue("ventas que llegaron a Blumon sin ENVIADO + PENDIENTE en el disco: ${sinPendiente.map { it.first }}", sinPendiente.isEmpty())
+        }
     }
 
     /**
@@ -252,10 +275,17 @@ class BancoSobreLaBase private constructor(
         }
     }
 
-    /** Lo que sobrevive a un proceso: el reloj, los simuladores y los toques de la tarjeta. Lo cierra el banco original. */
+    /**
+     * Lo que sobrevive a un proceso: el reloj, los simuladores y los toques de la tarjeta. Lo cierra el banco original. Task 8: el
+     * gancho [alRecibir] lee la fila de cada venta que llega a Blumon en la base del proceso vivo ([actual]).
+     */
     private class Compartido : Closeable {
         val reloj = RelojVirtual(TestCoroutineScheduler().apply { advanceTimeBy(INICIO) })
-        val blumon = BlumonDePrueba()
+        @Volatile var actual: BancoSobreLaBase? = null
+        val alRecibir = CopyOnWriteArrayList<Pair<String, IntentoEntity?>>()
+        val blumon = BlumonDePrueba().apply {
+            simulador.alRecibirVenta = { folio -> alRecibir += folio to actual?.let { runCatching { it.fila(AttemptId(folio)) }.getOrNull() } }
+        }
         val servidor = ServidorSimuladoDispatcher()
         val alServidor = CopyOnWriteArrayList<RecordedRequest>()
         val servidorHttp = MockWebServer().apply {

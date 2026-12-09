@@ -20,6 +20,12 @@ data class AvailableDiscount(
     val estimatedSavings: BigDecimal,
     /** D51: por qué QUIEN ESTÁ EN LA TERMINAL no la puede tocar (el SERVIDOR lo marca con `missingPermission`); null = sí puede. */
     val bloqueadaPor: String? = null,
+    /**
+     * D2 (hz:2a215c44:D2): es de TODA la cuenta (`scope` ORDER, o sin ámbito: SERVIDOR viejo). Sólo ésos los sabe APLICAR la cola
+     * sin red del SERVIDOR; uno de producto, categoría, grupo de clientes o 2x1 se encola igual, pero sin red no se da por guardado:
+     * el reenvío sólo lo acepta si la cuenta ya lo trae (ver `TablesRepository.applyDiscount`).
+     */
+    val deCuenta: Boolean = true,
 ) {
     /** La razón que pinta la fila apagada; null = se puede tocar. */
     val razonApagado: String?

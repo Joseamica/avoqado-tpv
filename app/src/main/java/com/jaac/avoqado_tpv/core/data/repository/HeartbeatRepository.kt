@@ -182,15 +182,14 @@ class HeartbeatRepository @Inject constructor(
                     }
                 }
 
-                // hz:41d22374:D2 · B: si cambió el ticket en el panel, se baja aparte; el latido no lo espera ni se cae por él.
-                responseBody.receiptVersion?.let { huella ->
-                    alcanceDelTicket.launch {
-                        try {
-                            authRepository.get().alLatido(huella)
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            Timber.w(e, "⚠️ [Heartbeat] No se pudo bajar el ticket que cambió en el panel")
-                        }
+                // hz:41d22374:D2 · C: el ticket (texto del pie, régimen…) se vuelve a bajar aparte, a lo más cada 5 min; el latido
+                // no lo espera ni se cae por él.
+                alcanceDelTicket.launch {
+                    try {
+                        authRepository.get().alLatido()
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Timber.w(e, "⚠️ [Heartbeat] No se pudo volver a bajar el ticket del negocio")
                     }
                 }
 

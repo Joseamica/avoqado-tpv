@@ -254,12 +254,7 @@ data class HeartbeatResponseDto(
     // 🚨 Backend Enforcement: Force update that cannot be bypassed
     // When present, terminal MUST show ForceUpdateDialog until update is installed
     @SerializedName("forceUpdate")
-    val forceUpdate: ForceUpdateDto?,
-
-    // hz:41d22374:D2 · B: la huella del ticket del negocio (texto del pie, régimen…). Si no es la que ya bajó esta terminal,
-    // se vuelve a pedir el ticket. Opcional: un SERVIDOR viejo no la manda y no pasa nada.
-    @SerializedName("receiptVersion")
-    val receiptVersion: String? = null
+    val forceUpdate: ForceUpdateDto?
 )
 
 /**

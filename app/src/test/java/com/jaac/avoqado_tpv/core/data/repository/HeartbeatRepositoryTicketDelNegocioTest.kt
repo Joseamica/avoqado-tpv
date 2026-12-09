@@ -18,14 +18,16 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
 
 /**
- * hz:41d22374:D2 · B (founder, 9-dic): el DUEÑO cambia el texto del pie en el panel y la terminal lo imprime en unos 30 s. Toda
- * respuesta del latido (el bucle de 30 s, la sonda de 8 s y el de WorkManager) pasa su huella a la sesión, que baja el ticket si
- * cambió. Nunca hace esperar al latido ni lo tumba: la sonda marcaría «sin servidor» con un ticket lento.
+ * hz:41d22374:D2 · C (founder, 9-dic): el DUEÑO cambia el texto del pie en el panel y la terminal lo imprime en 5 min o menos.
+ * Toda respuesta buena del latido (el bucle de 30 s, la sonda de 8 s y el de WorkManager) le avisa a la sesión, que vuelve a
+ * bajar el ticket a lo más cada 5 min. Nunca hace esperar al latido ni lo tumba: la sonda marcaría «sin servidor» con un
+ * ticket lento.
  */
-class HeartbeatRepositoryHuellaDelTicketTest {
+class HeartbeatRepositoryTicketDelNegocioTest {
     private val api = mockk<ApiService>()
     private val auth = mockk<AuthRepository>(relaxed = true)
     private val repo = HeartbeatRepository(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { auth })
@@ -36,42 +38,41 @@ class HeartbeatRepositoryHuellaDelTicketTest {
         networkInfo = NetworkInfo(NetworkType.WIFI, isMetered = false, isConnected = true, signalStrength = 4),
     )
 
-    private fun respuesta(huella: String?) = Response.success(
+    private val respuesta = Response.success(
         HeartbeatResponseDto(success = true, message = "OK", serverStatus = null, timestamp = "2026-12-09T06:00:00Z",
-            pendingCommands = null, forceUpdate = null, receiptVersion = huella),
+            pendingCommands = null, forceUpdate = null),
     )
 
-
     @Test
-    fun `D2 B la huella del latido llega a la sesion`() = runBlocking<Unit> {
-        coEvery { api.sendHeartbeat(any()) } returns respuesta("h1")
+    fun `D2 C cada latido bueno le avisa a la sesion`() = runBlocking<Unit> {
+        coEvery { api.sendHeartbeat(any()) } returns respuesta
         assertTrue(repo.sendHeartbeat(latido) is Result.Success)
-        coVerify(timeout = 2_000) { auth.alLatido("h1", any()) }
+        coVerify(timeout = 2_000) { auth.alLatido(any()) }
     }
 
     @Test
-    fun `P1 D2 B el latido no espera a que baje el ticket`() = runBlocking<Unit> {
+    fun `P1 D2 C el latido no espera a que baje el ticket`() = runBlocking<Unit> {
         val nunca = CompletableDeferred<Unit>()
-        coEvery { auth.alLatido(any(), any()) } coAnswers { nunca.await() } // un ticket que no termina de bajar
-        coEvery { api.sendHeartbeat(any()) } returns respuesta("h1")
+        coEvery { auth.alLatido(any()) } coAnswers { nunca.await() } // un ticket que no termina de bajar
+        coEvery { api.sendHeartbeat(any()) } returns respuesta
         val r = withTimeout(1_000) { repo.sendHeartbeat(latido) }
         assertTrue(r is Result.Success)
         nunca.complete(Unit)
     }
 
     @Test
-    fun `P1 D2 B si bajar el ticket truena, el latido sigue bien`() = runBlocking<Unit> {
-        coEvery { auth.alLatido(any(), any()) } throws IllegalStateException("base de la terminal")
-        coEvery { api.sendHeartbeat(any()) } returns respuesta("h1")
+    fun `P1 D2 C si bajar el ticket truena, el latido sigue bien`() = runBlocking<Unit> {
+        coEvery { auth.alLatido(any()) } throws IllegalStateException("base de la terminal")
+        coEvery { api.sendHeartbeat(any()) } returns respuesta
         assertTrue(repo.sendHeartbeat(latido) is Result.Success)
-        coVerify(timeout = 2_000) { auth.alLatido("h1", any()) }
+        coVerify(timeout = 2_000) { auth.alLatido(any()) }
     }
 
     @Test
-    fun `D2 B sin huella (SERVIDOR viejo) no se pide nada`() = runBlocking<Unit> {
-        coEvery { api.sendHeartbeat(any()) } returns respuesta(null)
-        assertTrue(repo.sendHeartbeat(latido) is Result.Success)
+    fun `D2 C con el latido rechazado no se pide el ticket`() = runBlocking<Unit> {
+        coEvery { api.sendHeartbeat(any()) } returns Response.error(500, "".toResponseBody(null))
+        assertTrue(repo.sendHeartbeat(latido) is Result.Error)
         Thread.sleep(200)
-        coVerify(exactly = 0) { auth.alLatido(any(), any()) }
+        coVerify(exactly = 0) { auth.alLatido(any()) }
     }
 }

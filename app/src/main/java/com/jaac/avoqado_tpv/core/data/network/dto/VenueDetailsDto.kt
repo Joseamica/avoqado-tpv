@@ -52,11 +52,6 @@ data class VenueDetailsDto(
      */
     @SerializedName("receiptLayout")
     val receiptLayout: JsonElement? = null,
-
-    // hz:41d22374:D2 · B (Codex r5 #2): la huella de ESTE ticket (`receiptInfo` + `receiptLayout`), la misma que anuncia el
-    // latido. La terminal recuerda la de lo que de verdad guardó, no la que anunció el latido. Un SERVIDOR viejo no la manda.
-    @SerializedName("receiptVersion")
-    val receiptVersion: String? = null,
 )
 
 /** D50: lo que la TPV lee del `receiptInfo`: el par fiscal del emisor principal. */

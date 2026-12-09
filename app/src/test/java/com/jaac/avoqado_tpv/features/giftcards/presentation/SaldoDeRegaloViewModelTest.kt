@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.giftcards.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
 import com.jaac.avoqado_tpv.features.giftcards.data.ConsultaDeSaldo
@@ -21,7 +22,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -50,7 +50,7 @@ class SaldoDeRegaloViewModelTest {
     }
 
     @After
-    fun tearDown() = Dispatchers.resetMain()
+    fun tearDown() = soltarMain()
 
     private fun vm() = SaldoDeRegaloViewModel(repo, despues).also { it.iniciar(apertura) }
 

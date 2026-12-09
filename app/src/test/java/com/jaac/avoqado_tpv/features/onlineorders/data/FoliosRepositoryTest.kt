@@ -3,8 +3,16 @@ package com.jaac.avoqado_tpv.features.onlineorders.data
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.DesenlaceDeGuardado
+import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
+import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -418,6 +426,290 @@ class FoliosRepositoryTest {
         assertThat(sinMarca.marca).isNull()
         assertThat(sinMarca.cerradoSinEntregar).isTrue()
         assertThat(sinMarca.message).isEqualTo(devuelto)
+    }
+
+    // endregion
+
+    // region Se prepara al llegar (guardados)
+
+    private fun cuerpoConGuardados(guardados: String, counts: String = """"counts":{"toPay":0,"toDeliver":0,"alLlegar":1}""", extra: String = "") =
+        """{"success":true,"data":{"serverTime":"2026-12-04T18:30:00.000Z","showTile":false,"pollSeconds":30,$counts,"toPay":[],"toDeliver":[],
+          "alLlegar":$guardados$extra}}"""
+
+    private val guardadoBueno = """{"guardadoId":"g1","folio":"W4K7","customerName":"Ana","total":84.5,
+        "lines":[{"name":"Café americano","quantity":2,"note":null,"modifiers":[{"name":"Leche","quantity":1}]}],
+        "valeHasta":"2026-12-05T18:00:00.000Z","abrimos":null,"createdAt":"2026-12-04T03:00:00.000Z","desenlace":null}"""
+
+    @Test
+    fun `cabeceraAlLlegarEnCadaLectura`() = runTest {
+        repeat(5) { server.enqueue(json(respuesta)) }
+
+        repo.listar("v1", puedeCobrar = true).getOrThrow()
+        repo.listar("v1", puedeCobrar = false).getOrThrow()
+        repo.cargarMas("v1", SeccionDeFolios.POR_PAGAR, "c1").getOrThrow()
+        repo.cargarMasAlLlegar("v1", "c2").getOrThrow()
+        repo.cargarMasAlLlegar("v1", "c2", q = "ana").getOrThrow()
+
+        repeat(5) { assertThat(server.takeRequest().getHeader("x-online-orders-al-llegar")).isEqualTo("1") }
+    }
+
+    @Test
+    fun `cargarMasAlLlegar pide la seccion alLlegar con cursor y busqueda`() = runTest {
+        server.enqueue(json(respuesta))
+        server.enqueue(json(respuesta))
+
+        repo.cargarMasAlLlegar("v1", cursor = "c2", q = "ana").getOrThrow()
+        repo.cargarMasAlLlegar("v1", cursor = null).getOrThrow()
+
+        val con = server.takeRequest().requestUrl!!
+        assertThat(con.queryParameter("section")).isEqualTo("alLlegar")
+        assertThat(con.queryParameter("cursor")).isEqualTo("c2")
+        assertThat(con.queryParameter("q")).isEqualTo("ana")
+        val sin = server.takeRequest().requestUrl!!
+        assertThat(sin.queryParameter("section")).isEqualTo("alLlegar")
+        assertThat(sin.queryParameter("cursor")).isNull()
+        assertThat(sin.queryParameter("q")).isNull()
+    }
+
+    @Test
+    fun `leeLaSeccionAlLlegar`() = runTest {
+        server.enqueue(
+            json(
+                cuerpoConGuardados(
+                    "[$guardadoBueno]",
+                    counts = """"counts":{"toPay":0,"toDeliver":0,"alLlegar":3,"alLlegarCoincidencias":1}""",
+                    extra = ""","nextCursors":{"toPay":null,"toDeliver":null,"alLlegar":"cur9"}""",
+                ),
+            ),
+        )
+
+        val pagina = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        val g = pagina.alLlegar.single()
+        assertThat(g.guardadoId).isEqualTo("g1")
+        assertThat(g.folio).isEqualTo("W4K7")
+        assertThat(g.nombre).isEqualTo("Ana")
+        assertThat(g.total).isEqualTo(BigDecimal("84.50"))
+        assertThat(g.productos.single().nombre).isEqualTo("Café americano")
+        assertThat(g.productos.single().cantidad).isEqualTo(2)
+        assertThat(g.productos.single().extras.single().nombre).isEqualTo("Leche")
+        assertThat(g.valeHasta?.toString()).isEqualTo("2026-12-05T18:00:00Z")
+        assertThat(g.abrimos).isNull()
+        assertThat(g.creadoEn?.toString()).isEqualTo("2026-12-04T03:00:00Z")
+        assertThat(g.desenlace).isNull()
+        assertThat(pagina.conteo.alLlegar).isEqualTo(3)
+        assertThat(pagina.conteo.alLlegarCoincidencias).isEqualTo(1)
+        assertThat(pagina.siguienteAlLlegar).isEqualTo("cur9")
+    }
+
+    @Test
+    fun `listaSinAlLlegarEsSeccionVacia`() = runTest {
+        server.enqueue(json(respuesta))
+        server.enqueue(json("""{"success":true,"data":{"showTile":true,"counts":{"toPay":0,"toDeliver":0},"toPay":[],"toDeliver":[],"alLlegar":null}}"""))
+
+        val viejo = repo.listar("v1", puedeCobrar = true).getOrThrow()
+        val nulo = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        for (p in listOf(viejo, nulo)) {
+            assertThat(p.alLlegar).isEmpty()
+            assertThat(p.conteo.alLlegar).isEqualTo(0)
+            assertThat(p.conteo.alLlegarCoincidencias).isNull()
+            assertThat(p.siguienteAlLlegar).isNull()
+        }
+    }
+
+    @Test
+    fun `guardadoRaroSeDescartaSinTumbarLaLista`() = runTest {
+        val sinId = """{"guardadoId":null,"folio":"X1","total":10,"lines":[]}"""
+        val sinFolio = """{"guardadoId":"g2","folio":null,"total":10,"lines":[]}"""
+        val desenlaceNuevo = """{"guardadoId":"g3","folio":"X3","total":10,"lines":[],"desenlace":"OTRO"}"""
+        val totalRaro = """{"guardadoId":"g4","folio":"X4","total":"mucho","lines":[]}"""
+        val vencido = """{"guardadoId":"g5","folio":"X5","total":10,"lines":[],"desenlace":"VENCIDO"}"""
+        val cancelado = """{"guardadoId":"g6","folio":"X6","total":10,"lines":[],"desenlace":"CANCELADO"}"""
+        server.enqueue(json(cuerpoConGuardados("[null,$sinId,$sinFolio,$desenlaceNuevo,$totalRaro,$guardadoBueno,$vencido,$cancelado]")))
+
+        val pagina = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        assertThat(pagina.alLlegar.map { it.guardadoId }).containsExactly("g1", "g5", "g6").inOrder()
+        assertThat(pagina.alLlegar.map { it.desenlace })
+            .containsExactly(null, DesenlaceDeGuardado.VENCIDO, DesenlaceDeGuardado.CANCELADO).inOrder()
+    }
+
+    @Test
+    fun `nombresNulosNoTumbanLaTarjeta`() = runTest {
+        val g = """{"guardadoId":"g1","folio":"W4K7","customerName":null,"total":20,
+            "lines":[{"name":null,"quantity":1,"modifiers":[]},
+                     {"name":"Pan","quantity":1,"modifiers":[{"name":null,"quantity":1},{"name":"Miel","quantity":1}]}]}"""
+        server.enqueue(json(cuerpoConGuardados("[$g]")))
+
+        val tarjeta = repo.listar("v1", puedeCobrar = false).getOrThrow().alLlegar.single()
+
+        assertThat(tarjeta.nombre).isNull()
+        assertThat(tarjeta.productos[0].nombre).isEqualTo(TextosPorPagar.PRODUCTO_NO_DISPONIBLE)
+        assertThat(tarjeta.productos[1].extras.map { it.nombre }).containsExactly("Miel")
+    }
+
+    private fun yaLlegoJson(data: String) = json("""{"success":true,"data":$data}""")
+
+    @Test
+    fun `yaLlegoOkAbreCobro`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":true}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","folio":"W4K7"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1"}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7"))
+        val pedida = server.takeRequest()
+        assertThat(pedida.method).isEqualTo("POST")
+        assertThat(pedida.requestUrl!!.encodedPath).isEqualTo("/api/v1/tpv/venues/v1/online-orders/guardados/g1/ya-llego")
+        assertThat(pedida.body.readUtf8()).isEqualTo("{}")
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = true))
+        // Un OK sin cuenta o sin folio nunca invita a cobrar como venta nueva.
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+    }
+
+    @Test
+    fun `yaLlegoRepetido`() = runTest {
+        fun ya(estado: String?, orderId: String? = "o1") = yaLlegoJson(
+            """{"outcome":"YA_LLEGO",${orderId?.let { """"orderId":"$it",""" } ?: ""}"folio":"W4K7"${estado?.let { ""","estadoFolio":"$it"""" } ?: ""}}""",
+        )
+        listOf(ya("POR_PAGAR"), ya("POR_ENTREGAR"), ya("ENTREGADO"), ya("CANCELADO"), ya("POR_PAGAR", orderId = null), ya(null), ya("NUEVO"))
+            .forEach { server.enqueue(it) }
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7"))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.YaEntregado)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SeCancelo)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+    }
+
+    @Test
+    fun `desenlacesSinOrden`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"CANCELADO"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"VENCIDO"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"PRODUCTO_NO_DISPONIBLE"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"PRODUCTO_NO_DISPONIBLE","productos":[]}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"PRODUCTO_NO_DISPONIBLE","productos":["Café americano","Pan"]}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SeCancelo)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Vencido)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.NoDisponible(emptyList()))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.NoDisponible(emptyList()))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.NoDisponible(listOf("Café americano", "Pan")))
+    }
+
+    @Test
+    fun `cambioDeTotalLeeAntesAhoraYQuitar`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00","ahora":"90.00","quitar":["PUNTOS"]}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00","ahora":"90.00","quitar":[],"motivo":"FICHA_INACTIVA"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"CAMBIO_DE_TOTAL","antes":"84.00"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"CAMBIO_DE_TOTAL","ahora":"90.00"}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.CambioDeTotal("84.00", "90.00", emptyList(), true))
+        // Sin antes o ahora no hay qué aceptar: nunca se inventa un total.
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+    }
+
+    @Test
+    fun `reenvioConTotalAceptado`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+
+        repo.yaLlego("v1", "g1", totalAceptado = "90.00", quitar = listOf("PUNTOS"))
+
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("""{"totalAceptado":"90.00","quitarBeneficios":["PUNTOS"]}""")
+    }
+
+    @Test
+    fun `outcomeDesconocido`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"OTRO"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"NO_SE_PUEDE_CONVERTIR","motivo":"PLAN_NUEVO"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"NO_SE_PUEDE_CONVERTIR"}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":null}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.NoSePuede)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.NoSePuede)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+    }
+
+    @Test
+    fun `guardadoNoEncontrado`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json").setBody("""{"success":false,"code":"GUARDADO_NOT_FOUND"}"""))
+        server.enqueue(MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json").setBody("""{"success":false,"code":"GUARDADO_NOT_FOUND"}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.YaNoEsta)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.YA_NO_ESTA)
+    }
+
+    @Test
+    fun `yaLlegoConTiempoAgotadoEsSinRespuesta`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("bad gateway"))
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("no es json"))
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("""{"success":true}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinRespuesta)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinRespuesta)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinRespuesta)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinRespuesta)
+    }
+
+    @Test
+    fun `cuatrocientosTresRealEsSinPermiso`() = runTest {
+        fun prohibido(extra: String) = MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+            .setBody("""{"error":"Forbidden","message":"Permission 'orders:update' required","required":"orders:update","userRole":"CASHIER"$extra}""")
+        server.enqueue(prohibido(""))
+        server.enqueue(prohibido(",\"overridable\":false"))
+        server.enqueue(
+            MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"Forbidden","message":"Permission 'payments:create' required","required":"payments:create","overridable":true}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(403))
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody("""{"success":false,"message":"Cuerpo inválido","error":"Bad Request"}"""))
+
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.SinPermiso)
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Rechazo("Cuerpo inválido"))
+    }
+
+    @Test
+    fun `cancelarGuardadoTabla`() = runTest {
+        listOf("CANCELADO", "CANCELADO_POR_CLIENTA", "YA_LLEGO", "VENCIDO", "OTRO").forEach { server.enqueue(yaLlegoJson("""{"outcome":"$it"}""")) }
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(
+            MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"Forbidden","message":"Permission 'orders:cancel-unpaid' required","required":"orders:cancel-unpaid"}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody("""{"message":"no"}"""))
+
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.CANCELADO)
+        val pedida = server.takeRequest()
+        assertThat(pedida.method).isEqualTo("POST")
+        assertThat(pedida.requestUrl!!.encodedPath).isEqualTo("/api/v1/tpv/venues/v1/online-orders/guardados/g1/cancel")
+        assertThat(pedida.body.readUtf8()).isEqualTo("{}")
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.CANCELADO_POR_CLIENTA)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.YA_LLEGO)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.VENCIDO)
+        // Un desenlace que esta versión no conoce no se da por cancelado: se pide revisar.
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_RESPUESTA)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_RESPUESTA)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.SIN_PERMISO)
+        assertThat(repo.cancelarGuardado("v1", "g1")).isEqualTo(ResultadoCancelarGuardado.RECHAZO)
+    }
+
+    @Test
+    fun `hayAlLlegarMiraLaListaYElConteo`() {
+        assertThat(hayAlLlegar(EstadoDeFolios())).isFalse()
+        assertThat(hayAlLlegar(EstadoDeFolios(counts = ConteoDeFolios(alLlegar = 2)))).isTrue()
+        val g = Guardado("g1", "W4K7", null, BigDecimal("10.00"), emptyList(), null, null, null, DesenlaceDeGuardado.VENCIDO)
+        assertThat(hayAlLlegar(EstadoDeFolios(alLlegar = listOf(g)))).isTrue()
     }
 
     // endregion

@@ -173,6 +173,63 @@ class TablesRepositoryPhase1ActionsTest {
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
     }
 
+    // D2 (hz:2a215c44:D2): el reenvío del SERVIDOR sólo sabe APLICAR descuentos de TODA la cuenta; de uno de producto, categoría,
+    // grupo o 2x1 sólo contesta «ya está» si al reenviarlo la cuenta ya lo trae (hz:6d7988af:D3). Encolado sin red decía «guardado» y al volver la red
+    // salía en «Acciones rechazadas». Ahora se sigue encolando (su fila frena el cobro hasta que se resuelve, Codex r2 #1) y la
+    // pantalla dice que no se pudo confirmar y que revise la cuenta (Codex r8: pudo haber llegado), no «guardado».
+    @Test
+    fun d2_sin_red_un_descuento_que_no_es_de_cuenta_se_encola_y_avisa_que_no_se_pudo_confirmar() = runTest {
+        coEvery { api.applyDiscount(venueId, orderId, any()) } throws IOException("sin red")
+        val payloadSlot = slot<JsonObject>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, capture(payloadSlot), any()) } returns "intent-id"
+
+        val result = repo.applyDiscount(venueId, orderId, "d2", deCuenta = false)
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.ScopedDiscountRequiresConnectionException::class.java)
+        assertThat(result.exceptionOrNull()?.message)
+            .isEqualTo("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
+        assertThat(payloadSlot.captured["discountId"].asString).isEqualTo("d2")
+    }
+
+    @Test
+    fun d2_sin_red_un_descuento_de_toda_la_cuenta_se_sigue_dando_por_guardado() = runTest {
+        coEvery { api.applyDiscount(venueId, orderId, any()) } throws IOException("sin red")
+        val payloadSlot = slot<JsonObject>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, capture(payloadSlot), any()) } returns "intent-id"
+
+        val result = repo.applyDiscount(venueId, orderId, "d1", deCuenta = true)
+
+        assertThat(result.getOrThrow().queued).isTrue()
+        assertThat(payloadSlot.captured["discountId"].asString).isEqualTo("d1")
+    }
+
+    @Test
+    fun d2_un_rechazo_del_servidor_de_un_descuento_que_no_es_de_cuenta_sigue_siendo_el_rechazo() = runTest {
+        coEvery { api.applyDiscount(venueId, orderId, any()) } returns errorResponse<ApplyDiscountResponse>(400)
+
+        val result = repo.applyDiscount(venueId, orderId, "d2", deCuenta = false)
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(BackendHttpException::class.java)
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun d2_la_lista_dice_cuales_son_de_toda_la_cuenta_y_sin_ambito_cuenta_como_de_cuenta() = runTest {
+        coEvery { api.getAvailableDiscounts(venueId, orderId) } returns disponibles(
+            """{"success":true,"count":5,"data":[
+              {"id":"d1","name":"10 % la cuenta","type":"PERCENTAGE","value":10,"scope":"ORDER","requiresApproval":false,"estimatedSavings":45},
+              {"id":"d2","name":"Bebidas 20 %","type":"PERCENTAGE","value":20,"scope":"CATEGORY","requiresApproval":false,"estimatedSavings":9},
+              {"id":"d3","name":"Pastel","type":"FIXED_AMOUNT","value":30,"scope":"ITEM","requiresApproval":false,"estimatedSavings":30},
+              {"id":"d4","name":"Socios","type":"PERCENTAGE","value":5,"scope":"CUSTOMER_GROUP","requiresApproval":false,"estimatedSavings":22.5},
+              {"id":"d5","name":"Servidor viejo","type":"PERCENTAGE","value":5,"requiresApproval":false,"estimatedSavings":22.5}
+            ]}""",
+        )
+
+        val lista = repo.getAvailableDiscounts(venueId, orderId).getOrThrow()
+
+        assertThat(lista.map { it.deCuenta }).containsExactly(true, false, false, false, true).inOrder()
+    }
+
     @Test
     fun getAvailableDiscounts_mapea_el_dto_completo_a_dominio() = runTest {
         coEvery { api.getAvailableDiscounts(venueId, orderId) } returns Response.success(

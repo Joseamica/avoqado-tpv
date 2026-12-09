@@ -7,7 +7,18 @@ import java.math.BigDecimal
  * (`order-table.tpv.controller.ts::applyServiceCharge`, delega en
  * `service-charge.mobile.service.ts::applyServiceCharge`). Body: `{ serviceChargeId }`.
  */
-data class ApplyServiceChargeRequest(val serviceChargeId: String)
+data class ApplyServiceChargeRequest(
+    val serviceChargeId: String,
+    /**
+     * hz:6d7988af:D4, la misma llave: la llave del toque. El SERVIDOR guarda su recibo y, si este POST entró y se perdió la
+     * respuesta, el reenvío de la cola (encolado con ESTE id) no vuelve a poner el cargo. `null` no viaja: Gson omite los nulos
+     * (el convertidor no lleva `serializeNulls`) y el SERVIDOR rechaza un `httpOperation: null`.
+     */
+    val httpOperation: HttpOperationToken? = null,
+)
+
+/** La llave de una operación (`{ version: 1, id, deviceId }`, UUID los dos), la misma forma que manda el POS. */
+data class HttpOperationToken(val version: Int = 1, val id: String, val deviceId: String)
 
 /** `{ success, data: { subtotal, discountAmount, serviceChargeAmount, total, version } }`. */
 data class ApplyServiceChargeResponse(
@@ -131,7 +142,8 @@ data class AvailableDiscountDto(
     /** PERCENTAGE | FIXED_AMOUNT | COMP (Prisma `DiscountType`). */
     val type: String = "FIXED_AMOUNT",
     val value: BigDecimal = BigDecimal.ZERO,
-    val scope: String = "ORDER",
+    /** ORDER | ITEM | CATEGORY | CUSTOMER_GROUP | QUANTITY… (Prisma `DiscountScope`). Nulable: Gson no pone el default si falta (D2). */
+    val scope: String? = "ORDER",
     val description: String? = null,
     val isAutomatic: Boolean = false,
     val requiresApproval: Boolean = false,

@@ -1308,7 +1308,16 @@ class CheckoutViewModel @Inject constructor(
         capturarReferido(orderId = order.id)
         // D5 (Codex r1 #7): con cupón manda el total del SERVIDOR, que acepta un centavo de redondeo: ése se cobra, y sólo es cortesía si
         // allá quedó en $0 (si no, la cuenta se quedaba debiendo $0.01 con la pantalla diciendo «completada»).
-        val totalDelServidor = order.total.takeIf { current.couponCode != null }
+        // hz:5fad4f26:D14: sin cupón pasa lo mismo (descuento del cliente que el dueño cambió con el carrito abierto, descuento libre,
+        // precio): la terminal cobraba $134.99 de una orden de $135.00. Ahí manda lo que la orden debe (`remainingBalance`) sólo si está a
+        // un centavo de la pantalla y no es un $0 que la pantalla no ve; en cualquier otro caso, lo de la pantalla, como antes (Codex D14
+        // r2: un saldo lejano sólo sale de un reintento sobre una orden que otro cambió, y ahí no se adivina). La pantalla de pago ya
+        // enseña este importe antes de cobrar.
+        val totalDelServidor = if (current.couponCode != null) {
+            order.total
+        } else {
+            totalDelServidorParaCobrar(order.remainingBalance, current.totalCents)
+        }
         val gratis = totalDelServidor?.let { it.signum() == 0 } ?: (current.totalCents == 0)
         val importe = totalDelServidor?.toPlainString() ?: amountPesos
         return Result.success(
@@ -1851,3 +1860,19 @@ private fun Discount.toSaved(): SavedDiscount = SavedDiscount(
 
 /** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."
+
+/**
+ * hz:5fad4f26:D14 · Lo que se cobra de una orden recién creada SIN cupón: lo que el SERVIDOR dice que la orden debe, si está a un centavo o
+ * menos de lo que calculó la terminal (lo único que el SERVIDOR acepta) y no es un $0 que la pantalla no ve. Si no, `null` y se cobra lo
+ * de la pantalla, exactamente como antes: un saldo lejano, o $0 contra una pantalla que cobra, sólo sale de un reintento sobre una orden
+ * que otro cambió o pagó, o de una respuesta rara, y nunca se anuncia como cortesía por eso.
+ */
+internal fun totalDelServidorParaCobrar(totalDelServidor: BigDecimal, totalDeLaPantallaCents: Int): BigDecimal? {
+    val centavos = runCatching { totalDelServidor.setScale(2, java.math.RoundingMode.HALF_UP).movePointRight(2).longValueExact() }
+        .getOrNull() ?: return null
+    val cerca = centavos >= 0 && kotlin.math.abs(centavos - totalDeLaPantallaCents) <= 1
+    // $0 del SERVIDOR contra una pantalla que cobra puede ser una orden que otro ya pagó: ahí no se anuncia cortesía (Codex D14 r2 #2).
+    // Al revés ($0.01 del SERVIDOR contra una pantalla en $0) la orden sí lo debe y se cobra, como con cupón (D5).
+    val ceroQueLaPantallaNoVe = centavos == 0L && totalDeLaPantallaCents != 0
+    return totalDelServidor.takeIf { cerca && !ceroQueLaPantallaNoVe }
+}

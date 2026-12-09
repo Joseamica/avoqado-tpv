@@ -71,6 +71,16 @@ class PermissionsRepositoryTest {
         assertThat(repo.hasPermission(PERMISO)).isFalse()
     }
 
+    @Test fun `D8 - la ultima lista guardada es la de ESTA sesion, sin red y aunque ya caduco`() = runTest {
+        coEvery { api.getStaffPermissions() } returns listaDe("staff-A", permisos = listOf("menu:read"))
+        repo.getPermissions(forceRefresh = true)
+        guardado["permissions_cache_timestamp"] = 0L   // caducada
+
+        assertThat(repo.ultimaListaGuardada()).containsExactly("menu:read")
+        staffDeLaSesion = "staff-B"
+        assertThat(repo.ultimaListaGuardada()).isNull()   // nunca la de otra persona
+    }
+
     @Test fun `r8 P1-3 - tampoco sirve la lista de la MISMA persona en OTRO negocio`() = runTest {
         coEvery { api.getStaffPermissions() } returns listaDe("staff-A", venueId = "v1")
         repo.getPermissions(forceRefresh = true)

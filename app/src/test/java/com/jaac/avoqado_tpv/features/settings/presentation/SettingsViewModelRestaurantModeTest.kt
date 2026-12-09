@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.settings.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.manager.KioskModeManager
@@ -23,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -102,7 +102,7 @@ class SettingsViewModelRestaurantModeTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     @Test

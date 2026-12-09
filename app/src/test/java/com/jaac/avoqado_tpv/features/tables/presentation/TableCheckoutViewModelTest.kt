@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.tables.data.CAMBIOS_SIN_SINCRONIZAR
@@ -38,7 +39,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -99,7 +99,7 @@ class TableCheckoutViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun createViewModel(saldo: SaldoDeMesaSinRed = SaldoDeMesaSinRed(syncOutbox)): TableCheckoutViewModel = TableCheckoutViewModel(
@@ -1111,6 +1111,93 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.notice).contains("Sin conexión")
         assertThat(viewModel.state.value.errorMessage).isNull()
         coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d1") }
+    }
+
+    // D2 (hz:2a215c44:D2): un descuento de categoría sin red ya no dice «guardado»: dice que no se pudo confirmar y que revise la cuenta.
+    @Test
+    fun d2_un_descuento_que_no_es_de_cuenta_sin_red_dice_que_no_se_pudo_confirmar_y_no_guardado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        coEvery { repository.getAvailableDiscounts(venueId, "orden-1") } returns Result.success(
+            listOf(
+                AvailableDiscount(
+                    id = "d2", name = "Bebidas 20 %", type = "PERCENTAGE", value = BigDecimal("20"),
+                    requiresApproval = false, estimatedSavings = BigDecimal("9.00"), deCuenta = false,
+                ),
+            ),
+        )
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d2", false) } returns
+            Result.failure(TablesRepository.ScopedDiscountRequiresConnectionException())
+        val viewModel = createViewModel()
+        viewModel.loadAvailableDiscounts()
+
+        viewModel.applyDiscount("d2")
+        // Codex r3 #3: la fila nueva de la cola dispara una relectura; si contesta, el aviso no se borra antes de verse.
+        viewModel.loadCheck()
+
+        // Codex r3 #3, r4, r5, r6: el aviso se queda en el pie (no es pasajero) hasta «Entendido»; abrir otra vez la lista no lo borra.
+        assertThat(viewModel.state.value.descuentoSinConexion)
+            .isEqualTo("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
+        assertThat(viewModel.state.value.notice ?: "").doesNotContain("guardado")
+        assertThat(viewModel.state.value.errorMessage).isNull()
+        coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d2", false) }
+        viewModel.loadAvailableDiscounts()
+        assertThat(viewModel.state.value.descuentoSinConexion).isNotNull()
+
+        viewModel.cerrarAvisoDelDescuento()
+
+        assertThat(viewModel.state.value.descuentoSinConexion).isNull()
+    }
+
+    @Test
+    fun D1_con_el_descuento_guardandose_atras_no_sale_de_cobrar_y_dice_que_espere() = runTest {
+        // hz:518a5782:D1 «A»: la hoja ya se cerró; el MESERO toca «atrás» en la cuenta mientras el descuento sigue en camino.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        val viewModel = createViewModel()
+        viewModel.applyDiscount("d1")
+
+        assertThat(viewModel.puedeSalir()).isFalse()
+        assertThat(viewModel.state.value.notice).isEqualTo(ESPERA_AL_GUARDAR)
+
+        enCamino.complete(Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("20.00"), newOrderTotal = BigDecimal("80.00"))))
+        assertThat(viewModel.puedeSalir()).isTrue()
+    }
+
+    @Test
+    fun D1_si_el_guardado_tarda_mas_del_tope_atras_ya_deja_salir() = runTest {
+        // Codex r3 #2: con red mala la petición tarda más de lo prometido; el MESERO no se queda atrapado en «Cobrar».
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        val enCamino = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.DiscountOutcome>>()
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } coAnswers { enCamino.await() }
+        val viewModel = createViewModel()
+        var ahora = 1_000L
+        viewModel.reloj = { ahora }
+        viewModel.applyDiscount("d1")
+
+        assertThat(viewModel.puedeSalir()).isFalse()
+        ahora += TOPE_DE_ESPERA_AL_GUARDAR_MS - 1
+        assertThat(viewModel.puedeSalir()).isFalse()
+        ahora += 1
+        assertThat(viewModel.puedeSalir()).isTrue()
+        enCamino.complete(Result.success(TablesRepository.DiscountOutcome(queued = false, amount = null, newOrderTotal = null)))
+    }
+
+    @Test
+    fun D1_sin_nada_guardandose_atras_sale_como_siempre() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.puedeSalir()).isTrue()
+        assertThat(viewModel.state.value.notice).isNull()
     }
 
     @Test

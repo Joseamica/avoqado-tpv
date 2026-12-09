@@ -516,7 +516,9 @@ sealed class PaymentState {
     data object Printing : PaymentState()
     data class PrintError(
         val message: String,
-        val previousState: Success  // Return to success state after error
+        val previousState: Success,  // Return to success state after error
+        /** D19: el aviso salió del RECIBO (no de la comanda): «Reintentar impresión» vuelve a imprimir ese recibo. */
+        val deRecibo: Boolean = false,
     ) : PaymentState()
 
     // 📸 Step 4: Sale Verification (for retail/telecomunicaciones venues)

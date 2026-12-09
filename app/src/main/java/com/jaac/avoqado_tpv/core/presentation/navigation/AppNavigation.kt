@@ -502,6 +502,11 @@ fun AppNavigation(
     }
     val recordAngelPayRefundUseCase = remember { kioskEntryPoint.recordAngelPayRefundUseCase() }
     val paymentStateProvider = remember { kioskEntryPoint.paymentStateProvider() }
+    // hz:b0c28cec:D20: el salto al PIN aplazado mientras la cajera ve el resultado de su cobro (marca de [SalidaAlPin.yaSalio]).
+    // Codex r4 #4: `rememberSaveable` para que una actividad recreada (mismo proceso) no olvide que debe ir al PIN.
+    var salidaAlPinPendiente by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    // Codex r6 #1: el tope se guarda como hora límite (reloj desde el arranque), no se reinicia al recrear la actividad.
+    var salidaAlPinVence by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0L) }
     val lockScreenManager = remember { kioskEntryPoint.lockScreenManager() }
     val maintenanceManager = remember { kioskEntryPoint.maintenanceManager() }
     val autorizacionDeGerente = remember { kioskEntryPoint.autorizacionDeGerente() }
@@ -559,6 +564,8 @@ fun AppNavigation(
                 currentVenueId = { secureStorage.getVenueId() },
                 // D669: bloqueada o en mantenimiento desde Avoqado, el cobro del POS no se reclama ni abre el lector.
                 motivoDelCandado = {
+                    // D20: con la sesión ya cerrada y la cajera viendo su resultado, nada nuevo: ni un cobro del POS encima.
+                    (if (salidaAlPinPendiente != null) SalidaAlPin.MOTIVO_SIN_SESION else null) ?:
                     com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos.motivoDelCandado(
                         bloqueada = lockScreenManager.isCurrentlyLocked(),
                         enMantenimiento = maintenanceManager.isCurrentlyInMaintenance(),
@@ -593,6 +600,17 @@ fun AppNavigation(
                     return@collect
                 }
                 com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentAdmission.READY -> Unit
+            }
+            // D20 (Codex r4 #2, r5 #2): la sesión pudo morir durante la admisión (espera a la base y al lector): no se abre
+            // encima del resultado que la cajera está viendo. Ya reclamada y sin SDK: se contesta.
+            // También si ya está en el PIN (sin sesión): no se abre un cobro encima. Sólo la PAX (A1).
+            if (salidaAlPinPendiente != null || (com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK && !secureStorage.isAuthenticated())) {
+                rejectRemotePaymentBeforeAuthorization(
+                    socketManager = socketManager,
+                    requestId = durableRequestId,
+                    errorMessage = "En la terminal: ${SalidaAlPin.MOTIVO_SIN_SESION}",
+                )
+                return@collect
             }
 
             val currentRoute = navController.currentBackStackEntry?.destination?.route
@@ -715,6 +733,12 @@ fun AppNavigation(
                 Timber.w("↩️ [Refund] Ignorada — hay un cobro en curso (paymentId=${request.paymentId})")
                 return@collect
             }
+            // D20 (Codex r6 #2): con la sesión cerrada y la cajera viendo su resultado, nada se abre encima (va al PIN al salir).
+            if (salidaAlPinPendiente != null) {
+                Timber.w("↩️ [Refund] Ignorada — la sesión se cerró y la cajera ve el resultado de su cobro (paymentId=${request.paymentId})")
+                return@collect
+            }
+
             // D669 (Codex r1 #2): `HomeViewModel` ya la rechaza con candado, pero un LOCK que se estaba aplicando al llegar termina
             // antes de este punto (`beginAction` lo espera). Con candado no se abre nada; el `opened` que ya salió es el límite declarado.
             com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos.motivoDelCandado(
@@ -736,6 +760,22 @@ fun AppNavigation(
     // 🔐 GLOBAL SESSION EXPIRATION LISTENER
     // Observes session events from TokenAuthenticator and navigates accordingly
     // NOTE: Placed AFTER kiosk mode observation so we can exit kiosk mode if needed
+    LaunchedEffect(salidaAlPinPendiente) {
+        val marca = salidaAlPinPendiente ?: return@LaunchedEffect
+        // Tope: un resultado que nunca llega (el SDK no regresa) o una cajera que se fue no dejan la terminal sin PIN.
+        // Codex r7 #3: la espera de una corrutina se pausa si la PAX duerme; el reloj desde el arranque no. Se revisa cada 30 s.
+        val reloj = kotlinx.coroutines.flow.flow {
+            while (true) { emit(android.os.SystemClock.elapsedRealtime() >= salidaAlPinVence); kotlinx.coroutines.delay(SalidaAlPin.REVISION_MS) }
+        }
+        kotlinx.coroutines.flow.combine(paymentStateProvider.retencion, navController.currentBackStackEntryFlow, reloj) { retencion, entrada, vencio ->
+            vencio || SalidaAlPin.yaSalio(entrada.destination.route, retencion, marca)
+        }.first { it }
+        Timber.w("🚪 [AppNavigation] D20: la cajera salió del resultado de su cobro - ahora sí, al PIN")
+        salidaAlPinPendiente = null
+        if (navController.currentBackStackEntry?.destination?.route != NavRoute.Login.route) {
+            navController.navigate(NavRoute.Login.route) { popUpTo(0) { inclusive = true } }
+        }
+    }
     LaunchedEffect(Unit) {
         sessionManager.sessionEvents.collect { event ->
             when (event) {
@@ -753,7 +793,15 @@ fun AppNavigation(
                         // This prevents race condition where LoginViewModel is recreated
                         // and loses VenueNotOperational state (e.g., venue suspended error)
                         val currentRoute = navController.currentBackStackEntry?.destination?.route
-                        if (currentRoute != NavRoute.Login.route) {
+                        val retencion = paymentStateProvider.retencion.value
+                        if (salidaAlPinPendiente != null) {
+                            Timber.d("🔐 [AppNavigation] D20: otro Expired con la salida al PIN ya aplazada - se ignora")
+                        } else if (SalidaAlPin.aplazar(currentRoute, kiosco = false, retencion = retencion)) {
+                            // hz:b0c28cec:D20: la tarjeta ya está en el banco o su resultado a la vista: la cajera lo ve y sale ella.
+                            Timber.w("🚪 [AppNavigation] D20: sesión expirada con un cobro en pantalla - el PIN espera a que salga")
+                            salidaAlPinVence = android.os.SystemClock.elapsedRealtime() + SalidaAlPin.TOPE_MS
+                            salidaAlPinPendiente = retencion.vecesSoltada
+                        } else if (currentRoute != NavRoute.Login.route) {
                             Timber.w("🚪 [AppNavigation] Session expired - navigating to Login")
                             navController.navigate(NavRoute.Login.route) {
                                 popUpTo(0) { inclusive = true } // Clear entire back stack
@@ -768,6 +816,8 @@ fun AppNavigation(
                     autorizacionDeGerente.cancelarTodo()
                 }
                 is SessionEvent.TerminalDeactivated -> {
+                    salidaAlPinPendiente = null // D20: la desactivación no espera a nadie
+
                     // 🥝 If in kiosk mode, exit it first before navigating
                     // The navController in kiosk mode uses KioskNavigation's NavHost
                     // which doesn't have Activation route, causing crash
@@ -1649,11 +1699,12 @@ fun AppNavigation(
         composable(NavRoute.PorPagar.route) { porPagarEntry ->
             val porPagarViewModel: com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel = hiltViewModel()
             // Volvió de un cobro que terminó: se ve la lista (el folio ya pasó a «Por entregar»), no el folio cobrado.
-            // Suspende hasta abrir el cobro: «Cobrar» sigue ocupado mientras se prepara el lector.
-            val abrirCobroDelFolio: suspend (com.jaac.avoqado_tpv.features.onlineorders.presentation.AperturaDeCobro) -> Unit = abrir@{ apertura ->
-                    if (!awaitPaxPaymentReady(context, initializationManager, "Folio payment")) return@abrir
+            // Suspende hasta abrir el cobro: «Cobrar» sigue ocupado mientras se prepara el lector. true = la pantalla de cobro SÍ se abrió
+            // (si el lector no se inicializó, «Ya llegó» avisa que no se pudo confirmar).
+            val abrirCobroDelFolio: suspend (com.jaac.avoqado_tpv.features.onlineorders.presentation.AperturaDeCobro) -> Boolean = abrir@{ apertura ->
+                    if (!awaitPaxPaymentReady(context, initializationManager, "Folio payment")) return@abrir false
                     // Un segundo toque mientras se preparaba el lector no abre otro cobro.
-                    if (navController.currentDestination?.route != NavRoute.PorPagar.route) return@abrir
+                    if (navController.currentDestination?.route != NavRoute.PorPagar.route) return@abrir false
                     navController.currentBackStackEntry?.savedStateHandle?.let { handle ->
                         clearPaymentArgs(handle)
                         handle["initialAmount"] = apertura.initialAmount
@@ -1666,12 +1717,13 @@ fun AppNavigation(
                     }
                     Timber.d("🧾 [Folios] Cobro del folio ${apertura.orderNumber}: falta ${apertura.initialAmount} | nexgo=${isAppToAppPayment()}")
                     navController.navigate(getPaymentRoute())
+                    true
             }
             LaunchedEffect(Unit) {
                 if (porPagarEntry.savedStateHandle.remove<Boolean>(FOLIO_COBRADO) == true) porPagarViewModel.cobroTerminado()
                 // Parte 2 (mockup 2e·3): el saldo no alcanzó; se abre el cobro de siempre por lo que falta AHORA (se relee el folio).
                 porPagarEntry.savedStateHandle.remove<Long>(COBRAR_RESTO_CON_SALDO)?.let { pagado ->
-                    porPagarViewModel.cobrarResto(pagado, abrirCobroDelFolio)
+                    porPagarViewModel.cobrarResto(pagado) { abrirCobroDelFolio(it) }
                 }
             }
             com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarScreen(
@@ -1919,7 +1971,9 @@ fun AppNavigation(
             // 🔐 SECURITY: Require authentication before processing payments
             // This prevents payments without backend recording (Blumon succeeds, but no receipt)
             LaunchedEffect(Unit) {
-                if (!secureStorage.isAuthenticated()) {
+                // D20: con la salida al PIN aplazada (Android recreó la pantalla con el «Aprobado» a la vista), el PIN lo pone
+                // la salida pendiente cuando la cajera sale del resultado, no esta revisión.
+                if (!secureStorage.isAuthenticated() && salidaAlPinPendiente == null) {
                     Timber.w("⚠️ [Payment] User not authenticated - redirecting to login")
                     navController.navigate(NavRoute.Login.route) {
                         popUpTo(NavRoute.Home.route) { inclusive = false }
@@ -2103,6 +2157,7 @@ fun AppNavigation(
 
             PaymentScreen(
                 viewModel = pagoVm,
+                sesionCerrada = salidaAlPinPendiente != null,
                 initialAmount = initialAmount,
                 orderId = orderId,
                 orderNumber = orderNumber,
@@ -2221,15 +2276,24 @@ fun AppNavigation(
                             entrada = backStackEntry,
                             liberar = {
                                 val venueId = secureStorage.getVenueId()
-                                if (venueId != null && sesionDelCobro != null) {
+                                // D20: sin sesión, pedirlo sólo daría 401 (y un 401 no se encola). El SERVIDOR libera la mesa
+                                // solo al registrar el cobro completo (`releaseTableIfSettled`), también el que va en la cola.
+                                if (salidaAlPinPendiente != null) {
+                                    Timber.i("🪑 [Mesas] Sesión cerrada: la mesa la libera el servidor al registrar el cobro")
+                                } else if (venueId != null && sesionDelCobro != null) {
                                     tablesRepository.clearTable(venueId, sesionDelCobro.tableId, sesionDelCobro.orderId, sesionDelCobro.isProvisional)
                                         .onFailure { Timber.w(it, "⚠️ [Mesas] clearTable no liberó la mesa tras el cobro con tarjeta") }
                                 }
                                 if (tableSession.epoch == epocaDelCobro) tableSession.clear()
                             },
                             alPlano = {
-                                navController.navigate(NavRoute.Tables.route) {
-                                    popUpTo(NavRoute.Home.route) { inclusive = false }
+                                if (salidaAlPinPendiente != null) {
+                                    // D20: sin sesión el plano sólo pediría datos con 401: directo al PIN (la salida pendiente lo suelta).
+                                    navController.navigate(NavRoute.Login.route) { popUpTo(0) { inclusive = true } }
+                                } else {
+                                    navController.navigate(NavRoute.Tables.route) {
+                                        popUpTo(NavRoute.Home.route) { inclusive = false }
+                                    }
                                 }
                             },
                         )

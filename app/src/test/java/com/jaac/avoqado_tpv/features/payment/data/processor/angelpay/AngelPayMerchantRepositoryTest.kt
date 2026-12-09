@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.processor.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.angelpay.angelpaysdk.models.MerchantSummary
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -12,7 +13,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -58,7 +58,7 @@ class AngelPayMerchantRepositoryTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
         unmockkAll()
     }
 

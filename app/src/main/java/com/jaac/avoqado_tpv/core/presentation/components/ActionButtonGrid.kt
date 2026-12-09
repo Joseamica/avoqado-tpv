@@ -71,6 +71,7 @@ fun ActionButtonGrid(
                 badge = button.badge,
                 subtitle = button.subtitle,
                 subtitleIsWarning = button.subtitleIsWarning,
+                subtitleMaxLines = button.subtitleMaxLines,
                 onClick = button.onClick,
                 iconSize = 32.dp, // ⭐ Crisp, standard size
                 spacing = sizes.spacingSmall
@@ -123,6 +124,7 @@ fun StaticActionButtonGrid(
                             badge = button.badge,
                             subtitle = button.subtitle,
                             subtitleIsWarning = button.subtitleIsWarning,
+                            subtitleMaxLines = button.subtitleMaxLines,
                             onClick = button.onClick,
                             iconSize = 32.dp,
                             spacing = sizes.spacingSmall
@@ -154,6 +156,7 @@ private fun ActionButtonItem(
     badge: String?,
     subtitle: String? = null,
     subtitleIsWarning: Boolean = false,
+    subtitleMaxLines: Int = 1,
     onClick: () -> Unit,
     iconSize: androidx.compose.ui.unit.Dp,
     spacing: androidx.compose.ui.unit.Dp
@@ -246,7 +249,7 @@ private fun ActionButtonItem(
                             lineHeight = 14.4.sp
                         ),
                         color = if (subtitleIsWarning) MaterialTheme.avoqadoColors.offlineOrange else textColor.copy(alpha = if (enabled) 0.7f else 0.38f),
-                        maxLines = 1,
+                        maxLines = subtitleMaxLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp)
                     )

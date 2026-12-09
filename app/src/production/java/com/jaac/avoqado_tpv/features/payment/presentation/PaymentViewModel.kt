@@ -389,8 +389,17 @@ class PaymentViewModel @Inject constructor(
         if (delProceso == null || recuperacion == null) null else RegistradorDelMotor(delProceso.libreta(), recuperacion).registrarYa(folio)
     }
 
-    private val _state = MutableStateFlow<PaymentState>(PaymentState.Idle)
+    // hz:b0c28cec:D20: con su resultado a la vista («Aprobado», error, recibo) una sesión que muere no saca a la cajera al PIN
+    // hasta que sale de él. Se avisa en cada escritura (no en un colector, que se salta los intermedios).
+    private val _state: MutableStateFlow<PaymentState> = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.EstadoQueAvisa(
+        PaymentState.Idle,
+    ) { nuevo ->
+        if (pantallaDeCobro != 0L) paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, esResultadoALaVista(nuevo))
+    }
     val state: StateFlow<PaymentState> = _state.asStateFlow()
+
+    private fun esResultadoALaVista(estado: PaymentState): Boolean = estado is PaymentState.Success ||
+        estado is PaymentState.Printing || estado is PaymentState.PrintError || estado is PaymentState.Error
 
     // 🔀 Payment flow origin (prevents cross-feature navigation leaks)
     private val _flowOrigin = MutableStateFlow(PaymentFlowOrigin.FAST)
@@ -1199,7 +1208,7 @@ class PaymentViewModel @Inject constructor(
      * @param llave el attemptId de la VENTA tomado al tocar «Imprimir» (null en una devolución o sin attemptId: ahí decide la
      *   comparación por autorización, importe y tipo).
      */
-    private fun mostrarErrorDeImpresion(mensaje: String, copia: PaymentState.Success, llave: String?) {
+    private fun mostrarErrorDeImpresion(mensaje: String, copia: PaymentState.Success, llave: String?, deRecibo: Boolean = false) {
         val visible = exitoVisible(_state.value)
         // Codex r2 #1: sin éxito en pantalla (reset, otra pantalla) tampoco se reabre la copia vieja.
         val otroCobro = visible == null || (if (llave != null) !esLaLlaveEnPantalla(llave) else !esElMismoCobro(visible, copia))
@@ -1208,7 +1217,9 @@ class PaymentViewModel @Inject constructor(
             return
         }
         val base = visible?.takeIf { esElMismoCobro(it, copia) } ?: copia
-        _state.value = PaymentState.PrintError(message = mensaje, previousState = exitoParaElErrorDeImpresion(base))
+        // D19 (Codex r3 #1): si la comanda falla encima del aviso del recibo, el recibo sigue sin salir: se conserva su reintento.
+        val reciboPendiente = deRecibo || (_state.value as? PaymentState.PrintError)?.deRecibo == true
+        _state.value = PaymentState.PrintError(message = mensaje, previousState = exitoParaElErrorDeImpresion(base), deRecibo = reciboPendiente)
     }
 
     /**
@@ -5203,6 +5214,7 @@ class PaymentViewModel @Inject constructor(
             negativeOutcomeEvidence = if (discarded) "PRE_AUTHORIZATION" else null
             authorizationUnresolved = !discarded
             financialOperationStarted = !discarded
+            paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, true) // D20: su error se ve antes de cualquier PIN
             paymentStateHolder.setCharging(!discarded)
             return AuthorizationResult(null, "Error de configuración del merchant. Selecciona un merchant antes de procesar el pago.")
         }
@@ -5212,10 +5224,13 @@ class PaymentViewModel @Inject constructor(
         authorizationUnresolved = true // Includes the suspendable durable barrier; cancel cannot race it.
         if (durableAttemptId == null || !paymentAttemptLedger.markAuthorizing(durableAttemptId)) {
             authorizationUnresolved = false
+            paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, true) // D20 (Codex r5 #5): su error se ve antes del PIN
             paymentStateHolder.setCharging(false)
             // 🛑 La barrera pudo fallar porque el POS canceló (su CAS descartó la fila en la misma
             // transacción). La pantalla ya queda puesta por la traducción; quien llama no la pisa.
             if (traducirCercaDeSolicitud()) {
+                // La traducción ya puso su pantalla (y quien llama no la pisa): la marca sigue a ESA pantalla.
+                paymentStateHolder.marcarResultadoALaVista(pantallaDeCobro, esResultadoALaVista(_state.value))
                 return AuthorizationResult(null, CobroRemotoDelPos.CANCELADO_POR_EL_POS, canceladoPorElPos = true)
             }
             return AuthorizationResult(null, "No se pudo guardar el intento. No se inició el cobro.")
@@ -6666,7 +6681,7 @@ class PaymentViewModel @Inject constructor(
                         val printerStatus = withContext(Dispatchers.IO) { printerManager.checkPrinterStatus() }  // R86: espera el candado fuera de Main
                         if (!printerStatus.hasPaper) {
                             Timber.w("⚠️ [KIOSK CASH] No paper in printer - skipping receipt print")
-                            printerWarning = "Sin papel en impresora"
+                            printerWarning = printerStatus.message  // D19: papel o tapa (la A910S no los distingue)
                         } else if (!printerStatus.isReady && !printerStatus.isPaperLow) {
                             Timber.w("⚠️ [KIOSK CASH] Printer not ready: ${printerStatus.message} - skipping receipt print")
                             printerWarning = "Impresora no disponible: ${printerStatus.message}"
@@ -9164,13 +9179,13 @@ class PaymentViewModel @Inject constructor(
 
                 if (!printerStatus.hasPaper) {
                     Timber.w("⚠️ [Print] No paper in printer")
-                    mostrarErrorDeImpresion("Sin papel en la impresora. Por favor recarga el papel e intenta de nuevo.", currentState, llaveDelCobro)
+                    mostrarErrorDeImpresion(printerStatus.message, currentState, llaveDelCobro, deRecibo = true)  // D19: papel o tapa, lo que diga la impresora
                     return@launch
                 }
 
                 if (!printerStatus.isReady && !printerStatus.isPaperLow) {
                     Timber.w("⚠️ [Print] Printer not ready: ${printerStatus.message}")
-                    mostrarErrorDeImpresion(printerStatus.message, currentState, llaveDelCobro)
+                    mostrarErrorDeImpresion(printerStatus.message, currentState, llaveDelCobro, deRecibo = true)
                     return@launch
                 }
 
@@ -9188,7 +9203,7 @@ class PaymentViewModel @Inject constructor(
 
                 if (currentState.orderId != null && itemsForPrint.isNullOrEmpty()) {
                     Timber.w("⚠️ [Print] Order has no items to print")
-                    mostrarErrorDeImpresion("No se encontraron productos de la orden para imprimir. Intenta de nuevo.", currentState, llaveDelCobro)
+                    mostrarErrorDeImpresion("No se encontraron productos de la orden para imprimir. Intenta de nuevo.", currentState, llaveDelCobro, deRecibo = true)
                     return@launch
                 }
 
@@ -9235,12 +9250,12 @@ class PaymentViewModel @Inject constructor(
                 }.onFailure { error ->
                     Timber.e(error, "❌ [Print] Failed to print receipt")
                     _isPrinting.value = false
-                    mostrarErrorDeImpresion(error.message ?: "Error al imprimir recibo", currentState, llaveDelCobro)
+                    mostrarErrorDeImpresion(error.message ?: "Error al imprimir recibo", currentState, llaveDelCobro, deRecibo = true)
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Print] Unexpected error during print")
                 _isPrinting.value = false
-                mostrarErrorDeImpresion("Error inesperado al imprimir: ${e.message}", currentState, llaveDelCobro)
+                mostrarErrorDeImpresion("Error inesperado al imprimir: ${e.message}", currentState, llaveDelCobro, deRecibo = true)
             } finally {
                 _isPrinting.value = false // también en las salidas tempranas (sin papel, no lista, sin productos)
             }
@@ -9263,6 +9278,18 @@ class PaymentViewModel @Inject constructor(
             _state.value = if (restaurado.aprobacionSinGuardar && !sigueSinGuardar) clearApprovalNotSavedState(restaurado) ?: restaurado else restaurado
             Timber.d("🔙 [Print] Dismissed print error, returned to Success state")
         }
+    }
+
+    /**
+     * D19 (hz:b0c28cec:D19): «Reintentar impresión» del aviso «No se pudo imprimir». Sólo si el aviso salió del RECIBO: vuelve
+     * al éxito guardado y pide ese mismo recibo una vez. No toca el cobro ni su registro. Un segundo toque rápido ya no
+     * encuentra el aviso (y `printReceipt` tiene su candado de un recibo a la vez, R91): imprime uno.
+     */
+    fun reintentarImpresion() {
+        val aviso = _state.value as? PaymentState.PrintError ?: return
+        if (!aviso.deRecibo) return
+        dismissPrintError()
+        printReceipt()
     }
 
     /**
@@ -9511,11 +9538,14 @@ class PaymentViewModel @Inject constructor(
             return
         }
         val llaveDelCobro = if (currentState.isRefund) null else sessionSnapshot.paymentAttemptId
-
         viewModelScope.launch {
+            // D19 (Codex r1 #3, r2 #1 y #2): la comanda nunca se tira (espera su turno en la impresora) y sólo suelta el candado
+            // si ella lo tomó. Antes lo prendía y apagaba a ciegas: si terminaba mientras el recibo seguía, «Imprimir» volvía a
+            // quedar activo y otro toque sacaba un segundo recibo. Se toma dentro de la corrutina para que una cancelación antes
+            // de arrancar no lo deje prendido.
+            val tomoElCandado = _isPrinting.compareAndSet(false, true)
             try {
                 Timber.i("🖨️ [Print] Starting kitchen ticket print")
-                _isPrinting.value = true
 
                 val result = withContext(Dispatchers.IO) { printerManager.printKitchenTicket(
                     orderNumber = orderNumber,
@@ -9526,16 +9556,15 @@ class PaymentViewModel @Inject constructor(
 
                 result.onSuccess {
                     Timber.i("✅ [Print] Kitchen ticket printed successfully")
-                    _isPrinting.value = false
                 }.onFailure { error ->
                     Timber.e(error, "❌ [Print] Failed to print kitchen ticket")
-                    _isPrinting.value = false
                     mostrarErrorDeImpresion(error.message ?: "Error al imprimir comanda", currentState, llaveDelCobro)
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Print] Unexpected error during kitchen ticket print")
-                _isPrinting.value = false
                 mostrarErrorDeImpresion("Error inesperado al imprimir: ${e.message}", currentState, llaveDelCobro)
+            } finally {
+                if (tomoElCandado) _isPrinting.value = false
             }
         }
     }

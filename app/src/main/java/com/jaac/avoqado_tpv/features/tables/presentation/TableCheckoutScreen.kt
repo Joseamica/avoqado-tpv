@@ -120,6 +120,9 @@ fun TableCheckoutScreen(
 ) {
     val session by viewModel.tableSession.active.collectAsStateWithLifecycle()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // D8 (hz:1d10e3f9:D8): sin «Cobrar», efectivo y tarjeta en gris con la razón, antes de pedir la tarjeta.
+    val motivoSinPermiso = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoSinPermisoDeCobrar()
+    LaunchedEffect(motivoSinPermiso) { viewModel.ponerPermisoDeCobrar(motivoSinPermiso) }
 
     // D9 (encargo 49276c): al volver al frente tras entregar una tarjeta (p. ej. «atrás» del sistema desde «Aprobado»),
     // relee la cuenta: esta pantalla sigue viva en la pila y su saldo puede ser el de ANTES de la tarjeta.
@@ -226,9 +229,12 @@ fun TableCheckoutScreen(
         return
     }
 
+    // hz:518a5782:D1 «A» (founder, 8-dic): con un cambio de la cuenta en camino, «atrás» no sale de «Cobrar»: dice que espere.
     BackHandler(enabled = true) {
-        viewModel.onExit()
-        onNavigateBack()
+        if (viewModel.puedeSalir()) {
+            viewModel.onExit()
+            onNavigateBack()
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -259,11 +265,14 @@ fun TableCheckoutScreen(
         chargeableAmount = chargeableAmount,
         snackbarHostState = snackbarHostState,
         onNavigateBack = {
-            viewModel.onExit()
-            onNavigateBack()
+            if (viewModel.puedeSalir()) {
+                viewModel.onExit()
+                onNavigateBack()
+            }
         },
         onRetryLoad = viewModel::reintentar,
         onEntendidoAvisoDelCobro = viewModel::consumeAvisoDelCobro,
+        onEntendidoDescuentoSinConexion = viewModel::cerrarAvisoDelDescuento,
         onSelectSplitType = viewModel::selectSplitType,
         onCustomAmountChanged = viewModel::setCustomAmountInput,
         onEqualPartsChanged = viewModel::setEqualParts,
@@ -297,7 +306,11 @@ fun TableCheckoutScreen(
             isLoading = isLoadingDiscounts,
             loadError = discountsLoadError,
             isApplying = isApplyingDiscount,
-            onDismiss = { if (!isApplyingDiscount) showDiscountSheet = false },
+            // hz:518a5782:D1: se cierra aunque el descuento siga guardándose (antes «atrás» no hacía nada hasta ~12 s con red lenta).
+            onDismiss = {
+                showDiscountSheet = false
+                discountTriggered = false // Codex r1 #4: el cierre automático es de ESTA hoja, no de una que se abra después
+            },
             onSelect = { discountId ->
                 discountTriggered = true
                 viewModel.applyDiscount(discountId)
@@ -311,7 +324,10 @@ fun TableCheckoutScreen(
             isLoading = isLoadingServiceCharges,
             loadError = serviceChargesLoadError,
             isApplying = isApplyingServiceCharge,
-            onDismiss = { if (!isApplyingServiceCharge) showServiceChargeSheet = false },
+            onDismiss = { // hz:518a5782:D1: igual que la hoja de descuentos
+                showServiceChargeSheet = false
+                serviceChargeTriggered = false
+            },
             onSelect = { serviceChargeId ->
                 serviceChargeTriggered = true
                 viewModel.applyServiceCharge(serviceChargeId)
@@ -331,6 +347,7 @@ private fun TableCheckoutScreenContent(
     onNavigateBack: () -> Unit,
     onRetryLoad: () -> Unit,
     onEntendidoAvisoDelCobro: () -> Unit = {},
+    onEntendidoDescuentoSinConexion: () -> Unit = {},
     onSelectSplitType: (CheckoutSplitType) -> Unit,
     onCustomAmountChanged: (String) -> Unit,
     onEqualPartsChanged: (Int) -> Unit,
@@ -371,6 +388,7 @@ private fun TableCheckoutScreenContent(
                 onPayCard = onPayCard,
                 onRetryLoad = onRetryLoad,
                 onEntendidoAvisoDelCobro = onEntendidoAvisoDelCobro,
+                onEntendidoDescuentoSinConexion = onEntendidoDescuentoSinConexion,
             )
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -902,6 +920,7 @@ private fun CheckoutBottomBar(
     onPayCard: () -> Unit,
     onRetryLoad: () -> Unit = {},
     onEntendidoAvisoDelCobro: () -> Unit = {},
+    onEntendidoDescuentoSinConexion: () -> Unit = {},
 ) {
     // 🔴 Contrato verificado, no asumido (Task 8): la pantalla de pago con
     // tarjeta de Nexgo (`AngelPayPaymentScreen`) NO expone `splitType` /
@@ -942,6 +961,22 @@ private fun CheckoutBottomBar(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = onEntendidoAvisoDelCobro) { Text("Entendido") }
+            }
+        }
+        // D2 (Codex r6): el descuento de producto o categoría que no se pudo confirmar sin red. Mismo pie hasta «Entendido» que D19, sin rojo:
+        // sin red es un estado normal.
+        state.descuentoSinConexion?.let { descuentoSinConexion ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = descuentoSinConexion,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onEntendidoDescuentoSinConexion) { Text("Entendido") }
             }
         }
         val pie = avisosDelPie(state, cardSupportsThisSplit)
@@ -1252,6 +1287,25 @@ private fun TableCheckoutScreenPaxPreview() {
 private fun RebajaFijaPaxPreview() {
     AvoqadoTheme {
         CheckSummaryCard(check = previewCheck(), remaining = BigDecimal("845.50"))
+    }
+}
+
+/** D2 (Codex r6 y r8): el pie con «Sin conexión: no pudimos confirmar el descuento…» hasta «Entendido», en la PAX real (360 × 640 dp). */
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "PAX 360x640 — descuento sin conexión (D2)")
+@Composable
+private fun DescuentoSinConexionPaxPreview() {
+    AvoqadoTheme {
+        CheckoutBottomBar(
+            chargeableAmount = BigDecimal("845.50"),
+            state = TableCheckoutState(
+                isLoading = false,
+                check = previewCheck(),
+                remaining = BigDecimal("845.50"),
+                descuentoSinConexion = "Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.",
+            ),
+            onPayCash = {},
+            onPayCard = {},
+        )
     }
 }
 

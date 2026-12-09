@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import android.app.Application
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -38,7 +39,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -110,7 +110,7 @@ class CheckoutLecturasTest {
         kotlinx.coroutines.runBlocking { carritos.borrar("venue-c8") }
         db.close()
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun producto(id: String = "p-c8") = Product(id, "Camisa", "SKU-C8", BigDecimal("40.00"), "cat-c8", "Ropa", null, "", null, true)

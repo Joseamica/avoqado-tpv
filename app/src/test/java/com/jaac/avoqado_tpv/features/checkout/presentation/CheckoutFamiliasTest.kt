@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -26,7 +27,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -68,7 +68,7 @@ class CheckoutFamiliasTest {
     }
 
     @After fun limpiar() {
-        Dispatchers.resetMain()
+        soltarMain()
         CheckoutViewModel.despachadorDelCatalogo = Dispatchers.Default
     }
 

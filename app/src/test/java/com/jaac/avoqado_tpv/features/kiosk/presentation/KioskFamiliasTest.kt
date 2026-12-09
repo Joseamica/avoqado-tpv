@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.kiosk.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
@@ -21,7 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -55,7 +55,7 @@ class KioskFamiliasTest {
     }
 
     @After fun limpiar() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     // ---- Familias: sobre lo que el kiosco muestra (disponible) ----

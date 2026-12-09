@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.HttpOperationToken
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
@@ -811,6 +812,8 @@ class TablesRepository @Inject constructor(
                         estimatedSavings = it.estimatedSavings,
                         // D51: el SERVIDOR dice qué permiso le falta a quien pregunta; se pinta con el texto de ese rechazo (403).
                         bloqueadaPor = it.missingPermission?.let { p -> textoDePermiso(p, "Lo aplica alguien con otro permiso") },
+                        // D2: sin ámbito (SERVIDOR viejo) cuenta como de cuenta, como antes.
+                        deCuenta = it.scope == null || it.scope == "ORDER",
                     )
                 },
             )
@@ -843,8 +846,21 @@ class TablesRepository @Inject constructor(
      * (ver KDoc de `AvailableDiscountDto`); este método nunca se llama para
      * esos ids desde la UI actual, pero no los rechaza aquí tampoco — es una
      * decisión de presentación, no de esta capa.
+     *
+     * D2 (hz:2a215c44:D2): sólo un descuento de TODA la cuenta se APLICA desde la cola. De otro ámbito, el reenvío del
+     * SERVIDOR (`APPLY_DISCOUNT` → `applyOrderDiscountInTransaction`) sólo contesta «ya está» si al procesarlo la cuenta ya lo
+     * trae, y si no lo rechaza: antes la pantalla decía «guardado» y terminaba en «Acciones rechazadas». Uno de producto, categoría,
+     * grupo o 2x1 que falla por red se sigue encolando (su fila frena el cobro de la mesa hasta que se resuelve, Codex r2 #1;
+     * si al reenviarlo la cuenta no lo trae, su rechazo queda en «Acciones rechazadas», Codex r9 #1) y sale con
+     * [ScopedDiscountRequiresConnectionException]; un rechazo del SERVIDOR sigue igual.
      */
-    suspend fun applyDiscount(venueId: String, orderId: String, discountId: String): Result<DiscountOutcome> {
+    suspend fun applyDiscount(
+        venueId: String,
+        orderId: String,
+        discountId: String,
+        /** D2 (hz:2a215c44:D2): false = de producto, categoría, grupo de clientes o 2x1: sin red no se da por guardado. */
+        deCuenta: Boolean = true,
+    ): Result<DiscountOutcome> {
         val onlineResult = try {
             api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId)).toApplyDiscountResult(conTextoDePermiso = true)
         } catch (e: CancellationException) {
@@ -868,6 +884,10 @@ class TablesRepository @Inject constructor(
                     addProperty("discountId", discountId)
                 }
                 syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, payload)
+                if (!deCuenta) {
+                    Timber.i("📤 [Tables] Sin conexión — descuento con ámbito encolado: sólo se acepta si la cuenta ya lo trae (venue=%s, order=%s)", venueId, orderId)
+                    return Result.failure(ScopedDiscountRequiresConnectionException())
+                }
                 Timber.i("📤 [Tables] Sin conexión — APPLY_DISCOUNT encolado (venue=%s, order=%s)", venueId, orderId)
                 Result.success(DiscountOutcome(queued = true, amount = null, newOrderTotal = null))
             }
@@ -1443,8 +1463,13 @@ class TablesRepository @Inject constructor(
         if (serviceChargeId.isBlank()) {
             return Result.failure(IllegalArgumentException("applyServiceCharge requiere serviceChargeId"))
         }
+        // hz:6d7988af:D4, la misma llave: el POST lleva la llave del toque y, si falla por red, la cola usa ESE id. Si el POST sí
+        // entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el cargo (ni aunque ya lo quitaran).
+        val toque = UUID.randomUUID().toString()
+        val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = try {
-            api.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId = serviceChargeId)).toApplyServiceChargeResult()
+            api.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId = serviceChargeId, httpOperation = llave))
+                .toApplyServiceChargeResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1465,7 +1490,7 @@ class TablesRepository @Inject constructor(
                     addProperty("orderId", orderId)
                     addProperty("serviceChargeId", serviceChargeId)
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_SERVICE_CHARGE, payload)
+                syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_SERVICE_CHARGE, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — APPLY_SERVICE_CHARGE encolado (venue=%s, order=%s)", venueId, orderId)
                 Result.success(ServiceChargeOutcome(queued = true, total = null, serviceChargeAmount = null))
             }
@@ -1672,6 +1697,15 @@ class TablesRepository @Inject constructor(
     class NoConfirmadaException :
         Exception("No pudimos confirmar la cortesía. Revisa la cuenta")
 
+    /**
+     * D2 (hz:2a215c44:D2): un descuento que NO es de toda la cuenta falló por red. La cola no sabe aplicarlo: el SERVIDOR sólo contesta
+     * «ya está» si al reenviarlo la cuenta ya lo trae. No sabemos si el toque llegó (la respuesta pudo perderse), así que el texto es cierto
+     * en los dos casos, como [NoConfirmadaException] (Codex r7 y r8: adivinarlo desde la cuenta fallaba). Pide revisar cuando la
+     * cuenta se sincronice, no antes: la fila frena el cobro hasta entonces y una lectura de antes puede no traerlo todavía (Codex r11 #1). Ver KDoc de [applyDiscount].
+     */
+    class ScopedDiscountRequiresConnectionException :
+        Exception("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
+
     /** Quitar un descuento aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeDiscount]. */
     class RemoveDiscountRequiresConnectionException :
         Exception("Quitar un descuento aplicado necesita conexión — inténtalo cuando el equipo esté en línea.")
@@ -1821,9 +1855,18 @@ internal fun ProductCatalogDto.toMenuProduct(): MenuProduct = MenuProduct(
         MenuModifierGroup(
             id = group.id,
             name = group.name,
-            type = group.type,
+            // hz:5fad4f26:D12: como «Cobrar» (D9 r1 #4): con `allowMultiple`, false = radio y true = casillas; sin él, el `type` de antes.
+            type = when (group.allowMultiple) {
+                true -> "MULTIPLE_CHOICE"
+                false -> "SINGLE_CHOICE"
+                null -> group.type
+            },
             required = group.required,
-            modifiers = group.modifiers.orEmpty().map { MenuModifier(id = it.id, name = it.name, price = it.price) },
+            modifiers = group.modifiers.orEmpty().map { MenuModifier(id = it.id, name = it.name, price = it.price, maxQuantity = it.maxQuantity) },
+            minSelections = group.minSelections,
+            maxSelections = group.maxSelections,
+            allowMultiple = group.allowMultiple ?: false,
+            allowRepeat = group.allowRepeat,
         )
     },
     familia = datosDeFamiliaDeDto(productGroupId, productGroupName, productGroupImageUrl, variantOptions),

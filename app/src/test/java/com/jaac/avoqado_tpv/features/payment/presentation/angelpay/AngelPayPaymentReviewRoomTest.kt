@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import java.math.BigDecimal
 import android.content.Context
@@ -70,7 +71,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -207,7 +207,7 @@ class AngelPayPaymentReviewRoomTest {
     @After
     fun tearDown() {
         esperarALosViewModelsDeLaPrueba()
-        Dispatchers.resetMain()
+        soltarMain()
         unmockkAll()
     }
 

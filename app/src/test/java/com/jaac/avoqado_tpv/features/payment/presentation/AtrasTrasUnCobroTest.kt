@@ -55,7 +55,7 @@ class AtrasTrasUnCobroTest {
             "El «atrás» del sistema en el éxito de la PAX debe cerrar la cámara si está abierta y, si no, hacer la acción principal " +
                 "(sin esto regresaba a Cobrar con el carrito lleno: encargo f84e3a).",
             Regex(
-                """BackHandler\(enabled = !isKioskPayment\) \{\s*when \{\s*showProofOfSaleCamera -> showProofOfSaleCamera = false\s*atrasEsperaAlRecibo -> Timber\.d\([^\n]*\)\s*yaSalioPorAtras -> Timber\.d\([^\n]*\)\s*else -> \{\s*yaSalioPorAtras = true\s*accionPrincipal\(\)\s*}\s*}\s*}""",
+                """BackHandler\(enabled = !isKioskPayment\) \{\s*when \{\s*showProofOfSaleCamera -> showProofOfSaleCamera = false\s*(?://[^\n]*\s*)?atrasEsperaAlRecibo && !sesionCerrada -> Timber\.d\([^\n]*\)\s*yaSalioPorAtras -> Timber\.d\([^\n]*\)\s*else -> \{\s*yaSalioPorAtras = true\s*accionPrincipal\(\)\s*}\s*}\s*}""",
             ).containsMatchIn(exito),
         )
         assertTrue(

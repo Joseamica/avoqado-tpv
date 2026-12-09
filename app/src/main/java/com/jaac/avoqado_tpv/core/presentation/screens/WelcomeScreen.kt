@@ -640,9 +640,15 @@ internal fun WelcomeScreenContent(
 
     // 🔐 Check if user has permission to access Settings (and Kiosk Mode)
     var hasSettingsAccess by remember { mutableStateOf(false) }
+    // D8 (hz:1d10e3f9:D8): sin «Cobrar», «Pago rápido» sale en gris con la razón (antes pedía la tarjeta y el registro rebotaba).
+    // Codex r2 #5: arranca con la lista guardada; si no, «Pago rápido» se veía activo mientras bajaba la nueva.
+    var sinPermisoDeCobrar by remember {
+        mutableStateOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissionsRepository.ultimaListaGuardada()))
+    }
     LaunchedEffect(Unit) {
         val result = permissionsRepository.getPermissions(forceRefresh = true) // Force refresh to ensure fresh permissions
         val permissions = result.getOrNull()
+        sinPermisoDeCobrar = com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissions)
         hasSettingsAccess = permissions?.contains("tpv-terminal:settings") ?: false
         timber.log.Timber.i("🔐 [Settings] User role: $currentUserRole, hasSettingsAccess: $hasSettingsAccess, permissions count: ${permissions?.size ?: 0}")
         if (!hasSettingsAccess && permissions != null) {
@@ -840,8 +846,9 @@ internal fun WelcomeScreenContent(
 
         // ✅ "Pago rápido" - controlled by tpvSettings.showQuickPayment
         if (tpvSettings.showQuickPayment) {
-            val quickPayEnabled = canOperate && canWork
+            val quickPayEnabled = canOperate && canWork && sinPermisoDeCobrar == null
             val quickPayBadge = when {
+                sinPermisoDeCobrar != null -> com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.INSIGNIA
                 !canWork -> "Registra tu entrada"
                 !canOperate -> motivoSinTurno
                 else -> null
@@ -919,6 +926,7 @@ internal fun WelcomeScreenContent(
                     badge = r.badge,
                     subtitle = r.subtitulo,
                     subtitleIsWarning = r.subtituloEsAviso,
+                    subtitleMaxLines = r.renglonesDelSubtitulo,
                     onClick = onNavigateToFolios
                 )
             )

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.jaac.avoqado_tpv.core.util.NetworkType
 import com.jaac.avoqado_tpv.core.util.NetworkInfo
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
@@ -45,7 +46,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -120,7 +120,7 @@ class TableOrderViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun createViewModel(): TableOrderViewModel = TableOrderViewModel(

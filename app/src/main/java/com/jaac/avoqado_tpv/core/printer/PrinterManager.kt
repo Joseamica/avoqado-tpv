@@ -459,7 +459,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.w("⚠️ [Printer] Print returned code: $printResult")
-                Result.failure(Exception("Error al imprimir (código: $printResult)"))
+                Result.failure(Exception(textoDeLaImpresora(printResult) ?: "Error al imprimir (código: $printResult)"))  // D19: start() da los mismos códigos
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print receipt")
@@ -1802,7 +1802,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir comanda (código: $result)"))
+                Result.failure(Exception(textoDeLaImpresora(result) ?: "Error al imprimir comanda (código: $result)"))  // D19
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print kitchen ticket")
@@ -2096,14 +2096,12 @@ class PrinterManager @Inject constructor(
     /**
      * 🖨️ Check detailed printer status including paper level.
      *
-     * PAX IPrinter.getStatus() return codes:
-     * - 0: OK / Ready
-     * - 1: Busy
-     * - 2: Out of paper
-     * - 3: Format print data error
-     * - 4: Voltage too low
-     * - 8: Paper almost running out (low paper)
-     * - 9: Printer head too hot
+     * PAX IPrinter.getStatus() return codes (NeptuneLite 4.10, doc oficial):
+     * - 0: lista · 1: ocupada · 2: sin papel · 3: datos mal formados · 4: falla de la impresora
+     * - 8: sobrecalentada · 9: voltaje bajo · -5: tapa abierta (sólo E500, E800, SK600, SK800)
+     *
+     * D19 (hz:b0c28cec:D19): la A910S contesta 2 también con la TAPA abierta (medido el 4-dic): el texto dice las dos cosas.
+     * Antes 4/8/9 tenían los nombres cruzados y el 8 («Papel bajo») dejaba imprimir con la impresora sobrecalentada.
      *
      * @return PrinterStatusResult with status code and human-readable message
      */
@@ -2124,57 +2122,13 @@ class PrinterManager @Inject constructor(
             val statusCode = printerInstance.getStatus()
             Timber.d("🖨️ [Printer] Status code: $statusCode")
 
-            when (statusCode) {
-                0 -> PrinterStatusResult(
-                    code = 0,
-                    isReady = true,
-                    hasPaper = true,
-                    message = "Impresora lista"
-                )
-                1 -> PrinterStatusResult(
-                    code = 1,
-                    isReady = false,
-                    hasPaper = true,
-                    message = "Impresora ocupada"
-                )
-                2 -> PrinterStatusResult(
-                    code = 2,
-                    isReady = false,
-                    hasPaper = false,
-                    message = "Sin papel"
-                )
-                3 -> PrinterStatusResult(
-                    code = 3,
-                    isReady = false,
-                    hasPaper = true,
-                    message = "Error de formato"
-                )
-                4 -> PrinterStatusResult(
-                    code = 4,
-                    isReady = false,
-                    hasPaper = true,
-                    message = "Voltaje bajo"
-                )
-                8 -> PrinterStatusResult(
-                    code = 8,
-                    isReady = true,
-                    hasPaper = true,
-                    isPaperLow = true,
-                    message = "Papel bajo"
-                )
-                9 -> PrinterStatusResult(
-                    code = 9,
-                    isReady = false,
-                    hasPaper = true,
-                    message = "Cabezal caliente"
-                )
-                else -> PrinterStatusResult(
-                    code = statusCode,
-                    isReady = false,
-                    hasPaper = true,
-                    message = "Error desconocido ($statusCode)"
-                )
-            }
+            // D19: sólo 0 está lista y sólo 2 es papel (o tapa, en la A910S); cada código dice lo suyo.
+            PrinterStatusResult(
+                code = statusCode,
+                isReady = statusCode == 0,
+                hasPaper = statusCode != 2,
+                message = textoDeLaImpresora(statusCode) ?: "Error desconocido ($statusCode)"
+            )
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to get status")
             PrinterStatusResult(
@@ -2225,6 +2179,23 @@ internal const val REINTENTO_DE_ARRANQUE_MS = 30_000L
 
 /** D661 · Ruling 50: quien pidió la comanda dijo, ya con la impresora libre, que ya no tocaba (su reclamo envejeció esperándola). */
 class ComandaNoEmpezada : Exception("La comanda no se empezó: su reclamo envejeció esperando la impresora")
+
+/**
+ * D19 (hz:b0c28cec:D19): lo que la CAJERA lee por cada código de `IPrinter.getStatus()` / `start()` (NeptuneLite 4.10, doc
+ * oficial). La A910S contesta 2 también con la TAPA abierta (medido el 4-dic): por eso el 2 dice papel y tapa. El -5 (tapa) sólo
+ * lo dan E500, E800, SK600 y SK800. null = código sin texto propio.
+ */
+internal fun textoDeLaImpresora(codigo: Int): String? = when (codigo) {
+    0 -> "Impresora lista"
+    1 -> "Impresora ocupada"
+    2 -> "Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
+    3 -> "Error de formato"
+    4 -> "La impresora tiene una falla."
+    8 -> "La impresora está muy caliente: espera un momento."
+    9 -> "Batería baja para imprimir: conecta el cargador."
+    -5 -> "La tapa de la impresora está abierta: ciérrala."
+    else -> null
+}
 
 /**
  * Result of printer status check.

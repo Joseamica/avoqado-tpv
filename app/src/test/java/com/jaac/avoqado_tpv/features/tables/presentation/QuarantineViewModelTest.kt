@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -13,7 +14,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -59,7 +59,7 @@ class QuarantineViewModelTest {
 
     @After
     fun tearDown() {
-        Dispatchers.resetMain()
+        soltarMain()
     }
 
     private fun createViewModel(): QuarantineViewModel = QuarantineViewModel(
@@ -174,6 +174,14 @@ class QuarantineViewModelTest {
             .isEqualTo("Cannot clear table with unpaid order ORD-1")
         assertThat(describirMotivo(SyncIntentTypes.CLEAR_TABLE, "Otro motivo")).isEqualTo("Otro motivo")
         assertThat(describirMotivo(SyncIntentTypes.CLEAR_TABLE, null)).isNull()
+    }
+
+    @Test
+    fun d2_el_rechazo_por_ambito_dice_en_llano_solo_lo_que_se_sabe() {
+        assertThat(describirMotivo(SyncIntentTypes.APPLY_DISCOUNT, "Solo descuentos de orden aplican a la cuenta completa"))
+            .isEqualTo("El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez.")
+        // Otro motivo del mismo tipo: tal cual.
+        assertThat(describirMotivo(SyncIntentTypes.APPLY_DISCOUNT, "Descuento vencido")).isEqualTo("Descuento vencido")
     }
 
     // endregion

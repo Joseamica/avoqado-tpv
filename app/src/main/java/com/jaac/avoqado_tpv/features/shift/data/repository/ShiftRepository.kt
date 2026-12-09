@@ -1408,7 +1408,12 @@ class ShiftRepository(
         val staff = secureStorage.getStaffId()
         val token = secureStorage.getToken()
         check(secureStorage.getVenueId() == venueId && !staff.isNullOrBlank() && !token.isNullOrBlank()) { "Verifica la sesión de esta sucursal antes de guardar Caja." }
-        check(permissions.any { com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, it) }) { "No tienes permiso para esta operación." }
+        check(permissions.any { com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, it) }) {
+            // D8 (hz:1d10e3f9:D8): cobrar sin «Cobrar» dice qué hacer (también llega al POS en un cobro POS → TPV).
+            if (permissions.toList() == listOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.PERMISO)) {
+                com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.MOTIVO
+            } else "No tienes permiso para esta operación."
+        }
         // El wrapper isShiftSystemEnabled oculta errores. El genérico propaga fallos; ausente nunca es OFF.
         val mode = if (secureStorage.contains("enable_shifts")) secureStorage.getBoolean("enable_shifts", true) else null
         return LocalShiftAuthority(venueId, staff, token, secureStorage.getKioskVenueId(), mode)

@@ -19,6 +19,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.mockk
@@ -53,6 +54,8 @@ class TablesRepositoryPhase3ActionsTest {
     fun setUp() {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+        // hz:6d7988af:D4: sin identidad del aparato la llave del toque no viaja (como hoy); las pruebas de la llave la ponen.
+        every { outbox.identidadUuid } returns null
         repo = TablesRepository(api, outbox, permissions)
     }
 
@@ -151,6 +154,69 @@ class TablesRepositoryPhase3ActionsTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()?.message).contains("ya está aplicado")
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    // ── hz:6d7988af:D4, la misma llave: el POST lleva la llave del toque y la cola usa ESE id ─────────────────
+    private val identidad = "0a1b2c3d-4e5f-3a6b-8c7d-9e0f1a2b3c4d"
+    private val totales = ApplyServiceChargeResponse(data = OrderTotals(total = BigDecimal("219.50"), serviceChargeAmount = BigDecimal("19.50"), version = 3))
+
+    @Test
+    fun applyServiceCharge_con_identidad_el_POST_lleva_la_llave_del_toque() = runTest {
+        every { outbox.identidadUuid } returns identidad
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { api.applyServiceCharge(venueId, orderId, capture(cuerpo)) } returns Response.success(totales)
+
+        assertThat(repo.applyServiceCharge(venueId, orderId, "sc1").isSuccess).isTrue()
+
+        val llave = cuerpo.captured.httpOperation!!
+        assertThat(llave.version).isEqualTo(1)
+        assertThat(llave.deviceId).isEqualTo(identidad)
+        assertThat(llave.id).matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun applyServiceCharge_P1_la_red_cae_a_media_llamada_la_cola_lleva_el_MISMO_id_que_la_llave() = runTest {
+        every { outbox.identidadUuid } returns identidad
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { api.applyServiceCharge(venueId, orderId, capture(cuerpo)) } throws IOException("sin respuesta")
+        val id = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.APPLY_SERVICE_CHARGE, any(), capture(id)) } returns "intent-id"
+
+        assertThat(repo.applyServiceCharge(venueId, orderId, "sc1").getOrThrow().queued).isTrue()
+
+        assertThat(id.captured).isEqualTo(cuerpo.captured.httpOperation!!.id)
+    }
+
+    @Test
+    fun applyServiceCharge_503_desenlace_pendiente_se_encola_con_la_misma_llave() = runTest {
+        every { outbox.identidadUuid } returns identidad
+        val cuerpo = slot<ApplyServiceChargeRequest>()
+        coEvery { api.applyServiceCharge(venueId, orderId, capture(cuerpo)) } returns
+            errorResponse<ApplyServiceChargeResponse>(503, "{\"success\":false,\"code\":\"OPERATION_OUTCOME_PENDING\"}")
+        val id = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.APPLY_SERVICE_CHARGE, any(), capture(id)) } returns "intent-id"
+
+        assertThat(repo.applyServiceCharge(venueId, orderId, "sc1").getOrThrow().queued).isTrue()
+
+        assertThat(id.captured).isEqualTo(cuerpo.captured.httpOperation!!.id)
+    }
+
+    @Test
+    fun applyServiceCharge_dos_toques_son_dos_llaves_distintas() = runTest {
+        every { outbox.identidadUuid } returns identidad
+        val cuerpos = mutableListOf<ApplyServiceChargeRequest>()
+        coEvery { api.applyServiceCharge(venueId, orderId, capture(cuerpos)) } returns Response.success(totales)
+
+        repo.applyServiceCharge(venueId, orderId, "sc1")
+        repo.applyServiceCharge(venueId, orderId, "sc1")
+
+        assertThat(cuerpos[0].httpOperation!!.id).isNotEqualTo(cuerpos[1].httpOperation!!.id)
+    }
+
+    @Test
+    fun applyServiceCharge_sin_llave_el_cuerpo_no_manda_httpOperation() {
+        assertThat(com.google.gson.Gson().toJson(ApplyServiceChargeRequest(serviceChargeId = "sc1"))).isEqualTo("{\"serviceChargeId\":\"sc1\"}")
     }
 
     // ══════════════════════════════════════════════════════════════════

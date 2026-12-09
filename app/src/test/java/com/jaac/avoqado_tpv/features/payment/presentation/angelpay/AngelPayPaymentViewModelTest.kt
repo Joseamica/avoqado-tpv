@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation.angelpay
 
+import com.jaac.avoqado_tpv.soltarMain
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import java.math.BigDecimal
 import android.content.Context
@@ -264,7 +265,7 @@ class AngelPayPaymentViewModelTest {
         try {
             esperarQueTerminenLosViewModels()
         } finally {
-            Dispatchers.resetMain()
+            soltarMain()
             unmockkAll()
         }
     }
@@ -324,6 +325,9 @@ class AngelPayPaymentViewModelTest {
         // 🧭 D3 (12-nov): las pruebas del ruteo de cuentas inyectan el suyo para verificar con qué total se evalúa.
         merchantEligibilityRepository: com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantEligibilityRepository =
             mockk(relaxed = true),
+        // 🧾 D15: la cuenta cobrada que lee el ticket de la Nexgo; null = como antes (sin renglones).
+        orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository? = null,
+        connectionStateManager: com.jaac.avoqado_tpv.core.util.ConnectionStateManager = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(),
     ): AngelPayPaymentViewModel = run {
         com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyShiftFixture(shiftRepository)
         com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyLedgerFixture(paymentAttemptLedger)
@@ -360,7 +364,7 @@ class AngelPayPaymentViewModelTest {
         // Real handle (a plain in-memory map here) — the socket arbitration fields are backed by
         // it so they survive Activity/VM death while the AngelPay SDK Activity is in front.
         savedStateHandle = savedStateHandle,
-        connectionStateManager = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(),
+        connectionStateManager = connectionStateManager,
         ventaLocalRepository = mockk(relaxed = true),
         pendingPaymentDao = mockk(relaxed = true),
         subirVentaGuardadaUseCase = mockk(relaxed = true),
@@ -370,6 +374,7 @@ class AngelPayPaymentViewModelTest {
         proofOfSaleRemote = proofOfSaleRemote,
         modulesRepository = modulesRepository,
         despuesDeCobrarFolio = despuesDeCobrarFolio,
+        orderRepository = orderRepository,
     )
         viewModelsDeLaPrueba += vm   // D15: tearDown lo cierra y lo espera antes de quitar Dispatchers.Main
         vm
@@ -7773,5 +7778,123 @@ class AngelPayPaymentViewModelTest {
         } finally {
             recreado.viewModelScope.cancel()
         }
+    }
+
+    // ----------------------------------------------------------------------
+    // D15 (hz:5fad4f26:D15): el ticket impreso de un cobro con tarjeta en la Nexgo llevaba sólo el importe. La PAX imprime
+    // los renglones de la cuenta cobrada (`loadOrderData`); la Nexgo debe imprimir los mismos, con los precios guardados en
+    // esa cuenta, sin tocar el cobro. Sin servidor o sin respuesta a tiempo, el ticket sale como antes (sólo importes).
+    // ----------------------------------------------------------------------
+
+    private fun cuentaDeMesa(id: String = "orden-1"): com.jaac.avoqado_tpv.features.ordering.domain.Order {
+        val ahora = java.time.Instant.parse("2026-12-02T18:00:00Z")
+        val queso = com.jaac.avoqado_tpv.features.ordering.domain.ProductModifier(
+            id = "m-1", name = "Queso extra", priceAdjustment = BigDecimal("20.00"),
+            type = com.jaac.avoqado_tpv.features.ordering.domain.ModifierType.MULTIPLE_CHOICE,
+        )
+        val renglon = com.jaac.avoqado_tpv.features.ordering.domain.OrderItem(
+            id = "i-1", orderId = id, productId = "p-1", productName = "Tacos al pastor", productSku = null, quantity = 2,
+            unitPrice = BigDecimal("60.00"), totalPrice = BigDecimal("120.00"), modifiers = listOf(queso), notes = "Sin cebolla",
+            kitchenStatus = com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus.PENDING, createdAt = ahora, sentToKitchenAt = null,
+        )
+        return com.jaac.avoqado_tpv.features.ordering.domain.Order(
+            id = id, orderNumber = "7", venueId = "v1", tableId = "t-1", tableName = "Mesa 1", covers = 2, waiterId = "s1", waiterName = null,
+            status = com.jaac.avoqado_tpv.features.ordering.domain.OrderStatus.OPEN,
+            kitchenStatus = com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus.PENDING,
+            paymentStatus = com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus.PENDING,
+            orderType = com.jaac.avoqado_tpv.features.ordering.domain.OrderType.DINE_IN,
+            items = listOf(renglon), subtotal = BigDecimal("120.00"), discountAmount = BigDecimal("20.00"), tax = BigDecimal.ZERO,
+            total = BigDecimal("100.00"), notes = null, createdAt = ahora, updatedAt = ahora, version = 1,
+        )
+    }
+
+    /** Cobro con tarjeta aprobado y registrado de $100 (sin QR: el builder real no corre Bitmap en la JVM), y «Imprimir». */
+    private suspend fun kotlinx.coroutines.test.TestScope.ticketDeTarjeta(
+        orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository?,
+        orderId: String?,
+        servidorMudoAlImprimir: Boolean = false,
+    ): com.angelpay.angelpaysdk.models.PrintTicketRequest {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(enableShifts = false, showReviewScreen = false, showTipScreen = false)
+        val receipt = PaymentReceipt(paymentId = "pay-1", receiptUrl = "", accessKey = "key-1",
+            amount = BigDecimal("100.00"), tipAmount = BigDecimal.ZERO)
+        coEvery { recordPaymentUseCase(any(), any(), any(), any()) } returns Result.success(receipt)
+        io.mockk.mockkObject(com.angelpay.angelpaysdk.AngelPaySDK)
+        every { com.angelpay.angelpaysdk.AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
+        val impresos = java.util.Collections.synchronizedList(mutableListOf<com.angelpay.angelpaysdk.models.PrintTicketRequest>())
+        coEvery { sdkGateway.printTicket(any()) } answers { impresos += firstArg<com.angelpay.angelpaysdk.models.PrintTicketRequest>(); Result.success(Unit) }
+        angelPayTicketBuilder = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder()
+        val conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager()
+        val vm = createViewModel(orderRepository = orderRepository, connectionStateManager = conexion)
+        try {
+            vm.initPayment(amount = "100.00", orderId = orderId, orderNumber = orderId?.let { "7" })
+            runCurrent()
+            vm.onAngelPaySdkResult(approvedSdkResult())
+            runCurrent()
+            val exito = esperarEstado(vm) { it is AngelPayPaymentState.Success } as AngelPayPaymentState.Success
+            assertThat(exito.isCash).isFalse()
+            // Hay internet pero el SERVIDOR no contesta (la franja «sin servidor»): el cobro ya pasó y se imprime después.
+            if (servidorMudoAlImprimir) { conexion.setInternetConnected(true); conexion.setServerConnected(false) }
+            vm.printReceipt(exito.receipt)
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { while (impresos.isEmpty()) delay(10) } }
+            return impresos.single()
+        } finally { vm.viewModelScope.cancel() }
+    }
+
+    private fun textoDelTicket(t: com.angelpay.angelpaysdk.models.PrintTicketRequest): List<String> =
+        t.body.map { listOfNotNull(it.text, it.left, it.right).joinToString(" | ") }
+
+    @Test fun `D15 P1 el ticket de un cobro con tarjeta de una cuenta lleva sus productos, extras, nota y descuento`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        coEvery { ordenes.getOrder("v1", "orden-1") } returns Result.success(cuentaDeMesa())
+
+        val ticket = ticketDeTarjeta(ordenes, "orden-1")
+        val texto = textoDelTicket(ticket)
+
+        assertThat(texto).contains("2 x Tacos al pastor | \$120.00 MXN")
+        assertThat(texto).contains("  Queso extra")
+        assertThat(texto).contains("Sin cebolla")
+        assertThat(ticket.body.single { it.left == "Subtotal" }.right).isEqualTo("\$120.00 MXN")
+        assertThat(ticket.body.single { it.left == "Descuento" }.right).isEqualTo("-\$20.00 MXN")
+        assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
+        assertThat(ticket.body.single { it.left == "Autorizacion" }.right).isEqualTo("A1")
+        coVerify(exactly = 1) { ordenes.getOrder("v1", "orden-1") }
+    }
+
+    @Test fun `D15 un pago rapido con tarjeta no pide ninguna cuenta y su ticket sale igual que antes`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+
+        val ticket = ticketDeTarjeta(ordenes, orderId = null)
+
+        coVerify(exactly = 0) { ordenes.getOrder(any(), any()) }
+        assertThat(ticket.body.none { it.left?.contains(" x ") == true }).isTrue()
+        assertThat(ticket.body.single { it.left == "Subtotal" }.right).isEqualTo("\$100.00 MXN")
+        assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
+    }
+
+    @Test fun `D15 si el servidor no contesta la cuenta, el ticket sale igual con su importe y sin renglones`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        coEvery { ordenes.getOrder(any(), any()) } returns Result.failure(java.io.IOException("timeout"))
+
+        val ticket = ticketDeTarjeta(ordenes, "orden-1")
+
+        assertThat(ticket.body.none { it.left?.contains(" x ") == true }).isTrue()
+        assertThat(ticket.body.none { it.left == "Descuento" }).isTrue()
+        assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
+    }
+
+    @Test fun `D15 con el servidor mudo no se espera la cuenta y el ticket sale al instante sin renglones`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        coEvery { ordenes.getOrder(any(), any()) } returns Result.success(cuentaDeMesa())
+
+        val ticket = ticketDeTarjeta(ordenes, "orden-1", servidorMudoAlImprimir = true)
+
+        coVerify(exactly = 0) { ordenes.getOrder(any(), any()) }
+        assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
     }
 }

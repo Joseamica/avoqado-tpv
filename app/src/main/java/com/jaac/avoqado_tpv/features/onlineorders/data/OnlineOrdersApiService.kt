@@ -29,7 +29,26 @@ interface OnlineOrdersApiService {
         @Query("section") section: String? = null,
         @Query("cursor") cursor: String? = null,
         @Header("x-online-orders-card-alert") avisaTarjetas: String? = null,
+        // «Se prepara al llegar»: el default "1" hace que TODA lectura la mande (con o sin permiso de cobro); el SERVIDOR escribe la señal.
+        @Header("x-online-orders-al-llegar") alLlegar: String? = "1",
+        // Búsqueda de guardados; el SERVIDOR sólo la lee con section=alLlegar.
+        @Query("q") q: String? = null,
     ): Response<ToPayEnvelope>
+
+    /** «Ya llegó»: convierte el guardado en una cuenta. 200 con `outcome` para TODO desenlace; 404/403/400 son errores HTTP. */
+    @POST("tpv/venues/{venueId}/online-orders/guardados/{guardadoId}/ya-llego")
+    suspend fun yaLlego(
+        @Path("venueId") venueId: String,
+        @Path("guardadoId") guardadoId: String,
+        @Body body: YaLlegoBody,
+    ): Response<YaLlegoEnvelope>
+
+    @POST("tpv/venues/{venueId}/online-orders/guardados/{guardadoId}/cancel")
+    suspend fun cancelarGuardado(
+        @Path("venueId") venueId: String,
+        @Path("guardadoId") guardadoId: String,
+        @Body body: Map<String, Boolean> = emptyMap(),
+    ): Response<CancelarGuardadoEnvelope>
 
     /**
      * El cuerpo `{}` es obligatorio: el esquema del SERVIDOR exige un objeto. D661: `{ "abrirPagadoEnLinea": true }` abre (y el
@@ -91,7 +110,47 @@ data class ToPayDto(
     // D661, opcionales: un SERVIDOR viejo no los manda.
     @SerializedName("tarjetasPorAbrir") val tarjetasPorAbrir: List<TarjetaPorAbrirDto?>? = null,
     @SerializedName("comandasPorImprimir") val comandasPorImprimir: List<ComandaPorImprimirDto?>? = null,
+    // «Se prepara al llegar», opcional: un SERVIDOR viejo no lo manda.
+    @SerializedName("alLlegar") val alLlegar: List<GuardadoDto?>? = null,
 )
+
+/** Todo opcional y el dinero crudo: un guardado raro se descarta (no tumba la lista). `desenlace` llega como texto para que uno nuevo no rompa Gson. */
+data class GuardadoDto(
+    @SerializedName("guardadoId") val guardadoId: String?,
+    @SerializedName("folio") val folio: String?,
+    @SerializedName("customerName") val customerName: String?,
+    @SerializedName("total") val total: JsonElement?,
+    @SerializedName("lines") val lines: List<ItemDto?>?,
+    @SerializedName("valeHasta") val valeHasta: String?,
+    @SerializedName("abrimos") val abrimos: String?,
+    @SerializedName("createdAt") val createdAt: String?,
+    @SerializedName("desenlace") val desenlace: String?,
+)
+
+/** Gson omite los null: sin cambio de total el cuerpo es `{}`. `totalAceptado` es el texto `ahora` tal como llegó. */
+data class YaLlegoBody(
+    @SerializedName("totalAceptado") val totalAceptado: String? = null,
+    @SerializedName("quitarBeneficios") val quitarBeneficios: List<String>? = null,
+)
+
+data class YaLlegoEnvelope(@SerializedName("data") val data: YaLlegoDto?)
+
+/** `antes`/`ahora` son TEXTO en pesos, nunca Double. */
+data class YaLlegoDto(
+    @SerializedName("outcome") val outcome: String?,
+    @SerializedName("orderId") val orderId: String?,
+    @SerializedName("folio") val folio: String?,
+    @SerializedName("pagado") val pagado: Boolean?,
+    @SerializedName("estadoFolio") val estadoFolio: String?,
+    @SerializedName("antes") val antes: String?,
+    @SerializedName("ahora") val ahora: String?,
+    @SerializedName("quitar") val quitar: List<String?>?,
+    @SerializedName("motivo") val motivo: String?,
+    @SerializedName("productos") val productos: List<String?>?,
+)
+
+data class CancelarGuardadoEnvelope(@SerializedName("data") val data: CancelarGuardadoDto?)
+data class CancelarGuardadoDto(@SerializedName("outcome") val outcome: String?)
 
 /** D661: `total` en PESOS (Ruling 13), como los montos de los folios. */
 data class TarjetaPorAbrirDto(
@@ -107,9 +166,18 @@ data class ComandaPorImprimirDto(@SerializedName("orderId") val orderId: String?
 
 data class OrderEnvelope(@SerializedName("data") val data: FolioDto?)
 
-data class CountsDto(@SerializedName("toPay") val toPay: Int?, @SerializedName("toDeliver") val toDeliver: Int?)
+data class CountsDto(
+    @SerializedName("toPay") val toPay: Int?,
+    @SerializedName("toDeliver") val toDeliver: Int?,
+    @SerializedName("alLlegar") val alLlegar: Int? = null,
+    @SerializedName("alLlegarCoincidencias") val alLlegarCoincidencias: Int? = null,
+)
 
-data class NextCursorsDto(@SerializedName("toPay") val toPay: String?, @SerializedName("toDeliver") val toDeliver: String?)
+data class NextCursorsDto(
+    @SerializedName("toPay") val toPay: String?,
+    @SerializedName("toDeliver") val toDeliver: String?,
+    @SerializedName("alLlegar") val alLlegar: String? = null,
+)
 
 data class FolioDto(
     @SerializedName("orderId") val orderId: String?,

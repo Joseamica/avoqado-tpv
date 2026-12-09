@@ -140,6 +140,42 @@ class OrderRepositoryCreateOrderFallosTest {
         assertThat(e.userMessage).isEqualTo("Este cupón ya venció.")
     }
 
+    // hz:a66e7173:D8: el cuerpo REAL del SERVIDOR (`BadRequestError` de `order.tpv.service.ts`, serializado en `app.ts`).
+    private val textoExtras = "Los extras de la venta no cumplen las reglas del menú: «Tacos»: «Salsas» permite elegir máximo 1 y la venta " +
+        "trae 2. Corrige el producto y vuelve a cobrar; si la caja no muestra la regla nueva, actualiza el menú."
+
+    private fun fallaPorExtras(peticion: TpvCreateOrderWithItemsRequest, cuerpo: String): ApiException.HttpError {
+        servidor.enqueue(MockResponse().setResponseCode(400).setBody(cuerpo))
+        return runBlocking { repo.createOrderWithItems("venue-1", peticion) }.exceptionOrNull() as ApiException.HttpError
+    }
+
+    @Test fun `D8 un 400 EXTRAS_FUERA_DE_REGLA le dice a la cajera que extra corregir`() {
+        val cuerpo = com.google.gson.JsonObject().apply {
+            addProperty("message", textoExtras)
+            addProperty("code", "EXTRAS_FUERA_DE_REGLA")
+            add("details", com.google.gson.JsonParser.parseString("""{"faltas":["«Tacos»: «Salsas» permite elegir máximo 1"]}"""))
+        }.toString()
+        val e = fallaPorExtras(pedido, cuerpo)
+        assertThat(e.userMessage).isEqualTo(textoExtras)
+        assertThat(e.code).isEqualTo(400)
+        assertThat(e.servidorNoContesto).isFalse()
+        // Con cupón o descuento del catálogo, el código manda igual: el 400 es por los extras.
+        assertThat(fallaPorExtras(pedido.copy(couponCode = "VERANO"), cuerpo).userMessage).isEqualTo(textoExtras)
+        assertThat(fallaPorExtras(conDescuentoDeCatalogo, cuerpo).userMessage).isEqualTo(textoExtras)
+    }
+
+    @Test fun `D8 sin el codigo, o con el codigo y sin texto, sigue el texto de siempre`() {
+        assertThat(fallaPorExtras(pedido, """{"message":"$textoExtras"}""").userMessage).isEqualTo(GENERICO_400)
+        assertThat(fallaPorExtras(pedido, """{"message":"","code":"EXTRAS_FUERA_DE_REGLA"}""").userMessage).isEqualTo(GENERICO_400)
+        assertThat(fallaPorExtras(pedido, "<html>portal</html>").userMessage).isEqualTo(GENERICO_400)
+        // Codex r1 #1: campos que no son texto nunca llegan a la pantalla.
+        assertThat(fallaPorExtras(pedido, """{"message":false,"code":"EXTRAS_FUERA_DE_REGLA"}""").userMessage).isEqualTo(GENERICO_400)
+        assertThat(fallaPorExtras(pedido, """{"message":"$textoExtras","code":["EXTRAS_FUERA_DE_REGLA"]}""").userMessage).isEqualTo(GENERICO_400)
+        // r2: un JSON que sólo un lector tolerante acepta tampoco.
+        assertThat(fallaPorExtras(pedido, """{"message":NaN,"code":"EXTRAS_FUERA_DE_REGLA"}""").userMessage).isEqualTo(GENERICO_400)
+        assertThat(fallaPorExtras(pedido, """{"message":"$textoExtras","code":EXTRAS_FUERA_DE_REGLA}""").userMessage).isEqualTo(GENERICO_400)
+    }
+
     @Test fun `una respuesta 200 sin cuerpo valido sigue siendo el error de hoy`() {
         servidor.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":false,"data":null}"""))
 

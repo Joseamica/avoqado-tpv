@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -17,6 +18,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,6 +110,12 @@ data class TablesUiState(
      * `avoqado-server/.claude/rules/offline-first-y-hub-lan.md` §2.3.
      */
     val isOffline: Boolean = false,
+    /**
+     * hz:518a5782:D8 (PAX, 8-dic): el plano volvió tras [isOffline]. El aviso se queda [PLAN_AL_DIA_MS] en verde «Mesas actualizadas», sin
+     * botón y en su lugar, como el «Conectado» del aviso de conexión: si se iba de golpe, la lista subía ~120 px y el toque que iba a
+     * «Reintentar» caía en el filtro de un área.
+     */
+    val planAlDia: Boolean = false,
     /** Solo se llena cuando NO hay nada que mostrar (arranque en frío sin red/backend). */
     val errorMessage: String? = null,
     /** Mesa de la sesión activa de ESTE dispositivo ([TableSession]), si hay una. */
@@ -173,6 +181,8 @@ class TablesViewModel @Inject constructor(
     private val deviceInfoManager: DeviceInfoManager,
     private val socketManager: SocketManager,
     private val syncOutbox: SyncOutbox,
+    /** El latido de la TPV, el mismo que quita el aviso rojo de «Sin conexión» (D13): ver [recargarAlVolverElServidor]. */
+    private val connectionStateManager: ConnectionStateManager,
 ) : ViewModel() {
 
     private val _viewMode = MutableStateFlow(TableViewMode.LIST)
@@ -185,6 +195,18 @@ class TablesViewModel @Inject constructor(
     val uiState: StateFlow<TablesUiState> = _uiState.asStateFlow()
 
     private var socketReloadJob: Job? = null
+
+    /** hz:518a5782:D8 (Codex r3 #2 y r4 #3): el tope de una ráfaga de avisos del socket ([SOCKET_RELOAD_MAX_MS]). */
+    private var socketTopeJob: Job? = null
+
+    /** La recarga que lanzó ese tope: mientras siga en camino, otro tope no apila otra (Codex r5 #2). */
+    private var cargaDelTope: Job? = null
+
+    /** hz:518a5782:D8: quita el «Mesas actualizadas» a los [PLAN_AL_DIA_MS] de la última vuelta. */
+    private var planAlDiaJob: Job? = null
+
+    /** hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). */
+    private var recargaDelLatido: Job? = null
     private var didLoadOnce = false
 
     /**
@@ -198,6 +220,22 @@ class TablesViewModel @Inject constructor(
     private var cargasDelPlano = 0L
     private var planoPintado = 0L
 
+    /**
+     * hz:518a5782:D8 (Codex r1 #1 y r2 #1): cuántos fallos del plano se han pintado (la lista, o las paredes sin respuesta de D7). Una carga sólo dice «Mesas actualizadas» y quita el
+     * aviso si ninguno se pintó después de que ELLA pidió el plano. Si se pintó uno, su lista se pinta igual (D88: es más nueva
+     * que la que se ve), pero el aviso naranja se queda y el latido de D2 vuelve a pedir hasta confirmarlo (≤ 30 s). No depende
+     * de cuándo llegó la lista ni de qué más espera la carga (la decoración, el permiso de cobrar): cada espera nueva abría
+     * otro hueco con la regla anterior.
+     */
+    private var fallosPintados = 0
+
+    /**
+     * D2 (Codex r1 #3): refrescos con la ruedita de jalar (jalar o «Reintentar» con el plano ya en pantalla) que siguen en
+     * camino. Una carga callada (el regreso a Mesas, un aviso del socket) no apaga la ruedita de un jalón que todavía no
+     * llega; la apaga el último refresco con ruedita que termina, también si D88 lo tira.
+     */
+    private var cargasConIndicador = 0
+
     init {
         viewModelScope.launch {
             tableSession.active.collect { active ->
@@ -205,20 +243,54 @@ class TablesViewModel @Inject constructor(
             }
         }
         listenToSocketEvents()
+        recargarAlVolverElServidor()
     }
 
     /**
-     * Llamado una vez desde `TablesScreen` con el [ScreenProfile] real del
-     * dispositivo — decide el modo de vista inicial y dispara la primera
-     * carga. Segura de llamar en cada recomposición: el default de vista solo
-     * se aplica mientras el usuario no haya tocado el toggle, y la carga solo
-     * se dispara una vez por instancia de ViewModel.
+     * hz:518a5782:D2 (PAX, 7-dic): mientras lo que se ve quedó de una carga que falló («Mostrando el último plano guardado», o
+     * «Sin conexión» sin plano) y nadie lo está pidiendo ya, cada latido que dice «el SERVIDOR contesta» vuelve a pedir el
+     * plano callado (~2 s al volver el WiFi; después, cada vuelta del latido, de 30 s como mucho). Se apaga solo al llegar.
+     * Antes sólo lo repetía la reconexión del socket, y un socket que sobrevive al corte nunca manda `Connected`: la PAX
+     * se quedó más de 3 min con el total viejo. Va por el ESTADO de la pantalla, no por el momento del corte (Codex r1–r3:
+     * cada cuenta de cargas o cada «vuelta» que se podía perder abría otro hueco).
+     */
+    private fun recargarAlVolverElServidor() {
+        viewModelScope.launch {
+            connectionStateManager.latido.collect { latido ->
+                if (!latido.contesto) return@collect
+                val s = _uiState.value
+                val loQueSeVeFallo = s.isOffline || (s.tables.isEmpty() && s.errorMessage != null)
+                // Ya lo está pidiendo alguien: el mesero (loader o ruedita), un aviso del socket en su espera o este mismo latido.
+                // Una carga de otro que ya salió no lo frena (Codex r5 #1: una vieja que espera la decoración retrasaba ~30 s);
+                // si se enciman, manda el orden de D88. Una ráfaga de avisos aplaza: la del socket sale al terminar o a los 5 s.
+                val yaSePide = s.isLoading || s.isRefreshing || socketReloadJob?.isActive == true ||
+                    recargaDelLatido?.isActive == true
+                if (!loQueSeVeFallo || yaSePide) return@collect
+                Timber.d("🔄 [Tables] El SERVIDOR contesta y la pantalla quedó de una carga que falló: se vuelve a pedir")
+                recargaDelLatido = loadTables(silent = true)
+            }
+        }
+    }
+
+    /**
+     * Llamado desde `TablesScreen` con el [ScreenProfile] real del dispositivo cada vez que la pantalla entra en
+     * composición — decide el modo de vista inicial (solo mientras el usuario no haya tocado el toggle) y carga el
+     * plano. La primera vez, con loader.
+     *
+     * D2 (hz:bfdfe409:D2): las siguientes son el REGRESO a Mesas (atrás desde la cuenta, o tras cobrar). Este
+     * ViewModel sobrevive en la pila mientras el mesero está en la cuenta, y el SERVIDOR no avisa por socket de todo lo
+     * que cambia el total (un descuento, un cargo por servicio): sin volver a pedir el plano, el cuadro de la mesa se
+     * quedaba con el total de antes hasta salir a Inicio. Se pide callado: lo que ya se ve se queda mientras llega, y
+     * sin red se queda la última lista buena ([loadTables]).
      */
     fun initialize(screenProfile: ScreenProfile) {
         if (!userOverrodeViewMode) {
             _viewMode.value = defaultViewMode(screenProfile)
         }
-        if (didLoadOnce) return
+        if (didLoadOnce) {
+            loadTables(silent = true)
+            return
+        }
         didLoadOnce = true
         loadTables(silent = false)
     }
@@ -248,15 +320,28 @@ class TablesViewModel @Inject constructor(
                     event is SocketEvent.OrderCreated ||
                     event is SocketEvent.OrderUpdated ||
                     event is SocketEvent.OrderStatusChanged ||
-                    event is SocketEvent.OrderDeleted
+                    event is SocketEvent.OrderDeleted ||
+                    // hz:518a5782:D7: el DUEÑO agregó, movió o quitó una mesa en el panel («Plano de mesas» › «Guardar»).
+                    event is SocketEvent.FloorPlanUpdated
                 if (!affectsTables) return@collect
 
                 // Debounce: varios eventos pueden llegar en ráfaga (una ronda
                 // completa dispara order_updated por línea) — un solo
                 // refresco por ráfaga, no uno por evento.
                 socketReloadJob?.cancel()
+                // Una ráfaga sin pausa de 0.8 s aplazaba la recarga sin fin, y el latido no pide aparte mientras el socket espera:
+                // a los [SOCKET_RELOAD_MAX_MS] del primer aviso se pide igual.
+                if (socketTopeJob?.isActive != true) {
+                    socketTopeJob = viewModelScope.launch {
+                        delay(SOCKET_RELOAD_MAX_MS)
+                        if (cargaDelTope?.isActive == true) return@launch
+                        socketReloadJob?.cancel()
+                        cargaDelTope = loadTables(silent = true)
+                    }
+                }
                 socketReloadJob = viewModelScope.launch {
                     delay(SOCKET_RELOAD_DEBOUNCE_MS)
+                    socketTopeJob?.cancel()
                     Timber.d("🔄 [Tables] Refresco por socket tras %s", event::class.simpleName)
                     loadTables(silent = true)
                 }
@@ -264,18 +349,24 @@ class TablesViewModel @Inject constructor(
         }
     }
 
-    private fun loadTables(silent: Boolean) {
+    private fun loadTables(silent: Boolean): Job? {
         val venueId = deviceInfoManager.getVenueId()
         if (venueId == null) {
             _uiState.update {
                 it.copy(isLoading = false, errorMessage = "No hay venue configurado en este terminal.")
             }
-            return
+            return null
         }
 
-        viewModelScope.launch {
+        // Sólo un refresco con el plano ya en pantalla prende la ruedita de jalar; la primera carga usa el loader (Codex r2 #3).
+        val conRuedita = !silent && _uiState.value.tables.isNotEmpty()
+        // Otra carga con ruedita sigue en camino: se queda. Se lee al PINTAR, no al empezar ([cargasConIndicador]).
+        fun ruedita() = cargasConIndicador > (if (conRuedita) 1 else 0)
+        if (conRuedita) cargasConIndicador++
+
+        val carga = viewModelScope.launch {
             if (!silent) {
-                _uiState.update { it.copy(isLoading = it.tables.isEmpty(), isRefreshing = it.tables.isNotEmpty()) }
+                _uiState.update { it.copy(isLoading = !conRuedita, isRefreshing = conRuedita) }
             }
 
             // Best-effort: drena el outbox antes de refrescar para que el GET
@@ -297,8 +388,13 @@ class TablesViewModel @Inject constructor(
             refreshQuarantineCount(venueId)
 
             val miCarga = ++cargasDelPlano // sin suspensión entre este número y la petición: siguen el mismo orden
+            val fallosAlPedir = fallosPintados
+            // hz:518a5782:D8 (PAX, 8-dic): la decoración del plano se pide a la vez que la lista, no después. Con el SERVIDOR colgado
+            // cada una espera su tope (25 s) y el aviso salía a los 50 s; con red lenta, el plano tardaba dos vueltas.
+            val decoracion = async { tablesRepository.getFloorElements(venueId) }
             val tablesResult = tablesRepository.getTables(venueId)
-            val elementsResult = tablesRepository.getFloorElements(venueId)
+            // Sin la lista, la decoración no se usa: se cancela para que esta carga termine ya y el latido pueda volver a pedir.
+            val elementsResult = if (tablesResult.isSuccess) decoracion.await() else null.also { decoracion.cancel() }
             // D88: una petición POSTERIOR ya pintó un plano bueno (y apagó los indicadores de carga). Ver [planoPintado].
             if (miCarga < planoPintado) return@launch
 
@@ -306,31 +402,59 @@ class TablesViewModel @Inject constructor(
                 onSuccess = { tables ->
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
+                    // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
+                    // cruce nuevo en cada ronda (Codex r1–r5). Si las paredes fallan se conserva el dibujo de antes.
+                    val alDia = fallosPintados == fallosAlPedir
+                    var volvioDelAviso = false
+                    var sinParedes = false
                     _uiState.update { current ->
+                        // hz:518a5782:D7 (Codex r1 #3): si los elementos se quedaron sin respuesta, las paredes pueden ser las
+                        // viejas: se dice con el aviso del plano guardado y el latido (D2) los vuelve a pedir. Un rechazo con
+                        // respuesta (un SERVIDOR viejo sin la ruta) no lo enseña, como antes. Sólo si ya había paredes pintadas y
+                        // hay mesas: en la primera carga o sin mesas no hay «plano guardado» que enseñar (Codex r2 #1).
+                        val paredesSinRespuesta = elementsResult?.exceptionOrNull() is IOException &&
+                            current.floorElements.isNotEmpty() && tables.isNotEmpty()
+                        val avisoSeQueda =
+                            (!alDia && (tables.isNotEmpty() || current.errorMessage == null)) || paredesSinRespuesta
+                        val verde = alDia && !paredesSinRespuesta
+                        volvioDelAviso = verde && current.isOffline
+                        sinParedes = paredesSinRespuesta
                         current.copy(
                             isLoading = false,
-                            isRefreshing = false,
+                            isRefreshing = ruedita(),
                             tables = tables,
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
-                            floorElements = elementsResult.getOrElse { current.floorElements },
-                            isOffline = false,
-                            errorMessage = null,
+                            floorElements = elementsResult?.getOrNull() ?: current.floorElements,
+                            // Sin «al día», o con las paredes sin respuesta (D7), el aviso se queda; también con la lista vacía
+                            // (Codex r2 #2), salvo que ya se vea el error de «sin plano»: ése también hace que el latido vuelva a pedir.
+                            isOffline = avisoSeQueda,
+                            planAlDia = verde && (current.planAlDia || current.isOffline),
+                            // hz:518a5782:D7 (Codex r1 #2): si el DUEÑO dejó vacía el área que el mesero filtraba, vuelve a
+                            // «Todas»; con un solo área ya no hay fila de filtros para salir de «No hay mesas en esta área.».
+                            selectedAreaId = current.selectedAreaId?.takeIf { area -> tables.any { it.areaId == area } },
+                            errorMessage = if (alDia || tables.isNotEmpty()) null else current.errorMessage,
                         )
                     }
+                    // Las paredes sin respuesta prenden el naranja como un fallo de la lista: sólo lo quita una carga pedida
+                    // DESPUÉS (Codex, unión D7 + D8: una pedida antes traía las paredes de antes del cambio del DUEÑO).
+                    if (sinParedes) fallosPintados++
+                    if (volvioDelAviso) quitarPlanAlDiaEnUnRato()
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
+                    fallosPintados++
                     _uiState.update { current ->
                         if (current.tables.isNotEmpty()) {
                             Timber.w(error, "⚠️ [Tables] Refresco falló — mostrando la última copia buena")
-                            current.copy(isLoading = false, isRefreshing = false, isOffline = true)
+                            current.copy(isLoading = false, isRefreshing = ruedita(), isOffline = true, planAlDia = false)
                         } else {
                             Timber.e(error, "❌ [Tables] Sin plano en memoria y el refresco falló")
                             current.copy(
                                 isLoading = false,
                                 isRefreshing = false,
                                 isOffline = false,
+                                planAlDia = false,
                                 errorMessage = if (error is IOException) {
                                     "Sin conexión. Verifica tu red e intenta de nuevo."
                                 } else {
@@ -341,6 +465,18 @@ class TablesViewModel @Inject constructor(
                     }
                 },
             )
+        }
+        carga.invokeOnCompletion {
+            if (conRuedita && --cargasConIndicador == 0) _uiState.update { it.copy(isRefreshing = false) }
+        }
+        return carga
+    }
+
+    private fun quitarPlanAlDiaEnUnRato() {
+        planAlDiaJob?.cancel()
+        planAlDiaJob = viewModelScope.launch {
+            delay(PLAN_AL_DIA_MS)
+            _uiState.update { it.copy(planAlDia = false) }
         }
     }
 
@@ -480,5 +616,8 @@ class TablesViewModel @Inject constructor(
 
     private companion object {
         const val SOCKET_RELOAD_DEBOUNCE_MS = 800L
+        const val SOCKET_RELOAD_MAX_MS = 5_000L
+        /** Lo mismo que el «Conectado» del aviso de conexión (`ConnectionViewModel`). */
+        const val PLAN_AL_DIA_MS = 2_000L
     }
 }

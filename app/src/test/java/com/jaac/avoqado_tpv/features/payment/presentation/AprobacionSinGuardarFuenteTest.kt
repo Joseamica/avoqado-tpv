@@ -129,7 +129,7 @@ class AprobacionSinGuardarFuenteTest {
             assertEquals("[$nombre] queda un PrintError con la copia sin revisar", 0, fuente.split("previousState = currentState\n").size - 1)
             // Encargo 1df453 (na16c21f): los 7 pasan por mostrarErrorDeImpresion, que guarda el éxito vigente y lo revisa aquí.
             assertEquals("[$nombre] los 7 PrintError pasan por mostrarErrorDeImpresion", 7,
-                fuente.split(", currentState, llaveDelCobro)").size - 1)
+                fuente.split(", currentState, llaveDelCobro").size - 1) // D19: los 5 del recibo llevan además `deRecibo = true`
             val cuerpo = entre(fuente, "private fun mostrarErrorDeImpresion(", "\n    }\n", nombre)
             assertTrue("[$nombre] mostrarErrorDeImpresion no revisa el aviso de D13",
                 cuerpo.contains("previousState = exitoParaElErrorDeImpresion(base)"))

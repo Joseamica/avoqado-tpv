@@ -94,6 +94,9 @@ class RegistradorDelMotorTopeTest {
         assertEquals(30_500L, currentTime)
     }
 
+    /** Arreglo r7: el tope de producción es exactamente 30 s (las pruebas de B3 con reloj virtual dependen de ese valor). */
+    @Test fun `el tope de produccion es exactamente 30 segundos`() = assertEquals(30_000L, RegistradorDelMotor.TOPE_MS)
+
     /** Arreglo r5 (prueba 7): un recibo dañado o a medias en la fila se lee como «sin recibo»; nunca lanza. */
     @Test fun `un recibo danado o a medias en la fila es sin recibo`() {
         fun con(texto: String?) = mockk<IntentoEntity>().also { every { it.registroRecibo } returns texto }

@@ -374,6 +374,31 @@ class CierreConElMotorTest {
     }
 
     /**
+     * l · arreglo r7: la apertura de esta caja quedó en `REVIEW` (el SERVIDOR la rechazó) y la pasada ya no la reintenta; la compuerta
+     * exige `CONFIRMED`. El folio del motor no se registrará solo: el PRIMER cierre ya manda al gerente o a soporte, no dice «Se registra solo».
+     */
+    @Test fun `l la apertura en REVIEW no promete que se registra solo`() = runBlocking<Unit> {
+        val db = migrada("47.json", turno = TURNO_CUID)
+        try {
+            val sano = ServidorSimuladoDispatcher()
+            val reg = registrador(db, servidorCon(sano))
+            val consulta = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { socket }, dagger.Lazy { reg })
+            val cajaReal = task5RoomShiftRepository(db, storage, mockk<ApiService>(), VENUE, STAFF, enabled = true) { v, p -> consulta.preguntar(v, p) }
+            db.openHelper.writableDatabase.execSQL("UPDATE local_shift_sessions SET opening_status = 'REVIEW' WHERE local_session_id = ?", arrayOf(SESION))
+            val motor = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
+            meter(db, motor)
+            val pendientes = db.localShiftSessionDao().ejecucionesPorResolver(VENUE, SESION)
+
+            assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
+            val mensaje = (cajaReal.closeShift(VENUE, SESION) as AppResult.Error).exception.userMessage
+            assertThat(mensaje).contains("no se pudo registrar en Avoqado. Avisa a tu gerente o a soporte")
+            assertThat(mensaje).doesNotContain("Se registra solo")
+            assertThat(db.localShiftSessionDao().leer(VENUE, SESION)!!.localStatus).isEqualTo("OPEN") // la caja sigue retenida
+            assertThat(withContext(Dispatchers.IO) { db.libretaDao().buscar(motor.attemptId) }!!.registro).isEqualTo(EstadoDelRegistro.PENDIENTE)
+        } finally { db.close() }
+    }
+
+    /**
      * k · arreglo r6 (R6.3): una candidata ilegible de OTRA caja de la misma sucursal no es «sin respuesta». El folio de este cierre
      * está en su pausa con 5 intentos: el cierre REAL manda a soporte, no dice «Sin conexión».
      */

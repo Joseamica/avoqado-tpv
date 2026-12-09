@@ -863,11 +863,17 @@ class ShiftRepository(
             // el registrador ya no puede registrar solo (contexto inválido o atorados) dicen que se avise al gerente o a soporte.
             val delMotor = if (sinRespuesta || bloqueado.intentos == 0) emptyList()
                 else database.localShiftSessionDao().aprobadasDelMotorSinRegistrar(venueId, localSessionId)
+            // r7: la compuerta del registro exige apertura CONFIRMED y la pasada sólo reintenta PENDING/SYNCING: con la apertura en REVIEW
+            // (o ilegible) ningún folio del motor de esta caja se registra solo, aunque su fila lo parezca.
+            val aperturaViva = delMotor.isEmpty() ||
+                database.localShiftSessionDao().leer(venueId, localSessionId)?.openingStatus in listOf("CONFIRMED", "PENDING", "SYNCING")
+            val seRegistraSola = { f: com.avoqado.cobropropio.libreta.IntentoEntity ->
+                aperturaViva && com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraSolaDelMotor(f) }
             val aprobadas = if (sinRespuesta || bloqueado.intentos == 0) 0
                 else (database.localShiftSessionDao().aprobadasQueSeRegistranSolas(venueId, localSessionId) +
-                    delMotor.count(com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery::seRegistraSolaDelMotor))
+                    delMotor.count(seRegistraSola))
                     .coerceAtMost(bloqueado.intentos)
-            val atoradas = delMotor.count { !com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraSolaDelMotor(it) }
+            val atoradas = delMotor.count { !seRegistraSola(it) }
                 .coerceAtMost(bloqueado.intentos - aprobadas)
             error(com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(
                 bloqueado.intentos - aprobadas - atoradas, bloqueado.remotas, sinRespuesta, aprobadas, atoradas))

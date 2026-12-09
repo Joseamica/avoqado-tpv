@@ -46,8 +46,12 @@ class LogSinTarjetaTest {
 
     @Test(timeout = 300_000L) fun `ningun log del cobro lleva datos de tarjeta`() {
         val impreso = StringBuffer()
+        // Arreglo r6 (R6.9): cada EVENTO de Timber entero (todas sus líneas y su excepción), para juzgar los del motor completos.
+        val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())
         val arbol = object : Timber.Tree() {
             override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                val evento = if (t != null) message + "\n" + t.stackTraceToString() else message
+                eventos += evento
                 impreso.append(message).append('\n')
                 if (t != null) impreso.append(t.toString()).append('\n')
             }
@@ -97,15 +101,24 @@ class LogSinTarjetaTest {
         // Arreglo r4: el recibo que la fila guarda (`registroRecibo`) lleva su llave de acceso; ningún log del motor la trae. Arreglo
         // r5 (R5.1): la URL simulada ya la lleva (como la del SERVIDOR), y los `Timber` de depuración de antes del motor imprimen esa
         // URL (`FastPaymentRecorder` «Fast payment recorded», el PVM «[Receipt]»): quedan fuera de este arreglo, así que se miran las
-        // líneas del motor (sus marcas).
-        val delMotor = texto.lines().filter { l -> MARCAS_DEL_MOTOR.any { it in l } }
-        assertTrue("el árbol vio líneas del motor", delMotor.isNotEmpty())
-        assertEquals("líneas del motor con la llave de acceso del recibo", 0, delMotor.count { "llave-pago-sim" in it })
+        // eventos del motor (sus marcas), cada uno entero (arreglo r6, R6.9).
+        assertTrue("el árbol vio eventos del motor", synchronized(eventos) { eventos.any { e -> MARCAS_DEL_MOTOR.any { it in e } } })
+        assertEquals("eventos del motor con la llave de acceso del recibo", 0, synchronized(eventos) { delMotorConLlave(eventos.toList()) })
+    }
+
+    /** Arreglo r6 (R6.9): un evento con la marca en su primera línea y la llave en la segunda (o en su excepción) cuenta. */
+    @Test fun `el juez de los eventos del motor mira el evento entero`() {
+        assertEquals(1, delMotorConLlave(listOf("📒 [RegistroDelMotor] folio=…0001 registrado\nrecibo=https://x/sim/p?k=llave-pago-sim-1")))
+        assertEquals(1, delMotorConLlave(listOf("🚨 [Motor] falló\n" + IllegalStateException("k=llave-pago-sim-2").stackTraceToString())))
+        assertEquals("sin marca del motor no se juzga aquí", 0, delMotorConLlave(listOf("[Receipt] URL=https://x/sim/p?k=llave-pago-sim-3")))
     }
 
     private companion object {
         /** Las marcas de los logs del motor en la app (`[Motor]`, `[Lector]`, el registro del aprobado y su recuperación). */
         val MARCAS_DEL_MOTOR = listOf("[Motor]", "[Lector]", "[RegistroDelMotor]", "[LedgerApproval]")
+
+        /** Cuántos eventos del motor (alguna marca en cualquiera de sus líneas) traen la llave de acceso del recibo simulado. */
+        fun delMotorConLlave(eventos: List<String>) = eventos.count { e -> MARCAS_DEL_MOTOR.any { it in e } && "llave-pago-sim" in e }
     }
 
     /**

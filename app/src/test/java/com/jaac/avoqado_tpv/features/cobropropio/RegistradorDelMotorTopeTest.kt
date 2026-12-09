@@ -79,7 +79,7 @@ class RegistradorDelMotorTopeTest {
         registroAMedioSegundoDelTope()
         val r = RegistradorDelMotor(libreta, recovery, lectura = StandardTestDispatcher(testScheduler)).registrarYa(folio)
         assertEquals(DE_LA_FILA.receiptUrl, r?.recibo?.receiptUrl)
-        assertEquals(RegistradorDelMotor.TOPE_MS - 500, currentTime)
+        assertEquals(29_500L, currentTime)
     }
 
     /** B3 · r5 (R5.9): la lectura final no contesta (su despachador nunca corre): al vencer su tope, el recibo del REGISTRO. */
@@ -91,7 +91,7 @@ class RegistradorDelMotorTopeTest {
         }
         val r = RegistradorDelMotor(libreta, recovery, lectura = nunca).registrarYa(folio)
         assertEquals(DEL_REGISTRO.receiptUrl, r?.recibo?.receiptUrl)
-        assertEquals(RegistradorDelMotor.TOPE_MS - 500 + RegistradorDelMotor.TOPE_DE_LA_LECTURA_MS, currentTime)
+        assertEquals(30_500L, currentTime)
     }
 
     /** Arreglo r5 (prueba 7): un recibo dañado o a medias en la fila se lee como «sin recibo»; nunca lanza. */
@@ -104,12 +104,12 @@ class RegistradorDelMotorTopeTest {
         }
     }
 
-    /** El registro contesta a `TOPE_MS - 500` con [DEL_REGISTRO]; desde ahí la fila es `REGISTRADO` con [DE_LA_FILA]. */
+    /** El registro contesta a los 29,5 s (FIJO: medio segundo antes del tope de 30 s de producción) con [DEL_REGISTRO]; desde ahí la fila es `REGISTRADO` con [DE_LA_FILA]. */
     private fun registroAMedioSegundoDelTope() {
         val registrado = java.util.concurrent.atomic.AtomicBoolean()
         every { libreta.buscar(folio) } answers { if (registrado.get()) fila(EstadoDelRegistro.REGISTRADO, DE_LA_FILA) else fila(EstadoDelRegistro.PENDIENTE) }
         coEvery { recovery.registrarFolio(libreta, folio, any()) } coAnswers {
-            delay(RegistradorDelMotor.TOPE_MS - 500)
+            delay(29_500L) // FIJO (r6, R6.6): un tope de producción más corto deja la pantalla sin recibo y pone roja la prueba
             registrado.set(true) // el commit de `REGISTRADO` con su recibo, como `registrarUnaVez`
             RegistroDelFolio(DEL_REGISTRO.paymentId, DEL_REGISTRO)
         }

@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.payment.data.ledger
 
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.libreta.FilaIlegible
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
@@ -9,7 +10,6 @@ import androidx.annotation.VisibleForTesting
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
-import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
@@ -17,6 +17,7 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorde
 import com.jaac.avoqado_tpv.features.payment.domain.model.*
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.sync.classifySyncFailure
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -296,7 +297,8 @@ class LedgerApprovalRecovery(
                     Timber.w("📒 [RegistroDelMotor] folio=%s sigue por registrar: reintenta tras su pausa", corto)
                 }
                 libreta.soltarRegistro(folio)
-                return Desenlace(null, sinRespuesta = !rechazo)
+                // Arreglo r6 (R6.2): la apertura de su caja sin confirmar se detiene ANTES del POST, en el aparato: no es «sin respuesta».
+                return Desenlace(null, sinRespuesta = !rechazo && resultado.exceptionOrNull() !is ShiftMappingPendingException)
             }
             libreta.marcarRegistrado(folio, recibo.paymentId, Gson().toJson(recibo))
             Desenlace(RegistroDelFolio(recibo.paymentId, recibo))
@@ -304,7 +306,8 @@ class LedgerApprovalRecovery(
             throw cancelled
         } catch (error: Exception) {
             Timber.e("🚨 [RegistroDelMotor] folio=%s sigue por registrar (%s)", corto, error.javaClass.simpleName)
-            Desenlace(null, sinRespuesta = true)
+            // Arreglo r6 (R6.3): una fila que Room no puede leer tampoco es «sin respuesta».
+            Desenlace(null, sinRespuesta = error !is FilaIlegible)
         }
     }
 

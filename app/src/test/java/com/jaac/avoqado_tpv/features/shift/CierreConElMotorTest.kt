@@ -336,6 +336,79 @@ class CierreConElMotorTest {
         } finally { db.close() }
     }
 
+    /**
+     * j · arreglo r6 (R6.2): la apertura LOCAL de la caja de la venta sigue sin confirmar, con sesión y red. `ShiftReplayGate` lo
+     * detiene ANTES del POST: no es «sin respuesta». El intento cuenta, el folio queda en su pausa y el cierre REAL dice «Se registra
+     * solo». Al confirmarse la apertura, la siguiente pasada que le toca lo registra.
+     */
+    @Test fun `j la apertura de la caja sin confirmar no es sin respuesta`() = runBlocking<Unit> {
+        val db = migrada("47.json", turno = TURNO_CUID)
+        try {
+            val sano = ServidorSimuladoDispatcher()
+            val reg = registrador(db, servidorCon(sano))
+            val consulta = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { socket }, dagger.Lazy { reg })
+            val cajaReal = task5RoomShiftRepository(db, storage, mockk<ApiService>(), VENUE, STAFF, enabled = true) { v, p -> consulta.preguntar(v, p) }
+            db.openHelper.writableDatabase.execSQL("UPDATE local_shift_sessions SET opening_status = 'PENDING' WHERE local_session_id = ?", arrayOf(SESION))
+            // Ya le toca reintentar: un intento anterior y su pausa vencida.
+            val motor = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID).copy(registroIntentos = 1)
+            meter(db, motor)
+            suspend fun fila() = withContext(Dispatchers.IO) { db.libretaDao().buscar(motor.attemptId) }!!
+            val pendientes = db.localShiftSessionDao().ejecucionesPorResolver(VENUE, SESION)
+
+            assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
+            assertThat(sano.postsFast).isEmpty() // se detuvo antes del POST
+            assertThat(fila().registro).isEqualTo(EstadoDelRegistro.PENDIENTE)
+            assertThat(fila().registroIntentos).isEqualTo(2) // el intento cuenta
+            assertThat(fila().registroArriendoHastaMs!!).isGreaterThan(System.currentTimeMillis()) // y queda en su pausa
+            assertThat((cajaReal.closeShift(VENUE, SESION) as AppResult.Error).exception.userMessage).isEqualTo(
+                "No se puede cerrar la caja: hay 1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos.",
+            )
+
+            // Se confirma la apertura y vence la pausa: la siguiente pasada lo registra.
+            db.openHelper.writableDatabase.execSQL("UPDATE local_shift_sessions SET opening_status = 'CONFIRMED' WHERE local_session_id = ?", arrayOf(SESION))
+            db.openHelper.writableDatabase.execSQL("UPDATE intentos SET registroArriendoHastaMs = NULL WHERE attemptId = ?", arrayOf(motor.attemptId))
+            assertThat(reg.recoverDelMotor(VENUE, System.currentTimeMillis())).isEqualTo(1)
+            assertThat(fila().registro).isEqualTo(EstadoDelRegistro.REGISTRADO)
+            assertThat(sano.postsFast).hasSize(1)
+        } finally { db.close() }
+    }
+
+    /**
+     * k · arreglo r6 (R6.3): una candidata ilegible de OTRA caja de la misma sucursal no es «sin respuesta». El folio de este cierre
+     * está en su pausa con 5 intentos: el cierre REAL manda a soporte, no dice «Sin conexión».
+     */
+    @Test fun `k una fila ilegible de otra caja no es sin respuesta`() = runBlocking<Unit> {
+        val db = migrada("47.json", turno = TURNO_CUID)
+        try {
+            val sano = ServidorSimuladoDispatcher()
+            val reg = registrador(db, servidorCon(sano))
+            val consulta = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { socket }, dagger.Lazy { reg })
+            val cajaReal = task5RoomShiftRepository(db, storage, mockk<ApiService>(), VENUE, STAFF, enabled = true) { v, p -> consulta.preguntar(v, p) }
+            // Otra caja de la sucursal, ya cerrada, con su propio turno: su folio no es obligación de este cierre.
+            db.openHelper.writableDatabase.execSQL(
+                "INSERT INTO local_shift_sessions (local_session_id, venue_id, opening_kind, server_shift_id, cash_drawer_session_id, " +
+                    "opening_operation_id, opening_status, original_opened_at, starting_cash, opened_by_staff_id, local_status, open_slot, " +
+                    "close_status, created_at, updated_at) VALUES ('s-otra', '$VENUE', 'LOCAL', '$OTRO_TURNO', 'cd-otra', 's-otra', 'CONFIRMED', " +
+                    "'2026-11-30T15:00:00Z', '100.00', '$STAFF', 'CLOSED', NULL, 'NONE', 500, 500)",
+            )
+            val ilegible = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = OTRO_TURNO)
+                .copy(localShiftSessionId = "s-otra", cashDrawerSessionId = "cd-otra")
+            meter(db, ilegible)
+            db.openHelper.writableDatabase.execSQL("UPDATE intentos SET marca = 'MARCA_DESCONOCIDA' WHERE attemptId = ?", arrayOf(ilegible.attemptId))
+            val enPausa = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
+                .copy(registroIntentos = 5, registroArriendoHastaMs = System.currentTimeMillis() + 60 * 60_000L)
+            meter(db, enPausa)
+            val pendientes = db.localShiftSessionDao().ejecucionesPorResolver(VENUE, SESION)
+            assertThat(pendientes.map { it.ownerId }).containsExactly(enPausa.attemptId)
+
+            assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
+            assertThat((cajaReal.closeShift(VENUE, SESION) as AppResult.Error).exception.userMessage).isEqualTo(
+                "No se puede cerrar la caja: hay 1 cobro aprobado que no se pudo registrar en Avoqado. Avisa a tu gerente o a soporte; no lo vuelvas a cobrar.",
+            )
+            assertThat(sano.postsFast).isEmpty()
+        } finally { db.close() }
+    }
+
     // ── a y b ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private suspend fun conHeredados(archivo: String) {
@@ -482,6 +555,7 @@ class CierreConElMotorTest {
         const val CAJON = "cd-1"
         const val CREADO = 2_000L
         const val TURNO_CUID = "cturnodelaprueba000000001"
+        const val OTRO_TURNO = "cotroturnodelaprueba00001"
 
         /** $100.00: el SERVIDOR simulado lo registra. */
         const val IMPORTE = 10_000L

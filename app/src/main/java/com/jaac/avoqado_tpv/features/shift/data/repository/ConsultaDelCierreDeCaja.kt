@@ -44,7 +44,9 @@ class ConsultaDelCierreDeCaja(
      * Pregunta por lo que aparta este cierre, con tope de [TOPE_MS] en total. Sin red no se espera: cada consulta falla al instante,
      * y el WiFi sin salida lo corta el tope. Cortada a media pasada no se pierde nada: lo que se alcanzó a escribir queda y la consulta
      * siguiente pregunta otra vez, sin gastar turnos. Arreglo r2 (B.1): el tope sólo acota la espera del cajero; el registro de un
-     * aprobado del motor que esta consulta arrancó o al que se unió sigue en el alcance del proceso y termina solo.
+     * aprobado del motor que esta consulta arrancó o al que se unió sigue en el alcance del proceso y termina solo. Arreglo r3
+     * (B2.2): la pasada misma también ([LedgerApprovalRecovery.recoverDelMotor] corre en ese alcance), así que el tope corta aunque
+     * una lectura de Room no conteste, y eso cuenta como «sin respuesta».
      *
      * @return true si Avoqado no contestó (sin red, o sin respuesta a tiempo): es lo que el mensaje del cierre tiene que decir.
      *   9e r2 (Codex #5): basta con que UNA consulta falle, aunque otra haya salido bien (la aprobada cuya consulta falló no se

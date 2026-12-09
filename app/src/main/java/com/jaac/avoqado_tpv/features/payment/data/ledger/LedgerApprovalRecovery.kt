@@ -24,7 +24,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -185,15 +184,18 @@ class LedgerApprovalRecovery(
      * candidatos): con su arriendo tomado ya no salen como candidatos, y su [sinRespuesta] también llega a quien pregunta. No suman a
      * lo que regresa. Son todos los del proceso: el mapa no sabe de qué sucursal es cada folio (una terminal, una sucursal a la vez).
      * Esa espera la acota quien llama (la Caja, sus 5 s) o el `callTimeout` de la API (la vuelta).
+     *
+     * Arreglo r3 (B2.2): la pasada corre en el [alcance] del proceso y quien llama sólo la espera. Así un tope (el de la Caja) deja
+     * de esperar aunque una lectura síncrona de Room no conteste, y la pasada sigue sola: dejar de esperar nunca la cancela.
      */
-    suspend fun recoverDelMotor(venueId: String, now: Long, sinRespuesta: () -> Unit = {}): Int = withContext(Dispatchers.IO) {
+    suspend fun recoverDelMotor(venueId: String, now: Long, sinRespuesta: () -> Unit = {}): Int = alcance.async {
         if (!puedeRegistrar()) {
             Timber.i("📒 [RegistroDelMotor] sin sesión o sin red: los aprobados del motor esperan (no se gasta ningún intento)")
             sinRespuesta()
-            return@withContext 0
+            return@async 0
         }
         // Task 16 (rutas A6): sin libreta o sin poder leer los candidatos, la Caja no puede decir «se registra solo».
-        val libreta = libretaDelMotor() ?: return@withContext 0.also { sinRespuesta() }
+        val libreta = libretaDelMotor() ?: return@async 0.also { sinRespuesta() }
         // Arreglo r3 (B2.1): antes de leer los candidatos, para no perder uno que termine mientras se leen.
         val enVueloAlEmpezar = enVuelo.values.toList()
         val folios = try {
@@ -201,7 +203,7 @@ class LedgerApprovalRecovery(
         } catch (e: Exception) {
             Timber.e("🚨 [RegistroDelMotor] no se pudieron leer los candidatos (%s)", e.javaClass.simpleName)
             sinRespuesta()
-            return@withContext 0
+            return@async 0
         }
         var registrados = 0
         val esperados = HashSet<Deferred<Desenlace>>()
@@ -221,7 +223,7 @@ class LedgerApprovalRecovery(
             if (esperados.add(trabajo) && trabajo.await().sinRespuesta) sinRespuesta()
         }
         registrados
-    }
+    }.await()
 
     /**
      * Task 7: UN folio del motor (también lo pide `RegistradorDelMotor.registrarYa`). Toma el arriendo hasta

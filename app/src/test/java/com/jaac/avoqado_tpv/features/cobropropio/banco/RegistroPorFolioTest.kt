@@ -35,7 +35,10 @@ import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -411,6 +414,32 @@ class RegistroPorFolioTest {
 
         hastaQue("el registro siguió y terminó") { b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO }
         assertEquals("un solo POST, también con la segunda pregunta", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /**
+     * Arreglo r3 (B2.2) · La lectura de candidatos del cierre no contesta (Room, síncrona: aquí 6 s). El cierre regresa a sus 5 s (reloj
+     * virtual) con «sin respuesta», sin esperar esa lectura; la pasada sigue sola en el alcance del proceso y termina el registro.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test(timeout = T) fun `el tope del cierre corta la espera aunque la lectura de candidatos no conteste`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val soltarLectura = CountDownLatch(1)
+        val rec = recuperacion(b, dao = alLeerCandidatos(b) { soltarLectura.await(6_000, MILLISECONDS) })
+        val caja = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { mockk<SocketManager>() }, dagger.Lazy { rec })
+        val pendientes = listOf(LocalShiftObligation(ConsultaDelCierreDeCaja.OBLIGACION_DEL_MOTOR, folio.valor, 1, "NO_SHIFT_SYSTEM", null))
+
+        var dijo = false
+        var aLos = 0L
+        val t0 = System.nanoTime()
+        runTest { dijo = caja.preguntar(VENUE, pendientes); aLos = currentTime }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        soltarLectura.countDown()
+
+        assertTrue("«sin respuesta»", dijo)
+        assertEquals("regresó en su tope", ConsultaDelCierreDeCaja.TOPE_MS, aLos)
+        assertTrue("sin esperar la lectura colgada: $ms ms de pared", ms < 3_000)
+        hastaQue("la pasada siguió sola y registró") { b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO }
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
     }
 
     /** 4 · Dos que piden el mismo folio a la vez: un POST y los dos reciben el mismo resultado. */

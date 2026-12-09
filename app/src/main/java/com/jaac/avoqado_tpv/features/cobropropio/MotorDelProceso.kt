@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Red
@@ -22,7 +23,6 @@ import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
-import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -153,7 +153,10 @@ class MotorDelProceso @Inject constructor(
         armado = af to m
         // Suscrito antes de regresar el motor. El colector no bloquea: sólo agenda.
         alcance.launch(start = CoroutineStart.UNDISPATCHED) {
-            m.resolucionesTardias.collect { (_, evento) -> if (evento is EventoDeCobro.Aprobado) pedirLaPasada() }
+            // Revisión final A5: el «Cobrado» tardío pide la pasada que registra desde `intentos`, de la sucursal de SU folio.
+            m.resolucionesTardias.collect { (id, evento) ->
+                if (evento is EventoDeCobro.Aprobado) paso("aprobado tardío") { pedirPasadaDeAprobados(sucursalDe(id)) }
+            }
         }
         // Fuera de [candado] (se despacha aparte); si falla, la siguiente vuelta recupera.
         if (recuperaAlArmar) alcance.launch { paso("recuperar al armar") { unaEntrega.withLock { m.recuperar() } } }
@@ -259,11 +262,9 @@ class MotorDelProceso @Inject constructor(
         }
     }
 
-    /** `true` si `runApprovalFollowUp` no lanzó. */
-    private fun pedirLaPasada(): Boolean =
-        runCatching { LedgerSweepScheduler.runApprovalFollowUp(contexto, LedgerApprovalRecovery.ESPERA_MS + LedgerApprovalRecovery.MARGEN_MS) }
-            .onFailure { Timber.w("🧾 [Motor] no se pudo pedir la pasada de aprobados (%s)", it.javaClass.simpleName) }
-            .isSuccess
+    /** La sucursal del folio en `intentos`; si no se puede leer, la del `/config`. Lee la base: fuera del hilo principal. */
+    private fun sucursalDe(id: AttemptId): String? =
+        runCatching { db.libretaDao().buscar(id.valor)?.venueId }.getOrNull() ?: runCatching { config.getCachedConfig()?.terminal?.venueId }.getOrNull()
 }
 
 /**

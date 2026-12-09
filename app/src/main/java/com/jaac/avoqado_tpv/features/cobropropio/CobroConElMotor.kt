@@ -94,7 +94,7 @@ internal class CobroConElMotor(
     private val libreta: Libreta, // sólo buscar()
     private val lector: LectorPax, // sólo detener() al cortar
     private val alcanceDeLaApp: CoroutineScope,
-    private val agendarPasada: () -> Unit, // runApprovalFollowUp; lo da PVM
+    private val agendarPasada: () -> Unit, // MotorDelProceso.pedirPasadaDeAprobados (revisión final A5); lo da PVM
     private val relojMonotonico: () -> Long = SystemClock::elapsedRealtime,
     private val io: CoroutineDispatcher = Dispatchers.IO, // sólo las pruebas lo cambian
 ) {

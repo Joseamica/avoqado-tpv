@@ -169,6 +169,19 @@ class CommandExecutorTest {
         verify(exactly = 0) { mockSecureStorage.clearAll() }
     }
 
+    /** Revisión final A1: con un cobro del motor sin terminar, la terminal no se reasigna, reinicia ni reinstala. */
+    @Test fun `reasignar o instalar espera mientras un cobro del motor no se registra`() = runTest {
+        every { mockDatabase.libretaDao().contarSinTerminar() } returns 1
+        for (tipo in listOf(TpvCommandType.REMOTE_ACTIVATE, TpvCommandType.FACTORY_RESET, TpvCommandType.FORCE_UPDATE)) {
+            assertThat(commandExecutor.execute(createCommand(tipo).copy(commandId = "a1-$tipo")).status)
+                .isEqualTo(TpvCommandResultStatus.DEFERRED)
+        }
+        assertThat(commandExecutor.execute(instalar(BuildConfig.VERSION_CODE + 1, "a1-sube")).status)
+            .isEqualTo(TpvCommandResultStatus.DEFERRED)
+        verify(exactly = 0) { mockSecureStorage.clearAll() }
+        coVerify(exactly = 0) { mockAvoqadoUpdateRepository.getSpecificVersion(any()) }
+    }
+
     // D4 (encargo dd4185): bajar de versión borra la base entera; es lo único que la borra.
     private fun sinVersionEnElServidor() = coEvery { mockAvoqadoUpdateRepository.getSpecificVersion(any()) } returns
         com.jaac.avoqado_tpv.features.self_update.data.UpdateCheckResult.Error("sin red en la prueba")

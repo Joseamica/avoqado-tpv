@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.data.ledger
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
@@ -48,6 +49,8 @@ class LedgerApprovalRecovery(
      */
     private val libretaDelMotor: () -> Libreta? = { null },
     private val daoDelMotor: () -> LibretaDao? = { null },
+    /** Revisión final A4: el reloj de PARED con que [registrarFolio] toma cada folio; las pruebas ponen el del banco. */
+    private val relojDePared: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * Hilt cablea la sesión y la red REALES. Constructor secundario a propósito (mismo patrón que [PaymentAttemptLedger]). El motor
@@ -164,7 +167,7 @@ class LedgerApprovalRecovery(
         // Task 16 (rutas A6): sin libreta o sin poder leer los candidatos, la Caja no puede decir «se registra solo».
         val libreta = libretaDelMotor() ?: return@withContext 0.also { sinRespuesta() }
         val folios = try {
-            daoDelMotor()?.candidatosAlRegistro(venueId, now).orEmpty().mapNotNull { runCatching { AttemptId(it.attemptId) }.getOrNull() }
+            daoDelMotor()?.candidatosAlRegistro(venueId, now).orEmpty().mapNotNull { runCatching { AttemptId(it) }.getOrNull() }
         } catch (e: Exception) {
             Timber.e("🚨 [RegistroDelMotor] no se pudieron leer los candidatos (%s)", e.javaClass.simpleName)
             sinRespuesta()
@@ -197,26 +200,28 @@ class LedgerApprovalRecovery(
             // Task 16 (rutas B4): sin sesión o sin red no se toma el arriendo (no se gasta un intento).
             if (!puedeRegistrar()) return@withContext null.also { sinRespuesta() }
             val f = libreta.buscar(folio) ?: return@withContext null
-            if (!libreta.tomarRegistro(folio, now, now + pausaBlumon(f.registroIntentos))) return@withContext null
+            // Revisión final A4: la hora al tomar ESTE folio; una pasada larga no le acorta el arriendo a los últimos.
+            val ahora = maxOf(now, relojDePared())
+            if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return@withContext null
             val context = contextoDelMotor(f)
             if (context == null) {
-                // Task 16 (rutas A4): nunca se registra solo; queda atorado (sin gastar arriendos) y la Caja manda a soporte.
-                Timber.e("🚨 [RegistroDelMotor] folio=%s sin contexto completo o con la caja contradictoria: no se registra solo", corto)
-                libreta.atorarRegistro(folio)
+                // Revisión final A2: nunca un arriendo eterno. El intento cuenta y vuelve tras su pausa (un arreglo lo destraba solo);
+                // con sus intentos agotados, la Caja manda a soporte ([seRegistraSolaDelMotor]).
+                Timber.e("🚨 [RegistroDelMotor] folio=%s sin contexto completo o con la caja contradictoria: reintenta tras su pausa", corto)
+                libreta.soltarRegistro(folio)
                 return@withContext null
             }
             val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4)
             val resultado = fast.recordPayment(context, tarjeta, f.autorizacion.orEmpty(), folio.valor)
             val recibo = resultado.getOrNull()
             if (recibo == null) {
-                // Task 16 (rutas A4): un 4xx definitivo en el 5º intento ya no se reintenta solo: soporte.
+                // Revisión final A2: un 4xx definitivo tampoco lo atora: sigue con su pausa (tope 32 min), como el camino viejo.
                 if (classifySyncFailure(resultado.exceptionOrNull()) is SyncOutcome.Permanent && f.registroIntentos + 1 >= INTENTOS_DEFINITIVOS) {
-                    Timber.e("🚨 [RegistroDelMotor] folio=%s rechazado %d veces por Avoqado: ya no se registra solo", corto, INTENTOS_DEFINITIVOS)
-                    libreta.atorarRegistro(folio)
-                    return@withContext null
+                    Timber.e("🚨 [RegistroDelMotor] folio=%s rechazado %d veces por Avoqado: reintenta tras su pausa", corto, f.registroIntentos + 1)
+                } else {
+                    Timber.w("📒 [RegistroDelMotor] folio=%s sigue por registrar: reintenta tras su pausa", corto)
+                    sinRespuesta()
                 }
-                Timber.w("📒 [RegistroDelMotor] folio=%s sigue por registrar: reintenta tras su pausa", corto)
-                sinRespuesta()
                 libreta.soltarRegistro(folio)
                 return@withContext null
             }
@@ -293,28 +298,48 @@ class LedgerApprovalRecovery(
         }
 
         /**
+         * Task 16 (rutas A4/A5): ¿el cierre de Caja puede decir «Se registra solo» de este aprobado del motor? La MISMA validez que
+         * usa [registrarFolio] ([contextoDelMotor]) y que todavía no agote sus intentos (revisión final A2: con
+         * [INTENTOS_DEFINITIVOS] o más, la Caja manda a soporte, aunque el registrador SIGUE intentando tras su pausa). Nunca lanza.
+         */
+        fun seRegistraSolaDelMotor(f: IntentoEntity): Boolean = f.registroIntentos < INTENTOS_DEFINITIVOS && contextoDelMotor(f) != null
+
+        /**
+         * Revisión final A2 (la raíz): ¿la venta [s] que va a entrar al motor se podría registrar sola si Blumon la aprueba? La misma
+         * validez de [contextoDelMotor], con lo que la libreta anotará de ella. Sin esto, la venta no entra (nada sale al banco).
+         */
+        fun seRegistraraSolaDelMotor(s: SolicitudDeVenta): Boolean {
+            val caja = s.caja ?: return false
+            return contextoDelMotor(
+                caja.contextoJson, s.venueId, s.id.valor, s.importeCentavos, caja.shiftMembership, caja.localShiftSessionId, caja.cashDrawerSessionId,
+            ) != null
+        }
+
+        /** Task 16 (rutas A4): con estos intentos, el cierre de Caja deja de decir «Se registra solo» y manda a soporte. */
+        private const val INTENTOS_DEFINITIVOS = 5
+
+        /**
          * Task 7 (§8.2): el contexto de un folio del motor, del `contextoJson` que la Caja congeló al anotar, con las MISMAS
          * exigencias que [contextoCompleto]: empleado, llave = folio, comercio, serie, el importe de la fila (monto + propina) y una
          * caja que no se contradiga ([conCaja]). La hora del intento es la de pared al anotar. null si falta algo; nunca lanza.
          */
-        /**
-         * Task 16 (rutas A4/A5): ¿el registrador puede registrar solo este aprobado del motor? La MISMA validez que usa
-         * [registrarFolio] ([contextoDelMotor]) y que no esté atorado ([Libreta.atorarRegistro]). Nunca lanza.
-         */
-        fun seRegistraSolaDelMotor(f: IntentoEntity): Boolean = f.registroArriendoHastaMs != Libreta.ATORADO && contextoDelMotor(f) != null
+        private fun contextoDelMotor(f: IntentoEntity): PaymentContext? = f.contextoJson?.let { json -> contextoDelMotor(
+            json, f.venueId, f.attemptId, f.importeCentavos, f.shiftMembership, f.localShiftSessionId,
+            f.cashDrawerSessionId,
+        ) {
+            it.copy(blumonOperationNumber = f.operationNumber?.takeIf { n -> n <= Int.MAX_VALUE }?.toInt(), capturadoEnAparato = f.creadoEnParedMs)
+        } }
 
-        /** Task 16 (rutas A4): un 4xx definitivo en este intento ya no se reintenta solo. */
-        private const val INTENTOS_DEFINITIVOS = 5
-
-        private fun contextoDelMotor(f: IntentoEntity): PaymentContext? = runCatching {
-            val c = Gson().fromJson(f.contextoJson ?: return null, PaymentContext.FastPayment::class.java).copy(
-                blumonOperationNumber = f.operationNumber?.takeIf { it <= Int.MAX_VALUE }?.toInt(),
-                capturadoEnAparato = f.creadoEnParedMs,
-            )
-            if (c.venueId != f.venueId || c.staffId.isNullOrBlank() || c.idempotencyKey != f.attemptId ||
+        private fun contextoDelMotor(
+            contextoJson: String, venueId: String, folio: String, importeCentavos: Long,
+            membership: String?, localSession: String?, drawer: String?,
+            ajustar: (PaymentContext.FastPayment) -> PaymentContext.FastPayment = { it },
+        ): PaymentContext? = runCatching {
+            val c = ajustar(Gson().fromJson(contextoJson, PaymentContext.FastPayment::class.java))
+            if (c.venueId != venueId || c.staffId.isNullOrBlank() || c.idempotencyKey != folio ||
                 c.merchantAccountId.isNullOrBlank() || c.deviceSerialNumber.isNullOrBlank() ||
-                (c.amount + c.tip).movePointRight(2).longValueExact() != f.importeCentavos) return null
-            conCaja(c, f.shiftMembership, f.localShiftSessionId, f.cashDrawerSessionId)
+                (c.amount + c.tip).movePointRight(2).longValueExact() != importeCentavos) return null
+            conCaja(c, membership, localSession, drawer)
         }.getOrNull()
 
         /** El contexto guardado, sólo si trae todo lo que hace falta para registrarlo; puede lanzar con un JSON roto. */

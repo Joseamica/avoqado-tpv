@@ -215,7 +215,8 @@ class CommandExecutor @Inject constructor(
                 val db = databaseProvider.get()
                 db.pendingPaymentDao().getPendingCount() > 0 || db.pendingPaymentDao().getFailedCount() > 0 ||
                     db.pendingRefundDao().getPendingCount() > 0 || db.pendingRefundDao().getFailedCount() > 0 ||
-                    db.paymentAttemptDao().countUnresolvedCharges() > 0
+                    db.paymentAttemptDao().countUnresolvedCharges() > 0 ||
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.libretaDao().contarSinTerminar() } > 0 // A1: motor propio
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 true // A storage error cannot grant permission to discard financial evidence.

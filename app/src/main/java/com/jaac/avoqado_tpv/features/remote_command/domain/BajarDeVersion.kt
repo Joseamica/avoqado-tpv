@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.remote_command.domain
 
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * D4 (encargo dd4185): BAJAR de versión borra la base entera (`fallbackToDestructiveMigrationOnDowngrade`), y con ella el
@@ -30,6 +32,7 @@ private val REVISIONES_ANTES_DE_BAJAR_DE_VERSION: List<suspend AvoqadoDatabase.(
     { localShiftSessionDao().contarQueBajarDeVersionBorraria() },     // cajas que el servidor no tiene
     { proofOfSaleQueueDao().contarQueBajarDeVersionBorraria() },      // fotos y números de vinculación (PlayTelecom)
     { localCryptoOperationDao().contarQueBajarDeVersionBorraria() },  // cobros cripto sin desenlace del servidor
+    { withContext(Dispatchers.IO) { libretaDao().contarSinTerminar() } }, // cobros con tarjeta del motor propio por registrar
 )
 
 /** ¿[versionCode] es anterior a la app instalada? Lo mismo que `executeInstallVersion` llama `isDowngrade`. */
@@ -37,5 +40,5 @@ fun esBajarDeVersion(versionCode: Int?): Boolean =
     versionCode != null && versionCode < com.jaac.avoqado_tpv.BuildConfig.VERSION_CODE
 
 const val MENSAJE_BAJAR_DE_VERSION_BORRARIA =
-    "No se bajó de versión: borraría ventas de mesas, cortes de caja, cobros cripto o fotos y números de vinculación que no " +
-        "han subido o esperan revisión. Resuélvelos y vuelve a mandarla."
+    "No se bajó de versión: borraría ventas de mesas, cortes de caja, cobros cripto, cobros con tarjeta por registrar o fotos y " +
+        "números de vinculación que no han subido o esperan revisión. Resuélvelos y vuelve a mandarla."

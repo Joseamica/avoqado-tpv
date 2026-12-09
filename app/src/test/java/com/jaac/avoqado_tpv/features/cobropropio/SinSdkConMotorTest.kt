@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.cobropropio
 
+import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
@@ -461,6 +462,28 @@ class SinSdkConMotorTest {
         assertFalse(error.canRetry)
         assertFalse(error.message.contains("inesperado"))
         verify { delSdk wasNot Called }
+    }
+
+    /**
+     * Revisión final A2 (la raíz): con una caja que el registrador nunca aceptaría (`MANAGED` sin su sesión), la venta no entra al
+     * motor: «No se pudo preparar el cobro.» y nada sale al banco. Así ningún aprobado nace sin quien lo registre.
+     */
+    @Test fun `una venta cuyo contexto no se podria registrar no entra al motor`() = conArmado(ArmadoDelMotor(turnos = cajaSinSesion())) {
+        coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro
+        metodoDePago()
+        vm.startPayment("100.00")
+
+        val error = esperarError()
+        assertEquals(TextosDelMotor.NO_SE_PUDO_PREPARAR, error.message)
+        coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+        verify { delSdk wasNot Called }
+    }
+
+    private fun cajaSinSesion(): ShiftRepository = mockk<ShiftRepository>(relaxed = true).also { repo ->
+        coEvery { repo.guardarNuevaObligacionDeCaja<Any?>(any(), any(), any(), any()) } coAnswers {
+            arg<suspend (ShiftBelonging) -> Any?>(3).invoke(ShiftBelonging("MANAGED"))
+        }
+        coEvery { repo.restaurarContextoDelIntento(any()) } answers { firstArg() }
     }
 
     @Test fun `l una excepcion tras Autorizando sale por la fila con el mismo reloj`() {

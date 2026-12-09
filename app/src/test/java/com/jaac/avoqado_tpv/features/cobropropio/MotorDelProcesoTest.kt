@@ -366,31 +366,31 @@ class MotorDelProcesoTest {
         assertEquals(2, llamadas)
     }
 
-    @Test fun `n un aprobado tardio agenda la pasada`() = runTest {
+    /** Revisión final A5: un «Cobrado» tardío del motor pide la pasada que registra desde `intentos`, de la sucursal del folio. */
+    @Test fun `n un aprobado tardio pide la pasada de los aprobados del motor`() = runTest {
         cache = cfg(true)
         val m = motorDelProceso()
         m.arrancar()
         runCurrent()
         assertEquals(1, tardias.subscriptionCount.value)
+        coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
+
+        val tarde = folio()
+        check(db.libretaDao().insertar(aprobadoSinRegistrar(tarde)) > 0)
+        tardias.emit(AttemptId(folio()) to EventoDeCobro.Rechazado("05", "NEGADA"))
+        runCurrent()
+        coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
+
+        tardias.emit(AttemptId(tarde) to APROBADO)
+        runCurrent()
+        coVerify(exactly = 1) { aprobados.recoverDelMotor("venue-1", any(), any()) }
         verify(exactly = 0) { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) }
 
-        tardias.emit(AttemptId.nuevo() to EventoDeCobro.Rechazado("05", "NEGADA"))
+        // Si la pasada lanza, el colector y la vuelta siguen.
+        coEvery { aprobados.recoverDelMotor(any(), any(), any()) } throws IllegalStateException("prueba")
+        tardias.emit(AttemptId(tarde) to APROBADO)
         runCurrent()
-        verify(exactly = 0) { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) }
-
-        tardias.emit(AttemptId.nuevo() to APROBADO)
-        runCurrent()
-        verify(exactly = 1) {
-            LedgerSweepScheduler.runApprovalFollowUp(context, LedgerApprovalRecovery.ESPERA_MS + LedgerApprovalRecovery.MARGEN_MS)
-        }
-
-        // Si el programador lanza, el colector y la vuelta siguen.
-        every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } throws IllegalStateException("prueba")
-        tardias.emit(AttemptId.nuevo() to APROBADO)
-        runCurrent()
-        tardias.emit(AttemptId.nuevo() to APROBADO)
-        runCurrent()
-        verify(exactly = 3) { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) }
+        coVerify(exactly = 2) { aprobados.recoverDelMotor("venue-1", any(), any()) }
         assertEquals(1, tardias.subscriptionCount.value)
 
         advanceTimeBy(60_000)

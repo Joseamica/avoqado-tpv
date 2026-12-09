@@ -128,11 +128,11 @@ class GuardasTest {
             val cruda = Regex("""\bdao(?:\(\))?\.$lectura\(""")
             assertEquals("lecturas crudas «$lectura»", listOf("libreta/Libreta.kt"), apariciones(cruda).map { it.first })
         }
-        // C3 (b): los métodos del DAO que devuelven la entidad (sola, anulable o en lista) son EXACTAMENTE esos tres, más
-        // `candidatosAlRegistro` (Task 7): el registrador de la app lee los candidatos; cada folio se relee validado con `Libreta.buscar`.
+        // C3 (b): los métodos del DAO que devuelven la entidad (sola, anulable o en lista) son EXACTAMENTE esos tres. Revisión final
+        // A3: `candidatosAlRegistro` ya sólo da folios; el registrador de la app relee cada uno validado con `Libreta.buscar`.
         val dao = Class.forName("com.avoqado.cobropropio.libreta.LibretaDao")
         assertEquals(
-            setOf("buscar", "cancelacionesDe", "porRowid", "candidatosAlRegistro"),
+            setOf("buscar", "cancelacionesDe", "porRowid"),
             dao.declaredMethods.filter { "libreta.IntentoEntity" in it.genericReturnType.typeName }.map { it.name }.toSet(),
         )
         assertTrue("dao::buscar volvió", apariciones(Regex("""dao::buscar""")).isEmpty())

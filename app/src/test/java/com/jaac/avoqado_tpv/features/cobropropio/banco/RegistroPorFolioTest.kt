@@ -215,39 +215,66 @@ class RegistroPorFolioTest {
         assertEquals(1, b.postsFast.size)
     }
 
-    /** A4/A5: un contexto que el registrador nunca acepta se marca una vez y ya no gasta arriendos sin POST. */
-    @Test(timeout = T) fun `un contexto invalido se atora sin POST y no gasta arriendos`() = banco { b ->
+    /** Revisión final A2: un contexto que el registrador no acepta ya no se atora: cuenta el intento y reintenta tras su pausa, sin POST. */
+    @Test(timeout = T) fun `un contexto invalido no se atora y reintenta tras su pausa sin POST`() = banco { b ->
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1) {
             it.copy(contextoJson = contexto(AttemptId(it.attemptId), "otra-sucursal"))
         }
 
+        val primera = pared(b)
         assertEquals(0, registrar(b))
         val f = b.fila(folio)!!
-        assertEquals("atorado", Long.MAX_VALUE, f.registroArriendoHastaMs)
+        assertEquals("la pausa de siempre, no un arriendo eterno", primera + LedgerApprovalRecovery.pausaBlumon(0), f.registroArriendoHastaMs)
         assertEquals(1, f.registroIntentos)
 
         assertEquals(0, registrar(b, ahora = pared(b) + HORA))
-        assertEquals("ya no es candidato", 1, b.fila(folio)!!.registroIntentos)
+        assertEquals("vencida la pausa, vuelve a ser candidato", 2, b.fila(folio)!!.registroIntentos)
         assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(folio)!!.registro)
         assertEquals(0, b.postsFast.size)
     }
 
-    /** A4: un 4xx definitivo (422) en el 5º intento atora el folio; nunca antes, y un 5xx nunca. */
-    @Test(timeout = T) fun `cinco 422 atoran el folio y un 503 nunca`() = banco { b ->
+    /** Revisión final A2: un 4xx definitivo nunca atora el folio: sigue con su pausa y el primer 2xx lo registra. */
+    @Test(timeout = T) fun `seis 422 no atoran el folio y el 2xx siguiente lo registra`() = banco { b ->
         b.servidor.codigoDelFast = 422
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
-        repeat(4) { n -> assertEquals(0, registrar(b, ahora = pared(b) + n * HORA)) }
-        assertNotEquals("con 4 todavía se reintenta", Long.MAX_VALUE, b.fila(folio)!!.registroArriendoHastaMs)
-        assertEquals(0, registrar(b, ahora = pared(b) + 4 * HORA))
-        assertEquals(Long.MAX_VALUE, b.fila(folio)!!.registroArriendoHastaMs)
-        assertEquals(0, registrar(b, ahora = pared(b) + 5 * HORA))
-        assertEquals("el 6º no sale", 5, b.servidor.postsFast.count { it.llave == folio.valor })
+        repeat(6) { n -> assertEquals(0, registrar(b, ahora = pared(b) + n * HORA)) }
+        assertEquals("los seis salieron", 6, b.servidor.postsFast.count { it.llave == folio.valor })
+        assertTrue("el arriendo siempre vence", b.fila(folio)!!.registroArriendoHastaMs!! < pared(b) + 6 * HORA)
 
+        b.servidor.codigoDelFast = null
+        assertEquals(1, registrar(b, ahora = pared(b) + 6 * HORA))
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)!!.registro)
+        assertEquals(7, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** Revisión final A3: una fila que Room no puede leer (un valor de enum desconocido) no tumba el lote: las sanas se registran. */
+    @Test(timeout = T) fun `una fila ilegible entre dos sanas no detiene a las sanas`() = banco { b ->
+        val primera = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val ilegible = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        val tercera = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 3)
+        b.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET marca = 'MARCA_DESCONOCIDA' WHERE attemptId = ?", arrayOf(ilegible.valor))
+
+        assertEquals(2, registrar(b))
+
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(primera)?.registro)
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(tercera)?.registro)
+        assertEquals(listOf(primera.valor, tercera.valor), b.servidor.postsFast.map { it.llave })
+    }
+
+    /** Revisión final A4: el arriendo de cada folio sale del reloj al tomarlo, no de la hora con que empezó la pasada. */
+    @Test(timeout = T) fun `el arriendo de cada folio cuenta desde que se toma`() = banco { b ->
         b.servidor.codigoDelFast = 503
-        val otro = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
-        repeat(6) { n -> registrar(b, ahora = pared(b) + (6 + n) * HORA) }
-        assertEquals(6, b.servidor.postsFast.count { it.llave == otro.valor })
-        assertNotEquals(Long.MAX_VALUE, b.fila(otro)!!.registroArriendoHastaMs)
+        val uno = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val dos = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        val inicio = pared(b)
+        var reloj = inicio
+        val avanza = { reloj.also { reloj += 10 * MINUTO } } // cada folio tarda 10 min (red lenta)
+
+        assertEquals(0, runBlocking { recuperacion(b, reloj = avanza).recoverDelMotor(VENUE, inicio) })
+
+        val pausa = LedgerApprovalRecovery.pausaBlumon(0)
+        assertEquals(inicio + pausa, b.fila(uno)!!.registroArriendoHastaMs)
+        assertEquals("desde que se tomó el segundo", inicio + 10 * MINUTO + pausa, b.fila(dos)!!.registroArriendoHastaMs)
     }
 
     /** A6: sin libreta o sin poder leer los candidatos, la Caja oye «sin respuesta» (nunca «se registra solo»). */
@@ -294,11 +321,12 @@ class RegistroPorFolioTest {
     // ── el registrador del banco ──
 
     /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
-    private fun recuperacion(b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }) =
-        LedgerApprovalRecovery(
-            b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
-            libretaDelMotor = { libreta }, daoDelMotor = { b.db.libretaDao() },
-        )
+    private fun recuperacion(
+        b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }, reloj: () -> Long = { pared(b) },
+    ) = LedgerApprovalRecovery(
+        b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
+        libretaDelMotor = { libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = reloj,
+    )
 
     private fun registrar(
         b: BancoSobreLaBase,
@@ -355,6 +383,7 @@ class RegistroPorFolioTest {
         const val T = 60_000L
         const val VENUE = "venue-1"
         const val HORA = 3_600_000L
+        const val MINUTO = 60_000L
         const val TOPE_CORTO = 200L
 
         /** $100.00: el Blumon simulado aprueba (centavos `00`). */

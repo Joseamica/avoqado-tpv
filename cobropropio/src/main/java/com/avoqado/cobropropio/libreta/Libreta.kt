@@ -547,16 +547,6 @@ public class Libreta private constructor(
     }
 
     /**
-     * Task 16 (rutas A4): el registrador ya no lo intenta solo (contexto incompleto, o un 4xx definitivo tras 5 intentos): su
-     * arriendo queda en `Long.MAX_VALUE`, así que nunca vuelve a ser candidato ni gasta arriendos sin POST, y el cierre de caja manda
-     * a soporte. `false` = ya no estaba por registrar.
-     */
-    public fun atorarRegistro(id: AttemptId): Boolean = escribir("atorarRegistro") {
-        val f = fila(id)
-        if (f == null || !porRegistrar(f)) false else guardar(f, f.copy(registroArriendoHastaMs = ATORADO)).let { true }
-    }
-
-    /**
      * Un aprobado del motor por registrar en `/fast`. Task 16 (rutas A1): también la venta que el motor no cerró como `APROBADO`
      * pero de la que el SERVIDOR ya dijo que hay pago (`servidorEvidencia = APROBADO`, sin su id): se registra con el mismo POST
      * idempotente por folio, y así la caja no queda bloqueada para siempre.
@@ -804,9 +794,6 @@ public class Libreta private constructor(
 
         /** Sin fila de contador para esa base (nueva o libreta perdida), se salta hacia adelante (ANSI X9.24 lo permite). */
         internal const val SALTO_SIN_HISTORIAL = 256L
-
-        /** El arriendo de un registro que ya no se intenta solo ([atorarRegistro]). */
-        public const val ATORADO: Long = Long.MAX_VALUE
 
         private val RESUELTOS = setOf(EstadoDelIntento.APROBADO, EstadoDelIntento.RECHAZADO, EstadoDelIntento.CANCELADA)
         private val RECLAMABLES = setOf(EstadoDelReverso.COMPROMETIDO, EstadoDelReverso.NO_CONCLUYENTE)

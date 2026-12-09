@@ -290,7 +290,7 @@ class MuerteEnCadaGuardadoTest {
             .create(PaymentApiService::class.java)
         val recuperacion = LedgerApprovalRecovery(
             b.db.paymentAttemptDao(), FastPaymentRecorder(api), mockk(), puedeRegistrar = { true },
-            libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() },
+            libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = { b.reloj.pared().toEpochMilli() },
         )
         return runBlocking { recuperacion.recoverDelMotor(VENUE, b.reloj.pared().toEpochMilli()) }
     }

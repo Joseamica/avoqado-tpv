@@ -60,15 +60,24 @@ public interface LibretaDao {
     /**
      * Task 7 (§8.2, corrección #6): los aprobados del motor de ESA sucursal que todavía no se registran en `/fast`, sin arriendo
      * vigente (reloj de PARED), los más viejos primero y de 25 en 25. Sin `COALESCE`: un aprobado heredado (`registro` NULL)
-     * nunca es candidato, así que no ocupa el lote. Quien llama vuelve a leer cada folio validado con `Libreta.buscar`.
+     * nunca es candidato, así que no ocupa el lote. Revisión final A3: sólo los folios; quien llama lee cada uno validado con
+     * `Libreta.buscar`, así una fila ilegible no tumba el lote.
      */
     @Query(
-        """SELECT * FROM intentos WHERE venueId = :venueId AND operacion = 'VENTA'
+        """SELECT attemptId FROM intentos WHERE venueId = :venueId AND operacion = 'VENTA'
         AND (estado = 'APROBADO' OR servidorEvidencia = 'APROBADO') AND registro = 'PENDIENTE'
         AND (registroArriendoHastaMs IS NULL OR registroArriendoHastaMs < :ahoraParedMs)
         ORDER BY creadoEnMs LIMIT 25""",
     )
-    public fun candidatosAlRegistro(venueId: String, ahoraParedMs: Long): List<IntentoEntity>
+    public fun candidatosAlRegistro(venueId: String, ahoraParedMs: Long): List<String>
+
+    /**
+     * Revisión final A1: cuántos folios, de TODAS las sucursales, todavía obligan ([SQL_MOTOR_OBLIGA]) o tienen un aviso del reverso
+     * por entregar o por conciliar. Lo leen los frenos de comandos remotos: bajar de versión, reinstalar o reasignar la terminal
+     * con uno de éstos lo dejaría sin quien lo registre.
+     */
+    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR reporte IN ('PENDIENTE', 'CONCILIAR')")
+    public fun contarSinTerminar(): Int
 
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")
     public fun contador(base: String): ContadorEntity?

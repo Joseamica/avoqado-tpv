@@ -29,7 +29,6 @@ class SuperficieTest {
             setOf(
                 "buscar", "pendientesDeReporte", "salud", "recuperarSinMotor", "tomarRegistro", "marcarRegistrado", "soltarRegistro",
                 "guardarEvidenciaDelServidor", // Task 16 (C15): la evidencia del SERVIDOR de un folio del motor
-                "atorarRegistro", // Task 16 (rutas A4): el registro que ya no se intenta solo; sólo toca su arriendo
             ),
             publicas(Libreta::class.java),
         )

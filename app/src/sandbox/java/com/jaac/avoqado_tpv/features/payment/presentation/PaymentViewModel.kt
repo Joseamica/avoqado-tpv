@@ -5677,15 +5677,14 @@ class PaymentViewModel @Inject constructor(
         )
     }
 
-    /** La pasada de la recuperación de aprobados, por el carril de seguimiento (la de `MotorDelProceso` es privada). */
+    /**
+     * Revisión final A5: un «Cobrado» del motor pide la pasada que registra desde `intentos` (`MotorDelProceso.pedirPasadaDeAprobados`),
+     * no la de `payment_attempts`. Corre en el alcance del motor (IO): lee la base.
+     */
     private fun agendarPasadaDeAprobados() {
-        runCatching {
-            com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler.runApprovalFollowUp(
-                appContext,
-                com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.ESPERA_MS +
-                    com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.MARGEN_MS
-            )
-        }
+        val delProceso = motorDelProceso ?: return
+        val venue = currentVenueId
+        delProceso.alcance.launch { runCatching { delProceso.pedirPasadaDeAprobados(venue) } }
     }
 
     /**
@@ -5767,6 +5766,13 @@ class PaymentViewModel @Inject constructor(
         }
         val total = calculateTotal(getAmountForFlow(), getTipForFlow())
         val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja)
+        // Revisión final A2 (la raíz): si Blumon la aprobara y el registrador no pudiera registrarla sola (contexto o caja que no
+        // acepta), no entra al motor: «No se pudo preparar el cobro.» y nada sale al banco. Como la espera que vence, sin fila.
+        if (!com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraraSolaDelMotor(solicitud)) {
+            Timber.e("🧾 [Motor] la venta no se podría registrar sola: no entra al motor | folio=…%s", folio.takeLast(4))
+            if (toque.vencer() && !despedido) pintarFinalDelMotor(FinalDelMotor.NoSePudo(antesDelBanco = true), null)
+            return
+        }
         // Task 16 (rutas A7): si algo lanza antes de que `cobrar` regrese, el toque no se queda pendiente: se vence (si el motor ya
         // lo tomó, no cambia nada). Así el motor ya no entra con él y el vigía no pinta encima de la salida de la excepción.
         val venta: VentaDelMotor
@@ -5791,7 +5797,7 @@ class PaymentViewModel @Inject constructor(
             toque.vencer()
             throw e
         }
-        if (despedido) return  // ronda 1 (C): la pantalla murió; un «Cobrado» lo registra la pasada que `cobrar` ya agendó
+        if (despedido) return  // ronda 1 (C): la pantalla murió; un «Cobrado» lo registra la pasada de `intentos` que `cobrar` ya pidió (A5)
         // H4: el vigía ganó el toque y el folio nunca entró (`Cortado`): la pantalla la decide el vigía. Ronda 1 (I1): si el motor
         // contestó sin tomarlo (TerminalOcupada, PorConfirmar), lo toma aquí para que el vigía no pinte encima a los 60 s.
         if (!toque.entregar() && toque.vencido) return

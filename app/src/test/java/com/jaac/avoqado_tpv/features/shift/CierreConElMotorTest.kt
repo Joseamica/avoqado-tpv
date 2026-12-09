@@ -161,7 +161,7 @@ class CierreConElMotorTest {
             )
 
             val atorado = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
-                .copy(registroIntentos = 5, registroArriendoHastaMs = Long.MAX_VALUE)
+                .copy(registroIntentos = 5) // revisión final A2: ya no hay arriendo eterno; cuentan sus intentos
             meter(db, atorado)
             val bueno = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
             meter(db, bueno)

@@ -135,8 +135,18 @@ class BajarDeVersionBorrariaRoomTest {
         assertWithMessage("aprobado sin registrar, de otra sucursal").that(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
         assertThat(dao.contarSinTerminar()).isEqualTo(1)
 
+        assertThat(dao.contarSinRegistrador()).isEqualTo(1)
         dao.insertar(folio(4, "v3").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.CONCILIAR))
         dao.insertar(folio(5, "v3").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.PENDIENTE))
         assertThat(dao.contarSinTerminar()).isEqualTo(3)
+        assertWithMessage("CONCILIAR no frena reasignar ni borrar (I-2)").that(dao.contarSinRegistrador()).isEqualTo(2)
+    }
+
+    /** Segunda revisión I-2: un aviso sólo en `CONCILIAR` sigue frenando bajar de versión (a propósito), no los comandos de I-2. */
+    @Test fun `un aviso por conciliar frena el retroceso y no cuenta sin registrador`() = runTest {
+        val dao = db.libretaDao()
+        dao.insertar(folio(1, "v1").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.CONCILIAR))
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
+        assertThat(dao.contarSinRegistrador()).isEqualTo(0)
     }
 }

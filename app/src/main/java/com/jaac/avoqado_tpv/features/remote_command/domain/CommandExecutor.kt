@@ -216,7 +216,11 @@ class CommandExecutor @Inject constructor(
                 db.pendingPaymentDao().getPendingCount() > 0 || db.pendingPaymentDao().getFailedCount() > 0 ||
                     db.pendingRefundDao().getPendingCount() > 0 || db.pendingRefundDao().getFailedCount() > 0 ||
                     db.paymentAttemptDao().countUnresolvedCharges() > 0 ||
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.libretaDao().contarSinTerminar() } > 0 // A1: motor propio
+                    // Segunda revisión I-2: los folios del motor sólo frenan lo que borra la libreta o deja la terminal sin su
+                    // registrador. Reiniciar o actualizar no la borran (la recuperación al arrancar los retoma), y una versión nueva
+                    // puede ser justo el arreglo de un folio que el SERVIDOR rechaza. Sin `CONCILIAR`: no tiene salida en el aparato.
+                    ((command.type == TpvCommandType.FACTORY_RESET || command.type == TpvCommandType.REMOTE_ACTIVATE) &&
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { db.libretaDao().contarSinRegistrador() } > 0)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 true // A storage error cannot grant permission to discard financial evidence.

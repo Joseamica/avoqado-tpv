@@ -169,17 +169,35 @@ class CommandExecutorTest {
         verify(exactly = 0) { mockSecureStorage.clearAll() }
     }
 
-    /** Revisión final A1: con un cobro del motor sin terminar, la terminal no se reasigna, reinicia ni reinstala. */
-    @Test fun `reasignar o instalar espera mientras un cobro del motor no se registra`() = runTest {
+    /**
+     * Segunda revisión I-2: un cobro del motor sin registrar frena SÓLO lo que lo borra o lo deja sin registrador (reasignar y
+     * borrar de fábrica). Reiniciar o subir de versión no lo borran: no se frenan por él.
+     */
+    @Test fun `un cobro del motor sin registrar frena reasignar y borrar, no reiniciar ni subir`() = runTest {
+        every { mockDatabase.libretaDao().contarSinRegistrador() } returns 1
         every { mockDatabase.libretaDao().contarSinTerminar() } returns 1
-        for (tipo in listOf(TpvCommandType.REMOTE_ACTIVATE, TpvCommandType.FACTORY_RESET, TpvCommandType.FORCE_UPDATE)) {
-            assertThat(commandExecutor.execute(createCommand(tipo).copy(commandId = "a1-$tipo")).status)
+        for (tipo in listOf(TpvCommandType.REMOTE_ACTIVATE, TpvCommandType.FACTORY_RESET)) {
+            assertThat(commandExecutor.execute(createCommand(tipo).copy(commandId = "i2-$tipo")).status)
                 .isEqualTo(TpvCommandResultStatus.DEFERRED)
         }
-        assertThat(commandExecutor.execute(instalar(BuildConfig.VERSION_CODE + 1, "a1-sube")).status)
-            .isEqualTo(TpvCommandResultStatus.DEFERRED)
         verify(exactly = 0) { mockSecureStorage.clearAll() }
-        coVerify(exactly = 0) { mockAvoqadoUpdateRepository.getSpecificVersion(any()) }
+        for (c in listOf(createCommand(TpvCommandType.RESTART).copy(commandId = "i2-restart"), instalar(BuildConfig.VERSION_CODE + 1, "i2-sube"))) {
+            assertThat(commandExecutor.execute(c).message).isNotEqualTo(MOTIVO_PENDIENTES)
+        }
+    }
+
+    /** I-2 (b): un aviso en `CONCILIAR` no tiene salida en el aparato: no frena ninguno de los siete por el motor. */
+    @Test fun `un aviso por conciliar no frena ningun comando por el motor`() = runTest {
+        every { mockDatabase.libretaDao().contarSinRegistrador() } returns 0
+        every { mockDatabase.libretaDao().contarSinTerminar() } returns 1
+        val tipos = listOf(
+            TpvCommandType.FACTORY_RESET, TpvCommandType.REMOTE_ACTIVATE, TpvCommandType.RESTART, TpvCommandType.SHUTDOWN,
+            TpvCommandType.REQUEST_UPDATE, TpvCommandType.FORCE_UPDATE,
+        )
+        for (tipo in tipos) {
+            assertThat(commandExecutor.execute(createCommand(tipo).copy(commandId = "i2b-$tipo")).message).isNotEqualTo(MOTIVO_PENDIENTES)
+        }
+        assertThat(commandExecutor.execute(instalar(BuildConfig.VERSION_CODE + 1, "i2b-sube")).message).isNotEqualTo(MOTIVO_PENDIENTES)
     }
 
     // D4 (encargo dd4185): bajar de versión borra la base entera; es lo único que la borra.
@@ -907,4 +925,8 @@ class CommandExecutorTest {
         verify(exactly = 0) { mockSecureStorage.saveVenueId(any()) }
     }
 
+
+    private companion object {
+        const val MOTIVO_PENDIENTES = "Hay pagos o devoluciones pendientes de resolver"
+    }
 }

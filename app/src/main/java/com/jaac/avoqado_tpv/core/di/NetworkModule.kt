@@ -169,6 +169,9 @@ object NetworkModule {
         okHttpClient: OkHttpClient
     ): OkHttpClient {
         return okHttpClient.newBuilder()
+            // hz:41d22374:D2 · Codex r15 #2 y r16 #1: su propia fila (OkHttp deja 5 a la vez por servidor en cada fila), como el
+            // del arranque: registrar un cobro nunca espera detrás del latido, la sonda, el ticket del negocio u otra consulta.
+            .dispatcher(okhttp3.Dispatcher())
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)

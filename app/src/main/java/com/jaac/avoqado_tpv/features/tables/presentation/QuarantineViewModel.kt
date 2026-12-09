@@ -206,10 +206,21 @@ fun labelFor(type: String): String = when (type) {
 private const val RECHAZO_MESA_CON_SALDO = "Cannot clear table with unpaid order"
 
 /**
+ * D2 (hz:2a215c44:D2): el texto con que el SERVIDOR rechaza desde la cola un descuento que no es de toda la cuenta
+ * (`SOLO_DESCUENTOS_DE_ORDEN`, `order.mobile.service.ts`), DESPUÉS de ver que la cuenta no lo trae: el toque no llegó, o llegó y
+ * alguien lo quitó antes del reenvío (Codex r10 #1). Por eso el motivo sólo dice lo que se sabe: no estaba en la cuenta
+ * cuando la terminal intentó sincronizarlo, que puede ser un rato después de volver la conexión (Codex r11 #2).
+ */
+private const val RECHAZO_POR_AMBITO = "Solo descuentos de orden aplican a la cuenta completa"
+
+/**
  * D49: el motivo del SERVIDOR, legible. El «Liberar mesa» rechazado por saldo llega en inglés y sin código propio (`BUSINESS_RULE`):
  * se traduce por tipo y texto, como `describeMessage` de ANDROID. Lo demás pasa igual.
  */
 fun describirMotivo(type: String, message: String?): String? {
+    if (type == SyncIntentTypes.APPLY_DISCOUNT && message == RECHAZO_POR_AMBITO) {
+        return "El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez."
+    }
     if (type != SyncIntentTypes.CLEAR_TABLE || message?.startsWith(RECHAZO_MESA_CON_SALDO) != true) return message
     val cuenta = message.removePrefix(RECHAZO_MESA_CON_SALDO).trim()
     return "La mesa sigue ocupada: la cuenta ${if (cuenta.isEmpty()) "" else "$cuenta "}todavía debe."

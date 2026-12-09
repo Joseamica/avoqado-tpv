@@ -176,7 +176,8 @@ class LedgerApprovalRecovery(
      * arriendo vigente (`LibretaDao.candidatosAlRegistro`, de 25 en 25, los más viejos primero). Cada folio va con SU folio como
      * llave de idempotencia y como `referenceNumber`: repetirlo (el proceso murió entre el 2xx y `REGISTRADO`) no crea otro pago.
      * [now] es la hora de PARED y decide qué arriendo venció. Sin sesión o sin red no toma ningún folio (no gasta intentos), y se
-     * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró.
+     * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró
+     * ESTA pasada (arreglo r3, B2.3): un registro que arrancó otro y al que sólo se unió no cuenta.
      * La conectan la Caja (Task 11), el PVM y la vuelta del motor (Tasks 16 y 17). Task 11: [sinRespuesta] se llama si Avoqado no
      * se pudo alcanzar (sin sesión o sin red, o un POST sin 2xx): la Caja lo dice como «sin conexión», igual que en las otras ramas.
      *
@@ -213,11 +214,11 @@ class LedgerApprovalRecovery(
                 sinRespuesta()
                 break
             }
-            val trabajo = registroEnVuelo(libreta, folio, now)
+            val (trabajo, arrancado) = registroEnVuelo(libreta, folio, now)
             esperados += trabajo
             val desenlace = trabajo.await()
             if (desenlace.sinRespuesta) sinRespuesta()
-            if (desenlace.registro != null) registrados++
+            if (arrancado && desenlace.registro != null && !desenlace.ajeno) registrados++
         }
         for (trabajo in enVueloAlEmpezar + enVuelo.values) {
             if (esperados.add(trabajo) && trabajo.await().sinRespuesta) sinRespuesta()
@@ -239,12 +240,13 @@ class LedgerApprovalRecovery(
     internal suspend fun registrarFolio(
         libreta: Libreta, folio: AttemptId, now: Long, sinRespuesta: () -> Unit = {},
     ): RegistroDelFolio? {
-        val desenlace = registroEnVuelo(libreta, folio, now).await()
+        val desenlace = registroEnVuelo(libreta, folio, now).first.await()
         if (desenlace.sinRespuesta) sinRespuesta()
         return desenlace.registro
     }
 
-    private fun registroEnVuelo(libreta: Libreta, folio: AttemptId, now: Long): Deferred<Desenlace> {
+    /** El registro en vuelo de [folio] y si lo arrancó esta llamada (`true`) o ya estaba (`false`). */
+    private fun registroEnVuelo(libreta: Libreta, folio: AttemptId, now: Long): Pair<Deferred<Desenlace>, Boolean> {
         var nuevo: Deferred<Desenlace>? = null
         val enCurso = enVuelo.computeIfAbsent(folio.valor) {
             alcance.async(start = CoroutineStart.LAZY) { registrarUnaVez(libreta, folio, now) }.also { nuevo = it }
@@ -253,7 +255,7 @@ class LedgerApprovalRecovery(
             n.invokeOnCompletion { enVuelo.remove(folio.valor, n) }
             n.start()
         }
-        return enCurso
+        return enCurso to (nuevo != null)
     }
 
     /** El registro mismo, UNO por folio en vuelo ([registroEnVuelo]); [Desenlace.sinRespuesta] = lo que antes avisaba `sinRespuesta`. */

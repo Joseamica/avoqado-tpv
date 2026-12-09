@@ -56,7 +56,9 @@ import org.robolectric.annotation.ConscryptMode
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.math.BigDecimal
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import kotlin.concurrent.thread
@@ -459,6 +461,27 @@ class RegistroPorFolioTest {
         assertEquals("https://recibos.ejemplo/r/sim", a?.recibo?.receiptUrl)
         assertEquals(b.fila(folio)?.servidorPagoId, a?.recibo?.paymentId)
         assertEquals("el mismo resultado para los dos", a, c)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /**
+     * Arreglo r3 (B2.3) · Dos pasadas (la vuelta y la Caja) eligen el mismo folio pendiente antes de que alguna tome el arriendo: un
+     * solo POST, y sólo la pasada que arrancó el registro lo cuenta (1 y 0).
+     */
+    @Test(timeout = T) fun `dos pasadas con el mismo folio cuentan 1 y 0`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val lasDosLeyeron = CyclicBarrier(2)
+        val rec = recuperacion(b, dao = alLeerCandidatos(b) { lasDosLeyeron.await(T, MILLISECONDS) })
+        val (enVuelo, soltar) = detenerElFast(b, folio)
+
+        val cuentas = CopyOnWriteArrayList<Int>()
+        val pasadas = List(2) { thread { cuentas += runBlocking { rec.recoverDelMotor(VENUE, pared(b)) } } }
+        assertTrue(enVuelo.await(T, MILLISECONDS))
+        soltar.countDown()
+        pasadas.forEach { it.join() }
+
+        assertEquals("sólo una cuenta el registro", listOf(0, 1), cuentas.sorted())
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
         assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
     }
 

@@ -234,7 +234,7 @@ fun QuarantineBadgeButton(count: Int, onClick: () -> Unit, modifier: Modifier = 
         IconButton(onClick = onClick) {
             Icon(
                 imageVector = Icons.Default.Warning,
-                contentDescription = "$count acción${if (count == 1) "" else "es"} rechazada${if (count == 1) "" else "s"} — toca para revisar",
+                contentDescription = "$count ${if (count == 1) "acción rechazada" else "acciones rechazadas"} — toca para revisar",
                 tint = MaterialTheme.colorScheme.error,
             )
         }

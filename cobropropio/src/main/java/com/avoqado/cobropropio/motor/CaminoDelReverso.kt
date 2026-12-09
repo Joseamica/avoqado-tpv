@@ -127,7 +127,11 @@ private suspend fun MotorDeCobro.alPlazo(r: MotorDeCobro.Registro) {
                 libreta.cerrarVuelta(id, ClaseDelReverso.NoEnviado, ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false)
             f.reverso == EstadoDelReverso.NO_CONCLUYENTE && f.ultimoCodigoReverso == TX_008 ->
                 libreta.cerrarVuelta(id, ClaseDelReverso.NoEnviado, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio = false)
-            else -> ponerNoSe(id) // ningún reverso salió
+            // Revisión final B1 (§3 «`NO_SE`, `reverso_salio = true` | + reporte»): el reverso salió completo y sólo hubo una prueba
+            // de que no entró (`RQ_006`): su reporte «sin confirmar» (`PUDO_ENTRAR` ⇒ `SIN_RESPUESTA`) en la misma escritura.
+            f.reverso == EstadoDelReverso.NO_CONCLUYENTE && f.reversoSalio && f.estado == EstadoDelIntento.ENVIADO ->
+                libreta.cerrarVuelta(id, ClaseDelReverso.NoEnviado, ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false)
+            else -> ponerNoSe(id) // ninguna vuelta salió completa, o la fila ya no está en vuelo
         }
         Unit
     }

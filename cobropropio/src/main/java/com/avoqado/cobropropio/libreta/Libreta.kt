@@ -462,7 +462,7 @@ public class Libreta private constructor(
         val f = fila(id)
         if (f?.reverso != EstadoDelReverso.COMPROMETIDO) false
         else {
-            guardar(f, f.copy(reverso = EstadoDelReverso.NO_CONCLUYENTE, estado = EstadoDelIntento.NO_SE))
+            guardar(f, conReporteSiSalio(f.copy(reverso = EstadoDelReverso.NO_CONCLUYENTE, estado = EstadoDelIntento.NO_SE)))
             true
         }
     }
@@ -651,8 +651,22 @@ public class Libreta private constructor(
             // Task 9: lo mismo que `alPlazo` con un TX_008 temprano (sin `pudoEntrar`): `RECHAZADO` con su código (la hora ya la guardó la vuelta).
             n = n.copy(reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.RECHAZADO, codigoParaReportar = TX_008)
         }
+        n = conReporteSiSalio(n)
         return if (n == f) null else n
     }
+
+    /**
+     * Revisión final B1 (§3, fila «`NO_SE`, `reverso_salio = true` | + reporte»): una `NO_SE` + `NO_CONCLUYENTE` cuyo reverso salió
+     * completo y que no tiene reporte lleva el de «sin confirmar» (`PUDO_ENTRAR` ⇒ `SIN_RESPUESTA` ⇒ `reverse_unconfirmed`), el
+     * mismo valor que ya entiende el SERVIDOR. No cambia `pudoEntrar` ni lo que ve la cajera («No se cobró», L5).
+     */
+    private fun conReporteSiSalio(n: IntentoEntity): IntentoEntity =
+        if (n.estado != EstadoDelIntento.NO_SE || n.reverso != EstadoDelReverso.NO_CONCLUYENTE || !n.reversoSalio ||
+            n.reporte != EstadoDelReporte.NO_APLICA) n
+        else n.copy(
+            reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.PUDO_ENTRAR, codigoParaReportar = null,
+            horaObservadaIso = n.horaObservadaIso ?: n.reclamadoEnIso,
+        )
 
     /** La saca de las abiertas del proceso (un [abrir] después abre otra) y cierra la base si es suya; la de [sobre] es de la app. */
     internal fun cerrar() {

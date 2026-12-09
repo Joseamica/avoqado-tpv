@@ -826,6 +826,26 @@ class MotorDeCobroVentaTest {
         }
     }
 
+    /**
+     * Revisión final B1 (§3, fila «`NO_SE`, `reverso_salio = true` | + reporte»): el reverso salió completo, Blumon sólo contestó
+     * `RQ_006` y vence la ventana. La fila queda con su reporte «sin confirmar» (`PUDO_ENTRAR` ⇒ `SIN_RESPUESTA` ⇒
+     * `reverse_unconfirmed` en el SERVIDOR) en la misma escritura del final, sin `pudoEntrar`.
+     */
+    @Test fun `al vencer con el reverso salido y solo RQ_006 queda su reporte`() = prueba {
+        blumon.venta = SILENCIO
+        blumon.reverso = { _ -> delay(1_000); http(200, error("RQ_006")) }
+        val s = solicitud(origen = Origen.LOCAL_SIN_SOLICITUD)
+        terminal(s)
+        esperarTodo()
+        val f = fila(s)
+        assertEquals(EstadoDelIntento.NO_SE, f.estado)
+        assertTrue(f.reversoSalio)
+        assertFalse("RQ_006 prueba que no entró", f.pudoEntrar)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
+        assertEquals(ResultadoParaReportar.PUDO_ENTRAR, f.resultadoParaReportar)
+        assertNotNull("con la hora que vio la vuelta", f.horaObservadaIso)
+    }
+
     @Test fun `tabla D Reintentar con otra cosa`() = prueba {
         blumon.venta = SILENCIO
         val otras = listOf(

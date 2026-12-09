@@ -146,7 +146,8 @@ class MuerteEnCadaGuardadoTest {
 
         /**
          * Fuera de la tabla de §5: `ENVIADO` + `NO_CONCLUYENTE` tras una vuelta con el cuerpo salido que Blumon contestó `RQ_006`
-         * («no entró»). `comoHuerfana` lo deja `NO_SE` + `NO_CONCLUYENTE`, sin `pudoEntrar` ni reporte, como `alPlazo` en vivo.
+         * («no entró»). `comoHuerfana` lo deja `NO_SE` + `NO_CONCLUYENTE`, sin `pudoEntrar` y, desde la revisión final B1, con su
+         * reporte `PUDO_ENTRAR` («sin confirmar»), como `alPlazo` en vivo.
          */
         SALIO_SIN_ENTRAR,
 
@@ -232,7 +233,9 @@ class MuerteEnCadaGuardadoTest {
                 assertEquals(EstadoDelIntento.NO_SE, f.estado)
                 assertEquals(EstadoDelReverso.NO_CONCLUYENTE, f.reverso)
                 assertFalse("RQ_006 prueba que no entró", f.pudoEntrar)
-                assertEquals("como alPlazo en vivo (ponerNoSe): sin reporte", EstadoDelReporte.NO_APLICA, f.reporte)
+                // Revisión final B1 (§3): el reverso salió y no hay confirmación: su reporte «sin confirmar» se encola (y la cola lo entrega).
+                assertNotEquals("como alPlazo en vivo: con su reporte", EstadoDelReporte.NO_APLICA, f.reporte)
+                assertEquals(ResultadoParaReportar.PUDO_ENTRAR, f.resultadoParaReportar)
                 assertTrue(f.reversoSalio)
                 assertEquals(LoQueVe(TextoDeLaCajera.NO_SE_COBRO, efectivo = true, otraTarjeta = true), visto)
             }

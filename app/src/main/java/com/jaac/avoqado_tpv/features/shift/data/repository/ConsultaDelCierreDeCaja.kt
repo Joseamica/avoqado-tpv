@@ -1,7 +1,5 @@
 package com.jaac.avoqado_tpv.features.shift.data.repository
 
-import com.avoqado.cobropropio.libreta.EstadoDelRegistro
-import com.avoqado.cobropropio.libreta.FalloDelRegistro
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.remotepayment.BandejaServerRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
@@ -28,7 +26,7 @@ class ConsultaDelCierreDeCaja(
     private val recuperacion: LedgerServerRecovery,
     private val bandeja: BandejaServerRecovery,
     private val socket: dagger.Lazy<SocketManager>,
-    /** Registra los aprobados del motor y lee sus filas. Sin cablear (null) no hace nada (pruebas de antes). */
+    /** Registra los aprobados del motor. Sin cablear (null) no hace nada (pruebas de antes). */
     private val aprobados: () -> LedgerApprovalRecovery? = { null },
 ) {
     @Inject constructor(
@@ -44,9 +42,9 @@ class ConsultaDelCierreDeCaja(
      * siguiente pregunta otra vez, sin gastar turnos. Arreglo r2 (B.1): el tope sólo acota la espera del cajero; el registro de un
      * aprobado del motor que esta consulta arrancó o al que se unió sigue en el alcance del proceso y termina solo. Arreglo r3
      * (B2.2): la pasada misma también ([LedgerApprovalRecovery.recoverDelMotor] corre en ese alcance), así que el tope corta aunque
-     * una lectura de Room no conteste, y eso cuenta como «sin respuesta». Arreglo r4 (la fila manda): la pasada espera sólo los
-     * folios del motor de ESTE cierre, y su «sin respuesta» lo dicen SUS filas al terminar la espera ([sinRespuestaDelMotor]), con
-     * una lectura acotada a `RegistradorDelMotor.TOPE_DE_LA_LECTURA_MS`: a lo más 6 s en total.
+     * una lectura de Room no conteste, y eso cuenta como «sin respuesta». Arreglo r4: la pasada espera también los registros en vuelo
+     * de los folios del motor de ESTE cierre. Arreglo r5: su «sin respuesta» es lo que le pasó a ESTA espera (un registro que
+     * arrancó o al que se unió no tuvo respuesta de Avoqado), nunca un fallo guardado de un intento anterior.
      *
      * @return true si Avoqado no contestó (sin red, o sin respuesta a tiempo): es lo que el mensaje del cierre tiene que decir.
      *   9e r2 (Codex #5): basta con que UNA consulta falle, aunque otra haya salido bien (la aprobada cuya consulta falló no se
@@ -73,22 +71,12 @@ class ConsultaDelCierreDeCaja(
                 val conciliacion = bandeja.conciliar(venueId)
                 if (conciliacion.sinRespuesta > 0 || conciliacion.conErrorDelServidor > 0) sinRespuesta = true
             }
-            // Task 11 (DP4): los aprobados del motor se registran (no se consultan); se espera lo de SUS folios.
-            if (delMotor.isNotEmpty()) aprobados()?.recoverDelMotor(venueId, System.currentTimeMillis(), delMotor)
+            // Task 11 (DP4): los aprobados del motor se registran (no se consultan); se espera lo de SUS folios. Arreglo r5: sin
+            // respuesta de Avoqado en lo que esta espera arrancó o a lo que se unió, como las demás.
+            if (delMotor.isNotEmpty()) aprobados()?.recoverDelMotor(venueId, System.currentTimeMillis(), delMotor) { sinRespuesta = true }
             true
         } ?: false
-        return sinRespuesta || !termino || (delMotor.isNotEmpty() && sinRespuestaDelMotor(delMotor))
-    }
-
-    /**
-     * Arreglo r4 (la fila manda): «sin respuesta» = alguno de [folios] sigue `PENDIENTE` y su último intento no fue un `RECHAZO`
-     * (no contestó, nunca se intentó o sigue en vuelo), o sus filas no se pudieron leer (una lectura acotada). Sólo SUS filas:
-     * nunca las de otra sucursal u otro turno.
-     */
-    private suspend fun sinRespuestaDelMotor(folios: List<String>): Boolean {
-        val aprobados = aprobados() ?: return false
-        val filas = aprobados.filasDelMotor(folios) ?: return true
-        return filas.any { it.registro == EstadoDelRegistro.PENDIENTE && it.registroUltimoFallo != FalloDelRegistro.RECHAZO }
+        return sinRespuesta || !termino
     }
 
     companion object {

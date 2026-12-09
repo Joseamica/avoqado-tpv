@@ -95,7 +95,6 @@ class MigracionAlMotorTest {
                 "servidorEvidencia" to Triple("TEXT", 0, null),
                 "servidorPagoId" to Triple("TEXT", 0, null),
                 "registroRecibo" to Triple("TEXT", 0, null),
-                "registroUltimoFallo" to Triple("TEXT", 0, null),
             )
             assertThat(columnas.filterKeys { it in esperadas }).isEqualTo(esperadas)
         } finally { db.close() }

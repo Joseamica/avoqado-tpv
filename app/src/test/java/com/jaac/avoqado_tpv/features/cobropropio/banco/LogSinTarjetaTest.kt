@@ -57,6 +57,9 @@ class LogSinTarjetaTest {
             escena {
                 val folio = cobrar("100.00") // centavos 00: Blumon aprueba
                 hasta("aprobado y registrado") { exito()?.receipt != null }
+                // Arreglo r5 (R5.1): como la del SERVIDOR, la URL del recibo simulado lleva su llave de acceso.
+                val recibo = exito()!!.receipt!!
+                assertTrue("la URL lleva la llave", recibo.receiptUrl.contains(recibo.accessKey))
                 assertEquals("su /fast real", 1, b.servidor.postsFast.count { it.llave == folio })
             }
             escena {
@@ -91,8 +94,18 @@ class LogSinTarjetaTest {
         val tags = lecturas.flatMap { (campoDeTags.get(it) as Map<*, *>).values.map { v -> v as String } }.filter { v -> v.length >= 8 && v.any { it != '0' } }.toSet()
         assertTrue(tags.isNotEmpty())
         assertEquals("tags EMV de la lectura en el log", 0, tags.count { texto.contains(it) })
-        // Arreglo r4: el recibo que la fila guarda (`registroRecibo`) lleva su llave de acceso; ningún log la trae.
-        assertFalse("el log no trae la llave de acceso del recibo", texto.contains("llave-pago-sim"))
+        // Arreglo r4: el recibo que la fila guarda (`registroRecibo`) lleva su llave de acceso; ningún log del motor la trae. Arreglo
+        // r5 (R5.1): la URL simulada ya la lleva (como la del SERVIDOR), y los `Timber` de depuración de antes del motor imprimen esa
+        // URL (`FastPaymentRecorder` «Fast payment recorded», el PVM «[Receipt]»): quedan fuera de este arreglo, así que se miran las
+        // líneas del motor (sus marcas).
+        val delMotor = texto.lines().filter { l -> MARCAS_DEL_MOTOR.any { it in l } }
+        assertTrue("el árbol vio líneas del motor", delMotor.isNotEmpty())
+        assertEquals("líneas del motor con la llave de acceso del recibo", 0, delMotor.count { "llave-pago-sim" in it })
+    }
+
+    private companion object {
+        /** Las marcas de los logs del motor en la app (`[Motor]`, `[Lector]`, el registro del aprobado y su recuperación). */
+        val MARCAS_DEL_MOTOR = listOf("[Motor]", "[Lector]", "[RegistroDelMotor]", "[LedgerApproval]")
     }
 
     /**

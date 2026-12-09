@@ -204,9 +204,8 @@ class CierreConElMotorTest {
             val bandeja = mockk<BandejaServerRecovery>()
             coEvery { bandeja.conciliar(VENUE, any()) } returns BandejaServerRecovery.Resultado(consultadas = 1, conciliadas = 0, sinRespuesta = 0)
             val aprobados = mockk<LedgerApprovalRecovery>()
-            coEvery { aprobados.recoverDelMotor(VENUE, any(), listOf(motor.attemptId)) } returns 1
-            // Arreglo r4: lo que dice el cierre lo dicen las filas de SUS folios, leídas después de la pasada.
-            coEvery { aprobados.filasDelMotor(listOf(motor.attemptId)) } returns listOf(motor.copy(registro = EstadoDelRegistro.REGISTRADO))
+            // Arreglo r5: la pasada espera SUS folios y no avisa «sin respuesta» (no llama al aviso).
+            coEvery { aprobados.recoverDelMotor(VENUE, any(), listOf(motor.attemptId), any()) } returns 1
             val consulta = ConsultaDelCierreDeCaja(recuperacion, bandeja, dagger.Lazy { socket }, dagger.Lazy { aprobados })
 
             assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
@@ -214,8 +213,7 @@ class CierreConElMotorTest {
             coVerify(exactly = 1) { recuperacion.recoverOne(VENUE, "pa-f", any(), false) }
             coVerify(exactly = 0) { recuperacion.recoverOne(any(), motor.attemptId, any(), any()) }
             coVerify(exactly = 1) { bandeja.conciliar(VENUE, any()) }
-            coVerify(exactly = 1) { aprobados.recoverDelMotor(VENUE, any(), listOf(motor.attemptId)) }
-            coVerify(exactly = 1) { aprobados.filasDelMotor(listOf(motor.attemptId)) }
+            coVerify(exactly = 1) { aprobados.recoverDelMotor(VENUE, any(), listOf(motor.attemptId), any()) }
         } finally { db.close() }
     }
 
@@ -266,8 +264,7 @@ class CierreConElMotorTest {
             assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
 
             coVerify(exactly = 1) { bandeja.conciliar(VENUE, any()) }
-            coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
-            coVerify(exactly = 0) { aprobados.filasDelMotor(any()) }
+            coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any(), any()) }
         } finally { db.close() }
     }
 
@@ -294,6 +291,48 @@ class CierreConElMotorTest {
             assertThat(withContext(Dispatchers.IO) { db.libretaDao().buscar(motor.attemptId) }!!.registro).isEqualTo(EstadoDelRegistro.PENDIENTE)
             val texto = (caja(db).guardarCierreLocal(VENUE, SESION, sinRespuesta = true) as AppResult.Error).exception.userMessage
             assertThat(texto).contains("Sin conexión con Avoqado")
+        } finally { db.close() }
+    }
+
+    /**
+     * i · arreglo r5 (R5.6, R5.7): el intento anterior de un folio (de la pasada periódica) no tuvo respuesta y el folio está en su
+     * pausa; ahora el SERVIDOR contesta bien. Este cierre no esperó nada que fallara: no dice «sin respuesta». Por el cierre REAL
+     * (`closeShift` → la consulta → `guardarCierreLocal`): «Se registra solo», y con 5 intentos, el de soporte.
+     */
+    @Test fun `i un folio en su pausa tras un fallo sin respuesta dice se registra solo y con 5 intentos manda a soporte`() = runBlocking<Unit> {
+        val db = migrada("47.json", turno = TURNO_CUID)
+        try {
+            val mudo = registrador(db, servidorCon(object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(503)
+            }))
+            val sano = ServidorSimuladoDispatcher()
+            val consulta = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { socket }, dagger.Lazy { registrador(db, servidorCon(sano)) })
+            val cajaReal = task5RoomShiftRepository(db, storage, mockk<ApiService>(), VENUE, STAFF, enabled = true) { v, p -> consulta.preguntar(v, p) }
+            val enPausa = folio(EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE, turno = TURNO_CUID)
+            meter(db, enPausa)
+            suspend fun fila() = withContext(Dispatchers.IO) { db.libretaDao().buscar(enPausa.attemptId) }!!
+
+            assertThat(mudo.recoverDelMotor(VENUE, System.currentTimeMillis())).isEqualTo(0) // la pasada periódica: 503
+            assertThat(fila().registroIntentos).isEqualTo(1)
+            assertThat(fila().registroArriendoHastaMs!!).isGreaterThan(System.currentTimeMillis()) // en su pausa
+            val pendientes = db.localShiftSessionDao().ejecucionesPorResolver(VENUE, SESION)
+            assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
+            assertThat((cajaReal.closeShift(VENUE, SESION) as AppResult.Error).exception.userMessage).isEqualTo(
+                "No se puede cerrar la caja: hay 1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos.",
+            )
+
+            // El quinto intento, también sin respuesta: la Caja manda a soporte (no «Sin conexión»).
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE intentos SET registroIntentos = 4, registroArriendoHastaMs = NULL WHERE attemptId = ?", arrayOf(enPausa.attemptId),
+            )
+            assertThat(mudo.recoverDelMotor(VENUE, System.currentTimeMillis())).isEqualTo(0)
+            assertThat(fila().registroIntentos).isEqualTo(5)
+            assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
+            assertThat((cajaReal.closeShift(VENUE, SESION) as AppResult.Error).exception.userMessage).isEqualTo(
+                "No se puede cerrar la caja: hay 1 cobro aprobado que no se pudo registrar en Avoqado. Avisa a tu gerente o a soporte; no lo vuelvas a cobrar.",
+            )
+            assertThat(sano.postsFast).isEmpty() // el cierre no mandó nada: el folio sigue en su pausa
+            assertThat(db.localShiftSessionDao().leer(VENUE, SESION)!!.localStatus).isEqualTo("OPEN")
         } finally { db.close() }
     }
 

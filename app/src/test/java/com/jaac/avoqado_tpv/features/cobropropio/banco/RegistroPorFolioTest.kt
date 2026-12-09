@@ -13,7 +13,6 @@ import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.EvidenciaDelServidor
-import com.avoqado.cobropropio.libreta.FalloDelRegistro
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
@@ -314,22 +313,24 @@ class RegistroPorFolioTest {
     }
 
     /**
-     * A6 (arreglo r4: lo dice la fila): sin libreta, la pasada no registra y las filas no se leen (null: la Caja dice «sin
-     * respuesta», nunca «se registra solo»); sin candidatos legibles, la pasada regresa 0 sin lanzar.
+     * A6 (arreglo r5: lo dice la pasada): sin libreta, la pasada no registra y avisa «sin respuesta» (la Caja nunca dice «se
+     * registra solo»); sin candidatos legibles, la pasada regresa 0 sin lanzar y también lo avisa.
      */
     @Test(timeout = T) fun `sin libreta o sin candidatos legibles es sin respuesta`() = banco { b ->
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
         val sinLibreta = LedgerApprovalRecovery(
             b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { null }, daoDelMotor = { b.db.libretaDao() },
         )
-        assertEquals(0, runBlocking { sinLibreta.recoverDelMotor(VENUE, pared(b), listOf(folio.valor)) })
-        assertNull("sin libreta no hay filas", runBlocking { sinLibreta.filasDelMotor(listOf(folio.valor)) })
+        var avisos = 0
+        assertEquals(0, runBlocking { sinLibreta.recoverDelMotor(VENUE, pared(b), listOf(folio.valor)) { avisos++ } })
+        assertEquals("sin libreta: sin respuesta", 1, avisos)
 
         val sinDao = LedgerApprovalRecovery(
             b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { b.libreta },
             daoDelMotor = { throw IllegalStateException("la base no contestó") },
         )
-        assertEquals(0, runBlocking { sinDao.recoverDelMotor(VENUE, pared(b), listOf(folio.valor)) })
+        assertEquals(0, runBlocking { sinDao.recoverDelMotor(VENUE, pared(b), listOf(folio.valor)) { avisos++ } })
+        assertEquals("la pasada cortada: sin respuesta", 2, avisos)
         assertEquals(0, b.servidor.postsFast.size)
         val caja = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { mockk<SocketManager>() }, dagger.Lazy { sinLibreta })
         assertTrue("la Caja: «sin respuesta»", runBlocking { caja.preguntar(VENUE, delMotor(listOf(folio))) })
@@ -492,25 +493,26 @@ class RegistroPorFolioTest {
 
     /**
      * Arreglo r3 (B2.3) · r4 · g (R4.6): dos pasadas (la vuelta y la Caja) eligen el mismo folio pendiente antes de que alguna tome el
-     * arriendo. El POST se suelta sólo cuando las dos ya preguntaron por la sesión para ese folio (las 2 al empezar, las 2 por folio y
-     * la del registro: 5); entre esa pregunta y unirse al registro no hay nada que espere, y el POST detenido tarda en regresar. Un
-     * solo POST, un solo registro (ninguna sexta pregunta) y sólo la pasada que lo arrancó lo cuenta (1 y 0).
+     * arriendo. Arreglo r5 (R5.8): el POST se suelta justo cuando una pasada se UNE al registro de la otra (la compuerta de prueba
+     * `alUnirse`). Un solo POST, un solo registro (5 preguntas por la sesión: 2 al empezar, 2 por folio y la del registro; ninguna
+     * sexta) y sólo la pasada que lo arrancó lo cuenta (1 y 0).
      */
     @Test(timeout = T) fun `dos pasadas con el mismo folio cuentan 1 y 0`() = banco { b ->
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
         val lasDosLeyeron = CyclicBarrier(2)
         val preguntas = AtomicInteger()
-        val lasCinco = CountDownLatch(5)
+        val seUnio = CountDownLatch(1)
         val rec = recuperacion(
-            b, sesion = { preguntas.incrementAndGet(); lasCinco.countDown(); true },
+            b, sesion = { preguntas.incrementAndGet(); true },
             dao = alLeerCandidatos(b) { lasDosLeyeron.await(T, MILLISECONDS) },
+            alUnirse = { if (it == folio.valor) seUnio.countDown() },
         )
         val (enVuelo, soltar) = detenerElFast(b, folio)
 
         val cuentas = CopyOnWriteArrayList<Int>()
         val pasadas = List(2) { thread { cuentas += runBlocking { rec.recoverDelMotor(VENUE, pared(b)) } } }
         assertTrue(enVuelo.await(T, MILLISECONDS))
-        assertTrue("las dos pasadas ya van por el folio", lasCinco.await(T, MILLISECONDS))
+        assertTrue("una pasada se unió al registro de la otra", seUnio.await(T, MILLISECONDS))
         soltar.countDown()
         pasadas.forEach { it.join() }
 
@@ -531,13 +533,11 @@ class RegistroPorFolioTest {
         b.servidor.codigoDelFast = 503
         assertNull("otro registro, que falla", runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) })
         assertEquals(1, b.servidor.postsFast.count { it.llave == folio.valor })
-        assertEquals("cómo terminó, en la fila", FalloDelRegistro.SIN_RESPUESTA, b.fila(folio)?.registroUltimoFallo)
 
         b.servidor.codigoDelFast = null
         val r = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b) + HORA) }
         assertEquals("vencida la pausa, otro registro que sí entra", urlDel(b, folio), r?.recibo?.receiptUrl)
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
-        assertNull("y la falla se borra", b.fila(folio)?.registroUltimoFallo)
         assertEquals(2, b.servidor.postsFast.count { it.llave == folio.valor })
     }
 
@@ -637,13 +637,14 @@ class RegistroPorFolioTest {
 
     /**
      * Otro llamador (la pantalla) toma el folio y deja su POST detenido en el SERVIDOR; el cierre (constructor de Hilt) pregunta y,
-     * cuando ya leyó sus candidatos (cero: el arriendo es del otro), se aplica [antesDeSoltar] y se suelta el POST. Devuelve lo que
-     * dijo el cierre, el registro de la fila en cuanto `preguntar` regresó y el folio.
+     * cuando se UNE a ese registro (arreglo r5, R5.8: la compuerta `alUnirse`; sus candidatos salen vacíos porque el arriendo es del
+     * otro), se aplica [antesDeSoltar] y se suelta el POST. Devuelve lo que dijo el cierre, el registro de la fila en cuanto
+     * `preguntar` regresó y el folio.
      */
     private fun cerrarConElRegistroDeOtroEnVuelo(b: BancoSobreLaBase, antesDeSoltar: () -> Unit): Triple<Boolean, EstadoDelRegistro?, AttemptId> {
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
-        val leyo = CountDownLatch(1)
-        val rec = recuperacion(b, dao = alLeerCandidatos(b) { leyo.countDown() })
+        val seUnio = CountDownLatch(1)
+        val rec = recuperacion(b, alUnirse = { if (it == folio.valor) seUnio.countDown() })
         val (enVuelo, soltar) = detenerElFast(b, folio)
         // Con la hora de pared del sistema, como la pantalla y el cierre de producción: su arriendo sigue vigente para el cierre.
         val otro = thread { runBlocking { rec.registrarFolio(b.libreta, folio, System.currentTimeMillis()) } }
@@ -657,7 +658,7 @@ class RegistroPorFolioTest {
             dijo = runBlocking { caja.preguntar(VENUE, pendientes) }
             alRegresar = b.fila(folio)?.registro
         }
-        assertTrue("el cierre leyó sus candidatos", leyo.await(T, MILLISECONDS))
+        assertTrue("el cierre se unió al registro del otro", seUnio.await(T, MILLISECONDS))
         antesDeSoltar()
         soltar.countDown()
         cierre.join()
@@ -700,7 +701,7 @@ class RegistroPorFolioTest {
         }
     }
 
-    // ── Arreglo r4 («la fila manda»): el recibo y cómo terminó el último intento viven en la fila del folio ──
+    // ── Arreglo r4: el recibo vive en la fila del folio ──
 
     /** r4 · a · El recibo sobrevive al proceso: otro proceso (la app reiniciada) lo lee de la fila, sin otro POST. */
     @Test(timeout = T) fun `r4 a el recibo sobrevive al proceso`() = banco { b ->
@@ -717,11 +718,11 @@ class RegistroPorFolioTest {
     }
 
     /**
-     * r4 · d (R4.3) · El cierre tiene dos aprobados. Mientras espera el POST del primero, otro llamador registra el segundo y su POST
-     * falla sin respuesta (sale de los registros en vuelo). El primero entra: el cierre dice «sin respuesta» (el segundo sigue sin
-     * registrar y su último intento no tuvo respuesta), no «se registra solo».
+     * r4 · d (R4.3), reescrita en el arreglo r5: el cierre tiene dos aprobados. Mientras espera el POST del primero, otro llamador
+     * registra el segundo y su POST falla sin respuesta, y TERMINA antes de que el cierre llegue a él (el segundo queda en su pausa).
+     * El primero entra. Ese fallo no fue de la espera de ESTE cierre: no dice «sin respuesta» (la Caja dice «se registra solo»).
      */
-    @Test(timeout = T) fun `r4 d el fallo sin respuesta de otro folio del cierre mientras espera el primero es sin respuesta`() = banco { b ->
+    @Test(timeout = T) fun `r4 d el fallo de otro llamador que termino antes no es sin respuesta del cierre`() = banco { b ->
         val rec = recuperacion(b)
         val uno = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
         val dos = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
@@ -737,10 +738,10 @@ class RegistroPorFolioTest {
         soltar.countDown()
         cierre.join()
 
-        assertTrue("«sin respuesta»", checkNotNull(dijo))
+        assertFalse("no fue su espera", checkNotNull(dijo))
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(uno)?.registro)
         assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(dos)?.registro)
-        assertEquals(FalloDelRegistro.SIN_RESPUESTA, b.fila(dos)?.registroUltimoFallo)
+        assertEquals("en su pausa", 1, b.fila(dos)?.registroIntentos)
         assertEquals("un solo POST del segundo", 1, b.servidor.postsFast.count { it.llave == dos.valor })
     }
 
@@ -768,40 +769,79 @@ class RegistroPorFolioTest {
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(propio)?.registro)
     }
 
+    // ── Arreglo r5: «sin respuesta» es lo que le pasó a ESTE cierre; el recibo nunca se pierde por el otro escritor ──
+
     /**
-     * r4 · f · El último intento del folio del cierre fue un RECHAZO (el SERVIDOR lo rechazó con sus intentos agotados): Avoqado sí
-     * contestó. El cierre no dice «sin respuesta» (la Caja lo manda a soporte con sus intentos agotados).
+     * r5 · 3 (R5.6): el SERVIDOR rechaza el registro (400) en el PRIMER intento de un folio y en el quinto de otro: Avoqado sí contestó.
+     * El cierre no dice «sin respuesta» (el texto lo eligen sus intentos: «se registra solo» o soporte).
      */
-    @Test(timeout = T) fun `r4 f un rechazo no es sin respuesta`() = banco { b ->
+    @Test(timeout = T) fun `r5 un rechazo en cualquier intento no es sin respuesta`() = banco { b ->
         val rec = recuperacion(b)
-        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1) {
-            it.copy(registroIntentos = 4) // el quinto intento es el definitivo (`INTENTOS_DEFINITIVOS`)
-        }
+        val primero = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val quinto = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2) { it.copy(registroIntentos = 4) }
         b.servidor.codigoDelFast = 400
         val caja = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { mockk<SocketManager>() }, dagger.Lazy { rec })
 
-        assertFalse("Avoqado contestó", runBlocking { caja.preguntar(VENUE, delMotor(listOf(folio))) })
-        assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(folio)?.registro)
-        assertEquals(FalloDelRegistro.RECHAZO, b.fila(folio)?.registroUltimoFallo)
-        assertEquals(1, b.servidor.postsFast.size)
+        assertFalse("Avoqado contestó", runBlocking { caja.preguntar(VENUE, delMotor(listOf(primero, quinto))) })
+        assertEquals(1, b.fila(primero)?.registroIntentos)
+        assertEquals(5, b.fila(quinto)?.registroIntentos)
+        assertEquals(EstadoDelRegistro.PENDIENTE, b.fila(primero)?.registro)
+        assertEquals("un POST por folio", 2, b.servidor.postsFast.size)
+    }
+
+    /**
+     * r5 · 5 (cambio C): mientras el POST va en vuelo, la evidencia del SERVIDOR registra la fila con el MISMO pago. El POST regresa con
+     * el recibo: la fila se queda con él y la pantalla lo muestra. Con OTRO pago, la fila no se toca.
+     */
+    @Test(timeout = T) fun `r5 la evidencia registra antes que el POST y el recibo igual queda en la fila`() = banco { b ->
+        val rec = recuperacion(b)
+        fun conEvidenciaEnVuelo(folio: AttemptId, pago: () -> String): Pair<RegistroDelFolio?, IntentoEntity?> {
+            val (enVuelo, soltar) = detenerElFast(b, folio)
+            var r: RegistroDelFolio? = null
+            val pantalla = thread { r = runBlocking { RegistradorDelMotor(b.libreta, rec).registrarYa(folio) } }
+            assertTrue(enVuelo.await(T, MILLISECONDS))
+            assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, pago()))
+            val antes = b.fila(folio)
+            assertEquals("la evidencia la registró primero", EstadoDelRegistro.REGISTRADO, antes?.registro)
+            assertNull(antes?.registroRecibo)
+            soltar.countDown()
+            pantalla.join()
+            return r to antes
+        }
+
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        // El pago que el SERVIDOR simulado va a crear para esta llave (cuenta los que ya creó).
+        val (r, _) = conEvidenciaEnVuelo(folio) { "pago-sim-${b.servidor.pagosFast + 1}" }
+        assertEquals("la pantalla trae el recibo del POST", urlDel(b, folio), r?.recibo?.receiptUrl)
+        assertNotNull("y la fila lo guarda", b.fila(folio)?.registroRecibo)
+        assertEquals(1, b.servidor.postsFast.count { it.llave == folio.valor })
+
+        val otro = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        val (r2, antes) = conEvidenciaEnVuelo(otro) { "pago-de-otra-fuente" }
+        assertEquals("con otro pago, la fila no se toca", antes, b.fila(otro))
+        assertEquals("pago-de-otra-fuente", r2?.paymentId)
+        assertNull(r2?.recibo)
     }
 
     /** Las obligaciones del motor de un cierre, por folio. */
     private fun delMotor(folios: List<AttemptId>) =
         folios.map { LocalShiftObligation(ConsultaDelCierreDeCaja.OBLIGACION_DEL_MOTOR, it.valor, 1, "NO_SHIFT_SYSTEM", null) }
 
-    /** r4 · c (R4.7): el SERVIDOR simulado manda un recibo distinto por pago; éste es el del pago de la fila de [folio]. */
-    private fun urlDel(b: BancoSobreLaBase, folio: AttemptId) = "https://recibos.ejemplo/r/sim/" + b.fila(folio)?.servidorPagoId
+    /**
+     * r4 · c (R4.7): el SERVIDOR simulado manda un recibo distinto por pago; éste es el del pago de la fila de [folio]. Arreglo r5 (R5.1):
+     * la URL lleva la llave de acceso, como la del SERVIDOR.
+     */
+    private fun urlDel(b: BancoSobreLaBase, folio: AttemptId) = b.fila(folio)?.servidorPagoId.let { "https://recibos.ejemplo/r/sim/$it?k=llave-$it" }
 
     // ── el registrador del banco ──
 
     /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
     private fun recuperacion(
         b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }, reloj: () -> Long = { pared(b) },
-        dao: LibretaDao = b.db.libretaDao(),
+        dao: LibretaDao = b.db.libretaDao(), alUnirse: (String) -> Unit = {},
     ) = LedgerApprovalRecovery(
         b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
-        libretaDelMotor = { libreta }, daoDelMotor = { dao }, relojDePared = reloj,
+        libretaDelMotor = { libreta }, daoDelMotor = { dao }, relojDePared = reloj, alUnirse = alUnirse,
     )
 
     private fun registrar(

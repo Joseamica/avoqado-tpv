@@ -184,7 +184,7 @@ class LibretaV1aV2Test {
             "shiftMembership" to null, "localShiftSessionId" to null, "cashDrawerSessionId" to null, "serverShiftId" to null,
             "contextoJson" to null, "creadoEnParedMs" to null, "registro" to null, "registroIntentos" to 0L,
             "registroArriendoHastaMs" to null, "reversoSalio" to 0L, "lectorCierre" to null, "servidorEvidencia" to null,
-            "servidorPagoId" to null, "registroRecibo" to null, "registroUltimoFallo" to null,
+            "servidorPagoId" to null, "registroRecibo" to null,
         )
     }
 }

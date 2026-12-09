@@ -669,6 +669,73 @@ class LibretaTest {
         assertEquals(EstadoDelReversoEnServidor.REVERSED, l.buscar(v.id())!!.estadoEnServidor)
     }
 
+    // ---- Arreglo r5: el registro `/fast` guarda su recibo en la fila (cambio C) ----
+
+    /** El recibo y `REGISTRADO` van en UNA escritura: si la transacción truena, no queda ninguno de los dos. */
+    @Test fun `marcarRegistrado guarda el recibo con REGISTRADO en una sola escritura`() {
+        val l = libreta()
+        val v = aprobada(l)
+        val conFalla = reabrir(l, falla = "marcarRegistrado")
+        falla { conFalla.marcarRegistrado(v.id(), "pago-1", "recibo-1") }
+        val nada = conFalla.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.PENDIENTE, nada.registro)
+        assertNull(nada.registroRecibo)
+
+        val sana = reabrir(conFalla)
+        assertTrue(sana.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        val f = sana.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+        assertEquals("pago-1", f.servidorPagoId)
+        assertEquals("recibo-1", f.registroRecibo)
+    }
+
+    /**
+     * Cambio C: la evidencia del SERVIDOR registró la fila (mismo pago, sin recibo) antes de que el POST regresara: el recibo del POST
+     * se guarda en ESA fila (sólo esa columna) y la respuesta sigue siendo false. Con otro pago, o si ya trae recibo, nada se escribe.
+     */
+    @Test fun `marcarRegistrado completa el recibo de la fila que ya registro la evidencia con el mismo pago`() {
+        val l = libreta()
+        val v = aprobada(l)
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        val registrada = l.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, registrada.registro)
+
+        assertFalse("ya estaba registrada", l.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        assertEquals("sólo el recibo cambia", registrada.copy(registroRecibo = "recibo-1"), l.buscar(v.id())!!.copy(actualizadoEnMs = registrada.actualizadoEnMs))
+        assertFalse(l.marcarRegistrado(v.id(), "pago-1", "recibo-2"))
+        assertEquals("el que ya estaba se queda", "recibo-1", l.buscar(v.id())!!.registroRecibo)
+
+        val otra = aprobada(l)
+        assertTrue(l.guardarEvidenciaDelServidor(otra.id(), "pago-otro"))
+        val antes = l.buscar(otra.id())!!
+        assertFalse(l.marcarRegistrado(otra.id(), "pago-2", "recibo-2"))
+        assertFalse(l.marcarRegistrado(otra.id(), "pago-otro", null))
+        assertEquals("otro pago, o sin recibo: no se toca", antes, l.buscar(otra.id()))
+    }
+
+    /** Arreglo r5: tomar y soltar sin cambio: la pausa es el arriendo (soltar no lo acorta), cada toma cuenta un intento, nada más se escribe. */
+    @Test fun `tomarRegistro y soltarRegistro conservan la pausa y la cuenta`() {
+        val l = libreta()
+        val v = aprobada(l)
+        assertTrue(l.tomarRegistro(v.id(), 1_000, 2_000))
+        assertFalse("arriendo vigente: nadie más lo toma", l.tomarRegistro(v.id(), 1_500, 3_000))
+        val tomada = l.buscar(v.id())!!
+        assertTrue(l.soltarRegistro(v.id()))
+        val suelta = l.buscar(v.id())!!
+        assertEquals("soltar no cambia nada más que la hora", tomada, suelta.copy(actualizadoEnMs = tomada.actualizadoEnMs))
+        assertEquals(1, suelta.registroIntentos)
+        assertEquals("el arriendo no se acorta: es la pausa", 2_000L, suelta.registroArriendoHastaMs)
+        assertEquals(EstadoDelRegistro.PENDIENTE, suelta.registro)
+        assertNull(suelta.registroRecibo)
+
+        assertFalse("sigue en su pausa", l.tomarRegistro(v.id(), 2_000, 9_000))
+        assertTrue("vencida la pausa, otro intento", l.tomarRegistro(v.id(), 2_001, 9_000))
+        assertEquals(2, l.buscar(v.id())!!.registroIntentos)
+        assertTrue(l.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        assertFalse("registrada, ya no se suelta", l.soltarRegistro(v.id()))
+        assertFalse("ni se toma", l.tomarRegistro(v.id(), 99_000, 100_000))
+    }
+
     // ---- el arranque después de un apagón ----
 
     @Test fun `recuperar no reusa contador y deja por confirmar`() {

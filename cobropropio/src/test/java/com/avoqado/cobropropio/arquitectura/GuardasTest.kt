@@ -274,8 +274,8 @@ class GuardasTest {
                 "CredencialDelCliente", "CredencialDelServidor",
                 // v4 (Task 3): la libreta del motor sobre la base de la app y los reportes sin motor.
                 "LibretaDao", "ContadorEntity", "entregarReportesSinMotor",
-                // Task 1: los enums de las columnas del folio (DP1, DP5); arreglo r4: cómo terminó el último registro.
-                "EstadoDelRegistro", "EvidenciaDelServidor", "CierreDelLector", "FalloDelRegistro",
+                // Task 1: los enums de las columnas del folio (DP1, DP5).
+                "EstadoDelRegistro", "EvidenciaDelServidor", "CierreDelLector",
                 // Task 2: lo que ve la cajera y lo que obliga al cierre (tabla §3).
                 "TextoDeLaCajera", "LoQueVe", "textoDeLaCajera", "obligaAlCierre",
                 // Task 3 (C5): lo que el emisor midió de una llamada (`@VisibleForTesting`); su gancho entra por los testFixtures.

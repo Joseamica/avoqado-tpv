@@ -40,8 +40,9 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
     val postsFast = CopyOnWriteArrayList<PostFast>()
 
     /**
-     * Task 7: la base del `receiptUrl` del recibo que contesta `/fast` (arreglo r4, R4.7: cada pago trae el suyo, `<base>/<pago>`, con su
-     * propia llave de acceso); null = `digitalReceipt: null` (el SERVIDOR lo manda así a veces).
+     * Task 7: la base del `receiptUrl` del recibo que contesta `/fast` (arreglo r4, R4.7: cada pago trae el suyo, con su propia llave de
+     * acceso; arreglo r5, R5.1: la URL lleva la llave, como la del SERVIDOR: `<base>/<pago>?k=llave-<pago>`); null = `digitalReceipt:
+     * null` (el SERVIDOR lo manda así a veces).
      */
     @Volatile var reciboDelFast: String? = "https://recibos.ejemplo/r/sim"
 
@@ -108,7 +109,7 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
             if (url == null) add("digitalReceipt", null) else add("digitalReceipt", JsonObject().apply {
                 addProperty("id", "recibo-$pago")
                 addProperty("accessKey", "llave-$pago")
-                addProperty("receiptUrl", "$url/$pago")
+                addProperty("receiptUrl", "$url/$pago?k=llave-$pago")
                 addProperty("autofacturaAvailable", false)
             })
         }

@@ -91,7 +91,6 @@ class SuperficieTest {
             "Medio" to listOf("PLASTICO", "CELULAR"),
             // Task 1 (DP1, DP5): las columnas del folio.
             "EstadoDelRegistro" to listOf("PENDIENTE", "REGISTRADO"),
-            "FalloDelRegistro" to listOf("SIN_RESPUESTA", "RECHAZO"),
             "EvidenciaDelServidor" to listOf("APROBADO"),
             "CierreDelLector" to listOf("NO_SE_ABRIO", "ACREDITADO", "SIN_ACREDITAR"),
         )
@@ -112,12 +111,34 @@ class SuperficieTest {
             attemptId = "a", operacion = Operacion.VENTA, venueId = "v", importeCentavos = 100, vinculado = true, posId = "p",
             serieBlumon = "s", ambiente = Ambiente.SANDBOX, versionSdk = "1", origen = Origen.VINCULADO_AL_POS,
             estado = EstadoDelIntento.APROBADO, reverso = EstadoDelReverso.NINGUNO, registro = EstadoDelRegistro.REGISTRADO,
-            registroRecibo = """{"receiptUrl":"https://r/x","accessKey":"llave-secreta"}""", registroUltimoFallo = null,
+            registroRecibo = """{"receiptUrl":"https://r/x","accessKey":"llave-secreta"}""",
         )
         val texto = f.toString()
         assertTrue(texto, "registroRecibo=***" in texto)
         assertTrue(texto, "llave-secreta" !in texto && "https://r/x" !in texto)
         assertTrue("el resto sigue", "registro=REGISTRADO" in texto && "attemptId=a" in texto)
         assertTrue("sin recibo, null", "registroRecibo=null" in f.copy(registroRecibo = null).toString())
+    }
+
+    /** Arreglo r5 (cambio D): el `toString` de la fila tampoco muestra lo que sale de la tarjeta (valores sintéticos, no de una tarjeta). */
+    @Test fun `el toString de la fila tapa lo que sale de la tarjeta`() {
+        val tapados = mapOf(
+            "bin" to "BIN-SINTETICO", "ultimos4" to "U4-SINTETICO", "ksnBase" to "KSN-SINTETICO",
+            "huellaTarjeta" to "HUELLA-T-SINTETICA", "huellaLectura" to "HUELLA-L-SINTETICA", "paisEmisor" to "PAIS-SINTETICO",
+        )
+        val f = IntentoEntity(
+            attemptId = "a", operacion = Operacion.VENTA, venueId = "v", importeCentavos = 100, vinculado = true, posId = "p",
+            serieBlumon = "s", ambiente = Ambiente.SANDBOX, versionSdk = "1", origen = Origen.VINCULADO_AL_POS,
+            estado = EstadoDelIntento.APROBADO, reverso = EstadoDelReverso.NINGUNO, bin = tapados.getValue("bin"),
+            ultimos4 = tapados.getValue("ultimos4"), ksnBase = tapados.getValue("ksnBase"), huellaTarjeta = tapados.getValue("huellaTarjeta"),
+            huellaLectura = tapados.getValue("huellaLectura"), paisEmisor = tapados.getValue("paisEmisor"),
+        )
+        val texto = f.toString()
+        for ((campo, valor) in tapados) {
+            assertTrue(texto, "$campo=***" in texto)
+            assertTrue("$campo no se ve", valor !in texto)
+        }
+        val vacia = f.copy(bin = null, ultimos4 = null, ksnBase = null, huellaTarjeta = null, huellaLectura = null, paisEmisor = null).toString()
+        for (campo in tapados.keys) assertTrue("sin valor, null: $campo", "$campo=null" in vacia)
     }
 }

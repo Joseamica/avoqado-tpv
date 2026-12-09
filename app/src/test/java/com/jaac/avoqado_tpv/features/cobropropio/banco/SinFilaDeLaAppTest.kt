@@ -34,6 +34,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -225,6 +228,31 @@ class SinFilaDeLaAppTest {
             cobrar("100.00")
             hasta("aviso del PIN") { exito()?.pendingSyncMessage != null }
             assertTrue(exito()!!.sesionCerradaSinRegistrar)
+        }
+    }
+
+    // ── Segunda revisión I-1: la pasada que pide el «Cobrado» no le gana el arriendo al registro en vivo ─────────────────
+
+    /**
+     * El «Cobrado» pide la pasada de aprobados con el `agendarPasadaDeAprobados` del VM, y la pasada es la de producción
+     * (`recoverDelMotor` contra el mismo SERVIDOR simulado). Aquí corre en cuanto se agenda: si el VM la lanza sin esperar, toma el
+     * arriendo del folio antes que `registrarYa` y la pantalla se queda sin el recibo del registro en vivo. Debe esperar.
+     */
+    @Test(timeout = T) fun `la pasada del cobrado no le quita el recibo al registro en vivo`() = escena {
+        val pase = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            every { armado.motorDelProceso.alcance } returns pase
+            every { armado.motorDelProceso.pedirPasadaDeAprobados(any()) } answers {
+                runBlocking { recuperacion(b).recoverDelMotor(VENUE, System.currentTimeMillis()) }
+            }
+            vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, vm::agendarPasadaDeAprobados, b.reloj::ahora) }
+            val folio = cobrar("100.00")
+            hasta("aprobado y con su registro") { exito()?.receipt != null || exito()?.pendingSyncMessage != null }
+            assertNull("quedó en cola", exito()!!.pendingSyncMessage)
+            assertEquals("el recibo del registro en vivo", "https://recibos.ejemplo/r/sim", exito()!!.receipt!!.receiptUrl)
+            sinFilaDeLaApp(folio, posts = 1)
+        } finally {
+            pase.cancel()
         }
     }
 

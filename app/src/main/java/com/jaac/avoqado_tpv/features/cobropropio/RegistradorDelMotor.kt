@@ -73,6 +73,12 @@ class RegistradorDelMotor(
 
         /** El último tramo del tope, con la fila ya `REGISTRADO`: lo que falta es construir el recibo, no otra red. */
         const val ESPERA_DEL_RECIBO_MS = 1_000L
+
+        /**
+         * Segunda revisión I-1: lo que espera la pasada de aprobados que pide un «Cobrado» antes de correr. Así el registro en vivo
+         * toma el arriendo primero y la pantalla trae su recibo; la pasada sólo levanta lo que ese registro no terminó.
+         */
+        const val ESPERA_DE_LA_PASADA_MS = TOPE_MS + 5_000L
     }
 }
 

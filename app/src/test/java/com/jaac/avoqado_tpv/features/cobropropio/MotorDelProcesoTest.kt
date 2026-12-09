@@ -383,19 +383,25 @@ class MotorDelProcesoTest {
 
         tardias.emit(AttemptId(tarde) to APROBADO)
         runCurrent()
+        // Segunda revisión I-1: espera a que el registro en vivo tome el arriendo primero.
+        coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
+        advanceTimeBy(RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS)
+        runCurrent()
         coVerify(exactly = 1) { aprobados.recoverDelMotor("venue-1", any(), any()) }
         verify(exactly = 0) { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) }
 
         // Si la pasada lanza, el colector y la vuelta siguen.
         coEvery { aprobados.recoverDelMotor(any(), any(), any()) } throws IllegalStateException("prueba")
         tardias.emit(AttemptId(tarde) to APROBADO)
+        advanceTimeBy(RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS)
         runCurrent()
-        coVerify(exactly = 2) { aprobados.recoverDelMotor("venue-1", any(), any()) }
+        // La del colector (a los 70 s) y la de la vuelta de los 60 s, que también lanza y tampoco detiene nada.
+        coVerify(exactly = 3) { aprobados.recoverDelMotor("venue-1", any(), any()) }
         assertEquals(1, tardias.subscriptionCount.value)
 
         advanceTimeBy(60_000)
         runCurrent()
-        coVerify(exactly = 2) { motorDoble.recuperar() }
+        coVerify(exactly = 3) { motorDoble.recuperar() } // vueltas a los 0, 60 y 120 s
     }
 
     @Test fun `o la credencial nunca refresca`() = runTest {

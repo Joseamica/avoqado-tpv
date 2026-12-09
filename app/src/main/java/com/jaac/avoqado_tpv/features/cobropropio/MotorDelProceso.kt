@@ -154,8 +154,12 @@ class MotorDelProceso @Inject constructor(
         // Suscrito antes de regresar el motor. El colector no bloquea: sólo agenda.
         alcance.launch(start = CoroutineStart.UNDISPATCHED) {
             // Revisión final A5: el «Cobrado» tardío pide la pasada que registra desde `intentos`, de la sucursal de SU folio.
+            // Segunda revisión I-1: tras la misma espera que la del VM, para no ganarle el arriendo al registro en vivo.
             m.resolucionesTardias.collect { (id, evento) ->
-                if (evento is EventoDeCobro.Aprobado) paso("aprobado tardío") { pedirPasadaDeAprobados(sucursalDe(id)) }
+                if (evento is EventoDeCobro.Aprobado) alcance.launch {
+                    delay(RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS)
+                    paso("aprobado tardío") { pedirPasadaDeAprobados(sucursalDe(id)) }
+                }
             }
         }
         // Fuera de [candado] (se despacha aparte); si falla, la siguiente vuelta recupera.

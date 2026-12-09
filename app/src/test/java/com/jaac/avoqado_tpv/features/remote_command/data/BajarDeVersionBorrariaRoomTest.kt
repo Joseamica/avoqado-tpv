@@ -5,6 +5,13 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelRegistro
+import com.avoqado.cobropropio.libreta.EstadoDelReporte
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalCryptoOperationEntity
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
@@ -109,5 +116,51 @@ class BajarDeVersionBorrariaRoomTest {
         // Sin desenlace del SERVIDOR todavía.
         criptos.insertar(cripto("sin-respuesta", "v3", financial = null, recorded = null))
         assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
+    }
+
+    private fun folio(n: Int, venue: String) = IntentoEntity(
+        attemptId = n.toString().padStart(32, '0'), operacion = Operacion.VENTA, venueId = venue, importeCentavos = 10_000,
+        vinculado = false, posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "tpv-prueba",
+        origen = Origen.LOCAL_SIN_SOLICITUD,
+    )
+
+    /** Revisión final A1: un aprobado del motor sin registrar, o un aviso del reverso sin entregar, también frena el retroceso. */
+    @Test fun `un cobro del motor por registrar o con su aviso pendiente frena el retroceso y uno terminado no`() = runTest {
+        val dao = db.libretaDao()
+        dao.insertar(folio(1, "v1").copy(estado = EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.REGISTRADO))
+        dao.insertar(folio(2, "v1").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.ENTREGADO))
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isFalse()
+
+        dao.insertar(folio(3, "v2").copy(estado = EstadoDelIntento.APROBADO, registro = EstadoDelRegistro.PENDIENTE))
+        assertWithMessage("aprobado sin registrar, de otra sucursal").that(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
+        assertThat(dao.contarSinTerminar()).isEqualTo(1)
+
+        assertThat(dao.contarSinRegistrador()).isEqualTo(1)
+        dao.insertar(folio(4, "v3").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.CONCILIAR))
+        dao.insertar(folio(5, "v3").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.PENDIENTE))
+        assertThat(dao.contarSinTerminar()).isEqualTo(3)
+        assertWithMessage("CONCILIAR no frena reasignar ni borrar (I-2)").that(dao.contarSinRegistrador()).isEqualTo(2)
+    }
+
+    /**
+     * Arreglo r2 (B.2): el reverso ya salió (`reversoSalio = 1`) y la app murió antes de encolar su aviso. La venta sigue `ENVIADO`:
+     * las dos cuentas administrativas la ven (reasignar o borrar dejaría su aviso sin identidad). El cierre de caja no cambia.
+     */
+    @Test fun `una venta ENVIADO con el reverso ya salido y sin aviso todavia cuenta en las dos`() = runTest {
+        val dao = db.libretaDao()
+        dao.insertar(folio(1, "v1").copy(estado = EstadoDelIntento.ENVIADO, reversoSalio = true))
+        assertThat(dao.contarSinTerminar()).isEqualTo(1)
+        assertThat(dao.contarSinRegistrador()).isEqualTo(1)
+        dao.insertar(folio(2, "v2").copy(estado = EstadoDelIntento.ENVIADO, reversoSalio = false))
+        assertThat(dao.contarSinTerminar()).isEqualTo(2)
+        assertThat(dao.contarSinRegistrador()).isEqualTo(2)
+    }
+
+    /** Segunda revisión I-2: un aviso sólo en `CONCILIAR` sigue frenando bajar de versión (a propósito), no los comandos de I-2. */
+    @Test fun `un aviso por conciliar frena el retroceso y no cuenta sin registrador`() = runTest {
+        val dao = db.libretaDao()
+        dao.insertar(folio(1, "v1").copy(estado = EstadoDelIntento.NO_SE, reporte = EstadoDelReporte.CONCILIAR))
+        assertThat(db.hayAlgoQueBajarDeVersionBorraria()).isTrue()
+        assertThat(dao.contarSinRegistrador()).isEqualTo(0)
     }
 }

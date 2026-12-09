@@ -105,7 +105,8 @@ class InitializationManagerTest {
             initializerUseCase = mockInitializerUseCase,
             insertInitUseCase = mockInsertInitUseCase,
             getInitDataUseCase = mockGetInitDataUseCase,
-            criticalNetworkOperationManager = mockCriticalNetworkOperationManager
+            criticalNetworkOperationManager = mockCriticalNetworkOperationManager,
+            lectorDelProceso = mockk { every { dueno } returns com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector.SDK },
         )
     }
 

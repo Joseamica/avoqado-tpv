@@ -7,6 +7,7 @@ import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -91,6 +92,9 @@ class ClienteBlumonTest {
     private val credencial = CredencialDelCliente("usuario-de-prueba", "clave-de-prueba")
     private val ahora = { System.nanoTime() / 1_000_000 }
 
+    /** Task 3: los límites de una venta o una vuelta, absolutos desde ahora (lejos de vencer: estas pruebas no miden plazos). */
+    private fun limites() = ahora().let { LimitesDelEnvio(it + 10_000, it + 10_000, it + 10_000) }
+
     /** Bloque 4-L · L-b: el nombre del comercio puede faltar (`null`) y el modelo entra a la contraseña del token. */
     private fun identidad(ambiente: Ambiente, comercio: String?, modelo: String) =
         Identidad(comercio, "12345", "0000000001", "00000000011", modelo, "1", ambiente)
@@ -99,13 +103,31 @@ class ClienteBlumonTest {
         ambiente: Ambiente = Ambiente.SANDBOX,
         comercio: String? = "COMERCIO DE PRUEBA",
         modelo: String = "A910S",
+        resolver: () -> List<InetAddress> = { listOf(localhost) },
     ): ClienteBlumon {
         val endpoints = Endpoints("https://localhost:${server.port}/oauth/token", "https://localhost:${server.port}/")
-        val envio = EnvioUnico(endpoints, ahora, delCliente.trustManager, object : Dns { override fun lookup(hostname: String) = listOf(localhost) })
+        val envio = EnvioUnico(endpoints, ahora, delCliente.trustManager, object : Dns { override fun lookup(hostname: String) = resolver() })
         return ClienteBlumon(endpoints, envio, credencial, identidad(ambiente, comercio, modelo), SecureRandom())
     }
 
     private fun rutas() = pedidas.map { it.ruta.substringBefore('?') }
+
+    /**
+     * 9e r3 (Codex #3): la sesión (token, `init` y llaves) usa el mismo vigía que el reverso. Con el DNS colgado se rinde a su plazo
+     * sin esperar a que el DNS regrese (así la calentada suelta el candado a su `esperaSesion`), la llamada cortada ya no sale, y
+     * la siguiente, con la red buena, trae su sesión.
+     */
+    @Test fun `la sesion con el DNS colgado se rinde a su plazo y la siguiente sale`() {
+        val primera = java.util.concurrent.atomic.AtomicBoolean(true)
+        val c = cliente(resolver = { if (primera.getAndSet(false)) Thread.sleep(3_000); listOf(localhost) })
+        val inicio = ahora()
+        assertNull(runBlocking { c.iniciarSesion(1.seconds) })
+        val tardo = ahora() - inicio
+        assertTrue("tardó $tardo ms; su plazo es 1 s", tardo in 800L..2_000L)
+        assertNotNull(runBlocking { c.iniciarSesion(10.seconds) })
+        Thread.sleep(3_000) // el DNS colgado ya regresó: su llamada no salió
+        assertEquals(1, rutas().count { it == "/oauth/token" })
+    }
 
     @Test fun `sesion con KCV que cuadra trae la base y el contador de Blumon`() {
         val sesion = runBlocking { cliente().iniciarSesion(10.seconds) }
@@ -120,6 +142,17 @@ class ClienteBlumonTest {
         val llaves = JsonParser.parseString(pedidas[3].cuerpo).asJsonObject
         assertEquals(Dukpt.crc32(llaves.get("rsa").asString), llaves.get("crc32").asString)
         assertEquals(6, llaves.get("checkValue").asString.length)
+    }
+
+    /** 9e r1 (Codex #4): el `expires_in` del token viaja con la sesión y con el token renovado; sin él, `null` (como hoy). */
+    @Test fun `la vigencia del token viaja con la sesion`() {
+        token = """{"access_token":"tok-de-prueba","token_type":"bearer","expires_in":43199}"""
+        assertEquals(43_199_000L, runBlocking { cliente().iniciarSesion(10.seconds) }!!.vigenciaMs)
+        assertEquals(43_199_000L, runBlocking { cliente().renovarToken(10.seconds) }!!.vigenciaMs)
+        for (sinVigencia in listOf("""{"access_token":"t"}""", """{"access_token":"t","expires_in":"x"}""", """{"access_token":"t","expires_in":-1}""")) {
+            token = sinVigencia
+            assertEquals(sinVigencia, null, runBlocking { cliente().renovarToken(10.seconds) }!!.vigenciaMs)
+        }
     }
 
     @Test fun `sesion null si qps no es false`() {
@@ -241,7 +274,7 @@ class ClienteBlumonTest {
         })
         val congelado = CuerpoCongelado(venta, "tok-congelado")
         assertFalse(congelado.toString().contains("tok-congelado"))
-        val r = runBlocking { cliente().reversar(congelado, 5.seconds, ahora() + 10_000) {} }
+        val r = runBlocking { cliente().reversar(congelado, 5.seconds, limites()) {} }
         assertTrue(r is Respuesta.Http)
         val pedida = pedidas.single()
         assertEquals("Bearer tok-congelado", pedida.autorizacion)
@@ -254,7 +287,7 @@ class ClienteBlumonTest {
 
     @Test fun `reverso a retail present reverse con barra final`() {
         val congelado = CuerpoCongelado(CuerpoDeBlumon.desde(JsonObject().apply { addProperty("amount", 1) }), "tok")
-        runBlocking { cliente().reversar(congelado, 5.seconds, ahora() + 10_000) {} }
+        runBlocking { cliente().reversar(congelado, 5.seconds, limites()) {} }
         assertEquals("/retail/present/reverse/", pedidas.single().ruta)
     }
 
@@ -264,7 +297,7 @@ class ClienteBlumonTest {
         runBlocking {
             cliente().validarCancelacion(sesion, 12345, 5.seconds)
             cliente().cancelar(sesion, 12345, cuerpo, 5.seconds)
-            cliente().cobrar(sesion, cuerpo, 5.seconds, ahora() + 10_000)
+            cliente().cobrar(sesion, cuerpo, 5.seconds, limites())
         }
         assertEquals(listOf("/device/validateCancelation", "/retail/present/cancel/12345", "/retail/present/charge"), rutas())
         assertTrue(pedidas.all { it.autorizacion == "Bearer tok-sesion" })

@@ -200,6 +200,21 @@ class LocalShiftSessionRoomTest {
         assertThat(db.localShiftSessionDao().leer("v1", a.localSessionId)).isEqualTo(a)
     }
 
+    /** 9e r5a (AJENO de rendimiento, Codex r5): el cierre bloquea con un COUNT; las candidatas sólo se leen con conexión, fuera de la transacción. */
+    @Test fun `cierre bloqueado lee las candidatas fuera de la transaccion y sin conexion no lee ninguna`() = runTest {
+        val a = open()
+        db.paymentAttemptDao().insert(attempt("aprobada").copy(state = "HOST_RESPONDIO", hostApproved = true,
+            shiftMembership = "MANAGED", localShiftSessionId = a.localSessionId))
+        val lecturas = mutableListOf<Boolean>()
+        duringQuery = { sql -> if (sql.contains("SELECT a.*")) lecturas += db.inTransaction() }
+        assertThat(repo.guardarCierreLocal("v1", a.localSessionId, sinRespuesta = true)).isInstanceOf(Result.Error::class.java)
+        assertThat(lecturas).isEmpty()
+        assertThat(repo.guardarCierreLocal("v1", a.localSessionId)).isInstanceOf(Result.Error::class.java)
+        duringQuery = {}
+        assertThat(lecturas).containsExactly(false)
+        assertThat(db.localShiftSessionDao().leer("v1", a.localSessionId)?.localStatus).isEqualTo("OPEN")
+    }
+
     @Test fun `GET null B y cache vieja no pierden A ni reabren su cierre`() = runTest {
         val a = open()
         val closed = repo.guardarCierreLocal("v1", a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("888.00")).value()

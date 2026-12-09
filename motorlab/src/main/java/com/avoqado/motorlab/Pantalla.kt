@@ -33,6 +33,8 @@ internal fun textoDelEvento(e: EventoDeCobro): String = when (e) {
     EventoDeCobro.NoSeCobro -> "NoSeCobro"
     is EventoDeCobro.PorConfirmar -> "PorConfirmar ${pesos(e.importeCentavos)}"
     EventoDeCobro.ContratoDistinto -> "ContratoDistinto"
+    EventoDeCobro.TerminalOcupada -> "TerminalOcupada"
+    EventoDeCobro.Cortado -> "Cortado"
 }
 
 /** El informe de L-c TAL CUAL: la app no afirma nada del cierre del lector (Ruling 8). */

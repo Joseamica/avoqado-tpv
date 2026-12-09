@@ -18,12 +18,18 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.motor.entregarReportesSinMotor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import okhttp3.CertificatePinner
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +40,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
@@ -87,7 +94,7 @@ class ColaDeResultadosTest {
         assertEquals(Arbitraje.Comprometido, libreta.comprometerAReversar(id))
         if (permiso) assertTrue(libreta.transicionar(id, EstadoDelIntento.ENVIADO) { it.copy(vinculoAcreditadoPorPermiso = true) } != null)
         assertTrue(libreta.reclamarReverso(id))
-        assertTrue(libreta.cerrarVuelta(id, clase, reportar, estado))
+        assertTrue(libreta.cerrarVuelta(id, clase, reportar, estado, salio = clase is ClaseDelReverso.Confirmado))
         assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
         return id
     }
@@ -103,6 +110,21 @@ class ColaDeResultadosTest {
 
     /** Un id con la forma vieja (el UUID de 36 con guiones): Room lo lee, `AttemptId` lo rechaza. */
     private val ID_DE_36 = "0f8fad5b-d9cb-469f-a165-b0867728950e"
+
+    // ---- Task 6 (punto 4): una entrega a la vez ----
+
+    @Test fun `dos entregas a la vez del mismo id hacen un solo POST`() {
+        val id = conReporte()
+        servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSED)
+        servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSED)
+        // Como el intento adelantado del reverso confirmado y `recuperar()` del motor: dos hilos, la misma cola, el mismo id.
+        val enElServidor = AtomicInteger()
+        servidor.durante = { enElServidor.incrementAndGet(); Thread.sleep(300) }
+        val r = runBlocking(Dispatchers.Default) { listOf(async { cola.entregar(id) }, async { cola.entregar(id) }).awaitAll() }
+        assertEquals("un solo POST de /resultado", 1, enElServidor.get())
+        assertEquals(1, r.count { it.acuse != null })
+        assertEquals(EstadoDelReporte.ENTREGADO, libreta.buscar(id)!!.reporte)
+    }
 
     // ---- el mapeo del acuse ----
 
@@ -169,8 +191,9 @@ class ColaDeResultadosTest {
                 else -> EstadoDelReporte.ENTREGADO
             } to a.estado
             is AcuseDelResultado.Conflicto -> EstadoDelReporte.ENTREGADO to a.estadoGuardado
-            AcuseDelResultado.NoEncontrado, is AcuseDelResultado.Final -> EstadoDelReporte.CONCILIAR to null
-            AcuseDelResultado.Reintentar -> EstadoDelReporte.PENDIENTE to null
+            is AcuseDelResultado.Final -> EstadoDelReporte.CONCILIAR to null
+            // v4 (K8): un 404 deja el reporte en el barrido, como un reintento.
+            AcuseDelResultado.NoEncontrado, AcuseDelResultado.Reintentar -> EstadoDelReporte.PENDIENTE to null
         }
         val filas = listOf<Pair<String, () -> AttemptId>>(
             "NO_SE_COBRO + CONFIRMADO" to { conReporte() },
@@ -189,22 +212,23 @@ class ColaDeResultadosTest {
 
     // ---- V = vínculo efectivo durable ----
 
-    @Test fun `404 vinculado queda conciliar`() {
+    /** v4 (K8, contrato de activación 3): un folio que el SERVIDOR todavía no conoce nunca sale del barrido por un 404. */
+    @Test fun `404 vinculado queda pendiente`() {
         val f = entregar(conReporte(), AcuseDelResultado.NoEncontrado)
-        assertEquals(EstadoDelReporte.CONCILIAR, f.reporte)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
         assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
         assertNull(f.estadoEnServidor)
     }
 
-    @Test fun `404 sin vinculo queda final`() {
+    @Test fun `404 sin vinculo queda pendiente`() {
         val f = entregar(conReporte(origen = Origen.LOCAL_SIN_SOLICITUD), AcuseDelResultado.NoEncontrado)
-        assertEquals(EstadoDelReporte.FINAL_SIN_ENTREGAR, f.reporte)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
         assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
     }
 
-    @Test fun `404 local con permiso acreditado queda conciliar`() {
+    @Test fun `404 local con permiso acreditado queda pendiente`() {
         val f = entregar(conReporte(origen = Origen.LOCAL_SIN_SOLICITUD, permiso = true), AcuseDelResultado.NoEncontrado)
-        assertEquals(EstadoDelReporte.CONCILIAR, f.reporte)
+        assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
     }
 
     @Test fun `final con vinculo queda conciliar y nunca final`() {
@@ -218,6 +242,56 @@ class ColaDeResultadosTest {
     @Test fun `final sin vinculo queda final sin entregar`() {
         val f = entregar(conReporte(origen = Origen.LOCAL_SIN_SOLICITUD), AcuseDelResultado.Final(403, "TERMINAL_IDENTITY_REQUIRED"))
         assertEquals(EstadoDelReporte.FINAL_SIN_ENTREGAR, f.reporte)
+    }
+
+    /** v4 (i): el 404 deja la fila en el barrido; un 4xx final sigue como hoy; con 200 la siguiente vuelta, entregado. */
+    @Test fun `un 404 no saca el reporte del barrido`() {
+        val id = conReporte()
+        servidor.acuses += AcuseDelResultado.NoEncontrado
+        assertEquals(mapOf(id to AcuseDelResultado.NoEncontrado), runBlocking { cola.entregarPendientes() })
+        assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
+        assertEquals(listOf(id), libreta.pendientesDeReporte().map { AttemptId(it.attemptId) })
+
+        assertEquals("un 400 con vínculo, como hoy", EstadoDelReporte.CONCILIAR, entregar(conReporte(), AcuseDelResultado.Final(400, null)).reporte)
+
+        servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSED)
+        assertEquals(mapOf(id to guardado(EstadoDelReversoEnServidor.REVERSED)), runBlocking { cola.entregarPendientes() })
+        assertEquals(EstadoDelReporte.ENTREGADO, libreta.buscar(id)!!.reporte)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, libreta.buscar(id)!!.estado)
+    }
+
+    /** v4 (n, r3-lector-B #4): sin motor armado los reportes salen igual, con el HTTP real; lo inválido truena antes de la red. */
+    @Test fun `los reportes salen sin motor`() {
+        val web = MockWebServer().apply { arrancarEnIpv4() }
+        try {
+            val jwt = object : CredencialDelServidor {
+                override fun vigente() = "jwt-de-prueba"
+                override suspend fun renovar(rechazado: String, espera: kotlin.time.Duration): String? = null
+            }
+            fun sinMotor(ambiente: Ambiente = Ambiente.SANDBOX, pines: CertificatePinner? = null) =
+                runBlocking { entregarReportesSinMotor(libreta, ambiente, web.baseLiteral(), jwt, pines) }
+
+            val entregado = conReporte()
+            web.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"success":true,"attemptId":"${entregado.valor}","estado":"reversed","eventLogId":"cevt1"}"""),
+            )
+            assertEquals(1, sinMotor())
+            assertEquals(EstadoDelReporte.ENTREGADO, libreta.buscar(entregado)!!.reporte)
+
+            val pendiente = conReporte()
+            web.enqueue(MockResponse().setResponseCode(503))
+            assertEquals("el SERVIDOR contestó: cuenta aunque no se entregó", 1, sinMotor())
+            assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(pendiente)!!.reporte)
+
+            val pines = CertificatePinner.Builder().add("127.0.0.1", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build()
+            assertThrows(IllegalArgumentException::class.java) { sinMotor(pines = pines) }
+            assertThrows(IllegalArgumentException::class.java) { sinMotor(ambiente = Ambiente.PRODUCCION) }
+            assertEquals("lo inválido no abrió la red", 2, web.requestCount)
+            assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(pendiente)!!.reporte)
+        } finally {
+            web.shutdown()
+        }
     }
 
     // ---- la cola ----
@@ -235,6 +309,26 @@ class ColaDeResultadosTest {
         assertEquals(EstadoDelIntento.NO_SE_COBRO, libreta.buscar(id)!!.estado)
         assertEquals(2, servidor.reportados.size)
         assertTrue(runBlocking { cola.entregarPendientes() }.isEmpty())
+    }
+
+    /** v4, revisión M2: con un motor armado en la libreta, los reportes «sin motor» truenan antes de la red (nunca dos entregas). */
+    @Test fun `los reportes sin motor truenan con un motor armado`() {
+        val web = MockWebServer().apply { arrancarEnIpv4() }
+        try {
+            val jwt = object : CredencialDelServidor {
+                override fun vigente() = "jwt-de-prueba"
+                override suspend fun renovar(rechazado: String, espera: kotlin.time.Duration): String? = null
+            }
+            val id = conReporte()
+            libreta.tomarDueno()
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { entregarReportesSinMotor(libreta, Ambiente.SANDBOX, web.baseLiteral(), jwt, null) }
+            }
+            assertEquals("no abrió la red", 0, web.requestCount)
+            assertEquals(EstadoDelReporte.PENDIENTE, libreta.buscar(id)!!.reporte)
+        } finally {
+            web.shutdown()
+        }
     }
 
     @Test fun `401 en resultado deja pendiente y la siguiente vuelta entrega`() {
@@ -282,7 +376,7 @@ class ColaDeResultadosTest {
         // Mientras el PUDO_ENTRAR va en camino, otra vuelta confirma el reverso y deja una obligación nueva (CONFIRMADO).
         servidor.durante = {
             assertTrue(libreta.reclamarReverso(id))
-            assertTrue(libreta.cerrarVuelta(id, ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO))
+            assertTrue(libreta.cerrarVuelta(id, ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         }
         servidor.acuses += guardado(EstadoDelReversoEnServidor.REVERSING)
         val e = runBlocking { cola.entregar(id) }

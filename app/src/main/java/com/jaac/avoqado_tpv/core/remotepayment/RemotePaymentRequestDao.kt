@@ -61,6 +61,7 @@ interface RemotePaymentRequestDao {
             FROM payment_attempts
             WHERE venue_id = :venueId AND kind = 'SALE'
             AND state IN ('AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO')
+            AND instr(payment_context_json, '"cobradoPor":"MOTOR"') = 0
             AND NOT """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_CONTRADICCION + """
             ORDER BY created_at DESC LIMIT 50)
         UNION ALL
@@ -90,6 +91,7 @@ interface RemotePaymentRequestDao {
                 1 AS contradiccion
             FROM payment_attempts
             WHERE venue_id = :venueId AND kind = 'SALE' AND legacy_shadow = 0
+            AND instr(payment_context_json, '"cobradoPor":"MOTOR"') = 0
             AND """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_CONTRADICCION + """
             -- Decisión del founder (23-sep): el cobro que SÍ pasó sale en su propio aviso, con «Entendido».
             AND NOT """ + com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.SQL_COBRO_POR_RECONOCER + """

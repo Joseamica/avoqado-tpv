@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.blumon.TokenDeBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
 import com.avoqado.cobropropio.dominio.Identidad
@@ -21,6 +22,7 @@ import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.arrancarEnIpv4
 import com.avoqado.cobropropio.fixtures.baseLiteral
@@ -28,6 +30,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.privacidad.HuellaHmac
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -90,23 +93,23 @@ class CarrerasEnTiempoRealTest {
         db?.close()
     }
 
-    /** La venta nunca contesta; la venta y el reverso, si salieran, se cuentan. */
-    private class BlumonMudo : PuertoBlumon {
+    /** La venta nunca contesta (el transporte corta en su `lecturaHasta`); la venta y el reverso, si salieran, se cuentan. */
+    private class BlumonMudo(private val ahora: () -> Long) : PuertoBlumon {
         val reversos = AtomicInteger()
         val ventas = AtomicInteger()
         val ventaSalio = CompletableDeferred<Unit>()
         override suspend fun iniciarSesion(espera: Duration) =
             SesionBlumon("token", ByteArray(16) { (it + 1).toByte() }, "FFFF9876543210E00000".hexABytes(), 10)
         override suspend fun renovarToken(espera: Duration): TokenDeBlumon? = TokenDeBlumon("token-2")
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             ventas.incrementAndGet()
             ventaSalio.complete(Unit)
-            delay(600_000)
-            return Respuesta.SinRespuesta("TIEMPO")
+            delay((limites.lecturaHasta - ahora()).coerceAtLeast(0))
+            return Respuesta.SinRespuesta("TIEMPO", false)
         }
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             reversos.incrementAndGet()
-            return Respuesta.Http(200, """{"status":true,"id":12347,"dataResponse":{"description":"REVERSADA","simulation":false}}""")
+            return Respuesta.Http(200, """{"status":true,"id":12347,"dataResponse":{"description":"REVERSADA","simulation":false}}""", true)
         }
         override suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit): Respuesta =
             throw UnsupportedOperationException()
@@ -121,35 +124,38 @@ class CarrerasEnTiempoRealTest {
     private fun mundo(
         antesDelCommit: (String) -> Unit = {},
         antesDeLeer: suspend () -> Unit = {},
-        esperaLibreta: Long = 1_000,
     ): Mundo {
         val relojes = Relojes(
             esperaSesion = 5_000, esperaLectura = 5_000, esperaRespuesta = 300, peorCasoCajera = 8_000,
-            esperaReverso = 1_000, pausaEntreReversos = 200, techoDelReverso = 9_000, esperaLibreta = esperaLibreta,
+            esperaReverso = 1_000, pausaEntreReversos = 200, techoDelReverso = 9_000,
         )
         server.arrancarEnIpv4()
         val servidor = ReversoDelServidorHttp(server.baseLiteral(), object : CredencialDelServidor {
             override fun vigente() = "jwt"
             override suspend fun renovar(rechazado: String, espera: Duration): String? = null
         })
-        val blumon = BlumonMudo()
+        val blumon = BlumonMudo(ahora)
         val base = LibretaDatabase.constructor(context, File(carpeta.root, "mundo.db")).allowMainThreadQueries().build().also { db = it }
-        // Ola final, 4ª parte: la base se abre AQUÍ (crear el archivo y el esquema). Si la primera escritura del motor la abría,
-        // en una JVM fría (esta clase sola, o la primera del módulo) tardaba más que `esperaLibreta` (1 s de reloj real) y la
-        // venta no alcanzaba a anotarse: «cortar y cancelar fondo…» salía roja con la fila en `null`.
+        // Ola final, 4ª parte: la base se abre AQUÍ (crear el archivo y el esquema), para que la primera escritura del motor no
+        // cargue con eso en una JVM fría.
         base.openHelper.writableDatabase
-        val libreta = Libreta(base, ahora, Instant::now, Libreta.PROCESO_ID, antesDelCommit)
+        // Task 5: el motor nace RECUPERANDO; se arma aquí sin que la prueba vea esa primera recuperación.
+        val armado = java.util.concurrent.atomic.AtomicBoolean(false)
+        val libreta = Libreta(base, ahora, Instant::now, Libreta.PROCESO_ID, antesDelCommit = { op -> if (armado.get()) antesDelCommit(op) })
         val lector = object : LectorDeTarjeta {
             override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
                 antesDeLeer()
-                return ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos))
+                return ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos), CierreDelLector.ACREDITADO)
             }
+            override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
         }
         val motor = MotorDeCobro(
             Identidad("AVOQADO", "388", "1234567890", "9000000001", "A910S", "fase2", Ambiente.SANDBOX), lector,
             object : Red { override fun hayRed() = true }, blumon, libreta, ColaDeResultados(libreta, servidor),
             HuellaHmac(SecretKeySpec(ByteArray(32) { 3 }, "HmacSHA256")), CatalogoDeRechazos.BLUMON, relojes, fondo, ahora, Instant::now,
         )
+        runBlocking { motor.recuperar() }
+        armado.set(true)
         return Mundo(motor, blumon, libreta)
     }
 
@@ -164,17 +170,17 @@ class CarrerasEnTiempoRealTest {
      */
     @Test(timeout = 30_000) fun `cancelar fondo con Room ocupado suelta a la cajera sin esperar`() = runBlocking {
         val ocupado = CompletableDeferred<Unit>()
-        val m = mundo(antesDelCommit = { op -> if (op == "comprometerAReversar") { ocupado.complete(Unit); Thread.sleep(4_000) } })
-        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
-        val eventos = async(Dispatchers.Default) { m.motor.cobrar(s).toList() }
+        // Task 6: el compromiso de hoy es `comprometerYReclamar`.
+        val m = mundo(antesDelCommit = { op -> if (op == "comprometerYReclamar") { ocupado.complete(Unit); Thread.sleep(4_000) } })
+        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+        val eventos = async(Dispatchers.Default) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
         ocupado.await()
         val inicio = System.nanoTime()
         fondo.cancel()
         val vistos = withTimeout(10_000) { eventos.await() }
         val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - inicio)
         assertEquals(PorConfirmar(s.importeCentavos), vistos.last())
-        // Ola final, 4ª parte: Room está ocupado 4 s y la cajera sale a `esperaLibreta` (1 s); 3 s de techo prueba lo mismo sin
-        // depender de un margen de 500 ms.
+        // Room está ocupado 4 s y la cajera sale desde la memoria al cancelar `fondo`; 3 s de techo lo prueba con margen.
         assertTrue("tardó $ms ms: la cajera no espera a Room", ms < 3_000)
         fondo.coroutineContext[Job]!!.join() // el cierre lee la fila cuando Room se desocupa
         assertEquals(1, m.blumon.ventas.get())
@@ -188,8 +194,8 @@ class CarrerasEnTiempoRealTest {
     @Test(timeout = 30_000) fun `cortar y cancelar fondo a la vez nunca traba ningun hilo`() = runBlocking {
         val lectura = CompletableDeferred<Unit>()
         val m = mundo(antesDeLeer = { lectura.await() })
-        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
-        val quienEscucha = launch(Dispatchers.Unconfined) { m.motor.cobrar(s).collect {} }
+        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+        val quienEscucha = launch(Dispatchers.Unconfined) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).collect {} }
         esperarFila(m, s, EstadoDelIntento.ANOTADO)
         val corte = java.util.concurrent.atomic.AtomicReference<ResultadoDelCorte?>(null)
         val a = Thread { corte.set(runBlocking { m.motor.cortar(s) }) }
@@ -219,17 +225,15 @@ class CarrerasEnTiempoRealTest {
         val m = mundo(
             antesDelCommit = { op ->
                 orden += op
-                // Menos que `esperaLibreta`: si la lectura de H también espera a la transacción, igual alcanza a admitir. Ola
-                // final, 4ª parte: `esperaLibreta` de 5 s aquí (antes 1 s, que dejaba 300 ms de margen en una máquina lenta).
+                // Task 15: la lectura de H ya no tiene tope; si espera a la transacción, admite al terminar el barrido.
                 if (op == "recuperarAlArrancar") { enElBarrido.countDown(); Thread.sleep(700) }
             },
             antesDeLeer = { lectura.await() },
-            esperaLibreta = 5_000,
         )
-        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS)
+        val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 10_000, Origen.VINCULADO_AL_POS, tocadoEn = 0)
         val barrido = async(Dispatchers.Default) { m.motor.recuperar() }
         assertTrue(enElBarrido.await(5, TimeUnit.SECONDS))
-        val quienCobra = launch(Dispatchers.Default) { m.motor.cobrar(s).collect {} }
+        val quienCobra = launch(Dispatchers.Default) { m.motor.cobrar(s, Toque(s.id, s.tocadoEn)).collect {} }
         val cerrados = barrido.await()
         esperarFila(m, s, EstadoDelIntento.ANOTADO)
         assertFalse(s.id in cerrados)

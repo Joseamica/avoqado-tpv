@@ -674,6 +674,7 @@ interface PaymentAttemptDao {
                 (d.amount_cents + d.tip_cents) AS total_centavos, d.created_at AS desde_millis, d.server_answered_at AS server_answered_at
             FROM payment_attempts d
             WHERE d.venue_id = :venueId AND d.kind = 'SALE' AND d.legacy_shadow = 0 AND d.state = 'INDETERMINADO'
+            AND instr(d.payment_context_json, '"cobradoPor":"MOTOR"') = 0
             AND d.host_approved IS NOT 1 AND d.server_processor_evidence IS NOT 'APPROVED' AND d.server_veto IS NULL
             AND (d.server_outcome IS NULL
                  OR d.server_outcome NOT IN ('RECORDED','SECOND_CAPTURE_EVIDENCE','REFERENCE_COLLISION_EVIDENCE','PENDING_EVIDENCE'))
@@ -970,6 +971,7 @@ interface PaymentAttemptDao {
     /** Decisión del founder (23-sep): los cobros que SÍ pasaron y el cajero puede confirmar ([PaymentAttemptEntity.SQL_COBRO_POR_RECONOCER]). */
     @Query(
         "SELECT * FROM payment_attempts WHERE venue_id = :venueId AND " + PaymentAttemptEntity.SQL_COBRO_POR_RECONOCER +
+            """ AND instr(payment_context_json, '"cobradoPor":"MOTOR"') = 0""" +
             " ORDER BY created_at DESC LIMIT 20"
     )
     fun observarCobrosPorReconocer(venueId: String): kotlinx.coroutines.flow.Flow<List<PaymentAttemptEntity>>

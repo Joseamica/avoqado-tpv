@@ -809,7 +809,8 @@ fun PaymentScreen(
                         pinState = pinEntryState,  // Show asterisks when user types PIN
                         showPinSection = isPinDialogVisible,  // Keep PIN section visible even when cleared
                         showTimeoutWarning = elapsedSeconds >= 30,
-                        onCancel = if (elapsedSeconds >= 45) {{ viewModel.cancelPayment() }} else null,
+                        // 9e r5b: la espera del reverso anterior (todavía sin tarjeta) se cancela desde el inicio.
+                        onCancel = if (elapsedSeconds >= 45 || currentState.cancelable) {{ viewModel.cancelPayment() }} else null,
                         // 🔴 Vigilante de autorizacion (riel Blumon/PAX): banda no bloqueante, NONE
                         // en el camino feliz -> sin cambio visual. Ver AuthorizationWatchdog.kt.
                         watchdogLevel = currentState.watchdogLevel

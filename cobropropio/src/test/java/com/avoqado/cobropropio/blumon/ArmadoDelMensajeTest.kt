@@ -5,6 +5,7 @@ import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.IMPORTE_MAXIMO_CENTAVOS
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
@@ -18,6 +19,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 
 class ArmadoDelMensajeTest {
     // Identidad inventada (nunca la del piloto) y el vector público de ANSI X9.24-1 para el DUKPT.
@@ -175,6 +177,26 @@ class ArmadoDelMensajeTest {
         val resto = r.deepCopy().apply { remove("reverseReason"); remove("sendReverse"); remove("amount") }
         assertEquals(venta.deepCopy().apply { remove("amount") }, resto)
         assertEquals(venta, json(c))  // la venta congelada no cambió
+    }
+
+    /**
+     * v4 (j): todo cuerpo de venta que se arma hoy (contactless; Visa, Mastercard y Amex, plástico y celular; de 1 centavo al
+     * máximo) se puede reversar: `CaminoDelReverso` nunca se queda sin cuerpo que mandar.
+     */
+    @Test fun `todo cuerpo de venta se puede reversar`() {
+        val lecturas = listOf<(Long) -> Lectura>(
+            LecturasDePrueba::visaPlasticoVenta, LecturasDePrueba::visaCelularVenta,
+            LecturasDePrueba::mastercardPlasticoVenta, LecturasDePrueba::mastercardCelularVenta,
+            LecturasDePrueba::amexPlasticoVenta, LecturasDePrueba::amexCelularVenta,
+        )
+        for (lectura in lecturas) for (centavos in listOf(1L, 100L, importe, IMPORTE_MAXIMO_CENTAVOS)) {
+            val l = lectura(centavos)
+            val c = armado.venta(id, centavos, l, if (armado.necesitaDukpt(l)) dukpt() else null)
+            val r = json(c.conMotivoDeReverso())
+            assertEquals(MOTIVO_DEL_REVERSO, r.get("reverseReason").asString)
+            assertTrue(r.get("sendReverse").asBoolean)
+            assertEquals(BigDecimal.valueOf(centavos, 2).toPlainString(), r.get("amount").asString)
+        }
     }
 
     @Test fun `reverso no cambia reference ni dukptData`() {

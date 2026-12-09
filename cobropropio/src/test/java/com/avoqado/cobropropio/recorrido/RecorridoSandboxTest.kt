@@ -14,6 +14,7 @@ import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
@@ -25,6 +26,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
@@ -40,6 +42,7 @@ import com.avoqado.cobropropio.motor.Relojes
 import com.avoqado.cobropropio.privacidad.HuellaHmac
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.AcuseDelResultado
 import com.avoqado.cobropropio.servidor.ColaDeResultados
@@ -118,7 +121,9 @@ class RecorridoSandboxTest {
 
     private class LectorFalso : LectorDeTarjeta {
         @Volatile var lectura: (Long) -> Lectura = { LecturasDePrueba.mastercardPlasticoVenta(it) }
-        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Leida(lectura(importeCentavos))
+        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) =
+            ResultadoDeLectura.Leida(lectura(importeCentavos), CierreDelLector.ACREDITADO)
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
 
     private class ServidorFalso : ReversoDelServidor {
@@ -170,10 +175,10 @@ class RecorridoSandboxTest {
 
         override suspend fun renovarToken(espera: Duration) = real.renovarToken(espera)
 
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             val retener = retenerLaSiguiente.getAndSet(false)
             val inicio = mono()
-            val r = real.cobrar(sesion, cuerpo, espera, noEmpezarDespuesDe)
+            val r = real.cobrar(sesion, cuerpo, espera, limites)
             ventas += MedidaDeVenta(r, inicio, mono() - inicio, retener)
             if (retener) {
                 delay(retencionMs)
@@ -182,11 +187,11 @@ class RecorridoSandboxTest {
             return r
         }
 
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             val leida = AtomicReference<Respuesta?>(null)
             envioReverso.bytesDelUltimoEnvio = -1
             val inicio = mono()
-            val r = paraReverso.reversar(congelado, espera, noEmpezarDespuesDe) {
+            val r = paraReverso.reversar(congelado, espera, limites) {
                 leida.set(it)
                 alLeer(it)
             }
@@ -260,6 +265,7 @@ class RecorridoSandboxTest {
         )
         val tardias = CopyOnWriteArrayList<Pair<AttemptId, EventoDeCobro>>()
         fondo.launch { motor.resolucionesTardias.collect { tardias += it } }
+        motor.recuperar() // Task 5: el motor nace RECUPERANDO
 
         nota("# Recorrido del motor contra el sandbox · ${Instant.now()}")
         nota("ambiente=SANDBOX · importe=100 centavos · reference = el AttemptId (32 hexadecimales) · relojes por defecto")
@@ -267,13 +273,13 @@ class RecorridoSandboxTest {
         /** Una venta por el motor, con su evidencia. */
         suspend fun vender(paso: String, lectura: (Long) -> Lectura, pan: String, retener: Boolean = false): Venta {
             lector.lectura = lectura
-            val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS)
+            val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS, tocadoEn = 0)
             nota("\n## $paso")
             nota("reference: el AttemptId, ${s.id.valor.length} caracteres, tal cual")
             val antes = blumon.ventas.size
             blumon.retenerLaSiguiente.set(retener)
             val inicio = mono()
-            val eventos = withTimeout(120_000) { motor.cobrar(s).toList() }
+            val eventos = withTimeout(120_000) { motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
             nota("eventos: ${eventos.joinToString(" → ") { ev(it) }} (terminal a los ${mono() - inicio} ms)")
             val medida = blumon.ventas.drop(antes).firstOrNull()
             val esperado = Clasificador.Esperado(s.id, s.importeCentavos, pan, Ambiente.SANDBOX)
@@ -566,8 +572,9 @@ class RecorridoSandboxTest {
         is EventoDeCobro.NoSalioAlBanco -> "NoSalioAlBanco(${e.motivo}, ${e.admision})"
         is EventoDeCobro.PorConfirmar -> "PorConfirmar"
         is EventoDeCobro.Cancelada -> "Cancelada(${e.operationNumber})"
-        EventoDeCobro.PideTarjeta, EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco, EventoDeCobro.NoSeCobro,
-        EventoDeCobro.ContratoDistinto -> e.toString()
+        EventoDeCobro.PideTarjeta, EventoDeCobro.Autorizando, EventoDeCobro.RevisandoConElBanco,
+        EventoDeCobro.NoSeCobro,
+        EventoDeCobro.ContratoDistinto, EventoDeCobro.TerminalOcupada, EventoDeCobro.Cortado -> e.toString()
     }
 
     private fun desenlace(d: Any): String = when (d) {

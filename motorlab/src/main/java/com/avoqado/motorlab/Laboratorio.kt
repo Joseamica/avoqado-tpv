@@ -272,7 +272,7 @@ internal class Laboratorio(
     /** El intento existe desde aquí: un «Cancelar» que llegue antes del folio se recuerda en él. */
     private fun cobrar(centavos: Long) {
         val m = motor ?: return
-        val i = Intento(SolicitudDeVenta(AttemptId.nuevo(), VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD))
+        val i = Intento(SolicitudDeVenta(AttemptId.nuevo(), VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD, tocadoEn = ahora()))
         intento = i
         trabajo = Trabajo.Cobro(i.s.id)
         publicar()
@@ -323,13 +323,10 @@ internal class Laboratorio(
 
     // ───────────── Fuera del carril ─────────────
 
-    /** La corrutina del intento (Ruling 8): lector, folio, y sólo entonces, si nadie canceló, el motor. */
+    /** La corrutina del intento (Ruling 8): folio, y sólo entonces, si nadie canceló, el motor (que reserva el lector, H7). */
     private suspend fun duenoDelIntento(m: Motor, i: Intento) {
         val s = i.s
-        var apuntado = false
         try {
-            if (!lector.siguienteFolio(s.id)) return enCarril { aviso("el lector sigue ocupado: toca otra vez") }
-            apuntado = true
             try {
                 historial.anotarFolio(s.id, s.importeCentavos) // ANTES de cobrar, entero y sincronizado
             } catch (e: Exception) {
@@ -351,7 +348,6 @@ internal class Laboratorio(
         } catch (e: Exception) {
             nota(s.id, "el intento tronó: ${e.javaClass.simpleName}")
         } finally {
-            if (apuntado) lector.soltarFolio(s.id) // y no se mira más: el informe de L-c dice cómo quedó el lector
             delCarril { i.terminado = true; i.corte }?.join()
             enCarril {
                 intento = null

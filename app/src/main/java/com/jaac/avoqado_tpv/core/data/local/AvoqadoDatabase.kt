@@ -139,6 +139,8 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
         CachedTimeEntryEntity::class, // ⭐ v43: el checador guardado («Cobrar» sin red)
         com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity::class,
         com.jaac.avoqado_tpv.core.data.local.entity.LocalCryptoOperationEntity::class,
+        com.avoqado.cobropropio.libreta.IntentoEntity::class, // ⭐ v48: la libreta del motor propio (sus intentos)
+        com.avoqado.cobropropio.libreta.ContadorEntity::class, // ⭐ v48: los contadores del motor propio
     ],
     // ⭐ Version 31: tabla pending_refunds — el reembolso que el SDK ya hizo no se pierde.
     //
@@ -212,7 +214,13 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // reproducido desde la cola mande el MISMO método. Aditiva y nullable (MIGRATION_46_47); filas viejas en NULL = como hoy.
     // 🔴 Cruza versión de esquema: instalar encima un APK con base v46 o anterior es un downgrade DESTRUCTIVO
     // (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local. El retroceso exige un APK con v47.
-    version = 47,
+    // ⭐ Version 48 (2-dic-2026, motor propio · hito 1): la libreta del motor (`intentos`, `contadores`) vive en esta base, para que
+    // cada final de una venta del motor deje su marca en `payment_attempts` en la MISMA transacción. Sólo agrega (MIGRATION_47_48,
+    // `CREATE … IF NOT EXISTS` con el DDL de `48.json`); nadie la usa todavía. El PR #124 trae otra v48: la migración que se una
+    // segunda se renumera a 49 y copia el cuerpo completo de la otra.
+    // 🔴 Cruza versión de esquema: instalar encima un APK con base v47 o anterior es un downgrade DESTRUCTIVO
+    // (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local. El retroceso exige un APK con v48.
+    version = 48,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -368,6 +376,9 @@ abstract class AvoqadoDatabase : RoomDatabase() {
     abstract fun localShiftSessionDao(): com.jaac.avoqado_tpv.core.data.local.dao.LocalShiftSessionDao
     abstract fun localCryptoOperationDao(): com.jaac.avoqado_tpv.core.data.local.dao.LocalCryptoOperationDao
     abstract fun syncIntentDao(): com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentDao
+
+    /** v48: la libreta del motor propio en esta base. Sólo la usa `MotorDelProceso` (`Libreta.sobre`): nadie más escribe `intentos`. */
+    abstract fun libretaDao(): com.jaac.avoqado_tpv.features.cobropropio.LibretaDaoDeLaApp
 
     companion object {
         const val DATABASE_NAME = "avoqado_database"
@@ -2259,6 +2270,21 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                     generateSequence { if (cursor.moveToNext()) cursor.getString(nombre) else null }.any { it == "card_nature" }
                 }
                 if (!existe) db.execSQL("ALTER TABLE pending_payments ADD COLUMN card_nature TEXT")
+            }
+        }
+
+        /**
+         * v48 (motor propio, hito 1): la libreta del motor, `intentos` y `contadores`, con sus índices. DDL copiado de `48.json`.
+         * Sólo agrega: ninguna otra tabla ni fila cambia. Idempotente por `IF NOT EXISTS`. Las columnas del folio (DP1) y la del
+         * recibo del registro (arreglo r4) se agregaron aquí mismo, sin una 49: esta versión nunca salió a un aparato.
+         */
+        val MIGRATION_47_48 = object : Migration(47, 48) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `intentos` (`attemptId` TEXT NOT NULL, `operacion` TEXT NOT NULL, `venueId` TEXT NOT NULL, `importeCentavos` INTEGER NOT NULL, `vinculado` INTEGER NOT NULL, `posId` TEXT NOT NULL, `serieBlumon` TEXT NOT NULL, `ambiente` TEXT NOT NULL, `versionSdk` TEXT NOT NULL, `origen` TEXT NOT NULL, `estado` TEXT NOT NULL, `motivoNoSalio` TEXT, `reverso` TEXT NOT NULL, `pudoEntrar` INTEGER NOT NULL, `ultimoCodigoReverso` TEXT, `reporte` TEXT NOT NULL, `resultadoParaReportar` TEXT, `codigoParaReportar` TEXT, `horaObservadaIso` TEXT, `estadoEnServidor` TEXT, `origenDeLaAprobacion` TEXT, `vinculoAcreditadoPorPermiso` INTEGER NOT NULL, `reclamadoEnIso` TEXT, `parcialOperacion` INTEGER, `parcialImporteCentavos` INTEGER, `operationNumber` INTEGER, `autorizacion` TEXT, `evidenciaTardiaOperacion` INTEGER, `evidenciaTardiaAutorizacion` TEXT, `paymentId` TEXT, `operacionOriginal` TEXT, `codigo` TEXT, `leyenda` TEXT, `marca` TEXT, `medio` TEXT, `bin` TEXT, `ultimos4` TEXT, `paisEmisor` TEXT, `huellaTarjeta` TEXT, `huellaLectura` TEXT, `ksnBase` TEXT, `contadorUsado` INTEGER, `enviadoEnMs` INTEGER, `cortarAntesDeSalir` INTEGER NOT NULL, `procesoId` TEXT NOT NULL, `creadoEnMs` INTEGER NOT NULL, `actualizadoEnMs` INTEGER NOT NULL, `shiftMembership` TEXT, `localShiftSessionId` TEXT, `cashDrawerSessionId` TEXT, `serverShiftId` TEXT, `contextoJson` TEXT, `creadoEnParedMs` INTEGER, `registro` TEXT, `registroIntentos` INTEGER NOT NULL DEFAULT 0, `registroArriendoHastaMs` INTEGER, `reversoSalio` INTEGER NOT NULL DEFAULT 0, `lectorCierre` TEXT, `servidorEvidencia` TEXT, `servidorPagoId` TEXT, `registroRecibo` TEXT, PRIMARY KEY(`attemptId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_operacionOriginal` ON `intentos` (`operacionOriginal`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_reporte` ON `intentos` (`reporte`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_huellaLectura` ON `intentos` (`huellaLectura`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `contadores` (`ksnBaseHex` TEXT NOT NULL, `siguiente` INTEGER NOT NULL, PRIMARY KEY(`ksnBaseHex`))")
             }
         }
 

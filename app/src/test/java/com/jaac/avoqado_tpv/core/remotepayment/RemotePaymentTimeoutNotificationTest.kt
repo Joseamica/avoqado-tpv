@@ -57,6 +57,7 @@ class RemotePaymentTimeoutNotificationTest {
             secureStorage = mockk(relaxed = true), authRepositoryLazy = mockk(relaxed = true),
             sessionManager = mockk(relaxed = true), remotePaymentInbox = inbox,
             remotePaymentCoordinator = RemotePaymentCoordinator(inbox), paymentAttemptLedger = mockk(relaxed = true),
+            evidenciaEnElFolio = mockk(relaxed = true),
         )
         val socket = mockk<Socket>(relaxed = true)
         every { socket.emit("terminal:payment_result", any<JSONObject>()) } answers {

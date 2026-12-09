@@ -106,16 +106,38 @@ public class Lectura(
     }
 }
 
+/** DP5 (Task 13): cada salida de `leer` trae cómo dejó el lector a SU folio. */
 public sealed interface ResultadoDeLectura {
-    public data class Leida(val lectura: Lectura) : ResultadoDeLectura
-    public data class Cortada(val codigoKernel: Int) : ResultadoDeLectura
-    public data object Cancelada : ResultadoDeLectura
-    public data object Vencida : ResultadoDeLectura
+    public val cierre: CierreDelLector
+
+    public data class Leida(val lectura: Lectura, override val cierre: CierreDelLector) : ResultadoDeLectura
+    public data class Cortada(val codigoKernel: Int, override val cierre: CierreDelLector) : ResultadoDeLectura
+    public data class Cancelada(override val cierre: CierreDelLector) : ResultadoDeLectura
+    public data class Vencida(override val cierre: CierreDelLector) : ResultadoDeLectura
 }
 
+/**
+ * DP5: cómo dejó el lector a UN folio. Se guarda por nombre en `intentos.lectorCierre` (sólo se agregan valores). `NO_SE_ABRIO`:
+ * ese folio nunca abrió la antena; `SIN_ACREDITAR`: el lector retiene al siguiente con su `cerrarPendiente`.
+ */
+public enum class CierreDelLector { NO_SE_ABRIO, ACREDITADO, SIN_ACREDITAR }
+
 public interface LectorDeTarjeta {
+    /**
+     * T7/H7: la reserva FÍSICA del lector para [folio], que el motor pide ya con el turno del banco tomado y antes de [leer]. Suspende
+     * hasta que quien maneja el lector la confirma; `false` = no se puede (está ocupado o ese folio ya se cortó). Si el motor
+     * cancela esta espera (un corte), la reserva no queda tomada: una confirmación tardía de un folio cortado se suelta sola.
+     */
+    public suspend fun reservar(folio: AttemptId): Boolean = true
+
     /** `espera` en milisegundos; al vencer regresa `Vencida`. */
     public suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura
+
+    /**
+     * Suelta la reserva de [folio] que no llegó a leer (después de leer, el lector se suelta solo). Idempotente. DP5: contesta el
+     * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (venció su reloj, lo cortaron o lanzó).
+     */
+    public fun soltar(folio: AttemptId): CierreDelLector
 }
 
 public interface Red {
@@ -147,11 +169,27 @@ public data class SolicitudDeVenta(
     override val venueId: String,
     val importeCentavos: Long,
     val origen: Origen,
+    /** El toque de «Cobrar» (`elapsedRealtime`, el [Toque.t] del folio): de aquí cuenta el plazo de preparación. */
+    val tocadoEn: Long,
+    /** DP3: la Caja del folio, congelada en su fila al anotar; `null` sin turno de caja (el laboratorio). */
+    val caja: CajaDelFolio? = null,
 ) : Solicitud {
     init {
         require(importeCentavos in 1..IMPORTE_MAXIMO_CENTAVOS) { "importe fuera de rango" }
     }
 }
+
+/**
+ * DP3: la Caja de un folio de venta, tal como la app la ve al tocar «Cobrar». `shiftMembership` es `MANAGED` o `NO_SHIFT_SYSTEM`;
+ * `contextoJson`, lo que lee `restoreContext`, sin datos de la tarjeta.
+ */
+public data class CajaDelFolio(
+    val shiftMembership: String,
+    val localShiftSessionId: String?,
+    val cashDrawerSessionId: String?,
+    val serverShiftId: String?,
+    val contextoJson: String,
+)
 
 /** La cancelación con la tarjeta de una venta aprobada: `id` es un folio NUEVO; `original`, el de la venta. */
 public data class SolicitudDeCancelacion(override val id: AttemptId, override val venueId: String, val original: AttemptId) : Solicitud

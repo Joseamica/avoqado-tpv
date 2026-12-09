@@ -59,11 +59,15 @@ class ConsultaDelCierreDeCajaTest {
         coVerify(exactly = 1) { recuperacion.recoverOne("v1", "a2", any(), false) } // una sin respuesta no deja sin turno a las demás
     }
 
-    @Test fun `con que Avoqado conteste una vez ya no es falta de conexion`() = runTest {
-        coEvery { recuperacion.recoverOne("v1", "a1", any(), false) } returns LecturaDelIntento(null, sinRespuesta = true)
-        coEvery { recuperacion.recoverOne("v1", "a2", any(), false) } returns LecturaDelIntento(null, servidorContesto = true)
+    /**
+     * 9e r2 (Codex #5): si CUALQUIER consulta falló, el mensaje pide revisar el internet aunque otra haya salido bien. Una duda que
+     * Avoqado resolvió más la aprobada cuya consulta falló: la aprobada no se va a registrar sola mientras no haya conexión.
+     */
+    @Test fun `una consulta que fallo pide revisar el internet aunque otra haya salido bien`() = runTest {
+        coEvery { recuperacion.recoverOne("v1", "enDuda", any(), false) } returns LecturaDelIntento(null, servidorContesto = true)
+        coEvery { recuperacion.recoverOne("v1", "aprobada", any(), false) } returns LecturaDelIntento(null, sinRespuesta = true)
 
-        assertThat(consulta.preguntar("v1", listOf(intento("a1"), intento("a2")))).isFalse()
+        assertThat(consulta.preguntar("v1", listOf(intento("enDuda"), intento("aprobada")))).isTrue()
     }
 
     @Test fun `lo que no habia que preguntar no es falta de conexion`() = runTest {
@@ -86,11 +90,17 @@ class ConsultaDelCierreDeCajaTest {
         coVerify(exactly = 0) { recuperacion.recoverOne("v1", "a2", any(), false) }
     }
 
-    @Test fun `si el tope corta despues de una respuesta no se anuncia falta de conexion`() = runTest {
-        coEvery { recuperacion.recoverOne("v1", "a1", any(), false) } returns LecturaDelIntento(null, servidorContesto = true)
-        coEvery { recuperacion.recoverOne("v1", "a2", any(), false) } coAnswers { delay(60_000); LecturaDelIntento(null) }
+    /**
+     * 9e r3 (Codex #2): el corte de la Caja a los 5 s también es «sin respuesta». Una duda resuelta y luego la consulta de la
+     * aprobada colgada hasta el corte: el mensaje pide revisar el internet, no «se registra solo».
+     */
+    @Test fun `el corte de 5 s tras una duda resuelta pide revisar el internet`() = runTest {
+        coEvery { recuperacion.recoverOne("v1", "enDuda", any(), false) } returns LecturaDelIntento(null, servidorContesto = true)
+        coEvery { recuperacion.recoverOne("v1", "aprobada", any(), false) } coAnswers { delay(60_000); LecturaDelIntento(null) }
+        val inicio = currentTime
 
-        assertThat(consulta.preguntar("v1", listOf(intento("a1"), intento("a2")))).isFalse()
+        assertThat(consulta.preguntar("v1", listOf(intento("enDuda"), intento("aprobada")))).isTrue()
+        assertThat(currentTime - inicio).isEqualTo(ConsultaDelCierreDeCaja.TOPE_MS)
     }
 
     @Test fun `una remota se concilia por la bandeja y un intento nunca`() = runTest {
@@ -143,11 +153,12 @@ class ConsultaDelCierreDeCajaTest {
         assertThat(consulta.preguntar("v1", listOf(intento("a1")))).isTrue()
     }
 
-    @Test fun `M-5 una duda liberada es que Avoqado contesto`() = runTest {
+    /** 9e r2 (Codex #5): una duda liberada no tapa la consulta que falló. */
+    @Test fun `M-5 una duda liberada no tapa la consulta que fallo`() = runTest {
         coEvery { recuperacion.recoverOne("v1", "a1", any(), false) } returns LecturaDelIntento(null, sinRespuesta = true)
         coEvery { recuperacion.liberarDudasLocales("v1", any()) } returns LedgerServerRecovery.Solas(liberadas = 1)
 
-        assertThat(consulta.preguntar("v1", listOf(intento("a1")))).isFalse()
+        assertThat(consulta.preguntar("v1", listOf(intento("a1")))).isTrue()
     }
 
     @Test fun `M-5 va dentro del mismo tope de la consulta`() = runTest {

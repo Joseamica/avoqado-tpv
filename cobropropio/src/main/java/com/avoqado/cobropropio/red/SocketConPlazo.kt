@@ -6,6 +6,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketAddress
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.SNIHostName
@@ -20,20 +21,79 @@ internal class PlazoVencido : IOException("plazo vencido")
 /**
  * El plazo de UNA llamada y lo que ya salió. `bytesEscritos` sube ANTES de entregar los bytes al socket TLS: si vale 0,
  * ningún `write` de la petición llegó a intentarse (evidencia de cero bytes).
+ *
+ * Task 3: dos plazos ABSOLUTOS en el reloj `ahora`. [primerByteAntesDe] sólo cuenta con cero bytes escritos: pasado él, no sale
+ * ninguno ([vencido], para `NoEnviada`). [cuerpoCompletoAntesDe] manda en CADA escritura y en cada `flush` con bytes sin vaciar:
+ * lo que empezó a tiempo termina antes de él, y nada sale después (OkHttp avisa `requestBodyEnd` con la petición todavía en su
+ * búfer y la vacía después, y ese vaciado llega aquí como `write`: 9e r3).
+ *
+ * H6, la frontera del envío, en UN solo [estado]: ARMADO → ENVIANDO (el primer `write` gana el CAS y LUEGO vuelve a leer el reloj:
+ * pasado el plazo no escribe) → LEYENDO (el `flush` con el cuerpo completo regresó; desde ahí ya no se corta y la lectura sigue
+ * hasta su plazo). El vigía corta ARMADO (no sale nada) y ENVIANDO (un `write` o `flush` trabado: duda, y la vuelta siguiente
+ * todavía sale). [vaciado] (Task 3) es la evidencia de la llamada: se pone en cuanto regresa el `flush` final, ANTES del gancho y
+ * del paso a LEYENDO, así que un corte en ese hueco ya dice «el cuerpo salió». Límite aceptado: si el hilo se pausa entre que
+ * regresa el `flush` y `vaciado = true` y el vigía gana en ese hueco, un envío completo queda sin esa evidencia («pudo entrar»).
+ * Extremadamente raro (estimado); no se cierra sin el sistema operativo.
  */
 internal class Medidor(
-    private val noEmpezarDespuesDe: Long?,
+    private val primerByteAntesDe: Long,
+    private val cuerpoCompletoAntesDe: Long,
     private val ahora: () -> Long,
     private val ganchoDePrueba: (bytesEscritos: Long) -> Unit,
+    private val ganchoDelVaciado: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> },
 ) {
     val bytesEscritos = AtomicLong(0)
+    private val bytesVaciados = AtomicLong(0)
 
-    fun vencido(): Boolean = noEmpezarDespuesDe != null && ahora() >= noEmpezarDespuesDe
+    /** OkHttp ya entregó todo el cuerpo ([EnvioUnico]). */
+    @Volatile var cuerpoTerminado = false
+
+    /** Task 3: el `flush` final del cuerpo regresó; es el `cuerpoVaciado` de la respuesta de esta llamada. */
+    @Volatile var vaciado = false
+        private set
+    private val estado = AtomicInteger(ARMADO)
+
+    /** Pasado el plazo del primer byte, con cero bytes ya no sale ninguno: un corte así es `NoEnviada`. */
+    fun vencido(): Boolean = ahora() >= primerByteAntesDe
+
+    private fun escrituraVencida(): Boolean {
+        val t = ahora()
+        return t >= cuerpoCompletoAntesDe || (bytesEscritos.get() == 0L && t >= primerByteAntesDe)
+    }
+
+    /** Lo que queda hasta el plazo del cuerpo completo. */
+    fun restante(): Long = cuerpoCompletoAntesDe - ahora()
 
     fun antesDeEscribir(len: Int) {
+        estado.compareAndSet(ARMADO, ENVIANDO) // el primer `write` gana la frontera…
         ganchoDePrueba(bytesEscritos.get()) // sólo pruebas: en producción no hace nada
-        if (vencido()) throw PlazoVencido()
+        // …y vuelve a leer el reloj: un CAS ganado tarde no escribe.
+        if (estado.get() != ENVIANDO || escrituraVencida()) throw PlazoVencido()
         bytesEscritos.addAndGet(len.toLong())
+    }
+
+    fun antesDeVaciar() {
+        if (estado.get() == CORTADO) throw PlazoVencido()
+        if (bytesEscritos.get() > bytesVaciados.get() && ahora() >= cuerpoCompletoAntesDe) throw PlazoVencido()
+        ganchoDelVaciado(cuerpoTerminado, false) // sólo pruebas: en producción no hace nada
+    }
+
+    fun despuesDeVaciar() {
+        val terminado = cuerpoTerminado
+        if (terminado) vaciado = true // la evidencia, en cuanto regresa el flush final
+        ganchoDelVaciado(terminado, true) // sólo pruebas: ENTRE el flush y LEYENDO, para cortar justo ahí
+        if (terminado) estado.compareAndSet(ENVIANDO, LEYENDO)
+        bytesVaciados.set(bytesEscritos.get())
+    }
+
+    /** El vigía de `cuerpoCompletoAntesDe`: `true` si cortó antes de pasar a LEYENDO, y debe entregar el corte. */
+    fun cortar(): Boolean = estado.compareAndSet(ARMADO, CORTADO) || estado.compareAndSet(ENVIANDO, CORTADO)
+
+    private companion object {
+        const val ARMADO = 0
+        const val ENVIANDO = 1
+        const val LEYENDO = 2
+        const val CORTADO = 3
     }
 }
 
@@ -41,10 +101,18 @@ internal class Medidor(
  * Envuelve el socket TLS que arma OkHttp. Sólo los bytes de la PETICIÓN (headers y cuerpo) pasan por su `OutputStream`;
  * el saludo TLS va por dentro del socket envuelto. Cada `write` revisa el plazo antes de escribir.
  */
-internal class FabricaConPlazo(private val delegada: SSLSocketFactory, private val medidor: Medidor) : SSLSocketFactory() {
+internal class FabricaConPlazo(
+    private val delegada: SSLSocketFactory,
+    private val medidor: Medidor,
+    /** 9e r1: el tope del saludo TLS; Task 3: lo que queda hasta `cuerpoCompletoAntesDe` al arrancar la llamada. */
+    private val saludoMs: Long,
+) : SSLSocketFactory() {
 
     override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
         val tls = delegada.createSocket(s, host, port, autoClose) as SSLSocket
+        // El saludo lee con el `soTimeout` del socket; OkHttp lo vuelve a poner en su `readTimeout` al armar el códec, así que la
+        // lectura de la respuesta no cambia. Nunca 0 (sería sin límite).
+        tls.soTimeout = minOf(saludoMs, medidor.restante()).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
         // Sin el adaptador de plataforma de OkHttp (no reconoce el envoltorio), el SNI se pone aquí.
         runCatching { tls.sslParameters = tls.sslParameters.apply { serverNames = listOf(SNIHostName(host)) } }
         return SocketConPlazo(tls, medidor)
@@ -73,7 +141,11 @@ internal class SocketConPlazo(private val d: SSLSocket, private val medidor: Med
                 medidor.antesDeEscribir(len)
                 real.write(b, off, len)
             }
-            override fun flush() = real.flush()
+            override fun flush() {
+                medidor.antesDeVaciar()
+                real.flush()
+                medidor.despuesDeVaciar()
+            }
             override fun close() = real.close()
         }
     }

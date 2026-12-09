@@ -27,7 +27,12 @@ public sealed interface EventoDeCobro {
         val bin: String?,
         val ultimos4: String?,
         val paisEmisor: String?,
-    ) : EventoDeCobro
+    ) : EventoDeCobro {
+        /** Revisión final E1: un log o una aserción que lo imprima no lleva BIN ni últimos 4. */
+        override fun toString(): String =
+            "Aprobado(operationNumber=$operationNumber, autorizacion=$autorizacion, paymentId=$paymentId, marca=$marca, medio=$medio, " +
+                "bin=${bin?.let { "<oculto>" }}, ultimos4=${ultimos4?.let { "<oculto>" }}, paisEmisor=$paisEmisor)"
+    }
     public data class Cancelada(val operationNumber: Long) : EventoDeCobro
     public data class Rechazado(val codigo: String, val leyenda: String) : EventoDeCobro
     public data class NoSalioAlBanco(val motivo: MotivoNoSalio, val admision: MotivoNoAdmitida?) : EventoDeCobro
@@ -49,11 +54,21 @@ public sealed interface EventoDeCobro {
      */
     public data object ContratoDistinto : EventoDeCobro
 
+    /**
+     * §4 (#3): el motor tiene otro dueño (otra venta, su reverso, la recuperación o la sesión) y este folio no tiene fila. El motor
+     * nunca lo anotó y nada salió al banco. Se contesta en el acto, sin esperar.
+     */
+    public data object TerminalOcupada : EventoDeCobro
+
+    /** §4: el vigía de la app venció el [Toque] antes de que el folio entrara: nunca entró al motor y no hay fila en ninguna tabla. */
+    public data object Cortado : EventoDeCobro
+
     /** Sin `else`: un evento nuevo obliga a decidir si cierra el intento. */
     public val esTerminal: Boolean
         get() = when (this) {
             is Iniciado, PideTarjeta, Autorizando, RevisandoConElBanco -> false
-            is Aprobado, is Cancelada, is Rechazado, is NoSalioAlBanco, NoSeCobro, is PorConfirmar, ContratoDistinto -> true
+            is Aprobado, is Cancelada, is Rechazado, is NoSalioAlBanco, NoSeCobro, is PorConfirmar, ContratoDistinto,
+            TerminalOcupada, Cortado -> true
         }
 }
 
@@ -74,4 +89,6 @@ public enum class MotivoNoSalio {
     LECTURA_REPETIDA,
     /** El preflight de Blumon (`validateCancelation`) no dijo que esa venta se pueda cancelar: la cancelación no salió. */
     CANCELACION_NO_PERMITIDA,
+    /** C7: vencieron los 60 s desde que la cajera tocó «Cobrar» antes del punto sin retorno; la venta no salió. */
+    PLAZO,
 }

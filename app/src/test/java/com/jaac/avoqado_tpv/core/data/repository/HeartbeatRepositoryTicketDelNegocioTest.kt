@@ -22,10 +22,10 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
 
 /**
- * hz:41d22374:D2 · C (founder, 9-dic): el DUEÑO cambia el texto del pie en el panel y la terminal lo imprime en 5 min o menos.
- * Toda respuesta buena del latido (el bucle de 30 s, la sonda de 8 s y el de WorkManager) le avisa a la sesión, que vuelve a
- * bajar el ticket a lo más cada 5 min. Nunca hace esperar al latido ni lo tumba: la sonda marcaría «sin servidor» con un
- * ticket lento.
+ * hz:41d22374:D2 · A (founder, 9-dic): el DUEÑO cambia el texto del pie en el panel y la terminal lo imprime en unos 3 min.
+ * Cada vuelta del latido (el bucle de 30 s, la sonda de 8 s y el de WorkManager), salga bien o mal, le avisa a la sesión, que
+ * vuelve a bajar el ticket a lo más cada 2 min 30 s. Nunca hace esperar al latido ni lo tumba: la sonda marcaría «sin servidor»
+ * con un ticket lento.
  */
 class HeartbeatRepositoryTicketDelNegocioTest {
     private val api = mockk<ApiService>()
@@ -69,10 +69,17 @@ class HeartbeatRepositoryTicketDelNegocioTest {
     }
 
     @Test
-    fun `D2 C con el latido rechazado no se pide el ticket`() = runBlocking<Unit> {
+    fun `P1 D2 Codex r14 1 con el latido rechazado tambien se pide el ticket`() = runBlocking<Unit> {
+        // El SERVIDOR rechaza el latido pero el resto contesta: el ticket no se queda viejo todo el turno.
         coEvery { api.sendHeartbeat(any()) } returns Response.error(500, "".toResponseBody(null))
         assertTrue(repo.sendHeartbeat(latido) is Result.Error)
-        Thread.sleep(200)
-        coVerify(exactly = 0) { auth.alLatido(any()) }
+        coVerify(timeout = 2_000) { auth.alLatido(any()) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r14 1 sin red el latido tambien le avisa a la sesion`() = runBlocking<Unit> {
+        coEvery { api.sendHeartbeat(any()) } throws java.net.UnknownHostException("sin red")
+        assertTrue(repo.sendHeartbeat(latido) is Result.Error)
+        coVerify(timeout = 2_000) { auth.alLatido(any()) } // la sesión decide si toca (cada 2 min 30 s); sin red, se queda lo guardado
     }
 }

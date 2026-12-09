@@ -60,6 +60,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Task 16 (DP7, DP3, C14): el cobro con el motor entra por `PaymentViewModel.startPayment` (el VM de sandbox armado como en
@@ -231,27 +232,40 @@ class SinFilaDeLaAppTest {
         }
     }
 
-    // ── Segunda revisión I-1: la pasada que pide el «Cobrado» no le gana el arriendo al registro en vivo ─────────────────
+    // ── Arreglo r2 (B.1): la pasada que pide el «Cobrado» corre al momento y la pantalla espera el MISMO registro ─────────
 
     /**
      * El «Cobrado» pide la pasada de aprobados con el `agendarPasadaDeAprobados` del VM, y la pasada es la de producción
-     * (`recoverDelMotor` contra el mismo SERVIDOR simulado). Aquí corre en cuanto se agenda: si el VM la lanza sin esperar, toma el
-     * arriendo del folio antes que `registrarYa` y la pantalla se queda sin el recibo del registro en vivo. Debe esperar.
+     * (`recoverDelMotor` contra el mismo SERVIDOR simulado, la MISMA recuperación que la pantalla, como el `@Singleton`). Aquí toma el
+     * folio de la venta y deja su POST en vuelo ANTES de que la pantalla pida el suyo: la pantalla se une a ese registro y trae su
+     * recibo, con un solo POST.
      */
     @Test(timeout = T) fun `la pasada del cobrado no le quita el recibo al registro en vivo`() = escena {
-        val pase = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        // El VM agenda en el acto (Unconfined): el «Cobrado» no sigue hasta que la pasada, en IO, tiene su POST en el SERVIDOR.
+        val enElActo = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val pase = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
-            every { armado.motorDelProceso.alcance } returns pase
+            val enVuelo = CountDownLatch(1)
+            val soltar = CountDownLatch(1)
+            b.servidor.alRecibirFast = { enVuelo.countDown(); soltar.await(T, MILLISECONDS) }
+            every { armado.motorDelProceso.alcance } returns enElActo
             every { armado.motorDelProceso.pedirPasadaDeAprobados(any()) } answers {
-                runBlocking { recuperacion(b).recoverDelMotor(VENUE, System.currentTimeMillis()) }
+                pase.launch { recuperacion.recoverDelMotor(VENUE, System.currentTimeMillis()) }
+                check(enVuelo.await(T, MILLISECONDS)) { "la pasada no llegó al SERVIDOR" }
             }
             vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, vm::agendarPasadaDeAprobados, b.reloj::ahora) }
+            // Se suelta el POST de la pasada medio segundo de pared después de que la pantalla pide su registro (lee su fila y se une).
+            vm.registroDelMotor = { f ->
+                thread { Thread.sleep(500); soltar.countDown() }
+                RegistradorDelMotor(b.libreta, recuperacion).registrarYa(f)
+            }
             val folio = cobrar("100.00")
             hasta("aprobado y con su registro") { exito()?.receipt != null || exito()?.pendingSyncMessage != null }
             assertNull("quedó en cola", exito()!!.pendingSyncMessage)
             assertEquals("el recibo del registro en vivo", "https://recibos.ejemplo/r/sim", exito()!!.receipt!!.receiptUrl)
             sinFilaDeLaApp(folio, posts = 1)
         } finally {
+            enElActo.cancel()
             pase.cancel()
         }
     }
@@ -346,6 +360,9 @@ internal class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelR
     val armado = ArmadoDelMotor(ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos)
     val vm get() = armado.vm
 
+    /** Una sola recuperación para la escena, como el `@Singleton` de producción: el registro en vuelo de un folio es uno por proceso. */
+    val recuperacion = recuperacion(b)
+
     /** Todo lo que pintó la pantalla, en orden. */
     val historia = CopyOnWriteArrayList<PaymentState>()
 
@@ -354,7 +371,7 @@ internal class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelR
         coEvery { armado.motorDelProceso.motor(any()) } returns b.motor
         vm.monotonicClockMs = b.reloj::ahora
         vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, {}, b.reloj::ahora) }
-        vm.registroDelMotor = { RegistradorDelMotor(b.libreta, recuperacion(b), topeDelRegistro).registrarYa(it) }
+        vm.registroDelMotor = { RegistradorDelMotor(b.libreta, recuperacion, topeDelRegistro).registrarYa(it) }
         armado.alcance.launch(Dispatchers.Unconfined) { vm.state.collect { historia += it } }
     }
 

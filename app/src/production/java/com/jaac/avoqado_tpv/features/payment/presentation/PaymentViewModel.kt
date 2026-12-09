@@ -4922,16 +4922,13 @@ class PaymentViewModel @Inject constructor(
 
     /**
      * Revisión final A5: un «Cobrado» del motor pide la pasada que registra desde `intentos` (`MotorDelProceso.pedirPasadaDeAprobados`),
-     * no la de `payment_attempts`. Corre en el alcance del motor (IO): lee la base y sobrevive a la pantalla. Segunda revisión I-1:
-     * espera `RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS` para no ganarle el arriendo al registro en vivo (su recibo en pantalla).
+     * no la de `payment_attempts`. Corre en el alcance del motor (IO): lee la base y sobrevive a la pantalla. Arreglo r2 (B.1): al
+     * momento; si toma el folio de esta venta antes que `registroDelMotor`, la pantalla espera ese mismo registro y trae su recibo.
      */
     @VisibleForTesting internal fun agendarPasadaDeAprobados() {
         val delProceso = motorDelProceso ?: return
         val venue = currentVenueId
-        delProceso.alcance.launch {
-            delay(RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS)
-            runCatching { delProceso.pedirPasadaDeAprobados(venue) }
-        }
+        delProceso.alcance.launch { runCatching { delProceso.pedirPasadaDeAprobados(venue) } }
     }
 
     /**

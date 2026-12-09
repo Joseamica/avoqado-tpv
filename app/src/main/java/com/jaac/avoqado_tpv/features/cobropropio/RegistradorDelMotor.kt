@@ -26,7 +26,9 @@ class RegistradorDelMotor(
     /**
      * El pago del SERVIDOR y su recibo, o null si no llegó en su [tope] (la pantalla dice «quedó en cola… se completará solo»: el
      * folio sigue `PENDIENTE` y la recuperación lo registra con la misma llave). Un folio ya `REGISTRADO` contesta de la fila, sin
-     * POST y sin recibo.
+     * POST y sin recibo. Arreglo r2 (B.1): espera el registro en vuelo del folio, lo haya empezado esta pantalla, la pasada o el
+     * cierre de Caja ([LedgerApprovalRecovery.registrarFolio]); con el de otro, igual recibe su recibo. Al vencer el tope deja de
+     * esperar y el registro sigue en el alcance del proceso: nunca se cancela desde aquí.
      */
     suspend fun registrarYa(folio: AttemptId): RegistroDelFolio? {
         // Revisión final C1 (b): las lecturas y el POST caben en un solo [tope]; su último tramo (a lo más [ESPERA_DEL_RECIBO_MS])
@@ -50,7 +52,7 @@ class RegistradorDelMotor(
                 if (despues?.registro != EstadoDelRegistro.REGISTRADO) null else trabajo.await()
             } ?: despues?.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }?.let { RegistroDelFolio(it.servidorPagoId.orEmpty(), null) }
         } finally {
-            trabajo.cancel()
+            trabajo.cancel() // sólo esta espera: el registro vive en el alcance del proceso y termina solo (arreglo r2, B.1)
         }
     }
 
@@ -73,12 +75,6 @@ class RegistradorDelMotor(
 
         /** El último tramo del tope, con la fila ya `REGISTRADO`: lo que falta es construir el recibo, no otra red. */
         const val ESPERA_DEL_RECIBO_MS = 1_000L
-
-        /**
-         * Segunda revisión I-1: lo que espera la pasada de aprobados que pide un «Cobrado» antes de correr. Así el registro en vivo
-         * toma el arriendo primero y la pantalla trae su recibo; la pasada sólo levanta lo que ese registro no terminó.
-         */
-        const val ESPERA_DE_LA_PASADA_MS = TOPE_MS + 5_000L
     }
 }
 

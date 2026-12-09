@@ -18,6 +18,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.obligaAlCierre
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostFast
 import com.google.gson.Gson
+import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
@@ -25,6 +26,8 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
+import com.jaac.avoqado_tpv.features.shift.data.repository.ConsultaDelCierreDeCaja
+import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.delay
@@ -45,6 +48,9 @@ import org.robolectric.annotation.ConscryptMode
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.math.BigDecimal
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.MILLISECONDS
+import kotlin.concurrent.thread
 
 /**
  * Task 7 (§8.2): el aprobado del motor se registra en `/fast` UNA vez, con su folio como llave de idempotencia y como
@@ -324,6 +330,125 @@ class RegistroPorFolioTest {
         assertTrue("esperó $ms ms con un tope de 2 s", ms < 2_400)
     }
 
+    // ── Arreglo r2 (B.1): UN registro en vuelo por folio en el proceso; quien llega después se une a él ──
+
+    /**
+     * 1 · Dos ventas: la pasada (la vuelta periódica) toma el folio de la SEGUNDA antes que su pantalla. La pantalla se une al registro
+     * en vuelo y trae su recibo (el QR); un solo POST para ese folio.
+     */
+    @Test(timeout = T) fun `la pasada toma el folio de la segunda venta y la pantalla igual trae su recibo`() = banco { b ->
+        val rec = recuperacion(b)
+        val registrador = RegistradorDelMotor(b.libreta, rec)
+        val uno = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        assertNotNull("la primera venta trae su recibo", runBlocking { registrador.registrarYa(uno) }?.recibo)
+        val dos = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
+        val (enVuelo, soltar) = detenerElFast(b, dos)
+
+        val pasada = thread { runBlocking { rec.recoverDelMotor(VENUE, pared(b)) } }
+        assertTrue("la pasada tomó el folio de la segunda y su POST está en el SERVIDOR", enVuelo.await(T, MILLISECONDS))
+        var r: RegistroDelFolio? = null
+        val pantalla = thread { r = runBlocking { registrador.registrarYa(dos) } }
+        soltarEn(soltar, UNIRSE_MS)
+        pantalla.join()
+        pasada.join()
+
+        assertEquals("la pantalla trae el recibo del registro que empezó la pasada", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(dos)?.registro)
+        assertEquals("un solo POST para la segunda", 1, b.servidor.postsFast.count { it.llave == dos.valor })
+    }
+
+    /** 2 · El tope de `registrarYa` vence con el POST todavía en vuelo: null (aviso ámbar), pero el POST NO se cancela y la fila queda REGISTRADO. */
+    @Test(timeout = T) fun `el tope de registrarYa no cancela el POST en vuelo`() = banco { b ->
+        val rec = recuperacion(b)
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val (enVuelo, soltar) = detenerElFast(b, folio)
+
+        assertNull("vence su tope: «quedó en cola»", runBlocking { RegistradorDelMotor(b.libreta, rec, tope = 1_000).registrarYa(folio) })
+        assertTrue(enVuelo.await(T, MILLISECONDS))
+        soltar.countDown()
+
+        hastaQue("el registro siguió y terminó") { b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO }
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /**
+     * 3 · Cerrar caja: el registro tarda 6 s y el cierre espera 5 s y dice «sin respuesta». El registro termina (REGISTRADO, un POST) y otra
+     * pregunta en seguida no manda otro POST. Por el constructor de Hilt de la Caja (su `recoverDelMotor` de producción).
+     */
+    @Test(timeout = T) fun `el tope del cierre de caja no cancela el registro`() = banco { b ->
+        val rec = recuperacion(b)
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        b.servidor.alRecibirFast = { if (it == folio.valor) Thread.sleep(6_000) }
+        val caja = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { mockk<SocketManager>() }, dagger.Lazy { rec })
+        val pendientes = listOf(LocalShiftObligation(ConsultaDelCierreDeCaja.OBLIGACION_DEL_MOTOR, folio.valor, 1, "NO_SHIFT_SYSTEM", null))
+
+        val t0 = System.nanoTime()
+        assertTrue("a los 5 s, «sin respuesta»", runBlocking { caja.preguntar(VENUE, pendientes) })
+        assertTrue("sólo espera su tope", (System.nanoTime() - t0) / 1_000_000 < ConsultaDelCierreDeCaja.TOPE_MS + 900)
+        runBlocking { caja.preguntar(VENUE, pendientes) }
+
+        hastaQue("el registro siguió y terminó") { b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO }
+        assertEquals("un solo POST, también con la segunda pregunta", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** 4 · Dos que piden el mismo folio a la vez: un POST y los dos reciben el mismo resultado. */
+    @Test(timeout = T) fun `dos a la vez por el mismo folio hacen un POST y reciben lo mismo`() = banco { b ->
+        val rec = recuperacion(b)
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val (enVuelo, soltar) = detenerElFast(b, folio)
+
+        var a: RegistroDelFolio? = null
+        var c: RegistroDelFolio? = null
+        val primero = thread { a = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) } }
+        assertTrue(enVuelo.await(T, MILLISECONDS))
+        val segundo = thread { c = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) } }
+        soltarEn(soltar, UNIRSE_MS)
+        primero.join()
+        segundo.join()
+
+        assertEquals("https://recibos.ejemplo/r/sim", a?.recibo?.receiptUrl)
+        assertEquals("el mismo resultado para los dos", a, c)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** 5 · Un registro que lanza, o que falla (no 2xx), no deja nada en vuelo: el siguiente arranca otro (tras la pausa, si tomó el arriendo). */
+    @Test(timeout = T) fun `un registro que lanza o falla no queda en vuelo`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        var preguntas = 0
+        val rec = recuperacion(b, sesion = { if (preguntas++ == 0) throw IllegalStateException("prueba") else true })
+
+        assertNull("lanzó", runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) })
+        assertNull("sin arriendo", b.fila(folio)!!.registroArriendoHastaMs)
+        b.servidor.codigoDelFast = 503
+        assertNull("otro registro, que falla", runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) })
+        assertEquals(1, b.servidor.postsFast.count { it.llave == folio.valor })
+
+        b.servidor.codigoDelFast = null
+        val r = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b) + HORA) }
+        assertEquals("vencida la pausa, otro registro que sí entra", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
+        assertEquals(2, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** Detiene en el SERVIDOR el `/fast` de [folio] (llegó = el primer latch; contesta al soltar el segundo). */
+    private fun detenerElFast(b: BancoSobreLaBase, folio: AttemptId): Pair<CountDownLatch, CountDownLatch> {
+        val enVuelo = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        b.servidor.alRecibirFast = { if (it == folio.valor) { enVuelo.countDown(); soltar.await(T, MILLISECONDS) } }
+        return enVuelo to soltar
+    }
+
+    /** Suelta el `/fast` detenido en [ms] de pared: lo que tarda quien acaba de pedir el folio en leer su fila y unirse al registro. */
+    private fun soltarEn(soltar: CountDownLatch, ms: Long) = thread { Thread.sleep(ms); soltar.countDown() }
+
+    private fun hastaQue(que: String, cumple: () -> Boolean) {
+        val limite = System.nanoTime() + 15_000L * 1_000_000
+        while (!cumple()) {
+            if (System.nanoTime() > limite) throw AssertionError("No se cumplió: $que")
+            Thread.sleep(50)
+        }
+    }
+
     // ── el registrador del banco ──
 
     /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
@@ -391,6 +516,9 @@ class RegistroPorFolioTest {
         const val HORA = 3_600_000L
         const val MINUTO = 60_000L
         const val TOPE_CORTO = 200L
+
+        /** Pared de sobra para leer una fila y unirse al registro en vuelo (una lectura de Room tarda milisegundos). */
+        const val UNIRSE_MS = 500L
 
         /** $100.00: el Blumon simulado aprueba (centavos `00`). */
         const val IMPORTE = 10_000L

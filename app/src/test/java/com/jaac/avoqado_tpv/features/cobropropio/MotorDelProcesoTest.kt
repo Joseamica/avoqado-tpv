@@ -383,25 +383,22 @@ class MotorDelProcesoTest {
 
         tardias.emit(AttemptId(tarde) to APROBADO)
         runCurrent()
-        // Segunda revisión I-1: espera a que el registro en vivo tome el arriendo primero.
-        coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
-        advanceTimeBy(RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS)
-        runCurrent()
+        // Arreglo r2 (B.1): al momento (la pantalla, si registra el mismo folio, espera ese mismo registro).
         coVerify(exactly = 1) { aprobados.recoverDelMotor("venue-1", any(), any()) }
         verify(exactly = 0) { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) }
 
         // Si la pasada lanza, el colector y la vuelta siguen.
         coEvery { aprobados.recoverDelMotor(any(), any(), any()) } throws IllegalStateException("prueba")
         tardias.emit(AttemptId(tarde) to APROBADO)
-        advanceTimeBy(RegistradorDelMotor.ESPERA_DE_LA_PASADA_MS)
         runCurrent()
-        // La del colector (a los 70 s) y la de la vuelta de los 60 s, que también lanza y tampoco detiene nada.
-        coVerify(exactly = 3) { aprobados.recoverDelMotor("venue-1", any(), any()) }
+        coVerify(exactly = 2) { aprobados.recoverDelMotor("venue-1", any(), any()) } // la del segundo aprobado tardío, que lanza
         assertEquals(1, tardias.subscriptionCount.value)
 
         advanceTimeBy(60_000)
         runCurrent()
-        coVerify(exactly = 3) { motorDoble.recuperar() } // vueltas a los 0, 60 y 120 s
+        coVerify(exactly = 2) { motorDoble.recuperar() } // vueltas a los 0 y 60 s
+        // La vuelta de los 60 s también pide la pasada (el folio sigue sin registrar: la pasada es un doble), y también lanza.
+        coVerify(exactly = 3) { aprobados.recoverDelMotor("venue-1", any(), any()) }
     }
 
     @Test fun `o la credencial nunca refresca`() = runTest {

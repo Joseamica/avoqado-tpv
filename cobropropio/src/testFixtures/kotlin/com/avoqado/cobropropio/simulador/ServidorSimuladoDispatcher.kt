@@ -45,6 +45,9 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
     /** Task 16 (rutas A4): con un código, `/fast` contesta ESE código sin crear pago (p. ej., 422 de una regla de negocio). */
     @Volatile var codigoDelFast: Int? = null
 
+    /** Arreglo r2: se llama con la llave de cada `/fast` al llegar y antes de contestar; una prueba lo detiene para dejar el POST en vuelo. */
+    @Volatile var alRecibirFast: (String?) -> Unit = {}
+
     private val pagosPorLlave = ConcurrentHashMap<String, String>()
     private val pagosCreados = AtomicInteger()
 
@@ -87,6 +90,7 @@ public class ServidorSimuladoDispatcher(private val alRecibirCuerpo: (String) ->
         val o = JsonParser.parseString(cuerpo).asJsonObject
         val llave = o.texto("idempotencyKey")
         postsFast += PostFast(venue, llave, o.texto("referenceNumber"))
+        alRecibirFast(llave)
         codigoDelFast?.let { return json(it, JsonObject().apply { addProperty("message", "rechazado") }) }
         val nuevo = { "pago-sim-${pagosCreados.incrementAndGet()}" }
         val pago = if (llave != null) pagosPorLlave.computeIfAbsent(llave) { nuevo() } else nuevo()

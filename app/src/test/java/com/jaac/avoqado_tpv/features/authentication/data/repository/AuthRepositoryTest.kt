@@ -609,8 +609,8 @@ class AuthRepositoryTest {
         coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptInfo = null))
         authRepository.alLatido(ahora = 0L)
         coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
-        authRepository.alLatido(ahora = 30_000L) // Codex r10 #2: no espera la vuelta entera
-        authRepository.alLatido(ahora = 60_000L)
+        authRepository.alLatido(ahora = 150_000L - 1L)
+        authRepository.alLatido(ahora = 150_000L) // founder, «A» (9-dic): la vuelta siguiente lo trae, sin reintento aparte
         coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
         verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
     }
@@ -629,87 +629,38 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun `D2 C el latido baja el ticket al momento y despues cada 4 min 30 s`() = runTest {
+    fun `D2 A el latido baja el ticket al momento y despues cada 2 min 30 s`() = runTest {
         every { secureStorage.getToken() } returns testAccessToken
         every { secureStorage.getVenueId() } returns testVenueId
         coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
 
         authRepository.alLatido(ahora = 0L)
         authRepository.alLatido(ahora = 30_000L) // el siguiente latido
-        authRepository.alLatido(ahora = 270_000L - 1L)
+        authRepository.alLatido(ahora = 150_000L - 1L)
         coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
-        authRepository.alLatido(ahora = 270_000L) // el DUEÑO cambió el texto del pie: con el latido que sigue, unos 5 min
+        authRepository.alLatido(ahora = 150_000L) // el DUEÑO cambió el texto del pie: con el latido que sigue, ≤ 3 min
         coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
         coVerify(exactly = 0) { apiService.getVenueDetails(testVenueId, null) } // nunca como si lo pidiera la cajera
     }
 
     @Test
-    fun `P1 D2 C si falla la bajada se conserva lo guardado y se vuelve a pedir al minuto, sin permiso a la vuelta normal`() = runTest {
+    fun `P1 D2 A si falla la bajada se conserva lo guardado y la vuelta siguiente lo trae, nunca mas seguido`() = runTest {
         every { secureStorage.getToken() } returns testAccessToken
         every { secureStorage.getVenueId() } returns testVenueId
         coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.error(500, "".toResponseBody(null)) andThen
             Response.error(403, "".toResponseBody(null)) andThen Response.success(negocio())
 
         authRepository.alLatido(ahora = 0L) // sin servidor: se conserva lo guardado
-        authRepository.alLatido(ahora = 30_000L) // no en cada latido
-        authRepository.alLatido(ahora = 60_000L) // Codex r10 #2: al minuto, no a los 5 (sale sin permiso)
-        authRepository.alLatido(ahora = 60_000L + 270_000L - 1L) // sin permiso: espera la vuelta normal
+        authRepository.alLatido(ahora = 60_000L) // founder, «A» (9-dic): sin reintento al minuto
+        authRepository.alLatido(ahora = 150_000L - 1L)
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido(ahora = 150_000L) // la vuelta siguiente: sale sin permiso
+        authRepository.alLatido(ahora = 300_000L - 1L) // tampoco más seguido
         verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
         coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
-        authRepository.alLatido(ahora = 60_000L + 270_000L) // el DUEÑO ya le devolvió el permiso
+        authRepository.alLatido(ahora = 300_000L) // el DUEÑO ya le devolvió el permiso
         coVerify(exactly = 3) { apiService.getVenueDetails(testVenueId, "1") }
         verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
-    }
-
-    @Test
-    fun `P1 D2 Codex r11 un ticket incompleto que se repite no se pide cada minuto para siempre`() = runTest {
-        every { secureStorage.getToken() } returns testAccessToken
-        every { secureStorage.getVenueId() } returns testVenueId
-        // El SERVIDOR acepta el latido pero, una y otra vez, no logra armar el diseño del ticket.
-        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptLayout = null)) andThen
-            Response.success(negocio(receiptLayout = null)) andThen Response.success(negocio())
-
-        authRepository.alLatido(ahora = 0L) // incompleto: se vuelve a pedir al minuto, una vez
-        authRepository.alLatido(ahora = 60_000L) // otra vez incompleto: ya no al minuto
-        authRepository.alLatido(ahora = 120_000L)
-        authRepository.alLatido(ahora = 60_000L + 270_000L - 1L)
-        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
-        authRepository.alLatido(ahora = 60_000L + 270_000L) // a la vuelta normal
-        coVerify(exactly = 3) { apiService.getVenueDetails(testVenueId, "1") }
-        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
-    }
-
-    @Test
-    fun `P1 D2 Codex r12 1 una bajada buena del PIN le devuelve al latido su reintento al minuto`() = runTest {
-        every { secureStorage.getToken() } returns testAccessToken
-        every { secureStorage.getVenueId() } returns testVenueId
-        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.error(500, "".toResponseBody(null))
-        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.success(negocio())
-
-        authRepository.alLatido(ahora = 0L) // la CAJERA A: falla
-        authRepository.alLatido(ahora = 60_000L) // falla otra vez: ya no al minuto
-        authRepository.refrescarDatosDelNegocio(testVenueId) // la CAJERA B entra con su PIN: baja bien
-        authRepository.alLatido(ahora = 330_000L) // el DUEÑO cambió el texto y esta vuelta falla una sola vez
-        authRepository.alLatido(ahora = 390_000L - 1L)
-        coVerify(exactly = 3) { apiService.getVenueDetails(testVenueId, "1") }
-        authRepository.alLatido(ahora = 390_000L) // al minuto, no a los 4 min 30 s
-        coVerify(exactly = 4) { apiService.getVenueDetails(testVenueId, "1") }
-    }
-
-    @Test
-    fun `P1 D2 Codex r12 1 la bajada del latido que llega atrasada tras una completa del PIN no cuenta como fallo`() = runTest {
-        every { secureStorage.getToken() } returns testAccessToken
-        every { secureStorage.getVenueId() } returns testVenueId
-        val lenta = CompletableDeferred<Response<VenueDetailsDto>>()
-        coEvery { apiService.getVenueDetails(testVenueId, "1") } coAnswers { lenta.await() }
-        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.success(negocio())
-
-        val latido = async { authRepository.alLatido(ahora = 0L) }
-        runCurrent()
-        authRepository.refrescarDatosDelNegocio(testVenueId) // la CAJERA entra con su PIN mientras el latido baja
-        lenta.complete(Response.success(negocio())); latido.await() // llega atrasada: el ticket ya quedó completo
-        authRepository.alLatido(ahora = 60_000L) // no hay nada que reintentar al minuto
-        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
     }
 
     @Test

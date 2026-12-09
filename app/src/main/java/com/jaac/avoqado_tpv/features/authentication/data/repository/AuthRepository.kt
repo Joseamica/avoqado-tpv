@@ -252,38 +252,28 @@ class AuthRepository @Inject constructor(
 
     /**
      * hz:41d22374:D2 · C (founder, 9-dic, tras la parada de Codex r9): el latido de 30 s (en CUALQUIER pantalla, también
-     * encadenando «Nuevo Pago») vuelve a bajar el ticket (texto del pie, régimen, razón social) cada 4 min 30 s, por el refresco
-     * de siempre: con el latido que sigue, lo que el DUEÑO cambia en el panel sale en el ticket en unos 5 min (Codex r10 #1). Sin
-     * huella, nada puede quedar viejo para siempre: un fallo (sin red, 500, un ticket incompleto) se vuelve a pedir al minuto
-     * (Codex r10 #2), una vez: si se repite, a la vuelta normal (Codex r11); sin permiso (403), también a la vuelta normal. Sin sesión (el latido corre también sin nadie adentro), nada: queda
-     * lo guardado. Uno a la vez. De segundo plano: un 401 no renueva la sesión ni tapa un cobro.
-     *
-     * Codex r12: el latido es el ÚNICO que reintenta (Inicio, el PIN y la red que vuelve bajan una vez). Cualquier bajada completa,
-     * venga de donde venga, le devuelve su reintento al minuto (#1), y la hora se revisa ya con el candado tomado (#2).
+     * encadenando «Nuevo Pago») vuelve a bajar el ticket (texto del pie, régimen, razón social) cada 2 min 30 s, por el refresco
+     * de siempre. Sin reintentos ni contadores (founder, 9-dic, «A» tras la parada de Codex r13: el reintento al minuto daba una
+     * familia de cruces que no se acababa): lo que el DUEÑO cambia en el panel sale en ≤ 3 min, y si una bajada falla (sin red,
+     * 500, ticket incompleto, sin permiso) la vuelta siguiente lo trae: ≤ 5 min 30 s. Nunca queda viejo para siempre. Sin sesión
+     * (el latido corre también sin nadie adentro), nada: queda lo guardado. Uno a la vez, y la hora se revisa ya con el candado
+     * tomado (Codex r12 #2). De segundo plano: un 401 no renueva la sesión ni tapa un cobro. Inicio, el PIN y la red que vuelve
+     * lo bajan una vez, aparte.
      */
     suspend fun alLatido(ahora: Long = System.nanoTime() / 1_000_000L) {
         if (secureStorage.getToken() == null) return
         val venueId = secureStorage.getVenueId() ?: return
         if (!bajandoPorElLatido.compareAndSet(false, true)) return
         try {
-            if (ahora < proximaVueltaDelTicket) return // Codex r12 #2: con el candado, no antes (otro latido pudo bajar mientras)
-            proximaVueltaDelTicket = ahora + 270_000L // la vuelta se aparta ANTES de bajar: un latido no pide otra encima
-            val completasAntes = bajadasCompletas.get()
-            // Codex r12 #1: si mientras tanto otra bajada (el PIN, Inicio) dejó el ticket completo, ésta no falló aunque llegue atrasada.
-            val fallo = refrescarDatosDelNegocio(venueId, enSegundoPlano = true) == RefrescoDelNegocio.REINTENTAR &&
-                bajadasCompletas.get() == completasAntes
-            // Codex r11: el reintento al minuto es UNO; si el fallo se repite sin una bajada completa en medio, la vuelta normal.
-            if (fallo && fallaConBajadas != completasAntes) proximaVueltaDelTicket = ahora + 60_000L
-            fallaConBajadas = if (fallo) completasAntes else -1L
+            if (ahora < proximaVueltaDelTicket) return
+            proximaVueltaDelTicket = ahora + 150_000L // se aparta ANTES de bajar: un latido no pide otra encima
+            refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
         } finally {
             bajandoPorElLatido.set(false)
         }
     }
 
     @Volatile private var proximaVueltaDelTicket = Long.MIN_VALUE
-    /** Cuántas bajadas dejaron el ticket completo (de cualquier origen), y cuántas había cuando el latido falló (-1: no falló). */
-    private val bajadasCompletas = java.util.concurrent.atomic.AtomicLong()
-    @Volatile private var fallaConBajadas = -1L
     private val bajandoPorElLatido = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
@@ -297,9 +287,9 @@ class AuthRepository @Inject constructor(
      *
      * Codex r1 #3 y r2 #5 (D50): Inicio, la red que vuelve y el PIN pueden pedirlo a la vez. Un refresco que, al llegar, ve que
      * ya empezó otro más nuevo no escribe, y la comprobación y la escritura van juntas bajo el candado: queda el estado del refresco
-     * más nuevo, nunca uno atrasado encima de él (si el más nuevo falla, queda lo de antes y el latido reintenta).
+     * más nuevo, nunca uno atrasado encima de él (si el más nuevo falla, queda lo de antes y la vuelta siguiente del latido lo trae).
      *
-     * @return si quedaron guardados (o conservados) los datos de [venueId], o si hay que reintentar (lo hace el latido, `alLatido`).
+     * @return si quedaron guardados (o conservados) los datos de [venueId], o si quedó viejo o incompleto (lo trae la vuelta siguiente del latido, `alLatido`).
      */
     suspend fun refrescarDatosDelNegocio(venueId: String, enSegundoPlano: Boolean = false): RefrescoDelNegocio {
         val turno = turnoDelRefresco.incrementAndGet()
@@ -355,17 +345,14 @@ class AuthRepository @Inject constructor(
                 } else if (textosDelPie == null) {
                     Timber.w("⚠️ El servidor no mandó el diseño del ticket: se conservan los textos del pie guardados de $venueId")
                 }
-                val noEscribio = !masNuevaQueLoGuardado && !fiscalNuevo && !pieNuevo
-                // Codex r12 #1: se cuenta bajo el candado, antes de que una atrasada lo pueda revisar.
-                if (!noEscribio && venue.receiptInfo != null && textosDelPie != null) bajadasCompletas.incrementAndGet()
-                noEscribio
+                !masNuevaQueLoGuardado && !fiscalNuevo && !pieNuevo
             }
             if (atrasada) {
                 Timber.d("Datos del negocio $venueId: ya se guardó un refresco más nuevo, éste no escribe")
                 return RefrescoDelNegocio.REINTENTAR
             }
             Timber.d("✅ Venue details cached for receipts: ${venue.id}")
-            // Codex r2 #4: sin `receiptInfo` lo guardado puede ser viejo o las columnas de siempre: el latido vuelve a intentar.
+            // Codex r2 #4: sin `receiptInfo` lo guardado puede ser viejo o las columnas de siempre: la vuelta siguiente del latido lo vuelve a pedir.
             // D2: lo mismo sin `receiptLayout` (producción lo manda desde el diseñador de tickets; si falta, falló al armarlo).
             val completo = venue.receiptInfo != null && TextosDelPie.deLaRespuesta(venue.receiptLayout) != null
             return if (completo) RefrescoDelNegocio.LISTO else RefrescoDelNegocio.REINTENTAR

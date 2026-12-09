@@ -311,8 +311,8 @@ class HomeViewModel @Inject constructor(
     /**
      * D50: los datos del negocio para el ticket (el emisor de Facturación) al abrir Inicio y al volver la red, no sólo con el PIN:
      * tras actualizar la app, lo que dejó la versión anterior ya no se imprime (no dice de qué negocio es), y una sesión guardada
-     * no pasa por el PIN. Una vez: si falla o llega incompleto, lo vuelve a pedir el latido (`AuthRepository.alLatido`, al minuto y
-     * luego cada 4 min 30 s), el único que reintenta (hz:41d22374:D2, Codex r12 #3: dos series sumaban GET de más).
+     * no pasa por el PIN. Una vez: si falla o llega incompleto, lo trae la vuelta siguiente del latido (`AuthRepository.alLatido`,
+     * cada 2 min 30 s), el único que lo vuelve a pedir (hz:41d22374:D2, Codex r12 #3: dos series sumaban GET de más).
      * Uno a la vez (Codex r1 #5): al volver la red, el nuevo reemplaza al que esperaba. El orden entre éste y el del PIN lo cuida
      * `AuthRepository`.
      */

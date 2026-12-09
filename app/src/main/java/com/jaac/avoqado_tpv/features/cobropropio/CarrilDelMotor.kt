@@ -1,0 +1,72 @@
+package com.jaac.avoqado_tpv.features.cobropropio
+
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CajaDelFolio
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.Ocupacion
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
+import java.math.BigDecimal
+
+/** Los únicos textos nuevos de la pantalla de cobro con el lector del motor (Global Constraints, «Pantallas»). */
+internal object TextosDelMotor {
+    const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el cobro."
+    const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
+    const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
+    const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
+    const val SIN_DEVOLUCIONES = "Esta terminal no hace devoluciones con tarjeta."
+    /** 9e r5b: la venta espera a que termine el reverso de la anterior (texto exacto del founder). */
+    /** C14 (Task 16): el motor todavía termina la venta anterior; la siguiente espera a que quede libre. */
+    const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"
+    /** El texto con que arranca la preparación de la venta (`startPayment`), reusado mientras el motor no termina una anterior. */
+    const val INICIANDO_PAGO = "Iniciando pago..."
+}
+
+/** C14: la venta espera al motor; «Terminando el cobro anterior…» sólo si de verdad termina una anterior (revisión de la Task 16). */
+internal fun textoDeLaEspera(ocupacion: Ocupacion): String =
+    if (ocupacion == Ocupacion.TERMINANDO_ANTERIOR) TextosDelMotor.TERMINANDO_EL_ANTERIOR else TextosDelMotor.INICIANDO_PAGO
+
+/**
+ * Task 16 (rutas A2): el texto de error que pinta la pantalla con un final del motor que no es cobro ni rechazo (esos tienen el
+ * suyo): lo usan los dos PVM, así que la prueba afirma lo que de verdad se pinta. «No se cobró» sólo sale de `NoSeCobro`, que
+ * únicamente devuelve la fila (`textoDeLaCajera`).
+ */
+internal fun mensajeDelFinal(final: FinalDelMotor): String? = when (final) {
+    FinalDelMotor.NoSeCobro -> com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCobro.TITULO
+    is FinalDelMotor.NoSePudo -> if (final.antesDelBanco) TextosDelMotor.NO_SE_PUDO_PREPARAR else TextosDelMotor.NO_SE_PUDO_TERMINAR
+    is FinalDelMotor.Cobrado, is FinalDelMotor.Rechazado -> null
+}
+
+/** Lo que pinta la barrera de `startPayment` cuando no deja reservar. */
+internal data class SalidaDeLaBarrera(val mensaje: String, val canRetry: Boolean, val unresolvedAttemptId: String?)
+
+/**
+ * r1 #1: una venta del motor que retiene el aparato nunca abre la pantalla de recuperación (la cierran el final del motor y el
+ * registrador de su folio, no una persona; revisión final D3, Task 17 m4):
+ * dice que el cobro anterior se está terminando y deja reintentar. Cualquier otra fila, lo de hoy.
+ */
+internal suspend fun salidaDeLaBarrera(
+    retenida: PaymentAttemptEntity?,
+    puedeConciliar: (PaymentAttemptEntity) -> Boolean,
+    motivoDeHoy: suspend () -> String,
+): SalidaDeLaBarrera =
+    if (retenida?.esDelMotor() == true) {
+        SalidaDeLaBarrera(TextosDelMotor.SE_ESTA_TERMINANDO, canRetry = true, unresolvedAttemptId = null)
+    } else {
+        SalidaDeLaBarrera(motivoDeHoy(), canRetry = false, unresolvedAttemptId = retenida?.takeIf(puedeConciliar)?.attemptId)
+    }
+
+/** La venta del motor de UN folio en el ViewModel: su reloj (K1), su solicitud, el motor que la cobra y su cobro. */
+internal class VentaDelMotor(
+    val reloj: RelojDelCobro,
+    val solicitud: SolicitudDeVenta,
+    val motor: MotorDeCobro,
+    val cobro: CobroConElMotor,
+)
+
+/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos; [tocadoEn] es el del toque; [caja], la pertenencia a la Caja (DP3, Task 16). */
+internal fun solicitudDelMotor(folio: String, venueId: String, total: String, tocadoEn: Long, caja: CajaDelFolio?): SolicitudDeVenta =
+    SolicitudDeVenta(
+        AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja,
+    )

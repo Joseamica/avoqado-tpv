@@ -1,4 +1,4 @@
-// SDK propio de cobro (fase 2): la PAX habla directo con Blumon. Módulo INERTE: :app no depende de él.
+// SDK propio de cobro (fase 2): la PAX habla directo con Blumon. :app depende de él (hito 1 v4), inerte sin la bandera del SERVIDOR.
 plugins {
     id("com.android.library")
     alias(libs.plugins.kotlin.android)
@@ -17,6 +17,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // Task 0 (DP8): los simuladores, las lecturas de prueba y la fábrica de pruebas los comparten estas pruebas y las de :app.
+    testFixtures { enable = true }
+    // Task 1: MigrationTestHelper (LibretaV1aV2Test) lee los esquemas exportados como assets; bajo Robolectric sólo llegan si AGP
+    // fusiona los assets de las pruebas.
+    sourceSets { getByName("test").assets.srcDir("$projectDir/schemas") }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 // Fase 3, bloque 1: la superficie pública es una lista cerrada (GuardasTest); cada declaración pública lleva `public` escrito.
@@ -49,6 +55,8 @@ dependencies {
     implementation("androidx.room:room-ktx:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1")
     ksp("androidx.room:room-compiler:2.7.0")
+    // v4: LibretaAlTerminarTest monta la libreta sobre una base AJENA (la de la app, en chico): Room la genera para las pruebas.
+    kspTest("androidx.room:room-compiler:2.7.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
@@ -58,6 +66,15 @@ dependencies {
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     testImplementation("org.robolectric:robolectric:4.11.1")
     testImplementation("androidx.test:core:1.5.0")
+    testImplementation("androidx.room:room-testing:2.7.0") // MigrationTestHelper (LibretaV1aV2Test)
+
+    // DP8: lo que usan los testFixtures (ven los `internal` de main; nada de esto llega a producción).
+    testFixturesApi("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testFixturesApi("com.squareup.okhttp3:okhttp:4.12.0")
+    testFixturesImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+    testFixturesImplementation("com.google.code.gson:gson:2.13.1")
+    testFixturesImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1")
+    testFixturesImplementation("androidx.room:room-runtime:2.7.0")
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core) // sólo trae el AndroidJUnitRunner, con la versión de :app

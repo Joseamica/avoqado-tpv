@@ -7,8 +7,10 @@ import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.Apariciones
+import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.red.EnvioUnico
 import com.avoqado.cobropropio.red.Escalar
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CancellationException
@@ -34,6 +36,8 @@ internal class ClienteBlumon(
     private val credencial: CredencialDelCliente,
     private val identidad: Identidad,
     private val aleatorio: SecureRandom,
+    /** Sólo pruebas (C5): lo que el emisor midió de cada vuelta del reverso. Producción no lo pasa. */
+    private val alTerminarReverso: (EnvioObservado) -> Unit = {},
 ) : PuertoBlumon {
 
     private val basic: String
@@ -46,7 +50,8 @@ internal class ClienteBlumon(
      */
     override suspend fun iniciarSesion(espera: Duration): SesionBlumon? = sinExcepciones {
         val fin = TimeSource.Monotonic.markNow() + espera
-        val token = token(fin) ?: return@sinExcepciones null
+        val conVigencia = token(fin) ?: return@sinExcepciones null
+        val token = conVigencia.valor
         val init = datos(core("device/init", token, json("serialNumber" to identidad.serieBlumon), fin))
             ?: return@sinExcepciones null
         val mismaIdentidad = init.texto("dataResponse", "posId") == identidad.posId &&
@@ -55,11 +60,11 @@ internal class ClienteBlumon(
             init.booleano("dataResponse", "contactless") == true && init.booleano("dataResponse", "initializeKeys") == true &&
             init.booleano("dataResponse", "qps") == false
         if (!mismaIdentidad) return@sinExcepciones null
-        llaves(token, identidad.posId, fin)?.sesion
+        llaves(token, identidad.posId, fin, conVigencia.vigenciaMs)?.sesion
     }
 
     override suspend fun renovarToken(espera: Duration): TokenDeBlumon? =
-        sinExcepciones { token(TimeSource.Monotonic.markNow() + espera)?.let(::TokenDeBlumon) }
+        sinExcepciones { token(TimeSource.Monotonic.markNow() + espera) }
 
     /** Lo que el recorrido del sandbox puede guardar: nada de credencial, token, TK ni IPEK. */
     internal class Descubierto(val posId: String, val comercio: String, val kcvCuadra: Boolean, val baseKsn: String?)
@@ -70,7 +75,7 @@ internal class ClienteBlumon(
      */
     internal suspend fun descubrir(espera: Duration): Descubierto? = sinExcepciones {
         val fin = TimeSource.Monotonic.markNow() + espera
-        val token = token(fin) ?: return@sinExcepciones null
+        val token = token(fin)?.valor ?: return@sinExcepciones null
         val init = datos(core("device/init", token, json("serialNumber" to identidad.serieBlumon), fin))
             ?: return@sinExcepciones null
         val posId = init.texto("dataResponse", "posId")?.takeIf { POS_ID.matches(it) } ?: return@sinExcepciones null
@@ -80,17 +85,18 @@ internal class ClienteBlumon(
         Descubierto(posId, comercio, intercambio?.sesion != null, intercambio?.baseKsn)
     }
 
-    override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long) =
-        envio.post(endpoints.core + "retail/present/charge", "Bearer ${sesion.token}", cuerpo, espera, noEmpezarDespuesDe)
+    override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio) =
+        envio.post(endpoints.core + "retail/present/charge", "Bearer ${sesion.token}", cuerpo, espera, {}, limites)
 
-    override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit) =
+    override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit) =
         envio.post(
             endpoints.core + "retail/present/reverse/",
             "Bearer ${congelado.token}",
             congelado.cuerpo.conMotivoDeReverso(),
             espera,
-            noEmpezarDespuesDe,
             alLeer,
+            limites,
+            alTerminarReverso,
         )
 
     override suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit): Respuesta {
@@ -101,7 +107,7 @@ internal class ClienteBlumon(
                 addProperty("operationNumber", operationNumber)
             },
         )
-        return envio.post(endpoints.core + "device/validateCancelation", "Bearer ${sesion.token}", cuerpo, espera, null, alLeer)
+        return envio.post(endpoints.core + "device/validateCancelation", "Bearer ${sesion.token}", cuerpo, espera, alLeer, envio.hastaSuEspera(espera))
     }
 
     override suspend fun cancelar(
@@ -112,26 +118,29 @@ internal class ClienteBlumon(
         alLeer: (Respuesta) -> Unit,
     ): Respuesta {
         if (operationNumber !in 1..FOLIO_MAXIMO) return Respuesta.NoEnviada
-        return envio.post(endpoints.core + "retail/present/cancel/$operationNumber", "Bearer ${sesion.token}", cuerpo, espera, null, alLeer)
+        return envio.post(endpoints.core + "retail/present/cancel/$operationNumber", "Bearer ${sesion.token}", cuerpo, espera, alLeer, envio.hastaSuEspera(espera))
     }
 
     /**
      * Token: por query en producción y por formulario en el sandbox, como se midió. Un solo `access_token`, en la raíz. La
      * contraseña es SHA-256 de la serie de Blumon + `PAX` + el modelo de la identidad (bloque 4-L · L-b; con `A910S`, la de siempre).
      */
-    private suspend fun token(fin: TimeMark): String? {
+    private suspend fun token(fin: TimeMark): TokenDeBlumon? {
         val espera = restante(fin) ?: return null
         val serie = identidad.serieBlumon
         val clave = MessageDigest.getInstance("SHA-256").digest((serie + "PAX" + identidad.modelo).toByteArray(Charsets.US_ASCII)).aHex()
         val r = if (identidad.ambiente == Ambiente.PRODUCCION) {
             val url = endpoints.tokener + "?grant_type=password&username=${enc(serie)}&password=${enc(clave)}"
-            envio.post(url, basic, CuerpoDeBlumon.desde(JsonObject()), espera, null)
+            envio.post(url, basic, CuerpoDeBlumon.desde(JsonObject()), espera, {}, envio.hastaSuEspera(espera))
         } else {
             envio.postFormulario(endpoints.tokener, basic, mapOf("grant_type" to "password", "username" to serie, "password" to clave), espera)
         }
         if (r !is Respuesta.Http || r.codigo !in 200..299) return null
         val a = r.apariciones()?.takeIf { !it.ambigua } ?: return null
-        return (a.unica("access_token") as? Escalar.Texto)?.v?.takeIf(TOKEN::matches)
+        val valor = (a.unica("access_token") as? Escalar.Texto)?.v?.takeIf(TOKEN::matches) ?: return null
+        // 9e r1 (Codex #4): el `expires_in` (segundos) que manda Blumon; sin él, o sin forma, `null` y todo sigue como antes.
+        val vigencia = (a.unica("expires_in") as? Escalar.Numero)?.crudo?.toLongOrNull()?.takeIf { it in 1..MAX_VIGENCIA_S }
+        return TokenDeBlumon(valor, vigencia?.times(1_000))
     }
 
     /** El resultado del intercambio de llaves: la sesión sólo si el KCV cuadró; la base KSN canónica en los dos casos. */
@@ -146,7 +155,7 @@ internal class ClienteBlumon(
      * RSA → TK → IPEK con su KCV. La TK se borra siempre. La IPEK nace DENTRO de su [MaterialDeSesion] (sin copia) y éste se
      * cierra en TODA salida que no lo entrega: el KCV que no cuadra, una excepción o una cancelación (R3-4, v5-10).
      */
-    private suspend fun llaves(token: String, posId: String, fin: TimeMark): Intercambio? {
+    private suspend fun llaves(token: String, posId: String, fin: TimeMark, vigenciaMs: Long? = null): Intercambio? {
         val rsaHex = (datos(core("device/getKey", token, json("posId" to posId), fin))?.unica("dataResponse", "rsa") as? Escalar.Texto)
             ?.v?.takeIf { HEX.matches(it) && it.length % 2 == 0 } ?: return null
         val publica = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(rsaHex.hexABytes()))
@@ -168,7 +177,7 @@ internal class ClienteBlumon(
                     return Intercambio(null, base)
                 }
                 val contador = ((ksn[7].toInt() and 0x1F) shl 16) or ((ksn[8].toInt() and 0xFF) shl 8) or (ksn[9].toInt() and 0xFF)
-                return Intercambio(SesionBlumon(token, material, base, contador), base)
+                return Intercambio(SesionBlumon(token, material, base, contador, vigenciaMs), base)
             } catch (t: Throwable) {
                 material.close()
                 throw t
@@ -180,7 +189,7 @@ internal class ClienteBlumon(
 
     private suspend fun core(ruta: String, token: String, cuerpo: CuerpoDeBlumon, fin: TimeMark): Respuesta {
         val espera = restante(fin) ?: return Respuesta.NoEnviada
-        return envio.post(endpoints.core + ruta, "Bearer $token", cuerpo, espera, null)
+        return envio.post(endpoints.core + ruta, "Bearer $token", cuerpo, espera, {}, envio.hastaSuEspera(espera))
     }
 
     /** Lo que queda hasta [fin], o `null` si ya venció. */
@@ -216,14 +225,15 @@ internal class ClienteBlumon(
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private companion object {
-        const val FOLIO_MAXIMO = 9_999_999_999L
-        val HEX = Regex("^[0-9A-Fa-f]+$")
-        val LLAVE = Regex("^[0-9A-Fa-f]{32}$")
-        val KSN = Regex("^[0-9A-Fa-f]{20}$")
-        val KCV = Regex("^[0-9A-Fa-f]{6}$")
-        val POS_ID = Regex("^[0-9]{1,9}$")
-        val COMERCIO = Regex("^[\\x20-\\x7E]{1,64}$")
-        val TOKEN = Regex("^[A-Za-z0-9._~+/=-]{1,4096}$")
+    internal companion object {
+        private const val FOLIO_MAXIMO = 9_999_999_999L
+        private const val MAX_VIGENCIA_S = 366L * 24 * 3600
+        private val HEX = Regex("^[0-9A-Fa-f]+$")
+        private val LLAVE = Regex("^[0-9A-Fa-f]{32}$")
+        private val KSN = Regex("^[0-9A-Fa-f]{20}$")
+        private val KCV = Regex("^[0-9A-Fa-f]{6}$")
+        private val POS_ID = Regex("^[0-9]{1,9}$")
+        private val COMERCIO = Regex("^[\\x20-\\x7E]{1,64}$")
+        private val TOKEN = Regex("^[A-Za-z0-9._~+/=-]{1,4096}$")
     }
 }

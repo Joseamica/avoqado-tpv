@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.data.ledger
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.features.cobropropio.esDelMotor
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -285,7 +286,7 @@ class BlumonAttemptResolver @Inject constructor(
     private suspend fun scopedRow(venueId: String, attemptId: String, procesadores: Set<String> = SOLO_PAX): PaymentAttemptEntity? =
         ledger.leerIntento(attemptId)?.takeIf {
             storage.getVenueId() == venueId && it.venueId == venueId && it.attemptId == attemptId &&
-                it.processor in procesadores && it.kind == PaymentAttemptEntity.KIND_SALE && !it.legacyShadow
+                it.processor in procesadores && it.kind == PaymentAttemptEntity.KIND_SALE && !it.legacyShadow && !it.esDelMotor()
         }
 
     private suspend fun inspect(venueId: String, attemptId: String, procesadores: Set<String> = SOLO_PAX): Result =
@@ -293,7 +294,7 @@ class BlumonAttemptResolver @Inject constructor(
 
     private fun classify(venueId: String, attemptId: String, row: PaymentAttemptEntity?, procesadores: Set<String> = SOLO_PAX): Result {
         if (row == null || storage.getVenueId() != venueId || row.venueId != venueId || row.attemptId != attemptId ||
-            row.processor !in procesadores || row.kind != PaymentAttemptEntity.KIND_SALE || row.legacyShadow)
+            row.processor !in procesadores || row.kind != PaymentAttemptEntity.KIND_SALE || row.legacyShadow || row.esDelMotor())
             return Result(State.UNAVAILABLE)
         val state = when {
             attemptId in unsavedVetoes || ledger.tieneEvidenciaSinGuardar(attemptId) || row.serverVeto != null -> State.MONEY_EVIDENCE

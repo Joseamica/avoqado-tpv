@@ -29,6 +29,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { jniLibs { useLegacyPackaging = true } }
+    // El lector de la PAX vive en una carpeta que también compila :app, contra el AAR de Blumon de cada sabor.
+    sourceSets["main"].java.srcDir("src/lector/java")
 }
 
 dependencies {
@@ -49,9 +51,13 @@ dependencies {
     implementation(libs.material) // los recursos del AAR de Blumon usan Theme.Material3.*
 
     testImplementation(libs.junit)
+    // Task 10: la libreta de verdad (Room) en CompuertaDelLaboratorioTest; las mismas versiones que :cobropropio y :app.
+    testImplementation("org.robolectric:robolectric:4.11.1")
+    testImplementation("androidx.test:core:1.5.0")
 }
 
 // PrivacidadTest lee los fuentes como TEXTO: sin declararlos, un cambio que no mueve el bytecode saldría verde del caché.
 tasks.withType<Test>().configureEach {
     inputs.dir("src/main/java").withPropertyName("guardaFuentes").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/lector/java").withPropertyName("guardaFuentesDelLector").withPathSensitivity(PathSensitivity.RELATIVE)
 }

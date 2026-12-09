@@ -1,6 +1,8 @@
 package com.avoqado.cobropropio.libreta
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
@@ -214,7 +216,7 @@ class LibretaTest {
 
     @Test fun `reservar contador respeta ultimo de Blumon mas uno`() {
         val l = libreta()
-        l.db.dao().guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), 90))
+        l.dao.guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), 90))
         assertEquals(101L, l.reservarContador(ksn, 100))
     }
 
@@ -244,12 +246,12 @@ class LibretaTest {
     @Test fun `salto que pasa del maximo da CONTADOR_AGOTADO`() {
         val l = libreta()
         assertNull(l.reservarContador(ksn, Dukpt.CONTADOR_MAXIMO - 100L))
-        assertNull(l.db.dao().contador(Dukpt.baseCanonica(ksn)))
+        assertNull(l.dao.contador(Dukpt.baseCanonica(ksn)))
     }
 
     @Test fun `contador agotado da null`() {
         val l = libreta()
-        l.db.dao().guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), Dukpt.CONTADOR_MAXIMO.toLong()))
+        l.dao.guardarContador(ContadorEntity(Dukpt.baseCanonica(ksn), Dukpt.CONTADOR_MAXIMO.toLong()))
         assertEquals(Dukpt.CONTADOR_MAXIMO.toLong(), l.reservarContador(ksn, 1))
         assertNull(l.reservarContador(ksn, 1))
         assertNull(l.reservarContador(ksn, -1))
@@ -358,7 +360,108 @@ class LibretaTest {
         val l = libreta()
         val v = enviada(l)
         assertFalse(l.reclamarReverso(v.id()))
-        assertEquals(EstadoDelReverso.NINGUNO, l.buscar(v.id())!!.reverso)
+        assertEquals(EstadoDelReverso.PENDIENTE, l.buscar(v.id())!!.reverso) // Task 6: la venta salió con el pendiente
+    }
+
+    // ---- Task 6: el pendiente antes de mandar (corrección #1 y C1) ----
+
+    @Test fun `aprobacion normal sobre PENDIENTE`() {
+        val l = libreta()
+        val v = enviada(l)
+        assertEquals("la venta sale con el pendiente puesto", EstadoDelReverso.PENDIENTE, l.buscar(v.id())!!.reverso)
+        assertEquals(Arbitraje.Vigente, l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3"))
+        val f = l.buscar(v.id())!!
+        assertEquals(EstadoDelIntento.APROBADO, f.estado)
+        assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
+        assertEquals(EstadoDelRegistro.PENDIENTE, f.registro)
+        assertEquals(1_234_567L, f.operationNumber)
+    }
+
+    @Test fun `rechazo normal sobre PENDIENTE`() {
+        val l = libreta()
+        val v = enviada(l)
+        assertEquals(EstadoDelReverso.PENDIENTE, l.buscar(v.id())!!.reverso)
+        assertEquals(Arbitraje.Vigente, l.guardarRechazo(v.id(), "51", "Fondos insuficientes"))
+        val f = l.buscar(v.id())!!
+        assertEquals(EstadoDelIntento.RECHAZADO, f.estado)
+        assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
+        assertEquals("51", f.codigo)
+    }
+
+    @Test fun `comoHuerfana de ENVIADO + PENDIENTE da NO_SE + NINGUNO, sin reporte de reverso`() {
+        var l = libreta()
+        val v = enviada(l)
+        assertEquals(EstadoDelReverso.PENDIENTE, l.buscar(v.id())!!.reverso)
+        l = reabrir(l, proceso = UUID.randomUUID().toString()) // el proceso murió con la venta salida
+        assertEquals(listOf(v.attemptId), l.recuperarAlArrancar { emptyList() }.map { it.valor })
+        val f = l.buscar(v.id())!!
+        assertEquals(EstadoDelIntento.NO_SE, f.estado)
+        assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
+        assertFalse(f.pudoEntrar)
+        assertFalse(f.reversoSalio)
+        assertEquals(EstadoDelReporte.NO_APLICA, f.reporte)
+        assertNull(f.resultadoParaReportar)
+        assertTrue(l.pendientesDeReporte().isEmpty())
+        assertTrue(l.recuperarAlArrancar { emptyList() }.isEmpty()) // idempotente
+    }
+
+    // ---- Task 6: el compromiso y la vuelta 1 en UNA transacción ----
+
+    @Test fun `comprometerYReclamar antes de t0+40 reclama la vuelta 1 en la misma escritura`() {
+        val l = libreta()
+        val v = enviada(l)
+        val t0 = reloj
+        reloj = t0 + 39_999
+        assertEquals(Compromiso.RECLAMADO, l.comprometerYReclamar(v.id(), t0, tokenRechazado = false))
+        val f = l.buscar(v.id())!!
+        assertEquals(EstadoDelIntento.ENVIADO, f.estado)
+        assertEquals(EstadoDelReverso.RECLAMADO, f.reverso)
+        assertEquals(pared.toString(), f.reclamadoEnIso)
+        assertFalse("la vuelta 1 ya va reclamada: nadie la vuelve a reclamar", l.reclamarReverso(v.id()))
+    }
+
+    @Test fun `comprometerYReclamar a t0+40 o con el token rechazado no se compromete`() {
+        val l = libreta()
+        val t0 = reloj
+        val tarde = enviada(l)
+        val conTokenRechazado = enviada(l)
+        reloj = t0 + 40_000
+        assertEquals(Compromiso.INCIERTA, l.comprometerYReclamar(tarde.id(), t0, tokenRechazado = false))
+        reloj = t0 + 1_000
+        assertEquals(Compromiso.INCIERTA, l.comprometerYReclamar(conTokenRechazado.id(), t0, tokenRechazado = true))
+        for (v in listOf(tarde, conTokenRechazado)) {
+            val f = l.buscar(v.id())!!
+            assertEquals(EstadoDelIntento.NO_SE, f.estado)
+            assertEquals("sin reverso: no queda una intención huérfana", EstadoDelReverso.NINGUNO, f.reverso)
+            assertFalse(f.reversoSalio)
+            assertEquals(EstadoDelReporte.NO_APLICA, f.reporte)
+            assertFalse(l.reclamarReverso(v.id()))
+        }
+    }
+
+    @Test fun `comprometerYReclamar con la venta ya resuelta o de otro proceso no toca nada`() {
+        var l = libreta()
+        val aprobada = aprobada(l)
+        assertEquals(Compromiso.YA_RESUELTA, l.comprometerYReclamar(aprobada.id(), reloj, tokenRechazado = false))
+        assertEquals(EstadoDelIntento.APROBADO, l.buscar(aprobada.id())!!.estado)
+        assertEquals(EstadoDelReverso.NINGUNO, l.buscar(aprobada.id())!!.reverso)
+
+        val ajena = enviada(l)
+        l = reabrir(l, proceso = UUID.randomUUID().toString())
+        assertEquals(Compromiso.YA_RESUELTA, l.comprometerYReclamar(ajena.id(), reloj, tokenRechazado = false))
+        assertEquals(EstadoDelIntento.ENVIADO, l.buscar(ajena.id())!!.estado)
+        assertEquals(EstadoDelReverso.PENDIENTE, l.buscar(ajena.id())!!.reverso)
+    }
+
+    @Test fun `cerrarVuelta acumula reversoSalio`() {
+        val l = libreta()
+        val v = enviada(l)
+        assertEquals(Compromiso.RECLAMADO, l.comprometerYReclamar(v.id(), reloj, tokenRechazado = false))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), null, null, salio = true))
+        assertTrue(l.buscar(v.id())!!.reversoSalio)
+        assertTrue(l.reclamarReverso(v.id()))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.NoEnviado, null, null, salio = false))
+        assertTrue("una vuelta que no salió no borra la que sí salió", l.buscar(v.id())!!.reversoSalio)
     }
 
     // ---- vueltas del reverso ----
@@ -367,7 +470,7 @@ class LibretaTest {
         var l = libreta()
         val v = reclamada(l)
         l = reabrir(l, falla = "cerrarVuelta")
-        falla { l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null) }
+        falla { l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null, salio = false) }
         l = reabrir(l)
         val f = l.buscar(v.id())!!
         assertEquals(EstadoDelReverso.RECLAMADO, f.reverso)
@@ -379,8 +482,8 @@ class LibretaTest {
     @Test fun `reverso confirmado y reporte pendiente sobreviven al reabrir`() {
         var l = libreta()
         val v = reclamada(l)
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null))
-        assertFalse(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null, salio = false))
+        assertFalse(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, null, salio = false))
         l = reabrir(l)
         val f = l.buscar(v.id())!!
         assertEquals(EstadoDelReverso.CONFIRMADO, f.reverso)
@@ -394,15 +497,15 @@ class LibretaTest {
     @Test fun `pudoEntrar solo sube y un RECHAZADO con pudoEntrar se reporta como PUDO_ENTRAR`() {
         val l = libreta()
         val v = reclamada(l)
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), null, null))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), null, null, salio = false))
         assertTrue(l.buscar(v.id())!!.pudoEntrar)
         assertEquals(EstadoDelReverso.NO_CONCLUYENTE, l.buscar(v.id())!!.reverso)
         assertTrue(l.reclamarReverso(v.id()))
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("TX_008", true, pared), null, null))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("TX_008", true, pared), null, null, salio = false))
         assertTrue(l.buscar(v.id())!!.pudoEntrar)
         assertTrue(l.reclamarReverso(v.id()))
         assertTrue(
-            l.cerrarVuelta(v.id(), ClaseDelReverso.Rechazado("TX_007", pared), ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE),
+            l.cerrarVuelta(v.id(), ClaseDelReverso.Rechazado("TX_007", pared), ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio = false),
         )
         val f = l.buscar(v.id())!!
         assertEquals(EstadoDelReverso.RECHAZADO, f.reverso)
@@ -415,7 +518,7 @@ class LibretaTest {
     @Test fun `transicionar no baja pudoEntrar`() {
         val l = libreta()
         val v = reclamada(l)
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), null, null))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), null, null, salio = false))
         val antes = l.buscar(v.id())!!
         assertTrue(antes.pudoEntrar)
         val e = runCatching { l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(pudoEntrar = false) } }.exceptionOrNull()
@@ -453,10 +556,10 @@ class LibretaTest {
         val l = libreta()
         val v = reclamada(l)
         val hora = pared
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("TX_008", true, hora), null, null))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("TX_008", true, hora), null, null, salio = false))
         pared = pared.plusSeconds(40)
         assertTrue(
-            l.cerrarVuelta(v.id(), ClaseDelReverso.NoEnviado, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE),
+            l.cerrarVuelta(v.id(), ClaseDelReverso.NoEnviado, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio = false),
         )
         val f = l.buscar(v.id())!!
         assertEquals(EstadoDelReverso.NO_CONCLUYENTE, f.reverso)
@@ -488,7 +591,7 @@ class LibretaTest {
     @Test fun `aplicar acuse cierra el reporte en la misma transaccion sin cambiar el estado`() {
         var l = libreta()
         val v = reclamada(l)
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         l = reabrir(l, falla = "aplicarAcuse")
         falla { l.aplicarAcuse(v.id(), ResultadoParaReportar.CONFIRMADO, EstadoDelReversoEnServidor.REVERSED, EstadoDelReporte.ENTREGADO) }
         l = reabrir(l)
@@ -508,20 +611,52 @@ class LibretaTest {
 
         // `reversing` sólo entrega: el estado no cambia.
         val w = reclamada(l)
-        assertTrue(l.cerrarVuelta(w.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(w.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false))
         f = l.aplicarAcuse(w.id(), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelReversoEnServidor.REVERSING, EstadoDelReporte.ENTREGADO)!!
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
         assertEquals(EstadoDelReporte.ENTREGADO, f.reporte)
         assertNull(l.aplicarAcuse(AttemptId.nuevo(), ResultadoParaReportar.CONFIRMADO, null, EstadoDelReporte.ENTREGADO))
     }
 
+    /**
+     * Task 10 (m1 de la Task 9): «No se cobró» (`NO_SE_COBRO`) sólo con el reverso salido. La guarda vive en `guardar`, el único que
+     * puede escribirlo (las altas sólo crean `ANOTADO` o `NO_SALIO`): ningún atajo la salta. Truena y la fila no cambia.
+     */
+    @Test fun `NO_SE_COBRO sin reverso salido truena y la fila no cambia`() {
+        val l = libreta()
+        val v = reclamada(l)
+        val e = runCatching {
+            l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = false)
+        }.exceptionOrNull()
+        assertTrue("debió tronar la guarda: $e", e is IllegalStateException && e.message == "NO_SE_COBRO sin reverso salido")
+        assertEquals(EstadoDelIntento.ENVIADO, l.buscar(v.id())!!.estado)
+
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
+        val f = l.buscar(v.id())!!
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
+        assertTrue(f.reversoSalio)
+    }
+
+    /** La columna `reversoSalio` llegó con DEFAULT 0: una fila de antes, ya en `NO_SE_COBRO` con false, sigue recibiendo su acuse. */
+    @Test fun `una fila vieja en NO_SE_COBRO sin reverso salido sigue recibiendo su acuse`() {
+        val l = libreta()
+        val v = reclamada(l)
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
+        abiertas.last().openHelper.writableDatabase.execSQL("UPDATE intentos SET reversoSalio = 0 WHERE attemptId = ?", arrayOf(v.attemptId))
+        assertFalse(l.buscar(v.id())!!.reversoSalio)
+
+        val f = l.aplicarAcuse(v.id(), ResultadoParaReportar.CONFIRMADO, EstadoDelReversoEnServidor.REVERSED, EstadoDelReporte.ENTREGADO)!!
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
+        assertEquals(EstadoDelReporte.ENTREGADO, f.reporte)
+    }
+
     @Test fun `aplicar acuse es un CAS sobre el reporte pendiente y el resultado acusado`() {
         val l = libreta()
         val v = reclamada(l)
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false))
         // Llega una obligación más nueva (CONFIRMADO) antes que el acuse del PUDO_ENTRAR.
         assertTrue(l.reclamarReverso(v.id()))
-        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO))
+        assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         assertNull(l.aplicarAcuse(v.id(), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelReversoEnServidor.REVERSING, EstadoDelReporte.ENTREGADO))
         var f = l.buscar(v.id())!!
         assertEquals(EstadoDelReporte.PENDIENTE, f.reporte)
@@ -534,44 +669,101 @@ class LibretaTest {
         assertEquals(EstadoDelReversoEnServidor.REVERSED, l.buscar(v.id())!!.estadoEnServidor)
     }
 
-    // ---- quién puede necesitar reverso ----
+    // ---- Arreglo r5: el registro `/fast` guarda su recibo en la fila (cambio C) ----
 
-    @Test fun `hay intentos que pueden necesitar reverso`() {
+    /** El recibo y `REGISTRADO` van en UNA escritura: si la transacción truena, no queda ninguno de los dos. */
+    @Test fun `marcarRegistrado guarda el recibo con REGISTRADO en una sola escritura`() {
         val l = libreta()
-        val techo = 45_000L
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj, techo))
-        val v = enviada(l)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj, techo))
-        assertEquals(Arbitraje.Comprometido, l.comprometerAReversar(v.id()))
-        soltarALaCajera(l, v)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo - 1, techo))
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo, techo))
+        val v = aprobada(l)
+        val conFalla = reabrir(l, falla = "marcarRegistrado")
+        falla { conFalla.marcarRegistrado(v.id(), "pago-1", "recibo-1") }
+        val nada = conFalla.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.PENDIENTE, nada.registro)
+        assertNull(nada.registroRecibo)
 
-        val aprobadaYa = aprobada(l)
-        assertEquals(EstadoDelIntento.APROBADO, l.buscar(aprobadaYa.id())!!.estado)
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo, techo))
+        val sana = reabrir(conFalla)
+        assertTrue(sana.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        val f = sana.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+        assertEquals("pago-1", f.servidorPagoId)
+        assertEquals("recibo-1", f.registroRecibo)
     }
 
-    private fun soltarALaCajera(l: Libreta, v: IntentoEntity) {
-        // La cajera ya se fue (G): la fila pasa a NO_SE, pero el reverso sigue vivo hasta el techo.
-        assertEquals(EstadoDelIntento.NO_SE, l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }!!.estado)
+    /**
+     * Arreglo r6 (R6.7): partirla en dos transacciones también se ve. La copia se toma justo después del PRIMER commit que hace
+     * `marcarRegistrado` (la muerte del proceso en ese instante) y, al reabrirla, estado, pago y recibo ya van juntos.
+     */
+    @Test fun `marcarRegistrado muerto tras su primer commit deja estado y recibo juntos`() {
+        val copia = File(carpeta.root, "copia-registro.db")
+        val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
+        var armada = false
+        var copiada = false
+        val vivo = Libreta(db, { reloj }, { pared }, compuerta = { c, _ ->
+            if (armada && !copiada && c == Compuerta.DESPUES_DEL_COMMIT) {
+                copiada = true
+                db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(copia.path))
+            }
+        })
+        val v = aprobada(vivo)
+        armada = true
+        assertTrue(vivo.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        assertTrue("hubo un commit", copiada)
+        vivo.cerrar()
+
+        archivo = copia
+        val otro = libreta(proceso = UUID.randomUUID().toString())
+        val f = otro.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+        assertEquals("pago-1", f.servidorPagoId)
+        assertEquals("recibo-1", f.registroRecibo)
+        otro.cerrar()
     }
 
-    /** R1-5 (b): un ENVIADO cuenta sólo hasta su t0 + techo, igual que un reverso abierto (sus datos de tarjeta eran de RAM). */
-    @Test fun `un ENVIADO pasado el techo no veta la renovacion de llaves`() {
+    /**
+     * Cambio C: la evidencia del SERVIDOR registró la fila (mismo pago, sin recibo) antes de que el POST regresara: el recibo del POST
+     * se guarda en ESA fila (sólo esa columna) y la respuesta sigue siendo false. Con otro pago, o si ya trae recibo, nada se escribe.
+     */
+    @Test fun `marcarRegistrado completa el recibo de la fila que ya registro la evidencia con el mismo pago`() {
         val l = libreta()
-        val techo = 45_000L
-        val v = enviada(l)
-        assertEquals(EstadoDelIntento.ENVIADO, l.buscar(v.id())!!.estado)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo - 1, techo))
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj + techo, techo))
+        val v = aprobada(l)
+        assertTrue(l.guardarEvidenciaDelServidor(v.id(), "pago-1"))
+        val registrada = l.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, registrada.registro)
+
+        assertFalse("ya estaba registrada", l.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        assertEquals("sólo el recibo cambia", registrada.copy(registroRecibo = "recibo-1"), l.buscar(v.id())!!.copy(actualizadoEnMs = registrada.actualizadoEnMs))
+        assertFalse(l.marcarRegistrado(v.id(), "pago-1", "recibo-2"))
+        assertEquals("el que ya estaba se queda", "recibo-1", l.buscar(v.id())!!.registroRecibo)
+
+        val otra = aprobada(l)
+        assertTrue(l.guardarEvidenciaDelServidor(otra.id(), "pago-otro"))
+        val antes = l.buscar(otra.id())!!
+        assertFalse(l.marcarRegistrado(otra.id(), "pago-2", "recibo-2"))
+        assertFalse(l.marcarRegistrado(otra.id(), "pago-otro", null))
+        assertEquals("otro pago, o sin recibo: no se toca", antes, l.buscar(otra.id()))
     }
 
-    @Test fun `filas de otro proceso no bloquean la renovacion`() {
+    /** Arreglo r5: tomar y soltar sin cambio: la pausa es el arriendo (soltar no lo acorta), cada toma cuenta un intento, nada más se escribe. */
+    @Test fun `tomarRegistro y soltarRegistro conservan la pausa y la cuenta`() {
         val l = libreta()
-        enviada(l)
-        assertTrue(l.hayIntentosQuePuedenNecesitarReverso(Libreta.PROCESO_ID, reloj, 45_000))
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(UUID.randomUUID().toString(), reloj, 45_000))
+        val v = aprobada(l)
+        assertTrue(l.tomarRegistro(v.id(), 1_000, 2_000))
+        assertFalse("arriendo vigente: nadie más lo toma", l.tomarRegistro(v.id(), 1_500, 3_000))
+        val tomada = l.buscar(v.id())!!
+        assertTrue(l.soltarRegistro(v.id()))
+        val suelta = l.buscar(v.id())!!
+        assertEquals("soltar no cambia nada más que la hora", tomada, suelta.copy(actualizadoEnMs = tomada.actualizadoEnMs))
+        assertEquals(1, suelta.registroIntentos)
+        assertEquals("el arriendo no se acorta: es la pausa", 2_000L, suelta.registroArriendoHastaMs)
+        assertEquals(EstadoDelRegistro.PENDIENTE, suelta.registro)
+        assertNull(suelta.registroRecibo)
+
+        assertFalse("sigue en su pausa", l.tomarRegistro(v.id(), 2_000, 9_000))
+        assertTrue("vencida la pausa, otro intento", l.tomarRegistro(v.id(), 2_001, 9_000))
+        assertEquals(2, l.buscar(v.id())!!.registroIntentos)
+        assertTrue(l.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        assertFalse("registrada, ya no se suelta", l.soltarRegistro(v.id()))
+        assertFalse("ni se toma", l.tomarRegistro(v.id(), 99_000, 100_000))
     }
 
     // ---- el arranque después de un apagón ----
@@ -640,10 +832,10 @@ class LibretaTest {
     @Test fun `recuperar no toca un reporte ya encolado ni un reverso confirmado`() {
         var l = libreta()
         val entregada = reclamada(l)
-        assertTrue(l.cerrarVuelta(entregada.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(entregada.id(), ClaseDelReverso.Reintentar("68", false, pared), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelIntento.NO_SE, salio = false))
         assertTrue(l.aplicarAcuse(entregada.id(), ResultadoParaReportar.PUDO_ENTRAR, EstadoDelReversoEnServidor.REVERSING, EstadoDelReporte.ENTREGADO) != null)
         val confirmada = reclamada(l)
-        assertTrue(l.cerrarVuelta(confirmada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO))
+        assertTrue(l.cerrarVuelta(confirmada.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE_COBRO, salio = true))
         l = reabrir(l, proceso = UUID.randomUUID().toString())
         assertTrue(l.recuperarAlArrancar { emptyList() }.isEmpty())
         assertEquals(EstadoDelReporte.ENTREGADO, l.buscar(entregada.id())!!.reporte)
@@ -849,7 +1041,7 @@ class LibretaTest {
 
     /** Mete la fila directo en la tabla, sin las revisiones de la libreta: el CAS de envío tiene que volver a revisar. */
     private fun insertarDirecto(l: Libreta, i: IntentoEntity) {
-        assertTrue(l.db.dao().insertar(i.copy(procesoId = Libreta.PROCESO_ID)) != -1L)
+        assertTrue(l.dao.insertar(i.copy(procesoId = Libreta.PROCESO_ID)) != -1L)
     }
 
     @Test fun `anotar no acepta una cancelacion`() {
@@ -971,16 +1163,16 @@ class LibretaTest {
         // C4 (Codex b1 r1): el aviso más viejo NO se inserta primero (las filas se recorren por rowid).
         val nuevo = viejo.plusSeconds(60)
         val b = reclamada(l)
-        assertTrue(l.cerrarVuelta(b.id(), ClaseDelReverso.Confirmado(nuevo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(b.id(), ClaseDelReverso.Confirmado(nuevo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE, salio = false))
         val a = reclamada(l)
-        assertTrue(l.cerrarVuelta(a.id(), ClaseDelReverso.Confirmado(viejo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(a.id(), ClaseDelReverso.Confirmado(viejo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE, salio = false))
         val c = reclamada(l)
-        assertTrue(l.cerrarVuelta(c.id(), ClaseDelReverso.Confirmado(nuevo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(c.id(), ClaseDelReverso.Confirmado(nuevo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE, salio = false))
         val sql = l.db.openHelper.writableDatabase
         sql.execSQL("UPDATE intentos SET horaObservadaIso = NULL WHERE attemptId = ?", arrayOf(c.attemptId))
         // C4: una hora que no se puede leer cuenta como «sin hora», sin tronar.
         val d = reclamada(l)
-        assertTrue(l.cerrarVuelta(d.id(), ClaseDelReverso.Confirmado(nuevo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(d.id(), ClaseDelReverso.Confirmado(nuevo), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE, salio = false))
         sql.execSQL("UPDATE intentos SET horaObservadaIso = 'no es una hora' WHERE attemptId = ?", arrayOf(d.attemptId))
         // C4: una fila legible abierta (ENVIADO) SIN aviso pendiente no es un aviso.
         enviada(l)
@@ -1016,9 +1208,9 @@ class LibretaTest {
             .build().also { abiertas += it }
         val l = Libreta(base, { reloj }, { pared })
         val a = reclamada(l)
-        assertTrue(l.cerrarVuelta(a.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(a.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE, salio = false))
         val b = reclamada(l)
-        assertTrue(l.cerrarVuelta(b.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE))
+        assertTrue(l.cerrarVuelta(b.id(), ClaseDelReverso.Confirmado(pared), ResultadoParaReportar.CONFIRMADO, EstadoDelIntento.NO_SE, salio = false))
         assertEquals(listOf(a.attemptId, b.attemptId), l.pendientesDeReporte().map { it.attemptId })
         cerrarAntesDeLeer = a.attemptId
         assertEquals(listOf(b.attemptId), l.pendientesDeReporte().map { it.attemptId })
@@ -1036,13 +1228,147 @@ class LibretaTest {
         assertFalse(e.toString(), "VALORDANADO" in e.toString())
     }
 
-    /** D3: la consulta del veto es SQL (no lee filas) y sólo cuenta el proceso actual. Pasa hoy: fija la decisión. */
-    @Test fun `una fila ilegible de otro proceso no veta la renovacion de llaves`() {
-        var l = libreta()
+    // ---- Task 9: lo leído se guarda reintentando el guardado (corrección #16, TX_008, cerrarSinVuelta) ----
+
+    /** Task 9 (#16): lo que Room leyó y no puede convertir sigue siendo una fila ilegible (permanente), también dentro de una escritura. */
+    @Test fun `una fila con un enum desconocido sigue siendo FilaIlegible`() {
+        val l = libreta()
         val v = enviada(l)
         l.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET marca = 'DISCOVER' WHERE attemptId = ?", arrayOf(v.attemptId))
-        val nuevo = UUID.randomUUID().toString()
-        l = reabrir(l, proceso = nuevo)
-        assertFalse(l.hayIntentosQuePuedenNecesitarReverso(nuevo, reloj, 45_000))
+        assertThrows(FilaIlegible::class.java) { l.buscar(v.id()) }
+        assertThrows(FilaIlegible::class.java) { l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3") }
+    }
+
+    /**
+     * Task 9 (#16): SQLite que no contesta (base ocupada, E/S) al leer no dice nada de la fila: `FallaPasajera`, de mensaje fijo
+     * y sin la causa, con la clase de la excepción. Vale para la fila y para las cancelaciones; al volver la base, la fila sigue
+     * intacta.
+     */
+    @Test fun `una SQLiteException al leer es FallaPasajera`() {
+        var buscarOcupada = false
+        var cancelacionesOcupadas = false
+        val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
+        val dao = object : LibretaDao by db.dao() {
+            override fun buscar(id: String): IntentoEntity? =
+                if (buscarOcupada) throw SQLiteDatabaseLockedException("database is locked: $id") else db.dao().buscar(id)
+
+            override fun cancelacionesDe(original: String): List<IntentoEntity> =
+                if (cancelacionesOcupadas) throw SQLiteDiskIOException("disk I/O error: $original") else db.dao().cancelacionesDe(original)
+        }
+        val l = Libreta(db = db, dao = dao, ahora = { reloj }, relojDePared = { pared })
+        val v = enviada(l)
+        buscarOcupada = true
+        val e = assertThrows(FallaPasajera::class.java) { l.buscar(v.id()) }
+        assertEquals("SQLiteDatabaseLockedException", e.clase)
+        assertEquals("falla pasajera de la base", e.message)
+        assertNull(e.cause)
+        assertFalse(e.toString(), v.attemptId in e.toString())
+        assertThrows(FallaPasajera::class.java) { l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3") }
+        buscarOcupada = false
+        assertEquals("la escritura no tocó la fila", EstadoDelIntento.ENVIADO, l.buscar(v.id())!!.estado)
+
+        val original = aprobada(l)
+        cancelacionesOcupadas = true
+        val c = assertThrows(FallaPasajera::class.java) { l.anotarCancelacion(cancelacionDe(original), original.ambito()) }
+        assertEquals("SQLiteDiskIOException", c.clase)
+    }
+
+    /**
+     * Task 9 (revisión de la Task 8, duda 2): tras un `TX_008` temprano la huérfana reporta lo mismo que `alPlazo` (`RECHAZADO` con
+     * su código): §3, `NO_SE` con el reverso salido lleva reporte. Dos ventas iguales: una la cierra `alPlazo` en vivo; la otra se
+     * queda en `NO_CONCLUYENTE` porque el proceso muere antes, y la recupera otro.
+     */
+    @Test fun `la huerfana tras un TX_008 temprano reporta como alPlazo`() {
+        var l = libreta()
+        val enVivo = reclamada(l)
+        val muerta = reclamada(l)
+        for (v in listOf(enVivo, muerta)) {
+            assertTrue(l.cerrarVuelta(v.id(), ClaseDelReverso.Reintentar("TX_008", true, pared), null, null, salio = true))
+        }
+        // Lo que hace `alPlazo` con NO_CONCLUYENTE + TX_008 y sin pudoEntrar.
+        assertTrue(l.cerrarVuelta(enVivo.id(), ClaseDelReverso.NoEnviado, ResultadoParaReportar.RECHAZADO, EstadoDelIntento.NO_SE, salio = false))
+        l = reabrir(l, proceso = UUID.randomUUID().toString())
+        assertEquals(listOf(muerta.attemptId), l.recuperarAlArrancar { emptyList() }.map { it.valor })
+
+        val porPlazo = l.buscar(enVivo.id())!!
+        val huerfana = l.buscar(muerta.id())!!
+        assertEquals(EstadoDelReporte.PENDIENTE, huerfana.reporte)
+        assertEquals(ResultadoParaReportar.RECHAZADO, huerfana.resultadoParaReportar)
+        assertEquals("TX_008", huerfana.codigoParaReportar)
+        val campos = listOf<(IntentoEntity) -> Any?>(
+            { it.estado }, { it.reverso }, { it.pudoEntrar }, { it.reversoSalio }, { it.reporte }, { it.resultadoParaReportar },
+            { it.codigoParaReportar }, { it.horaObservadaIso },
+        )
+        assertEquals(campos.map { it(porPlazo) }, campos.map { it(huerfana) })
+    }
+
+    /**
+     * Task 9 (§8.2, duda 3 de la revisión de la Task 8): la muerte en cada compuerta de `cerrarSinVuelta` (sólo filas viejas en
+     * `COMPROMETIDO`). Antes de abrir, la copia sigue `ENVIADO` + `COMPROMETIDO`; después del commit, `NO_SE` + `NO_CONCLUYENTE`.
+     * Las dos se recuperan igual (§5, sin reverso salido): `NO_SE` + `NO_CONCLUYENTE`, sin reporte, «No se pudo terminar el cobro.».
+     */
+    @Test fun `cerrarSinVuelta muere en cada compuerta y se recupera igual`() {
+        for ((cuando, enLaCopia) in mapOf(
+            Compuerta.ANTES_DE_ABRIR to (EstadoDelIntento.ENVIADO to EstadoDelReverso.COMPROMETIDO),
+            Compuerta.DESPUES_DEL_COMMIT to (EstadoDelIntento.NO_SE to EstadoDelReverso.NO_CONCLUYENTE),
+        )) {
+            archivo = File(carpeta.root, "vivo-$cuando.db")
+            val copia = File(carpeta.root, "copia-$cuando.db")
+            val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
+            val vivo = Libreta(db, { reloj }, { pared }, compuerta = { c, op ->
+                if (op == "cerrarSinVuelta" && c == cuando) db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(copia.path))
+            })
+            val v = enviada(vivo)
+            assertEquals(Arbitraje.Comprometido, vivo.comprometerAReversar(v.id()))
+            assertTrue(vivo.cerrarSinVuelta(v.id()))
+            vivo.cerrar()
+
+            archivo = copia
+            val otro = libreta(proceso = UUID.randomUUID().toString())
+            val antes = otro.buscar(v.id())!!
+            assertEquals("$cuando", enLaCopia, antes.estado to antes.reverso)
+            otro.recuperarAlArrancar { emptyList() }
+            val f = otro.buscar(v.id())!!
+            assertEquals("$cuando", EstadoDelIntento.NO_SE, f.estado)
+            assertEquals("$cuando", EstadoDelReverso.NO_CONCLUYENTE, f.reverso)
+            assertFalse("$cuando", f.pudoEntrar)
+            assertFalse("$cuando", f.reversoSalio)
+            assertEquals("$cuando", EstadoDelReporte.NO_APLICA, f.reporte)
+            assertEquals("$cuando", TextoDeLaCajera.NO_SE_PUDO_TERMINAR, textoDeLaCajera(f, trabajoVivo = false).texto)
+            otro.cerrar()
+        }
+    }
+
+    // Task 17 fix 1: vuelven de LibretaAlTerminarTest sin las cuentas del gancho (no eran del gancho).
+
+    // l
+    @Test fun `recuperarSinMotor cierra ANOTADO ENVIADO y COMPROMETIDO de otro proceso`() {
+        val otro = libreta(proceso = "otro-proceso")
+        val anotada = venta().also { assertTrue(otro.anotar(it)) }
+        val sinRespuesta = enviada(otro)
+        val comprometida = enviada(otro).also { assertEquals(Arbitraje.Comprometido, otro.comprometerAReversar(it.id())) }
+        val l = libreta()
+        assertEquals(listOf(anotada.id(), sinRespuesta.id(), comprometida.id()), l.recuperarSinMotor())
+        // Los mismos finales que recuperarAlArrancar: NO_SALIO(INTERRUMPIDO), NO_SE, y el reverso NO_CONCLUYENTE sin reporte.
+        assertEquals(EstadoDelIntento.NO_SALIO, l.buscar(anotada.id())!!.estado)
+        assertEquals(MotivoNoSalio.INTERRUMPIDO, l.buscar(anotada.id())!!.motivoNoSalio)
+        assertEquals(EstadoDelIntento.NO_SE, l.buscar(sinRespuesta.id())!!.estado)
+        val c = l.buscar(comprometida.id())!!
+        assertEquals(EstadoDelIntento.NO_SE, c.estado)
+        assertEquals(EstadoDelReverso.NO_CONCLUYENTE, c.reverso)
+        assertEquals(EstadoDelReporte.NO_APLICA, c.reporte)
+        assertEquals("nada más que cerrar", emptyList<AttemptId>(), l.recuperarSinMotor())
+    }
+
+    // l, revisión M2: con un motor armado, sus vivos no van en la lista y su venta ENVIADO saldría NO_SE. Truena sin escribir.
+    @Test fun `recuperarSinMotor con un motor armado truena y no escribe nada`() {
+        val otro = libreta(proceso = "otro-proceso")
+        val deOtro = venta().also { assertTrue(otro.anotar(it)) }
+        val l = libreta()
+        l.tomarDueno()
+        val viva = enviada(l)
+        assertThrows(IllegalStateException::class.java) { l.recuperarSinMotor() }
+        assertEquals("la venta viva del motor sigue ENVIADO", EstadoDelIntento.ENVIADO, l.buscar(viva.id())!!.estado)
+        assertEquals("la de otro proceso sigue ANOTADO", EstadoDelIntento.ANOTADO, l.buscar(deOtro.id())!!.estado)
     }
 }

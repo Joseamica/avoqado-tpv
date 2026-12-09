@@ -102,6 +102,8 @@ class SdkTokenRefreshScheduler @Inject constructor(
      *              and outlives any individual screen.
      */
     fun start(scope: CoroutineScope) {
+        // Dirección B (v4, Task 7): con el lector del motor el SDK no arranca, y el sello es del último proceso del SDK.
+        if (initializationManager.lectorDelMotor()) { Timber.i("⏰ [SdkTokenRefreshScheduler] el lector es del motor: no se renueva el SDK"); return }
         if (schedulerJob?.isActive == true) {
             Timber.d("⏰ [SdkTokenRefreshScheduler] Already running")
             return

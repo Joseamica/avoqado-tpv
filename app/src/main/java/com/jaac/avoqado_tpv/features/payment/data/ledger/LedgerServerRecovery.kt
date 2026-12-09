@@ -28,6 +28,9 @@ class LedgerServerRecovery @Inject constructor(
     private val dao: PaymentAttemptDao,
     private val ledger: PaymentAttemptLedger,
     private val api: TerminalAttemptApiService,
+    /** Task 16 (C15): la evidencia va a la tabla donde vive el folio; un folio del motor no lleva veredicto en `payment_attempts`. */
+    /** Sin valor por omisión a propósito: un armado que no la pase no compila. */
+    private val evidencia: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio,
 ) {
     data class Resultado(
         val reaplicados: Int,
@@ -546,7 +549,10 @@ class LedgerServerRecovery @Inject constructor(
         // dinero del servidor. «No cancelable» no es «atómico»: con la marca después, entre los dos commits otra pantalla podía
         // reservar y autorizar; y un veredicto que se guarda sin promover la fila (GUARDADO_SIN_LIBERAR, RECORDED sobre una
         // DESCARTADA) «quedaba en la fila» sin que nada apartara el aparato — la reserva no mira `server_payment_id`.
-        val marca = ledger.marcarEvidenciaPositivaDelServidor(venueId, attemptId, now)
+        val destino = evidencia.marcar(venueId, attemptId, veredicto.paymentId, now)
+        val marca = destino.marca
+        // Task 16 (C15): el folio del motor guardó su evidencia (y su pago) en `intentos`: no hay veredicto que aplicar aquí.
+        if (destino is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.Motor) return@withContext null to marca
         // 🔴 Codex r15 (P1): sin la marca, el veredicto NO se guarda. Guardarlo consume el turno (el DAO lo estampa), saca la fila
         // de las candidatas (RECORDED) y una DESCARTADA no se reaplica: quedaría fuera de toda recuperación sin nada que aparte el
         // aparato. Así la fila sigue candidata y la consulta siguiente vuelve a intentar las dos, en el mismo orden.
@@ -563,9 +569,9 @@ class LedgerServerRecovery @Inject constructor(
         Pair<Result<Boolean>?, Result<Boolean>?> = withContext(NonCancellable) {
         // 🔴 Codex r14 (P1-1): la evidencia (lo que APARTA el aparato) PRIMERO, el veto después: no existe el instante «veto sin
         // aprobación» en el que otra pantalla podía reservar y autorizar.
-        val evidencia = if (cuerpo != null && LiberacionDelServidor.acreditaDinero(cuerpo.attempt)) ledger.marcarEvidenciaPositivaDelServidor(venueId, attemptId, now) else null
+        val marcaDeEvidencia = if (cuerpo != null && LiberacionDelServidor.acreditaDinero(cuerpo.attempt)) evidencia.marcar(venueId, attemptId, null, now).marca else null
         val veto = LiberacionDelServidor.motivoDelVeto(cuerpo?.attempt)?.let { ledger.marcarVetoDelServidor(venueId, attemptId, it, now) }
-        veto to evidencia
+        veto to marcaDeEvidencia // revisión final D3 (Task 16 m8): sin sombrear la propiedad `evidencia`
     }.also { currentCoroutineContext().ensureActive() }
 
     /** Una marca de contabilidad (respuesta, turno) que falla no puede tumbar la lectura ni lo que ya quedó guardado. */
@@ -676,7 +682,7 @@ class LedgerServerRecovery @Inject constructor(
                 // 🔴 Ronda 23 (Codex r21, P1-2): el servidor YA dijo que hay evidencia de dinero. Eso veta DESDE aquí, durable y
                 // antes de depender de otra petición: si la consulta siguiente falla, el cierre sin red del gerente pasaba.
                 codigo == "POSITIVE_EVIDENCE_EXISTS" -> {
-                    ledger.marcarEvidenciaPositivaDelServidor(venueId, attemptId, now)
+                    evidencia.marcar(venueId, attemptId, null, now)
                     // …y se consulta igual, para guardar el veredicto (el Payment) si el servidor lo da. Si la consulta falla, la
                     // marca ya quedó: el desenlace no depende de ella.
                     recoverOne(venueId, attemptId, now, estampar = false)

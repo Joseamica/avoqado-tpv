@@ -1,6 +1,7 @@
 package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.Marca
@@ -140,8 +141,43 @@ class LectorPaxTest {
         assertTrue(leida.leerYa() is ResultadoDeLectura.Leida)
         assertEquals(Entrada.SIN_CONTACTO, leida.informes.value!!.entrada)
         val vencida = lector(PaxDeMentira().apply { sondeo = { Sondeo.VENCIO } })
-        assertEquals(ResultadoDeLectura.Vencida, vencida.leerYa())
+        assertEquals(ResultadoDeLectura.Vencida(Cierre.ACREDITADO), vencida.leerYa())
         assertNull(vencida.informes.value!!.entrada)
+    }
+
+    /** H7: la reserva del motor espera a que el lector quede sin dueño y lo toma; soltar es idempotente y no deja rastro de lectura. */
+    @Test fun `reservar espera al dueno anterior y soltar es idempotente`() = runBlocking {
+        val lector = LectorPax(PaxDeMentira(), conRed)
+        val a = AttemptId.nuevo()
+        val b = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(a))
+        val deB = async(Dispatchers.Default) { lector.reservar(b) }
+        Thread.sleep(100)
+        assertFalse(deB.isCompleted) // A sigue siendo dueño
+        assertTrue(lector.soltarFolio(a))
+        assertTrue(withTimeout(5_000) { deB.await() })
+        assertTrue(lector.reservar(b)) // ya es suyo
+        assertEquals("nunca leyó: no abrió la PAX", Cierre.NO_SE_ABRIO, lector.soltar(b))
+        lector.soltar(b)
+        assertTrue(lector.siguienteFolio(AttemptId.nuevo()))
+    }
+
+    /** H7: cortar entre el turno y la confirmación: la reserva de B no se confirma, la PAX queda libre y la siguiente tarjeta la toma. */
+    @Test fun `una reserva cortada antes de confirmarse deja la PAX libre`() = runBlocking {
+        val lector = LectorPax(PaxDeMentira(), conRed)
+        val a = AttemptId.nuevo()
+        val b = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(a))
+        val deB = async(Dispatchers.Default) { lector.reservar(b) }
+        Thread.sleep(100)
+        lector.detener(b) // el corte de B llega mientras espera
+        assertTrue(lector.soltarFolio(a))
+        assertFalse(withTimeout(5_000) { deB.await() }) // la confirmación tardía de un folio cortado no toma la PAX
+        assertFalse(lector.reservar(b))
+        val c = AttemptId.nuevo()
+        assertTrue(lector.reservar(c))
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        assertEquals(c, lector.informes.value!!.folio)
     }
 
     /** Un solo dueño: mientras A es dueño, B se rechaza y A queda intacto; A se suelta al cerrar, o la app lo suelta si el motor no leyó. */
@@ -215,7 +251,7 @@ class LectorPaxTest {
     @Test fun `sin red no sondea`() {
         val pax = PaxDeMentira()
         val lector = lector(pax, red = object : Red { override fun hayRed() = false })
-        assertEquals(ResultadoDeLectura.Cortada(SIN_CODIGO), lector.leerYa())
+        assertEquals(ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.NO_SE_ABRIO), lector.leerYa())
         assertEquals(listOf("preparar 2550"), pax.pasos())
         val i = lector.informes.value!!
         assertEquals(Causa.SIN_RED, i.causa)
@@ -254,7 +290,7 @@ class LectorPaxTest {
         conRedAhora = false
         pax.llamadas.clear()
         assertTrue(lector.siguienteFolio(b))
-        assertEquals(ResultadoDeLectura.Cortada(SIN_CODIGO), lector.leerYa())
+        assertEquals(ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.SIN_ACREDITAR), lector.leerYa())
         val ib = lector.informes.value!!
         assertEquals(b, ib.folio)
         assertEquals(Causa.CIERRE_PENDIENTE, ib.causa)
@@ -290,17 +326,17 @@ class LectorPaxTest {
             val pasos: List<String>,
         )
         val casos = listOf(
-            Caso("cancelacion con tarjeta", Operacion.CANCELACION, {}, ResultadoDeLectura.Cortada(SIN_CODIGO), Causa.NO_ES_VENTA, null, Cierre.NO_SE_ABRIO, emptyList()),
-            Caso("preparacion que falla", Operacion.VENTA, { it.codigoDePreparacion = -3 }, ResultadoDeLectura.Cortada(-3), Causa.PREPARACION, -3, Cierre.NO_SE_ABRIO, listOf("preparar 2550")),
-            Caso("sondeo vencido", Operacion.VENTA, { it.sondeo = { Sondeo.VENCIO } }, ResultadoDeLectura.Vencida, Causa.VENCIDA, null, Cierre.ACREDITADO, sondeoYCierre),
-            Caso("sondeo raro", Operacion.VENTA, { it.sondeo = { Sondeo.OTRO } }, ResultadoDeLectura.Cortada(SIN_CODIGO), Causa.SONDEO, null, Cierre.ACREDITADO, sondeoYCierre),
+            Caso("cancelacion con tarjeta", Operacion.CANCELACION, {}, ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.NO_SE_ABRIO), Causa.NO_ES_VENTA, null, Cierre.NO_SE_ABRIO, emptyList()),
+            Caso("preparacion que falla", Operacion.VENTA, { it.codigoDePreparacion = -3 }, ResultadoDeLectura.Cortada(-3, Cierre.NO_SE_ABRIO), Causa.PREPARACION, -3, Cierre.NO_SE_ABRIO, listOf("preparar 2550")),
+            Caso("sondeo vencido", Operacion.VENTA, { it.sondeo = { Sondeo.VENCIO } }, ResultadoDeLectura.Vencida(Cierre.ACREDITADO), Causa.VENCIDA, null, Cierre.ACREDITADO, sondeoYCierre),
+            Caso("sondeo raro", Operacion.VENTA, { it.sondeo = { Sondeo.OTRO } }, ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.ACREDITADO), Causa.SONDEO, null, Cierre.ACREDITADO, sondeoYCierre),
             // Con código ≠ 0 los tags serían de la tarjeta ANTERIOR (la PAX de mentira los sigue dando): no se leen.
             Caso(
                 "kernel con codigo", Operacion.VENTA,
                 { it.kernel = Kernel(KernType.KERNTYPE_VIS, -8, TransResultEnum.RESULT_OFFLINE_DENIED, CvmResultEnum.CVM_NO_CVM) },
-                ResultadoDeLectura.Cortada(-8), Causa.KERNEL, -8, Cierre.ACREDITADO, conKernel,
+                ResultadoDeLectura.Cortada(-8, Cierre.ACREDITADO), Causa.KERNEL, -8, Cierre.ACREDITADO, conKernel,
             ),
-            Caso("sin banda", Operacion.VENTA, { it.tags = VISA - 0x57 }, ResultadoDeLectura.Cortada(0), Causa.SIN_BANDA, 0, Cierre.ACREDITADO, conKernel),
+            Caso("sin banda", Operacion.VENTA, { it.tags = VISA - 0x57 }, ResultadoDeLectura.Cortada(0, Cierre.ACREDITADO), Causa.SIN_BANDA, 0, Cierre.ACREDITADO, conKernel),
         )
         for (c in casos) {
             val pax = PaxDeMentira().also(c.arma)
@@ -316,14 +352,14 @@ class LectorPaxTest {
         // Sin folio apuntado, y con el folio ya usado: no se toca la PAX ni se dice «lector cerrado».
         val pax = PaxDeMentira()
         val sinFolio = LectorPax(pax, conRed)
-        assertEquals(ResultadoDeLectura.Cancelada, sinFolio.leerYa())
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), sinFolio.leerYa())
         val i = sinFolio.informes.value!!
         assertEquals(Causa.SIN_FOLIO, i.causa)
         assertNull(i.folio)
         assertEquals(Cierre.NO_SE_ABRIO, i.cierre)
         val usado = lector(pax)
         assertTrue(usado.leerYa() is ResultadoDeLectura.Leida)
-        assertEquals(ResultadoDeLectura.Cancelada, usado.leerYa())
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), usado.leerYa())
         assertEquals(Causa.SIN_FOLIO, usado.informes.value!!.causa)
         assertEquals(listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc"), pax.pasos())
     }
@@ -343,7 +379,7 @@ class LectorPaxTest {
         for (p in puntos) {
             val pax = PaxDeMentira().also(p.arma)
             val lector = lector(pax)
-            assertEquals(p.donde, ResultadoDeLectura.Cortada(SIN_CODIGO), lector.leerYa())
+            assertEquals(p.donde, ResultadoDeLectura.Cortada(SIN_CODIGO, p.cierre), lector.leerYa())
             val i = lector.informes.value!!
             assertEquals(p.donde, Causa.ERROR, i.causa)
             assertEquals(p.donde, "IllegalStateException", i.error)
@@ -369,7 +405,7 @@ class LectorPaxTest {
         for (espera in listOf(0L, -1L)) {
             val pax = PaxDeMentira()
             val lector = lector(pax)
-            assertEquals("espera $espera", ResultadoDeLectura.Vencida, runBlocking { lector.leer(Operacion.VENTA, IMPORTE, espera) })
+            assertEquals("espera $espera", ResultadoDeLectura.Vencida(Cierre.NO_SE_ABRIO), runBlocking { lector.leer(Operacion.VENTA, IMPORTE, espera) })
             assertEquals("espera $espera", emptyList<String>(), pax.llamadas) // ni una llamada a la PAX, tampoco de tags
             val i = lector.informes.value!!
             assertEquals("espera $espera", Causa.VENCIDA, i.causa)
@@ -427,7 +463,7 @@ class LectorPaxTest {
             val pax = PaxDeMentira().apply { codigoDePreparacion = preparacion }
             val lector = lector(pax, red)
             lector.detener(folio)
-            assertEquals(nombre, ResultadoDeLectura.Cancelada, lector.leerYa())
+            assertEquals(nombre, ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), lector.leerYa())
             assertEquals(nombre, listOf("preparar 2550"), pax.pasos()) // ni sondeo, ni stopPolling, ni cierre
             val i = lector.informes.value!!
             assertEquals(nombre, Causa.DETENIDA, i.causa)
@@ -447,7 +483,7 @@ class LectorPaxTest {
             lector.detener(folio)
             seguir.countDown()
         }
-        assertEquals(ResultadoDeLectura.Cancelada, r)
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), r)
         assertEquals(listOf("preparar 2550"), pax.pasos())
         val i = lector.informes.value!!
         assertEquals(Causa.DETENIDA, i.causa)
@@ -468,12 +504,12 @@ class LectorPaxTest {
             esperar(enSondeo)
             assertFalse(lector.siguienteFolio(AttemptId.nuevo())) // mientras lee, otro folio se rechaza
             assertFalse(lector.soltarFolio(folio)) // y el que lee no se suelta a media lectura
-            assertEquals(ResultadoDeLectura.Cancelada, lector.leer(Operacion.VENTA, IMPORTE, ESPERA)) // una segunda leer no reclama al dueño
+            assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), lector.leer(Operacion.VENTA, IMPORTE, ESPERA)) // una segunda leer no reclama al dueño
             assertEquals(Causa.SIN_FOLIO, lector.informes.value!!.causa)
             assertEquals(listOf("preparar 2550", "sondear 30000"), pax.pasos()) // y no tocó la PAX
             lector.detener(folio)
         }
-        assertEquals(ResultadoDeLectura.Cancelada, r)
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), r)
         // El primer pararSondeo es la orden de detener; el segundo, el del cierre.
         assertEquals(listOf("preparar 2550", "sondear 30000", "pararSondeo", "pararSondeo", "cerrarPicc"), pax.pasos())
         val i = lector.informes.value!!
@@ -496,7 +532,7 @@ class LectorPaxTest {
             lector.detener(folio)
             seguir.countDown()
         }
-        assertEquals(ResultadoDeLectura.Cancelada, r)
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), r)
         assertFalse("kernel" in pax.llamadas)
         assertEquals(listOf("preparar 2550", "sondear 30000", "pararSondeo", "pararSondeo", "cerrarPicc"), pax.pasos())
     }
@@ -512,7 +548,7 @@ class LectorPaxTest {
             lector.detener(folio)
             seguir.countDown()
         }
-        assertEquals(ResultadoDeLectura.Cancelada, r)
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), r)
         assertEquals(listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "pararSondeo", "cerrarPicc"), pax.pasos())
         val i = lector.informes.value!!
         assertEquals(Causa.DETENIDA, i.causa)
@@ -530,7 +566,7 @@ class LectorPaxTest {
             lector.detener(folio)
             seguir.countDown()
         }
-        assertEquals(ResultadoDeLectura.Cancelada, r)
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), r)
         // Cerrando, detener ya no llama stopPolling: sólo marca.
         assertEquals(listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc"), pax.pasos())
         val i = lector.informes.value!!
@@ -552,7 +588,7 @@ class LectorPaxTest {
         assertTrue(lector.siguienteFolio(c))
         assertFalse(lector.siguienteFolio(AttemptId.nuevo()))
         lector.detener(c) // el dueño sí
-        assertEquals(ResultadoDeLectura.Cancelada, lector.leerYa())
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), lector.leerYa())
         val i = lector.informes.value!!
         assertEquals(c, i.folio)
         assertEquals(Causa.DETENIDA, i.causa)
@@ -595,6 +631,67 @@ class LectorPaxTest {
             assertEquals(Cierre.NO_SE_ABRIO, i.cierre)
         }
         assertEquals(listOf("preparar 2550"), paxPreparando.pasos())
+    }
+
+    // ───────────── Task 13 (DP5): el cierre de CADA folio, en `leer` y en `soltar` ─────────────
+
+    /** Un folio que nunca abrió la antena: ni apuntado, o apuntado y soltado sin leer (su reserva se libera). */
+    @Test fun `soltar de un folio que nunca abrio da NO_SE_ABRIO`() {
+        val pax = PaxDeMentira()
+        val lector = LectorPax(pax, conRed)
+        assertEquals(CierreDelLector.NO_SE_ABRIO, lector.soltar(AttemptId.nuevo()))
+        assertTrue(lector.siguienteFolio(folio))
+        assertEquals(CierreDelLector.NO_SE_ABRIO, lector.soltar(folio))
+        assertTrue("la reserva quedó libre", lector.siguienteFolio(AttemptId.nuevo()))
+        assertEquals(emptyList<String>(), pax.llamadas)
+    }
+
+    /** Acreditado, sin acreditar y sin abrir: lo que trae `leer` es lo que `soltar` de ese folio contesta después. */
+    @Test fun `leer devuelve el cierre que soltar devolveria`() {
+        val casos = listOf<Pair<CierreDelLector, (PaxDeMentira) -> Unit>>(
+            CierreDelLector.ACREDITADO to {},
+            CierreDelLector.SIN_ACREDITAR to { it.fallaAlCerrar = true },
+            CierreDelLector.NO_SE_ABRIO to { it.codigoDePreparacion = -3 },
+        )
+        for ((esperado, arma) in casos) {
+            val f = AttemptId.nuevo()
+            val lector = LectorPax(PaxDeMentira().apply(arma), conRed).apply { assertTrue(siguienteFolio(f)) }
+            val r = lector.leerYa()
+            assertEquals("$esperado", esperado, r.cierre)
+            assertEquals("$esperado", esperado, lector.soltar(f))
+            assertEquals("$esperado: idempotente", esperado, lector.soltar(f))
+        }
+    }
+
+    /** Cada folio conserva SU cierre aunque otro folio lea después (invariante 11). */
+    @Test fun `cada folio conserva su cierre aunque otro lea despues`() {
+        val pax = PaxDeMentira().apply { fallaAlCerrar = true }
+        val lector = LectorPax(pax, conRed)
+        val a = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(a))
+        assertEquals(CierreDelLector.SIN_ACREDITAR, lector.leerYa().cierre)
+        pax.fallaAlCerrar = false
+        val b = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(b))
+        assertEquals(CierreDelLector.ACREDITADO, lector.leerYa().cierre) // reintenta el pendiente de A y cierra el suyo
+        assertEquals(CierreDelLector.SIN_ACREDITAR, lector.soltar(a))
+        assertEquals(CierreDelLector.ACREDITADO, lector.soltar(b))
+    }
+
+    /** `leer` no regresó (el motor dejó de esperar) y el lector sigue con ese folio: `SIN_ACREDITAR`, el siguiente espera. */
+    @Test fun `soltar de un folio que sigue leyendo da SIN_ACREDITAR`() {
+        val enSondeo = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val pax = PaxDeMentira().apply { sondeo = { enSondeo.countDown(); seguir.await(5, TimeUnit.SECONDS); Sondeo.TARJETA } }
+        val lector = lector(pax)
+        val r = lector.leerMientras {
+            esperar(enSondeo)
+            assertEquals(CierreDelLector.SIN_ACREDITAR, lector.soltar(folio))
+            assertFalse("sigue siendo su dueño", lector.siguienteFolio(AttemptId.nuevo()))
+            seguir.countDown()
+        }
+        assertEquals(CierreDelLector.ACREDITADO, r.cierre)
+        assertEquals(CierreDelLector.ACREDITADO, lector.soltar(folio))
     }
 
     private companion object {

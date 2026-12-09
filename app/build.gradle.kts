@@ -363,6 +363,9 @@ android {
         // against the canonical schema. Required by AvoqadoDatabaseMigrationTest.
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
+        // El lector de la PAX del motor propio (SDK propio), compilado contra el AAR de Blumon de cada sabor.
+        getByName("main") { java.srcDir("../motorlab/src/lector/java") }
+
         getByName("tutorialEmu") {
             // Reuse sandbox-specific implementation files for tutorial emulator builds.
             java.srcDirs("src/sandbox/java")
@@ -457,6 +460,10 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.all {
             it.jvmArgs("-Xmx2g")
+            // Robolectric registra Conscrypt como proveedor GLOBAL de la JVM (en Linux; en macOS no carga). Con unas pruebas
+            // en ON y otras en OFF en el mismo proceso, OkHttp se queda con la plataforma de Conscrypt y, al quitarlo la
+            // siguiente, todo OkHttpClient truena («Not a Conscrypt trust manager»). Apagado para todas: una sola respuesta.
+            it.systemProperty("robolectric.conscryptMode", "OFF")
         }
     }
 
@@ -559,6 +566,8 @@ dependencies {
     implementation(project(":sdk"))  // PAX SDK (PosApi) + Neptune API
     implementation(project(":commonlib"))  // Common utilities
     implementation(project(":emv"))  // EMV kernel logic
+    // SDK propio: el motor de cobro propio. Inerte fuera de la PAX y sin la bandera del SERVIDOR.
+    implementation(project(":cobropropio"))
 
     // ⭐ SANDBOX FLAVOR: Blumon SDK AAR files (Sandbox environment)
     // 🔴 SDK de sandbox actualizado a la 1.6.1.2 (2026-08-28). La pareja anterior
@@ -802,6 +811,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
     testImplementation("io.mockk:mockk:1.13.14")
     testImplementation("app.cash.turbine:turbine:1.0.0")  // Flow testing
+    testImplementation(testFixtures(project(":cobropropio")))  // SDK propio (DP8): el banco de pruebas, los simuladores y la fábrica de pruebas
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")  // Repositorio real contra un servidor de mentiras (503, socket cortado)
     testImplementation("com.google.truth:truth:1.1.5")  // Assertions
     testImplementation("org.robolectric:robolectric:4.11.1")  // Android testing in JVM

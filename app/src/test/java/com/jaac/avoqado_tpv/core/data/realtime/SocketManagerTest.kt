@@ -90,6 +90,7 @@ class SocketManagerTest {
             remotePaymentInbox = mockRemotePaymentInbox,
             remotePaymentCoordinator = mockRemotePaymentCoordinator,
             paymentAttemptLedger = mockPaymentAttemptLedger,
+            evidenciaEnElFolio = com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio(mockPaymentAttemptLedger),
         )
         socketManager.connect("https://test.socket.io", "test-token")
     }

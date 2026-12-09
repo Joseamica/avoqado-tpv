@@ -25,6 +25,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.Proxy
 import java.security.KeyStore
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
@@ -47,9 +48,29 @@ internal data class Endpoints(val tokener: String, val core: String) {
     }
 }
 
+/**
+ * Task 3: los tres plazos de UNA llamada, como instantes ABSOLUTOS del reloj `ahora` del motor (no duraciones):
+ * - [primerByteAntesDe]: sin ningún byte escrito, ni uno sale desde aquí, y un corte sin bytes después de aquí es `NoEnviada`;
+ * - [cuerpoCompletoAntesDe]: ni una escritura ni un vaciado de la petición desde aquí (lo empezado a tiempo sí termina antes);
+ * - [lecturaHasta]: si no llegó la respuesta, la llamada se corta aquí.
+ * [NUNCA] sólo vale como [primerByteAntesDe] («sin ese plazo»): así la sesión, el token y T9 conservan los de hoy
+ * ([EnvioUnico.hastaSuEspera]). Los otros dos son siempre instantes reales (se restan del reloj para armar los temporizadores).
+ */
+internal data class LimitesDelEnvio(val primerByteAntesDe: Long, val cuerpoCompletoAntesDe: Long, val lecturaHasta: Long) {
+    internal companion object {
+        const val NUNCA: Long = Long.MAX_VALUE
+    }
+}
+
 internal sealed interface Respuesta {
+    /**
+     * Task 3: la evidencia de ESTA llamada de que el cuerpo salió completo: `true` sólo si el `flush` final del cuerpo regresó
+     * (el `Medidor`, en `despuesDeVaciar` con el cuerpo terminado). Sin esa prueba, `false`.
+     */
+    val cuerpoVaciado: Boolean
+
     /** Lo que contestó Blumon. El cuerpo crudo nunca sale de aquí: sólo campos saneados y con su forma verificada. */
-    class Http(val codigo: Int, private val cuerpo: String) : Respuesta {
+    class Http(val codigo: Int, private val cuerpo: String, override val cuerpoVaciado: Boolean) : Respuesta {
         /** El sobre ya leído por el lector estricto; `null` si el cuerpo no es UN objeto JSON estricto. */
         internal fun sobre(): SobreDeBlumon? = apariciones()?.let { SobreDeBlumon.de(it) }
 
@@ -60,10 +81,12 @@ internal sealed interface Respuesta {
     }
 
     /** Cortada o sin contestar. `clase` es fija (`TIEMPO`, `TLS`, `RED`, `CUERPO_GRANDE`): nunca URL ni cuerpo. */
-    data class SinRespuesta(val clase: String) : Respuesta
+    data class SinRespuesta(val clase: String, override val cuerpoVaciado: Boolean) : Respuesta
 
     /** Con evidencia de cero bytes escritos: rechazada antes de salir, o el plazo venció antes del primer byte. */
-    data object NoEnviada : Respuesta
+    data object NoEnviada : Respuesta {
+        override val cuerpoVaciado: Boolean get() = false
+    }
 }
 
 /**
@@ -76,11 +99,20 @@ internal class EnvioUnico internal constructor(
     private val ahora: () -> Long,
     internal val confianzaDePrueba: X509TrustManager?,
     private val dns: Dns,
+    /**
+     * Task 15: dónde corren los vigías de los plazos: `(enMs, accion)` programa [accion] a [enMs] y devuelve cómo cancelarla.
+     * Producción usa [DE_PARED] (el hilo `envio-unico-vigia`, reloj de pared); una prueba con reloj virtual pasa uno de ese reloj,
+     * el mismo de [ahora].
+     */
+    internal val programar: (enMs: Long, accion: () -> Unit) -> () -> Unit = DE_PARED,
 ) {
     constructor(endpoints: Endpoints, ahora: () -> Long) : this(endpoints, ahora, null, Dns.SYSTEM)
 
     /** Sólo pruebas: se llama dentro del socket justo antes de revisar el plazo de cada `write`. */
     @Volatile internal var ganchoAntesDeEscribir: (bytesEscritos: Long) -> Unit = {}
+
+    /** Sólo pruebas: se llama dentro del socket justo antes (`regreso = false`) y justo después de cada `flush` real. */
+    @Volatile internal var ganchoDelVaciado: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> }
 
     /** Sólo pruebas: los bytes de la petición que se intentaron escribir en el último envío. */
     @Volatile internal var bytesDelUltimoEnvio: Long = -1
@@ -108,42 +140,64 @@ internal class EnvioUnico internal constructor(
         .build()
 
     /**
-     * Venta, cancelación, reverso y la sesión. `noEmpezarDespuesDe` (reloj `ahora`): ni un byte después. [alLeer] recibe lo
-     * que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar a quien llamó (R3-2).
+     * Venta, cancelación, reverso y la sesión. [alLeer] recibe lo que llegó (o el corte) en el hilo de OkHttp, ANTES de reanudar
+     * a quien llamó (R3-2). [limites] (Task 3): los tres plazos ABSOLUTOS de la llamada en el reloj `ahora` ([LimitesDelEnvio]).
+     * [alTerminarEnvio] (sólo pruebas, C5): lo que el emisor midió, una vez por llamada.
      */
     suspend fun post(
         url: String,
         autorizacion: String?,
         cuerpo: CuerpoDeBlumon,
         espera: Duration,
-        noEmpezarDespuesDe: Long?,
-        alLeer: (Respuesta) -> Unit = {},
-    ): Respuesta = enviar(url, autorizacion, cuerpo.comoRequestBody(), espera, noEmpezarDespuesDe, alLeer)
+        alLeer: (Respuesta) -> Unit,
+        limites: LimitesDelEnvio,
+        alTerminarEnvio: (EnvioObservado) -> Unit = {},
+    ): Respuesta = enviar(url, autorizacion, cuerpo.comoRequestBody(), espera, alLeer, limites, alTerminarEnvio)
 
     /** El token del sandbox, que va por formulario. */
     suspend fun postFormulario(url: String, autorizacion: String?, campos: Map<String, String>, espera: Duration): Respuesta =
-        enviar(url, autorizacion, FormBody.Builder().apply { campos.forEach { (k, v) -> add(k, v) } }.build(), espera, null) {}
+        enviar(url, autorizacion, FormBody.Builder().apply { campos.forEach { (k, v) -> add(k, v) } }.build(), espera, {}, hastaSuEspera(espera), {})
+
+    /**
+     * Los límites de hoy de la sesión, el token y T9: sin plazo del primer byte (un corte sin bytes sigue siendo duda) y toda la
+     * llamada, salida y lectura, a lo más [espera] desde ahora.
+     */
+    fun hastaSuEspera(espera: Duration): LimitesDelEnvio {
+        val fin = ahora() + espera.inWholeMilliseconds.coerceAtLeast(1)
+        return LimitesDelEnvio(LimitesDelEnvio.NUNCA, fin, fin)
+    }
 
     private suspend fun enviar(
         url: String,
         autorizacion: String?,
         cuerpo: RequestBody,
         espera: Duration,
-        noEmpezarDespuesDe: Long?,
         alLeer: (Respuesta) -> Unit,
+        limites: LimitesDelEnvio,
+        alTerminarEnvio: (EnvioObservado) -> Unit,
     ): Respuesta {
-        val destino = url.toHttpUrlOrNull()?.takeIf(::permitida) ?: return Respuesta.NoEnviada
+        val destino = url.toHttpUrlOrNull()?.takeIf(::permitida) ?: return noSalio(alTerminarEnvio)
         val inicio = ahora()
-        if (noEmpezarDespuesDe != null && inicio >= noEmpezarDespuesDe) return Respuesta.NoEnviada
+        if (inicio >= limites.primerByteAntesDe) return noSalio(alTerminarEnvio)
         val esperaMs = espera.inWholeMilliseconds.coerceAtLeast(1)
-        val restanteMs = noEmpezarDespuesDe?.let { it - inicio } ?: esperaMs
-        val medidor = Medidor(noEmpezarDespuesDe, ahora, ganchoAntesDeEscribir)
+        // Task 3: cada temporizador a SU límite absoluto. La salida (DNS, conexión, saludo, escritura) vence en
+        // `cuerpoCompletoAntesDe`; ya no se recorta al plazo del primer byte: lo que empezó a tiempo termina.
+        val envioMs = hasta(limites.cuerpoCompletoAntesDe, inicio)
+        val lecturaMs = hasta(limites.lecturaHasta, inicio)
+        val medidor = Medidor(limites.primerByteAntesDe, limites.cuerpoCompletoAntesDe, ahora, ganchoAntesDeEscribir, ganchoDelVaciado)
         val cliente = base.newBuilder()
-            .sslSocketFactory(FabricaConPlazo(fabricaTls, medidor), confianza)
-            .connectTimeout(minOf(CONEXION_MS, esperaMs), TimeUnit.MILLISECONDS)
-            .writeTimeout(restanteMs, TimeUnit.MILLISECONDS)
+            .eventListener(object : EventListener() {
+                override fun requestBodyEnd(call: Call, byteCount: Long) {
+                    medidor.cuerpoTerminado = true
+                }
+            })
+            .sslSocketFactory(FabricaConPlazo(fabricaTls, medidor, envioMs), confianza)
+            .connectTimeout(minOf(CONEXION_MS, esperaMs, envioMs), TimeUnit.MILLISECONDS)
+            .writeTimeout(envioMs, TimeUnit.MILLISECONDS)
             .readTimeout(esperaMs, TimeUnit.MILLISECONDS)
-            .callTimeout(minOf(esperaMs, restanteMs), TimeUnit.MILLISECONDS)
+            // 9e #1: el plazo del envío sólo frena el ENVÍO (el medidor, `writeTimeout` y su vigía); lo que salió se lee hasta
+            // `lecturaHasta`. Para el reverso eso es a lo más `t0 + Relojes.finDelVeto`.
+            .callTimeout(lecturaMs, TimeUnit.MILLISECONDS)
             .build()
         val peticion = Request.Builder().url(destino).post(UnSoloUso(cuerpo))
             .apply { if (autorizacion != null) header("Authorization", autorizacion) }
@@ -152,20 +206,45 @@ internal class EnvioUnico internal constructor(
         val llamada = cliente.newCall(peticion)
 
         return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { llamada.cancel() }
+            val entregada = AtomicBoolean(false)
+            val respondio = AtomicBoolean(false)
+            val vigias = mutableListOf<() -> Unit>()
+            fun entregar(r: Respuesta) {
+                if (!entregada.compareAndSet(false, true)) return // los vigías y OkHttp nunca entregan dos veces
+                synchronized(vigias) { vigias.forEach { it() } }
+                // C5: lo que midió el emisor, con la MISMA evidencia que la respuesta (sólo pruebas; producción no lo pasa).
+                runCatching { alTerminarEnvio(EnvioObservado(medidor.bytesEscritos.get(), r.cuerpoVaciado)) }
+                runCatching { alLeer(r) } // nunca deja a la corrutina sin reanudar
+                cont.resume(r)
+            }
+            // 9e r2/r3 (Codex #1 y #3): el DNS corre dentro del hilo de OkHttp y `cancel()` no lo interrumpe, así que los vigías no
+            // esperan a OkHttp: cortan la llamada (ya no sale cuando el DNS conteste) y entregan el corte ellos mismos. Task 3: uno a
+            // `cuerpoCompletoAntesDe`, si la petición no terminó de vaciarse (sin bytes y antes del plazo del primer byte es duda,
+            // no `NoEnviada`: la vuelta siguiente todavía puede salir); otro a `lecturaHasta` (el de `callTimeout`), para TODA
+            // petición (también token, `init` y llaves: la calentada suelta el candado a su plazo), si todavía no llegó respuesta.
+            fun vigia(enMs: Long, cortar: () -> Boolean) = synchronized(vigias) {
+                vigias += programar(enMs.coerceAtLeast(0)) {
+                    if (cortar()) {
+                        llamada.cancel()
+                        entregar(corte(InterruptedIOException("plazo"), medidor))
+                    }
+                }
+            }
+            vigia(limites.cuerpoCompletoAntesDe - ahora()) { medidor.cortar() }
+            vigia(limites.lecturaHasta - ahora()) { !respondio.get() }
+            cont.invokeOnCancellation {
+                synchronized(vigias) { vigias.forEach { it() } }
+                llamada.cancel()
+            }
             llamada.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     entregar(corte(e, medidor))
                 }
 
-                fun entregar(r: Respuesta) {
-                    runCatching { alLeer(r) } // nunca deja a la corrutina sin reanudar
-                    cont.resume(r)
-                }
-
                 override fun onResponse(call: Call, response: Response) {
+                    respondio.set(true)
                     val r = try {
-                        response.use { leerCuerpo(it) }
+                        response.use { leerCuerpo(it, medidor.vaciado) }
                     } catch (e: Exception) { // la corrutina siempre se reanuda, y sin el texto de la excepción
                         corte(e as? IOException ?: IOException(), medidor)
                     }
@@ -176,7 +255,16 @@ internal class EnvioUnico internal constructor(
         }
     }
 
-    /** `NoEnviada` sólo con cero bytes Y el plazo vencido; cualquier otro corte es duda. */
+    /** Sin `Medidor` (la URL no pasa, o el primer byte ya venció al arrancar): cero bytes, y el emisor lo ve igual. */
+    private fun noSalio(alTerminarEnvio: (EnvioObservado) -> Unit): Respuesta {
+        runCatching { alTerminarEnvio(EnvioObservado(0, false)) }
+        return Respuesta.NoEnviada
+    }
+
+    /** Lo que queda de [desde] a [limite], como lo acepta OkHttp (1 ms a `Int.MAX_VALUE` ms). */
+    private fun hasta(limite: Long, desde: Long): Long = (limite - desde).coerceIn(1, Int.MAX_VALUE.toLong())
+
+    /** `NoEnviada` sólo con cero bytes Y el plazo del primer byte vencido; cualquier otro corte es duda. */
     private fun corte(e: IOException, medidor: Medidor): Respuesta {
         val escritos = medidor.bytesEscritos.get()
         bytesDelUltimoEnvio = escritos
@@ -187,13 +275,14 @@ internal class EnvioUnico internal constructor(
                 is SSLException -> "TLS"
                 else -> "RED"
             },
+            medidor.vaciado,
         )
     }
 
-    private fun leerCuerpo(response: Response): Respuesta {
-        val fuente = response.body?.source() ?: return Respuesta.Http(response.code, "")
-        if (fuente.request(LIMITE_DEL_CUERPO + 1)) return Respuesta.SinRespuesta("CUERPO_GRANDE")
-        return Respuesta.Http(response.code, fuente.readUtf8())
+    private fun leerCuerpo(response: Response, vaciado: Boolean): Respuesta {
+        val fuente = response.body?.source() ?: return Respuesta.Http(response.code, "", vaciado)
+        if (fuente.request(LIMITE_DEL_CUERPO + 1)) return Respuesta.SinRespuesta("CUERPO_GRANDE", vaciado)
+        return Respuesta.Http(response.code, fuente.readUtf8(), vaciado)
     }
 
     /** Sólo HTTPS, el origen exacto del tokener (con su ruta) o del core (con una ruta de Blumon y sin query). */
@@ -208,6 +297,14 @@ internal class EnvioUnico internal constructor(
     }
 
     private companion object {
+        /** Un solo hilo para todos los vigías de los plazos: sólo corta llamadas, nunca espera red. */
+        val VIGIA = Executors.newSingleThreadScheduledExecutor { Thread(it, "envio-unico-vigia").apply { isDaemon = true } }
+
+        /** Los vigías de producción: en [VIGIA], con reloj de pared; cancelar no interrumpe un vigía que ya corre. */
+        val DE_PARED: (Long, () -> Unit) -> () -> Unit = { enMs, accion ->
+            val f = VIGIA.schedule(Runnable { accion() }, enMs, TimeUnit.MILLISECONDS)
+            ({ f.cancel(false); Unit })
+        }
         const val CONEXION_MS = 3_000L
         const val LIMITE_DEL_CUERPO = 64L * 1024
         val RUTAS_DEL_CORE = Regex(

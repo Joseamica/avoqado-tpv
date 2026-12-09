@@ -13,10 +13,10 @@ class TiposTest {
     /** Tabla B, `SolicitudDeVenta` (D11): fuera de 1..999,999,999,999 centavos no se construye, ni emite `Iniciado` ni anota. */
     @Test fun `una venta fuera de rango no se construye`() {
         for (malo in listOf(0L, -1L, 1_000_000_000_000L)) {
-            assertThrows(IllegalArgumentException::class.java) { SolicitudDeVenta(AttemptId.nuevo(), "venue-1", malo, Origen.VINCULADO_AL_POS) }
+            assertThrows(IllegalArgumentException::class.java) { SolicitudDeVenta(AttemptId.nuevo(), "venue-1", malo, Origen.VINCULADO_AL_POS, tocadoEn = 0) }
         }
-        SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 1, Origen.VINCULADO_AL_POS)
-        SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 999_999_999_999L, Origen.VINCULADO_AL_POS)
+        SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 1, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+        SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 999_999_999_999L, Origen.VINCULADO_AL_POS, tocadoEn = 0)
     }
 
     private fun rechaza(valor: String) {
@@ -65,7 +65,7 @@ class TiposTest {
     @Test fun `lectura toString oculto`() {
         val lectura = LecturasDePrueba.visaPlasticoVenta()
         assertEquals("Lectura(oculta)", lectura.toString())
-        val leida = ResultadoDeLectura.Leida(lectura).toString()
+        val leida = ResultadoDeLectura.Leida(lectura, CierreDelLector.ACREDITADO).toString()
         for (secreto in listOf(LecturasDePrueba.PAN_VISA, "A1B2C3D4E5F60718", "06010A03A00000", "D2912101"))
             assertFalse(leida.contains(secreto))
     }

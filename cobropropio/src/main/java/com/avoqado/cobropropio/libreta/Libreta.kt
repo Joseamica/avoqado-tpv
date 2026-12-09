@@ -1,10 +1,14 @@
 package com.avoqado.cobropropio.libreta
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
+import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
@@ -16,12 +20,33 @@ import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Task 4 (§8, #12): dónde para una escritura de la libreta, FUERA de su transacción, para que una prueba copie la base
+ * (`VACUUM INTO`) como si el proceso muriera ahí. [ANTES_DE_ABRIR] equivale a morir antes del commit (SQLite descarta lo no
+ * confirmado); [DESPUES_DEL_COMMIT], a morir justo después de que el commit regresó. Sólo pruebas: producción no pasa ninguna.
+ */
+@VisibleForTesting
+public enum class Compuerta { ANTES_DE_ABRIR, DESPUES_DEL_COMMIT }
+
 internal sealed interface Arbitraje {
     data object Vigente : Arbitraje
     data object Tardia : Arbitraje
     data class YaResuelta(val fila: IntentoEntity) : Arbitraje
     data object Comprometido : Arbitraje
 }
+
+/**
+ * Task 6, paso 11 de §4: la venta sin respuesta. [RECLAMADO] = compromiso y vuelta 1 en la misma escritura; [INCIERTA] = ya no hay
+ * tiempo (o el token de la venta ya contestó 401/403): `NO_SE` sin reverso; [YA_RESUELTA] = la fila ya no es una venta enviada de
+ * este proceso sin respuesta (ganó la respuesta tardía, o no es suya).
+ */
+internal enum class Compromiso { RECLAMADO, INCIERTA, YA_RESUELTA }
+
+/** DP2: `PENDIENTE` es «salió y todavía no se sabe»; para «¿empezó un reverso?» vale lo mismo que `NINGUNO`. */
+internal val SIN_REVERSO: Set<EstadoDelReverso> = setOf(EstadoDelReverso.NINGUNO, EstadoDelReverso.PENDIENTE)
+
+/** El reverso no entró y Blumon lo dice con un código que se reporta `RECHAZADO` al cerrar (`alPlazo` y la huérfana, Task 9). */
+internal const val TX_008: String = "TX_008"
 
 /**
  * I3: la fila de la libreta no se puede leer (Room no la convierte, o no pasa la validación de hoy). Mensaje FIJO y sin la
@@ -32,6 +57,14 @@ internal sealed interface Arbitraje {
  * módulo la construye.
  */
 public class FilaIlegible internal constructor() : IllegalStateException("fila ilegible")
+
+/**
+ * Task 9 (corrección #16): SQLite no contestó al leer una fila (base ocupada, E/S, disco): no dice nada de la fila, que puede
+ * estar sana. [clase] es el nombre de la excepción de SQLite; el mensaje es FIJO y sin la causa, como [FilaIlegible], para que no
+ * viaje texto de SQLite. Pública porque [Libreta.buscar] la lanza: quien la atrape trata el folio como «por confirmar» y puede
+ * volver a leerlo. El motor reintenta el guardado (`guardarLeido`). Sólo el módulo la construye.
+ */
+public class FallaPasajera internal constructor(public val clase: String) : IllegalStateException("falla pasajera de la base")
 
 /** `FolioUsado`: ese id ya tenía fila (venta o cancelación) y no se tocó; se contesta desde ella (regla N). */
 internal enum class ResultadoDeAnotarCancelacion { Anotada, YaExiste, SinVentaAprobada, OtroAmbito, FolioUsado }
@@ -77,26 +110,71 @@ public data class SaludDeLaLibreta(
  * las filas de un proceso muerto ya no pueden reversar (los datos de la tarjeta vivían en su RAM) y [recuperarAlArrancar]
  * les cierra el envío.
  *
- * r2 familia A: la única entrada pública es [abrir] (una por archivo en el proceso), y por fuera del módulo sólo se lee
- * ([buscar], [pendientesDeReporte], [salud]). Toda escritura, el constructor y [cerrar] son `internal`: ninguna fila cambia sin pasar
- * por el motor, y nadie cierra ni reabre la libreta debajo de un motor vivo.
+ * r2 familia A: las entradas públicas son [abrir] (una por archivo en el proceso) y, desde la v4, [sobre] (la libreta sobre la
+ * base de la app; `MotorDelProceso` guarda una por proceso). Por fuera del módulo sólo se lee ([buscar], [pendientesDeReporte],
+ * [salud]), salvo [recuperarSinMotor], que sólo llama `MotorDelProceso` sin motor armado, y las tres del registro `/fast` de un
+ * aprobado ([tomarRegistro], [marcarRegistrado] y [soltarRegistro], Task 7), que sólo tocan las columnas del registro. Toda otra
+ * escritura, los constructores y [cerrar] son `internal`: ningún estado del cobro cambia sin pasar por el motor, y nadie cierra
+ * ni reabre la libreta debajo de un motor vivo.
  */
-public class Libreta internal constructor(
+public class Libreta private constructor(
     /** A3: con la base, cualquiera escribe una fila sin el motor; `@JvmSynthetic` la esconde también de Java. */
-    @get:JvmSynthetic internal val db: LibretaDatabase,
+    @get:JvmSynthetic internal val db: RoomDatabase,
+    /** El DAO de la libreta en esa base (el de su [LibretaDatabase], o el de la base de la app con [sobre]); escondido igual que [db]. */
+    @get:JvmSynthetic internal val dao: LibretaDao,
     private val ahora: () -> Long,
-    private val relojDePared: () -> Instant = Instant::now,
+    private val relojDePared: () -> Instant,
     /** Sólo las pruebas lo cambian, para simular otro proceso. */
-    internal val procesoId: String = PROCESO_ID,
+    internal val procesoId: String,
     /** Sólo las pruebas lo usan: corre DENTRO de cada transacción de escritura, antes del commit. */
-    private val antesDelCommit: (operacion: String) -> Unit = {},
+    private val antesDelCommit: (operacion: String) -> Unit,
+    /** Sólo la libreta que abrió su propia base la cierra; la de [sobre] vive en la base de la app. */
+    private val cierraLaBase: Boolean,
+    /** Task 4: sólo las pruebas la usan; corre FUERA de cada transacción de escritura, antes de abrirla y después del commit. */
+    private val compuerta: (Compuerta, String) -> Unit,
+    /** DP3: corre DENTRO de la transacción de `anotar` de una VENTA, antes del INSERT; `false` = no se anota (ninguna fila). */
+    private val alAnotar: (IntentoEntity) -> Boolean,
 ) {
-    private val dao = db.dao()
+    /** La de hoy, sobre su propia base ([abrir] y las pruebas): mismo orden y mismos valores por defecto. */
+    internal constructor(
+        db: LibretaDatabase,
+        ahora: () -> Long,
+        relojDePared: () -> Instant = Instant::now,
+        procesoId: String = PROCESO_ID,
+        /** Antes de [antesDelCommit]: las pruebas que lo pasan como lambda final siguen igual. */
+        compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
+        antesDelCommit: (operacion: String) -> Unit = {},
+    ) : this(
+        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = true, compuerta, SIEMPRE_ANOTA,
+    )
+
+    /** Sobre una base ajena (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
+    internal constructor(
+        db: RoomDatabase,
+        dao: LibretaDao,
+        ahora: () -> Long,
+        antesDelCommit: (operacion: String) -> Unit = {},
+        procesoId: String = PROCESO_ID,
+        /** Task 0: el banco de pruebas de la app (testFixtures) pone aquí su reloj de pared virtual. */
+        relojDePared: () -> Instant = Instant::now,
+        compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
+        alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = false, compuerta, alAnotar)
+
     private val dueno = AtomicBoolean(false)
 
     /** El motor lo llama en su constructor: un segundo motor sobre la misma libreta truena. */
     internal fun tomarDueno() {
         check(dueno.compareAndSet(false, true)) { "la libreta ya tiene un motor dueño" }
+    }
+
+    /**
+     * v4 (revisión M2): lo que sólo corre SIN motor ([recuperarSinMotor] y `entregarReportesSinMotor`) truena con un motor
+     * armado en esta libreta, antes de escribir o de abrir la red. No es atómico con [tomarDueno]: el `Mutex` de
+     * `MotorDelProceso` pone en fila el armado del motor y estas llamadas.
+     */
+    internal fun exigirSinMotor() {
+        check(!dueno.get()) { "la libreta ya tiene un motor dueño: esto sólo corre sin motor" }
     }
 
     /** Sólo una VENTA: una cancelación entra por [anotarCancelacion], que veta una segunda cancelación viva. */
@@ -164,14 +242,6 @@ public class Libreta internal constructor(
         }
 
     /**
-     * ¿Queda en ESTE proceso algo que todavía pueda necesitar las llaves de hoy? Un `ENVIADO`, o un reverso `COMPROMETIDO`,
-     * `RECLAMADO` o `NO_CONCLUYENTE` cuyo `t0 + techo` no ha pasado (r3 R3-04, r5 R5-01). Las filas de otro proceso no cuentan.
-     * El motor pasa como `techo` el techo del reverso MÁS una vuelta (`Relojes.finDelVeto`, r2 familia E).
-     */
-    internal fun hayIntentosQuePuedenNecesitarReverso(procesoActual: String, ahora: Long, techo: Long): Boolean =
-        dao.hayQuePuedenNecesitarReverso(procesoActual, ahora, techo)
-
-    /**
      * El contador DUKPT por base canónica, guardado ANTES de cifrar: `max(siguiente, ultimoDeBlumon + 1)` con histórico, y
      * `ultimoDeBlumon + SALTO_SIN_HISTORIAL` sin él. `null` = agotado (`CONTADOR_AGOTADO`), y no se guarda nada.
      */
@@ -197,7 +267,8 @@ public class Libreta internal constructor(
             f == null -> {
                 // T9: también una cancelación sin fila (sin original leída, con importe 0: nunca sale).
                 val t = ahora()
-                dao.insertar(vetada(i).copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t).also(::validar)) != -1L
+                val n = vetada(i).copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t).also(::validar)
+                dao.insertar(n) != -1L
             }
             f.estado == EstadoDelIntento.ANOTADO -> guardar(f, vetada(f)).let { true }
             else -> f.estado == EstadoDelIntento.NO_SALIO
@@ -208,7 +279,8 @@ public class Libreta internal constructor(
         f.copy(cortarAntesDeSalir = true, estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO)
 
     /**
-     * t0: el CAS `ANOTADO → ENVIADO` de una VENTA. Falla si se pidió cortar. Bloque 1b · fila 11 (R15-2): una lectura que ya
+     * t0: el CAS `ANOTADO → ENVIADO` de una VENTA, con el reverso `PENDIENTE` (Task 6, invariante 3: ningún POST de venta sin
+     * `ENVIADO` + `PENDIENTE` confirmados). Falla si se pidió cortar. Bloque 1b · fila 11 (R15-2): una lectura que ya
      * está en OTRA fila (venta o cancelación, de cualquier estado), o una sin huella, no sale: la fila queda
      * `NO_SALIO(LECTURA_REPETIDA)` en ESTA transacción (regla N) y regresa `false`. Una cancelación va por [marcarCancelacionEnviada].
      */
@@ -221,10 +293,18 @@ public class Libreta internal constructor(
                 false
             }
             else -> {
-                guardar(f, enviar(f, t0, datos))
+                guardar(f, enviar(f, t0, datos).copy(reverso = EstadoDelReverso.PENDIENTE))
                 true
             }
         }
+    }
+
+    /**
+     * DP5 (Task 13): cómo dejó el lector a ESTE folio, en su fila, en el estado que tenga (un corte pudo haberla cerrado mientras
+     * leía). Se escribe una vez: si ya tiene uno, no se toca. No cambia estado ni reverso.
+     */
+    internal fun guardarCierreDelLector(id: AttemptId, cierre: CierreDelLector): Unit = escribir("guardarCierreDelLector") {
+        fila(id)?.takeIf { it.lectorCierre == null }?.let { guardar(it, it.copy(lectorCierre = cierre)) }
     }
 
     /** CAS genérico: aplica `cambio` sólo si la fila sigue en `desde`. Regresa la fila nueva, o null si no aplicó. */
@@ -237,18 +317,22 @@ public class Libreta internal constructor(
             }
         }
 
-    /** Antes del compromiso, la aprobación cuenta (`Vigente`); después sólo se guarda como evidencia (`Tardia`). */
+    /**
+     * Antes del compromiso (reverso `NINGUNO` o `PENDIENTE`), la aprobación cuenta (`Vigente`): cierra el pendiente y deja el
+     * registro `/fast` `PENDIENTE` (Task 6). Después sólo se guarda como evidencia (`Tardia`).
+     */
     internal fun guardarAprobacion(id: AttemptId, operationNumber: Long, autorizacion: String?): Arbitraje = escribir("guardarAprobacion") {
         val f = filaQueExiste(id)
         require(f.operacion == Operacion.VENTA) { "sólo una venta se aprueba" }
         when {
             f.estado in RESUELTOS -> Arbitraje.YaResuelta(f)
-            f.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.NINGUNO -> {
+            f.estado == EstadoDelIntento.ENVIADO && f.reverso in SIN_REVERSO -> {
                 guardar(
                     f,
                     f.copy(
                         estado = EstadoDelIntento.APROBADO, operationNumber = operationNumber, autorizacion = autorizacion,
-                        origenDeLaAprobacion = OrigenDeLaAprobacion.BANCO,
+                        origenDeLaAprobacion = OrigenDeLaAprobacion.BANCO, reverso = EstadoDelReverso.NINGUNO,
+                        registro = EstadoDelRegistro.PENDIENTE,
                     ),
                 )
                 Arbitraje.Vigente
@@ -267,8 +351,8 @@ public class Libreta internal constructor(
         val f = filaQueExiste(id)
         when {
             f.estado in RESUELTOS -> Arbitraje.YaResuelta(f)
-            f.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.NINGUNO -> {
-                guardar(f, f.copy(estado = EstadoDelIntento.RECHAZADO, codigo = codigo, leyenda = leyenda))
+            f.estado == EstadoDelIntento.ENVIADO && f.reverso in SIN_REVERSO -> {
+                guardar(f, f.copy(estado = EstadoDelIntento.RECHAZADO, codigo = codigo, leyenda = leyenda, reverso = EstadoDelReverso.NINGUNO))
                 Arbitraje.Vigente
             }
             else -> Arbitraje.Tardia
@@ -276,29 +360,13 @@ public class Libreta internal constructor(
     }
 
     /**
-     * Un aprobado parcial (ISO 10) que llegó después del arbitraje (r2 R2-3): su folio en `evidenciaTardiaOperacion` y su importe
-     * en `parcialImporteCentavos`, ya cotejados (familia C), si están vacíos. Nunca cambia el estado ni el reverso.
-     * ponytail: el importe tardío comparte columna con el de a tiempo (el de a tiempo trae `parcialOperacion`); sin folio no se
-     * sabe cuándo llegó. Si la fase 3 lo necesita, una columna propia con su migración.
-     */
-    internal fun guardarParcialTardio(id: AttemptId, operationNumber: Long?, importeCentavos: Long?): IntentoEntity? =
-        escribir("guardarParcialTardio") {
-            fila(id)?.let { f ->
-                val n = f.copy(
-                    evidenciaTardiaOperacion = f.evidenciaTardiaOperacion ?: operationNumber,
-                    parcialImporteCentavos = f.parcialImporteCentavos ?: importeCentavos,
-                )
-                if (n == f) f else guardar(f, n)
-            }
-        }
-
-    /**
-     * El arbitraje, atómico (r4 R4-13): `Comprometido` sólo para quien compromete una venta `ENVIADO` de este proceso sin
-     * respuesta guardada; si no, `YaResuelta` con la fila tal como está (la aprobación o el rechazo que ganó).
+     * El arbitraje de antes (r4 R4-13), sin llamador en el motor desde la Task 6 (lo reemplaza [comprometerYReclamar]); se conserva
+     * para las pruebas de la libreta y de la app que arman una fila comprometida. `Comprometido` sólo para quien compromete una
+     * venta `ENVIADO` de este proceso sin respuesta guardada; si no, `YaResuelta` con la fila tal como está.
      */
     internal fun comprometerAReversar(id: AttemptId): Arbitraje = escribir("comprometerAReversar") {
         val f = filaQueExiste(id)
-        if (f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.ENVIADO && f.reverso == EstadoDelReverso.NINGUNO &&
+        if (f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.ENVIADO && f.reverso in SIN_REVERSO &&
             f.procesoId == procesoId
         ) {
             guardar(f, f.copy(reverso = EstadoDelReverso.COMPROMETIDO))
@@ -308,7 +376,37 @@ public class Libreta internal constructor(
         }
     }
 
-    /** Justo antes de cada POST de reverso: `COMPROMETIDO` o `NO_CONCLUYENTE` → `RECLAMADO`, con la hora del reclamo. */
+    /**
+     * Paso 11 de §4, en UNA transacción que lee [ahora] dentro: una venta `ENVIADO` de este proceso sin respuesta guardada
+     * (reverso `PENDIENTE`, `NINGUNO` de una fila vieja, o `COMPROMETIDO` de antes de la Task 6). Con [tokenRechazado] o con
+     * `ahora() ≥ t0 + limite` ⇒ `NO_SE` sin reverso ([Compromiso.INCIERTA]; un `COMPROMETIDO` viejo queda `NO_CONCLUYENTE`: no
+     * salió ningún POST). Si no ⇒ `RECLAMADO` con la hora del reclamo: el compromiso y la vuelta 1 a la vez. Lo demás no se toca
+     * ([Compromiso.YA_RESUELTA]).
+     */
+    internal fun comprometerYReclamar(
+        id: AttemptId,
+        t0: Long,
+        tokenRechazado: Boolean,
+        limite: Long = LIMITE_DEL_COMPROMISO,
+    ): Compromiso = escribir("comprometerYReclamar") {
+        val f = filaQueExiste(id)
+        val suya = f.operacion == Operacion.VENTA && f.estado == EstadoDelIntento.ENVIADO && f.procesoId == procesoId &&
+            (f.reverso in SIN_REVERSO || f.reverso == EstadoDelReverso.COMPROMETIDO)
+        when {
+            !suya -> Compromiso.YA_RESUELTA
+            tokenRechazado || ahora() >= t0 + limite -> {
+                val sinVuelta = if (f.reverso == EstadoDelReverso.COMPROMETIDO) EstadoDelReverso.NO_CONCLUYENTE else EstadoDelReverso.NINGUNO
+                guardar(f, f.copy(estado = EstadoDelIntento.NO_SE, reverso = sinVuelta))
+                Compromiso.INCIERTA
+            }
+            else -> {
+                guardar(f, f.copy(reverso = EstadoDelReverso.RECLAMADO, reclamadoEnIso = relojDePared().toString()))
+                Compromiso.RECLAMADO
+            }
+        }
+    }
+
+    /** Justo antes de cada POST de reverso de la vuelta 2 en adelante: `NO_CONCLUYENTE` (o un `COMPROMETIDO` viejo) → `RECLAMADO`. */
     internal fun reclamarReverso(id: AttemptId): Boolean = escribir("reclamarReverso") {
         val f = fila(id)
         if (f == null || f.procesoId != procesoId || f.reverso !in RECLAMABLES) false
@@ -322,8 +420,15 @@ public class Libreta internal constructor(
      * Cierra una vuelta del reverso (desde `RECLAMADO`, o desde `NO_CONCLUYENTE` al techo) en UNA transacción: el reverso,
      * `pudoEntrar` (sólo sube), el último código con su hora observada, el reporte y el estado (r2 R2-11, r3 R3-10). Un
      * `RECHAZADO` con `pudoEntrar` se reporta como `PUDO_ENTRAR`: el SERVIDOR siempre se entera de que un reverso pudo entrar.
+     * Task 6: [salio] = el cuerpo de esta vuelta salió completo (`Respuesta.cuerpoVaciado`); `reversoSalio` sólo sube.
      */
-    internal fun cerrarVuelta(id: AttemptId, clase: ClaseDelReverso, reportar: ResultadoParaReportar?, estado: EstadoDelIntento?): Boolean =
+    internal fun cerrarVuelta(
+        id: AttemptId,
+        clase: ClaseDelReverso,
+        reportar: ResultadoParaReportar?,
+        estado: EstadoDelIntento?,
+        salio: Boolean,
+    ): Boolean =
         escribir("cerrarVuelta") {
             val f = fila(id)
             if (f == null || (f.reverso != EstadoDelReverso.RECLAMADO && f.reverso != EstadoDelReverso.NO_CONCLUYENTE)) false
@@ -346,6 +451,7 @@ public class Libreta internal constructor(
                         codigoParaReportar = n.ultimoCodigoReverso.takeIf { r == ResultadoParaReportar.RECHAZADO },
                     )
                 }
+                n = n.copy(reversoSalio = f.reversoSalio || salio)
                 guardar(f, if (estado != null) n.copy(estado = estado) else n)
                 true
             }
@@ -356,7 +462,7 @@ public class Libreta internal constructor(
         val f = fila(id)
         if (f?.reverso != EstadoDelReverso.COMPROMETIDO) false
         else {
-            guardar(f, f.copy(reverso = EstadoDelReverso.NO_CONCLUYENTE, estado = EstadoDelIntento.NO_SE))
+            guardar(f, conReporteSiSalio(f.copy(reverso = EstadoDelReverso.NO_CONCLUYENTE, estado = EstadoDelIntento.NO_SE)))
             true
         }
     }
@@ -378,6 +484,87 @@ public class Libreta internal constructor(
             guardar(f, f.copy(estadoEnServidor = estadoEnServidor ?: f.estadoEnServidor, reporte = reporte))
         }
     }
+
+    /**
+     * Task 7 (§8.2): el registrador `/fast` toma el folio: CAS sobre un aprobado del motor (`VENTA` + `APROBADO` + registro
+     * `PENDIENTE`) cuyo arriendo ya venció en el reloj de PARED ([ahoraParedMs]); lo arrienda hasta [hastaMs] y suma
+     * `registroIntentos`. `false` = no es candidato o alguien más lo tiene: no se manda nada. Escribe la base: fuera del hilo
+     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     */
+    public fun tomarRegistro(id: AttemptId, ahoraParedMs: Long, hastaMs: Long): Boolean = escribir("tomarRegistro") {
+        val f = fila(id)
+        val vigente = f?.registroArriendoHastaMs != null && f.registroArriendoHastaMs >= ahoraParedMs
+        if (f == null || !porRegistrar(f) || vigente) false
+        else {
+            guardar(f, f.copy(registroArriendoHastaMs = hastaMs, registroIntentos = f.registroIntentos + 1))
+            true
+        }
+    }
+
+    /**
+     * Task 7: el SERVIDOR contestó 2xx: `registro = REGISTRADO` con su pago. Un [pagoId] sin la forma de un id no se guarda (el
+     * registro sí: el cobro ya quedó en el SERVIDOR). Arreglo r4: en la MISMA escritura, su [recibo] (texto opaco; nunca se
+     * loguea). `false` = ya no estaba por registrar (otro lo registró antes). Arreglo r5 (cambio C): si ese otro fue la evidencia
+     * del SERVIDOR con el MISMO pago y la fila no trae recibo, se guarda [recibo] en ella (sólo esa columna) y sigue siendo `false`.
+     */
+    public fun marcarRegistrado(id: AttemptId, pagoId: String?, recibo: String?): Boolean = escribir("marcarRegistrado") {
+        val f = fila(id)
+        when {
+            f == null -> false
+            porRegistrar(f) -> {
+                guardar(f, f.copy(
+                    registro = EstadoDelRegistro.REGISTRADO, servidorPagoId = pagoId?.takeIf { PAYMENT_ID.matches(it) }, registroRecibo = recibo,
+                ))
+                true
+            }
+            else -> {
+                if (f.registro == EstadoDelRegistro.REGISTRADO && f.servidorPagoId != null && f.servidorPagoId == pagoId &&
+                    f.registroRecibo == null && recibo != null
+                ) guardar(f, f.copy(registroRecibo = recibo))
+                false
+            }
+        }
+    }
+
+    /**
+     * Task 7: el intento no registró (sin respuesta, error del SERVIDOR o contexto incompleto). El arriendo NO se acorta: vence
+     * solo, y esa es la pausa antes del siguiente intento; sólo queda la hora en `actualizadoEnMs`. `true` = el folio sigue por
+     * registrar.
+     */
+    public fun soltarRegistro(id: AttemptId): Boolean = escribir("soltarRegistro") {
+        val f = fila(id)
+        if (f == null || !porRegistrar(f)) false else guardar(f, f).let { true }
+    }
+
+    /**
+     * Task 16 (C9, C15): el SERVIDOR dice que hay un pago de este folio (aviso del socket o su consulta). Sólo agrega columnas, nunca
+     * cambia el estado: `servidorEvidencia = APROBADO` siempre (nunca regresa a `null`); con [pagoId], en la MISMA escritura,
+     * `servidorPagoId` y `registro = REGISTRADO` (un [pagoId] sin la forma de un id no se guarda, como en [marcarRegistrado]); sin
+     * él, `registro` queda `PENDIENTE` si estaba vacío. `false` = el folio no está en `intentos`. Escribe la base: fuera del hilo
+     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     */
+    public fun guardarEvidenciaDelServidor(id: AttemptId, pagoId: String?): Boolean = escribir("guardarEvidenciaDelServidor") {
+        val f = fila(id) ?: return@escribir false
+        // Un pago con forma inválida cuenta como sin pago: la fila queda PENDIENTE y la registra el registrador.
+        val pago = pagoId?.takeIf { PAYMENT_ID.matches(it) && f.registro != EstadoDelRegistro.REGISTRADO }
+        guardar(
+            f,
+            f.copy(
+                servidorEvidencia = EvidenciaDelServidor.APROBADO,
+                registro = if (pago != null) EstadoDelRegistro.REGISTRADO else f.registro ?: EstadoDelRegistro.PENDIENTE,
+                servidorPagoId = pago ?: f.servidorPagoId,
+            ),
+        )
+        true
+    }
+
+    /**
+     * Un aprobado del motor por registrar en `/fast`. Task 16 (rutas A1): también la venta que el motor no cerró como `APROBADO`
+     * pero de la que el SERVIDOR ya dijo que hay pago (`servidorEvidencia = APROBADO`, sin su id): se registra con el mismo POST
+     * idempotente por folio, y así la caja no queda bloqueada para siempre.
+     */
+    private fun porRegistrar(f: IntentoEntity) = f.operacion == Operacion.VENTA && f.registro == EstadoDelRegistro.PENDIENTE &&
+        (f.estado == EstadoDelIntento.APROBADO || f.servidorEvidencia == EvidenciaDelServidor.APROBADO)
 
     /**
      * Los avisos `PENDIENTE` al SERVIDOR, en orden; cada fila se lee aparte, con [legible]. Una fila ilegible (Room no la lee,
@@ -438,6 +625,16 @@ public class Libreta internal constructor(
     }
 
     /**
+     * v4 (r1 #7): la misma recuperación local que [recuperarAlArrancar], sin motor y sin entregar reportes. Sólo la llama
+     * `MotorDelProceso`, mientras el motor no se haya armado en este proceso: sin motor no hay intentos vivos. Con uno armado
+     * cerraría los suyos, así que truena sin escribir ([exigirSinMotor]). Escribe la base: llámala fuera del hilo principal.
+     */
+    public fun recuperarSinMotor(): List<AttemptId> {
+        exigirSinMotor()
+        return recuperarAlArrancar { emptyList() }
+    }
+
+    /**
      * R1-5 (a): un intento de ESTE proceso que una falla dejó a medio camino después de salir se cierra como el de un proceso
      * muerto (ver [recuperarAlArrancar]), en UNA transacción. Regresa la fila como quedó.
      */
@@ -450,6 +647,8 @@ public class Libreta internal constructor(
         var n = f
         if (n.estado == EstadoDelIntento.ANOTADO) n = n.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO)
         if (n.estado == EstadoDelIntento.ENVIADO) n = n.copy(estado = EstadoDelIntento.NO_SE)
+        // C1 (Task 6, §5): `ENVIADO + PENDIENTE` es una incierta sin reverso: `NO_SE` + `NINGUNO`, sin reporte.
+        if (n.reverso == EstadoDelReverso.PENDIENTE) n = n.copy(reverso = EstadoDelReverso.NINGUNO)
         if (n.reverso == EstadoDelReverso.COMPROMETIDO) {
             n = n.copy(reverso = EstadoDelReverso.NO_CONCLUYENTE)
         } else if (n.reverso == EstadoDelReverso.RECLAMADO || (n.reverso == EstadoDelReverso.NO_CONCLUYENTE && n.pudoEntrar)) {
@@ -460,36 +659,64 @@ public class Libreta internal constructor(
                     codigoParaReportar = null, horaObservadaIso = n.reclamadoEnIso,
                 )
             }
+        } else if (n.reverso == EstadoDelReverso.NO_CONCLUYENTE && n.ultimoCodigoReverso == TX_008 && n.reporte == EstadoDelReporte.NO_APLICA) {
+            // Task 9: lo mismo que `alPlazo` con un TX_008 temprano (sin `pudoEntrar`): `RECHAZADO` con su código (la hora ya la guardó la vuelta).
+            n = n.copy(reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.RECHAZADO, codigoParaReportar = TX_008)
         }
+        n = conReporteSiSalio(n)
         return if (n == f) null else n
     }
 
-    /** Cierra la base y la saca de las abiertas del proceso: un [abrir] después abre otra. */
+    /**
+     * Revisión final B1 (§3, fila «`NO_SE`, `reverso_salio = true` | + reporte»): una `NO_SE` + `NO_CONCLUYENTE` cuyo reverso salió
+     * completo y que no tiene reporte lleva el de «sin confirmar» (`PUDO_ENTRAR` ⇒ `SIN_RESPUESTA` ⇒ `reverse_unconfirmed`), el
+     * mismo valor que ya entiende el SERVIDOR. No cambia `pudoEntrar` ni lo que ve la cajera («No se cobró», L5).
+     */
+    private fun conReporteSiSalio(n: IntentoEntity): IntentoEntity =
+        if (n.estado != EstadoDelIntento.NO_SE || n.reverso != EstadoDelReverso.NO_CONCLUYENTE || !n.reversoSalio ||
+            n.reporte != EstadoDelReporte.NO_APLICA) n
+        else n.copy(
+            reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.PUDO_ENTRAR, codigoParaReportar = null,
+            horaObservadaIso = n.horaObservadaIso ?: n.reclamadoEnIso,
+        )
+
+    /** La saca de las abiertas del proceso (un [abrir] después abre otra) y cierra la base si es suya; la de [sobre] es de la app. */
     internal fun cerrar() {
         synchronized(ABIERTAS) { ABIERTAS.values.remove(this) }
-        db.close()
+        if (cierraLaBase) db.close()
     }
 
-    private fun <T> escribir(operacion: String, bloque: () -> T): T =
-        db.runInTransaction(Callable { bloque().also { antesDelCommit(operacion) } })
+    /**
+     * Una transacción de escritura. Task 4: las [Compuerta] corren FUERA de ella; si la de antes lanza, la transacción no se
+     * abre, y si la de después lanza, ya quedó hecha. Ninguna se atrapa.
+     */
+    private fun <T> escribir(operacion: String, bloque: () -> T): T {
+        compuerta(Compuerta.ANTES_DE_ABRIR, operacion)
+        return db.runInTransaction(Callable { bloque().also { antesDelCommit(operacion) } })
+            .also { compuerta(Compuerta.DESPUES_DEL_COMMIT, operacion) }
+    }
 
     /**
      * El único punto de lectura por folio; si la fila es ilegible (Room no la lee o no pasa [validar]) lanza [FilaIlegible], de
      * mensaje fijo y sin la causa original, que puede traer el valor dañado. Una fila ilegible (Room no la lee, no pasa la
      * validación de hoy o trae un valor desconocido que la deja abierta) nunca se entrega: [buscar] y las escrituras lanzan;
-     * los barridos la saltan sin tocarla; `salud()` la cuenta (I3).
+     * los barridos la saltan sin tocarla; `salud()` la cuenta (I3). Task 9: si SQLite no contesta, [FallaPasajera] ([leida]).
      */
-    private fun fila(id: String): IntentoEntity? = try {
-        dao.buscar(id)?.also(::validar)
-    } catch (e: Exception) {
-        throw FilaIlegible()
-    }
+    private fun fila(id: String): IntentoEntity? = leida { dao.buscar(id)?.also(::validar) }
 
     private fun fila(id: AttemptId): IntentoEntity? = fila(id.valor)
 
     /** Las cancelaciones de [original], cada una validada como en [fila]: si una es ilegible, lanza [FilaIlegible]. */
-    private fun cancelacionesDe(original: String): List<IntentoEntity> = try {
-        dao.cancelacionesDe(original).onEach(::validar)
+    private fun cancelacionesDe(original: String): List<IntentoEntity> = leida { dao.cancelacionesDe(original).onEach(::validar) }
+
+    /**
+     * Task 9 (corrección #16): una lectura por folio. Si SQLite no contesta (base ocupada, E/S, disco), [FallaPasajera]: no dice
+     * nada de la fila y se puede volver a leer. Lo que sí se leyó y Room no convierte o no pasa [validar], [FilaIlegible].
+     */
+    private inline fun <T> leida(lectura: () -> T): T = try {
+        lectura()
+    } catch (e: SQLiteException) {
+        throw FallaPasajera(e.javaClass.simpleName)
     } catch (e: Exception) {
         throw FilaIlegible()
     }
@@ -514,8 +741,12 @@ public class Libreta internal constructor(
                 i.reporte == EstadoDelReporte.NO_APLICA && !i.cortarAntesDeSalir && i.enviadoEnMs == null,
         ) { "un intento se anota en ANOTADO" }
         val t = ahora()
-        val n = i.copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t)
+        // DP3: con Caja, la hora de PARED al anotar (su `createdAt` es de pared; `creadoEnMs` es monotónico).
+        val pared = if (i.shiftMembership != null) relojDePared().toEpochMilli() else null
+        val n = i.copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t, creadoEnParedMs = pared)
         validar(n)
+        // Sólo la venta: la cancelación no trae Caja y `anotarCancelacion` exige su INSERT.
+        if (n.operacion == Operacion.VENTA && !alAnotar(n)) return false
         return dao.insertar(n) != -1L
     }
 
@@ -534,6 +765,11 @@ public class Libreta internal constructor(
         val n = f.copy(actualizadoEnMs = ahora())
         validar(n)
         check(!previa.pudoEntrar || n.pudoEntrar) { "pudoEntrar sólo sube" }
+        // Task 10 (m1): «No se cobró» sólo con el reverso salido. Aquí y no en `validar`: una fila de antes de la columna (DEFAULT 0)
+        // que ya era NO_SE_COBRO sigue recibiendo su acuse. Las altas nunca escriben NO_SE_COBRO: esto cubre a todos los escritores.
+        check(n.estado != EstadoDelIntento.NO_SE_COBRO || previa.estado == EstadoDelIntento.NO_SE_COBRO || n.reversoSalio) {
+            "NO_SE_COBRO sin reverso salido"
+        }
         check(previa.ksnBase == null || previa.ksnBase == n.ksnBase) { "ksnBase se fija una vez" }
         check(previa.contadorUsado == null || previa.contadorUsado == n.contadorUsado) { "contadorUsado se fija una vez" }
         check(previa.huellaLectura == null || previa.huellaLectura == n.huellaLectura) { "huellaLectura se fija una vez" }
@@ -560,6 +796,7 @@ public class Libreta internal constructor(
         forma(i.ultimoCodigoReverso, CODIGO, "ultimoCodigoReverso")
         forma(i.codigoParaReportar, CODIGO, "codigoParaReportar")
         forma(i.paymentId, PAYMENT_ID, "paymentId")
+        forma(i.servidorPagoId, PAYMENT_ID, "servidorPagoId")
         forma(i.ksnBase, KSN, "ksnBase")
         for (op in listOf(i.operationNumber, i.evidenciaTardiaOperacion, i.parcialOperacion)) {
             require(op == null || op in 1..OPERACION_MAXIMA) { "operación fuera de forma" }
@@ -586,6 +823,8 @@ public class Libreta internal constructor(
 
         private val RESUELTOS = setOf(EstadoDelIntento.APROBADO, EstadoDelIntento.RECHAZADO, EstadoDelIntento.CANCELADA)
         private val RECLAMABLES = setOf(EstadoDelReverso.COMPROMETIDO, EstadoDelReverso.NO_CONCLUYENTE)
+        /** §4, paso 11: a `t0 +` esto, una venta sin respuesta ya no se compromete (es la de `Relojes.limiteCompromiso`). */
+        internal const val LIMITE_DEL_COMPROMISO = 40_000L
         private val VETAN_OTRA_CANCELACION =
             setOf(EstadoDelIntento.ANOTADO, EstadoDelIntento.ENVIADO, EstadoDelIntento.CANCELADA, EstadoDelIntento.NO_SE)
         private const val CONTADOR_MAXIMO = Dukpt.CONTADOR_MAXIMO.toLong()
@@ -598,6 +837,12 @@ public class Libreta internal constructor(
         private val PAYMENT_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
         private val KSN = Regex("^[0-9A-F]{20}$")
 
+        /** Task 4: la de producción; una sola instancia, para que quien espía [sobre] (mockk) la compare igual. */
+        private val SIN_COMPUERTA: (Compuerta, String) -> Unit = { _, _ -> }
+
+        /** DP3: la de [abrir] y la de omisión de [sobre]; una sola instancia, por la misma razón que [SIN_COMPUERTA]. */
+        private val SIEMPRE_ANOTA: (IntentoEntity) -> Boolean = { true }
+
         /** Las libretas abiertas del proceso, por ruta canónica del archivo: una por archivo, con un solo dueño (r1 R1-4). */
         private val ABIERTAS = HashMap<String, Libreta>()
 
@@ -605,13 +850,45 @@ public class Libreta internal constructor(
         public fun abrir(context: Context): Libreta = abrir(context, "cobro_propio.db")
 
         /**
+         * v4: la libreta del motor sobre la base de la APP ([db], con las tablas de [IntentoEntity] y [ContadorEntity], y su [dao]).
+         * Cada escritura es una transacción de esa base. El reloj es el de [abrir] (`SystemClock.elapsedRealtime`). La base es
+         * de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
+         * registro por base, así que la guarda quien la construye (`MotorDelProceso`). Task 4: [compuerta] es sólo para pruebas
+         * (ver [Compuerta]); producción no la pasa. DP3: [alAnotar] corre dentro de la transacción de `anotar` de cada venta, antes
+         * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`.
+         */
+        public fun sobre(
+            db: RoomDatabase,
+            dao: LibretaDao,
+            compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
+            alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
+        ): Libreta = Libreta(
+            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, cierraLaBase = false, compuerta, alAnotar,
+        )
+
+        /**
          * Una por archivo en todo el proceso: un segundo `abrir` del mismo archivo regresa LA MISMA (y su `ahora`). El directorio
          * sale de `applicationContext` (Codex r1 #7): otro `Context` (p. ej. de almacenamiento protegido) no abre otra libreta.
          */
-        internal fun abrir(context: Context, nombre: String, ahora: () -> Long = SystemClock::elapsedRealtime): Libreta {
+        internal fun abrir(context: Context, nombre: String, ahora: () -> Long = SystemClock::elapsedRealtime): Libreta =
+            abrirUna(context, nombre, ahora, SIN_COMPUERTA)
+
+        /**
+         * Task 10 (C4, §8.4): SÓLO el laboratorio (`:motorlab`), para parar la PAX en cada compuerta (ver [Compuerta]). Es el [abrir]
+         * de arriba con su [compuerta]; producción no lo llama, y sin él la compuerta es la que no hace nada. Si ese archivo ya
+         * estaba abierto con otra compuerta, truena: regresar la de antes daría una libreta que no para.
+         */
+        public fun abrir(context: Context, nombre: String, compuerta: (Compuerta, String) -> Unit): Libreta =
+            abrirUna(context, nombre, SystemClock::elapsedRealtime, compuerta).also {
+                check(it.compuerta === compuerta) { "la libreta ya estaba abierta con otra compuerta" }
+            }
+
+        private fun abrirUna(context: Context, nombre: String, ahora: () -> Long, compuerta: (Compuerta, String) -> Unit): Libreta {
             val archivo = File(context.applicationContext.noBackupFilesDir, nombre)
             return synchronized(ABIERTAS) {
-                ABIERTAS.getOrPut(archivo.canonicalPath) { Libreta(LibretaDatabase.constructor(context, archivo).build(), ahora) }
+                ABIERTAS.getOrPut(archivo.canonicalPath) {
+                    Libreta(LibretaDatabase.constructor(context, archivo).build(), ahora, compuerta = compuerta)
+                }
             }
         }
     }

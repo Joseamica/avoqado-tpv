@@ -87,6 +87,9 @@ class SocketManager @Inject constructor(
     private val remotePaymentCoordinator: RemotePaymentCoordinator,
     /** Checkpoint 2 · N2: el aviso S5 se aplica DURABLE en la libreta (libreta + bandeja en una transacción) antes de la pantalla. */
     private val paymentAttemptLedger: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger,
+    /** Task 16 (C15): la evidencia del aviso S5 va a la tabla donde vive el folio (`intentos` o `payment_attempts`). */
+    /** Sin valor por omisión a propósito: un armado que no la pase (como `SocketModule`) no compila. */
+    private val evidenciaEnElFolio: com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio,
 ) {
 
     // ========================================
@@ -1722,8 +1725,12 @@ class SocketManager @Inject constructor(
                 // (El scope del socket nunca se cancela; el tramo es defensivo.)
                 val r = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     // Codex r15 (P1): sin la marca, el veredicto NO se guarda — lo retoma la consulta siguiente, que sí puede protegerlo.
-                    if (paymentAttemptLedger.marcarEvidenciaPositivaDelServidor(venueId, attemptId).isFailure) null
-                    else paymentAttemptLedger.aplicarVeredictoDelServidor(veredicto).getOrNull()
+                    // Task 16 (C15): un folio del motor guarda la evidencia (con su pago) en `intentos` y no lleva veredicto aquí.
+                    when (val d = evidenciaEnElFolio.marcar(venueId, attemptId, paymentId, System.currentTimeMillis())) {
+                        is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.Motor -> null
+                        is com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio.Destino.App ->
+                            if (d.marca.isFailure) null else paymentAttemptLedger.aplicarVeredictoDelServidor(veredicto).getOrNull()
+                    }
                 }
                 r?.bandejaResueltaJson?.let(::emitPersistedTerminalPaymentResult)
                 val liga = data.optJSONObject("receipt")

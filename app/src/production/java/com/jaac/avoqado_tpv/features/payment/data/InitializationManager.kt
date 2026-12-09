@@ -13,6 +13,8 @@ import com.example.clean_lib_services.shared.initializer.domain.use_case.insert_
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.TerminalConfig
 import com.jaac.avoqado_tpv.core.util.CriticalNetworkOperationManager
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.LectorDelProceso
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,7 +58,8 @@ class InitializationManager @Inject constructor(
     private val initializerUseCase: InitializerUseCase,
     private val insertInitUseCase: InsertInitUseCase,
     private val getInitDataUseCase: GetInitDataUseCase,
-    private val criticalNetworkOperationManager: CriticalNetworkOperationManager
+    private val criticalNetworkOperationManager: CriticalNetworkOperationManager,
+    private val lectorDelProceso: LectorDelProceso,
 ) {
 
     // D15: el lector se repara en el siguiente intento, con enfriamiento. En memoria a propósito: reiniciar la app ya reinicializa.
@@ -80,6 +84,19 @@ class InitializationManager @Inject constructor(
      */
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    /** Dirección B (v4, Task 7 punto 6): en un proceso cuyo lector es del motor, el SDK de Blumon no arranca. */
+    fun lectorDelMotor(): Boolean = lectorDelProceso.dueno == DuenoDelLector.MOTOR
+
+    private val avisoDelMotor = AtomicBoolean(false)
+
+    /** La compuerta: con el lector del motor, «listo» sin tocar el SDK ni el sello (el mismo patrón que `ENABLE_BLUMON_INIT = false`). */
+    private fun compuertaDelMotor(): Result<Unit>? {
+        if (!lectorDelMotor()) return null
+        if (avisoDelMotor.compareAndSet(false, true)) Timber.i("🔐 [InitializationManager] el lector es del motor: no se inicia el SDK")
+        _isInitialized.value = true
+        return Result.success(Unit)
+    }
 
     /**
      * Mutex to prevent concurrent initialization attempts
@@ -115,6 +132,7 @@ class InitializationManager @Inject constructor(
      * @return Result.failure if initialization fails
      */
     suspend fun ensureInitialized(defaultMerchantPosId: String? = null): Result<Unit> {
+        compuertaDelMotor()?.let { return it }
         if (!com.jaac.avoqado_tpv.BuildConfig.ENABLE_BLUMON_INIT) {
             if (!_isInitialized.value) {
                 Timber.w("🧪 [InitializationManager] Blumon initialization disabled for this flavor")
@@ -204,6 +222,7 @@ class InitializationManager @Inject constructor(
      * @return Result.failure if initialization fails
      */
     suspend fun awaitInitialization(antesDeUsarElLector: Boolean = false): Result<Unit> {
+        compuertaDelMotor()?.let { return it }
         // D15 (Codex r1 #1): sólo quien está por usar el lector para SU operación gasta la marca; nadie más la toca.
         if (antesDeUsarElLector) repararElLectorSiToca()
         if (_isInitialized.value) {
@@ -544,6 +563,7 @@ class InitializationManager @Inject constructor(
      *                      This follows the same pattern as PaymentViewModel.performOnlineAuthorization().
      */
     suspend fun forceReinitialize(merchantPosId: String? = null): Result<Unit> {
+        compuertaDelMotor()?.let { return it }
         if (!com.jaac.avoqado_tpv.BuildConfig.ENABLE_BLUMON_INIT) {
             _isInitialized.value = true
             Timber.w("🧪 [InitializationManager] forceReinitialize skipped (Blumon disabled for this flavor)")

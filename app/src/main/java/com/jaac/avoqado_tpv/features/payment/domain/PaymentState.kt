@@ -381,7 +381,9 @@ sealed class PaymentState {
         // El vigilante NUNCA cancela la autorizacion, solo publica este aviso.
         val watchdogLevel: AuthWatchdogLevel = AuthWatchdogLevel.NONE,
         // D96: el cobro que se está registrando es en EFECTIVO; la barra dice «Pago en Efectivo», no «Pago con Tarjeta».
-        val esEfectivo: Boolean = false
+        val esEfectivo: Boolean = false,
+        // 9e r5b: todavía no se pidió la tarjeta (el motor espera el reverso de la venta anterior): «Cancelar» desde el inicio.
+        val cancelable: Boolean = false
     ) : PaymentState()
     data class Success(
         val authCode: String,

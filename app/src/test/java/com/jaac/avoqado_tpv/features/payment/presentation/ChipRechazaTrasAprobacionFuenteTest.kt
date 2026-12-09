@@ -69,7 +69,8 @@ class ChipRechazaTrasAprobacionFuenteTest {
     fun `el menos 11 tras el aprobado sigue el camino del cobro en las dos variantes, los demas fallos la duda`() {
         for ((nombre, archivo) in variantes) {
             val fuente = archivo.readText()
-            val tramo = entre(fuente, "val completeResult = completeEmvTransUseCase.run(completeParams)", "handlePaymentSuccess(", nombre)
+            // Ronda 1, A (SDK propio): el éxito de hoy vive en `pintarCobroAprobado`; el tramo termina en la llamada del chip.
+            val tramo = entre(fuente, "val completeResult = completeEmvTransUseCase.run(completeParams)", "pintarCobroAprobado(", nombre)
 
             val regla = "val elCargoSeQueda = completeResult.isLeft && sessionSnapshot.mode != PaymentMode.REFUND &&\n" +
                 "                        com.jaac.avoqado_tpv.features.payment.domain.CierreDelChip.elCargoSeQueda(completeResult.leftValue(), emvCodeForKernel)"
@@ -85,9 +86,16 @@ class ChipRechazaTrasAprobacionFuenteTest {
             val despues = tramo.substring(tramo.indexOf("REGRESÓ con éxito"))
             val fin = despues.indexOf("marcarFinDelSdk(preparationAttemptId)")
             assertTrue("[$nombre] tras el −11 no se marca el fin del SDK", fin >= 0)
-            assertTrue("[$nombre] tras el −11 no se publica el éxito", despues.indexOf("_state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(") > fin)
-            // Codex d5-minimo código r1 #5: nada sale del flujo entre el cierre y el registro (el tramo termina justo en `handlePaymentSuccess(`).
+            // El tramo termina en la llamada del CHIP (no en otra) y esa función publica el éxito y luego registra, sin salir antes.
+            val llamada = entre(fuente.substring(fuente.indexOf(tramo) + tramo.length), "pintarCobroAprobado(", ")\n", nombre)
+            assertTrue("[$nombre] el tramo no termina en la llamada del chip", llamada.contains("entryMode = CardEntryMode.CHIP,"))
+            val exito = entre(fuente, "private fun pintarCobroAprobado(", "\n    }\n", nombre)
+            val publica = exito.indexOf("_state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(")
+            assertTrue("[$nombre] tras el −11 no se publica el éxito", publica >= 0 && exito.indexOf("handlePaymentSuccess(") > publica)
+            // Codex d5-minimo código r1 #5: nada sale del flujo entre el cierre y el registro (el tramo termina justo en
+            // `pintarCobroAprobado(`, y esa función no sale antes de `handlePaymentSuccess(`).
             assertFalse("[$nombre] algo sale del flujo antes de registrar el cobro", despues.contains("return@launch"))
+            assertFalse("[$nombre] pintarCobroAprobado sale antes de registrar el cobro", exito.contains("return"))
             // Codex código r2 #2: y entre el cierre de la duda y ese camino no cabe nada (una salida ahí sólo la alcanzaría el −11).
             assertTrue("[$nombre] hay código entre el final de la duda y el camino del cobro", tramo.contains(
                 "                        showUnresolvedAuthorization()\n                        return@launch\n                    }\n" +

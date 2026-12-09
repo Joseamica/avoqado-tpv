@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.core.util.CuidV1
 import com.jaac.avoqado_tpv.features.shift.data.dto.LocalCloseShiftRequest
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
+import com.jaac.avoqado_tpv.features.shift.domain.aprobadasQueSeRegistranSolas
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftSummary
 import kotlinx.coroutines.ensureActive
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -830,7 +831,7 @@ class ShiftRepository(
     ): Result<LocalShiftSessionEntity> = resultadoLocal {
         val count = conteoLocal(action, countedCash)
         val authority = autoridadLocal(venueId, "tpv-shifts:close")
-        database.withTransaction {
+        try { database.withTransaction {
             verificarAutoridad(authority, "tpv-shifts:close")
             val dao = database.localShiftSessionDao()
             val original = dao.leer(venueId, localSessionId) ?: error("No se encontró la caja guardada en este aparato.")
@@ -842,9 +843,7 @@ class ShiftRepository(
             // PENDING/SYNCING de la cola ya representa el dinero. Una ejecución todavía capaz de autorizar no.
             val intentos = dao.intentosSinRepresentar(venueId, localSessionId)
             val remotas = dao.ejecucionesRemotas(venueId, localSessionId)
-            check(intentos == 0 && remotas == 0) {
-                com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(intentos, remotas, sinRespuesta)
-            }
+            if (intentos != 0 || remotas != 0) throw CierreBloqueado(intentos, remotas)
             val id = CuidV1.next()
             val now = System.currentTimeMillis()
             val closedAt = java.time.Instant.ofEpochMilli(now).toString()
@@ -856,8 +855,33 @@ class ShiftRepository(
             val saved = dao.leer(venueId, localSessionId) ?: error("No se pudo releer el cierre guardado.")
             verificarAutoridad(authority, "tpv-shifts:close")
             saved
+        } } catch (bloqueado: CierreBloqueado) {
+            // 9e #4c: las aprobadas sin registrar siguen bloqueando, pero con su propio texto (no están en duda). 9e r5a (AJENO de
+            // Codex r5): bloquea el COUNT de arriba; las candidatas y su JSON sólo se leen aquí, fuera de la transacción, con
+            // conexión y sólo para elegir el texto (sin conexión el texto es el mismo con o sin ellas).
+            // Task 11 (DP4): los aprobados del motor sin registrar cuentan igual, con el mismo texto. Task 16 (rutas A4/A5): los que
+            // el registrador ya no puede registrar solo (contexto inválido o atorados) dicen que se avise al gerente o a soporte.
+            val delMotor = if (sinRespuesta || bloqueado.intentos == 0) emptyList()
+                else database.localShiftSessionDao().aprobadasDelMotorSinRegistrar(venueId, localSessionId)
+            // r7: la compuerta del registro exige apertura CONFIRMED y la pasada sólo reintenta PENDING/SYNCING: con la apertura en REVIEW
+            // (o ilegible) ningún folio del motor de esta caja se registra solo, aunque su fila lo parezca.
+            val aperturaViva = delMotor.isEmpty() ||
+                database.localShiftSessionDao().leer(venueId, localSessionId)?.openingStatus in listOf("CONFIRMED", "PENDING", "SYNCING")
+            val seRegistraSola = { f: com.avoqado.cobropropio.libreta.IntentoEntity ->
+                aperturaViva && com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraSolaDelMotor(f) }
+            val aprobadas = if (sinRespuesta || bloqueado.intentos == 0) 0
+                else (database.localShiftSessionDao().aprobadasQueSeRegistranSolas(venueId, localSessionId) +
+                    delMotor.count(seRegistraSola))
+                    .coerceAtMost(bloqueado.intentos)
+            val atoradas = delMotor.count { !seRegistraSola(it) }
+                .coerceAtMost(bloqueado.intentos - aprobadas)
+            error(com.jaac.avoqado_tpv.features.shift.domain.textoDelCierreBloqueado(
+                bloqueado.intentos - aprobadas - atoradas, bloqueado.remotas, sinRespuesta, aprobadas, atoradas))
         }
     }
+
+    /** El cierre no se guarda: lo que lo bloqueó, para elegir el texto fuera de la transacción. */
+    private class CierreBloqueado(val intentos: Int, val remotas: Int) : Exception()
 
     /** Base transaccional para T0; NO sustituye las guardas del SDK ni admite sus callbacks ya aceptados. */
     suspend fun <T> guardarNuevaObligacionDeCaja(

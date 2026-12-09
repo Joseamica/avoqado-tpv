@@ -103,20 +103,7 @@ class FastPaymentRecorder @Inject constructor(
             Timber.i("      request.method = ${request.method}")
             Timber.i("      request.hasMerchantAccountId = ${!request.merchantAccountId.isNullOrBlank()}")
             Timber.i("═══════════════════════════════════════════════════════════")
-
-            // 🔍 DEBUG: Manually serialize to JSON to see exactly what Gson produces
-            try {
-                val gson = com.google.gson.GsonBuilder().create()
-                val jsonBody = gson.toJson(request)
-                Timber.i("═══════════════════════════════════════════════════════════")
-                Timber.i("🔍 DEBUG TRACE - Gson Serialization Result")
-                Timber.i("   STEP 3 - JSON body to be sent:")
-                Timber.i("      $jsonBody")
-                Timber.i("   Contains 'blumonOperationNumber'? ${jsonBody.contains("blumonOperationNumber")}")
-                Timber.i("═══════════════════════════════════════════════════════════")
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to serialize request for debug logging")
-            }
+            // Nunca el cuerpo de la petición: lleva el `maskedPan` (Task 7, `FastSinTarjetaEnElLogTest`).
 
             val resolvedShift = if (context.shiftMembership == "MANAGED")
                 (shiftReplayGate ?: throw com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException()).reference(context, referenceNumber)

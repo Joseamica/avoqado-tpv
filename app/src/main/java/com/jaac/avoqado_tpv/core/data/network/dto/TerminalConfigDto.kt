@@ -98,6 +98,14 @@ data class TerminalConfigData(
      */
     @SerializedName("cashReconciliationEnabled")
     val cashReconciliationEnabled: Boolean? = null,
+
+    /**
+     * La manda el SERVIDOR sólo con el apagador de ESTA terminal y el freno general encendidos
+     * (motor propio de cobro con tarjeta). Ausente = el SDK de Blumon de siempre. Nunca se
+     * guarda ni viaja en el PUT de ajustes.
+     */
+    @SerializedName("inHouseSdkEnabled")
+    val inHouseSdkEnabled: Boolean? = null,
 )
 
 /**

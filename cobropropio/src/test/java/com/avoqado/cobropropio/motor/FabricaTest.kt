@@ -2,17 +2,28 @@ package com.avoqado.cobropropio.motor
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Identidad
+import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.libreta.ContadorEntity
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
 import com.avoqado.cobropropio.servidor.ReversoDelServidorHttp
@@ -33,6 +44,16 @@ import java.io.File
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
 
+/** El DAO de la base ajena: el de la libreta, con un nombre propio para que Room no repita `LibretaDao_Impl`. */
+@Dao
+interface DaoDeLaBaseAjena : LibretaDao
+
+/** Una base que NO es la de la libreta: trae sus dos tablas, como la base de la app. */
+@Database(entities = [IntentoEntity::class, ContadorEntity::class], version = 1, exportSchema = false)
+abstract class BaseAjenaDePrueba : RoomDatabase() {
+    abstract fun dao(): DaoDeLaBaseAjena
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
 @ConscryptMode(ConscryptMode.Mode.OFF)
@@ -43,7 +64,8 @@ class FabricaTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val identidad = Identidad("COMERCIO DE PRUEBA", "9001", "0000000000", "90001", "A910S", "1", Ambiente.SANDBOX)
     private val lector = object : LectorDeTarjeta {
-        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Vencida
+        override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) = ResultadoDeLectura.Vencida(CierreDelLector.ACREDITADO)
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
     private val red = object : Red {
         override fun hayRed() = true
@@ -61,9 +83,10 @@ class FabricaTest {
         ambiente: Ambiente = Ambiente.SANDBOX,
         url: String = "https://api.ejemplo.invalid/",
         pinner: CertificatePinner? = null,
+        libreta: Libreta? = null,
     ) = crearMotorDeCobro(
         contexto, identidad.copy(ambiente = ambiente), lector, red, CredencialDelCliente("usuario-de-prueba", "clave-de-prueba"),
-        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"),
+        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta,
     )
 
     @After fun cerrar() = Libreta.abrir(context).cerrar()
@@ -118,6 +141,48 @@ class FabricaTest {
         assertEquals("ninguna rechazada tocó la base", 0, accesos)
         crear(contexto = contando)
         assertTrue("la que sí se arma abre la libreta por ese contexto", accesos > 0)
+    }
+
+    /**
+     * Revisión M3 de la tarea 3 (la costura de la tarea 5): la libreta que llega ([Libreta.sobre], en la base de la app) es la
+     * del motor y la de su cola, y la fábrica no abre `cobro_propio.db`: cero accesos a la base o a su directorio, como en C2.
+     */
+    @Test fun `la fabrica usa la libreta que recibe y no abre la suya`() {
+        val base = Room.inMemoryDatabaseBuilder(context, BaseAjenaDePrueba::class.java).allowMainThreadQueries().build()
+        try {
+            val x = Libreta.sobre(base, base.dao())
+            var accesos = 0
+            val contando = object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = context.applicationContext.also { accesos++ }
+                override fun getNoBackupFilesDir(): File = context.noBackupFilesDir.also { accesos++ }
+                override fun getDatabasePath(name: String): File = context.getDatabasePath(name).also { accesos++ }
+            }
+            val m = crear(contexto = contando, libreta = x)
+            assertSame(x, m.libreta)
+            assertSame("la cola escribe en la misma libreta", x, m.cola.campo("libreta"))
+            assertEquals("no abrió cobro_propio.db", 0, accesos)
+        } finally {
+            base.close()
+        }
+    }
+
+    // Task 17 fix 1: vuelve de LibretaAlTerminarTest sin el gancho. `sobre` no es dueña de la base de la app.
+    @Test fun `sobre no cierra la base ajena`() {
+        val base = Room.inMemoryDatabaseBuilder(context, BaseAjenaDePrueba::class.java).allowMainThreadQueries().build()
+        try {
+            val l = Libreta.sobre(base, base.dao())
+            val v = IntentoEntity(
+                attemptId = AttemptId.nuevo().valor, operacion = Operacion.VENTA, venueId = "venue-1", importeCentavos = 12_300,
+                vinculado = true, posId = "4321", serieBlumon = "SERIE00099", ambiente = Ambiente.SANDBOX, versionSdk = "fase3",
+                origen = Origen.VINCULADO_AL_POS,
+            )
+            assertTrue(l.anotar(v))
+            l.cerrar()
+            assertTrue("la base de la app sigue abierta", base.isOpen)
+            assertEquals(EstadoDelIntento.ANOTADO, base.dao().buscar(v.attemptId)!!.estado)
+        } finally {
+            base.close()
+        }
     }
 
     /**

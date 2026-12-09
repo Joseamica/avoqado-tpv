@@ -52,7 +52,7 @@ import javax.crypto.Cipher
  * del TLS. Del cuerpo sólo lee, sin guardarlo, lo que necesita para contestar (la `reference`, el importe, `sendReverse` y lo de
  * la sesión). Sólo atiende POST: otro verbo da 405.
  */
-internal class BlumonSimuladoDispatcher(
+public class BlumonSimuladoDispatcher(
     private val identidad: Identidad,
     private val token: String,
     private val ipek: ByteArray,
@@ -82,6 +82,18 @@ internal class BlumonSimuladoDispatcher(
 
     /** Peticiones con otro verbo que POST: se contestan 405 y se cuentan aquí. */
     val verbosIncorrectos = AtomicInteger()
+
+    /**
+     * Task 8 (invariante 3): corre con el folio de cada venta que llega, ANTES de registrarla y de contestarla (hilo del
+     * servidor simulado). La prueba lee ahí lo que ya quedó en el disco del lado de la terminal.
+     */
+    @Volatile var alRecibirVenta: (folio: String) -> Unit = {}
+
+    /**
+     * Task 15: corre con el folio de cada reverso que llega, con su cuerpo ya leído y ANTES de contestarlo (hilo del servidor
+     * simulado). Una prueba lo detiene aquí para tener la vuelta en vuelo ya en lectura, donde su vigía del cuerpo ya no corta.
+     */
+    @Volatile var antesDeContestarReverso: (folio: String) -> Unit = {}
 
     /** Las peticiones a [ruta] (de [id], si se da). [CANCELACION] cuenta las de cualquier folio. */
     fun pedidas(ruta: String, id: AttemptId? = null) = registro.value.filter { it.de(ruta, id) }
@@ -118,6 +130,8 @@ internal class BlumonSimuladoDispatcher(
             ruta == PREFLIGHT -> pedido?.get("operationNumber")?.asLong?.let(ventas::get)?.escenario
             else -> ventaDelFolio?.escenario
         }
+        if (ruta == VENTA && reference != null) alRecibirVenta(reference)
+        if (ruta == REVERSO && reference != null) antesDeContestarReverso(reference)
         registro.update { it + Pedida(ruta, reference, escenario) }
         return when {
             ruta == TOKEN -> json(JsonObject().apply { addProperty("access_token", token) })

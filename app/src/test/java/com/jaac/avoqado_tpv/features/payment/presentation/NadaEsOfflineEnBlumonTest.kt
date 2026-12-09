@@ -47,6 +47,9 @@ class NadaEsOfflineEnBlumonTest {
             assertFalse("[$nombre] el reembolso aprobado offline se anota sin Blumon — VISA $254 del 25-sep",
                 rama.contains("handleRefundSuccess("))
             assertFalse("[$nombre] el reembolso aprobado offline canta éxito sin Blumon", rama.contains("PaymentState.Success("))
+            // Ronda 1, A (SDK propio): el «Cobrado» de hoy sale por `pintarCobroAprobado` (publica el éxito y registra un cobro).
+            assertFalse("[$nombre] el reembolso aprobado offline pinta «Cobrado» y registra un cobro por pintarCobroAprobado sin Blumon",
+                rama.contains("pintarCobroAprobado("))
         }
     }
 
@@ -59,6 +62,10 @@ class NadaEsOfflineEnBlumonTest {
             assertTrue("[$nombre] la venta aprobada offline no va a Blumon", rama.contains("processContactlessOnlineAuthorization("))
             assertFalse("[$nombre] la venta aprobada offline se anota sin que Blumon la cobre", rama.contains("handlePaymentSuccess("))
             assertFalse("[$nombre] la venta aprobada offline canta éxito sin Blumon", rama.contains("PaymentState.Success("))
+            // Ronda 1, A (SDK propio): el éxito de hoy vive en `pintarCobroAprobado`, que publica y llama a `handlePaymentSuccess`
+            // adentro: las dos prohibiciones de arriba no verían esa llamada aquí.
+            assertFalse("[$nombre] la venta aprobada offline pinta «Cobrado» y se anota por pintarCobroAprobado sin que Blumon la cobre",
+                rama.contains("pintarCobroAprobado("))
         }
     }
 

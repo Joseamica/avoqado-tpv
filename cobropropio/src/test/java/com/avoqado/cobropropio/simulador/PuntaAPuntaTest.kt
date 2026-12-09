@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -35,6 +36,7 @@ import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.Solicitud
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
@@ -48,6 +50,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.OrigenDeLaAprobacion
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
+import com.avoqado.cobropropio.motor.EjecutorQueMuere
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.Relojes
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
@@ -55,6 +58,7 @@ import com.avoqado.cobropropio.privacidad.Enmascarar
 import com.avoqado.cobropropio.privacidad.HuellaHmac
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -78,6 +82,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.job
@@ -120,7 +125,6 @@ import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
 import javax.crypto.spec.SecretKeySpec
-import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -133,7 +137,9 @@ import kotlin.time.Duration.Companion.seconds
  * El tiempo del MOTOR es virtual y sólo avanza cuando la prueba lo dice ([Mundo.avanzarA]): `ahora` y cada `delay` o
  * `withTimeout` del motor salen del mismo `TestCoroutineScheduler`, mientras la red, Room y OkHttp corren en hilos de verdad.
  * Ningún plazo DEL MOTOR vence por lentitud de la máquina: un silencio vence sólo cuando la prueba avanza el reloj, después de
- * una barrera (la petición ya llegó al simulador). OkHttp, en cambio, aplica sus propios límites con reloj de pared
+ * una barrera (la petición ya llegó al simulador). Task 15: la venta ya no tiene reloj en el motor; su silencio lo cortan los
+ * vigías de `EnvioUnico` en su `lecturaHasta`, y aquí esos vigías corren en el mismo reloj virtual (el `fondo` de cada
+ * proceso). OkHttp, en cambio, aplica sus propios límites con reloj de pared
  * (`readTimeout`, `writeTimeout` y `callTimeout` de `EnvioUnico`, del largo del plazo del motor: 10–45 s reales). Si la máquina
  * va tan lenta que una petición retenida o detenida pasa de ese límite antes de que la prueba la suelte, la llamada termina
  * en `SinRespuesta` y el desenlace o una barrera cambian: la prueba FALLA, nunca da un verde falso. Las barreras tienen un tope
@@ -306,67 +312,6 @@ class PuntaAPuntaTest {
         reversadaYAcusada(s, reversos = 3)
     }
 
-    /**
-     * 50: el aprobado llega después de los 15 s pero ANTES del arbitraje. La compuerta del `io` retiene el arbitraje (la primera
-     * escritura después del plazo) hasta que el aprobado tardío quedó guardado; entonces el arbitraje lo encuentra y se queda.
-     */
-    @Test(timeout = T) fun `50 aprobado tardio antes del arbitraje da Aprobado sin reversar`() = tardioAntesDelArbitraje()
-
-    private fun tardioAntesDelArbitraje() = prueba(Ambiente.PRODUCCION) {
-        val s = venta(50)
-        val eventos = cobrar(s)
-        llego(VENTA, s.id)
-        io.retenerLaSiguiente()
-        avanzarA(t0(s.id) + relojes.esperaRespuesta)
-        barrera("el arbitraje llega a la compuerta", io.retuvo)
-        val guardado = CompletableDeferred<Unit>()
-        actual.ganchos["guardarAprobacion"] = { guardado.complete(Unit) }
-        blumonSim.ventaTardia.complete(Unit)
-        barrera("el aprobado tardío se guarda", guardado)
-        io.soltar()
-        val op = requireNotNull(blumonSim.folioDe(s.id))
-        assertEquals(inicio(s) + RevisandoConElBanco + aprobadoVisa(op), esperar(eventos))
-        val f = fila(s.id)
-        assertEquals(EstadoDelIntento.APROBADO, f.estado)
-        assertEquals(OrigenDeLaAprobacion.BANCO, f.origenDeLaAprobacion)
-        assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
-        sinReversoNiServidor()
-    }
-
-    /**
-     * 55: el aprobado llega DESPUÉS del arbitraje (se suelta cuando el POST del reverso está por escribirse, en el gancho del
-     * transporte) y sólo se guarda como evidencia. El reverso se escribe cuando la escritura de esa evidencia ya corre (el
-     * gancho de la libreta va DENTRO de su transacción, antes del commit); lo que el motor escribe después del reverso espera a
-     * ese commit, así que al terminar la evidencia ya está en la fila.
-     */
-    @Test(timeout = T) fun `55 aprobado tardio despues del arbitraje solo se guarda y reversa`() = tardioDespuesDelArbitraje()
-
-    private fun tardioDespuesDelArbitraje() = prueba(Ambiente.PRODUCCION) {
-        val s = venta(55)
-        val guardado = CompletableDeferred<Unit>()
-        actual.ganchos["guardarAprobacion"] = { guardado.complete(Unit) }
-        val vencio = AtomicBoolean(false)
-        val pendiente = cobrar(s)
-        llego(VENTA, s.id) // la venta ya se escribió: la siguiente escritura del transporte es la del reverso
-        val primera = AtomicBoolean(true)
-        envio.ganchoAntesDeEscribir = {
-            if (primera.compareAndSet(true, false)) {
-                blumonSim.ventaTardia.complete(Unit)
-                if (runBlocking { withTimeoutOrNull(BARRERA) { guardado.await() } } == null) vencio.set(true)
-            }
-        }
-        avanzarA(t0(s.id) + relojes.esperaRespuesta)
-        val eventos = esperar(pendiente)
-        assertFalse("la barrera «el aprobado tardío se guarda» venció a los $BARRERA ms y el reverso salió sin ella", vencio.get())
-        assertEquals(inicio(s) + RevisandoConElBanco + NoSeCobro, eventos)
-        assertTrue(eventos.none { it is Aprobado })
-        val f = fila(s.id)
-        assertEquals(blumonSim.folioDe(s.id), f.evidenciaTardiaOperacion)
-        assertEquals(AUTORIZACION, f.evidenciaTardiaAutorizacion)
-        assertNull(f.operationNumber)
-        reversadaYAcusada(s)
-    }
-
     @Test(timeout = T) fun `70 reverso sin respuesta y luego TX_007 deja por confirmar y reporta PUDO_ENTRAR`() = reversoSinRespuesta()
 
     private fun reversoSinRespuesta() = prueba(Ambiente.PRODUCCION) {
@@ -512,7 +457,7 @@ class PuntaAPuntaTest {
 
     /**
      * Dos colectores del mismo folio nuevo a la vez: la lectura de la tarjeta espera a que los DOS hayan visto `Iniciado`, así
-     * que los dos ven la historia completa del mismo intento. Después, otro `cobrar` sólo consulta la lápida.
+     * que los dos ven la historia completa del mismo intento. Después, otro `cobrar` sólo consulta su fila.
      */
     @Test(timeout = T) fun `una sola venta por intento`() = unaSolaVentaPorIntento()
 
@@ -538,14 +483,16 @@ class PuntaAPuntaTest {
 
     /**
      * La barrera va en el `SocketConPlazo` (su gancho antes de cada `write`), DESPUÉS del chequeo con que arranca el transporte:
-     * el POST del reverso ya pasó `noEmpezarDespuesDe` y se detiene dentro del socket. Mientras, la venta retenida contesta (sólo
-     * queda como evidencia tardía) y su llamada termina: cuando se mide, no hay otro envío en vuelo que pise el contador. El
-     * techo vence con el reverso detenido; al soltarlo, el socket revisa el plazo y no escribe ni un byte de la petición (ni
-     * headers ni cuerpo). Con estos relojes nada más vence entre el plazo de la venta y el techo.
+     * el POST del reverso ya pasó el chequeo de `primerByteAntesDe` y se detiene dentro del socket. La venta retenida ya terminó
+     * (Task 15: el vigía del transporte la cortó en su `lecturaHasta` virtual y nunca se lee): cuando se mide, no hay otro envío
+     * en vuelo que pise el contador. El techo vence con el reverso detenido (la vuelta puede escribir hasta el techo, así que su
+     * vigía corta justo ahí, con cero bytes y el primer byte vencido); al soltarlo, el socket no escribe ni un byte de la
+     * petición (ni headers ni cuerpo). Con estos relojes nada más vence entre el plazo de la venta y el techo.
      */
     @Test(timeout = T) fun `bloqueo despues del chequeo del transporte no escribe`() = bloqueoDespuesDelChequeo()
 
-    private fun bloqueoDespuesDelChequeo() = prueba(Ambiente.PRODUCCION, RELOJES.copy(esperaReverso = 40_000, peorCasoCajera = 60_000)) {
+    private fun bloqueoDespuesDelChequeo() =
+        prueba(Ambiente.PRODUCCION, RELOJES.copy(esperaReverso = 40_000, peorCasoCajera = 60_000, envioVuelta = 40_000)) {
         val s = venta(55)
         val eventos = cobrar(s)
         llego(VENTA, s.id)
@@ -559,12 +506,8 @@ class PuntaAPuntaTest {
             }
         }
         val t0 = t0(s.id)
-        avanzarA(t0 + relojes.esperaRespuesta) // la venta calla: el arbitraje y el POST del reverso
+        avanzarA(t0 + relojes.esperaRespuesta) // la venta calla: el transporte la corta, el arbitraje y el POST del reverso
         assertEquals("pasó el chequeo y aún no escribe", 0L, barrera("el reverso se detiene en el socket", enElSocket))
-        val guardado = CompletableDeferred<Unit>()
-        actual.ganchos["guardarAprobacion"] = { guardado.complete(Unit) }
-        blumonSim.ventaTardia.complete(Unit)
-        barrera("la venta retenida termina", guardado)
         assertTrue("control: el contador sí mide (la venta escribió su petición)", envio.bytesDelUltimoEnvio > 0)
         avanzarA(t0 + relojes.techoDelReverso) // el techo vence con el POST detenido dentro del socket
         soltar.complete(Unit)
@@ -580,7 +523,7 @@ class PuntaAPuntaTest {
         assertEquals(EstadoDelReverso.NO_CONCLUYENTE, f.reverso)
         assertFalse(f.pudoEntrar)
         assertEquals(EstadoDelReporte.NO_APLICA, f.reporte)
-        assertEquals(blumonSim.folioDe(s.id), f.evidenciaTardiaOperacion)
+        assertNull("la venta retenida nunca se lee", f.evidenciaTardiaOperacion)
         assertTrue(servidorSim.pedidas(RESULTADO).isEmpty())
     }
 
@@ -648,7 +591,7 @@ class PuntaAPuntaTest {
         get() = listOf(
             ::aprobado, ::rechazo05, ::parcial, ::codigo68, ::simulationTrue, ::aprobadoSinEco, ::aprobadoConError,
             ::aprobadoConErrorSuelto, ::rechazoConDatos, ::rechazoConHttpDeTransporte, ::silencioYReversada, ::reversadaSinEco,
-            ::silencioYTx007, ::rq006DosVeces, ::tardioAntesDelArbitraje, ::tardioDespuesDelArbitraje,
+            ::silencioYTx007, ::rq006DosVeces,
             ::reversoSinRespuesta, ::contradiccion, ::cancelacionExitosa, ::cancelacionNoPermitida, ::cancelacionSinRespuesta,
             ::cancelacionConEcoDeLaVenta, ::cancelacionConError, ::apagonAMediaVenta, ::unaSolaVentaPorIntento,
             ::bloqueoDespuesDelChequeo,
@@ -724,7 +667,7 @@ class PuntaAPuntaTest {
         }
         private val endpoints = Endpoints("https://localhost:${blumonHttp.port}/oauth/token", "https://localhost:${blumonHttp.port}/")
         private val archivo = File(carpeta.root, "${UUID.randomUUID()}.db")
-        val io = IoConCompuerta()
+        val io: CoroutineDispatcher = Dispatchers.IO
         private val excepciones = CopyOnWriteArrayList<Throwable>()
         private val motores = mutableListOf<Motor>()
 
@@ -732,18 +675,27 @@ class PuntaAPuntaTest {
         private val ventasPedidas = ConcurrentHashMap.newKeySet<String>()
         /** Bloque 1b · fila 11: un toque nuevo por venta, también tras reiniciar el proceso. */
         val toques = AtomicInteger()
-        var actual = Motor(Libreta.PROCESO_ID)
+        /** Task 5: el motor nace RECUPERANDO; el primero se arma aquí (los de [otroProceso] los arma la prueba con [recuperar]). */
+        var actual = Motor(Libreta.PROCESO_ID).also { m -> runBlocking { m.fondo.async { m.motor.recuperar() }.await() } }
         val envio get() = actual.envio
         val lector get() = actual.lector
 
         /** Un proceso: su `fondo`, su pila (transporte, cliente de Blumon, cliente del SERVIDOR y lector) y su libreta. */
         inner class Motor(proceso: String) {
+            /** Task 6: con el apagón ([apagar] con `muere`), nada de este proceso vuelve a correr, tampoco lo `NonCancellable`. */
+            private val ejecutor = EjecutorQueMuere(hilo)
             val fondo = CoroutineScope(
-                SupervisorJob() + hilo + CoroutineExceptionHandler { _, e -> excepciones += e; salidas += EXCEPCIONES to e.stackTraceToString() },
+                SupervisorJob() + ejecutor + CoroutineExceptionHandler { _, e -> excepciones += e; salidas += EXCEPCIONES to e.stackTraceToString() },
             )
-            val envio = EnvioUnico(endpoints, ahora, DEL_CLIENTE.trustManager, object : Dns {
-                override fun lookup(hostname: String) = listOf(LOCALHOST)
-            })
+            val envio = EnvioUnico(
+                endpoints, ahora, DEL_CLIENTE.trustManager,
+                object : Dns {
+                    override fun lookup(hostname: String) = listOf(LOCALHOST)
+                },
+            ) { enMs, accion -> // Task 15: los vigías de los plazos, en el reloj virtual de este proceso
+                val j = fondo.launch { delay(enMs); accion() }
+                ({ j.cancel() })
+            }
             val espia = Espia(ClienteBlumon(endpoints, envio, CREDENCIAL, identidad, SecureRandom())) { t, x -> salidas += t to x }
             private val servidor = ReversoDelServidorHttp(servidorHttp.baseLiteral(), JWT)
             val lector = LectorDePrueba(toques) { t, x -> salidas += t to x }
@@ -765,10 +717,19 @@ class PuntaAPuntaTest {
                 motores += this
             }
 
-            /** El proceso muere: su `fondo` se detiene, y lo que deja es la libreta (sus tablas y los bytes crudos de sus archivos). */
-            fun apagar() {
+            /**
+             * El proceso se detiene, y lo que deja es la libreta (sus tablas y los bytes crudos de sus archivos). Al cerrar la prueba,
+             * `fondo` se cancela y se espera. Task 6: con [muere] (el apagón) ya no se puede esperar, porque la venta corre en
+             * `NonCancellable` desde el paso 8 y terminaría con su red de verdad: el ejecutor muere y nada suyo vuelve a correr.
+             */
+            fun apagar(muere: Boolean = false) {
                 if (!db.isOpen) return
-                runBlocking { fondo.coroutineContext.job.cancelAndJoin() }
+                if (muere) {
+                    ejecutor.muerto = true
+                    fondo.coroutineContext.job.cancel()
+                } else {
+                    runBlocking { fondo.coroutineContext.job.cancelAndJoin() }
+                }
                 escucha.cancel()
                 salidas += TARDIAS to tardias.toString()
                 for (tabla in listOf("intentos", "contadores")) {
@@ -794,7 +755,7 @@ class PuntaAPuntaTest {
         }
 
         fun venta(centavos: Int, servidor: EscenarioDelServidor = EscenarioDelServidor.CONCEDE_Y_ACUSA): SolicitudDeVenta =
-            SolicitudDeVenta(folio(servidor), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS)
+            SolicitudDeVenta(folio(servidor), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS, tocadoEn = ahora()) // Task 14: el toque, en el reloj del motor
 
         fun cancelacionDe(s: SolicitudDeVenta) = SolicitudDeCancelacion(AttemptId.nuevo(), VENUE, s.id)
 
@@ -802,7 +763,7 @@ class PuntaAPuntaTest {
             salidas += EVENTOS to s.toString()
             ventasPedidas += s.id.valor
             val m = actual.motor
-            return actual.fondo.async { m.cobrar(s).onEach(alVer).toList() }
+            return actual.fondo.async { m.cobrar(s, Toque(s.id, s.tocadoEn)).onEach(alVer).toList() }
         }
 
         fun cancelar(c: SolicitudDeCancelacion): Deferred<List<EventoDeCobro>> {
@@ -813,7 +774,7 @@ class PuntaAPuntaTest {
 
         fun <T> esperar(d: Deferred<T>): T = runBlocking { d.await() }.also { salidas += EVENTOS to it.toString() }
 
-        /** Una venta que el motor aprobó, con su lápida ya puesta. */
+        /** Una venta que el motor aprobó y ya terminó. */
         fun ventaAprobada(centavos: Int): SolicitudDeVenta {
             val s = venta(centavos)
             val eventos = esperar(cobrar(s))
@@ -850,7 +811,7 @@ class PuntaAPuntaTest {
         fun esperarAlMotor() = runBlocking { actual.fondo.coroutineContext.job.children.toList().forEach { it.join() } }
 
         fun otroProceso(): Motor {
-            actual.apagar()
+            actual.apagar(muere = true)
             return Motor("proceso-tras-el-apagon").also { actual = it }
         }
 
@@ -916,13 +877,14 @@ class PuntaAPuntaTest {
                 CuerpoDeBlumon.desde(JsonObject().apply { campos.forEach { (k, v) -> addProperty(k, v) } })
             val portador = "Bearer $TOKEN"
             val respuestas = listOf(
-                e.post(endpoints.tokener, "Basic $BASIC", cuerpo(), 5.seconds, null),
+                e.post(endpoints.tokener, "Basic $BASIC", cuerpo(), 5.seconds, {}, e.hastaSuEspera(5.seconds)),
                 e.postFormulario(endpoints.tokener, "Basic $BASIC", mapOf("grant_type" to "password"), 5.seconds),
-                e.post(endpoints.core + "device/init", portador, cuerpo("serialNumber" to identidad.serieBlumon), 5.seconds, null),
-                e.post(endpoints.core + "device/getKey", portador, cuerpo("posId" to identidad.posId), 5.seconds, null),
+                e.post(endpoints.core + "device/init", portador, cuerpo("serialNumber" to identidad.serieBlumon), 5.seconds, {}, e.hastaSuEspera(5.seconds)),
+                e.post(endpoints.core + "device/getKey", portador, cuerpo("posId" to identidad.posId), 5.seconds, {}, e.hastaSuEspera(5.seconds)),
                 e.post(
                     endpoints.core + "device/initDukptKeys", portador,
-                    cuerpo("posId" to identidad.posId, "rsa" to BlumonSimuladoDispatcher.cifrarParaLlaves(ByteArray(16) { 7 })), 5.seconds, null,
+                    cuerpo("posId" to identidad.posId, "rsa" to BlumonSimuladoDispatcher.cifrarParaLlaves(ByteArray(16) { 7 })), 5.seconds, {},
+                    e.hastaSuEspera(5.seconds),
                 ),
             )
             assertTrue("la sonda recibió las cinco respuestas", respuestas.all { it is Respuesta.Http && it.codigo == 200 })
@@ -946,7 +908,6 @@ class PuntaAPuntaTest {
 
         fun cerrar() {
             blumonSim.soltarTodo()
-            io.soltar()
             motores.forEach { it.apagar() }
             blumonHttp.shutdown()
             servidorHttp.shutdown()
@@ -988,8 +949,11 @@ class PuntaAPuntaTest {
             val lectura = if (operacion == Operacion.VENTA) LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(toques.incrementAndGet())
             else LecturasDePrueba.visaPlasticoCancelacion(importeCentavos).con(tags = mapOf(0x9F36 to "0002"))
             // Para el barrido: lo que lleva la tarjeta (la lectura y su resultado) tampoco se imprime.
-            return ResultadoDeLectura.Leida(lectura).also { anotar(TO_STRING, lectura.toString()); anotar(TO_STRING, it.toString()) }
+            return ResultadoDeLectura.Leida(lectura, CierreDelLector.ACREDITADO)
+                .also { anotar(TO_STRING, lectura.toString()); anotar(TO_STRING, it.toString()) }
         }
+
+        override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }
 
     /**
@@ -1002,15 +966,15 @@ class PuntaAPuntaTest {
 
         override suspend fun iniciarSesion(espera: Duration) = d.iniciarSesion(espera).also { anotar(TO_STRING, it.toString()) }
 
-        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, noEmpezarDespuesDe: Long): Respuesta {
+        override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
             anotar(TO_STRING, sesion.toString())
             anotar(TO_STRING, cuerpo.toString())
-            return d.cobrar(sesion, cuerpo, espera, noEmpezarDespuesDe).also { anotar(RESPUESTAS, it.toString()) }
+            return d.cobrar(sesion, cuerpo, espera, limites).also { anotar(RESPUESTAS, it.toString()) }
         }
 
-        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, noEmpezarDespuesDe: Long, alLeer: (Respuesta) -> Unit): Respuesta {
+        override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
             anotar(TO_STRING, congelado.toString())
-            return d.reversar(congelado, espera, noEmpezarDespuesDe) { anotar(RESPUESTAS, it.toString()); alLeer(it) }
+            return d.reversar(congelado, espera, limites) { anotar(RESPUESTAS, it.toString()); alLeer(it) }
                 .also { anotar(RESPUESTAS, it.toString()) }
         }
 
@@ -1027,33 +991,6 @@ class PuntaAPuntaTest {
             anotar(TO_STRING, cuerpo.toString())
             return d.cancelar(sesion, operationNumber, cuerpo, espera) { anotar(RESPUESTAS, it.toString()); alLeer(it) }
                 .also { anotar(RESPUESTAS, it.toString()); cancelaciones += it }
-        }
-    }
-
-    /** El `io` de la libreta: `Dispatchers.IO`, con una compuerta que retiene la SIGUIENTE tarea (una sola) hasta [soltar]. */
-    private class IoConCompuerta : CoroutineDispatcher() {
-        private var armada = false
-        private var retenida: Pair<CoroutineContext, Runnable>? = null
-        val retuvo = CompletableDeferred<Unit>()
-
-        @Synchronized fun retenerLaSiguiente() {
-            armada = true
-        }
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            synchronized(this) {
-                if (armada) {
-                    armada = false
-                    retenida = context to block
-                    retuvo.complete(Unit)
-                    return
-                }
-            }
-            Dispatchers.IO.dispatch(context, block)
-        }
-
-        fun soltar() {
-            synchronized(this) { retenida.also { retenida = null } }?.let { (c, b) -> Dispatchers.IO.dispatch(c, b) }
         }
     }
 

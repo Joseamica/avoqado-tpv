@@ -13,8 +13,14 @@ data class LocalShiftObligationPage(val total: Int, val rows: List<LocalShiftObl
  * al preguntarle ([com.jaac.avoqado_tpv.features.shift.data.repository.ConsultaDelCierreDeCaja]): sin conexión se dice con todas
  * sus letras, y entonces lo único por hacer es recuperarla, porque la consulta se repite al volver a cerrar. Nunca dice «cobro»: lo
  * que está en duda también puede ser una devolución, porque la rama ATTEMPT de la obligación no filtra por tipo (M-1).
+ *
+ * 9e #4c: [aprobadas] son ventas que el banco ya aprobó y sólo falta registrar (no están en duda ni salen en «Por revisar»): se
+ * cuentan aparte de [operaciones], con su propio texto, y ése sí dice «cobro» porque sólo cuenta ventas (`kind = 'SALE'`). Sólo
+ * con conexión: con [sinRespuesta] cuentan como las demás.
  */
-internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean): String {
+internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta: Boolean, aprobadas: Int = 0, atoradas: Int = 0): String {
+    // 9e r1 (Codex #5): sin conexión con Avoqado nada se registra solo: las aprobadas van con el texto de revisar el internet.
+    if (sinRespuesta && aprobadas + atoradas > 0) return textoDelCierreBloqueado(operaciones + aprobadas + atoradas, delPos, sinRespuesta = true)
     fun cuenta(cuantas: Int, cuales: String) = when (cuantas) {
         0 -> null
         1 -> "1 operación $cuales"
@@ -33,7 +39,22 @@ internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta
         operaciones > 0 -> "Si vino del POS, responde ahí qué pasó; si no, búscala en Pagos › «Por revisar». Si no aparece ahí o sigue igual, llama a soporte. $noRepetir Después vuelve a cerrar."
         else -> "Si vino del POS, responde ahí qué pasó; si no, o si sigue igual, llama a soporte. $noRepetir Después vuelve a cerrar."
     }
-    return "No se puede cerrar la caja: hay $falta.\n\n$queHacer"
+    val registrando = when (aprobadas) {
+        0 -> null
+        1 -> "1 cobro aprobado que todavía se está registrando en Avoqado. Se registra solo; vuelve a cerrar en unos minutos."
+        else -> "$aprobadas cobros aprobados que todavía se están registrando en Avoqado. Se registran solos; vuelve a cerrar en unos minutos."
+    }
+    // Task 16 (rutas A4): un aprobado del motor que el registrador ya no registra solo (contexto inválido o rechazado 5 veces).
+    val atorado = when (atoradas) {
+        0 -> null
+        1 -> "1 cobro aprobado que no se pudo registrar en Avoqado. Avisa a tu gerente o a soporte; no lo vuelvas a cobrar."
+        else -> "$atoradas cobros aprobados que no se pudieron registrar en Avoqado. Avisa a tu gerente o a soporte; no los vuelvas a cobrar."
+    }
+    val ademas = listOfNotNull(registrando, atorado)
+    if (ademas.isEmpty()) return "No se puede cerrar la caja: hay $falta.\n\n$queHacer"
+    val cabeza = if (operaciones + delPos == 0) "No se puede cerrar la caja: hay ${ademas.first()}"
+        else "No se puede cerrar la caja: hay $falta.\n\n$queHacer\n\nAdemás hay ${ademas.first()}"
+    return cabeza + ademas.drop(1).joinToString("") { "\n\nAdemás hay $it" }
 }
 
 /**
@@ -44,6 +65,10 @@ internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta
  * lo resuelve la venta en el SERVIDOR. Sin esto, la declaración «no se cobró» —que descarta el intento y deja la solicitud
  * PROCESSING con su cerca— bloqueaba el cierre del turno. Es una regla de CAJA: el aviso de pendientes
  * (`RemotePaymentRequestDao.observePendingObligations`) cuenta otra cosa (filas SIN ningún intento) y no cambia.
+ *
+ * MOTOR (Task 11, §8.5): una venta del motor propio que obliga según `SQL_MOTOR_OBLIGA` (el gemelo de `obligaAlCierre`), con la
+ * Caja que el folio congeló al anotar. Un folio que también tiene fila en `payment_attempts` (las ventas de antes de la 48) se
+ * cuenta UNA vez, en su rama ATTEMPT de siempre.
  */
 internal const val SQL_SHIFT_OBLIGATIONS = """
 SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
@@ -80,6 +105,9 @@ SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
     UNION ALL
     SELECT 'CRYPTO', idempotency_key, created_at, shift_membership, local_shift_session_id, cash_drawer_session_id, server_shift_id, venue_id FROM local_crypto_operations
     WHERE financial_recorded IS NOT 1 OR financial_status IS NOT 'COMPLETED'
+    UNION ALL
+    SELECT 'MOTOR', attemptId, creadoEnParedMs, shiftMembership, localShiftSessionId, cashDrawerSessionId, serverShiftId, venueId FROM intentos i
+    WHERE operacion = 'VENTA' AND (""" + com.avoqado.cobropropio.libreta.SQL_MOTOR_OBLIGA + """) AND NOT EXISTS (SELECT 1 FROM payment_attempts a WHERE a.attempt_id = i.attemptId)
   ) rawObligation
 ) obligation WHERE venue = :venueId
     AND (membership != 'MANAGED' OR localSessionId = :sessionId OR EXISTS (
@@ -91,3 +119,9 @@ SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
               OR source.cash_drawer_session_id = target.cash_drawer_session_id)
     ))
 """
+
+/** 9e r4 #4: de las aprobadas sin registrar, las que la recuperación de aprobados de verdad puede registrar sola. */
+internal suspend fun com.jaac.avoqado_tpv.core.data.local.dao.LocalShiftSessionDao.aprobadasQueSeRegistranSolas(
+    venueId: String, sessionId: String,
+): Int = aprobadasSinRegistrar(venueId, sessionId)
+    .count(com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery::seRegistraSola)

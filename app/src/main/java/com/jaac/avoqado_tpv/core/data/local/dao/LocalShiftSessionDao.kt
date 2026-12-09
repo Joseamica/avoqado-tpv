@@ -65,6 +65,10 @@ interface LocalShiftSessionDao {
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId AND local_status = 'OPEN' ORDER BY created_at, local_session_id LIMIT 1")
     suspend fun abierta(venueId: String): LocalShiftSessionEntity?
 
+    /** Task 16 (DP3, C16): bloqueante a propósito: corre DENTRO de la transacción de `anotar` de la libreta del motor. */
+    @Query("SELECT COUNT(*) FROM local_shift_sessions WHERE venue_id = :venueId AND local_session_id = :id AND local_status = 'OPEN'")
+    fun sesionAbierta(venueId: String, id: String): Int
+
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId ORDER BY created_at DESC, local_session_id DESC LIMIT 1")
     suspend fun ultima(venueId: String): LocalShiftSessionEntity?
 
@@ -92,14 +96,44 @@ interface LocalShiftSessionDao {
         countedCash: String?, action: String?, staffId: String, now: Long, status: String): Int
 
     /** La reserva/cierre y el POST usan la misma pertenencia probada; no es SQL_APARTA_EL_APARATO. */
-    @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'ATTEMPT'")
+    @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner IN ('ATTEMPT','MOTOR')")
     suspend fun intentosSinRepresentar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
+
+    /**
+     * 9e #4c: de [intentosSinRepresentar], las ventas que el banco ya aprobó y que sólo falta registrar en Avoqado. Se registran
+     * solas: el predicado es EXACTAMENTE el de la recuperación de aprobados
+     * ([com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptDao.getApprovalRecoveryCandidates], sin su reloj ni su
+     * turno). Lo que esa recuperación nunca toma sigue con el texto de siempre, que manda a soporte. 9e r4 (Codex #4): son las
+     * candidatas; cuáles se registran solas lo dice el contexto guardado
+     * ([com.jaac.avoqado_tpv.features.shift.domain.aprobadasQueSeRegistranSolas]). A1: el tope va en el SQL; sólo eligen el texto
+     * del cierre bloqueado, así que con más de 50 el texto se calcula sobre las primeras 50.
+     */
+    @Query("SELECT a.* FROM payment_attempts a WHERE a.venue_id = :venueId AND a.kind = 'SALE'" +
+        " AND a.state IN ('HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO') AND (a.host_approved = 1 OR a.state = 'AUTORIZADO')" +
+        " AND (a.verify_attempts < 5 OR a.processor = 'BLUMON') AND a.attempt_id IN (SELECT o.ownerId FROM (" +
+        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'ATTEMPT') LIMIT 50")
+    suspend fun aprobadasSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null):
+        List<com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity>
+
+    /**
+     * Task 11 (DP4): de los folios del motor que obligan a este cierre, los aprobados que sólo falta registrar en `/fast`: los
+     * candidatos de `LibretaDao.candidatosAlRegistro` (Task 16, rutas A1: también los que el SERVIDOR ya dio por pagados), sin su
+     * arriendo. Sólo eligen el texto del cierre bloqueado; cuáles se registran solos lo decide quien llama con
+     * `LedgerApprovalRecovery.seRegistraSolaDelMotor` (rutas A5: la MISMA validez del registrador). Tope de 50, como
+     * [aprobadasSinRegistrar].
+     */
+    @Query("SELECT i.* FROM intentos i WHERE i.venueId = :venueId AND i.operacion = 'VENTA'" +
+        " AND (i.estado = 'APROBADO' OR i.servidorEvidencia = 'APROBADO') AND i.registro = 'PENDIENTE'" +
+        " AND i.attemptId IN (SELECT o.ownerId FROM (" +
+        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'MOTOR') LIMIT 50")
+    suspend fun aprobadasDelMotorSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null):
+        List<com.avoqado.cobropropio.libreta.IntentoEntity>
 
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'REMOTE'")
     suspend fun ejecucionesRemotas(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
 
     /** D3: por lo que se pregunta antes de rechazar un cierre. Las MISMAS filas que cuentan [intentosSinRepresentar] y [ejecucionesRemotas]. */
-    @Query("SELECT * FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner IN ('ATTEMPT','REMOTE') ORDER BY createdAt, owner, ownerId LIMIT 20")
+    @Query("SELECT * FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner IN ('ATTEMPT','REMOTE','MOTOR') ORDER BY createdAt, owner, ownerId LIMIT 20")
     suspend fun ejecucionesPorResolver(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): List<com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation>
 
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ")")

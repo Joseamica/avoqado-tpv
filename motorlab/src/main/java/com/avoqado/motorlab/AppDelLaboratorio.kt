@@ -1,17 +1,23 @@
 package com.avoqado.motorlab
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.EventoDeCobro
+import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
+import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.SaludDeLaLibreta
@@ -72,15 +78,14 @@ class AppDelLaboratorio : Application() {
             historial = HistorialLocal(File(noBackupFilesDir, "historial")),
             lector = lector,
             archivo = archivo,
-            fabrica = { identidad ->
-                val motor = crearMotorDeCobro(
-                    context = this, identidad = identidad, lector = lector, red = red,
-                    credencialBlumon = CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE),
-                    urlDelServidor = "http://127.0.0.1:${respondedor.puerto}/", credencialDelServidor = SinServidorDeAvoqado,
-                    pinDelServidor = null, llaveDeHuellas = llaveDeHuellas(noBackupFilesDir),
-                )
-                MotorDelProceso(motor) to FilasDeLaLibreta(Libreta.abrir(this))
-            },
+            fabrica = fabricaDelLaboratorio(
+                this, lector, red, "http://127.0.0.1:${respondedor.puerto}/",
+                compuertaDelLaboratorio(
+                    bandera = { File(noBackupFilesDir, "compuertas").exists() },
+                    escribir = { Log.i("motorlab", it) },
+                    dormir = Thread::sleep,
+                ),
+            ),
             lecturaSeca = { leerEnSeco(lector) },
             alcance = alcance,
             carril = Executor { principal.post(it) },
@@ -123,8 +128,8 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
         "Resultado: " + when (r) {
             is ResultadoDeLectura.Leida -> "Leída"
             is ResultadoDeLectura.Cortada -> "Cortada (código ${r.codigoKernel})"
-            ResultadoDeLectura.Vencida -> "Vencida"
-            ResultadoDeLectura.Cancelada -> "Cancelada"
+            is ResultadoDeLectura.Vencida -> "Vencida"
+            is ResultadoDeLectura.Cancelada -> "Cancelada"
         },
     )
     if (i == null) {
@@ -149,14 +154,37 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
     i.error?.let { appendLine("Error: $it") }
 }
 
+/**
+ * Task 10 (C4, §8.4): abre UNA libreta, con la [compuerta], ANTES de armar el motor, y la MISMA va al motor y al visor: lo que la
+ * PAX corta en una compuerta es la escritura del motor. [abrir] sólo lo cambia la prueba.
+ */
+internal fun fabricaDelLaboratorio(
+    context: Context,
+    lector: LectorPax,
+    red: Red,
+    urlDelServidor: String,
+    compuerta: (Compuerta, String) -> Unit,
+    abrir: (Context, String, (Compuerta, String) -> Unit) -> Libreta = { c, nombre, k -> Libreta.abrir(c, nombre, k) },
+): (Identidad) -> Pair<Motor, Filas> = { identidad ->
+    val libreta = abrir(context, "cobro_propio.db", compuerta)
+    val motor = crearMotorDeCobro(
+        context = context, identidad = identidad, lector = lector, red = red,
+        credencialBlumon = CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE),
+        urlDelServidor = urlDelServidor, credencialDelServidor = SinServidorDeAvoqado,
+        pinDelServidor = null, llaveDeHuellas = llaveDeHuellas(context.noBackupFilesDir), libreta = libreta,
+    )
+    MotorDelProceso(motor) to FilasDeLaLibreta(libreta)
+}
+
 private class MotorDelProceso(private val m: MotorDeCobro) : Motor {
-    override fun cobrar(s: SolicitudDeVenta): Flow<EventoDeCobro> = m.cobrar(s)
+    // El laboratorio decide «Cancelar antes del motor» en su carril (nunca vence el toque): el CAS del motor siempre entra.
+    override fun cobrar(s: SolicitudDeVenta): Flow<EventoDeCobro> = m.cobrar(s, Toque(s.id, s.tocadoEn))
     override suspend fun cortar(s: SolicitudDeVenta): ResultadoDelCorte = m.cortar(s)
     override suspend fun recuperar(): List<AttemptId> = m.recuperar()
     override val resolucionesTardias: SharedFlow<Pair<AttemptId, EventoDeCobro>> get() = m.resolucionesTardias
 }
 
-/** La libreta del motor, sólo para leer: `Libreta.abrir` da LA MISMA del proceso (C3). */
+/** La libreta del motor, sólo para leer: el mismo objeto que recibió el motor ([fabricaDelLaboratorio]). */
 private class FilasDeLaLibreta(private val l: Libreta) : Filas {
     override fun buscar(folio: AttemptId): IntentoEntity? = l.buscar(folio)
     override fun salud(): SaludDeLaLibreta = l.salud()

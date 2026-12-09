@@ -91,6 +91,8 @@ class LogSinTarjetaTest {
         val tags = lecturas.flatMap { (campoDeTags.get(it) as Map<*, *>).values.map { v -> v as String } }.filter { v -> v.length >= 8 && v.any { it != '0' } }.toSet()
         assertTrue(tags.isNotEmpty())
         assertEquals("tags EMV de la lectura en el log", 0, tags.count { texto.contains(it) })
+        // Arreglo r4: el recibo que la fila guarda (`registroRecibo`) lleva su llave de acceso; ningún log la trae.
+        assertFalse("el log no trae la llave de acceso del recibo", texto.contains("llave-pago-sim"))
     }
 
     /**

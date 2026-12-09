@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.payment.data.ledger
 
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.libreta.FalloDelRegistro
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -62,17 +64,9 @@ class LedgerApprovalRecovery(
      * lo cancela: ni el tope de la pantalla, ni el del cierre de Caja, ni la pasada cortada. Esta clase es `@Singleton`.
      */
     private val alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    /** Concern 1: reloj MONOTÓNICO (ms) con que vencen los registros terminados que se guardan a la mano ([registroReciente]). */
-    private val relojMonotonico: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /** Arreglo r2 (B.1): el registro en vuelo de cada folio; sale del mapa al terminar (bien, mal o con excepción). */
-    private val enVuelo = ConcurrentHashMap<String, Deferred<Desenlace>>()
-
-    /**
-     * Concern 1: los registros que YA terminaron bien (fila `REGISTRADO`), en memoria y acotados: [RECIENTES_MS] y a lo más
-     * [RECIENTES_MAX] (sale el más viejo). Sólo `paymentId` y el recibo, lo mismo que ya lleva [RegistroDelFolio]; nunca se loguean.
-     */
-    private val recientes = LinkedHashMap<String, Pair<Long, RegistroDelFolio>>()
+    private val enVuelo = ConcurrentHashMap<String, Deferred<RegistroDelFolio?>>()
 
     /**
      * Hilt cablea la sesión y la red REALES. Constructor secundario a propósito (mismo patrón que [PaymentAttemptLedger]). El motor
@@ -178,76 +172,63 @@ class LedgerApprovalRecovery(
      * [now] es la hora de PARED y decide qué arriendo venció. Sin sesión o sin red no toma ningún folio (no gasta intentos), y se
      * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró
      * ESTA pasada (arreglo r3, B2.3): un registro que arrancó otro y al que sólo se unió no cuenta.
-     * La conectan la Caja (Task 11), el PVM y la vuelta del motor (Tasks 16 y 17). Task 11: [sinRespuesta] se llama si Avoqado no
-     * se pudo alcanzar (sin sesión o sin red, o un POST sin 2xx): la Caja lo dice como «sin conexión», igual que en las otras ramas.
+     * La conectan la Caja (Task 11), el PVM y la vuelta del motor (Tasks 16 y 17).
      *
-     * Arreglo r3 (B2.1): además de sus candidatos, espera los registros que ya iban en vuelo (al empezar y al terminar sus
-     * candidatos): con su arriendo tomado ya no salen como candidatos, y su [sinRespuesta] también llega a quien pregunta. No suman a
-     * lo que regresa. Son todos los del proceso: el mapa no sabe de qué sucursal es cada folio (una terminal, una sucursal a la vez).
-     * Esa espera la acota quien llama (la Caja, sus 5 s) o el `callTimeout` de la API (la vuelta).
+     * Arreglo r4 (la fila manda): al terminar sus candidatos, espera también los registros que ya iban en vuelo de [folios] (los
+     * que nombra quien llama: la Caja, los de SUS obligaciones; la vuelta, ninguno). Cómo terminó cada uno lo dice su fila
+     * ([filasDelMotor]), no esta pasada. Esa espera la acota quien llama (la Caja, sus 5 s) o el `callTimeout` de la API.
      *
      * Arreglo r3 (B2.2): la pasada corre en el [alcance] del proceso y quien llama sólo la espera. Así un tope (el de la Caja) deja
-     * de esperar aunque una lectura síncrona de Room no conteste, y la pasada sigue sola: dejar de esperar nunca la cancela.
+     * de esperar aunque una lectura síncrona de Room no conteste, y la pasada sigue sola: dejar de esperar nunca la cancela. Una
+     * excepción fuera de cada folio se loguea (sólo su clase) y la pasada regresa 0.
      */
-    suspend fun recoverDelMotor(venueId: String, now: Long, sinRespuesta: () -> Unit = {}): Int = alcance.async {
-        if (!puedeRegistrar()) {
-            Timber.i("📒 [RegistroDelMotor] sin sesión o sin red: los aprobados del motor esperan (no se gasta ningún intento)")
-            sinRespuesta()
-            return@async 0
-        }
-        // Task 16 (rutas A6): sin libreta o sin poder leer los candidatos, la Caja no puede decir «se registra solo».
-        val libreta = libretaDelMotor() ?: return@async 0.also { sinRespuesta() }
-        // Arreglo r3 (B2.1): antes de leer los candidatos, para no perder uno que termine mientras se leen.
-        val enVueloAlEmpezar = enVuelo.values.toList()
-        val folios = try {
-            daoDelMotor()?.candidatosAlRegistro(venueId, now).orEmpty().mapNotNull { runCatching { AttemptId(it) }.getOrNull() }
-        } catch (e: Exception) {
-            Timber.e("🚨 [RegistroDelMotor] no se pudieron leer los candidatos (%s)", e.javaClass.simpleName)
-            sinRespuesta()
-            return@async 0
-        }
-        var registrados = 0
-        val esperados = HashSet<Deferred<Desenlace>>()
-        for (folio in folios) {
+    suspend fun recoverDelMotor(venueId: String, now: Long, folios: List<String> = emptyList()): Int = alcance.async {
+        try {
             if (!puedeRegistrar()) {
-                Timber.i("📒 [RegistroDelMotor] se fue la sesión o la red a media pasada: los demás aprobados esperan")
-                sinRespuesta()
-                break
+                Timber.i("📒 [RegistroDelMotor] sin sesión o sin red: los aprobados del motor esperan (no se gasta ningún intento)")
+                return@async 0
             }
-            val (trabajo, arrancado) = registroEnVuelo(libreta, folio, now)
-            esperados += trabajo
-            val desenlace = trabajo.await()
-            if (desenlace.sinRespuesta) sinRespuesta()
-            if (arrancado && desenlace.registro != null && !desenlace.ajeno) registrados++
+            val libreta = libretaDelMotor() ?: return@async 0
+            val candidatos = daoDelMotor()?.candidatosAlRegistro(venueId, now).orEmpty().mapNotNull { runCatching { AttemptId(it) }.getOrNull() }
+            var registrados = 0
+            for (folio in candidatos) {
+                if (!puedeRegistrar()) {
+                    Timber.i("📒 [RegistroDelMotor] se fue la sesión o la red a media pasada: los demás aprobados esperan")
+                    break
+                }
+                val (trabajo, arrancado) = registroEnVuelo(libreta, folio, now)
+                if (trabajo.await() != null && arrancado) registrados++
+            }
+            // Arreglo r4 (R4.4, R4.5): sólo los de quien llama, uno por uno del mapa (nunca una copia de todo el mapa).
+            folios.mapNotNull { enVuelo[it] }.forEach { it.await() }
+            registrados
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.e("🚨 [RegistroDelMotor] la pasada se cortó (%s)", error.javaClass.simpleName)
+            0
         }
-        for (trabajo in enVueloAlEmpezar + enVuelo.values) {
-            if (esperados.add(trabajo) && trabajo.await().sinRespuesta) sinRespuesta()
-        }
-        registrados
     }.await()
 
     /**
      * Task 7: UN folio del motor (también lo pide `RegistradorDelMotor.registrarYa`). Toma el arriendo hasta
      * `now + pausaBlumon(intentos)` ([Libreta.tomarRegistro]), arma el contexto de `contextoJson` y la tarjeta de la fila
-     * ([tarjetaDelAprobado]), y hace UN POST `/fast` con el folio como llave y referencia. 2xx ⇒ `REGISTRADO` con su pago;
-     * cualquier otra cosa ⇒ [Libreta.soltarRegistro] y el arriendo vence solo. null si no lo tomó o no registró. El log lleva
-     * sólo los últimos 4 del FOLIO y la clase de la excepción, nunca su mensaje.
+     * ([tarjetaDelAprobado]), y hace UN POST `/fast` con el folio como llave y referencia. 2xx ⇒ `REGISTRADO` con su pago y su
+     * recibo; cualquier otra cosa ⇒ [Libreta.soltarRegistro] con cómo terminó, y el arriendo vence solo. El log lleva sólo los
+     * últimos 4 del FOLIO y la clase de la excepción, nunca su mensaje.
      *
      * Arreglo r2 (B.1): «unirse o arrancar». Si ya hay un registro en vuelo de ese folio en este proceso (la pantalla, la pasada o
      * el cierre de Caja), espera ESE y recibe su resultado, recibo incluido; si no, lo arranca en [alcance]. Dejar de esperar (un
      * tope, una cancelación) nunca cancela el registro. El arriendo durable sigue: es lo que cuida entre procesos.
+     * Regresa el registro de ESE intento, o null si no registró: sin el arriendo (lo tiene otro proceso, o la fila ya no está por
+     * registrar) también es null, y lo que haya quedado lo dice la fila ([filasDelMotor], [reciboDeLaFila]).
      */
-    internal suspend fun registrarFolio(
-        libreta: Libreta, folio: AttemptId, now: Long, sinRespuesta: () -> Unit = {},
-    ): RegistroDelFolio? {
-        val desenlace = registroEnVuelo(libreta, folio, now).first.await()
-        if (desenlace.sinRespuesta) sinRespuesta()
-        return desenlace.registro
-    }
+    internal suspend fun registrarFolio(libreta: Libreta, folio: AttemptId, now: Long): RegistroDelFolio? =
+        registroEnVuelo(libreta, folio, now).first.await()
 
     /** El registro en vuelo de [folio] y si lo arrancó esta llamada (`true`) o ya estaba (`false`). */
-    private fun registroEnVuelo(libreta: Libreta, folio: AttemptId, now: Long): Pair<Deferred<Desenlace>, Boolean> {
-        var nuevo: Deferred<Desenlace>? = null
+    private fun registroEnVuelo(libreta: Libreta, folio: AttemptId, now: Long): Pair<Deferred<RegistroDelFolio?>, Boolean> {
+        var nuevo: Deferred<RegistroDelFolio?>? = null
         val enCurso = enVuelo.computeIfAbsent(folio.valor) {
             alcance.async(start = CoroutineStart.LAZY) { registrarUnaVez(libreta, folio, now) }.also { nuevo = it }
         }
@@ -258,24 +239,23 @@ class LedgerApprovalRecovery(
         return enCurso to (nuevo != null)
     }
 
-    /** El registro mismo, UNO por folio en vuelo ([registroEnVuelo]); [Desenlace.sinRespuesta] = lo que antes avisaba `sinRespuesta`. */
-    private suspend fun registrarUnaVez(libreta: Libreta, folio: AttemptId, now: Long): Desenlace {
+    /** El registro mismo, UNO por folio en vuelo ([registroEnVuelo]). */
+    private suspend fun registrarUnaVez(libreta: Libreta, folio: AttemptId, now: Long): RegistroDelFolio? {
         val corto = "…" + folio.valor.takeLast(4)
         return try {
-            // Task 16 (rutas B4): sin sesión o sin red no se toma el arriendo (no se gasta un intento).
-            if (!puedeRegistrar()) return Desenlace(null, sinRespuesta = true)
-            val f = libreta.buscar(folio) ?: return Desenlace(null)
+            // Task 16 (rutas B4): sin sesión o sin red no se toma el arriendo (no se gasta un intento) ni se escribe nada.
+            if (!puedeRegistrar()) return null
+            val f = libreta.buscar(folio) ?: return null
             // Revisión final A4: la hora al tomar ESTE folio; una pasada larga no le acorta el arriendo a los últimos.
             val ahora = maxOf(now, relojDePared())
-            // Arreglo r3 (B1): sin el arriendo, el registro de este folio que acaba de terminar en este proceso (con su recibo), si lo hay.
-            if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return Desenlace(registroReciente(folio), ajeno = true)
+            if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return null
             val context = contextoDelMotor(f)
             if (context == null) {
                 // Revisión final A2: nunca un arriendo eterno. El intento cuenta y vuelve tras su pausa (un arreglo lo destraba solo);
-                // con sus intentos agotados, la Caja manda a soporte ([seRegistraSolaDelMotor]).
+                // con sus intentos agotados, la Caja manda a soporte ([seRegistraSolaDelMotor]). No es de red: RECHAZO.
                 Timber.e("🚨 [RegistroDelMotor] folio=%s sin contexto completo o con la caja contradictoria: reintenta tras su pausa", corto)
-                libreta.soltarRegistro(folio)
-                return Desenlace(null)
+                libreta.soltarRegistro(folio, FalloDelRegistro.RECHAZO)
+                return null
             }
             val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4)
             val resultado = fast.recordPayment(context, tarjeta, f.autorizacion.orEmpty(), folio.valor)
@@ -289,44 +269,31 @@ class LedgerApprovalRecovery(
                 } else {
                     Timber.w("📒 [RegistroDelMotor] folio=%s sigue por registrar: reintenta tras su pausa", corto)
                 }
-                libreta.soltarRegistro(folio)
-                return Desenlace(null, sinRespuesta = !definitivo)
+                libreta.soltarRegistro(folio, if (definitivo) FalloDelRegistro.RECHAZO else FalloDelRegistro.SIN_RESPUESTA)
+                return null
             }
-            val registro = RegistroDelFolio(recibo.paymentId, recibo)
-            // Concern 1: sólo un éxito con la fila ya REGISTRADO queda a la mano (ya no es candidato de la pasada ni obliga al cierre).
-            if (libreta.marcarRegistrado(folio, recibo.paymentId)) guardarReciente(folio, registro)
-            Desenlace(registro)
+            libreta.marcarRegistrado(folio, recibo.paymentId, Gson().toJson(recibo))
+            RegistroDelFolio(recibo.paymentId, recibo)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             Timber.e("🚨 [RegistroDelMotor] folio=%s sigue por registrar (%s)", corto, error.javaClass.simpleName)
-            Desenlace(null)
+            null
         }
     }
 
-    /** [ajeno]: el [registro] es de un registro anterior que ya había terminado (lo guardado a la mano), no de este; nadie lo cuenta (B2.3). */
-    private class Desenlace(val registro: RegistroDelFolio?, val sinRespuesta: Boolean = false, val ajeno: Boolean = false)
-
     /**
-     * Concern 1: el registro de [folio] que terminó bien hace menos de [RECIENTES_MS] en este proceso, con su recibo; null si no hay
-     * (otro proceso, ya venció o salió por el tope). Lo pide `RegistradorDelMotor.registrarYa` antes de contestar «ya REGISTRADO» de
-     * la fila: así la pantalla que llega tarde a un registro de la pasada o del cierre también trae su QR, sin otro POST.
+     * Arreglo r4 (la fila manda): las filas de [folios] que existen, leídas en el [alcance] (una lectura de Room que no contesta no
+     * retiene a quien espera) y a lo más [RegistradorDelMotor.TOPE_DE_LA_LECTURA_MS]. null si no se pudieron leer (sin libreta, una
+     * fila ilegible, la base no contestó) o no a tiempo. La Caja decide con ellas su «sin respuesta».
      */
-    internal fun registroReciente(folio: AttemptId): RegistroDelFolio? = synchronized(recientes) {
-        purgarRecientes(relojMonotonico())
-        recientes[folio.valor]?.second
-    }
-
-    private fun guardarReciente(folio: AttemptId, registro: RegistroDelFolio) = synchronized(recientes) {
-        val ahora = relojMonotonico()
-        recientes.remove(folio.valor)
-        recientes[folio.valor] = ahora to registro
-        purgarRecientes(ahora)
-        while (recientes.size > RECIENTES_MAX) recientes.remove(recientes.keys.first())
-    }
-
-    private fun purgarRecientes(ahora: Long) {
-        recientes.values.removeAll { (desde, _) -> ahora - desde > RECIENTES_MS }
+    suspend fun filasDelMotor(folios: List<String>): List<IntentoEntity>? = withTimeoutOrNull(RegistradorDelMotor.TOPE_DE_LA_LECTURA_MS) {
+        alcance.async {
+            runCatching {
+                val libreta = libretaDelMotor() ?: return@async null
+                folios.mapNotNull { libreta.buscar(AttemptId(it)) }
+            }.getOrNull()
+        }.await()
     }
 
     /**
@@ -409,9 +376,17 @@ class LedgerApprovalRecovery(
             ) != null
         }
 
-        /** Concern 1: cuánto y cuántos registros terminados quedan a la mano para quien llega tarde ([registroReciente]). */
-        const val RECIENTES_MS = RegistradorDelMotor.TOPE_MS * 2
-        const val RECIENTES_MAX = 16
+        /**
+         * Arreglo r4: el recibo que [registrarFolio] guardó en la fila con `REGISTRADO` (`registroRecibo`). null si no trae, o si no
+         * se puede leer de vuelta (nunca lanza). 🔴 Lleva la llave de acceso del recibo: nunca se loguea.
+         */
+        @Suppress("SENSELESS_COMPARISON") // Gson no llama al constructor: a un JSON incompleto le quedan null que Kotlin no espera.
+        fun reciboDeLaFila(fila: IntentoEntity): PaymentReceipt? = runCatching {
+            Gson().fromJson(fila.registroRecibo ?: return null, PaymentReceipt::class.java)
+        }.getOrNull()?.takeIf {
+            it.paymentId != null && it.receiptUrl != null && it.accessKey != null && it.amount != null && it.tipAmount != null &&
+                it.serverRecordedVia != null
+        }
 
         /** Task 16 (rutas A4): con estos intentos, el cierre de Caja deja de decir «Se registra solo» y manda a soporte. */
         private const val INTENTOS_DEFINITIVOS = 5

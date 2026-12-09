@@ -205,10 +205,10 @@ class SinFilaDeLaAppTest {
 
     @Test(timeout = T) fun `el QR del recibo sigue`() {
         escena {
-            cobrar("100.00")
+            val folio = cobrar("100.00")
             hasta("con recibo") { exito()?.receipt != null }
             val recibo = exito()!!.receipt!!
-            assertEquals("https://recibos.ejemplo/r/sim", recibo.receiptUrl)
+            assertEquals("https://recibos.ejemplo/r/sim/" + b.fila(AttemptId(folio))!!.servidorPagoId, recibo.receiptUrl)
             assertTrue(QrDelRecibo.debeIntentarse(recibo.receiptUrl))
         }
         escena {
@@ -268,7 +268,7 @@ class SinFilaDeLaAppTest {
             val folio = cobrar("100.00")
             hasta("aprobado y con su registro") { exito()?.receipt != null || exito()?.pendingSyncMessage != null }
             assertNull("quedó en cola", exito()!!.pendingSyncMessage)
-            assertEquals("el recibo del registro en vivo", "https://recibos.ejemplo/r/sim", exito()!!.receipt!!.receiptUrl)
+            assertEquals("el recibo del registro en vivo", "https://recibos.ejemplo/r/sim/" + b.fila(AttemptId(folio))!!.servidorPagoId, exito()!!.receipt!!.receiptUrl)
             assertEquals("y es el pago de ESTA venta", b.fila(AttemptId(folio))!!.servidorPagoId, exito()!!.receipt!!.paymentId)
             sinFilaDeLaApp(folio, posts = 1)
         } finally {

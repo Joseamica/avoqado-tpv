@@ -24,21 +24,19 @@ class RegistradorDelMotor(
 ) {
     /**
      * El pago del SERVIDOR y su recibo, o null si no llegó a tiempo (la pantalla dice «quedó en cola… se completará solo»: el folio
-     * sigue `PENDIENTE` y la recuperación lo registra con la misma llave). Arreglo r3 (B1, B3), en tres pasos:
-     *  1. un registro de este folio que ya terminó en este proceso ([LedgerApprovalRecovery.registroReciente]) contesta, con recibo;
-     *  2. si no, se une al registro en vuelo del folio, lo haya empezado la pasada, el cierre de Caja o nadie (entonces lo arranca,
+     * sigue `PENDIENTE` y la recuperación lo registra con la misma llave). Arreglo r4 (la fila manda), en tres pasos:
+     *  1. se une al registro en vuelo del folio, lo haya empezado la pasada, el cierre de Caja o nadie (entonces lo arranca,
      *     [LedgerApprovalRecovery.registrarFolio]), y lo espera TODO el [tope]. Dejar de esperar nunca lo cancela;
-     *  3. si no trajo nada (null o venció el tope): otra vez lo ya terminado y, si no hay, la fila, leída a lo más
-     *     [TOPE_DE_LA_LECTURA_MS] y fuera de quien espera. `REGISTRADO` contesta de la fila (sin recibo); si no, null y el registro
-     *     sigue en el alcance del proceso.
+     *  2. SIEMPRE termina leyendo la fila, a lo más [TOPE_DE_LA_LECTURA_MS] y fuera de quien espera: `REGISTRADO` contesta con su pago
+     *     y el recibo que se guardó en la misma escritura ([LedgerApprovalRecovery.reciboDeLaFila]); si no, null;
+     *  3. sólo si esa lectura falla o no contesta a tiempo, lo que trajo el paso 1 (puede ser null).
      * Tarda a lo más [tope] + [TOPE_DE_LA_LECTURA_MS] (31 s con los de producción); ningún paso espera una lectura sin tope.
      */
     suspend fun registrarYa(folio: AttemptId): RegistroDelFolio? {
-        recovery.registroReciente(folio)?.let { return it }
-        withTimeoutOrNull(tope) { recovery.registrarFolio(libreta, folio, System.currentTimeMillis()) }?.let { return it }
-        recovery.registroReciente(folio)?.let { return it }
-        val fila = withTimeoutOrNull(TOPE_DE_LA_LECTURA_MS) { leer(folio) }
-        return fila?.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }?.let { RegistroDelFolio(it.servidorPagoId.orEmpty(), null) }
+        val delRegistro = withTimeoutOrNull(tope) { recovery.registrarFolio(libreta, folio, System.currentTimeMillis()) }
+        val fila = withTimeoutOrNull(TOPE_DE_LA_LECTURA_MS) { leer(folio) } ?: return delRegistro
+        return fila.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }
+            ?.let { RegistroDelFolio(it.servidorPagoId.orEmpty(), LedgerApprovalRecovery.reciboDeLaFila(it)) }
     }
 
     /** Fuera del alcance de quien espera: una lectura que se cuelga (la base ocupada) no detiene el tope (C1 b). */
@@ -53,13 +51,19 @@ class RegistradorDelMotor(
     }.await()
 
     companion object {
-        /** El `callTimeout` de la API (25 s) más el margen de las escrituras: así contesta antes el propio registro. Sin medir en la PAX. */
+        /**
+         * El `callTimeout` del cliente que manda `/fast` (`@PaymentClient`, 12 s, `NetworkModule.providePaymentOkHttpClient`) más el
+         * margen de las escrituras: así contesta antes el propio registro. Sin medir en la PAX.
+         */
         const val TOPE_MS = 30_000L
 
-        /** Arreglo r3: la lectura de la fila tras el [TOPE_MS] (paso 3 de [registrarYa]); una base que no contesta no lo estira más. */
+        /** Arreglo r3: la lectura final de la fila (paso 2 de [registrarYa]); una base que no contesta no lo estira más. */
         const val TOPE_DE_LA_LECTURA_MS = 1_000L
     }
 }
 
-/** DP7: el pago que registró el SERVIDOR y el mismo [PaymentReceipt] que devuelve `FastPaymentRecorder` (null si ya estaba registrado). */
+/**
+ * DP7: el pago que registró el SERVIDOR y el mismo [PaymentReceipt] que devuelve `FastPaymentRecorder` (arreglo r4: leído de la fila;
+ * null si la fila no lo trae, p. ej. la registró la evidencia del SERVIDOR).
+ */
 data class RegistroDelFolio(val paymentId: String, val recibo: PaymentReceipt?)

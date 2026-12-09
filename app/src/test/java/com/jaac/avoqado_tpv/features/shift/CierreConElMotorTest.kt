@@ -204,7 +204,9 @@ class CierreConElMotorTest {
             val bandeja = mockk<BandejaServerRecovery>()
             coEvery { bandeja.conciliar(VENUE, any()) } returns BandejaServerRecovery.Resultado(consultadas = 1, conciliadas = 0, sinRespuesta = 0)
             val aprobados = mockk<LedgerApprovalRecovery>()
-            coEvery { aprobados.recoverDelMotor(VENUE, any(), any()) } returns 1
+            coEvery { aprobados.recoverDelMotor(VENUE, any(), listOf(motor.attemptId)) } returns 1
+            // Arreglo r4: lo que dice el cierre lo dicen las filas de SUS folios, leídas después de la pasada.
+            coEvery { aprobados.filasDelMotor(listOf(motor.attemptId)) } returns listOf(motor.copy(registro = EstadoDelRegistro.REGISTRADO))
             val consulta = ConsultaDelCierreDeCaja(recuperacion, bandeja, dagger.Lazy { socket }, dagger.Lazy { aprobados })
 
             assertThat(consulta.preguntar(VENUE, pendientes)).isFalse()
@@ -212,7 +214,8 @@ class CierreConElMotorTest {
             coVerify(exactly = 1) { recuperacion.recoverOne(VENUE, "pa-f", any(), false) }
             coVerify(exactly = 0) { recuperacion.recoverOne(any(), motor.attemptId, any(), any()) }
             coVerify(exactly = 1) { bandeja.conciliar(VENUE, any()) }
-            coVerify(exactly = 1) { aprobados.recoverDelMotor(VENUE, any(), any()) }
+            coVerify(exactly = 1) { aprobados.recoverDelMotor(VENUE, any(), listOf(motor.attemptId)) }
+            coVerify(exactly = 1) { aprobados.filasDelMotor(listOf(motor.attemptId)) }
         } finally { db.close() }
     }
 
@@ -264,6 +267,7 @@ class CierreConElMotorTest {
 
             coVerify(exactly = 1) { bandeja.conciliar(VENUE, any()) }
             coVerify(exactly = 0) { aprobados.recoverDelMotor(any(), any(), any()) }
+            coVerify(exactly = 0) { aprobados.filasDelMotor(any()) }
         } finally { db.close() }
     }
 

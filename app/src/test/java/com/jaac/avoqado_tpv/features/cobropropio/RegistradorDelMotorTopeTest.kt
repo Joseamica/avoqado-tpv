@@ -23,7 +23,7 @@ class RegistradorDelMotorTopeTest {
 
     private val folio = AttemptId.nuevo()
     private val libreta = mockk<Libreta>()
-    private val recovery = mockk<LedgerApprovalRecovery>()
+    private val recovery = mockk<LedgerApprovalRecovery>().also { every { it.registroReciente(folio) } returns null }
 
     private fun fila(registro: EstadoDelRegistro) = mockk<IntentoEntity>().also {
         every { it.registro } returns registro

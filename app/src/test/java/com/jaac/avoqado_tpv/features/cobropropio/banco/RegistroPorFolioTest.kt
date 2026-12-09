@@ -29,6 +29,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.shift.data.repository.ConsultaDelCierreDeCaja
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -334,6 +335,7 @@ class RegistroPorFolioTest {
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
         val recibo = PaymentReceipt("cpagodelaprueba0000000001", "https://recibos.ejemplo/r/tarde", "llave", BigDecimal.ONE, BigDecimal.ZERO)
         val lenta = mockk<LedgerApprovalRecovery>()
+        every { lenta.registroReciente(folio) } returns null
         coEvery { lenta.registrarFolio(any(), folio, any(), any()) } coAnswers {
             assertTrue(b.libreta.marcarRegistrado(folio, recibo.paymentId)) // el commit
             delay(1_700) // …y el tramo principal (1.5 s de 2 s) vence antes de devolver
@@ -438,12 +440,61 @@ class RegistroPorFolioTest {
         b.servidor.codigoDelFast = 503
         assertNull("otro registro, que falla", runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) })
         assertEquals(1, b.servidor.postsFast.count { it.llave == folio.valor })
+        assertNull("una falla no queda a la mano (concern 1)", rec.registroReciente(folio))
 
         b.servidor.codigoDelFast = null
         val r = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b) + HORA) }
         assertEquals("vencida la pausa, otro registro que sí entra", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
         assertEquals(2, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    // ── Concern 1: un registro que YA terminó sigue a la mano un rato para quien llega tarde ──
+
+    /** a · La pasada registra el folio completo (2xx, REGISTRADO) y DESPUÉS la pantalla pide el suyo: trae el recibo, sin otro POST. */
+    @Test(timeout = T) fun `la pasada termina antes que la pantalla y la pantalla igual trae su recibo`() = banco { b ->
+        val rec = recuperacion(b)
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        assertEquals(1, runBlocking { rec.recoverDelMotor(VENUE, pared(b)) })
+        assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
+
+        val r = runBlocking { RegistradorDelMotor(b.libreta, rec).registrarYa(folio) }
+
+        assertEquals("el recibo del registro que ya terminó", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
+        assertEquals(b.fila(folio)?.servidorPagoId, r?.paymentId)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** b · Pasado su tiempo, el registro terminado ya no está a la mano: `registrarYa` contesta de la fila (su pago, sin recibo), un POST. */
+    @Test(timeout = T) fun `pasado su tiempo el registro terminado contesta de la fila`() = banco { b ->
+        var monotonico = 1_000L
+        val rec = recuperacion(b, monotonico = { monotonico })
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        assertEquals(1, runBlocking { rec.recoverDelMotor(VENUE, pared(b)) })
+
+        monotonico += LedgerApprovalRecovery.RECIENTES_MS
+        assertNotNull("justo en su límite sigue a la mano", rec.registroReciente(folio)?.recibo)
+        monotonico += 1
+        val r = runBlocking { RegistradorDelMotor(b.libreta, rec).registrarYa(folio) }
+
+        assertEquals("de la fila", b.fila(folio)?.servidorPagoId, r?.paymentId)
+        assertNull("sin recibo", r?.recibo)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** c · Con más de 16 registros terminados, el más viejo sale (contesta de la fila, sin recibo) y el último sigue a la mano. */
+    @Test(timeout = T) fun `con mas de 16 registros el mas viejo sale`() = banco { b ->
+        val rec = recuperacion(b)
+        val folios = (1..17).map { insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = it.toLong()) }
+        assertEquals(17, runBlocking { rec.recoverDelMotor(VENUE, pared(b)) })
+        val registrador = RegistradorDelMotor(b.libreta, rec)
+
+        val viejo = runBlocking { registrador.registrarYa(folios.first()) }
+        assertEquals("el más viejo ya salió: de la fila", b.fila(folios.first())?.servidorPagoId, viejo?.paymentId)
+        assertNull("sin recibo", viejo?.recibo)
+        assertEquals("el último sigue a la mano", "https://recibos.ejemplo/r/sim", runBlocking { registrador.registrarYa(folios.last()) }?.recibo?.receiptUrl)
+        assertEquals("el segundo también (16 a la mano)", "https://recibos.ejemplo/r/sim", runBlocking { registrador.registrarYa(folios[1]) }?.recibo?.receiptUrl)
+        assertEquals("un POST por folio", 17, b.servidor.postsFast.size)
     }
 
     /** Detiene en el SERVIDOR el `/fast` de [folio] (llegó = el primer latch; contesta al soltar el segundo). */
@@ -470,9 +521,10 @@ class RegistroPorFolioTest {
     /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
     private fun recuperacion(
         b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }, reloj: () -> Long = { pared(b) },
+        monotonico: () -> Long = { System.nanoTime() / 1_000_000 },
     ) = LedgerApprovalRecovery(
         b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
-        libretaDelMotor = { libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = reloj,
+        libretaDelMotor = { libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = reloj, relojMonotonico = monotonico,
     )
 
     private fun registrar(

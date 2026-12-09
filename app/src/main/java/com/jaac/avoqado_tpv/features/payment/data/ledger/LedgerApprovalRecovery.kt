@@ -8,6 +8,7 @@ import com.avoqado.cobropropio.libreta.LibretaDao
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
+import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
@@ -62,9 +63,17 @@ class LedgerApprovalRecovery(
      * lo cancela: ni el tope de la pantalla, ni el del cierre de Caja, ni la pasada cortada. Esta clase es `@Singleton`.
      */
     private val alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    /** Concern 1: reloj MONOTÓNICO (ms) con que vencen los registros terminados que se guardan a la mano ([registroReciente]). */
+    private val relojMonotonico: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /** Arreglo r2 (B.1): el registro en vuelo de cada folio; sale del mapa al terminar (bien, mal o con excepción). */
     private val enVuelo = ConcurrentHashMap<String, Deferred<Desenlace>>()
+
+    /**
+     * Concern 1: los registros que YA terminaron bien (fila `REGISTRADO`), en memoria y acotados: [RECIENTES_MS] y a lo más
+     * [RECIENTES_MAX] (sale el más viejo). Sólo `paymentId` y el recibo, lo mismo que ya lleva [RegistroDelFolio]; nunca se loguean.
+     */
+    private val recientes = LinkedHashMap<String, Pair<Long, RegistroDelFolio>>()
 
     /**
      * Hilt cablea la sesión y la red REALES. Constructor secundario a propósito (mismo patrón que [PaymentAttemptLedger]). El motor
@@ -263,8 +272,10 @@ class LedgerApprovalRecovery(
                 libreta.soltarRegistro(folio)
                 return Desenlace(null, sinRespuesta = !definitivo)
             }
-            libreta.marcarRegistrado(folio, recibo.paymentId)
-            Desenlace(RegistroDelFolio(recibo.paymentId, recibo))
+            val registro = RegistroDelFolio(recibo.paymentId, recibo)
+            // Concern 1: sólo un éxito con la fila ya REGISTRADO queda a la mano (ya no es candidato de la pasada ni obliga al cierre).
+            if (libreta.marcarRegistrado(folio, recibo.paymentId)) guardarReciente(folio, registro)
+            Desenlace(registro)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -274,6 +285,28 @@ class LedgerApprovalRecovery(
     }
 
     private class Desenlace(val registro: RegistroDelFolio?, val sinRespuesta: Boolean = false)
+
+    /**
+     * Concern 1: el registro de [folio] que terminó bien hace menos de [RECIENTES_MS] en este proceso, con su recibo; null si no hay
+     * (otro proceso, ya venció o salió por el tope). Lo pide `RegistradorDelMotor.registrarYa` antes de contestar «ya REGISTRADO» de
+     * la fila: así la pantalla que llega tarde a un registro de la pasada o del cierre también trae su QR, sin otro POST.
+     */
+    internal fun registroReciente(folio: AttemptId): RegistroDelFolio? = synchronized(recientes) {
+        purgarRecientes(relojMonotonico())
+        recientes[folio.valor]?.second
+    }
+
+    private fun guardarReciente(folio: AttemptId, registro: RegistroDelFolio) = synchronized(recientes) {
+        val ahora = relojMonotonico()
+        recientes.remove(folio.valor)
+        recientes[folio.valor] = ahora to registro
+        purgarRecientes(ahora)
+        while (recientes.size > RECIENTES_MAX) recientes.remove(recientes.keys.first())
+    }
+
+    private fun purgarRecientes(ahora: Long) {
+        recientes.values.removeAll { (desde, _) -> ahora - desde > RECIENTES_MS }
+    }
 
     /**
      * Codex r4–r5 (D3, encargo 9308a7): ¿cuándo hace falta OTRA pasada? Se pregunta al terminar [recover]. Cuenta toda
@@ -354,6 +387,10 @@ class LedgerApprovalRecovery(
                 caja.contextoJson, s.venueId, s.id.valor, s.importeCentavos, caja.shiftMembership, caja.localShiftSessionId, caja.cashDrawerSessionId,
             ) != null
         }
+
+        /** Concern 1: cuánto y cuántos registros terminados quedan a la mano para quien llega tarde ([registroReciente]). */
+        const val RECIENTES_MS = RegistradorDelMotor.TOPE_MS * 2
+        const val RECIENTES_MAX = 16
 
         /** Task 16 (rutas A4): con estos intentos, el cierre de Caja deja de decir «Se registra solo» y manda a soporte. */
         private const val INTENTOS_DEFINITIVOS = 5

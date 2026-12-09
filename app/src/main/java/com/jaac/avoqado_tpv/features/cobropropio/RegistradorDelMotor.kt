@@ -40,7 +40,8 @@ class RegistradorDelMotor(
         try {
             withTimeoutOrNull(tope - reserva) {
                 val fila = leer(folio) ?: return@withTimeoutOrNull Listo(null)
-                if (fila.registro == EstadoDelRegistro.REGISTRADO) return@withTimeoutOrNull Listo(RegistroDelFolio(fila.servidorPagoId.orEmpty(), null))
+                // Concern 1: primero el registro que ya terminó en este proceso (con su recibo); la fila, si no está a la mano.
+                if (fila.registro == EstadoDelRegistro.REGISTRADO) return@withTimeoutOrNull Listo(desdeLaFila(folio, fila))
                 Listo(trabajo.await())
             }?.let { return it.registro }
             if (!trabajo.isActive && !trabajo.isCompleted) return null // nunca salió el POST (la lectura no contestó)
@@ -50,13 +51,17 @@ class RegistradorDelMotor(
             return withTimeoutOrNull(reserva) {
                 despues = leer(folio)
                 if (despues?.registro != EstadoDelRegistro.REGISTRADO) null else trabajo.await()
-            } ?: despues?.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }?.let { RegistroDelFolio(it.servidorPagoId.orEmpty(), null) }
+            } ?: despues?.takeIf { it.registro == EstadoDelRegistro.REGISTRADO }?.let { desdeLaFila(folio, it) }
         } finally {
             trabajo.cancel() // sólo esta espera: el registro vive en el alcance del proceso y termina solo (arreglo r2, B.1)
         }
     }
 
     private class Listo(val registro: RegistroDelFolio?)
+
+    /** Un folio ya `REGISTRADO`: el registro reciente de este proceso con su recibo, o de la fila sin recibo (reinicio, ya venció). */
+    private fun desdeLaFila(folio: AttemptId, fila: com.avoqado.cobropropio.libreta.IntentoEntity) =
+        recovery.registroReciente(folio) ?: RegistroDelFolio(fila.servidorPagoId.orEmpty(), null)
 
     /** Fuera del alcance de quien espera: una lectura que se cuelga (la base ocupada) no detiene el tope (C1 b). */
     private suspend fun leer(folio: AttemptId) = CoroutineScope(Dispatchers.IO).async {

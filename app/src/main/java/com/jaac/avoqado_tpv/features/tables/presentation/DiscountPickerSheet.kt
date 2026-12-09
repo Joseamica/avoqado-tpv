@@ -41,10 +41,10 @@ import java.math.BigDecimal
 
 /**
  * "Aplicar descuento" (Fase 1, `APPLY_DISCOUNT`) — todo negocio corre promos y
- * descuentos de personal. Cada fila ya muestra el monto exacto que se ahorra
- * (`estimatedSavings`) ANTES de tocarla — es el "preview visible" que
- * sustituye a un paso de confirmación aparte (mismo espíritu que el MCP:
- * nunca aplicar dinero a ciegas). Descuentos que `requiresApproval` se ven
+ * descuentos de personal. Cada fila muestra el nombre y el valor del
+ * descuento («80%», «$50.00», «Cortesía»), como Square y Toast; cuántos pesos
+ * bajó se ve en la cuenta al aplicarlo (D3, hz:2a215c44: antes de tocar no se
+ * anuncia un monto que podía no cumplirse). Descuentos que `requiresApproval` se ven
  * PERO deshabilitados con candado — sin flujo de autorización de gerente en
  * esta versión (gap documentado, no un olvido). D51: una cortesía (`COMP`)
  * que el SERVIDOR marca porque quien pregunta no tiene `orders:comp` también
@@ -147,12 +147,6 @@ private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, onClick: 
                             color = MaterialTheme.avoqadoColors.statusWarning,
                         )
                     }
-                } else {
-                    Text(
-                        text = discount.savingsDisplay,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.avoqadoColors.statusSuccess,
-                    )
                 }
             }
             DiscountValueBadge(text = discount.valueDisplay)

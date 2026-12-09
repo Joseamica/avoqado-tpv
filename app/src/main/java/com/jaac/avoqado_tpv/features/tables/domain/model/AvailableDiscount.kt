@@ -17,6 +17,7 @@ data class AvailableDiscount(
     val type: String,
     val value: BigDecimal,
     val requiresApproval: Boolean,
+    /** Lo manda el SERVIDOR; la lista ya no lo pinta (D3, hz:2a215c44: sólo el valor, como Square). */
     val estimatedSavings: BigDecimal,
     /** D51: por qué QUIEN ESTÁ EN LA TERMINAL no la puede tocar (el SERVIDOR lo marca con `missingPermission`); null = sí puede. */
     val bloqueadaPor: String? = null,
@@ -37,7 +38,4 @@ data class AvailableDiscount(
             "COMP" -> "Cortesía"
             else -> "$${value.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
         }
-
-    val savingsDisplay: String
-        get() = "-$${estimatedSavings.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
 }

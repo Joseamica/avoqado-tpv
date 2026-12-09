@@ -863,6 +863,33 @@ class SinSdkConMotorTest {
         verify { delSdk wasNot Called }
     }
 
+    /**
+     * Revisión final C1 (a): si la preparación no suelta al cancelarla (una escritura que no se puede interrumpir), el vigía la
+     * espera a lo más 5 s y pinta igual: la cajera no se queda en «Procesando…».
+     */
+    @Test fun `el vigia pinta aunque la preparacion no suelte al cancelarla`() = conArmado {
+        val suelta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { motorDelProceso.motor(any()) } coAnswers {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { suelta.await() }
+            awaitCancellation()
+        }
+        try {
+            metodoDePago()
+            vm.startPayment("100.00")
+            coVerify(timeout = 5_000) { motorDelProceso.motor(any()) }
+            principal.scheduler.advanceTimeBy(61_000)
+            Thread.sleep(100)
+            assertFalse("todavía espera a la preparación", vm.state.value is PaymentState.Error)
+            principal.scheduler.advanceTimeBy(5_000)
+            val error = esperarError()
+            assertEquals(TextosDelMotor.NO_SE_PUDO_PREPARAR, error.message)
+            esperar("sin cobro en curso") { !vm.isPaymentInProgress.value }
+            coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+        } finally {
+            suelta.complete(Unit)
+        }
+    }
+
     @Test fun `con el motor sin armar se ve no se pudo preparar y el efectivo cobra con su propio folio`() = conArmado {
         coEvery { motorDelProceso.motor(any()) } returns null
         metodoDePago()

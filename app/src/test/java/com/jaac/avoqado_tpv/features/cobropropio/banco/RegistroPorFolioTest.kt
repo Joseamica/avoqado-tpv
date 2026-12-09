@@ -304,18 +304,24 @@ class RegistroPorFolioTest {
         assertEquals(0, b.postsFast.size)
     }
 
-    /** B4: el tope vence DESPUÉS del commit de `REGISTRADO`: la pantalla recibe el recibo (el QR), no «quedó en cola». */
+    /**
+     * B4: el tramo principal vence DESPUÉS del commit de `REGISTRADO`: la pantalla recibe el recibo (el QR), no «quedó en cola».
+     * Revisión final C1 (b): dentro del mismo tope (su último cuarto, a lo más 1 s), nunca encima de él.
+     */
     @Test(timeout = T) fun `el tope que vence tras REGISTRADO entrega el recibo`() = banco { b ->
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
         val recibo = PaymentReceipt("cpagodelaprueba0000000001", "https://recibos.ejemplo/r/tarde", "llave", BigDecimal.ONE, BigDecimal.ZERO)
         val lenta = mockk<LedgerApprovalRecovery>()
         coEvery { lenta.registrarFolio(any(), folio, any(), any()) } coAnswers {
             assertTrue(b.libreta.marcarRegistrado(folio, recibo.paymentId)) // el commit
-            delay(TOPE_CORTO + 300) // …y el tope vence antes de devolver
+            delay(1_700) // …y el tramo principal (1.5 s de 2 s) vence antes de devolver
             RegistroDelFolio(recibo.paymentId, recibo)
         }
-        val r = runBlocking { RegistradorDelMotor(b.libreta, lenta, TOPE_CORTO).registrarYa(folio) }
+        val t0 = System.nanoTime()
+        val r = runBlocking { RegistradorDelMotor(b.libreta, lenta, 2_000).registrarYa(folio) }
+        val ms = (System.nanoTime() - t0) / 1_000_000
         assertEquals("https://recibos.ejemplo/r/tarde", r?.recibo?.receiptUrl)
+        assertTrue("esperó $ms ms con un tope de 2 s", ms < 2_400)
     }
 
     // ── el registrador del banco ──

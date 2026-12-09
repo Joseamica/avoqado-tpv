@@ -192,6 +192,34 @@ class DuenoDelMotorTest {
         assertEquals(Ocupacion.LIBRE, motor.ocupacion.value)
     }
 
+    /**
+     * Revisión final C3 (Codex 8): el toque vencido por reloj no entra aunque el vigía de la app no haya corrido (hilo principal
+     * ocupado): `Cortado`, ninguna fila, nada leído ni enviado. El toque queda tomado por el motor, así que la app pinta el final
+     * («No se pudo preparar el cobro.») y el vigía tardío ya no pinta encima.
+     */
+    @Test fun `un toque vencido por reloj no entra aunque el vigia no haya corrido`() = prueba {
+        val s = solicitud()
+        val t = toque(s)
+        prueba.testScheduler.advanceTimeBy(Relojes().plazoToque)
+        assertEquals(listOf(Cortado), cobrar(s, t))
+        assertEquals(0, filas())
+        assertEquals(0, lector.lecturas)
+        assertEquals(0, blumon.ventas)
+        assertFalse("el vigía tardío ya no lo vence", t.vencer())
+        assertEquals(Ocupacion.LIBRE, motor.ocupacion.value)
+    }
+
+    /** C3: el plazo se vuelve a mirar pegado al CAS del punto sin retorno, ya con el lector suelto: `NO_SALIO(PLAZO)`, cero ventas. */
+    @Test fun `el plazo del toque se mira otra vez junto al punto sin retorno`() = prueba {
+        val s = solicitud()
+        motor.antesDelPuntoSinRetorno = { delay(Relojes().plazoToque) }
+        assertEquals(NoSalioAlBanco(MotivoNoSalio.PLAZO, null), cobrar(s).last())
+        val f = requireNotNull(libreta.buscar(s.id))
+        assertEquals(EstadoDelIntento.NO_SALIO, f.estado)
+        assertEquals(MotivoNoSalio.PLAZO, f.motivoNoSalio)
+        assertEquals(0, blumon.ventas)
+    }
+
     @Test fun `Cancelar entre ENTREGADO y el alta deja el veto durable antes de CORTADO`() = prueba {
         val s = solicitud()
         val t = toque(s)

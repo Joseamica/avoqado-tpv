@@ -220,6 +220,9 @@ private const val WATCHDOG_TICK_MS = 1_000L
 private const val ESPERA_DEL_CORTE_MS = 6_000L
 /** C14 (Task 16): «Terminando el cobro anterior…» espera a lo más esto (~25 s más el plazo de V20); el toque lo acota a sus 60 s. */
 private const val ESPERA_DEL_ANTERIOR_MS = 55_000L
+
+/** Revisión final C1 (a): lo más que el vigía espera a que la preparación cancelada suelte antes de pintar. */
+private const val ESPERA_DE_LA_PREPARACION_MS = 5_000L
 /**
  * PaymentViewModel - Handles EMV chip card payments with ONLINE authorization via Blumon Momentum
  *
@@ -5698,7 +5701,11 @@ class PaymentViewModel @Inject constructor(
             if (!toque.vencer()) return@launch
             Timber.w("⏱️ [Motor] 60 s desde el toque sin llegar al motor: no se pide tarjeta | folio=…%s", toque.folio.valor.takeLast(4))
             preparacion.cancel()
-            preparacion.join() // la preparación ya no escribe nada después de esto
+            // Revisión final C1 (a): la preparación casi siempre suelta al instante; si una escritura que no se interrumpe la
+            // retiene, se pinta igual a los 5 s (la preparación vencida ya no entra al motor: su toque está vencido).
+            if (withTimeoutOrNull(ESPERA_DE_LA_PREPARACION_MS) { preparacion.join() } == null) {
+                Timber.w("⏱️ [Motor] la preparación no soltó en 5 s: se pinta igual | folio=…%s", toque.folio.valor.takeLast(4))
+            }
             // Si la cajera ya canceló o la pantalla es de otra venta, no se pinta nada: sólo queda fuera del motor.
             if (sessionSnapshot.paymentAttemptId != toque.folio.valor || !_isPaymentInProgress.value) return@launch
             flujoDelCobro?.cancel()
@@ -5751,10 +5758,13 @@ class PaymentViewModel @Inject constructor(
             val libre = withTimeoutOrNull(minOf(ESPERA_DEL_ANTERIOR_MS, toque.vence - monotonicClockMs())) {
                 motor.ocupacion.first { ocupacion ->
                     // Revisión de la Task 19: una venta ya cancelada, reemplazada o con su toque vencido deja de esperar y nunca
-                    // se repinta encima; la de abajo regresa sin entrar al motor.
-                    val viva = _isPaymentInProgress.value && sessionSnapshot.paymentAttemptId == folio && !toque.vencido
-                    if (viva && ocupacion != Ocupacion.LIBRE) _state.value = PaymentState.Processing(textoDeLaEspera(ocupacion), cancelable = true)
-                    !viva || ocupacion == Ocupacion.LIBRE
+                    // se repinta encima; la de abajo regresa sin entrar al motor. Revisión final C2: la revisión y el pintado en
+                    // UNA operación del hilo principal (cancelar corre ahí), así una cancelación no cae entre las dos.
+                    withContext(Dispatchers.Main.immediate) {
+                        val viva = _isPaymentInProgress.value && sessionSnapshot.paymentAttemptId == folio && !toque.vencido
+                        if (viva && ocupacion != Ocupacion.LIBRE) _state.value = PaymentState.Processing(textoDeLaEspera(ocupacion), cancelable = true)
+                        !viva || ocupacion == Ocupacion.LIBRE
+                    }
                 }
             }
             if (libre == null) {

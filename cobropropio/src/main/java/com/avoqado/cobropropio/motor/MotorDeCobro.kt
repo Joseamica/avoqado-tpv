@@ -470,7 +470,11 @@ public class MotorDeCobro internal constructor(
                         // instante; un folio vivo o con otro dueño se contesta arriba sin mirar el toque.
                         require(toque == null || toque.t == (s as? SolicitudDeVenta)?.tocadoEn) { "el toque es de otro instante" }
                         // Sólo el vigía vence un toque; uno ya entregado (otra llamada del mismo folio) entra.
-                        if (toque != null && !toque.entregar() && toque.vencido) return Contestar(EventoDeCobro.Cortado)
+                        val entro = toque?.entregar() == true
+                        if (toque != null && !entro && toque.vencido) return Contestar(EventoDeCobro.Cortado)
+                        // Revisión final C3: vencido por reloj aunque el vigía no haya corrido (hilo principal ocupado) no entra. El
+                        // toque queda tomado, sin fila: la app pinta «No se pudo preparar el cobro.» y el vigía tardío ya no pinta.
+                        if (entro && ahora() >= toque!!.vence) return Contestar(EventoDeCobro.Cortado)
                         Dueno.Folio(s).also {
                             dueno = it
                             _ocupacion.value = Ocupacion.COBRANDO
@@ -750,6 +754,10 @@ public class MotorDeCobro internal constructor(
 
     /** Pasos 8 en adelante: el CAS `paso` y, sin nada entre los dos, la escritura de `ENVIADO` (+ `PENDIENTE` en la venta). */
     private suspend fun sinRetorno(r: Registro, salida: Salida) {
+        // Revisión final C3: el plazo del toque otra vez, pegado al CAS y con el lector ya suelto (lo que corra entre el paso 7 y
+        // aquí no estira los 60 s). Antes del CAS, así que nada sale.
+        val v = r.solicitud
+        if (v is SolicitudDeVenta && ahora() >= v.tocadoEn + relojes.plazoToque) { noSalio(r, MotivoNoSalio.PLAZO); return }
         // R4-2: el punto de no retorno vive en memoria (un CAS). Un corte que ganó antes gana siempre, con su veto durable.
         if (!r.pasarElPuntoSinRetorno()) {
             enLibreta { libreta.vetarPorCorte(nuevaFila(r.solicitud)) }

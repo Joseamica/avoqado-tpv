@@ -666,7 +666,7 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun `P1 D2 B si falla la bajada, el siguiente latido la reintenta con la misma huella`() = runTest {
+    fun `P1 D2 B Codex r8 4 si falla la bajada, la misma huella se reintenta a los 2 min, no en cada latido`() = runTest {
         every { secureStorage.getToken() } returns testAccessToken
         every { secureStorage.getVenueId() } returns testVenueId
         coEvery { apiService.getVenueDetails(testVenueId, "1") } returns
@@ -675,9 +675,62 @@ class AuthRepositoryTest {
         authRepository.alLatido("h1", ahora = 0L) // sin servidor: se conserva lo guardado
         verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
         authRepository.alLatido("h1", ahora = 30_000L)
-        authRepository.alLatido("h1", ahora = 60_000L)
+        authRepository.alLatido("h1", ahora = 90_000L)
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido("h1", ahora = 2 * 60_000L)
+        authRepository.alLatido("h1", ahora = 2 * 60_000L + 30_000L) // ya guardado con su huella
         coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
         verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+    }
+
+    @Test
+    fun `P1 D2 B Codex r8 4 un 401 que se repite no baja el ticket en cada latido, pero un cambio nuevo del DUENO si se pide`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.error(401, "".toResponseBody(null))
+
+        for (i in 0 until 4) authRepository.alLatido("h1", ahora = i * 30_000L) // 0 a 90 s
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido("h2", ahora = 100_000L) // otra huella: no espera
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
+    }
+
+    @Test
+    fun `P1 D2 B Codex r8 4 un ticket completo que llega sin huella tampoco se pide en cada latido`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptVersion = null))
+
+        authRepository.alLatido("h1", ahora = 0L)
+        authRepository.alLatido("h1", ahora = 30_000L)
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+    }
+
+    @Test
+    fun `P1 D2 Codex r8 5 una respuesta atrasada no pisa el encabezado mas nuevo aunque el nuevo llego sin diseno`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val atrasada = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers { atrasada.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(
+            negocio(receiptInfo = ReceiptInfoDto("Emisor SA de CV", "EMI020202BB2"), receiptLayout = null, receiptVersion = "h2"),
+        )
+
+        val vieja = async { authRepository.refrescarDatosDelNegocio(testVenueId) } // empezó primero, con el RFC de antes
+        runCurrent()
+        authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) // el DUEÑO ya lo corrigió; llega sin diseño
+        atrasada.complete(Response.success(negocio(receiptVersion = "h1"))); runCurrent()
+        vieja.await()
+
+        val guardados = mutableListOf<DatosFiscalesDelTicket>()
+        verify { secureStorage.guardarDatosFiscales(testVenueId, capture(guardados)) }
+        assertEquals("EMI020202BB2", guardados.last().rfc) // el corregido sigue: la atrasada no lo pisa
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) } // su pie sí: no había otro más nuevo
+
+        // Lo guardado mezcla dos respuestas: no quedó huella, y el siguiente latido baja el ticket entero.
+        every { secureStorage.getToken() } returns testAccessToken
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptVersion = "h1"))
+        authRepository.alLatido("h1", ahora = 0L)
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
     }
 
     @Test

@@ -629,6 +629,29 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun `P1 D2 Codex r17 el ticket de fondo va por su propio carril, el del PIN por el de siempre`() = runTest {
+        val apiDeFondo = mockk<ApiService>()
+        val repo = AuthRepository(
+            apiService = apiService,
+            secureStorage = secureStorage,
+            tpvSettingsRepository = tpvSettingsRepository,
+            permissionsRepository = permissionsRepository,
+            modulesRepository = modulesRepository,
+            apiDeFondo = apiDeFondo,
+        )
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiDeFondo.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
+        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.success(negocio())
+
+        repo.alLatido(ahora = 0L)
+        repo.refrescarDatosDelNegocio(testVenueId)
+        coVerify(exactly = 1) { apiDeFondo.getVenueDetails(testVenueId, "1") }
+        coVerify(exactly = 0) { apiService.getVenueDetails(testVenueId, "1") } // nunca ocupa la fila de los cobros ni de la cajera
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, null) }
+    }
+
+    @Test
     fun `D2 A el latido baja el ticket al momento y despues cada 2 min 30 s`() = runTest {
         every { secureStorage.getToken() } returns testAccessToken
         every { secureStorage.getVenueId() } returns testVenueId

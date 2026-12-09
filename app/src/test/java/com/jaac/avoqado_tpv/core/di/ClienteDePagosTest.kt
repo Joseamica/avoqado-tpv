@@ -53,4 +53,29 @@ class ClienteDePagosTest {
         assertThat(listo.await(3, TimeUnit.SECONDS)).isTrue()
         assertThat(codigo).isEqualTo(200)
     }
+
+    @Test
+    fun `P1 D2 Codex r17 el ticket de fondo colgado no le quita lugar a nada de la fila general`() {
+        repeat(5) { servidor.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)) }
+        servidor.enqueue(MockResponse().setBody("{}"))
+        val deFondo = CarrilDeFondo.cliente(general)
+        repeat(5) {
+            deFondo.newCall(Request.Builder().url(servidor.url("/api/v1/tpv/venues/v1")).build()).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {}
+                override fun onResponse(call: Call, response: Response) { response.close() }
+            })
+        }
+        while (servidor.requestCount < 5) Thread.sleep(10)
+
+        // Un cobro de saldo, la renovación de sesión o la subida del efectivo guardado (fila general) salen al momento.
+        val listo = java.util.concurrent.CountDownLatch(1)
+        var codigo = 0
+        general.newCall(Request.Builder().url(servidor.url("/api/v1/tpv/auth/refresh")).build()).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { listo.countDown() }
+            override fun onResponse(call: Call, response: Response) { codigo = response.code; response.close(); listo.countDown() }
+        })
+        assertThat(listo.await(3, TimeUnit.SECONDS)).isTrue()
+        assertThat(codigo).isEqualTo(200)
+        deFondo.dispatcher.cancelAll()
+    }
 }

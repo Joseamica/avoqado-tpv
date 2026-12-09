@@ -61,7 +61,9 @@ class AuthRepository @Inject constructor(
     private val secureStorage: SecureStorage,
     private val tpvSettingsRepository: TpvSettingsRepository,
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
-    private val modulesRepository: ModulesRepository
+    private val modulesRepository: ModulesRepository,
+    // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
+    @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
 ) {
 
     /**
@@ -294,7 +296,7 @@ class AuthRepository @Inject constructor(
     suspend fun refrescarDatosDelNegocio(venueId: String, enSegundoPlano: Boolean = false): RefrescoDelNegocio {
         val turno = turnoDelRefresco.incrementAndGet()
         try {
-            val response = apiService.getVenueDetails(venueId, if (enSegundoPlano) "1" else null)
+            val response = if (enSegundoPlano) apiDeFondo.getVenueDetails(venueId, "1") else apiService.getVenueDetails(venueId, null)
             val venue = response.body()
             if (!response.isSuccessful || venue == null) {
                 Timber.w("⚠️ Failed to fetch venue details (HTTP ${response.code()})")

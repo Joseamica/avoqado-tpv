@@ -251,6 +251,17 @@ object NetworkModule {
         return retrofit.create(ApiService::class.java)
     }
 
+    /** hz:41d22374:D2 · El ticket del negocio pedido en segundo plano, por su propio carril (ver [CarrilDeFondo]). */
+    @Provides
+    @Singleton
+    @TicketDeFondo
+    fun provideApiDeFondo(okHttpClient: OkHttpClient, baseUrl: String): ApiService = Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .client(CarrilDeFondo.cliente(okHttpClient))
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(ApiService::class.java)
+
     /** D36: «atrás» antes de cobrar en «Cobrar» retira la venta que se creó al tocar «Cobrar» (`RetiroDeVentaSinCobro`). */
     @Provides
     @Singleton

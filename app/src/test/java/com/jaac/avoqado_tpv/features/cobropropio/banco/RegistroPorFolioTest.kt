@@ -15,6 +15,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.EvidenciaDelServidor
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.libreta.obligaAlCierre
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher.PostFast
 import com.google.gson.Gson
@@ -564,6 +565,66 @@ class RegistroPorFolioTest {
         assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
     }
 
+    // ── Arreglo r3 (B2.1): el cierre también espera el registro que ya va en vuelo (con el arriendo de otro) ──
+
+    /**
+     * Otro llamador tiene el arriendo del folio y su POST en vuelo; el cierre pregunta y sus candidatos salen vacíos. Ese POST falla
+     * (503: Avoqado no contestó bien) dentro de los 5 s: el cierre dice «sin respuesta», no «se registra solo».
+     */
+    @Test(timeout = T) fun `el cierre oye el sin respuesta del registro en vuelo de otro`() = banco { b ->
+        val (dijo, alRegresar, folio) = cerrarConElRegistroDeOtroEnVuelo(b) { b.servidor.codigoDelFast = 503 }
+        assertTrue("«sin respuesta»", dijo)
+        assertEquals(EstadoDelRegistro.PENDIENTE, alRegresar)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /** Lo mismo con un POST que entra dentro de los 5 s: cuando `preguntar` regresa, el folio ya es `REGISTRADO` y Avoqado contestó. */
+    @Test(timeout = T) fun `el cierre espera el registro en vuelo de otro que si entra`() = banco { b ->
+        val (dijo, alRegresar, folio) = cerrarConElRegistroDeOtroEnVuelo(b) {}
+        assertFalse("Avoqado contestó", dijo)
+        assertEquals("ya registrado al regresar", EstadoDelRegistro.REGISTRADO, alRegresar)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /**
+     * Otro llamador (la pantalla) toma el folio y deja su POST detenido en el SERVIDOR; el cierre (constructor de Hilt) pregunta y,
+     * cuando ya leyó sus candidatos (cero: el arriendo es del otro), se aplica [antesDeSoltar] y se suelta el POST. Devuelve lo que
+     * dijo el cierre, el registro de la fila en cuanto `preguntar` regresó y el folio.
+     */
+    private fun cerrarConElRegistroDeOtroEnVuelo(b: BancoSobreLaBase, antesDeSoltar: () -> Unit): Triple<Boolean, EstadoDelRegistro?, AttemptId> {
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val leyo = CountDownLatch(1)
+        val rec = recuperacion(b, dao = alLeerCandidatos(b) { leyo.countDown() })
+        val (enVuelo, soltar) = detenerElFast(b, folio)
+        // Con la hora de pared del sistema, como la pantalla y el cierre de producción: su arriendo sigue vigente para el cierre.
+        val otro = thread { runBlocking { rec.registrarFolio(b.libreta, folio, System.currentTimeMillis()) } }
+        assertTrue(enVuelo.await(T, MILLISECONDS))
+        val caja = ConsultaDelCierreDeCaja(mockk(), mockk(), dagger.Lazy { mockk<SocketManager>() }, dagger.Lazy { rec })
+        val pendientes = listOf(LocalShiftObligation(ConsultaDelCierreDeCaja.OBLIGACION_DEL_MOTOR, folio.valor, 1, "NO_SHIFT_SYSTEM", null))
+
+        var dijo: Boolean? = null
+        var alRegresar: EstadoDelRegistro? = null
+        val cierre = thread {
+            dijo = runBlocking { caja.preguntar(VENUE, pendientes) }
+            alRegresar = b.fila(folio)?.registro
+        }
+        assertTrue("el cierre leyó sus candidatos", leyo.await(T, MILLISECONDS))
+        antesDeSoltar()
+        soltar.countDown()
+        cierre.join()
+        otro.join()
+        return Triple(checkNotNull(dijo), alRegresar, folio)
+    }
+
+    /** El DAO del banco que corre [despues] cada vez que alguien lee los candidatos al registro (y antes de devolverlos). */
+    private fun alLeerCandidatos(b: BancoSobreLaBase, despues: () -> Unit): LibretaDao {
+        val real = b.db.libretaDao()
+        return object : LibretaDao by real {
+            override fun candidatosAlRegistro(venueId: String, ahoraParedMs: Long) =
+                real.candidatosAlRegistro(venueId, ahoraParedMs).also { despues() }
+        }
+    }
+
     /** Detiene en el SERVIDOR el `/fast` de [folio] (llegó = el primer latch; contesta al soltar el segundo). */
     private fun detenerElFast(b: BancoSobreLaBase, folio: AttemptId): Pair<CountDownLatch, CountDownLatch> {
         val enVuelo = CountDownLatch(1)
@@ -595,10 +656,10 @@ class RegistroPorFolioTest {
     /** La recuperación sobre ESTE proceso del banco, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado. */
     private fun recuperacion(
         b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }, reloj: () -> Long = { pared(b) },
-        monotonico: () -> Long = { System.nanoTime() / 1_000_000 },
+        monotonico: () -> Long = { System.nanoTime() / 1_000_000 }, dao: LibretaDao = b.db.libretaDao(),
     ) = LedgerApprovalRecovery(
         b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
-        libretaDelMotor = { libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = reloj, relojMonotonico = monotonico,
+        libretaDelMotor = { libreta }, daoDelMotor = { dao }, relojDePared = reloj, relojMonotonico = monotonico,
     )
 
     private fun registrar(

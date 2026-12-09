@@ -180,6 +180,11 @@ class LedgerApprovalRecovery(
      * pregunta antes de cada uno, como [recover]. Ninguno se abandona: entre intentos va [pausaBlumon]. Regresa cuántos registró.
      * La conectan la Caja (Task 11), el PVM y la vuelta del motor (Tasks 16 y 17). Task 11: [sinRespuesta] se llama si Avoqado no
      * se pudo alcanzar (sin sesión o sin red, o un POST sin 2xx): la Caja lo dice como «sin conexión», igual que en las otras ramas.
+     *
+     * Arreglo r3 (B2.1): además de sus candidatos, espera los registros que ya iban en vuelo (al empezar y al terminar sus
+     * candidatos): con su arriendo tomado ya no salen como candidatos, y su [sinRespuesta] también llega a quien pregunta. No suman a
+     * lo que regresa. Son todos los del proceso: el mapa no sabe de qué sucursal es cada folio (una terminal, una sucursal a la vez).
+     * Esa espera la acota quien llama (la Caja, sus 5 s) o el `callTimeout` de la API (la vuelta).
      */
     suspend fun recoverDelMotor(venueId: String, now: Long, sinRespuesta: () -> Unit = {}): Int = withContext(Dispatchers.IO) {
         if (!puedeRegistrar()) {
@@ -189,6 +194,8 @@ class LedgerApprovalRecovery(
         }
         // Task 16 (rutas A6): sin libreta o sin poder leer los candidatos, la Caja no puede decir «se registra solo».
         val libreta = libretaDelMotor() ?: return@withContext 0.also { sinRespuesta() }
+        // Arreglo r3 (B2.1): antes de leer los candidatos, para no perder uno que termine mientras se leen.
+        val enVueloAlEmpezar = enVuelo.values.toList()
         val folios = try {
             daoDelMotor()?.candidatosAlRegistro(venueId, now).orEmpty().mapNotNull { runCatching { AttemptId(it) }.getOrNull() }
         } catch (e: Exception) {
@@ -197,13 +204,21 @@ class LedgerApprovalRecovery(
             return@withContext 0
         }
         var registrados = 0
+        val esperados = HashSet<Deferred<Desenlace>>()
         for (folio in folios) {
             if (!puedeRegistrar()) {
                 Timber.i("📒 [RegistroDelMotor] se fue la sesión o la red a media pasada: los demás aprobados esperan")
                 sinRespuesta()
                 break
             }
-            if (registrarFolio(libreta, folio, now, sinRespuesta) != null) registrados++
+            val trabajo = registroEnVuelo(libreta, folio, now)
+            esperados += trabajo
+            val desenlace = trabajo.await()
+            if (desenlace.sinRespuesta) sinRespuesta()
+            if (desenlace.registro != null) registrados++
+        }
+        for (trabajo in enVueloAlEmpezar + enVuelo.values) {
+            if (esperados.add(trabajo) && trabajo.await().sinRespuesta) sinRespuesta()
         }
         registrados
     }

@@ -24,6 +24,13 @@ public enum class EstadoDelReverso { NINGUNO, COMPROMETIDO, RECLAMADO, CONFIRMAD
 /** El registro `/fast` de un aprobado del motor (DP1): NULL en las filas heredadas; sólo un aprobado nuevo nace `PENDIENTE`. */
 public enum class EstadoDelRegistro { PENDIENTE, REGISTRADO }
 
+/**
+ * Arreglo r4 (la fila manda): cómo terminó el último intento de registro `/fast` que no registró. `SIN_RESPUESTA` = Avoqado no
+ * contestó, o contestó algo que se reintenta; `RECHAZO` = una respuesta que no es de red (el SERVIDOR lo rechazó con sus intentos
+ * agotados, o el folio no trae un contexto que se pueda registrar). null = nunca falló, o hay un intento en vuelo.
+ */
+public enum class FalloDelRegistro { SIN_RESPUESTA, RECHAZO }
+
 /** La evidencia que el SERVIDOR tiene de un folio (§2). Sólo positiva: no hay «el servidor dice que no». */
 public enum class EvidenciaDelServidor { APROBADO }
 
@@ -124,7 +131,22 @@ public data class IntentoEntity(
     val lectorCierre: CierreDelLector? = null,
     val servidorEvidencia: EvidenciaDelServidor? = null,
     val servidorPagoId: String? = null,
+    /**
+     * Arreglo r4: el recibo del registro `/fast`, en la misma escritura que `REGISTRADO`. Texto opaco para el módulo (lo escribe y lo
+     * lee la app). 🔴 Lleva la llave de acceso del recibo: nunca se loguea y [toString] no lo muestra.
+     */
+    val registroRecibo: String? = null,
+    val registroUltimoFallo: FalloDelRegistro? = null,
 ) {
     /** El mismo formato que `Identidad.ambito()`. */
     public fun ambito(): String = "$posId|$serieBlumon|$ambiente"
+
+    /** Arreglo r4: como el de una data class, con [registroRecibo] tapado (lleva la llave de acceso del recibo). */
+    override fun toString(): String = IntentoEntity::class.java.declaredFields
+        .filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        .joinToString(prefix = "IntentoEntity(", postfix = ")") { c ->
+            c.isAccessible = true
+            val valor = c.get(this)
+            "${c.name}=${if (c.name == "registroRecibo" && valor != null) "***" else valor}"
+        }
 }

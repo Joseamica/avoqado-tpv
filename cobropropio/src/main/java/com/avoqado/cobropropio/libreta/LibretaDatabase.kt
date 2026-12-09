@@ -21,7 +21,8 @@ internal abstract class LibretaDatabase : RoomDatabase() {
     internal companion object {
         /**
          * v1 → v2 (DP1): las 13 columnas del folio, un `ALTER` por columna. Sólo agrega; ninguna fila cambia. Las dos NOT NULL
-         * nacen con su valor por omisión. La v1 vive en la PAX del laboratorio (`cobro_propio.db`).
+         * nacen con su valor por omisión. La v1 vive en la PAX del laboratorio (`cobro_propio.db`). Arreglo r4: más las dos del
+         * registro (su recibo y cómo terminó su último intento), aquí mismo: la v2 nació en esta rama y nunca salió a un aparato.
          */
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -29,7 +30,7 @@ internal abstract class LibretaDatabase : RoomDatabase() {
                     "`shiftMembership` TEXT", "`localShiftSessionId` TEXT", "`cashDrawerSessionId` TEXT", "`serverShiftId` TEXT",
                     "`contextoJson` TEXT", "`creadoEnParedMs` INTEGER", "`registro` TEXT", "`registroIntentos` INTEGER NOT NULL DEFAULT 0",
                     "`registroArriendoHastaMs` INTEGER", "`reversoSalio` INTEGER NOT NULL DEFAULT 0", "`lectorCierre` TEXT",
-                    "`servidorEvidencia` TEXT", "`servidorPagoId` TEXT",
+                    "`servidorEvidencia` TEXT", "`servidorPagoId` TEXT", "`registroRecibo` TEXT", "`registroUltimoFallo` TEXT",
                 )) db.execSQL("ALTER TABLE `intentos` ADD COLUMN $columna")
             }
         }

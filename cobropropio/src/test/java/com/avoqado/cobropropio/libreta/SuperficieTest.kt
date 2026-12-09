@@ -1,5 +1,8 @@
 package com.avoqado.cobropropio.libreta
 
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import org.junit.Assert.assertEquals
@@ -88,6 +91,7 @@ class SuperficieTest {
             "Medio" to listOf("PLASTICO", "CELULAR"),
             // Task 1 (DP1, DP5): las columnas del folio.
             "EstadoDelRegistro" to listOf("PENDIENTE", "REGISTRADO"),
+            "FalloDelRegistro" to listOf("SIN_RESPUESTA", "RECHAZO"),
             "EvidenciaDelServidor" to listOf("APROBADO"),
             "CierreDelLector" to listOf("NO_SE_ABRIO", "ACREDITADO", "SIN_ACREDITAR"),
         )
@@ -100,5 +104,20 @@ class SuperficieTest {
             for (n in antes - hoy.toSet()) fail("${t.simpleName}.$n se renombró o se quitó: las filas viejas la traen (se agrega, nunca se renombra)")
             for (n in hoy - antes.toSet()) fail("${t.simpleName}.$n es nueva: agrégala a esta lista")
         }
+    }
+
+    /** Arreglo r4: el recibo del registro lleva la llave de acceso; el `toString` de la fila (logs, asserts) nunca lo muestra. */
+    @Test fun `el toString de la fila tapa el recibo`() {
+        val f = IntentoEntity(
+            attemptId = "a", operacion = Operacion.VENTA, venueId = "v", importeCentavos = 100, vinculado = true, posId = "p",
+            serieBlumon = "s", ambiente = Ambiente.SANDBOX, versionSdk = "1", origen = Origen.VINCULADO_AL_POS,
+            estado = EstadoDelIntento.APROBADO, reverso = EstadoDelReverso.NINGUNO, registro = EstadoDelRegistro.REGISTRADO,
+            registroRecibo = """{"receiptUrl":"https://r/x","accessKey":"llave-secreta"}""", registroUltimoFallo = null,
+        )
+        val texto = f.toString()
+        assertTrue(texto, "registroRecibo=***" in texto)
+        assertTrue(texto, "llave-secreta" !in texto && "https://r/x" !in texto)
+        assertTrue("el resto sigue", "registro=REGISTRADO" in texto && "attemptId=a" in texto)
+        assertTrue("sin recibo, null", "registroRecibo=null" in f.copy(registroRecibo = null).toString())
     }
 }

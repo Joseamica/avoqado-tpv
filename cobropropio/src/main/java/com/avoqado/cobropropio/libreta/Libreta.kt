@@ -488,40 +488,45 @@ public class Libreta private constructor(
     /**
      * Task 7 (§8.2): el registrador `/fast` toma el folio: CAS sobre un aprobado del motor (`VENTA` + `APROBADO` + registro
      * `PENDIENTE`) cuyo arriendo ya venció en el reloj de PARED ([ahoraParedMs]); lo arrienda hasta [hastaMs] y suma
-     * `registroIntentos`. `false` = no es candidato o alguien más lo tiene: no se manda nada. Escribe la base: fuera del hilo
-     * principal. Lanza [FilaIlegible] si la fila no se puede leer.
+     * `registroIntentos`. Arreglo r4: `registroUltimoFallo` vuelve a null (hay un intento en vuelo). `false` = no es candidato o
+     * alguien más lo tiene: no se manda nada. Escribe la base: fuera del hilo principal. Lanza [FilaIlegible] si la fila no se
+     * puede leer.
      */
     public fun tomarRegistro(id: AttemptId, ahoraParedMs: Long, hastaMs: Long): Boolean = escribir("tomarRegistro") {
         val f = fila(id)
         val vigente = f?.registroArriendoHastaMs != null && f.registroArriendoHastaMs >= ahoraParedMs
         if (f == null || !porRegistrar(f) || vigente) false
         else {
-            guardar(f, f.copy(registroArriendoHastaMs = hastaMs, registroIntentos = f.registroIntentos + 1))
+            guardar(f, f.copy(registroArriendoHastaMs = hastaMs, registroIntentos = f.registroIntentos + 1, registroUltimoFallo = null))
             true
         }
     }
 
     /**
      * Task 7: el SERVIDOR contestó 2xx: `registro = REGISTRADO` con su pago. Un [pagoId] sin la forma de un id no se guarda (el
-     * registro sí: el cobro ya quedó en el SERVIDOR). `false` = ya no estaba por registrar (otro lo registró antes).
+     * registro sí: el cobro ya quedó en el SERVIDOR). Arreglo r4: en la MISMA escritura, su [recibo] (texto opaco; nunca se
+     * loguea) y `registroUltimoFallo = null`. `false` = ya no estaba por registrar (otro lo registró antes).
      */
-    public fun marcarRegistrado(id: AttemptId, pagoId: String?): Boolean = escribir("marcarRegistrado") {
+    public fun marcarRegistrado(id: AttemptId, pagoId: String?, recibo: String?): Boolean = escribir("marcarRegistrado") {
         val f = fila(id)
         if (f == null || !porRegistrar(f)) false
         else {
-            guardar(f, f.copy(registro = EstadoDelRegistro.REGISTRADO, servidorPagoId = pagoId?.takeIf { PAYMENT_ID.matches(it) }))
+            guardar(f, f.copy(
+                registro = EstadoDelRegistro.REGISTRADO, servidorPagoId = pagoId?.takeIf { PAYMENT_ID.matches(it) },
+                registroRecibo = recibo, registroUltimoFallo = null,
+            ))
             true
         }
     }
 
     /**
      * Task 7: el intento no registró (sin respuesta, error del SERVIDOR o contexto incompleto). El arriendo NO se acorta: vence
-     * solo, y esa es la pausa antes del siguiente intento; sólo queda la hora en `actualizadoEnMs`. `true` = el folio sigue por
+     * solo, y esa es la pausa antes del siguiente intento. Arreglo r4: queda cómo terminó ([fallo]). `true` = el folio sigue por
      * registrar.
      */
-    public fun soltarRegistro(id: AttemptId): Boolean = escribir("soltarRegistro") {
+    public fun soltarRegistro(id: AttemptId, fallo: FalloDelRegistro): Boolean = escribir("soltarRegistro") {
         val f = fila(id)
-        if (f == null || !porRegistrar(f)) false else guardar(f, f).let { true }
+        if (f == null || !porRegistrar(f)) false else guardar(f, f.copy(registroUltimoFallo = fallo)).let { true }
     }
 
     /**

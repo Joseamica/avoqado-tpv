@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "7d074c1ad35945e8086a30a9f0996da4",
+    "identityHash": "5afb4aff37dad7e58dc8970f9f9ca048",
     "entities": [
       {
         "tableName": "intentos",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`attemptId` TEXT NOT NULL, `operacion` TEXT NOT NULL, `venueId` TEXT NOT NULL, `importeCentavos` INTEGER NOT NULL, `vinculado` INTEGER NOT NULL, `posId` TEXT NOT NULL, `serieBlumon` TEXT NOT NULL, `ambiente` TEXT NOT NULL, `versionSdk` TEXT NOT NULL, `origen` TEXT NOT NULL, `estado` TEXT NOT NULL, `motivoNoSalio` TEXT, `reverso` TEXT NOT NULL, `pudoEntrar` INTEGER NOT NULL, `ultimoCodigoReverso` TEXT, `reporte` TEXT NOT NULL, `resultadoParaReportar` TEXT, `codigoParaReportar` TEXT, `horaObservadaIso` TEXT, `estadoEnServidor` TEXT, `origenDeLaAprobacion` TEXT, `vinculoAcreditadoPorPermiso` INTEGER NOT NULL, `reclamadoEnIso` TEXT, `parcialOperacion` INTEGER, `parcialImporteCentavos` INTEGER, `operationNumber` INTEGER, `autorizacion` TEXT, `evidenciaTardiaOperacion` INTEGER, `evidenciaTardiaAutorizacion` TEXT, `paymentId` TEXT, `operacionOriginal` TEXT, `codigo` TEXT, `leyenda` TEXT, `marca` TEXT, `medio` TEXT, `bin` TEXT, `ultimos4` TEXT, `paisEmisor` TEXT, `huellaTarjeta` TEXT, `huellaLectura` TEXT, `ksnBase` TEXT, `contadorUsado` INTEGER, `enviadoEnMs` INTEGER, `cortarAntesDeSalir` INTEGER NOT NULL, `procesoId` TEXT NOT NULL, `creadoEnMs` INTEGER NOT NULL, `actualizadoEnMs` INTEGER NOT NULL, `shiftMembership` TEXT, `localShiftSessionId` TEXT, `cashDrawerSessionId` TEXT, `serverShiftId` TEXT, `contextoJson` TEXT, `creadoEnParedMs` INTEGER, `registro` TEXT, `registroIntentos` INTEGER NOT NULL DEFAULT 0, `registroArriendoHastaMs` INTEGER, `reversoSalio` INTEGER NOT NULL DEFAULT 0, `lectorCierre` TEXT, `servidorEvidencia` TEXT, `servidorPagoId` TEXT, PRIMARY KEY(`attemptId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`attemptId` TEXT NOT NULL, `operacion` TEXT NOT NULL, `venueId` TEXT NOT NULL, `importeCentavos` INTEGER NOT NULL, `vinculado` INTEGER NOT NULL, `posId` TEXT NOT NULL, `serieBlumon` TEXT NOT NULL, `ambiente` TEXT NOT NULL, `versionSdk` TEXT NOT NULL, `origen` TEXT NOT NULL, `estado` TEXT NOT NULL, `motivoNoSalio` TEXT, `reverso` TEXT NOT NULL, `pudoEntrar` INTEGER NOT NULL, `ultimoCodigoReverso` TEXT, `reporte` TEXT NOT NULL, `resultadoParaReportar` TEXT, `codigoParaReportar` TEXT, `horaObservadaIso` TEXT, `estadoEnServidor` TEXT, `origenDeLaAprobacion` TEXT, `vinculoAcreditadoPorPermiso` INTEGER NOT NULL, `reclamadoEnIso` TEXT, `parcialOperacion` INTEGER, `parcialImporteCentavos` INTEGER, `operationNumber` INTEGER, `autorizacion` TEXT, `evidenciaTardiaOperacion` INTEGER, `evidenciaTardiaAutorizacion` TEXT, `paymentId` TEXT, `operacionOriginal` TEXT, `codigo` TEXT, `leyenda` TEXT, `marca` TEXT, `medio` TEXT, `bin` TEXT, `ultimos4` TEXT, `paisEmisor` TEXT, `huellaTarjeta` TEXT, `huellaLectura` TEXT, `ksnBase` TEXT, `contadorUsado` INTEGER, `enviadoEnMs` INTEGER, `cortarAntesDeSalir` INTEGER NOT NULL, `procesoId` TEXT NOT NULL, `creadoEnMs` INTEGER NOT NULL, `actualizadoEnMs` INTEGER NOT NULL, `shiftMembership` TEXT, `localShiftSessionId` TEXT, `cashDrawerSessionId` TEXT, `serverShiftId` TEXT, `contextoJson` TEXT, `creadoEnParedMs` INTEGER, `registro` TEXT, `registroIntentos` INTEGER NOT NULL DEFAULT 0, `registroArriendoHastaMs` INTEGER, `reversoSalio` INTEGER NOT NULL DEFAULT 0, `lectorCierre` TEXT, `servidorEvidencia` TEXT, `servidorPagoId` TEXT, `registroRecibo` TEXT, `registroUltimoFallo` TEXT, PRIMARY KEY(`attemptId`))",
         "fields": [
           {
             "fieldPath": "attemptId",
@@ -330,6 +330,16 @@
             "fieldPath": "servidorPagoId",
             "columnName": "servidorPagoId",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "registroRecibo",
+            "columnName": "registroRecibo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "registroUltimoFallo",
+            "columnName": "registroUltimoFallo",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -395,7 +405,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7d074c1ad35945e8086a30a9f0996da4')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5afb4aff37dad7e58dc8970f9f9ca048')"
     ]
   }
 }

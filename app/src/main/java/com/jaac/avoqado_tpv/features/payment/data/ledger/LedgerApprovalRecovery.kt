@@ -248,7 +248,8 @@ class LedgerApprovalRecovery(
             val f = libreta.buscar(folio) ?: return Desenlace(null)
             // Revisión final A4: la hora al tomar ESTE folio; una pasada larga no le acorta el arriendo a los últimos.
             val ahora = maxOf(now, relojDePared())
-            if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return Desenlace(null)
+            // Arreglo r3 (B1): sin el arriendo, el registro de este folio que acaba de terminar en este proceso (con su recibo), si lo hay.
+            if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return Desenlace(registroReciente(folio), ajeno = true)
             val context = contextoDelMotor(f)
             if (context == null) {
                 // Revisión final A2: nunca un arriendo eterno. El intento cuenta y vuelve tras su pausa (un arreglo lo destraba solo);
@@ -284,7 +285,8 @@ class LedgerApprovalRecovery(
         }
     }
 
-    private class Desenlace(val registro: RegistroDelFolio?, val sinRespuesta: Boolean = false)
+    /** [ajeno]: el [registro] es de un registro anterior que ya había terminado (lo guardado a la mano), no de este; nadie lo cuenta (B2.3). */
+    private class Desenlace(val registro: RegistroDelFolio?, val sinRespuesta: Boolean = false, val ajeno: Boolean = false)
 
     /**
      * Concern 1: el registro de [folio] que terminó bien hace menos de [RECIENTES_MS] en este proceso, con su recibo; null si no hay

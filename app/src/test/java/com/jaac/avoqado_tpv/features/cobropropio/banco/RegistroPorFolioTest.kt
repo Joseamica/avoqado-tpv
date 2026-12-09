@@ -31,6 +31,9 @@ import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -50,6 +53,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.math.BigDecimal
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import kotlin.concurrent.thread
 
@@ -364,13 +368,12 @@ class RegistroPorFolioTest {
 
         val pasada = thread { runBlocking { rec.recoverDelMotor(VENUE, pared(b)) } }
         assertTrue("la pasada tomó el folio de la segunda y su POST está en el SERVIDOR", enVuelo.await(T, MILLISECONDS))
-        var r: RegistroDelFolio? = null
-        val pantalla = thread { r = runBlocking { registrador.registrarYa(dos) } }
-        soltarEn(soltar, UNIRSE_MS)
-        pantalla.join()
+        val r = unirseYSoltar(soltar) { registrador.registrarYa(dos) }
         pasada.join()
 
         assertEquals("la pantalla trae el recibo del registro que empezó la pasada", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
+        assertEquals("y es el pago de la SEGUNDA venta", b.fila(dos)?.servidorPagoId, r?.recibo?.paymentId)
+        assertNotEquals("no el de la primera", b.fila(uno)?.servidorPagoId, r?.recibo?.paymentId)
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(dos)?.registro)
         assertEquals("un solo POST para la segunda", 1, b.servidor.postsFast.count { it.llave == dos.valor })
     }
@@ -415,16 +418,16 @@ class RegistroPorFolioTest {
         val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
         val (enVuelo, soltar) = detenerElFast(b, folio)
 
-        var a: RegistroDelFolio? = null
-        var c: RegistroDelFolio? = null
-        val primero = thread { a = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) } }
-        assertTrue(enVuelo.await(T, MILLISECONDS))
-        val segundo = thread { c = runBlocking { rec.registrarFolio(b.libreta, folio, pared(b)) } }
-        soltarEn(soltar, UNIRSE_MS)
-        primero.join()
-        segundo.join()
+        val (a, c) = runBlocking {
+            val primero = async(start = CoroutineStart.UNDISPATCHED) { rec.registrarFolio(b.libreta, folio, pared(b)) }
+            assertTrue(enVuelo.await(T, MILLISECONDS))
+            val segundo = async(start = CoroutineStart.UNDISPATCHED) { rec.registrarFolio(b.libreta, folio, pared(b)) } // ya se unió
+            soltar.countDown()
+            primero.await() to segundo.await()
+        }
 
         assertEquals("https://recibos.ejemplo/r/sim", a?.recibo?.receiptUrl)
+        assertEquals(b.fila(folio)?.servidorPagoId, a?.recibo?.paymentId)
         assertEquals("el mismo resultado para los dos", a, c)
         assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
     }
@@ -497,6 +500,70 @@ class RegistroPorFolioTest {
         assertEquals("un POST por folio", 17, b.servidor.postsFast.size)
     }
 
+    // ── Arreglo r3 (B1): la pantalla no pierde el recibo de un registro que termina mientras ella llega ──
+
+    /**
+     * B1 orden 1 · La pantalla ya buscó lo terminado (nada: la pasada no ha empezado) y, ANTES de unirse, la pasada registra el folio
+     * completo y sale de los registros en vuelo. La pantalla igual trae su recibo; un POST. La compuerta es la llamada de la pantalla a
+     * `registrarFolio` (en `ca14a14f`, justo después de leer la fila `PENDIENTE`).
+     */
+    @Test(timeout = T) fun `B1 orden 1 el registro termina y sale antes de que la pantalla se una`() = banco { b ->
+        val rec = spyk(recuperacion(b))
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val antesDeUnirse = CountDownLatch(1)
+        val pasadaTermino = CountDownLatch(1)
+        val primera = AtomicBoolean(true)
+        coEvery { rec.registrarFolio(any(), folio, any(), any()) } coAnswers {
+            if (primera.compareAndSet(true, false)) {
+                antesDeUnirse.countDown()
+                check(pasadaTermino.await(T, MILLISECONDS))
+            }
+            callOriginal()
+        }
+
+        var r: RegistroDelFolio? = null
+        val pantalla = thread { r = runBlocking { RegistradorDelMotor(b.libreta, rec).registrarYa(folio) } }
+        assertTrue("la pantalla está por unirse", antesDeUnirse.await(T, MILLISECONDS))
+        runBlocking { rec.recoverDelMotor(VENUE, pared(b)) }
+        assertEquals("la pasada ya registró el folio", EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
+        pasadaTermino.countDown()
+        pantalla.join()
+
+        assertEquals("la pantalla trae el recibo", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
+        assertEquals(b.fila(folio)?.servidorPagoId, r?.recibo?.paymentId)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
+    /**
+     * B1 orden 2 · La fila ya es `REGISTRADO` (la pasada pasó el commit de `marcarRegistrado`) pero su resultado todavía no está a la
+     * mano y el registro sigue en vuelo. La pantalla busca lo terminado (nada) y aun así trae su recibo; un POST.
+     */
+    @Test(timeout = T) fun `B1 orden 2 la fila ya es REGISTRADO y el recibo todavia no esta a la mano`() = banco { b ->
+        val pantallaPregunto = CountDownLatch(1)
+        // Sólo la pantalla consulta lo terminado mientras la pasada está detenida (la pasada lo guarda después de la compuerta).
+        val rec = recuperacion(b, monotonico = { pantallaPregunto.countDown(); System.nanoTime() / 1_000_000 })
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1)
+        val enLaCompuerta = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        b.enCompuerta = { cuando, op ->
+            if (op == "marcarRegistrado" && cuando == Compuerta.DESPUES_DEL_COMMIT) { enLaCompuerta.countDown(); soltar.await(T, MILLISECONDS) }
+        }
+
+        val pasada = thread { runBlocking { rec.recoverDelMotor(VENUE, pared(b)) } }
+        assertTrue(enLaCompuerta.await(T, MILLISECONDS))
+        assertEquals("la fila ya es REGISTRADO", EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
+        var r: RegistroDelFolio? = null
+        val pantalla = thread { r = runBlocking { RegistradorDelMotor(b.libreta, rec).registrarYa(folio) } }
+        assertTrue("la pantalla buscó lo terminado", pantallaPregunto.await(T, MILLISECONDS))
+        soltar.countDown()
+        pantalla.join()
+        pasada.join()
+
+        assertEquals("la pantalla trae el recibo", "https://recibos.ejemplo/r/sim", r?.recibo?.receiptUrl)
+        assertEquals(b.fila(folio)?.servidorPagoId, r?.recibo?.paymentId)
+        assertEquals("un solo POST", 1, b.servidor.postsFast.count { it.llave == folio.valor })
+    }
+
     /** Detiene en el SERVIDOR el `/fast` de [folio] (llegó = el primer latch; contesta al soltar el segundo). */
     private fun detenerElFast(b: BancoSobreLaBase, folio: AttemptId): Pair<CountDownLatch, CountDownLatch> {
         val enVuelo = CountDownLatch(1)
@@ -505,8 +572,15 @@ class RegistroPorFolioTest {
         return enVuelo to soltar
     }
 
-    /** Suelta el `/fast` detenido en [ms] de pared: lo que tarda quien acaba de pedir el folio en leer su fila y unirse al registro. */
-    private fun soltarEn(soltar: CountDownLatch, ms: Long) = thread { Thread.sleep(ms); soltar.countDown() }
+    /**
+     * Arreglo r3 (B7): corre [pedir] sin suspender (UNDISPATCHED) hasta que espera el registro en vuelo, que sigue detenido en el
+     * SERVIDOR; o sea, ya se unió. Sólo entonces suelta el `/fast` detenido. Sin reloj de pared.
+     */
+    private fun unirseYSoltar(soltar: CountDownLatch, pedir: suspend () -> RegistroDelFolio?): RegistroDelFolio? = runBlocking {
+        val esperando = async(start = CoroutineStart.UNDISPATCHED) { pedir() }
+        soltar.countDown()
+        esperando.await()
+    }
 
     private fun hastaQue(que: String, cumple: () -> Boolean) {
         val limite = System.nanoTime() + 15_000L * 1_000_000
@@ -584,9 +658,6 @@ class RegistroPorFolioTest {
         const val HORA = 3_600_000L
         const val MINUTO = 60_000L
         const val TOPE_CORTO = 200L
-
-        /** Pared de sobra para leer una fila y unirse al registro en vuelo (una lectura de Room tarda milisegundos). */
-        const val UNIRSE_MS = 500L
 
         /** $100.00: el Blumon simulado aprueba (centavos `00`). */
         const val IMPORTE = 10_000L

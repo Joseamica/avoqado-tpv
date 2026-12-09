@@ -33,7 +33,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +63,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
 
 /**
  * Task 16 (DP7, DP3, C14): el cobro con el motor entra por `PaymentViewModel.startPayment` (el VM de sandbox armado como en
@@ -254,15 +256,20 @@ class SinFilaDeLaAppTest {
                 check(enVuelo.await(T, MILLISECONDS)) { "la pasada no llegó al SERVIDOR" }
             }
             vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, vm::agendarPasadaDeAprobados, b.reloj::ahora) }
-            // Se suelta el POST de la pasada medio segundo de pared después de que la pantalla pide su registro (lee su fila y se une).
+            // Arreglo r3 (B7): se suelta el POST de la pasada cuando la pantalla YA se unió a su registro: sin suspender (UNDISPATCHED),
+            // `registrarYa` corre hasta esperar el registro en vuelo, que sigue detenido en el SERVIDOR. Sin reloj de pared.
             vm.registroDelMotor = { f ->
-                thread { Thread.sleep(500); soltar.countDown() }
-                RegistradorDelMotor(b.libreta, recuperacion).registrarYa(f)
+                coroutineScope {
+                    val pantalla = async(start = CoroutineStart.UNDISPATCHED) { RegistradorDelMotor(b.libreta, recuperacion).registrarYa(f) }
+                    soltar.countDown()
+                    pantalla.await()
+                }
             }
             val folio = cobrar("100.00")
             hasta("aprobado y con su registro") { exito()?.receipt != null || exito()?.pendingSyncMessage != null }
             assertNull("quedó en cola", exito()!!.pendingSyncMessage)
             assertEquals("el recibo del registro en vivo", "https://recibos.ejemplo/r/sim", exito()!!.receipt!!.receiptUrl)
+            assertEquals("y es el pago de ESTA venta", b.fila(AttemptId(folio))!!.servidorPagoId, exito()!!.receipt!!.paymentId)
             sinFilaDeLaApp(folio, posts = 1)
         } finally {
             enElActo.cancel()

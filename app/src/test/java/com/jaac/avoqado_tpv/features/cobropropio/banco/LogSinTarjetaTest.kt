@@ -106,5 +106,28 @@ class LogSinTarjetaTest {
             pvm.readLines().withIndex().filter { (_, l) -> "Timber." in l && dato.containsMatchIn(l) }.map { "$sabor:${it.index + 1}" }
         }
         assertEquals("líneas de Timber con datos de tarjeta", emptyList<String>(), hallazgos)
+        // Revisión final E2: el error de detectar la marca desde el PAN no se registra con su mensaje (podría traer el número).
+        val conMensaje = listOf("sandbox", "production").flatMap { sabor ->
+            File(modulo, "src/$sabor/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readLines()
+                .withIndex().filter { (_, l) -> "Timber." in l && "PAN" in l && "e.message" in l }.map { "$sabor:${it.index + 1}" }
+        }
+        assertEquals("Timber del PAN con el mensaje del error", emptyList<String>(), conMensaje)
+    }
+
+    /** Revisión final E1: el aprobado del motor y el de la pantalla se imprimen sin BIN, últimos 4 ni tarjeta enmascarada. */
+    @Test fun `el aprobado se imprime sin datos de tarjeta`() {
+        val lectura = LecturasDePrueba.visaPlasticoVenta(10_000L).toque(1)
+        val bin = requireNotNull(lectura.bin())
+        val ultimos4 = requireNotNull(lectura.ultimos4())
+        val tarjeta = tarjetaDelAprobado(lectura.kernel, bin, ultimos4)
+        val textos = listOf(
+            com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado(12345L, "ABC123", null, lectura.kernel, null, bin, ultimos4, "0484").toString(),
+            com.jaac.avoqado_tpv.features.cobropropio.AprobadoDelMotor(tarjeta, "ABC123", "folio", 12345).toString(),
+        )
+        for (t in textos) {
+            assertFalse("sin BIN", t.contains(bin))
+            assertFalse("sin últimos 4", t.contains(ultimos4))
+            assertFalse("sin tarjeta enmascarada", t.contains(tarjeta.maskedPan))
+        }
     }
 }

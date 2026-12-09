@@ -9613,7 +9613,7 @@ class PaymentViewModel @Inject constructor(
                 else -> CardBrand.UNKNOWN
             }
         } catch (e: Exception) {
-            Timber.w("Failed to detect card brand from PAN: ${e.message}")
+            Timber.w("Failed to detect card brand from PAN: %s", e.javaClass.simpleName) // revisión final E2: nunca el mensaje
             CardBrand.UNKNOWN
         }
     }

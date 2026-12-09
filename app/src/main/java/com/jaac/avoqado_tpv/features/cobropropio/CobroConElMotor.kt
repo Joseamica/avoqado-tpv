@@ -51,7 +51,11 @@ sealed interface FinalDelMotor {
 }
 
 /** El aprobado que se pinta y se registra. `operacion` sólo si cabe en `Int` (D5); `referencia` es el folio. */
-data class AprobadoDelMotor(val tarjeta: CardDetails, val autorizacion: String, val referencia: String, val operacion: Int?)
+data class AprobadoDelMotor(val tarjeta: CardDetails, val autorizacion: String, val referencia: String, val operacion: Int?) {
+    /** Revisión final E1: sin la tarjeta enmascarada (lleva BIN y últimos 4); sólo marca y modo de entrada. */
+    override fun toString(): String =
+        "AprobadoDelMotor(tarjeta=${tarjeta.cardBrand}/${tarjeta.entryMode}, autorizacion=$autorizacion, referencia=$referencia, operacion=$operacion)"
+}
 
 /** 32 hex = folio del motor; el del SDK es un UUID con guiones (`ensurePaymentAttemptId`). Decide el carril SIN leer la base (r1 #1). */
 internal fun esFolioDelMotor(id: String?): Boolean = id != null && id.length == 32 && id.all { it in '0'..'9' || it in 'a'..'f' }

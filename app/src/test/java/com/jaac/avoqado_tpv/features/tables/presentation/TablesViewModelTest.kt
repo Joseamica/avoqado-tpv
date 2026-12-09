@@ -704,6 +704,74 @@ class TablesViewModelTest {
     }
 
     @Test
+    fun D7_cuando_el_dueno_guarda_el_plano_en_el_panel_mesas_se_vuelve_a_pedir() = runTest {
+        // hz:518a5782:D7: el DUEÑO agrega una mesa en «Plano de mesas» › «Guardar»; el SERVIDOR avisa `floor_plan_updated`.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        coVerify(exactly = 1) { repository.getTables(venueId) }
+
+        val conLaNueva = listOf(table(), table(id = "t2", number = "2"))
+        coEvery { repository.getTables(venueId) } returns Result.success(conLaNueva)
+        socketEvents.emit(SocketEvent.FloorPlanUpdated)
+        advanceTimeBy(801)
+
+        assertThat(vm.uiState.value.tables).isEqualTo(conLaNueva)
+        coVerify(exactly = 2) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun D7_si_el_dueno_deja_vacia_el_area_filtrada_el_filtro_vuelve_a_todas() = runTest {
+        // Codex r1 #2: el MESERO filtra «Terraza» y el DUEÑO mueve su última mesa a «Salón».
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(id = "t1", areaId = "terraza", areaName = "Terraza"), table(id = "t2", areaId = "salon", areaName = "Salón")))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        vm.setAreaFilter("terraza")
+
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(id = "t1", areaId = "salon", areaName = "Salón"), table(id = "t2", areaId = "salon", areaName = "Salón")))
+        socketEvents.emit(SocketEvent.FloorPlanUpdated)
+        advanceTimeBy(801)
+
+        assertThat(vm.uiState.value.selectedAreaId).isNull()
+    }
+
+    @Test
+    fun D7_si_los_elementos_del_plano_se_quedan_sin_respuesta_se_dice_y_el_latido_los_vuelve_a_pedir() = runTest {
+        // Codex r1 #3: llegan las mesas pero las paredes no: sin aviso el mesero veía la pared vieja.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(listOf(pared))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        socketEvents.emit(SocketEvent.FloorPlanUpdated)
+        advanceTimeBy(801)
+        assertThat(vm.uiState.value.isOffline).isTrue()
+
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        latido.value = Latido(escrituras = 6, contesto = true)
+        assertThat(vm.uiState.value.isOffline).isFalse()
+    }
+
+    @Test
+    fun D7_en_la_primera_carga_sin_paredes_no_se_dice_plano_guardado() = runTest {
+        // Codex r2 #1: llegan las mesas y fallan las paredes en la primera carga: no hay ningún plano guardado que enseñar.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(vm.uiState.value.tables).hasSize(1)
+    }
+
+    @Test
     fun eventos_irrelevantes_de_socket_NO_disparan_un_refresco() = runTest {
         coEvery { repository.getTables(venueId) } returns Result.success(emptyList())
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
@@ -831,9 +899,9 @@ class TablesViewModelTest {
     }
 
     @Test
-    fun si_el_dibujo_falla_se_conserva_el_de_antes_y_las_mesas_si_estan_al_dia() = runTest {
-        // hz:518a5782:D8 (Codex r3 #1 y r4 #1–#2): el verde dice «Mesas actualizadas»: confirma la lista (estados y totales), no el dibujo
-        // (paredes, barra). Si el dibujo falla, por red o con un error del SERVIDOR, se conserva el de antes, como en `main`.
+    fun al_volver_con_las_paredes_sin_respuesta_el_aviso_se_queda_y_con_un_error_del_servidor_sale_el_verde() = runTest {
+        // hz:518a5782:D8 con D7: viniendo del naranja, las paredes sin respuesta lo dejan (D7: el latido las vuelve a pedir) y no sale
+        // «Mesas actualizadas»; un error CON respuesta del SERVIDOR no lo enseña (D7) y sí sale el verde. Las paredes de antes se quedan.
         val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(listOf(pared))
@@ -846,11 +914,49 @@ class TablesViewModelTest {
         coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
         coEvery { repository.getFloorElements(venueId) } returns Result.failure(java.io.IOException("sin red"))
         vm.refresh()
-
         assertThat(vm.uiState.value.tables.single().id).isEqualTo("nueva")
+        assertThat(vm.uiState.value.floorElements).containsExactly(pared)
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.uiState.value.planAlDia).isFalse()
+
+        coEvery { repository.getFloorElements(venueId) } returns
+            Result.failure(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(statusCode = 500, message = "falló"))
+        vm.refresh()
         assertThat(vm.uiState.value.floorElements).containsExactly(pared)
         assertThat(vm.uiState.value.isOffline).isFalse()
         assertThat(vm.uiState.value.planAlDia).isTrue()
+    }
+
+    @Test
+    fun las_paredes_sin_respuesta_cuentan_como_fallo_y_una_recarga_pedida_antes_no_quita_el_naranja() = runTest {
+        // hz:518a5782:D8 con D7 (Codex, unión): una recarga del socket (O) sigue en camino, el MESERO jala (M) y M recibe las
+        // paredes de antes; O se queda sin paredes y prende el naranja (D7). M, pedida ANTES de ese fallo, no lo quita.
+        val pared = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
+        val paredVieja = mockk<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>(relaxed = true)
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(listOf(pared))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+
+        val tablasO = CompletableDeferred<Result<List<DiningTable>>>()
+        val paredesO = CompletableDeferred<Result<List<com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { tablasO.await() }
+        coEvery { repository.getFloorElements(venueId) } coAnswers { paredesO.await() }
+        socketEvents.emit(SocketEvent.Connected)
+        advanceTimeBy(801)
+
+        val tablasM = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { tablasM.await() }
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(listOf(paredVieja))
+        vm.refresh()
+
+        paredesO.complete(Result.failure(java.io.IOException("sin respuesta")))
+        tablasO.complete(Result.success(listOf(table())))
+        assertThat(vm.uiState.value.isOffline).isTrue()
+
+        tablasM.complete(Result.success(listOf(table())))
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.uiState.value.planAlDia).isFalse()
     }
 
     @Test

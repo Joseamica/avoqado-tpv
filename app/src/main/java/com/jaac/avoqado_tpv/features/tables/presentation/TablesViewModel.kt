@@ -221,7 +221,7 @@ class TablesViewModel @Inject constructor(
     private var planoPintado = 0L
 
     /**
-     * hz:518a5782:D8 (Codex r1 #1 y r2 #1): cuántos fallos del plano se han pintado. Una carga sólo dice «Mesas actualizadas» y quita el
+     * hz:518a5782:D8 (Codex r1 #1 y r2 #1): cuántos fallos del plano se han pintado (la lista, o las paredes sin respuesta de D7). Una carga sólo dice «Mesas actualizadas» y quita el
      * aviso si ninguno se pintó después de que ELLA pidió el plano. Si se pintó uno, su lista se pinta igual (D88: es más nueva
      * que la que se ve), pero el aviso naranja se queda y el latido de D2 vuelve a pedir hasta confirmarlo (≤ 30 s). No depende
      * de cuándo llegó la lista ni de qué más espera la carga (la decoración, el permiso de cobrar): cada espera nueva abría
@@ -320,7 +320,9 @@ class TablesViewModel @Inject constructor(
                     event is SocketEvent.OrderCreated ||
                     event is SocketEvent.OrderUpdated ||
                     event is SocketEvent.OrderStatusChanged ||
-                    event is SocketEvent.OrderDeleted
+                    event is SocketEvent.OrderDeleted ||
+                    // hz:518a5782:D7: el DUEÑO agregó, movió o quitó una mesa en el panel («Plano de mesas» › «Guardar»).
+                    event is SocketEvent.FloorPlanUpdated
                 if (!affectsTables) return@collect
 
                 // Debounce: varios eventos pueden llegar en ráfaga (una ronda
@@ -401,11 +403,22 @@ class TablesViewModel @Inject constructor(
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
-                    // cruce nuevo en cada ronda (Codex r1–r5). El dibujo no cuenta: si las paredes fallan se conserva el de antes.
+                    // cruce nuevo en cada ronda (Codex r1–r5). Si las paredes fallan se conserva el dibujo de antes.
                     val alDia = fallosPintados == fallosAlPedir
                     var volvioDelAviso = false
+                    var sinParedes = false
                     _uiState.update { current ->
-                        volvioDelAviso = alDia && current.isOffline
+                        // hz:518a5782:D7 (Codex r1 #3): si los elementos se quedaron sin respuesta, las paredes pueden ser las
+                        // viejas: se dice con el aviso del plano guardado y el latido (D2) los vuelve a pedir. Un rechazo con
+                        // respuesta (un SERVIDOR viejo sin la ruta) no lo enseña, como antes. Sólo si ya había paredes pintadas y
+                        // hay mesas: en la primera carga o sin mesas no hay «plano guardado» que enseñar (Codex r2 #1).
+                        val paredesSinRespuesta = elementsResult?.exceptionOrNull() is IOException &&
+                            current.floorElements.isNotEmpty() && tables.isNotEmpty()
+                        val avisoSeQueda =
+                            (!alDia && (tables.isNotEmpty() || current.errorMessage == null)) || paredesSinRespuesta
+                        val verde = alDia && !paredesSinRespuesta
+                        volvioDelAviso = verde && current.isOffline
+                        sinParedes = paredesSinRespuesta
                         current.copy(
                             isLoading = false,
                             isRefreshing = ruedita(),
@@ -413,13 +426,19 @@ class TablesViewModel @Inject constructor(
                             // Los floor elements son decoración del canvas — si fallan,
                             // no tumban la carga de mesas; se conserva lo que ya había.
                             floorElements = elementsResult?.getOrNull() ?: current.floorElements,
-                            // Sin «al día» el aviso se queda, también con la lista vacía (Codex r2 #2), salvo que ya se vea el
-                            // error de «sin plano»: ése también hace que el latido vuelva a pedir.
-                            isOffline = !alDia && (tables.isNotEmpty() || current.errorMessage == null),
-                            planAlDia = alDia && (current.planAlDia || current.isOffline),
+                            // Sin «al día», o con las paredes sin respuesta (D7), el aviso se queda; también con la lista vacía
+                            // (Codex r2 #2), salvo que ya se vea el error de «sin plano»: ése también hace que el latido vuelva a pedir.
+                            isOffline = avisoSeQueda,
+                            planAlDia = verde && (current.planAlDia || current.isOffline),
+                            // hz:518a5782:D7 (Codex r1 #2): si el DUEÑO dejó vacía el área que el mesero filtraba, vuelve a
+                            // «Todas»; con un solo área ya no hay fila de filtros para salir de «No hay mesas en esta área.».
+                            selectedAreaId = current.selectedAreaId?.takeIf { area -> tables.any { it.areaId == area } },
                             errorMessage = if (alDia || tables.isNotEmpty()) null else current.errorMessage,
                         )
                     }
+                    // Las paredes sin respuesta prenden el naranja como un fallo de la lista: sólo lo quita una carga pedida
+                    // DESPUÉS (Codex, unión D7 + D8: una pedida antes traía las paredes de antes del cambio del DUEÑO).
+                    if (sinParedes) fallosPintados++
                     if (volvioDelAviso) quitarPlanAlDiaEnUnRato()
                 },
                 onFailure = { error ->

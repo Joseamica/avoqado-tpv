@@ -148,7 +148,9 @@ fun TablesScreen(
     // aparte la cuenta de la terminal, aparece ahí mismo sin cerrarla y abrirla otra vez. Si la mesa sale del plano (una
     // archivada que sólo se veía por una cuenta que se movió, Codex r2 #1), la hoja se cierra: no se revive la copia.
     val mesaDeLaHoja = selectedTable?.let { copia ->
-        if (uiState.tables.isEmpty()) copia else uiState.tables.firstOrNull { it.id == copia.id }
+        // hz:518a5782:D7 (Codex r1 #1): una lista vacía YA LEÍDA (el DUEÑO quitó la última mesa) también cierra la hoja; sólo
+        // mientras carga se conserva la copia.
+        if (uiState.tables.isEmpty() && uiState.isLoading) copia else uiState.tables.firstOrNull { it.id == copia.id }
     }
     LaunchedEffect(selectedTable, mesaDeLaHoja) {
         if (selectedTable != null && mesaDeLaHoja == null) selectedTable = null

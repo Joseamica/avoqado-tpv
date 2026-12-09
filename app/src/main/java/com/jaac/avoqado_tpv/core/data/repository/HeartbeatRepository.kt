@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptRecord
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptTelemetryStore
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,8 +68,13 @@ class HeartbeatRepository @Inject constructor(
     // 🔒 Same "is a charge in progress?" signal both payment rails already publish
     // (PaymentStateHolder, via this interface) — reused here rather than inventing a
     // second one. See PaymentStateProvider's KDoc.
-    private val paymentStateProvider: PaymentStateProvider
+    private val paymentStateProvider: PaymentStateProvider,
+    // hz:41d22374:D2 · B: Provider, para no atar la creación del latido a la de la sesión.
+    private val authRepository: javax.inject.Provider<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>
 ) {
+    /** hz:41d22374:D2 · B: bajar el ticket nunca hace esperar al latido (la sonda tiene 8 s y marcaría «sin servidor»). */
+    private val alcanceDelTicket = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
 
     /**
      * Send heartbeat to backend
@@ -173,6 +179,18 @@ class HeartbeatRepository @Inject constructor(
                 if (!responseBody.pendingCommands.isNullOrEmpty()) {
                     responseBody.pendingCommands.forEachIndexed { index, cmd ->
                         Timber.d("📥 Command[$index]: type=${cmd.type}, id=${cmd.commandId}, priority=${cmd.priority}")
+                    }
+                }
+
+                // hz:41d22374:D2 · B: si cambió el ticket en el panel, se baja aparte; el latido no lo espera ni se cae por él.
+                responseBody.receiptVersion?.let { huella ->
+                    alcanceDelTicket.launch {
+                        try {
+                            authRepository.get().alLatido(huella)
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            Timber.w(e, "⚠️ [Heartbeat] No se pudo bajar el ticket que cambió en el panel")
+                        }
                     }
                 }
 

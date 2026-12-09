@@ -251,19 +251,34 @@ class AuthRepository @Inject constructor(
     }
 
     /**
-     * hz:41d22374:D2 (Codex r3 #1): el latido (cada 15 min, en CUALQUIER pantalla, también encadenando «Nuevo Pago») baja el
-     * diseño y los datos fiscales que el dueño cambió en el panel. A lo más uno cada 5 min; sin sesión, nada (el latido corre
-     * también con la terminal sin nadie adentro). De segundo plano: un 401 no renueva la sesión ni tapa un cobro.
+     * hz:41d22374:D2 · B (founder, 9-dic): el latido de 30 s (en CUALQUIER pantalla, también encadenando «Nuevo Pago») trae la
+     * huella del ticket del negocio. Si no es la del ticket que esta terminal tiene GUARDADO (la que vino con él, Codex r5 #2), baja
+     * el ticket (texto del pie, régimen, razón social) por el refresco de siempre: lo que el DUEÑO cambia en el panel sale en el
+     * siguiente ticket en unos 30 s (con red lenta, hasta ~1 min). Sin huella (SERVIDOR viejo o ticket incompleto) o sin sesión
+     * (el latido corre también sin nadie adentro), nada: queda lo guardado. Uno a la vez; si falla, el siguiente latido lo
+     * reintenta, y sin permiso (403) a los 5 min (Codex r5 #3). De segundo plano: un 401 no renueva la sesión ni tapa un cobro.
      */
-    suspend fun refrescarPorElLatido(ahora: Long = android.os.SystemClock.elapsedRealtime()) {
-        if (secureStorage.getToken() == null) return
+    suspend fun alLatido(huellaDelTicket: String?, ahora: Long = System.nanoTime() / 1_000_000L) {
+        if (huellaDelTicket.isNullOrBlank() || secureStorage.getToken() == null) return
         val venueId = secureStorage.getVenueId() ?: return
-        val ultimo = ultimoRefrescoPorLatido.get()
-        if (ultimo != 0L && ahora - ultimo < 5 * 60_000L) return
-        if (!ultimoRefrescoPorLatido.compareAndSet(ultimo, ahora)) return
-        refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
+        val clave = "$venueId|$huellaDelTicket"
+        if (huellaGuardada == clave) return
+        val sinPermiso = sinPermisoPorLatido
+        if (sinPermiso != null && sinPermiso.first == clave && ahora < sinPermiso.second) return
+        if (!bajandoPorElLatido.compareAndSet(false, true)) return
+        try {
+            if (refrescarDatosDelNegocio(venueId, enSegundoPlano = true) == RefrescoDelNegocio.NO_REINTENTAR) {
+                sinPermisoPorLatido = clave to ahora + 5 * 60_000L
+            }
+        } finally {
+            bajandoPorElLatido.set(false)
+        }
     }
-    private val ultimoRefrescoPorLatido = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** «venueId|huella» del ticket guardado; sólo lo escribe `refrescarDatosDelNegocio`: la de un ticket completo, o null tras uno incompleto. */
+    @Volatile private var huellaGuardada: String? = null
+    @Volatile private var sinPermisoPorLatido: Pair<String, Long>? = null
+    private val bajandoPorElLatido = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * Fetch venue details and cache for receipt/header printing.
@@ -299,28 +314,36 @@ class AuthRepository @Inject constructor(
                     Timber.w("⚠️ Datos del negocio $venueId descartados: respuesta de ${venue.id}, terminal en $negocioDeLaTerminal")
                     return RefrescoDelNegocio.REINTENTAR
                 }
-                // hz:41d22374:D2 (Codex r4 #2): manda el turno del último que ESCRIBIÓ, no el del último que empezó. Si uno
-                // más nuevo empezó y falló (el latido sin red), la respuesta buena del PIN o del Inicio sí se guarda; lo que
-                // nunca pasa es que una atrasada pise a una más nueva ya guardada.
+                // hz:41d22374:D2 (Codex r4 #2): manda el turno del último que ESCRIBIÓ un ticket COMPLETO, no el del último que
+                // empezó. Si uno más nuevo empezó y falló (el latido sin red) o llegó sin un bloque (Codex r5 #4 y r6 #1), la
+                // respuesta buena del PIN o del Inicio sí se guarda; lo que nunca pasa es que una atrasada pise una completa más nueva.
                 if (turno <= turnoEscrito) {
                     Timber.d("Datos del negocio $venueId: ya se guardó un refresco más nuevo, éste no escribe")
                     return RefrescoDelNegocio.REINTENTAR
                 }
-                turnoEscrito = turno
                 secureStorage.saveVenueName(venue.name)
                 secureStorage.saveVenueLogo(venue.logo)
                 val fiscal = datosFiscalesDeLaRespuesta(venue, secureStorage.datosFiscalesDelTicket(venueId).delEmisor)
+                val textosDelPie = TextosDelPie.deLaRespuesta(venue.receiptLayout)
                 if (fiscal != null) {
                     secureStorage.guardarDatosFiscales(venueId, fiscal)
                 } else {
                     Timber.w("⚠️ El servidor no mandó el encabezado del ticket: se conserva el emisor guardado de $venueId")
                 }
                 // hz:41d22374:D2: los textos del pie (política de cambios…). Sin diseño en la respuesta se conservan los de antes.
-                val textos = TextosDelPie.deLaRespuesta(venue.receiptLayout)
-                if (textos != null) {
-                    secureStorage.guardarTextosDelPie(venueId, textos)
+                if (textosDelPie != null) {
+                    secureStorage.guardarTextosDelPie(venueId, textosDelPie)
                 } else {
                     Timber.w("⚠️ El servidor no mandó el diseño del ticket: se conservan los textos del pie guardados de $venueId")
+                }
+                // hz:41d22374:D2 · B (Codex r5 #2, r6 y r7): se guarda lo que llega, como D50; sólo un ticket COMPLETO gana el turno
+                // y deja su huella (la que vino con él). Uno incompleto la BORRA: el siguiente latido con huella lo vuelve a pedir
+                // entero, así la huella recordada nunca describe algo distinto de lo que imprime el papel.
+                if (venue.receiptInfo != null && fiscal != null && textosDelPie != null) {
+                    turnoEscrito = turno
+                    huellaGuardada = venue.receiptVersion?.let { "$venueId|$it" }
+                } else {
+                    huellaGuardada = null
                 }
                 secureStorage.saveVenueAddress(venue.address)
                 secureStorage.saveVenueCity(venue.city)

@@ -259,7 +259,6 @@ class HomeViewModel @Inject constructor(
     // arrancaba el primer refresco: `refrescoDelNegocio` quedaba en null (al volver la red no se cancelaba el que esperaba y
     // corrían dos series de reintentos) y el «último refresco» en 0.
     private var refrescoDelNegocio: Job? = null
-    private var ultimoRefrescoDelNegocio = 0L
 
     init {
         Timber.d("[PERF] HomeVM.init START at ${initStartTime}ms")
@@ -311,18 +310,6 @@ class HomeViewModel @Inject constructor(
 
 
     /**
-     * hz:41d22374:D2 (Codex r1 #2): el DUEÑO cambia su política de cambios en el panel con la terminal abierta; sin esto, el
-     * ticket la imprimía hasta el siguiente PIN o reinicio. Al volver al Inicio (tras un cobro) se vuelve a bajar, a lo más
-     * cada 5 min: un GET por regreso, nunca en medio de un cobro, y sin red no cambia nada (se queda lo guardado). Lo llama
-     * el Inicio en CADA resume y cada 5 min mientras sigue a la vista (Codex r2 #1).
-     */
-    fun refrescarDatosDelNegocioAlVolver() {
-        if (refrescoDelNegocio?.isActive == true) return // ya hay uno bajando o esperando su reintento: ése trae lo nuevo
-        if (android.os.SystemClock.elapsedRealtime() - ultimoRefrescoDelNegocio < 5 * 60_000L) return
-        refrescarDatosDelNegocio(skipDelay = true)
-    }
-
-    /**
      * D50: los datos del negocio para el ticket (el emisor de Facturación) al abrir Inicio y al volver la red, no sólo con el PIN:
      * tras actualizar la app, lo que dejó la versión anterior ya no se imprime (no dice de qué negocio es), y una sesión guardada
      * no pasa por el PIN. Si el GET falla o llega sin `receiptInfo`, se reintenta solo (30 s, luego el doble, hasta cada 10 min)
@@ -331,7 +318,6 @@ class HomeViewModel @Inject constructor(
      * y el del PIN lo cuida `AuthRepository`.
      */
     private fun refrescarDatosDelNegocio(skipDelay: Boolean = false) {
-        ultimoRefrescoDelNegocio = android.os.SystemClock.elapsedRealtime()
         refrescoDelNegocio?.cancel()
         refrescoDelNegocio = viewModelScope.launch(Dispatchers.IO) {
             if (!skipDelay) delay(3_000)

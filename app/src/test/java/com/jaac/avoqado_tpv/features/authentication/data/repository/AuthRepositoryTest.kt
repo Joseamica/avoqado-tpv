@@ -680,6 +680,39 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun `P1 D2 Codex r12 1 una bajada buena del PIN le devuelve al latido su reintento al minuto`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.error(500, "".toResponseBody(null))
+        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.success(negocio())
+
+        authRepository.alLatido(ahora = 0L) // la CAJERA A: falla
+        authRepository.alLatido(ahora = 60_000L) // falla otra vez: ya no al minuto
+        authRepository.refrescarDatosDelNegocio(testVenueId) // la CAJERA B entra con su PIN: baja bien
+        authRepository.alLatido(ahora = 330_000L) // el DUEÑO cambió el texto y esta vuelta falla una sola vez
+        authRepository.alLatido(ahora = 390_000L - 1L)
+        coVerify(exactly = 3) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido(ahora = 390_000L) // al minuto, no a los 4 min 30 s
+        coVerify(exactly = 4) { apiService.getVenueDetails(testVenueId, "1") }
+    }
+
+    @Test
+    fun `P1 D2 Codex r12 1 la bajada del latido que llega atrasada tras una completa del PIN no cuenta como fallo`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        val lenta = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } coAnswers { lenta.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.success(negocio())
+
+        val latido = async { authRepository.alLatido(ahora = 0L) }
+        runCurrent()
+        authRepository.refrescarDatosDelNegocio(testVenueId) // la CAJERA entra con su PIN mientras el latido baja
+        lenta.complete(Response.success(negocio())); latido.await() // llega atrasada: el ticket ya quedó completo
+        authRepository.alLatido(ahora = 60_000L) // no hay nada que reintentar al minuto
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+    }
+
+    @Test
     fun `P1 D2 Codex r10 3 un respaldo atrasado no borra el RFC que guardo una respuesta mas nueva`() = runTest {
         every { secureStorage.getVenueId() } returns testVenueId
         every { secureStorage.datosFiscalesDelTicket(testVenueId) } returns DatosFiscalesDelTicket.NINGUNO // sucursal sin emisor

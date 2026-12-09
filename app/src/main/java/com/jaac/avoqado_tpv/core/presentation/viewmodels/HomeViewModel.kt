@@ -16,7 +16,6 @@ import com.jaac.avoqado_tpv.core.domain.events.VenueStatusEvent
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
 import com.jaac.avoqado_tpv.core.util.HeartbeatScheduler
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
-import com.jaac.avoqado_tpv.features.authentication.data.repository.RefrescoDelNegocio
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.domain.use_case.GetMerchantsUseCase
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommand
@@ -312,22 +311,17 @@ class HomeViewModel @Inject constructor(
     /**
      * D50: los datos del negocio para el ticket (el emisor de Facturación) al abrir Inicio y al volver la red, no sólo con el PIN:
      * tras actualizar la app, lo que dejó la versión anterior ya no se imprime (no dice de qué negocio es), y una sesión guardada
-     * no pasa por el PIN. Si el GET falla o llega sin `receiptInfo`, se reintenta solo (30 s, luego el doble, hasta cada 10 min)
-     * mientras Inicio viva; con 403 o con la sesión ya cerrada, no (Codex r2 #4 y #7, r3).
-     * Uno a la vez (Codex r1 #5): al volver la red, el nuevo reemplaza al que esperaba su siguiente intento. El orden entre éste
-     * y el del PIN lo cuida `AuthRepository`.
+     * no pasa por el PIN. Una vez: si falla o llega incompleto, lo vuelve a pedir el latido (`AuthRepository.alLatido`, al minuto y
+     * luego cada 4 min 30 s), el único que reintenta (hz:41d22374:D2, Codex r12 #3: dos series sumaban GET de más).
+     * Uno a la vez (Codex r1 #5): al volver la red, el nuevo reemplaza al que esperaba. El orden entre éste y el del PIN lo cuida
+     * `AuthRepository`.
      */
     private fun refrescarDatosDelNegocio(skipDelay: Boolean = false) {
         refrescoDelNegocio?.cancel()
         refrescoDelNegocio = viewModelScope.launch(Dispatchers.IO) {
             if (!skipDelay) delay(3_000)
-            var espera = 30_000L
-            while (true) {
-                val venueId = secureStorage.getVenueId() ?: return@launch
-                if (authRepository.refrescarDatosDelNegocio(venueId, enSegundoPlano = true) != RefrescoDelNegocio.REINTENTAR) return@launch
-                delay(espera)
-                espera = (espera * 2).coerceAtMost(10 * 60_000L)
-            }
+            val venueId = secureStorage.getVenueId() ?: return@launch
+            authRepository.refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
         }
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Help
@@ -271,6 +272,16 @@ fun WelcomeScreen(
     // NOTE: refreshPendingVerifications() runs on EVERY resume (including first)
     // because the composable may be re-created on navigation back, resetting isFirstResume.
     val lifecycleOwner = LocalLifecycleOwner.current
+    // hz:41d22374:D2 (Codex r4 #1): con el Inicio a la vista, el texto del pie se vuelve a bajar cada 5 min (el latido de
+    // WorkManager puede tardar 15 min o más). El ViewModel deja uno a la vez y a lo más uno cada 5 min.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                kotlinx.coroutines.delay(5 * 60_000L + 1_000L) // +1 s: que el tope de 5 min del ViewModel ya haya pasado
+                viewModel.refrescarDatosDelNegocioAlVolver()
+            }
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         var isFirstResume = true
         val observer = LifecycleEventObserver { _, event ->
@@ -280,6 +291,10 @@ fun WelcomeScreen(
                 // 🔴 29-sep (N86): la caja se recarga en TODO resume. Al volver de un cobro la pantalla se vuelve a crear, así
                 // que ese «primer» resume ES el regreso, y la tarjeta del turno se quedaba en $0 hasta reiniciar la app.
                 shiftViewModel.loadCurrentShift()
+                // hz:41d22374:D2 (Codex r2 #1): en TODO resume, como la caja: el texto del pie (p. ej. la política de cambios)
+                // recién guardado en el panel. A lo más uno cada 5 min y nunca dos a la vez (lo cuida el ViewModel). Con la
+                // terminal en cualquier otra pantalla (p. ej. encadenando «Nuevo Pago») lo baja el latido (Codex r3 #1).
+                viewModel.refrescarDatosDelNegocioAlVolver()
                 if (isFirstResume) {
                     isFirstResume = false
                 } else {

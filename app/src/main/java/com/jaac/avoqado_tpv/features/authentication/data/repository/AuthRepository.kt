@@ -4,6 +4,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.datosFiscalesDeLaRespuesta
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.authentication.data.dto.MasterLoginRequestDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDomain
@@ -250,6 +251,21 @@ class AuthRepository @Inject constructor(
     }
 
     /**
+     * hz:41d22374:D2 (Codex r3 #1): el latido (cada 15 min, en CUALQUIER pantalla, también encadenando «Nuevo Pago») baja el
+     * diseño y los datos fiscales que el dueño cambió en el panel. A lo más uno cada 5 min; sin sesión, nada (el latido corre
+     * también con la terminal sin nadie adentro). De segundo plano: un 401 no renueva la sesión ni tapa un cobro.
+     */
+    suspend fun refrescarPorElLatido(ahora: Long = android.os.SystemClock.elapsedRealtime()) {
+        if (secureStorage.getToken() == null) return
+        val venueId = secureStorage.getVenueId() ?: return
+        val ultimo = ultimoRefrescoPorLatido.get()
+        if (ultimo != 0L && ahora - ultimo < 5 * 60_000L) return
+        if (!ultimoRefrescoPorLatido.compareAndSet(ultimo, ahora)) return
+        refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
+    }
+    private val ultimoRefrescoPorLatido = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /**
      * Fetch venue details and cache for receipt/header printing.
      * Does not block login on failure. Lo llaman el PIN (normal, maestro y checador) e Inicio al abrir y al volver la red (D50).
      *
@@ -264,10 +280,10 @@ class AuthRepository @Inject constructor(
      *
      * @return si quedaron guardados (o conservados) los datos de [venueId], o si Inicio debe reintentar.
      */
-    suspend fun refrescarDatosDelNegocio(venueId: String): RefrescoDelNegocio {
+    suspend fun refrescarDatosDelNegocio(venueId: String, enSegundoPlano: Boolean = false): RefrescoDelNegocio {
         val turno = turnoDelRefresco.incrementAndGet()
         try {
-            val response = apiService.getVenueDetails(venueId)
+            val response = apiService.getVenueDetails(venueId, if (enSegundoPlano) "1" else null)
             val venue = response.body()
             if (!response.isSuccessful || venue == null) {
                 Timber.w("⚠️ Failed to fetch venue details (HTTP ${response.code()})")
@@ -283,10 +299,14 @@ class AuthRepository @Inject constructor(
                     Timber.w("⚠️ Datos del negocio $venueId descartados: respuesta de ${venue.id}, terminal en $negocioDeLaTerminal")
                     return RefrescoDelNegocio.REINTENTAR
                 }
-                if (turno != turnoDelRefresco.get()) {
-                    Timber.d("Datos del negocio $venueId: ya va un refresco más nuevo, éste no escribe")
+                // hz:41d22374:D2 (Codex r4 #2): manda el turno del último que ESCRIBIÓ, no el del último que empezó. Si uno
+                // más nuevo empezó y falló (el latido sin red), la respuesta buena del PIN o del Inicio sí se guarda; lo que
+                // nunca pasa es que una atrasada pise a una más nueva ya guardada.
+                if (turno <= turnoEscrito) {
+                    Timber.d("Datos del negocio $venueId: ya se guardó un refresco más nuevo, éste no escribe")
                     return RefrescoDelNegocio.REINTENTAR
                 }
+                turnoEscrito = turno
                 secureStorage.saveVenueName(venue.name)
                 secureStorage.saveVenueLogo(venue.logo)
                 val fiscal = datosFiscalesDeLaRespuesta(venue, secureStorage.datosFiscalesDelTicket(venueId).delEmisor)
@@ -295,6 +315,13 @@ class AuthRepository @Inject constructor(
                 } else {
                     Timber.w("⚠️ El servidor no mandó el encabezado del ticket: se conserva el emisor guardado de $venueId")
                 }
+                // hz:41d22374:D2: los textos del pie (política de cambios…). Sin diseño en la respuesta se conservan los de antes.
+                val textos = TextosDelPie.deLaRespuesta(venue.receiptLayout)
+                if (textos != null) {
+                    secureStorage.guardarTextosDelPie(venueId, textos)
+                } else {
+                    Timber.w("⚠️ El servidor no mandó el diseño del ticket: se conservan los textos del pie guardados de $venueId")
+                }
                 secureStorage.saveVenueAddress(venue.address)
                 secureStorage.saveVenueCity(venue.city)
                 secureStorage.saveVenueState(venue.state)
@@ -302,7 +329,9 @@ class AuthRepository @Inject constructor(
             }
             Timber.d("✅ Venue details cached for receipts: ${venue.id}")
             // Codex r2 #4: sin `receiptInfo` lo guardado puede ser viejo o las columnas de siempre: Inicio vuelve a intentar.
-            return if (venue.receiptInfo == null) RefrescoDelNegocio.REINTENTAR else RefrescoDelNegocio.LISTO
+            // D2: lo mismo sin `receiptLayout` (producción lo manda desde el diseñador de tickets; si falta, falló al armarlo).
+            val completo = venue.receiptInfo != null && TextosDelPie.deLaRespuesta(venue.receiptLayout) != null
+            return if (completo) RefrescoDelNegocio.LISTO else RefrescoDelNegocio.REINTENTAR
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Timber.w(e, "⚠️ Failed to fetch venue details")
@@ -312,6 +341,9 @@ class AuthRepository @Inject constructor(
 
     /** D50 (Codex r1 #3): el turno del último refresco que empezó. */
     private val turnoDelRefresco = java.util.concurrent.atomic.AtomicLong()
+
+    /** hz:41d22374:D2 (Codex r4 #2): el turno del último refresco que guardó; sólo se lee y escribe bajo `turnoDelRefresco`. */
+    private var turnoEscrito = 0L
 
     /**
      * Verify PIN and create session for Timeclock

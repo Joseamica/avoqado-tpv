@@ -87,6 +87,14 @@ class VersionGateInterceptor @Inject constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val response = chain.proceed(chain.request())
 
+        // hz:41d22374:D2 (Codex r4 #3): un 426 de una consulta de SEGUNDO PLANO (los datos del ticket que baja el latido o el
+        // Inicio, `TokenAuthenticator.SEGUNDO_PLANO`) no abre «Actualización requerida» encima de un cobro: la petición sólo
+        // falla y la ventana la abre la siguiente petición de primer plano.
+        if (response.code == 426 && chain.request().header(TokenAuthenticator.SEGUNDO_PLANO) != null) {
+            Timber.w("🚨 [VersionGate] 426 en una consulta de segundo plano: no se abre la ventana")
+            return response
+        }
+
         // Check for HTTP 426 Upgrade Required
         if (response.code == 426) {
             Timber.w("🚨 [VersionGate] HTTP 426 received - app version is outdated!")

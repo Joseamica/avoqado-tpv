@@ -8,6 +8,8 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
+import com.jaac.avoqado_tpv.core.printer.TextoDelPie
+import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.data.dto.VenueModuleDto
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
@@ -53,7 +55,13 @@ import javax.inject.Singleton
  * D50: razón social y RFC del encabezado del ticket. [vacio] = no se imprime ninguno de los dos. [delEmisor] = vinieron del emisor
  * de Facturación (si no, de las columnas de siempre del negocio); no cambia lo que se imprime.
  */
-data class DatosFiscalesDelTicket(val legalName: String?, val rfc: String?, val delEmisor: Boolean = false) {
+/** [regimenFiscal] (hz:41d22374:D3): sólo del emisor de Facturación; con las columnas de siempre (RFC legacy) no hay régimen. */
+data class DatosFiscalesDelTicket(
+    val legalName: String?,
+    val rfc: String?,
+    val delEmisor: Boolean = false,
+    val regimenFiscal: String? = null,
+) {
     val vacio: Boolean get() = legalName == null && rfc == null
 
     companion object {
@@ -206,7 +214,7 @@ class SecureStorage @Inject constructor(
             val json = runCatching { JsonParser.parseString(guardado).asJsonObject }.getOrNull() ?: return DatosFiscalesDelTicket.NINGUNO
             if (json.texto("venueId") != venueIdDelTicket) return DatosFiscalesDelTicket.NINGUNO
             val delEmisor = json.get("delEmisor")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
-            return DatosFiscalesDelTicket(json.texto("legalName"), json.texto("rfc"), delEmisor)
+            return DatosFiscalesDelTicket(json.texto("legalName"), json.texto("rfc"), delEmisor, json.texto("regimenFiscal"))
         }
 
         private fun JsonObject.texto(llave: String): String? =
@@ -222,14 +230,38 @@ class SecureStorage @Inject constructor(
          */
         internal fun escribirDatosFiscales(
             editor: SharedPreferences.Editor, venueId: String, legalName: String?, rfc: String?, delEmisor: Boolean,
+            regimenFiscal: String? = null,
         ): SharedPreferences.Editor {
             val valor = JsonObject().apply {
                 addProperty("venueId", venueId)
                 addProperty("legalName", enUnRenglon(legalName))
                 addProperty("rfc", enUnRenglon(rfc))
                 addProperty("delEmisor", delEmisor)
+                addProperty("regimenFiscal", enUnRenglon(regimenFiscal))
             }
             return editor.putString(KEY_DATOS_FISCALES, valor.toString()).remove(KEY_VENUE_LEGAL_NAME).remove(KEY_VENUE_RFC)
+        }
+
+        /** hz:41d22374:D2: los bloques «Texto» del Diseño del ticket, en UN valor con su negocio adentro, como los fiscales (D50). */
+        private const val KEY_TEXTOS_DEL_PIE = "textos_del_pie_del_ticket"
+
+        /** null = nunca se bajaron para ESE negocio (o el valor se dañó): el ticket sale con «Gracias por su compra». */
+        internal fun leerTextosDelPie(prefs: SharedPreferences, venueIdDelTicket: String?): List<TextoDelPie>? {
+            val guardado = runCatching { prefs.getString(KEY_TEXTOS_DEL_PIE, null) }.getOrNull()
+            if (guardado == null || venueIdDelTicket.isNullOrBlank()) return null
+            val json = runCatching { JsonParser.parseString(guardado).asJsonObject }.getOrNull() ?: return null
+            if (json.texto("venueId") != venueIdDelTicket) return null
+            return TextosDelPie.deLaRespuesta(json.get("layout"))
+        }
+
+        internal fun escribirTextosDelPie(
+            editor: SharedPreferences.Editor, venueId: String, textos: List<TextoDelPie>,
+        ): SharedPreferences.Editor {
+            val valor = JsonObject().apply {
+                addProperty("venueId", venueId)
+                add("layout", TextosDelPie.comoLayout(textos))
+            }
+            return editor.putString(KEY_TEXTOS_DEL_PIE, valor.toString())
         }
     }
 
@@ -514,12 +546,20 @@ class SecureStorage @Inject constructor(
      * negocio es. Si el disco no alcanzara a guardarlo, sale el anterior (sólo si es del negocio del ticket) o nada.
      */
     fun guardarDatosFiscales(venueId: String, datos: DatosFiscalesDelTicket) {
-        escribirDatosFiscales(encryptedPrefs.edit(), venueId, datos.legalName, datos.rfc, datos.delEmisor).apply()
+        escribirDatosFiscales(encryptedPrefs.edit(), venueId, datos.legalName, datos.rfc, datos.delEmisor, datos.regimenFiscal).apply()
     }
 
     /** D50: la razón social y el RFC que imprime un ticket del negocio [venueIdDelTicket]. Una llamada por ticket. */
     fun datosFiscalesDelTicket(venueIdDelTicket: String?): DatosFiscalesDelTicket =
         leerDatosFiscales(encryptedPrefs, venueIdDelTicket)
+
+    /** hz:41d22374:D2: los textos del pie del negocio [venueId]. Sólo la llama `AuthRepository`, como [guardarDatosFiscales]. */
+    fun guardarTextosDelPie(venueId: String, textos: List<TextoDelPie>) {
+        escribirTextosDelPie(encryptedPrefs.edit(), venueId, textos).apply()
+    }
+
+    /** hz:41d22374:D2: los textos que imprime al pie un ticket del negocio [venueIdDelTicket]; null = nunca bajaron. */
+    fun textosDelPie(venueIdDelTicket: String?): List<TextoDelPie>? = leerTextosDelPie(encryptedPrefs, venueIdDelTicket)
 
     /**
      * Save venue address

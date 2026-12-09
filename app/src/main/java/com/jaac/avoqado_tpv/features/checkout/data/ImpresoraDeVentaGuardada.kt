@@ -54,6 +54,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                 venueLogoUrl = secureStorage.getVenueLogo(),
                 venueLegalName = fiscal.legalName,
                 venueRfc = fiscal.rfc,
+                venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                 venueAddress = secureStorage.getVenueAddress(),
                 venueCity = secureStorage.getVenueCity(),
                 venueState = secureStorage.getVenueState(),
@@ -63,6 +64,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                 orderItems = renglonesParaImprimir(venta),
                 discountAmount = descuentoParaImprimir(venta).toPlainString(),
                 ventaGuardadaSinConexion = true,
+                textosDelPie = secureStorage.textosDelPie(venta.venueId), // hz:41d22374:D2, como los fiscales
             )
         }
     }
@@ -85,6 +87,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                     venueName = secureStorage.getVenueName(),
                     venueLegalName = fiscal.legalName,
                     venueRfc = fiscal.rfc,
+                    venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                     venueAddress = secureStorage.getVenueAddress(),
                     venueCity = secureStorage.getVenueCity(),
                     venueState = secureStorage.getVenueState(),
@@ -97,6 +100,7 @@ class ImpresoraDeVentaGuardada @Inject constructor(
                     discountAmount = descuento,
                     isCash = true,
                     ventaGuardadaSinConexion = true,
+                    textosDelPie = secureStorage.textosDelPie(venta.venueId), // hz:41d22374:D2, como los fiscales
                 )
                 angelPaySdkGateway.get().printTicket(ticket)
             }

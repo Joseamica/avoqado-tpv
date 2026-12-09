@@ -487,6 +487,7 @@ class HomeViewModelTest {
                 venueLogoUrl = any(),
                 venueLegalName = any(),
                 venueRfc = any(),
+                venueRegimenFiscal = any(),
                 venueAddress = any(),
                 venueCity = any(),
                 venueState = any(),
@@ -500,7 +501,8 @@ class HomeViewModelTest {
                 serialNumber = any(),
                 categoryName = any(),
                 autofacturaAvailable = any(),
-                serviceChargeAmount = any()
+                serviceChargeAmount = any(),
+                textosDelPie = any(),
             )
         } answers {
             printed.add(args.toList())
@@ -528,9 +530,10 @@ class HomeViewModelTest {
                 assertThat(printed).hasSize(1)
                 assertThat(printed.single()[1]).isEqualTo("120.00")
                 assertThat(printed.single()[3]).isEqualTo("5.00")
-                assertThat(printed.single()[17]).isEqualTo("20.00")
-                assertThat(printed.single()[23]).isEqualTo(expectedCargo)
-                val items = printed.single()[16] as List<*>
+                // hz:41d22374:D3: el régimen va en la posición 10, después del RFC; lo de abajo se recorrió uno.
+                assertThat(printed.single()[18]).isEqualTo("20.00")
+                assertThat(printed.single()[24]).isEqualTo(expectedCargo)
+                val items = printed.single()[17] as List<*>
                 assertThat(items).hasSize(1)
                 assertThat((items.single() as com.jaac.avoqado_tpv.features.ordering.domain.OrderItem).totalPrice.toPlainString()).isEqualTo("120.00")
             } else {
@@ -620,7 +623,8 @@ class HomeViewModelTest {
     fun `D50 al abrir Inicio se refrescan los datos fiscales del negocio de la terminal`() = runTest(testDispatcher) {
         val vm = createViewModel()
         // warmUpProductCache corre en IO real con su espera de 3 s.
-        coVerify(timeout = 8_000) { authRepository.refrescarDatosDelNegocio("venue-123") }
+        // Codex r3 #2: el del Inicio es de segundo plano (un 401 no renueva la sesión ni tapa un cobro).
+        coVerify(timeout = 8_000) { authRepository.refrescarDatosDelNegocio("venue-123", enSegundoPlano = true) }
         vm.viewModelScope.cancel()
     }
     @Test
@@ -671,6 +675,7 @@ class HomeViewModelTest {
                 venueLogoUrl = any(),
                 venueLegalName = any(),
                 venueRfc = any(),
+                venueRegimenFiscal = any(),
                 venueAddress = any(),
                 venueCity = any(),
                 venueState = any(),
@@ -684,7 +689,8 @@ class HomeViewModelTest {
                 serialNumber = any(),
                 categoryName = any(),
                 autofacturaAvailable = any(),
-                serviceChargeAmount = any()
+                serviceChargeAmount = any(),
+                textosDelPie = any(),
             )
         } returns kotlin.Result.success(Unit)
         val printer = mockk<com.nexgo.oaf.apiv3.device.printer.Printer>(relaxed = true)

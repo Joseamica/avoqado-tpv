@@ -71,7 +71,8 @@ class HeartbeatWorker @AssistedInject constructor(
     private val secureStorage: SecureStorage,
     private val maintenanceManager: MaintenanceManager,
     private val commandExecutor: CommandExecutor,
-    private val updateCheckManager: UpdateCheckManager
+    private val updateCheckManager: UpdateCheckManager,
+    private val authRepository: com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
 ) : CoroutineWorker(appContext, workerParams) {
 
     companion object {
@@ -158,6 +159,14 @@ class HeartbeatWorker @AssistedInject constructor(
                     if (forceUpdate != null) {
                         Timber.i("🚨 [Heartbeat] FORCE update received: v${forceUpdate.versionCode} (${forceUpdate.versionName})")
                         updateCheckManager.setForceUpdateFromHeartbeat(forceUpdate)
+                    }
+
+                    // hz:41d22374:D2 (Codex r3 #1): el diseño del ticket y los datos fiscales, en cualquier pantalla. Nunca tumba el latido.
+                    try {
+                        authRepository.refrescarPorElLatido()
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Timber.w(e, "⚠️ [Heartbeat] No se pudieron refrescar los datos del negocio")
                     }
 
                     androidx.work.ListenableWorker.Result.success()

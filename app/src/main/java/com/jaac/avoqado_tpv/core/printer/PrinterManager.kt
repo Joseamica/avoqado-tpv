@@ -249,6 +249,7 @@ class PrinterManager @Inject constructor(
         venueLogoUrl: String? = null,  // 🆕 Venue logo URL (fallback to Avoqado)
         venueLegalName: String? = null,  // 🆕 Venue legal name (razon social)
         venueRfc: String? = null,
+        venueRegimenFiscal: String? = null, // hz:41d22374:D3: debajo del RFC
         venueAddress: String? = null,
         venueCity: String? = null,
         venueState: String? = null,
@@ -264,6 +265,8 @@ class PrinterManager @Inject constructor(
         autofacturaAvailable: Boolean = false,  // 🧾 Backend flag: same QR, caption mentions autofactura
         serviceChargeAmount: String? = null,  // T11: importe explícito, opcional para llamadores anteriores
         ventaGuardadaSinConexion: Boolean = false,
+        // hz:41d22374:D2: los del MISMO negocio que la razón social (D50); null = «Gracias por su compra» como siempre.
+        textosDelPie: List<TextoDelPie>? = null,
     ): Result<Unit> {
         return synchronized(candado) { try {
             val totalValue = amount.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
@@ -301,6 +304,7 @@ class PrinterManager @Inject constructor(
                 venueName = venueName,
                 venueLegalName = venueLegalName,
                 venueRfc = venueRfc,
+                venueRegimenFiscal = venueRegimenFiscal,
                 venueAddress = venueAddress,
                 venueCity = venueCity,
                 venueState = venueState,
@@ -446,8 +450,10 @@ class PrinterManager @Inject constructor(
             // FOOTER
             // ========================================
             printerInstance.printStr("================================\n", null)
-            printerInstance.printStr("     Gracias por su compra\n", null)
-            printerInstance.printStr("================================\n", null)
+            // hz:41d22374:D2: los bloques «Texto» del Diseño del ticket (p. ej. la política de cambios) en lugar del «Gracias»
+            // fijo; si la terminal nunca los bajó, sale «Gracias por su compra» como siempre. Una devolución no lleva la política
+            // de cambios: conserva su «Gracias» (el alcance es el ticket de venta).
+            imprimirTextosDelPie(printerInstance, if (isRefund) null else textosDelPie)
             printerInstance.printStr("${centerText("AVOQADO TPV v${BuildConfig.VERSION_NAME}")}\n", null)
             printerInstance.printStr("\n\n\n", null) // Feed paper
 
@@ -467,6 +473,20 @@ class PrinterManager @Inject constructor(
                 Exception("Error al imprimir: ${e.message ?: "Error desconocido"}")
             )
         } }
+    }
+
+    /**
+     * hz:41d22374:D2: los textos del pie del negocio y su separador de cierre; «Gracias por su compra» si nunca se bajaron y
+     * nada (ni el separador) si el diseño no tiene textos. En la Nexgo se parten más cortos (letra de ancho variable) y los
+     * espacios a 32 son los que [TicketDictado] lee como centrado o derecha.
+     */
+    private fun imprimirTextosDelPie(printerInstance: ImpresoraTermica, textos: List<TextoDelPie>?) {
+        val renglones = TextosDelPie.renglones(textos, if (esHardwarePax) TextosDelPie.ANCHO else TextosDelPie.ANCHO_NEXGO)
+        if (renglones.isEmpty()) return
+        // En la Nexgo, piezas con su alineación (Codex r2 #3); en la PAX, espacios en su letra de ancho fijo.
+        if (printerInstance is ImpresoraAngelPay) printerInstance.textosDelPie(renglones)
+        else renglones.forEach { (renglon, alineacion) -> printerInstance.printStr("${TextosDelPie.acomodar(renglon, alineacion)}\n", null) }
+        printerInstance.printStr("================================\n", null)
     }
 
     private fun centerText(text: String, width: Int = LINE_WIDTH): String {
@@ -529,6 +549,7 @@ class PrinterManager @Inject constructor(
         venueName: String?,
         venueLegalName: String?,
         venueRfc: String?,
+        venueRegimenFiscal: String?,
         venueAddress: String?,
         venueCity: String?,
         venueState: String?,
@@ -543,6 +564,10 @@ class PrinterManager @Inject constructor(
         }
 
         venueRfc?.takeIf { it.isNotBlank() }?.let { printerInstance.printStr("RFC: $it\n", null) }
+        // hz:41d22374:D3 (CFF 29-A fr. I): clave y nombre, partidos por palabras (32 en la PAX; 28 en la Nexgo, de letra
+        // variable); sin dato no sale «Régimen:» vacío.
+        val anchoDelRegimen = if (esHardwarePax) LINE_WIDTH else TextosDelPie.ANCHO_NEXGO
+        venueRegimenFiscal?.takeIf { it.isNotBlank() }?.let { r -> wrapText("Régimen: $r", anchoDelRegimen).forEach { printerInstance.printStr("$it\n", null) } }
 
         val addressLine = buildAddressLine(venueAddress, venueCity, venueState, venueZipCode)
         if (!addressLine.isNullOrBlank()) {
@@ -1421,9 +1446,17 @@ class PrinterManager @Inject constructor(
             printerInstance.printStr("    COMPROBANTE DE PAGO\n", null)
             printerInstance.printStr("================================\n", null)
 
-            if (venueName != null) {
-                printerInstance.printStr("$venueName\n", null)
-            }
+            // hz:41d22374:D3 (Codex D3 r1 #2): la copia lleva el mismo encabezado fiscal que el ticket del cobro (razón social,
+            // RFC y régimen guardados de ESTE negocio, D50). Sin datos fiscales sale como antes: sólo el nombre.
+            val fiscal = secureStorage.datosFiscalesDelTicket(secureStorage.getVenueId())
+            printVenueInfo(
+                printerInstance = printerInstance,
+                venueName = venueName,
+                venueLegalName = fiscal.legalName,
+                venueRfc = fiscal.rfc,
+                venueRegimenFiscal = fiscal.regimenFiscal,
+                venueAddress = null, venueCity = null, venueState = null, venueZipCode = null,
+            )
 
             // Date & Time from payment
             val dateFormat = java.text.SimpleDateFormat("dd/MM/yyyy  HH:mm:ss", java.util.Locale("es", "MX")).apply { timeZone = venueTimeZone }
@@ -1477,7 +1510,13 @@ class PrinterManager @Inject constructor(
             // otros dos tickets — la leyenda sólo sale si el QR salió.
             imprimirQrDelRecibo(printerInstance, receiptUrl, autofacturaAvailable)
 
-            printerInstance.printStr("================================\n\n\n", null)
+            // hz:41d22374:D2: la reimpresión lleva el mismo pie que el ticket del cobro (la política de cambios sirve justo ahí).
+            printerInstance.printStr("================================\n", null)
+            // El historial es de la sesión de esta terminal: sus textos son los del negocio en que está (los de HOY: el ticket
+            // no guarda el texto con que salió la venta).
+            // Una devolución no lleva la política de cambios (Codex r2 #2): sale como antes, sólo con su separador.
+            if (!payment.isRefund) imprimirTextosDelPie(printerInstance, secureStorage.textosDelPie(secureStorage.getVenueId()))
+            printerInstance.printStr("\n\n", null)
 
             // Execute print
             val result = printerInstance.start()
@@ -1864,6 +1903,7 @@ class PrinterManager @Inject constructor(
         venueLogoUrl: String? = null,
         venueLegalName: String? = null,
         venueRfc: String? = null,
+        venueRegimenFiscal: String? = null, // hz:41d22374:D3: debajo del RFC
         venueAddress: String? = null,
         venueCity: String? = null,
         venueState: String? = null,
@@ -1889,6 +1929,7 @@ class PrinterManager @Inject constructor(
                 venueName = venueName,
                 venueLegalName = venueLegalName,
                 venueRfc = venueRfc,
+                venueRegimenFiscal = venueRegimenFiscal,
                 venueAddress = venueAddress,
                 venueCity = venueCity,
                 venueState = venueState,

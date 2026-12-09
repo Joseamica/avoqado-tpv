@@ -392,6 +392,20 @@ class TokenAuthenticatorTest {
         coVerify(exactly = 1) { authRepository.refreshAccessToken() }
     }
 
+    @Test
+    fun `P1 D2 un 401 de una consulta de segundo plano no renueva la sesion ni enciende Verificando sesion`() = runBlocking {
+        every { secureStorage.getToken() } returns oldToken
+        val enSegundoPlano = createRequest(oldToken).newBuilder().header(TokenAuthenticator.SEGUNDO_PLANO, "1").build()
+
+        val newRequest = authenticator.authenticate(null, create401Response(enSegundoPlano))
+
+        assertNull("Expected null, got request", newRequest)
+        coVerify(exactly = 0) { authRepository.refreshAccessToken() }
+        verify(exactly = 0) { sessionManager.notifySessionVerifying() }
+        verify(exactly = 0) { secureStorage.clearSession() }
+        verify(exactly = 0) { sessionManager.notifySessionExpired() }
+    }
+
     private fun createRequest(token: String): Request {
         return Request.Builder()
             .url(testUrl)

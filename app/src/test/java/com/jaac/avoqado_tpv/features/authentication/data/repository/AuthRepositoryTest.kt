@@ -545,9 +545,81 @@ class AuthRepositoryTest {
     private fun negocio(
         id: String = testVenueId,
         receiptInfo: ReceiptInfoDto? = ReceiptInfoDto("Emisor SA de CV", "EMI010101AA1"),
+        receiptLayout: com.google.gson.JsonElement? = DISENO,
     ) = VenueDetailsDto(
         id = id, name = "Mi Negocio", legalName = "Columna Vieja SA", rfc = "COL010101AA1", receiptInfo = receiptInfo,
+        receiptLayout = receiptLayout,
     )
+
+    /** hz:41d22374:D2: un diseño con un bloque «Texto» (la política de cambios) entre bloques que la terminal no imprime. */
+    private val DISENO = com.google.gson.JsonParser.parseString(
+        """{"schemaVersion":1,"revision":2,"blocks":[{"type":"qr"},{"type":"text","lines":["Cambios en 15 dias"],"align":"center"}]}""",
+    )
+    private val TEXTOS = listOf(
+        com.jaac.avoqado_tpv.core.printer.TextoDelPie(listOf("Cambios en 15 dias"), com.jaac.avoqado_tpv.core.printer.Alineacion.CENTRO),
+    )
+
+    @Test
+    fun `D2 los textos del pie se guardan con su negocio y un diseno sin textos tambien se guarda, vacio`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio())
+        assertEquals(RefrescoDelNegocio.LISTO, authRepository.refrescarDatosDelNegocio(testVenueId))
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+
+        // El dueño borró su texto en el panel: la terminal deja de imprimirlo (no conserva el de antes).
+        respuesta(negocio(receiptLayout = com.google.gson.JsonParser.parseString("""{"blocks":[{"type":"qr"}]}""")))
+        assertEquals(RefrescoDelNegocio.LISTO, authRepository.refrescarDatosDelNegocio(testVenueId))
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, emptyList()) }
+    }
+
+    @Test
+    fun `D2 sin diseno en la respuesta se conservan los textos guardados y se vuelve a intentar`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio(receiptLayout = null))
+
+        assertEquals(RefrescoDelNegocio.REINTENTAR, authRepository.refrescarDatosDelNegocio(testVenueId))
+        verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
+        verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
+    }
+
+    @Test
+    fun `P1 D2 la respuesta de otro negocio o con la terminal ya en otro no guarda sus textos`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio(id = "venue-otro"))
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+
+        respuesta(negocio())
+        every { secureStorage.getVenueId() } returns "venue-B"
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+
+        verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
+    }
+
+    @Test
+    fun `D2 el latido baja el diseno en segundo plano a lo mas uno cada 5 min`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
+
+        authRepository.refrescarPorElLatido(ahora = 10_000_000L)
+        authRepository.refrescarPorElLatido(ahora = 10_000_000L + 4 * 60_000L) // 4 min después: todavía no
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+
+        authRepository.refrescarPorElLatido(ahora = 10_000_000L + 5 * 60_000L) // 5 min: otra vez
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
+        coVerify(exactly = 0) { apiService.getVenueDetails(testVenueId, null) } // nunca como si lo pidiera la cajera
+    }
+
+    @Test
+    fun `P1 D2 el latido sin nadie adentro (sin sesion) no consulta nada`() = runTest {
+        every { secureStorage.getToken() } returns null
+        every { secureStorage.getVenueId() } returns testVenueId
+
+        authRepository.refrescarPorElLatido(ahora = 10_000_000L)
+
+        coVerify(exactly = 0) { apiService.getVenueDetails(any(), any()) }
+    }
 
     private val EMISOR = DatosFiscalesDelTicket("Emisor SA de CV", "EMI010101AA1", delEmisor = true)
     private val COLUMNAS = DatosFiscalesDelTicket("Columna Vieja SA", "COL010101AA1", delEmisor = false)
@@ -661,10 +733,39 @@ class AuthRepositoryTest {
             }
 
             assertEquals(RefrescoDelNegocio.LISTO, elNuevo.await())
-            assertEquals(RefrescoDelNegocio.REINTENTAR, elViejo.await())
-            verify(exactly = 1) { secureStorage.guardarDatosFiscales(any(), any()) }
-            verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
+            // Lo que queda guardado es SIEMPRE lo del más nuevo. hz:41d22374:D2 (Codex r4 #2): si el viejo llega primero sí
+            // guarda (nadie más nuevo había guardado), y el nuevo lo reemplaza al llegar; si llega después, ya no escribe.
+            val guardados = mutableListOf<DatosFiscalesDelTicket>()
+            verify { secureStorage.guardarDatosFiscales(testVenueId, capture(guardados)) }
+            assertEquals(EMISOR, guardados.last())
+            if (!primeroElViejo) {
+                assertEquals(RefrescoDelNegocio.REINTENTAR, elViejo.await())
+                assertEquals(listOf(EMISOR), guardados)
+            }
         }
+    }
+
+    @Test
+    fun `P1 D2 Codex r4 2 si el refresco mas nuevo (el latido) falla, la respuesta buena del PIN si se guarda`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val respuestaDelPin = CompletableDeferred<Response<VenueDetailsDto>>()
+        val respuestaDelLatido = CompletableDeferred<Response<VenueDetailsDto>>()
+        var llamadas = 0
+        coEvery { apiService.getVenueDetails(testVenueId, any()) } coAnswers {
+            if (llamadas++ == 0) respuestaDelPin.await() else respuestaDelLatido.await()
+        }
+
+        val elDelPin = async { authRepository.refrescarDatosDelNegocio(testVenueId) } // la CAJERA entra con su PIN
+        runCurrent()
+        val elDelLatido = async { authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) } // empieza después
+        runCurrent()
+        respuestaDelLatido.complete(Response.error(500, "{}".toResponseBody("application/json".toMediaTypeOrNull()))); runCurrent()
+        respuestaDelPin.complete(Response.success(negocio())); runCurrent()
+
+        assertEquals(RefrescoDelNegocio.REINTENTAR, elDelLatido.await())
+        assertEquals(RefrescoDelNegocio.LISTO, elDelPin.await())
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+        verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
     }
 
     @Test

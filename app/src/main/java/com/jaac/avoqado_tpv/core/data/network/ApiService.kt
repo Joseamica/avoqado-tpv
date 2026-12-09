@@ -415,7 +415,9 @@ interface ApiService {
      */
     @GET("tpv/venues/{venueId}")
     suspend fun getVenueDetails(
-        @Path("venueId") venueId: String
+        @Path("venueId") venueId: String,
+        // hz:41d22374:D2 (Codex r3 #2): "1" desde el Inicio o el latido; null (no se manda) desde el PIN.
+        @Header(com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator.SEGUNDO_PLANO) segundoPlano: String? = null,
     ): Response<com.jaac.avoqado_tpv.core.data.network.dto.VenueDetailsDto>
 
     // ========== Orders ==========

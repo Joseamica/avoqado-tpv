@@ -67,6 +67,15 @@ internal class ImpresoraAngelPay(
         )
     }
 
+    /**
+     * hz:41d22374:D2 (Codex r2 #3): los textos del pie van como piezas, con la alineación que eligió el dueño. Dictados con
+     * espacios, [TicketDictado] la adivinaba: un centrado de 27 letras salía a la izquierda y un texto de guiones, como divisor.
+     */
+    fun textosDelPie(renglones: List<Pair<String, Alineacion>>) {
+        volcarDictado()
+        piezas += piezasDelPie(renglones)
+    }
+
     /** El SDK de AngelPay no expone el estado de la impresora; el error real llega en [start]. */
     override fun getStatus(): Int = 0
 
@@ -90,6 +99,21 @@ internal class ImpresoraAngelPay(
             if (modelo.isNotBlank() && MODELOS_CON_IMPRESORA.none { it in modelo }) return null
             return ImpresoraAngelPay(enviar)
         }
+
+        /** Los renglones del pie como piezas de AngelPay: los usan el ticket del cobro y la copia, para que salgan iguales. */
+        fun piezasDelPie(renglones: List<Pair<String, Alineacion>>): List<PrintTicketItemRequest> =
+            renglones.map { (renglon, alineacion) ->
+                if (renglon.isEmpty()) PrintTicketItemRequest(type = PrintTicketItemType.SPACER, lines = 1)
+                else PrintTicketItemRequest(
+                    type = PrintTicketItemType.TEXT,
+                    text = renglon,
+                    style = PrintStyleRequest(alignment = when (alineacion) {
+                        Alineacion.IZQUIERDA -> PrintAlignmentRequest.LEFT
+                        Alineacion.CENTRO -> PrintAlignmentRequest.CENTER
+                        Alineacion.DERECHA -> PrintAlignmentRequest.RIGHT
+                    }),
+                )
+            }
     }
 }
 

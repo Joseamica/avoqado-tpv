@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.data.network.dto
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import com.jaac.avoqado_tpv.core.data.local.DatosFiscalesDelTicket
 
@@ -43,6 +44,14 @@ data class VenueDetailsDto(
      */
     @SerializedName("receiptInfo")
     val receiptInfo: ReceiptInfoDto? = null,
+
+    /**
+     * hz:41d22374:D2: el Diseño del ticket del negocio (`devicePayload.service.ts`), del que la terminal sólo lee los bloques
+     * «Texto» (`TextosDelPie`). Crudo a propósito: un bloque que esta versión no conoce nunca debe tumbar el parseo del negocio
+     * (y con él la razón social y el RFC del ticket). El SERVIDOR lo omite si no pudo armarlo.
+     */
+    @SerializedName("receiptLayout")
+    val receiptLayout: JsonElement? = null,
 )
 
 /** D50: lo que la TPV lee del `receiptInfo`: el par fiscal del emisor principal. */
@@ -52,6 +61,13 @@ data class ReceiptInfoDto(
 
     @SerializedName("rfc")
     val rfc: String? = null,
+
+    /**
+     * hz:41d22374:D3 (CFF 29-A fr. I): el régimen del emisor principal, ya como sale en papel («612 Personas Físicas…»). null si
+     * el negocio no capturó sus datos fiscales o el SERVIDOR es anterior a D3: no se imprime.
+     */
+    @SerializedName("regimenFiscal")
+    val regimenFiscal: String? = null,
 )
 
 /**
@@ -65,7 +81,7 @@ fun datosFiscalesDeLaRespuesta(venue: VenueDetailsDto, emisorGuardadoDeEsteNegoc
     return when {
         emisor == null && emisorGuardadoDeEsteNegocio -> null
         emisor != null && (!emisor.legalName.isNullOrBlank() || !emisor.rfc.isNullOrBlank()) ->
-            DatosFiscalesDelTicket(emisor.legalName, emisor.rfc, delEmisor = true)
+            DatosFiscalesDelTicket(emisor.legalName, emisor.rfc, delEmisor = true, regimenFiscal = emisor.regimenFiscal)
         else -> DatosFiscalesDelTicket(venue.legalName, venue.rfc, delEmisor = false)
     }
 }

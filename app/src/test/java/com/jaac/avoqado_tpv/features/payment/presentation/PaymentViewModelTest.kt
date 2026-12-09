@@ -5089,10 +5089,10 @@ class PaymentViewModelTest {
         }
         every { impresora.printReceipt(
             receiptUrl = any(), amount = any(), authCode = any(), tipAmount = any(), cardDetails = any(), referenceNumber = any(),
-            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueAddress = any(), venueCity = any(),
+            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueRegimenFiscal = any(), venueAddress = any(), venueCity = any(),
             venueState = any(), venueZipCode = any(), staffName = any(), orderNumber = any(), orderItems = any(), discountAmount = any(),
             isRefund = any(), isPortabilidad = any(), serialNumber = any(), categoryName = any(), autofacturaAvailable = any(),
-            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(),
+            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(), textosDelPie = any(),
         ) } answers { recibos.incrementAndGet(); Result.success(Unit) }
         val viewModel = createViewModel(printerManager = impresora)
         try {
@@ -5126,10 +5126,10 @@ class PaymentViewModelTest {
         every { impresora.checkPrinterStatus() } answers { estado() }
         every { impresora.printReceipt(
             receiptUrl = any(), amount = any(), authCode = any(), tipAmount = any(), cardDetails = any(), referenceNumber = any(),
-            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueAddress = any(), venueCity = any(),
+            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueRegimenFiscal = any(), venueAddress = any(), venueCity = any(),
             venueState = any(), venueZipCode = any(), staffName = any(), orderNumber = any(), orderItems = any(), discountAmount = any(),
             isRefund = any(), isPortabilidad = any(), serialNumber = any(), categoryName = any(), autofacturaAvailable = any(),
-            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(),
+            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(), textosDelPie = any(),
         ) } answers { recibos.incrementAndGet(); Result.success(Unit) }
         return impresora
     }

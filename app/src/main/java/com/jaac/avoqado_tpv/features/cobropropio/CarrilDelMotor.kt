@@ -42,7 +42,8 @@ internal fun mensajeDelFinal(final: FinalDelMotor): String? = when (final) {
 internal data class SalidaDeLaBarrera(val mensaje: String, val canRetry: Boolean, val unresolvedAttemptId: String?)
 
 /**
- * r1 #1: una venta del motor que retiene el aparato nunca abre la pantalla de recuperación (la cierran E2/E6, no una persona):
+ * r1 #1: una venta del motor que retiene el aparato nunca abre la pantalla de recuperación (la cierran el final del motor y el
+ * registrador de su folio, no una persona; revisión final D3, Task 17 m4):
  * dice que el cobro anterior se está terminando y deja reintentar. Cualquier otra fila, lo de hoy.
  */
 internal suspend fun salidaDeLaBarrera(

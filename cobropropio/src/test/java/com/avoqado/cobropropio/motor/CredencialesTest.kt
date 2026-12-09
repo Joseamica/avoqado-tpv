@@ -197,9 +197,11 @@ class CredencialesTest {
         blumon.renovar = { TokenDeBlumon(TOKEN_INICIAL, blumon.vigencia) } // Blumon devuelve el mismo token rechazado
         val lecturas = lector.lecturas
         val s = solicitud()
+        bitacora.clear()
         assertEquals(NoSalioAlBanco(MotivoNoSalio.SIN_LLAVES, null), terminal(s))
         assertEquals(lecturas, lector.lecturas)
         assertEquals(CierreDelLector.NO_SE_ABRIO, fila(s).lectorCierre)
+        assertFalse("ni reservó el lector: $bitacora", "RESERVAR" in bitacora) // revisión final D3 (Task 14 m2)
         assertEquals(1, blumon.tokensDeVenta.size)
     }
 
@@ -208,8 +210,10 @@ class CredencialesTest {
         salto += 9 * 60_000
         blumon.renovar = { TokenDeBlumon("token-corto", 100_000L) }
         val s = solicitud()
+        bitacora.clear()
         assertEquals(NoSalioAlBanco(MotivoNoSalio.SIN_LLAVES, null), terminal(s))
         assertEquals(CierreDelLector.NO_SE_ABRIO, fila(s).lectorCierre)
+        assertFalse("ni reservó el lector: $bitacora", "RESERVAR" in bitacora) // revisión final D3 (Task 14 m3)
         assertEquals(1, lector.lecturas)
         assertEquals(1, blumon.tokensDeVenta.size) // sólo la primera venta salió
     }

@@ -468,9 +468,10 @@ class CobroConElMotorTest {
         val r = enMarcha()
         arranco.await()
         launch { delay(42_000 - ahora()); escribir { it.copy(reverso = EstadoDelReverso.RECLAMADO) } }
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), r.await())
+        val final = r.await()
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = false), final)
         assertEquals(62_000L, ahora())
-        assertEquals("No se pudo terminar el cobro.", mensajeDelFinal(FinalDelMotor.NoSePudo(antesDelBanco = false)))
+        assertEquals("No se pudo terminar el cobro.", mensajeDelFinal(final)) // revisión final D3 (Task 16 m6): el final devuelto
     }
 
     /** A2: `NO_SE` con `NO_CONCLUYENTE` y el reverso sin salir: ni con el motor vivo ni suelto es «No se cobró». */

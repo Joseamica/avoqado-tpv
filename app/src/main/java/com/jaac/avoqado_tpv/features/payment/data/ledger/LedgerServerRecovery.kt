@@ -569,9 +569,9 @@ class LedgerServerRecovery @Inject constructor(
         Pair<Result<Boolean>?, Result<Boolean>?> = withContext(NonCancellable) {
         // 🔴 Codex r14 (P1-1): la evidencia (lo que APARTA el aparato) PRIMERO, el veto después: no existe el instante «veto sin
         // aprobación» en el que otra pantalla podía reservar y autorizar.
-        val evidencia = if (cuerpo != null && LiberacionDelServidor.acreditaDinero(cuerpo.attempt)) evidencia.marcar(venueId, attemptId, null, now).marca else null
+        val marcaDeEvidencia = if (cuerpo != null && LiberacionDelServidor.acreditaDinero(cuerpo.attempt)) evidencia.marcar(venueId, attemptId, null, now).marca else null
         val veto = LiberacionDelServidor.motivoDelVeto(cuerpo?.attempt)?.let { ledger.marcarVetoDelServidor(venueId, attemptId, it, now) }
-        veto to evidencia
+        veto to marcaDeEvidencia // revisión final D3 (Task 16 m8): sin sombrear la propiedad `evidencia`
     }.also { currentCoroutineContext().ensureActive() }
 
     /** Una marca de contabilidad (respuesta, turno) que falla no puede tumbar la lectura ni lo que ya quedó guardado. */

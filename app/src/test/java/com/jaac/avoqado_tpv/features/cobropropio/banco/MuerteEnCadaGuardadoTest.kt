@@ -84,14 +84,16 @@ class MuerteEnCadaGuardadoTest {
         val t0 = b.reloj.ahora()
         val s = b.venta(0)
         val cobro = b.cobrar(s)
-        b.bombearHasta("marcarEnviado llegó a su commit") { enElCommit.count == 0L }
+        try {
+            b.bombearHasta("marcarEnviado llegó a su commit") { enElCommit.count == 0L }
 
-        b.bombearDurante(DOS_SEGUNDOS) // de reloj real, con el commit detenido
-        assertEquals("sin el commit del pendiente no sale la venta", 0, b.ventas)
-        assertTrue("ni un byte de la venta del lado emisor: $escrituras", escrituras.isEmpty())
-        assertEquals("en el disco sigue ANOTADO", EstadoDelIntento.ANOTADO, b.fila(s.id)?.estado)
-
-        suelta.countDown()
+            b.bombearDurante(DOS_SEGUNDOS) // de reloj real, con el commit detenido
+            assertEquals("sin el commit del pendiente no sale la venta", 0, b.ventas)
+            assertTrue("ni un byte de la venta del lado emisor: $escrituras", escrituras.isEmpty())
+            assertEquals("en el disco sigue ANOTADO", EstadoDelIntento.ANOTADO, b.fila(s.id)?.estado)
+        } finally {
+            suelta.countDown() // revisión final D3 (Task 8 M4): un rojo de la ventana no deja a Room parado detrás del latch
+        }
         assertTrue(b.esperar(cobro).last() is EventoDeCobro.Aprobado)
         assertEquals(1, b.ventas)
         assertTrue("con el commit, el emisor sí escribió la venta", escrituras.isNotEmpty())
@@ -248,6 +250,9 @@ class MuerteEnCadaGuardadoTest {
                 assertEquals(EstadoDelIntento.NO_SE_COBRO, f.estado)
                 assertEquals(EstadoDelReverso.CONFIRMADO, f.reverso)
                 assertTrue(f.reversoSalio)
+                // Revisión final D3 (Task 8 M3): §5 pide entregar su reporte CONFIRMADO.
+                assertEquals(ResultadoParaReportar.CONFIRMADO, f.resultadoParaReportar)
+                assertNotEquals(EstadoDelReporte.NO_APLICA, f.reporte)
                 assertEquals(LoQueVe(TextoDeLaCajera.NO_SE_COBRO, efectivo = true, otraTarjeta = true), visto)
             }
         }

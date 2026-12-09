@@ -48,22 +48,24 @@ class LoQueVeLaCajeraTest {
     @Test fun noSeSinReverso() = ve(fila(E.NO_SE), false, T.NO_SE_PUDO_TERMINAR, false, true, false)
 
     @Test fun evidenciaDelServidorManda() {
-        for (e in E.values()) for (vivo in listOf(true, false)) for (reg in listOf(null, EstadoDelRegistro.PENDIENTE, EstadoDelRegistro.REGISTRADO)) {
-            val f = fila(e, registro = reg, evidencia = EvidenciaDelServidor.APROBADO)
-            ve(f, vivo, T.COBRADO, false, !vivo, reg != EstadoDelRegistro.REGISTRADO)
-        }
+        // Revisión final D3 (Task 2 M2): también con el reverso salido, donde la evidencia le gana a un «No se cobró».
+        for (e in E.values()) for (vivo in listOf(true, false)) for (reg in listOf(null, EstadoDelRegistro.PENDIENTE, EstadoDelRegistro.REGISTRADO))
+            for (salio in listOf(false, true)) {
+                val f = fila(e, R.RECLAMADO, salio, registro = reg, evidencia = EvidenciaDelServidor.APROBADO)
+                ve(f, vivo, T.COBRADO, false, !vivo, reg != EstadoDelRegistro.REGISTRADO)
+            }
     }
 
     @Test fun enviadoHuerfanaAntesDeRecuperar() {
-        for (salio in listOf(false, true)) {
-            val f = fila(E.ENVIADO, R.RECLAMADO, salio)
+        // Revisión final D3 (Task 2 M3): con cualquier reverso, también la más común (`ENVIADO` + `PENDIENTE`).
+        for (r in R.values()) for (salio in listOf(false, true)) {
+            val f = fila(E.ENVIADO, r, salio)
             ve(f, false, T.NO_SE_PUDO_TERMINAR, false, true, !salio)
         }
     }
 
     @Test fun `nunca dice NO_SE_COBRO sin reverso salido`() {
-        // CANCELADA queda fuera: no está en la tabla §3 (ver reporte).
-        for (e in E.values()) if (e != E.NO_SE_COBRO && e != E.NO_SALIO && e != E.CANCELADA)
+        for (e in E.values()) if (e != E.NO_SE_COBRO && e != E.NO_SALIO) // D3 (Task 2 M1): CANCELADA también entra
             for (r in R.values()) for (vivo in listOf(true, false))
                 assertNotEquals("$e $r vivo=$vivo", T.NO_SE_COBRO, textoDeLaCajera(fila(e, r), vivo).texto)
     }

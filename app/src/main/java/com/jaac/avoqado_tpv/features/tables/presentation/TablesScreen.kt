@@ -24,13 +24,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TableRestaurant
-import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,12 +50,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -200,8 +206,8 @@ private fun TablesScreenContent(
                         TableViewModeToggle(mode = viewMode, onChange = onViewModeChange)
                     },
                 )
-                if (uiState.isOffline) {
-                    OfflinePlanBanner(onRetry = onRetry)
+                if (uiState.isOffline || uiState.planAlDia) {
+                    AvisoDelPlano(alDia = !uiState.isOffline, onRetry = onRetry)
                 }
                 if (viewMode == TableViewMode.LIST && uiState.areas.size > 1) {
                     AreaFilterRow(
@@ -349,30 +355,59 @@ private fun ToggleSegment(
 // OFFLINE BANNER — mismo lenguaje visual que ConnectionBanner.kt
 // ══════════════════════════════════════════════════════════════════════
 
+/**
+ * Naranja «Mostrando el último plano guardado · Reintentar» mientras se ve una copia vieja; al volver, verde «Mesas actualizadas» sin botón
+ * por 2 s ([TablesUiState.planAlDia], hz:518a5782:D8): al cambiar de color la lista no se mueve, y un toque que iba a «Reintentar»
+ * cae en el aviso verde, que no hace nada. El naranja se mide siempre, también debajo del verde (invisible, con el botón apagado y
+ * sin lectura en voz alta): los dos miden lo mismo con cualquier tamaño de letra (Codex D8 r1 #3: con letra grande «Reintentar»
+ * ocupa dos renglones).
+ */
 @Composable
-private fun OfflinePlanBanner(onRetry: () -> Unit) {
-    Row(
+private fun AvisoDelPlano(alDia: Boolean, onRetry: () -> Unit) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.avoqadoColors.offlineOrange)
+            .background(if (alDia) MaterialTheme.avoqadoColors.statusSuccess else MaterialTheme.avoqadoColors.offlineOrange)
+            // TalkBack lee el aviso cuando cambia, sin cortar lo que está leyendo (Codex D8 r2 #5).
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CloudOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.padding(start = Spacing.Space2))
-            Text(
-                text = "Mostrando el último plano guardado",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Medium,
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (alDia) 0f else 1f)
+                .then(if (alDia) Modifier.clearAndSetSemantics {} else Modifier),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CloudOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.padding(start = Spacing.Space2))
+                Text(
+                    text = "Mostrando el último plano guardado",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            TextButton(onClick = onRetry, enabled = !alDia, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.padding(start = 4.dp))
+                Text("Reintentar", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+            }
         }
-        TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-            Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.padding(start = 4.dp))
-            Text("Reintentar", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+        if (alDia) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.padding(start = Spacing.Space2))
+                Text(
+                    text = "Mesas actualizadas",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }
@@ -851,6 +886,23 @@ private fun TablesScreenListPaxPreview() {
         TablesScreenContent(
             sizes = ResponsiveSizes.calculate(1024.dp, 600.dp),
             uiState = TablesUiState(isLoading = false, tables = previewTables, isOffline = true),
+            viewMode = TableViewMode.LIST,
+            onNavigateBack = {},
+            onViewModeChange = {},
+            onAreaFilterChange = {},
+            onRetry = {},
+            onTableClick = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "Lista — PAX A910S, «Mesas actualizadas» (D8)")
+@Composable
+private fun TablesScreenPlanAlDiaPreview() {
+    AvoqadoTheme {
+        TablesScreenContent(
+            sizes = ResponsiveSizes.calculate(640.dp, 360.dp),
+            uiState = TablesUiState(isLoading = false, tables = previewTables, planAlDia = true),
             viewMode = TableViewMode.LIST,
             onNavigateBack = {},
             onViewModeChange = {},

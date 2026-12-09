@@ -152,6 +152,13 @@ data class TableCheckoutState(
      */
     val avisoDelCobro: String? = null,
     val notice: String? = null,
+    /**
+     * D2 (hz:2a215c44:D2; Codex r3 #3 a r8): «Sin conexión: no pudimos confirmar el descuento…» de un descuento de producto o
+     * categoría cuyo toque falló por red. Va en el pie hasta «Entendido», como [avisoDelCobro]: un aviso pasajero o escrito en la hoja
+     * lo borraba una relectura, lo tapaba otro aviso o se perdía al cerrarse la hoja. Sólo lo escribe ese fallo y sólo lo quita
+     * «Entendido»: el texto vale haya llegado o no el descuento, así que no hay que adivinarlo desde la cuenta (Codex r7 y r8).
+     */
+    val descuentoSinConexion: String? = null,
 
     /**
      * No-nulo justo después de un cobro en EFECTIVO exitoso/encolado — la UI
@@ -1230,6 +1237,11 @@ class TableCheckoutViewModel @Inject constructor(
      * falso) — [com.jaac.avoqado_tpv.features.tables.presentation.DiscountPickerSheet]
      * respeta esa guarda antes de llamar esto.
      */
+    /** D2: la CAJERA tocó «Entendido» en el aviso de «no pudimos confirmar el descuento». */
+    fun cerrarAvisoDelDescuento() {
+        _state.update { it.copy(descuentoSinConexion = null) }
+    }
+
     fun loadAvailableDiscounts() {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
@@ -1272,10 +1284,12 @@ class TableCheckoutViewModel @Inject constructor(
         if (cobroEnCurso()) return // D92
         if (_isApplyingDiscount.value) return
 
+        // D2 (hz:2a215c44:D2): el ámbito viene de la lista que la CAJERA tiene en pantalla; fuera de ella, como antes (de cuenta).
+        val deCuenta = _availableDiscounts.value.firstOrNull { it.id == discountId }?.deCuenta ?: true
         _isApplyingDiscount.value = true
         empiezaUnCambio()
         viewModelScope.launch {
-            repository.applyDiscount(vId, session.orderId, discountId).fold(
+            repository.applyDiscount(vId, session.orderId, discountId, deCuenta).fold(
                 onSuccess = { outcome ->
                     _isApplyingDiscount.value = false
                     terminaUnCambio()
@@ -1294,7 +1308,13 @@ class TableCheckoutViewModel @Inject constructor(
                     _isApplyingDiscount.value = false
                     terminaUnCambio()
                     if (e is CancellationException) throw e
-                    _state.update { it.copy(errorMessage = (e as? BackendHttpException)?.message ?: "No se pudo aplicar el descuento") }
+                    _state.update {
+                        if (e is TablesRepository.ScopedDiscountRequiresConnectionException) {
+                            it.copy(descuentoSinConexion = e.message)
+                        } else {
+                            it.copy(errorMessage = (e as? BackendHttpException)?.message ?: "No se pudo aplicar el descuento")
+                        }
+                    }
                     cuentaPorConfirmar(releerYa = false)
                 },
             )

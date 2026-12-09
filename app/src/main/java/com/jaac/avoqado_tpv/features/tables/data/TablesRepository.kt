@@ -812,6 +812,8 @@ class TablesRepository @Inject constructor(
                         estimatedSavings = it.estimatedSavings,
                         // D51: el SERVIDOR dice qué permiso le falta a quien pregunta; se pinta con el texto de ese rechazo (403).
                         bloqueadaPor = it.missingPermission?.let { p -> textoDePermiso(p, "Lo aplica alguien con otro permiso") },
+                        // D2: sin ámbito (SERVIDOR viejo) cuenta como de cuenta, como antes.
+                        deCuenta = it.scope == null || it.scope == "ORDER",
                     )
                 },
             )
@@ -844,8 +846,21 @@ class TablesRepository @Inject constructor(
      * (ver KDoc de `AvailableDiscountDto`); este método nunca se llama para
      * esos ids desde la UI actual, pero no los rechaza aquí tampoco — es una
      * decisión de presentación, no de esta capa.
+     *
+     * D2 (hz:2a215c44:D2): sólo un descuento de TODA la cuenta se APLICA desde la cola. De otro ámbito, el reenvío del
+     * SERVIDOR (`APPLY_DISCOUNT` → `applyOrderDiscountInTransaction`) sólo contesta «ya está» si al procesarlo la cuenta ya lo
+     * trae, y si no lo rechaza: antes la pantalla decía «guardado» y terminaba en «Acciones rechazadas». Uno de producto, categoría,
+     * grupo o 2x1 que falla por red se sigue encolando (su fila frena el cobro de la mesa hasta que se resuelve, Codex r2 #1;
+     * si al reenviarlo la cuenta no lo trae, su rechazo queda en «Acciones rechazadas», Codex r9 #1) y sale con
+     * [ScopedDiscountRequiresConnectionException]; un rechazo del SERVIDOR sigue igual.
      */
-    suspend fun applyDiscount(venueId: String, orderId: String, discountId: String): Result<DiscountOutcome> {
+    suspend fun applyDiscount(
+        venueId: String,
+        orderId: String,
+        discountId: String,
+        /** D2 (hz:2a215c44:D2): false = de producto, categoría, grupo de clientes o 2x1: sin red no se da por guardado. */
+        deCuenta: Boolean = true,
+    ): Result<DiscountOutcome> {
         val onlineResult = try {
             api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId)).toApplyDiscountResult(conTextoDePermiso = true)
         } catch (e: CancellationException) {
@@ -869,6 +884,10 @@ class TablesRepository @Inject constructor(
                     addProperty("discountId", discountId)
                 }
                 syncOutbox.enqueue(venueId, SyncIntentTypes.APPLY_DISCOUNT, payload)
+                if (!deCuenta) {
+                    Timber.i("📤 [Tables] Sin conexión — descuento con ámbito encolado: sólo se acepta si la cuenta ya lo trae (venue=%s, order=%s)", venueId, orderId)
+                    return Result.failure(ScopedDiscountRequiresConnectionException())
+                }
                 Timber.i("📤 [Tables] Sin conexión — APPLY_DISCOUNT encolado (venue=%s, order=%s)", venueId, orderId)
                 Result.success(DiscountOutcome(queued = true, amount = null, newOrderTotal = null))
             }
@@ -1677,6 +1696,15 @@ class TablesRepository @Inject constructor(
     /** Se mandó la cortesía con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
     class NoConfirmadaException :
         Exception("No pudimos confirmar la cortesía. Revisa la cuenta")
+
+    /**
+     * D2 (hz:2a215c44:D2): un descuento que NO es de toda la cuenta falló por red. La cola no sabe aplicarlo: el SERVIDOR sólo contesta
+     * «ya está» si al reenviarlo la cuenta ya lo trae. No sabemos si el toque llegó (la respuesta pudo perderse), así que el texto es cierto
+     * en los dos casos, como [NoConfirmadaException] (Codex r7 y r8: adivinarlo desde la cuenta fallaba). Pide revisar cuando la
+     * cuenta se sincronice, no antes: la fila frena el cobro hasta entonces y una lectura de antes puede no traerlo todavía (Codex r11 #1). Ver KDoc de [applyDiscount].
+     */
+    class ScopedDiscountRequiresConnectionException :
+        Exception("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
 
     /** Quitar un descuento aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeDiscount]. */
     class RemoveDiscountRequiresConnectionException :

@@ -267,6 +267,7 @@ fun TableCheckoutScreen(
         },
         onRetryLoad = viewModel::reintentar,
         onEntendidoAvisoDelCobro = viewModel::consumeAvisoDelCobro,
+        onEntendidoDescuentoSinConexion = viewModel::cerrarAvisoDelDescuento,
         onSelectSplitType = viewModel::selectSplitType,
         onCustomAmountChanged = viewModel::setCustomAmountInput,
         onEqualPartsChanged = viewModel::setEqualParts,
@@ -334,6 +335,7 @@ private fun TableCheckoutScreenContent(
     onNavigateBack: () -> Unit,
     onRetryLoad: () -> Unit,
     onEntendidoAvisoDelCobro: () -> Unit = {},
+    onEntendidoDescuentoSinConexion: () -> Unit = {},
     onSelectSplitType: (CheckoutSplitType) -> Unit,
     onCustomAmountChanged: (String) -> Unit,
     onEqualPartsChanged: (Int) -> Unit,
@@ -374,6 +376,7 @@ private fun TableCheckoutScreenContent(
                 onPayCard = onPayCard,
                 onRetryLoad = onRetryLoad,
                 onEntendidoAvisoDelCobro = onEntendidoAvisoDelCobro,
+                onEntendidoDescuentoSinConexion = onEntendidoDescuentoSinConexion,
             )
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -905,6 +908,7 @@ private fun CheckoutBottomBar(
     onPayCard: () -> Unit,
     onRetryLoad: () -> Unit = {},
     onEntendidoAvisoDelCobro: () -> Unit = {},
+    onEntendidoDescuentoSinConexion: () -> Unit = {},
 ) {
     // 🔴 Contrato verificado, no asumido (Task 8): la pantalla de pago con
     // tarjeta de Nexgo (`AngelPayPaymentScreen`) NO expone `splitType` /
@@ -945,6 +949,22 @@ private fun CheckoutBottomBar(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = onEntendidoAvisoDelCobro) { Text("Entendido") }
+            }
+        }
+        // D2 (Codex r6): el descuento de producto o categoría que no se pudo confirmar sin red. Mismo pie hasta «Entendido» que D19, sin rojo:
+        // sin red es un estado normal.
+        state.descuentoSinConexion?.let { descuentoSinConexion ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = descuentoSinConexion,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onEntendidoDescuentoSinConexion) { Text("Entendido") }
             }
         }
         val pie = avisosDelPie(state, cardSupportsThisSplit)
@@ -1255,6 +1275,25 @@ private fun TableCheckoutScreenPaxPreview() {
 private fun RebajaFijaPaxPreview() {
     AvoqadoTheme {
         CheckSummaryCard(check = previewCheck(), remaining = BigDecimal("845.50"))
+    }
+}
+
+/** D2 (Codex r6 y r8): el pie con «Sin conexión: no pudimos confirmar el descuento…» hasta «Entendido», en la PAX real (360 × 640 dp). */
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "PAX 360x640 — descuento sin conexión (D2)")
+@Composable
+private fun DescuentoSinConexionPaxPreview() {
+    AvoqadoTheme {
+        CheckoutBottomBar(
+            chargeableAmount = BigDecimal("845.50"),
+            state = TableCheckoutState(
+                isLoading = false,
+                check = previewCheck(),
+                remaining = BigDecimal("845.50"),
+                descuentoSinConexion = "Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.",
+            ),
+            onPayCash = {},
+            onPayCard = {},
+        )
     }
 }
 

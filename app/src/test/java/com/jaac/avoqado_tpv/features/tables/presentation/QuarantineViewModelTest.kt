@@ -176,6 +176,14 @@ class QuarantineViewModelTest {
         assertThat(describirMotivo(SyncIntentTypes.CLEAR_TABLE, null)).isNull()
     }
 
+    @Test
+    fun d2_el_rechazo_por_ambito_dice_en_llano_solo_lo_que_se_sabe() {
+        assertThat(describirMotivo(SyncIntentTypes.APPLY_DISCOUNT, "Solo descuentos de orden aplican a la cuenta completa"))
+            .isEqualTo("El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez.")
+        // Otro motivo del mismo tipo: tal cual.
+        assertThat(describirMotivo(SyncIntentTypes.APPLY_DISCOUNT, "Descuento vencido")).isEqualTo("Descuento vencido")
+    }
+
     // endregion
 
     // region — load/dismiss: literal del plan + no-op seguro

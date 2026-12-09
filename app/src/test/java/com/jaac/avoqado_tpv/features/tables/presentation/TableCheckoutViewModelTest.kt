@@ -1113,6 +1113,43 @@ class TableCheckoutViewModelTest {
         coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d1") }
     }
 
+    // D2 (hz:2a215c44:D2): un descuento de categoría sin red ya no dice «guardado»: dice que no se pudo confirmar y que revise la cuenta.
+    @Test
+    fun d2_un_descuento_que_no_es_de_cuenta_sin_red_dice_que_no_se_pudo_confirmar_y_no_guardado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
+        coEvery { repository.getAvailableDiscounts(venueId, "orden-1") } returns Result.success(
+            listOf(
+                AvailableDiscount(
+                    id = "d2", name = "Bebidas 20 %", type = "PERCENTAGE", value = BigDecimal("20"),
+                    requiresApproval = false, estimatedSavings = BigDecimal("9.00"), deCuenta = false,
+                ),
+            ),
+        )
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d2", false) } returns
+            Result.failure(TablesRepository.ScopedDiscountRequiresConnectionException())
+        val viewModel = createViewModel()
+        viewModel.loadAvailableDiscounts()
+
+        viewModel.applyDiscount("d2")
+        // Codex r3 #3: la fila nueva de la cola dispara una relectura; si contesta, el aviso no se borra antes de verse.
+        viewModel.loadCheck()
+
+        // Codex r3 #3, r4, r5, r6: el aviso se queda en el pie (no es pasajero) hasta «Entendido»; abrir otra vez la lista no lo borra.
+        assertThat(viewModel.state.value.descuentoSinConexion)
+            .isEqualTo("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
+        assertThat(viewModel.state.value.notice ?: "").doesNotContain("guardado")
+        assertThat(viewModel.state.value.errorMessage).isNull()
+        coVerify(exactly = 1) { repository.applyDiscount(venueId, "orden-1", "d2", false) }
+        viewModel.loadAvailableDiscounts()
+        assertThat(viewModel.state.value.descuentoSinConexion).isNotNull()
+
+        viewModel.cerrarAvisoDelDescuento()
+
+        assertThat(viewModel.state.value.descuentoSinConexion).isNull()
+    }
+
     @Test
     fun applyDiscount_rechazado_marca_errorMessage() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))

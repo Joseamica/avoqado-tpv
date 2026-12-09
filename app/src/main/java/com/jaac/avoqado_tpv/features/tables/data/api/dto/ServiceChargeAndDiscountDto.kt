@@ -142,7 +142,8 @@ data class AvailableDiscountDto(
     /** PERCENTAGE | FIXED_AMOUNT | COMP (Prisma `DiscountType`). */
     val type: String = "FIXED_AMOUNT",
     val value: BigDecimal = BigDecimal.ZERO,
-    val scope: String = "ORDER",
+    /** ORDER | ITEM | CATEGORY | CUSTOMER_GROUP | QUANTITY… (Prisma `DiscountScope`). Nulable: Gson no pone el default si falta (D2). */
+    val scope: String? = "ORDER",
     val description: String? = null,
     val isAutomatic: Boolean = false,
     val requiresApproval: Boolean = false,

@@ -182,6 +182,22 @@ class RegistroPorFolioTest {
         assertEquals("nunca pasa de 32 min ni se abandona", 32 * 60_000L, LedgerApprovalRecovery.pausaBlumon(40))
     }
 
+    /** Arreglo r2 (B.5): un importe cuyos centavos no caben en el `Int` que manda `/fast` no entra al motor (nada sale al banco). */
+    @Test fun `un importe que no cabe en lo que manda fast no entra al motor`() {
+        fun venta(pesos: String): SolicitudDeVenta {
+            val id = AttemptId.nuevo()
+            val json = Gson().toJson(PaymentContext.FastPayment(
+                venueId = VENUE, staffId = "staff-prueba", amount = BigDecimal(pesos), merchantAccountId = "cuenta-prueba",
+                deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor, shiftMembership = "NO_SHIFT_SYSTEM",
+            ))
+            val centavos = BigDecimal(pesos).movePointRight(2).longValueExact()
+            return SolicitudDeVenta(id, VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD, tocadoEn = 0, caja = CajaDelFolio("NO_SHIFT_SYSTEM", null, null, null, json))
+        }
+        assertTrue("el tope de Int en centavos sí cabe", LedgerApprovalRecovery.seRegistraraSolaDelMotor(venta("21474836.47")))
+        assertFalse("un centavo más ya no", LedgerApprovalRecovery.seRegistraraSolaDelMotor(venta("21474836.48")))
+        assertFalse("22 millones de pesos", LedgerApprovalRecovery.seRegistraraSolaDelMotor(venta("22000000.00")))
+    }
+
     @Test(timeout = T) fun `registrarYa devuelve el recibo`() = banco { b ->
         val registrador = RegistradorDelMotor(b.libreta, recuperacion(b))
 

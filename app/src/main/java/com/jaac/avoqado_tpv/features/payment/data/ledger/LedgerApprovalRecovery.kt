@@ -360,8 +360,8 @@ class LedgerApprovalRecovery(
 
         /**
          * Task 7 (§8.2): el contexto de un folio del motor, del `contextoJson` que la Caja congeló al anotar, con las MISMAS
-         * exigencias que [contextoCompleto]: empleado, llave = folio, comercio, serie, el importe de la fila (monto + propina) y una
-         * caja que no se contradiga ([conCaja]). La hora del intento es la de pared al anotar. null si falta algo; nunca lanza.
+         * exigencias que [contextoCompleto]: empleado, llave = folio, comercio, serie, el importe de la fila (monto + propina, cada uno
+         * en centavos que caben en un `Int`) y una caja que no se contradiga ([conCaja]). La hora del intento es la de pared al anotar. null si falta algo; nunca lanza.
          */
         private fun contextoDelMotor(f: IntentoEntity): PaymentContext? = f.contextoJson?.let { json -> contextoDelMotor(
             json, f.venueId, f.attemptId, f.importeCentavos, f.shiftMembership, f.localShiftSessionId,
@@ -379,6 +379,9 @@ class LedgerApprovalRecovery(
             if (c.venueId != venueId || c.staffId.isNullOrBlank() || c.idempotencyKey != folio ||
                 c.merchantAccountId.isNullOrBlank() || c.deviceSerialNumber.isNullOrBlank() ||
                 (c.amount + c.tip).movePointRight(2).longValueExact() != importeCentavos) return null
+            // Arreglo r2 (B.5): `FastPaymentRecorder` manda monto y propina en centavos como `Int`; lo que no cabe exacto nunca se registraría.
+            c.amount.movePointRight(2).intValueExact()
+            c.tip.movePointRight(2).intValueExact()
             conCaja(c, membership, localSession, drawer)
         }.getOrNull()
 

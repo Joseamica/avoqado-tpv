@@ -44,14 +44,17 @@ import com.avoqado.cobropropio.servidor.ResultadoDelReverso
 import com.avoqado.cobropropio.servidor.ReversoDelServidor
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -257,6 +260,66 @@ class DuenoDelMotorTest {
         m.cerrar()
     }
 
+    /**
+     * Revisión final I2 (mata M7): la venta se intenta DENTRO de la transacción de `recuperarAlArrancar`, antes de su commit. La
+     * parte síncrona de `cobrar` (la puerta del dueño) corre ahí mismo (`UNDISPATCHED`); con el dueño todavía `RECUPERANDO` contesta
+     * `TerminalOcupada`, sin fila ni POST. Si el dueño se soltara antes de cerrar Room, esa venta tomaría el motor y saldría.
+     */
+    @Test fun `ninguna venta entra mientras la transaccion de recuperar sigue abierta`() = runTest {
+        val m = mundo(this)
+        val s = m.solicitud()
+        var enLaTransaccion: Ocupacion? = null
+        var venta: Deferred<List<EventoDeCobro>>? = null
+        m.alCommit = { op ->
+            if (op == "recuperarAlArrancar" && venta == null) {
+                enLaTransaccion = m.motor.ocupacion.value
+                venta = async(start = CoroutineStart.UNDISPATCHED) { m.cobrar(s) }
+            }
+        }
+        m.motor.recuperar()
+        assertEquals(Ocupacion.PREPARANDO_TERMINAL, enLaTransaccion)
+        assertEquals(listOf(TerminalOcupada), requireNotNull(venta).await())
+        advanceUntilIdle()
+        assertEquals(0, m.blumon.ventas)
+        assertNull(m.libreta.buscar(s.id))
+        assertEquals(0, m.filas())
+        m.cerrar()
+    }
+
+    /**
+     * Revisión final I3 (mata «marcarEnviado antes del CAS»): el corte gana el CAS en memoria justo antes del punto sin retorno y
+     * su veto durable se queda esperando. Nada va entre el CAS y la escritura: la fila nunca llega a `ENVIADO`, no hay
+     * `MARCAR_ENVIADO` ni POST, y al soltarse el veto el corte contesta `CORTADO`.
+     */
+    @Test fun `un corte que gana el CAS antes del punto sin retorno nunca deja la fila ENVIADO`() = prueba {
+        val s = solicitud()
+        val bitacora = mutableListOf<String>()
+        motor.bitacora = { bitacora += it }
+        val enElVeto = CompletableDeferred<Unit>()
+        val soltarElVeto = CompletableDeferred<Unit>()
+        var corte: Deferred<ResultadoDelCorte>? = null
+        motor.antesDeVetar = { id -> if (id == s.id) { enElVeto.complete(Unit); soltarElVeto.await() } }
+        motor.antesDelPuntoSinRetorno = {
+            // El corte cancela el trabajo: una espera cancelable saldría por el camino viejo.
+            withContext(NonCancellable) {
+                corte = prueba.async { motor.cortar(s) }
+                enElVeto.await()
+            }
+        }
+        cobrar(s)
+        prueba.advanceUntilIdle()
+        val f = requireNotNull(libreta.buscar(s.id))
+        assertEquals(EstadoDelIntento.NO_SALIO, f.estado)
+        assertTrue(f.cortarAntesDeSalir)
+        assertFalse("MARCAR_ENVIADO" in bitacora)
+        assertFalse("CAS_PASO" in bitacora)
+        assertEquals(0, blumon.ventas)
+        soltarElVeto.complete(Unit)
+        assertEquals(ResultadoDelCorte.CORTADO, requireNotNull(corte).await())
+        assertEquals(EstadoDelIntento.NO_SALIO, libreta.buscar(s.id)?.estado)
+        assertEquals(0, blumon.ventas)
+    }
+
     @Test fun `calentar con el dueno ocupado no hace nada`() = runTest {
         val m = mundo(this) // sin recuperar: el dueño es RECUPERANDO
         m.motor.calentar()
@@ -422,8 +485,11 @@ internal class MundoDelDueno(
     val trabajo = Job(prueba.coroutineContext[Job])
     private val fondo = CoroutineScope(prueba.coroutineContext + trabajo)
     val db: LibretaDatabase = LibretaDatabase.constructor(ApplicationProvider.getApplicationContext(), archivo).allowMainThreadQueries().build()
+    /** Corre DENTRO de cada transacción de escritura de la libreta, antes del commit (revisión final I2). */
+    var alCommit: (String) -> Unit = {}
     val libreta = Libreta(
-        db = db, dao = db.dao(), ahora = ahora, procesoId = proceso, relojDePared = { pared }, alAnotar = alAnotar,
+        db = db, dao = db.dao(), ahora = ahora, antesDelCommit = { alCommit(it) }, procesoId = proceso, relojDePared = { pared },
+        alAnotar = alAnotar,
     )
     val lector = LectorDelDueno()
     val blumon = BlumonDelDueno()

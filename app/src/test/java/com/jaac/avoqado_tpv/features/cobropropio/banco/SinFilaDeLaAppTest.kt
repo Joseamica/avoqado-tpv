@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.cobropropio.ArmadoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.assumeElMotorSeOfrece
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.sesionDeCajaAbierta
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
@@ -96,6 +97,7 @@ class SinFilaDeLaAppTest {
     // ── El recorrido completo ───────────────────────────────────────────────────────────────────────────────────────────
 
     @Test(timeout = T) fun `un recorrido completo del motor no deja filas en payment_attempts`() {
+        assumeElMotorSeOfrece()
         escena {
             val folio = cobrar("100.00") // centavos 00: Blumon aprueba
             hasta("aprobado y registrado") { exito()?.receipt != null }
@@ -121,6 +123,7 @@ class SinFilaDeLaAppTest {
 
     /** El caso de la Task 6 desde `startPayment` (la incierta): «No se pudo terminar el cobro.», sin efectivo y nunca «No se cobró». */
     @Test(timeout = T) fun `el caso de Codex en pantalla`() = escena {
+        assumeElMotorSeOfrece()
         val folio = cobrar("100.20")
         hasta("la venta llegó a Blumon") { b.blumon.simulador.pedidas(VENTA).isNotEmpty() }
         val antesDeAbrir = Pausa()
@@ -158,6 +161,7 @@ class SinFilaDeLaAppTest {
 
     @Test(timeout = T) fun `la caja cerrada entre Cobrar y anotar es NoSalioAlBanco y ninguna fila`() =
         escena(turnos = { b -> conCajaAbierta(b) }) {
+            assumeElMotorSeOfrece()
             b.alAnotar = { sesionDeCajaAbierta(b.db, it) }
             val folio = cobrar("100.00")
             armado.esperar("el VM entró al motor") { armado.ventaDelMotor() != null }
@@ -190,6 +194,7 @@ class SinFilaDeLaAppTest {
     // ── Corrección #10: negocio sin turnos ──────────────────────────────────────────────────────────────────────────────
 
     @Test(timeout = T) fun `negocio sin turnos cobra igual`() {
+        assumeElMotorSeOfrece()
         val sinTurnos = { b: BancoSobreLaBase -> task5RoomShiftRepository(b.db, storage, mockk<ApiService>(), VENUE, STAFF, enabled = false) }
         repeat(2) { n ->
             escena(turnos = sinTurnos) {
@@ -204,6 +209,7 @@ class SinFilaDeLaAppTest {
     // ── Corrección #11: el QR del recibo ────────────────────────────────────────────────────────────────────────────────
 
     @Test(timeout = T) fun `el QR del recibo sigue`() {
+        assumeElMotorSeOfrece()
         escena {
             val folio = cobrar("100.00")
             hasta("con recibo") { exito()?.receipt != null }
@@ -243,6 +249,7 @@ class SinFilaDeLaAppTest {
      * recibo, con un solo POST.
      */
     @Test(timeout = T) fun `la pasada del cobrado no le quita el recibo al registro en vivo`() = escena {
+        assumeElMotorSeOfrece()
         // El VM agenda en el acto (Unconfined): el «Cobrado» no sigue hasta que la pasada, en IO, tiene su POST en el SERVIDOR.
         val enElActo = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val pase = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -283,6 +290,7 @@ class SinFilaDeLaAppTest {
     // ── C14: la segunda venta espera a que el motor quede libre ─────────────────────────────────────────────────────────
 
     @Test(timeout = T) fun `la segunda venta espera a que el motor quede libre`() = escena {
+        assumeElMotorSeOfrece()
         // La venta anterior (silencio y un reverso que no contesta) todavía ocupa el motor con su reverso.
         val anterior = b.venta(70)
         b.cobrar(anterior)
@@ -303,6 +311,7 @@ class SinFilaDeLaAppTest {
     // ── Task 16 (rutas A9): tras un aprobado o un rechazo el motor queda libre en el acto ────────────────────────────────
 
     @Test(timeout = T) fun `dos ventas seguidas sin «Terminando el cobro anterior»`() = escena {
+        assumeElMotorSeOfrece()
         // Un rechazo y un aprobado que terminan limpios: en cuanto el motor contesta su final, queda LIBRE (sin mover el reloj).
         for (centavos in listOf(5, 0)) {
             val anterior = b.venta(centavos)

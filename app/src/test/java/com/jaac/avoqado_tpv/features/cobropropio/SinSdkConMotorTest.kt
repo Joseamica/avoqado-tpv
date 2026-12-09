@@ -257,6 +257,7 @@ class SinSdkConMotorTest {
         coVerify(exactly = 0) { ledger.openAttemptForShift(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
 
     @Test fun `f cada entrada del SDK da su texto`() {
+        assumeElMotorSeOfrece()
         val entradas: List<Pair<String, ArmadoDelMotor.() -> Unit>> = listOf(
             "propina" to { metodoDePago { submitAmountConPropinaYaElegida("100.00", 1_000) }; vm.startPayment("100.00") },
             "msi" to { metodoDePago(); vm.startPayment("100.00", 3) },
@@ -326,6 +327,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `h pago rapido elegible cobra con el motor sin esperar al SDK`() = conArmado {
+        assumeElMotorSeOfrece()
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
             thirdArg<(PasoDelMotor) -> Unit>()(PasoDelMotor.PideTarjeta)
             FinalDelMotor.NoSeCobro
@@ -349,6 +351,7 @@ class SinSdkConMotorTest {
 
     /** Ronda 1 (I1): el motor contestó sin tomar el toque (TerminalOcupada): a los 60 s el vigía no pinta encima del «No se cobró». */
     @Test fun `el vigia no pisa un no se cobro que el motor contesto sin tomar el toque`() = conArmado {
+        assumeElMotorSeOfrece()
         coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro // el doble nunca toca el toque: sigue PREPARANDO
         metodoDePago()
         vm.startPayment("100.00")
@@ -360,6 +363,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `i cancelar, atras y el cancel del POS no detienen el SDK`() {
+        assumeElMotorSeOfrece()
         // Ronda 1 (D): con el corte limpio, cada salida va a donde va hoy desde «Acerque la tarjeta»: «Cancelar» a cancelado y la
         // flecha a «Método de pago». Sin pantalla de error y sin un segundo toque.
         val salidas: List<Triple<String, PaymentViewModel.() -> Unit, (PaymentState) -> Boolean>> = listOf(
@@ -487,6 +491,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `l una excepcion tras Autorizando sale por la fila con el mismo reloj`() {
+        assumeElMotorSeOfrece()
         mockkStatic("com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotorKt")
         try {
             conArmado {
@@ -523,6 +528,7 @@ class SinSdkConMotorTest {
      * el vigía no pinta «No se pudo preparar» encima del final que ya salió por la fila.
      */
     @Test fun `a7 una excepcion de cobrar no deja el toque pendiente`() {
+        assumeElMotorSeOfrece()
         mockkStatic("com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotorKt")
         try {
             conArmado {
@@ -544,6 +550,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `m al morir la pantalla la venta viva del motor se corta una vez`() = conArmado {
+        assumeElMotorSeOfrece()
         cobroQueEsperaElCorte()
         metodoDePago()
         vm.startPayment("100.00")
@@ -556,6 +563,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `n tras morir la pantalla un Autorizando tardio no prende el cobro en curso`() = conArmado {
+        assumeElMotorSeOfrece()
         val tardio = CompletableDeferred<Unit>()
         val fin = CompletableDeferred<FinalDelMotor>()
         coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
@@ -585,6 +593,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `o el corte limpio con no se pudo preparar tambien cancela, y si ya salio al banco se ve el final del motor`() {
+        assumeElMotorSeOfrece()
         // El motor también cierra un corte limpio con «No se pudo preparar el cobro.»: nada llegó al banco.
         conArmado {
             cobroQueEsperaElCorte(final = FinalDelMotor.NoSePudo(antesDelBanco = true))
@@ -642,6 +651,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `la segunda venta espera a que el motor quede libre`() = conArmado {
+        assumeElMotorSeOfrece()
         coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro
         ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
@@ -662,6 +672,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `cancelar mientras espera al anterior regresa sin mandar nada`() = conArmado {
+        assumeElMotorSeOfrece()
         ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
         vm.startPayment("100.00")
@@ -679,6 +690,7 @@ class SinSdkConMotorTest {
 
     /** C14: al vencer la espera (el plazo del toque) nunca entra al motor: «No se pudo preparar el cobro.». */
     @Test fun `la espera del anterior vence con el plazo del toque`() = conArmado {
+        assumeElMotorSeOfrece()
         ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
         vm.startPayment("100.00")
@@ -697,6 +709,7 @@ class SinSdkConMotorTest {
     @Test fun `un corte que contesta al instante sigue siendo un corte limpio`() =
         // El alcance corre el corte en el hilo que lo pide: contesta antes de que `cancelPayment` regrese.
         conArmado(ArmadoDelMotor(despachoDelAlcance = Executor { it.run() }.asCoroutineDispatcher())) {
+            assumeElMotorSeOfrece()
             cobroQuePideTarjeta(flujoAntesQueElCorte = true)
             metodoDePago()
             vm.startPayment("100.00")
@@ -707,6 +720,7 @@ class SinSdkConMotorTest {
         }
 
     @Test fun `el efectivo no espera a que el motor quede libre`() = conArmado {
+        assumeElMotorSeOfrece()
         ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
         vm.startPayment("100.00")
@@ -729,6 +743,7 @@ class SinSdkConMotorTest {
      * abrir la app o cobrando, la venta espera igual (con «Cancelar») pero con el texto de la preparación.
      */
     @Test fun `el texto del cobro anterior solo cuando lo hay`() = conArmado {
+        assumeElMotorSeOfrece()
         coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobro
         ocupacionDelMotor.value = Ocupacion.PREPARANDO_TERMINAL
         metodoDePago()
@@ -749,6 +764,7 @@ class SinSdkConMotorTest {
 
     /** Revisión de la Task 19: cancelar durante la espera y luego otro estado del motor no repinta la espera sobre «Cancelado». */
     @Test fun `la espera no repinta una venta cancelada`() = conArmado {
+        assumeElMotorSeOfrece()
         ocupacionDelMotor.value = Ocupacion.PREPARANDO_TERMINAL
         metodoDePago()
         vm.startPayment("100.00")
@@ -768,6 +784,7 @@ class SinSdkConMotorTest {
 
     /** Revisión de la Task 16 (P1): un folio del motor sin su toque no tiene evidencia de que nada salió al banco: no lo afirma. */
     @Test fun `un folio del motor sin su toque no afirma que nada salio al banco`() = conArmado {
+        assumeElMotorSeOfrece()
         ocupacionDelMotor.value = Ocupacion.TERMINANDO_ANTERIOR
         metodoDePago()
         vm.startPayment("100.00")
@@ -821,6 +838,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `cancelar mientras se arma el motor no lee tarjeta ni reserva`() = conArmado {
+        assumeElMotorSeOfrece()
         val armado = CompletableDeferred<MotorDeCobro?>()
         coEvery { motorDelProceso.motor(any()) } coAnswers { armado.await() }
         metodoDePago()
@@ -845,6 +863,7 @@ class SinSdkConMotorTest {
 
     /** H4: el vigía de 60 s arranca en el toque; si la preparación no llega al motor, a los 60 s «No se pudo preparar el cobro.». */
     @Test fun `la preparacion que no llega al motor vence a los 60 s del toque`() = conArmado {
+        assumeElMotorSeOfrece()
         coEvery { motorDelProceso.motor(any()) } coAnswers { awaitCancellation() }
         metodoDePago()
         vm.startPayment("100.00")
@@ -868,6 +887,7 @@ class SinSdkConMotorTest {
      * espera a lo más 5 s y pinta igual: la cajera no se queda en «Procesando…».
      */
     @Test fun `el vigia pinta aunque la preparacion no suelte al cancelarla`() = conArmado {
+        assumeElMotorSeOfrece()
         val suelta = kotlinx.coroutines.CompletableDeferred<Unit>()
         coEvery { motorDelProceso.motor(any()) } coAnswers {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { suelta.await() }

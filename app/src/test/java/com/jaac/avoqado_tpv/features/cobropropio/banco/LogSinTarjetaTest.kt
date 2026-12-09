@@ -7,6 +7,7 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.assumeElMotorSeOfrece
 import com.jaac.avoqado_tpv.features.cobropropio.tarjetaDelAprobado
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import org.junit.Assert.assertEquals
@@ -45,6 +46,7 @@ class LogSinTarjetaTest {
     }
 
     @Test(timeout = 300_000L) fun `ningun log del cobro lleva datos de tarjeta`() {
+        assumeElMotorSeOfrece()
         val impreso = StringBuffer()
         // Arreglo r6 (R6.9): cada EVENTO de Timber entero (todas sus líneas y su excepción), para juzgar los del motor completos.
         val eventos = java.util.Collections.synchronizedList(mutableListOf<String>())

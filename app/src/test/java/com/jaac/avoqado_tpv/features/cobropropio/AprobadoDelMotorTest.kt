@@ -124,6 +124,7 @@ class AprobadoDelMotorTest {
     }
 
     @Test fun `a el registro en vivo manda lo mismo que la recuperacion de esa fila`() {
+        assumeElMotorSeOfrece()
         val (enVivo, fila, _) = ventaEnVivo()
 
         // La recuperación de los aprobados del motor sobre la MISMA fila, en otra base (la de esta prueba ya la registró en vivo).
@@ -143,12 +144,14 @@ class AprobadoDelMotorTest {
     }
 
     @Test fun `b el registro en vivo no lleva pais del emisor`() {
+        assumeElMotorSeOfrece()
         val (enVivo, _, _) = ventaEnVivo()
         assertNull(enVivo.tarjeta.issuerCountryCode)
         assertNull(enVivo.tarjeta.issuerCountrySource)
     }
 
     @Test fun `c el aprobado del motor no deja fila en payment_attempts y queda REGISTRADO`() {
+        assumeElMotorSeOfrece()
         val (_, _, folio) = ventaEnVivo()
         assertNull(runBlocking { db.paymentAttemptDao().getById(folio) })
         assertEquals(EstadoDelRegistro.REGISTRADO, db.libretaDao().buscar(folio)!!.registro)

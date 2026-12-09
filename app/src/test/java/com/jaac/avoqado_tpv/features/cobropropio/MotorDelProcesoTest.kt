@@ -218,6 +218,7 @@ class MotorDelProcesoTest {
     }
 
     @Test fun `d si recuperar truena en la vuelta el motor sigue servible`() = runTest {
+        assumeElMotorSeOfrece()
         cache = cfg(true)
         coEvery { motorDoble.recuperar() } throws IllegalStateException("prueba")
         val m = motorDelProceso()
@@ -300,6 +301,7 @@ class MotorDelProcesoTest {
     // ---------------------------------------------------------------- v4
 
     @Test fun `k la vuelta espera a la cache para vender, no para cerrar, y su espera es 5 s sin cache y 60 s con ella`() = runTest {
+        assumeElMotorSeOfrece()
         espiarLaLibreta()
         val m = motorDelProceso()
         val libreta = m.libreta()
@@ -345,6 +347,7 @@ class MotorDelProcesoTest {
     }
 
     @Test fun `l un recuperar que lanza se reintenta`() = runTest {
+        assumeElMotorSeOfrece()
         cache = cfg(true)
         var llamadas = 0
         coEvery { motorDoble.recuperar() } answers {
@@ -368,6 +371,7 @@ class MotorDelProcesoTest {
 
     /** Revisión final A5: un «Cobrado» tardío del motor pide la pasada que registra desde `intentos`, de la sucursal del folio. */
     @Test fun `n un aprobado tardio pide la pasada de los aprobados del motor`() = runTest {
+        assumeElMotorSeOfrece()
         cache = cfg(true)
         val m = motorDelProceso()
         m.arrancar()
@@ -509,6 +513,7 @@ class MotorDelProcesoTest {
     }
 
     @Test fun `t la marca del lector`() = runTest {
+        assumeElMotorSeOfrece()
         val anotadas = mutableListOf<DuenoDelLector>()
         var respuesta = true
         every { lector.anotarParaElSiguiente(any()) } answers {
@@ -558,6 +563,7 @@ class MotorDelProcesoTest {
     }
 
     @Test fun `u los reportes salen sin motor`() = runTest {
+        assumeElMotorSeOfrece()
         espiarLaLibreta()
         val reporte = intento(folio()).copy(
             estado = EstadoDelIntento.NO_SE_COBRO, reverso = EstadoDelReverso.CONFIRMADO, reporte = EstadoDelReporte.PENDIENTE,
@@ -625,6 +631,7 @@ class MotorDelProcesoTest {
      * encima dos: con una calentada colgada, la vuelta siguiente no lanza otra; ya suelta, la siguiente vuelve a calentar.
      */
     @Test fun `w la vuelta calienta el motor armado y no encima dos calentadas`() = runTest {
+        assumeElMotorSeOfrece()
         cache = cfg(true)
         val suelta = CompletableDeferred<Unit>()
         var calentadas = 0

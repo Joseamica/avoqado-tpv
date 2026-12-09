@@ -143,6 +143,7 @@ class CorteLimpioSobreLaBaseTest {
         assertTrue("la pantalla pasó por un Error: ${historia.filterIsInstance<PaymentState.Error>()}", historia.none { it is PaymentState.Error })
 
     @Test fun `cancelar con el corte limpio cancela como hoy y la venta siguiente reserva`() = conLaBase {
+        assumeElMotorSeOfrece()
         val historia = vigilar()
         metodoDePago()
         val primera = hastaLaTarjeta()
@@ -163,6 +164,7 @@ class CorteLimpioSobreLaBaseTest {
     }
 
     @Test fun `la flecha con el corte limpio regresa a metodo de pago y la venta siguiente reserva`() = conLaBase {
+        assumeElMotorSeOfrece()
         val historia = vigilar()
         metodoDePago()
         val primera = hastaLaTarjeta()

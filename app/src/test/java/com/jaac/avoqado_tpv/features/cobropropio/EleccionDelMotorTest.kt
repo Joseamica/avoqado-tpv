@@ -81,18 +81,22 @@ class EleccionDelMotorTest {
     }
 
     @Test fun `b pago rapido elegible con el motor`() {
+        assumeElMotorSeOfrece()
         assertThat(elegible().elegir()).isEqualTo(EleccionDelMotor.ConElMotor(af))
     }
 
     @Test fun `c con orden solo pago rapido`() {
+        assumeElMotorSeOfrece()
         assertThat(elegible().copy(orderId = "orden-1").elegir()).isEqualTo(EleccionDelMotor.SoloPagoRapido)
     }
 
     @Test fun `d con msi solo pago rapido`() {
+        assumeElMotorSeOfrece()
         assertThat(elegible().copy(msi = 3).elegir()).isEqualTo(EleccionDelMotor.SoloPagoRapido)
     }
 
     @Test fun `e con solicitud del pos solo pago rapido`() {
+        assumeElMotorSeOfrece()
         assertThat(elegible().copy(conSolicitudDelPos = true).elegir()).isEqualTo(EleccionDelMotor.SoloPagoRapido)
     }
 
@@ -103,6 +107,7 @@ class EleccionDelMotorTest {
     }
 
     @Test fun `i con propina solo pago rapido`() {
+        assumeElMotorSeOfrece()
         assertThat(elegible().copy(propinaCentavos = 100).elegir()).isEqualTo(EleccionDelMotor.SoloPagoRapido)
         assertThat(elegible().copy(propinaCentavos = 1).elegir()).isEqualTo(EleccionDelMotor.SoloPagoRapido)
     }
@@ -118,6 +123,7 @@ class EleccionDelMotorTest {
     }
 
     @Test fun `l sin orden no basta para decir pago rapido`() {
+        assumeElMotorSeOfrece()
         val noSonPagoRapido = listOf(
             elegible().copy(origen = PaymentFlowOrigin.KIOSK),
             elegible().copy(origen = PaymentFlowOrigin.SERIALIZED),

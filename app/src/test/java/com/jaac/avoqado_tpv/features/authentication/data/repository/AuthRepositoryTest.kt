@@ -662,6 +662,24 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun `P1 D2 Codex r11 un ticket incompleto que se repite no se pide cada minuto para siempre`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        // El SERVIDOR acepta el latido pero, una y otra vez, no logra armar el diseño del ticket.
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptLayout = null)) andThen
+            Response.success(negocio(receiptLayout = null)) andThen Response.success(negocio())
+
+        authRepository.alLatido(ahora = 0L) // incompleto: se vuelve a pedir al minuto, una vez
+        authRepository.alLatido(ahora = 60_000L) // otra vez incompleto: ya no al minuto
+        authRepository.alLatido(ahora = 120_000L)
+        authRepository.alLatido(ahora = 60_000L + 270_000L - 1L)
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido(ahora = 60_000L + 270_000L) // a la vuelta normal
+        coVerify(exactly = 3) { apiService.getVenueDetails(testVenueId, "1") }
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+    }
+
+    @Test
     fun `P1 D2 Codex r10 3 un respaldo atrasado no borra el RFC que guardo una respuesta mas nueva`() = runTest {
         every { secureStorage.getVenueId() } returns testVenueId
         every { secureStorage.datosFiscalesDelTicket(testVenueId) } returns DatosFiscalesDelTicket.NINGUNO // sucursal sin emisor

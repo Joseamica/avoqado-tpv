@@ -255,7 +255,7 @@ class AuthRepository @Inject constructor(
      * encadenando «Nuevo Pago») vuelve a bajar el ticket (texto del pie, régimen, razón social) cada 4 min 30 s, por el refresco
      * de siempre: con el latido que sigue, lo que el DUEÑO cambia en el panel sale en el ticket en unos 5 min (Codex r10 #1). Sin
      * huella, nada puede quedar viejo para siempre: un fallo (sin red, 500, un ticket incompleto) se vuelve a pedir al minuto
-     * (Codex r10 #2); sin permiso (403), a la vuelta normal. Sin sesión (el latido corre también sin nadie adentro), nada: queda
+     * (Codex r10 #2), una vez: si se repite, a la vuelta normal (Codex r11); sin permiso (403), también a la vuelta normal. Sin sesión (el latido corre también sin nadie adentro), nada: queda
      * lo guardado. Uno a la vez. De segundo plano: un 401 no renueva la sesión ni tapa un cobro.
      */
     suspend fun alLatido(ahora: Long = System.nanoTime() / 1_000_000L) {
@@ -265,15 +265,17 @@ class AuthRepository @Inject constructor(
         if (!bajandoPorElLatido.compareAndSet(false, true)) return
         try {
             proximaVueltaDelTicket = ahora + 270_000L // la vuelta se aparta ANTES de bajar: un latido no pide otra encima
-            if (refrescarDatosDelNegocio(venueId, enSegundoPlano = true) == RefrescoDelNegocio.REINTENTAR) {
-                proximaVueltaDelTicket = ahora + 60_000L
-            }
+            val fallo = refrescarDatosDelNegocio(venueId, enSegundoPlano = true) == RefrescoDelNegocio.REINTENTAR
+            // Codex r11: el reintento al minuto es UNO; si el fallo se repite, la vuelta normal (no cada minuto para siempre).
+            if (fallo && !fallaLaVueltaAnterior) proximaVueltaDelTicket = ahora + 60_000L
+            fallaLaVueltaAnterior = fallo
         } finally {
             bajandoPorElLatido.set(false)
         }
     }
 
     @Volatile private var proximaVueltaDelTicket = Long.MIN_VALUE
+    @Volatile private var fallaLaVueltaAnterior = false
     private val bajandoPorElLatido = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**

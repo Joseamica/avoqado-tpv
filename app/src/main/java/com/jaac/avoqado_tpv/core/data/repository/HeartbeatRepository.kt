@@ -143,10 +143,13 @@ class HeartbeatRepository @Inject constructor(
         Result.Error(ApiException.NetworkError(e))
     }
 
-    suspend fun sendHeartbeat(heartbeat: Heartbeat): Result<HeartbeatResponseDto> {
-        // hz:41d22374:D2 · A (founder, 9-dic): cada vuelta del latido, salga bien o mal (Codex r14 #1: con el latido rechazado y
-        // el resto del SERVIDOR bien, el ticket se quedaba viejo todo el turno), le avisa a la sesión, que vuelve a bajar el ticket
-        // (texto del pie, régimen…) aparte y a lo más cada 2 min 30 s. El latido no lo espera ni se cae por él.
+    /**
+     * hz:41d22374:D2 · A (founder, 9-dic): al terminar cada vuelta del latido, salga bien o mal (Codex r14 #1: con el latido
+     * rechazado y el resto del SERVIDOR bien, el ticket se quedaba viejo todo el turno), se le avisa a la sesión, que vuelve a
+     * bajar el ticket (texto del pie, régimen…) aparte y a lo más cada 2 min 30 s. DESPUÉS del POST, no a la vez (Codex r15 #2:
+     * no le quita otro lugar de la red a un cobro). El latido no lo espera ni se cae por él.
+     */
+    suspend fun sendHeartbeat(heartbeat: Heartbeat): Result<HeartbeatResponseDto> = enviarLatido(heartbeat).also {
         alcanceDelTicket.launch {
             try {
                 authRepository.get().alLatido()
@@ -155,6 +158,9 @@ class HeartbeatRepository @Inject constructor(
                 Timber.w(e, "⚠️ [Heartbeat] No se pudo volver a bajar el ticket del negocio")
             }
         }
+    }
+
+    private suspend fun enviarLatido(heartbeat: Heartbeat): Result<HeartbeatResponseDto> {
         return try {
             Timber.d("📡 Sending heartbeat for terminal ${heartbeat.terminalId}")
 

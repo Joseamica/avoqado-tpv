@@ -14,6 +14,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
@@ -73,6 +75,18 @@ class HeartbeatRepositoryTicketDelNegocioTest {
         // El SERVIDOR rechaza el latido pero el resto contesta: el ticket no se queda viejo todo el turno.
         coEvery { api.sendHeartbeat(any()) } returns Response.error(500, "".toResponseBody(null))
         assertTrue(repo.sendHeartbeat(latido) is Result.Error)
+        coVerify(timeout = 2_000) { auth.alLatido(any()) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r15 2 el ticket se pide despues del latido, nunca a la vez`() = runBlocking<Unit> {
+        val elPost = CompletableDeferred<Response<HeartbeatResponseDto>>()
+        coEvery { api.sendHeartbeat(any()) } coAnswers { elPost.await() } // el SERVIDOR tarda en contestar el latido
+        val latiendo = async(Dispatchers.IO) { repo.sendHeartbeat(latido) }
+        Thread.sleep(300)
+        coVerify(exactly = 0) { auth.alLatido(any()) } // mientras el POST sigue, el ticket no ocupa otro lugar de la red
+        elPost.complete(respuesta)
+        assertTrue(latiendo.await() is Result.Success)
         coVerify(timeout = 2_000) { auth.alLatido(any()) }
     }
 

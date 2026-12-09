@@ -142,6 +142,20 @@ class BajarDeVersionBorrariaRoomTest {
         assertWithMessage("CONCILIAR no frena reasignar ni borrar (I-2)").that(dao.contarSinRegistrador()).isEqualTo(2)
     }
 
+    /**
+     * Arreglo r2 (B.2): el reverso ya salió (`reversoSalio = 1`) y la app murió antes de encolar su aviso. La venta sigue `ENVIADO`:
+     * las dos cuentas administrativas la ven (reasignar o borrar dejaría su aviso sin identidad). El cierre de caja no cambia.
+     */
+    @Test fun `una venta ENVIADO con el reverso ya salido y sin aviso todavia cuenta en las dos`() = runTest {
+        val dao = db.libretaDao()
+        dao.insertar(folio(1, "v1").copy(estado = EstadoDelIntento.ENVIADO, reversoSalio = true))
+        assertThat(dao.contarSinTerminar()).isEqualTo(1)
+        assertThat(dao.contarSinRegistrador()).isEqualTo(1)
+        dao.insertar(folio(2, "v2").copy(estado = EstadoDelIntento.ENVIADO, reversoSalio = false))
+        assertThat(dao.contarSinTerminar()).isEqualTo(2)
+        assertThat(dao.contarSinRegistrador()).isEqualTo(2)
+    }
+
     /** Segunda revisión I-2: un aviso sólo en `CONCILIAR` sigue frenando bajar de versión (a propósito), no los comandos de I-2. */
     @Test fun `un aviso por conciliar frena el retroceso y no cuenta sin registrador`() = runTest {
         val dao = db.libretaDao()

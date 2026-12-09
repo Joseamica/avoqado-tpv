@@ -74,16 +74,18 @@ public interface LibretaDao {
     /**
      * Revisión final A1: cuántos folios, de TODAS las sucursales, todavía obligan ([SQL_MOTOR_OBLIGA]) o tienen un aviso del reverso
      * por entregar o por conciliar. Lo lee el freno de bajar de versión, que borra la base (a propósito también con `CONCILIAR`).
+     * Arreglo r2 (B.2): también toda venta todavía `ENVIADO`, aunque su reverso ya haya salido y su aviso aún no esté encolado.
      */
-    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR reporte IN ('PENDIENTE', 'CONCILIAR')")
+    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR (operacion = 'VENTA' AND estado = 'ENVIADO') OR reporte IN ('PENDIENTE', 'CONCILIAR')")
     public fun contarSinTerminar(): Int
 
     /**
      * Segunda revisión I-2: lo que borrar la base o reasignar la terminal dejaría sin quien lo registre o lo avise: los que obligan
      * y los avisos por entregar. Sin `CONCILIAR` (no tiene salida en el aparato y frenaría para siempre). Sólo FACTORY_RESET y
-     * REMOTE_ACTIVATE lo miran; reiniciar o actualizar no borra la libreta.
+     * REMOTE_ACTIVATE lo miran; reiniciar o actualizar no borra la libreta. Arreglo r2 (B.2): también toda venta todavía `ENVIADO`,
+     * aunque su reverso ya haya salido y su aviso aún no esté encolado (reasignar lo dejaría sin la identidad de su sucursal).
      */
-    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR reporte = 'PENDIENTE'")
+    @Query("SELECT COUNT(*) FROM intentos WHERE $SQL_MOTOR_OBLIGA OR (operacion = 'VENTA' AND estado = 'ENVIADO') OR reporte = 'PENDIENTE'")
     public fun contarSinRegistrador(): Int
 
     @Query("SELECT * FROM contadores WHERE ksnBaseHex = :base")

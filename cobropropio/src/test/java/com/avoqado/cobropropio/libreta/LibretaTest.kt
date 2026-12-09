@@ -690,6 +690,36 @@ class LibretaTest {
     }
 
     /**
+     * Arreglo r6 (R6.7): partirla en dos transacciones también se ve. La copia se toma justo después del PRIMER commit que hace
+     * `marcarRegistrado` (la muerte del proceso en ese instante) y, al reabrirla, estado, pago y recibo ya van juntos.
+     */
+    @Test fun `marcarRegistrado muerto tras su primer commit deja estado y recibo juntos`() {
+        val copia = File(carpeta.root, "copia-registro.db")
+        val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
+        var armada = false
+        var copiada = false
+        val vivo = Libreta(db, { reloj }, { pared }, compuerta = { c, _ ->
+            if (armada && !copiada && c == Compuerta.DESPUES_DEL_COMMIT) {
+                copiada = true
+                db.openHelper.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(copia.path))
+            }
+        })
+        val v = aprobada(vivo)
+        armada = true
+        assertTrue(vivo.marcarRegistrado(v.id(), "pago-1", "recibo-1"))
+        assertTrue("hubo un commit", copiada)
+        vivo.cerrar()
+
+        archivo = copia
+        val otro = libreta(proceso = UUID.randomUUID().toString())
+        val f = otro.buscar(v.id())!!
+        assertEquals(EstadoDelRegistro.REGISTRADO, f.registro)
+        assertEquals("pago-1", f.servidorPagoId)
+        assertEquals("recibo-1", f.registroRecibo)
+        otro.cerrar()
+    }
+
+    /**
      * Cambio C: la evidencia del SERVIDOR registró la fila (mismo pago, sin recibo) antes de que el POST regresara: el recibo del POST
      * se guarda en ESA fila (sólo esa columna) y la respuesta sigue siendo false. Con otro pago, o si ya trae recibo, nada se escribe.
      */

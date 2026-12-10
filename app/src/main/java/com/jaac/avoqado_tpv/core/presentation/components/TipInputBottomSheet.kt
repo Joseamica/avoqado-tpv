@@ -9,8 +9,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import java.math.BigDecimal
 import java.math.RoundingMode
+
+/**
+ * Dos decimales como máximo, como los teclados de «Cobrar». Con tres («1.005») la pantalla redondea, el registro trunca y el
+ * efectivo de una venta con productos ni siquiera se guarda.
+ */
+internal fun cabeOtroDigito(importe: String): Boolean {
+    val punto = importe.indexOf('.')
+    return punto == -1 || importe.length - punto <= 2
+}
 
 /**
  * TipInputBottomSheet - ModalBottomSheet nativo para ingresar propina personalizada
@@ -82,7 +92,7 @@ fun TipInputBottomSheet(
 
             // Subtotal reference
             Text(
-                text = "Subtotal: $$subtotal",
+                text = "Subtotal: $${importeConDosDecimales(subtotal)}",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -132,7 +142,7 @@ fun TipInputBottomSheet(
             CustomKeyboard(
                 showToggle = true,
                 onNumberClick = { number ->
-                    input += number.toString()
+                    if (cabeOtroDigito(input)) input += number.toString()
                 },
                 onDecimalClick = {
                     if (!isPercentageMode && !input.contains(".")) {

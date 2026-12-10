@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
+import com.jaac.avoqado_tpv.core.presentation.components.cabeOtroDigito
 import com.jaac.avoqado_tpv.features.payment.domain.avisoAlConfirmarEfectivo
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -28,5 +29,17 @@ class TextosDeMetodoDePagoTest {
         val metodo = File(base + "MerchantSelectionContent.kt").readText()
         assertTrue(metodo.contains("avisoAlConfirmarEfectivo("))
         assertFalse(metodo.contains("inmediatamente"))
+    }
+
+    @Test
+    fun `P1 la propina a mano no admite un tercer decimal`() {
+        assertTrue(cabeOtroDigito("100"))
+        assertTrue(cabeOtroDigito("1."))
+        assertTrue(cabeOtroDigito("1.0"))
+        assertFalse(cabeOtroDigito("1.00"))
+
+        val hoja = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/components/TipInputBottomSheet.kt").readText()
+        assertTrue(hoja.contains("if (cabeOtroDigito(input))"))
+        assertFalse(hoja.contains("Subtotal: \$\$subtotal"))
     }
 }

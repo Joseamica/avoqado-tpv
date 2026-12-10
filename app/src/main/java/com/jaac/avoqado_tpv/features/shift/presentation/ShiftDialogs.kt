@@ -331,7 +331,7 @@ fun CloseShiftDialog(
 
                 if (!shift.hasKnownFinancialTotals()) {
                     // hz:e3330e43:D24: no promete el guardado: con un cobro por resolver el cierre se frena al confirmar, con su propio aviso.
-                    Text("Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.")
+                    Text("Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.", textAlign = TextAlign.Center)
                 } else {
                 // Shift summary
                 Column(
@@ -382,10 +382,10 @@ fun CloseShiftDialog(
                         SummaryRow(label = "  Otros", value = "$${shift.totalOtherPayments}")
                     }
                 }
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                }
                 // Warning message
                 Text(
                     text = "¿Estás seguro de cerrar la caja?",

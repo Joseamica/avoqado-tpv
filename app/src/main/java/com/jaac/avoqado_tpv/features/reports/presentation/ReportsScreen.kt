@@ -201,7 +201,7 @@ fun ReportsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Resenas")
+                            Text("Reseñas")
                             Switch(
                                 checked = printIncludeRatings,
                                 onCheckedChange = { printIncludeRatings = it },

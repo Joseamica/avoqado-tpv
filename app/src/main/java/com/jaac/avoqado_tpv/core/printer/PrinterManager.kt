@@ -1078,8 +1078,8 @@ class PrinterManager @Inject constructor(
             // ========================================
             if (ratingsCount != null && ratingsCount > 0) {
                 printerInstance.printStr("--------------------------------\n", null)
-                printerInstance.printStr("RESENAS\n\n", null)
-                printerInstance.printStr(String.format("%-18s %12d\n\n", "Total resenas:", ratingsCount), null)
+                printerInstance.printStr("RESEÑAS\n\n", null)
+                printerInstance.printStr(String.format("%-18s %12d\n\n", "Total reseñas:", ratingsCount), null)
             }
 
             // ========================================

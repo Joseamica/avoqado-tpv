@@ -1557,14 +1557,14 @@ class AngelPayPaymentViewModel @Inject constructor(
                 (amountDecimal.signum() == 0 && ventaAlEntrar == null && !ventaEnCero) ||
                 (ventaAlEntrar != null && amountDecimal.compareTo(BigDecimal.valueOf(ventaAlEntrar.totalCents.toLong(), 2)) != 0)
             ) {
-                _state.value = AngelPayPaymentState.Error("Monto invalido")
+                _state.value = AngelPayPaymentState.Error("Monto inválido")
                 // 📡 POS→TPV: pre-charge validation error — no money moved (no-op unless socket-sourced).
-                emitSocketResultIfSocketSourced(status = "failed", errorMessage = "Monto invalido", outcomeEvidence = "PRE_AUTHORIZATION".takeUnless { authorizationWasLaunched })
+                emitSocketResultIfSocketSourced(status = "failed", errorMessage = "Monto inválido", outcomeEvidence = "PRE_AUTHORIZATION".takeUnless { authorizationWasLaunched })
                 return@launch
             }
             if (externalTipCents != null && externalTipCents < 0L) {
-                _state.value = AngelPayPaymentState.Error("Propina invalida")
-                emitSocketResultIfSocketSourced(status = "failed", errorMessage = "Propina invalida", outcomeEvidence = "PRE_AUTHORIZATION".takeUnless { authorizationWasLaunched })
+                _state.value = AngelPayPaymentState.Error("Propina inválida")
+                emitSocketResultIfSocketSourced(status = "failed", errorMessage = "Propina inválida", outcomeEvidence = "PRE_AUTHORIZATION".takeUnless { authorizationWasLaunched })
                 return@launch
             }
 

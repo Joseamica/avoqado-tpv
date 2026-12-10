@@ -610,13 +610,13 @@ private fun ClockInPhotoPrompt(
     var showSkipReasonDialog by remember { mutableStateOf(false) }
     // Dynamic text based on photo type
     val title = when (photoType) {
-        PhotoType.CLOCK_IN_SELFIE -> "Foto de Verificacion"
+        PhotoType.CLOCK_IN_SELFIE -> "Foto de Verificación"
         PhotoType.FACADE -> "Tomar foto del modulo de venta"
         PhotoType.DEPOSIT_VOUCHER -> "Foto de Voucher Bancario"
         PhotoType.CLOCK_OUT_SELFIE -> "Foto de Registro de Salida"
     }
     val description = when (photoType) {
-        PhotoType.CLOCK_IN_SELFIE -> "Se requiere una foto selfie para registrar tu entrada. Tambien se guardara tu ubicacion GPS."
+        PhotoType.CLOCK_IN_SELFIE -> "Se requiere una foto selfie para registrar tu entrada. También se guardará tu ubicación GPS."
         PhotoType.FACADE -> "Toma una foto del modulo de venta."
         PhotoType.DEPOSIT_VOUCHER -> "Toma una foto del comprobante de deposito bancario."
         PhotoType.CLOCK_OUT_SELFIE -> "Toma una selfie para confirmar tu registro de salida."
@@ -754,7 +754,7 @@ private fun ClockInPhotoPrompt(
     if (showSkipReasonDialog) {
         AlertDialog(
             onDismissRequest = { showSkipReasonDialog = false },
-            title = { Text("Razon para omitir") },
+            title = { Text("Razón para omitir") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CheckoutSkipReason.entries.forEach { reason ->
@@ -1018,7 +1018,7 @@ private fun PulseAutoClockOutPreview() {
                         checkInPhotoUrl = null,
                         breaks = emptyList(),
                         autoClockOut = true,
-                        autoClockOutNote = "[Sistema] Salida automatica: Turno excedio 12 horas"
+                        autoClockOutNote = "[Sistema] Salida automática: el turno excedió 12 horas"
                     )
                 ),
                 totalHoursToday = BigDecimal("12.00")

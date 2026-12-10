@@ -1291,7 +1291,7 @@ class HomeViewModel @Inject constructor(
                     val items = (receipt["items"] as? List<*>)
                         ?.mapNotNull { it as? Map<*, *> }
                         ?.mapIndexed { index, item ->
-                            val name = item.stringValue("name") ?: "Articulo"
+                            val name = item.stringValue("name") ?: "Artículo"
                             val quantity = item.intValue("quantity") ?: 1
                             val unitPrice = item.centsValue("unitPrice").toMoney()
                             val totalPrice = item.centsValue("totalPrice").toMoney()

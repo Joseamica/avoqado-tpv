@@ -1392,7 +1392,7 @@ class AngelPayPaymentViewModelTest {
             runCurrent()
 
             val error = vm.state.value as AngelPayPaymentState.Error
-            assertThat(error.message).isEqualTo("Propina invalida")
+            assertThat(error.message).isEqualTo("Propina inválida")
             verify(exactly = 1) {
                 socketManager.emitTerminalPaymentResult(
                     requestId = "req-negative-tip",
@@ -1400,7 +1400,7 @@ class AngelPayPaymentViewModelTest {
                     paymentId = any(),
                     transactionId = any(),
                     cardDetails = any(),
-                    errorMessage = "Propina invalida",
+                    errorMessage = "Propina inválida",
                     receiptUrl = any(),
                     receiptAccessKey = any(),
                  outcomeEvidence = any())
@@ -7859,7 +7859,7 @@ class AngelPayPaymentViewModelTest {
         assertThat(ticket.body.single { it.left == "Subtotal" }.right).isEqualTo("\$120.00 MXN")
         assertThat(ticket.body.single { it.left == "Descuento" }.right).isEqualTo("-\$20.00 MXN")
         assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
-        assertThat(ticket.body.single { it.left == "Autorizacion" }.right).isEqualTo("A1")
+        assertThat(ticket.body.single { it.left == "Autorización" }.right).isEqualTo("A1")
         coVerify(exactly = 1) { ordenes.getOrder("v1", "orden-1") }
     }
 

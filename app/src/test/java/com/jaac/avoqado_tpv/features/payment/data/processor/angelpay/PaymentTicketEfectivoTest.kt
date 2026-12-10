@@ -40,7 +40,7 @@ class PaymentTicketEfectivoTest {
     @Test
     fun `P1 en efectivo no hay autorizacion ni referencia, como en la PAX`() {
         val t = ticket(isCash = true, authCode = "EFECTIVO", referencia = "CASH-1791753676475")
-        assertThat(t).doesNotContain("Autorizacion")
+        assertThat(t).doesNotContain("Autorización")
         assertThat(t).doesNotContain("Referencia")
         assertThat(t).doesNotContain("CASH-1791753676475")
     }
@@ -49,7 +49,7 @@ class PaymentTicketEfectivoTest {
     fun `control - un cobro con tarjeta sigue igual`() {
         val t = ticket(isCash = false, authCode = "A1B2C3", referencia = "000123")
         assertThat(t).contains("Forma de pago: TARJETA")
-        assertThat(t).contains("Autorizacion")
+        assertThat(t).contains("Autorización")
         assertThat(t).contains("A1B2C3")
         assertThat(t).contains("000123")
     }

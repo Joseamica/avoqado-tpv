@@ -114,7 +114,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                         // Return WITHOUT completing — wait for follow-up callback
                         return
                     } catch (e: Exception) {
-                        val error = "No se pudo mostrar dialogo de confirmacion"
+                        val error = "No se pudo mostrar el diálogo de confirmación"
                         observability.logCritical(TAG, "Failed to launch confirmation activity", e, baseMetadata + mapOf(
                             "error" to error,
                             "exception" to (e.message ?: "unknown")
@@ -122,7 +122,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                         pending.deferred.complete(InstallResult.Error(error))
                     }
                 } else {
-                    val error = "Confirmacion de usuario requerida"
+                    val error = "Confirmación de usuario requerida"
                     observability.logCritical(TAG, "STATUS_PENDING_USER_ACTION but no confirmation intent", metadata = baseMetadata + mapOf(
                         "error" to error
                     ))
@@ -131,19 +131,19 @@ class InstallResultReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE -> {
-                val error = "Instalacion fallida: $message"
+                val error = "Instalación fallida: $message"
                 observability.logCritical(TAG, "Installation FAILED", metadata = baseMetadata + mapOf("error" to error))
                 pending.deferred.complete(InstallResult.Error(error))
             }
 
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                val error = "Instalacion cancelada"
+                val error = "Instalación cancelada"
                 observability.logError(TAG, "Installation aborted", metadata = baseMetadata + mapOf("error" to error))
                 pending.deferred.complete(InstallResult.Error(error))
             }
 
             PackageInstaller.STATUS_FAILURE_BLOCKED -> {
-                val error = "Instalacion bloqueada por el sistema"
+                val error = "Instalación bloqueada por el sistema"
                 observability.logCritical(TAG, "Installation BLOCKED by system", metadata = baseMetadata + mapOf("error" to error))
                 pending.deferred.complete(InstallResult.Error(error))
             }
@@ -161,7 +161,7 @@ class InstallResultReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_INVALID -> {
-                val error = "APK invalido"
+                val error = "APK inválido"
                 observability.logCritical(TAG, "APK INVALID", metadata = baseMetadata + mapOf("error" to error))
                 pending.deferred.complete(InstallResult.Error(error))
             }
@@ -173,7 +173,7 @@ class InstallResultReceiver : BroadcastReceiver() {
             }
 
             else -> {
-                val error = "Error desconocido de instalacion (code=$status)"
+                val error = "Error desconocido de instalación (code=$status)"
                 observability.logCritical(TAG, "Unknown install status code", metadata = baseMetadata + mapOf("error" to error))
                 pending.deferred.complete(InstallResult.Error(error))
             }

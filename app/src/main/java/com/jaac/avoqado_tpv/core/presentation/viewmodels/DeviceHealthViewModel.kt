@@ -654,9 +654,9 @@ sealed class DeviceAlert(
         val message: String get() {
             val partes = mutableListOf<String>()
             if (failedCount > 0) partes += "$failedCount pagos fallidos"
-            if (failedRefundCount > 0) partes += "$failedRefundCount devolucion${if (failedRefundCount == 1) "" else "es"} rechazada${if (failedRefundCount == 1) "" else "s"}"
+            if (failedRefundCount > 0) partes += "$failedRefundCount ${if (failedRefundCount == 1) "devolución" else "devoluciones"} rechazada${if (failedRefundCount == 1) "" else "s"}"
             if (partes.isEmpty() && pendingCount > 0) partes += "$pendingCount pagos pendientes"
-            if (partes.isEmpty() && pendingRefundCount > 0) partes += "$pendingRefundCount devolucion${if (pendingRefundCount == 1) "" else "es"} sin registrar"
+            if (partes.isEmpty() && pendingRefundCount > 0) partes += "$pendingRefundCount ${if (pendingRefundCount == 1) "devolución" else "devoluciones"} sin registrar"
             if (partes.isEmpty()) partes += "$pendingCount pagos pendientes"
             return partes.joinToString(" · ")
         }

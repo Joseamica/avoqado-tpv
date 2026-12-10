@@ -147,7 +147,7 @@ class ApkInstaller @Inject constructor(
                 "error" to sessionError,
                 "durationMs" to sessionDurationMs
             ))
-            return@withContext InstallResult.Error("Error de instalacion: $sessionError")
+            return@withContext InstallResult.Error("Error de instalación: $sessionError")
         }
 
         observability.logWarning(TAG, "PackageInstaller failed, trying fallback", fileMetadata + mapOf(
@@ -179,7 +179,7 @@ class ApkInstaller @Inject constructor(
             "durationMs" to totalDurationMs
         ))
 
-        InstallResult.Error("Error de instalacion: $sessionError")
+        InstallResult.Error("Error de instalación: $sessionError")
     } }  // withContext + withLock
 
     /**
@@ -263,7 +263,7 @@ class ApkInstaller @Inject constructor(
                 }
 
                 result ?: run {
-                    val error = "Instalacion sin respuesta (timeout)"
+                    val error = "Instalación sin respuesta (timeout)"
                     observability.logCritical(TAG, "Install timed out — no callback received", metadata = mapOf(
                         "sessionId" to sessionId,
                         "timeoutMs" to INSTALL_TIMEOUT_MS,

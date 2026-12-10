@@ -2967,7 +2967,7 @@ class PaymentViewModel @Inject constructor(
 
                 // Wait for network connectivity (SIM→WiFi transition typically 3-5s)
                 if (!connectionStateManager.isFullyConnected()) {
-                    _merchantSwitchMessage.value = "Esperando conexion..."
+                    _merchantSwitchMessage.value = "Esperando conexión..."
                 }
                 val hasConnection = awaitConnectivity(8_000)
 
@@ -2976,9 +2976,9 @@ class PaymentViewModel @Inject constructor(
                     _merchantSwitchMessage.value = null
                     if (!ofreceEfectivo) {
                         _state.value = PaymentState.Error(
-                            message = "Sin conexion a internet.\n\n" +
+                            message = "Sin conexión a internet.\n\n" +
                                     "No se pudieron verificar las cuentas de pago. " +
-                                    "Verifica tu conexion WiFi e intenta de nuevo.",
+                                    "Verifica tu conexión WiFi e intenta de nuevo.",
                             context = createPaymentContext()
                         )
                         return@launch

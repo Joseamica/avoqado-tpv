@@ -38,6 +38,13 @@ internal fun mensajeDelFinal(final: FinalDelMotor): String? = when (final) {
     is FinalDelMotor.Cobrado, is FinalDelMotor.Rechazado -> null
 }
 
+/**
+ * hz:e3330e43:D22: tras mandar la venta sin saber cómo terminó (el banco pudo aprobar), la pantalla no dice «Error en el Pago».
+ * `null` = el título de siempre: «preparar» falla antes del banco y «No se cobró» ya trae su prueba.
+ */
+internal fun tituloDelError(mensaje: String): String? =
+    "Cobro sin terminar".takeIf { mensaje == TextosDelMotor.NO_SE_PUDO_TERMINAR }
+
 /** Lo que pinta la barrera de `startPayment` cuando no deja reservar. */
 internal data class SalidaDeLaBarrera(val mensaje: String, val canRetry: Boolean, val unresolvedAttemptId: String?)
 

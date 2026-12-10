@@ -1,18 +1,22 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   Nada de esta app sale del aparato por el respaldo de Android ni por la copia de un aparato a otro (hz:e3330e43:D20): la base trae
+   ventas, intentos de cobro y la cola sin red, y restaurada en OTRA terminal traería los cobros y la caja de la primera.
+   `allowBackup="false"` no basta: en Android 12+ algunos fabricantes siguen copiando de aparato a aparato, así que se excluye todo.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
-        <!-- C2: id de instalación y contador de capturas son de ESTA terminal (ver backup_rules.xml). -->
-        <exclude domain="sharedpref" path="proof_capture.xml"/>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="proof_capture.xml"/>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

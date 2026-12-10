@@ -8,6 +8,10 @@
 ## [Unreleased]
 
 ### **Fixed**
+- **La base de la terminal ya no sale en el respaldo de Android ni en la copia a otro aparato (hz:e3330e43:D20)**: `allowBackup="false"` y reglas que excluyen todo en Android 12+; trae ventas, intentos de cobro y la cola sin red.
+- **Motor propio: «Cobro sin terminar» en vez de «Error en el Pago» cuando el banco pudo aprobar (hz:e3330e43:D22)**.
+- **«Cerrar caja» ya no promete guardar el cierre con un cobro por resolver (hz:e3330e43:D24)**: sólo cambia el texto del diálogo.
+- **El aviso rojo de «No se pudo conectar» ya no dice que los cobros esperan a enviarse sin más (hz:e3330e43:D23)**: ahora «Lo cobrado se guarda y se envía al reconectar»; con tarjeta no se puede cobrar sin conexión.
 - **Teclado de «Propina personalizada» en la Nexgo (hz:870855c7:D2)**: la fila «C 0 .» salía a media altura; ahora las cuatro se reparten el alto disponible.
 - **Más textos con acento (hz:870855c7:D1)**: tickets y reportes en papel, WhatsApp, avisos sin conexión, actualización, checador y escáner; el aviso de AngelPay dice «comercio».
 - **«Método de pago»: importes con dos decimales y aviso honesto sin conexión (hz:b50625ca:D3)**: la pantalla, «Confirmar pago en efectivo» y la lectura de tarjeta de la PAX decían «$45.0». La confirmación ya no promete registrar «inmediatamente»; sin internet o con el servidor sin contestar dice «Sin conexión: se guarda en la terminal.». Sólo cambia lo que se pinta.

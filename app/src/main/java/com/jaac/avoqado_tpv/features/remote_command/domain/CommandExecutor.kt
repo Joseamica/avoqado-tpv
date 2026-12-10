@@ -208,6 +208,14 @@ class CommandExecutor @Inject constructor(
                 return@withLock rejected
             }
         }
+        // hz:b50625ca:D7: la Nexgo de producción tiene el mismo package y firma que la PAX, así que «Instalar versión» le
+        // instalaría encima un APK de PAX (sin SDK de AngelPay: no cobra). Las tres puertas automáticas ya la saltan
+        // (`UpdateCheckManager.updatesManagedByAvoqado`); este comando también. La Nexgo la actualiza AngelPay.
+        if (command.type == TpvCommandType.INSTALL_VERSION && !BuildConfig.ENABLE_PAX_SDK) {
+            val rejected = CommandResult.rejected(MENSAJE_SIN_ACTUALIZACIONES_DE_AVOQADO)
+            commandInbox.complete(command.commandId, rejected)
+            return@withLock rejected
+        }
         if (command.type in setOf(TpvCommandType.FACTORY_RESET, TpvCommandType.REMOTE_ACTIVATE,
                 TpvCommandType.RESTART, TpvCommandType.SHUTDOWN, TpvCommandType.INSTALL_VERSION,
                 TpvCommandType.REQUEST_UPDATE, TpvCommandType.FORCE_UPDATE)) {

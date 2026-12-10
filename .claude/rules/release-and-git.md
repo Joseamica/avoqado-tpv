@@ -83,10 +83,11 @@ force-update del heartbeat. El aislamiento es por **procesador**, no por package
 (Hasta julio esta regla decía que `nexgoProd` corría bajo `.sandbox`: eso sólo vale para la variante
 `nexgo` de QA.)
 
-🔴 **El hueco que queda: el comando `INSTALL_VERSION`** (`CommandExecutor.executeInstallVersion`) NO
-revisa `ENABLE_PAX_SDK`. Si un SUPERADMIN se lo manda a una Nexgo con el `versionCode` de un APK de PAX,
-la Nexgo baja ese APK, que trae el mismo package y la misma firma, y lo instala encima: queda una
-terminal que no puede cobrar. Nunca mandes `INSTALL_VERSION` a una Nexgo.
+**El comando `INSTALL_VERSION` también la salta** (hz:b50625ca:D7, 9-dic): `CommandExecutor.execute`
+lo rechaza al llegar en una build con `ENABLE_PAX_SDK=false`, sin bajar nada, con el rechazo guardado
+en la bandeja (`MENSAJE_SIN_ACTUALIZACIONES_DE_AVOQADO`). Antes de ese cambio (2.24.0 y anteriores), un
+SUPERADMIN que se lo mandara a una Nexgo con el `versionCode` de un APK de PAX la dejaba sin cobrar
+(mismo package y firma): con esas versiones, nunca mandes `INSTALL_VERSION` a una Nexgo.
 
 **⚠️ La mina si algún día se sube un APK Nexgo al sistema de Avoqado:** `AppUpdate`
 NO tiene campo de procesador/ABI y `check-update` solo filtra por `environment` +

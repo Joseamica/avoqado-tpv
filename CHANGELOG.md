@@ -8,6 +8,9 @@
 ## [Unreleased]
 
 ### **Fixed**
+- **«Método de pago»: importes con dos decimales y aviso honesto sin conexión (hz:b50625ca:D3)**: la pantalla, «Confirmar pago en efectivo» y la lectura de tarjeta de la PAX decían «$45.0». La confirmación ya no promete registrar «inmediatamente»; sin internet o con el servidor sin contestar dice «Sin conexión: se guarda en la terminal.». Sólo cambia lo que se pinta.
+- **Pagos: «1 seleccionado» en singular (hz:b50625ca:D4)**.
+- **«Propina personalizada» admite dos decimales (hz:b50625ca:D3)**: se podían teclear tres, la confirmación redondeaba distinto de lo registrado y una venta con productos en efectivo no se guardaba. Su «Subtotal» también sale con dos decimales.
 - **«Instalar versión» ya no le mete a una Nexgo el APK de la PAX (hz:b50625ca:D7)**: la Nexgo de producción usa el mismo package y la misma firma que la PAX, así que el comando remoto `INSTALL_VERSION` le instalaba encima la versión de la PAX y la dejaba sin poder cobrar hasta que AngelPay la reinstalara. Ahora la Nexgo lo rechaza al llegar, sin bajar nada, con «Esta terminal no instala versiones de Avoqado: una Nexgo la actualiza AngelPay…», y el rechazo queda guardado (no se reintenta). La PAX no cambia. Las otras tres puertas de actualización ya saltaban a la Nexgo desde el 10-ago (`updatesManagedByAvoqado`).
 
 ---

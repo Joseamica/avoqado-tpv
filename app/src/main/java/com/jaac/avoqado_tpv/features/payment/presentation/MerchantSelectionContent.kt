@@ -42,6 +42,12 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
 import com.jaac.avoqado_tpv.core.presentation.components.LocalResponsiveSizes
+import com.jaac.avoqado_tpv.core.presentation.navigation.AppNavigationEntryPoint
+import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
+import com.jaac.avoqado_tpv.features.payment.domain.avisoAlConfirmarEfectivo
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dagger.hilt.android.EntryPointAccessors
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantEnvironment
 
@@ -179,7 +185,7 @@ fun MerchantSelectionContent(
                                 // Hero amount - the star of the show
                                 FaltaDelCobro(folio)
                                 Text(
-                                    text = "$$totalAmount",
+                                    text = "$${importeConDosDecimales(totalAmount)}",
                                     style = MaterialTheme.typography.displayMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -192,12 +198,12 @@ fun MerchantSelectionContent(
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
-                                            text = "Monto: $$subtotalAmount",
+                                            text = "Monto: $${importeConDosDecimales(subtotalAmount)}",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                         )
                                         Text(
-                                            text = "Propina: $$tipAmount",
+                                            text = "Propina: $${importeConDosDecimales(tipAmount)}",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                         )
@@ -225,7 +231,7 @@ fun MerchantSelectionContent(
                         ) {
                             FaltaDelCobro(folio)
                             Text(
-                                text = "$$totalAmount",
+                                text = "$${importeConDosDecimales(totalAmount)}",
                                 style = MaterialTheme.typography.displayMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -238,12 +244,12 @@ fun MerchantSelectionContent(
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        text = "Monto: $$subtotalAmount",
+                                        text = "Monto: $${importeConDosDecimales(subtotalAmount)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     )
                                     Text(
-                                        text = "Propina: $$tipAmount",
+                                        text = "Propina: $${importeConDosDecimales(tipAmount)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     )
@@ -576,15 +582,17 @@ fun MerchantSelectionContent(
                 text = {
                     Column {
                         Text(
-                            text = "¿Confirmas que el cliente pagará $$totalAmount en efectivo?",
+                            text = "¿Confirmas que el cliente pagará $${importeConDosDecimales(totalAmount)} en efectivo?",
                             style = MaterialTheme.typography.bodyLarge
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Este pago será registrado inmediatamente.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        avisoAlConfirmarEfectivo(rememberConexionCompleta())?.let { aviso ->
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = aviso,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 confirmButton = {
@@ -710,6 +718,17 @@ fun MerchantSelectionContent(
             )
         }
     }
+}
+
+/** Internet y servidor, en vivo. Sólo se llama con el diálogo del efectivo a la vista. */
+@Composable
+private fun rememberConexionCompleta(): Boolean {
+    val context = LocalContext.current
+    val conexion = remember {
+        EntryPointAccessors.fromApplication(context.applicationContext, AppNavigationEntryPoint::class.java).connectionStateManager()
+    }
+    val estado by conexion.connectionState.collectAsStateWithLifecycle()
+    return estado.isFullyConnected
 }
 
 @Composable

@@ -21,6 +21,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import javax.inject.Provider
 import org.junit.After
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
@@ -250,17 +252,31 @@ class CommandExecutorTest {
     }
 
     @Test fun `bajar de version con la base al dia sigue como antes`() = runTest {
+        assumeTrue("Sólo la PAX instala versiones de Avoqado (D7)", BuildConfig.ENABLE_PAX_SDK)
         sinVersionEnElServidor()
         commandExecutor.execute(instalar(BuildConfig.VERSION_CODE - 1, "d4-limpia"))
         coVerify(exactly = 1) { mockAvoqadoUpdateRepository.getSpecificVersion(BuildConfig.VERSION_CODE - 1) }
     }
 
     @Test fun `subir de version no se frena por ventas de mesas sin subir`() = runTest {
+        assumeTrue("Sólo la PAX instala versiones de Avoqado (D7)", BuildConfig.ENABLE_PAX_SDK)
         sinVersionEnElServidor()
         coEvery { mockDatabase.syncIntentDao().contarQueBajarDeVersionBorraria() } returns 3
         coEvery { mockDatabase.localShiftSessionDao().contarQueBajarDeVersionBorraria() } returns 3
         commandExecutor.execute(instalar(BuildConfig.VERSION_CODE + 1, "d4-sube"))
         coVerify(exactly = 1) { mockAvoqadoUpdateRepository.getSpecificVersion(BuildConfig.VERSION_CODE + 1) }
+    }
+
+    // hz:b50625ca:D7: la Nexgo de producción tiene el MISMO package y firma que la PAX. «Instalar versión» le
+    // metería encima el APK de la PAX (sin SDK de AngelPay: no cobra). La Nexgo la actualiza AngelPay.
+    @Test fun `P1 D7 una Nexgo rechaza Instalar version sin bajar nada`() = runTest {
+        assumeFalse("Comprobación de la Nexgo (sin el SDK de la PAX)", BuildConfig.ENABLE_PAX_SDK)
+        sinVersionEnElServidor()
+        val result = commandExecutor.execute(instalar(BuildConfig.VERSION_CODE + 1, "d7-nexgo"))
+        assertThat(result.status).isEqualTo(TpvCommandResultStatus.REJECTED)
+        assertThat(result.message).isEqualTo(MENSAJE_SIN_ACTUALIZACIONES_DE_AVOQADO)
+        coVerify(exactly = 0) { mockAvoqadoUpdateRepository.getSpecificVersion(any()) }
+        assertThat(CommandInbox(mockSecureStorage).previousResult("d7-nexgo")).isEqualTo(result)
     }
 
     @Test fun `reiniciar o borrar de fabrica no se frenan por ventas de mesas sin subir`() = runTest {

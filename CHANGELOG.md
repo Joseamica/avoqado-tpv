@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Fixed**
+- **«Instalar versión» ya no le mete a una Nexgo el APK de la PAX (hz:b50625ca:D7)**: la Nexgo de producción usa el mismo package y la misma firma que la PAX, así que el comando remoto `INSTALL_VERSION` le instalaba encima la versión de la PAX y la dejaba sin poder cobrar hasta que AngelPay la reinstalara. Ahora la Nexgo lo rechaza al llegar, sin bajar nada, con «Esta terminal no instala versiones de Avoqado: una Nexgo la actualiza AngelPay…», y el rechazo queda guardado (no se reintenta). La PAX no cambia. Las otras tres puertas de actualización ya saltaban a la Nexgo desde el 10-ago (`updatesManagedByAvoqado`).
+
 ---
 
 ## [2.24.0] - 2026-12-09

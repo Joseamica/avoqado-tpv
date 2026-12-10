@@ -42,3 +42,7 @@ fun esBajarDeVersion(versionCode: Int?): Boolean =
 const val MENSAJE_BAJAR_DE_VERSION_BORRARIA =
     "No se bajó de versión: borraría ventas de mesas, cortes de caja, cobros cripto, cobros con tarjeta por registrar o fotos y " +
         "números de vinculación que no han subido o esperan revisión. Resuélvelos y vuelve a mandarla."
+
+/** hz:b50625ca:D7: la Nexgo (sin el SDK de la PAX) no instala versiones de Avoqado; la actualiza AngelPay. */
+const val MENSAJE_SIN_ACTUALIZACIONES_DE_AVOQADO =
+    "Esta terminal no instala versiones de Avoqado: una Nexgo la actualiza AngelPay. Una versión de la PAX la dejaría sin cobrar."

@@ -1445,7 +1445,7 @@ private fun PaymentDetectingCard(
 
             // Amount display (large, bold) - show negative for refunds
             Text(
-                text = if (isRefund) "-$$amount" else "$$amount",
+                text = (if (isRefund) "-$" else "$") + importeConDosDecimales(amount),
                 style = MaterialTheme.typography.displayLarge.copy(
                     fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                 ),

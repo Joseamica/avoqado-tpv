@@ -378,7 +378,7 @@ private fun PaymentsContent(
                         color = MaterialTheme.colorScheme.primaryContainer
                     ) {
                         Text(
-                            text = "${selectedPaymentIds.size} seleccionados",
+                            text = "${selectedPaymentIds.size} seleccionado${if (selectedPaymentIds.size == 1) "" else "s"}",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium

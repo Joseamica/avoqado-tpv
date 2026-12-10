@@ -59,3 +59,11 @@ fun PaymentState.yaCobro(): Boolean =
 /** El lector no debe impedir entrar a las funciones locales del Inicio. */
 internal fun inicioEsperaAlLector(hayLectorBlumon: Boolean, lectorPendiente: Boolean, sinConexion: Boolean): Boolean =
     hayLectorBlumon && lectorPendiente && !sinConexion
+
+/**
+ * Segunda línea de «Confirmar pago en efectivo», o null si no hay nada que avisar. [conectado] es internet Y servidor. Con conexión
+ * no se promete nada: al empezar una caída el monitor todavía no lo sabe. Sin ella sólo se dice lo que ya es cierto (el efectivo se
+ * guarda en la terminal antes de cualquier envío), sin prometer cuándo sube: el servidor aún puede rechazarlo.
+ */
+fun avisoAlConfirmarEfectivo(conectado: Boolean): String? =
+    if (conectado) null else "Sin conexión: se guarda en la terminal."

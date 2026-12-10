@@ -122,7 +122,8 @@ fun CustomKeyboard(
                         .height(btnSize)
                         .width(actionWidth),
                     text = "$/%",
-                    fontSize = fontSize,
+                    // En 360 dp (N86) esta columna queda en ~48 dp: con la letra de los números se partía en «$/» y «%».
+                    fontSize = fontSize - 6,
                     onClick = onToggleClick
                 )
             }
@@ -192,6 +193,8 @@ private fun KeyboardButton(
             text?.let {
                 Text(
                     text = it,
+                    maxLines = 1,
+                    softWrap = false,
                     fontSize = fontSize.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isConfirm)

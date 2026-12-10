@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -350,11 +351,16 @@ private fun PaymentsContent(
             ) {
                 // Left side: Title and count in one line
                 Row(
+                    // Cede el espacio a la etiqueta de selección: si no cabe todo, se recorta la fecha, no «1 seleccionado».
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = dateRangeLabel,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -379,6 +385,7 @@ private fun PaymentsContent(
                     ) {
                         Text(
                             text = "${selectedPaymentIds.size} seleccionado${if (selectedPaymentIds.size == 1) "" else "s"}",
+                            maxLines = 1,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium

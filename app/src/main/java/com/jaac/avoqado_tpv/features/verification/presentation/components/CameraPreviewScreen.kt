@@ -451,7 +451,7 @@ private fun CameraControls(
 
         // Instructions
         Text(
-            text = if (photoLabel != null) "Toma foto de $photoLabel" else "Toma una foto de verificacion",
+            text = if (photoLabel != null) "Toma foto de $photoLabel" else "Toma una foto de verificación",
             color = Color.White,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier

@@ -148,7 +148,7 @@ private fun bannerConfig(
             BannerConfig(
                 backgroundColor = yellow.copy(alpha = 0.15f),
                 textColor = yellow,
-                text = "AngelPay: $drifted merchants desincronizados",
+                text = if (drifted == 1) "AngelPay: 1 comercio desincronizado" else "AngelPay: $drifted comercios desincronizados",
                 showSpinner = false,
             )
         }

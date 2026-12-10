@@ -211,7 +211,7 @@ fun WhatsAppReceiptDialog(
                             onValueChange = { searchQuery = it },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Buscar cliente") },
-                            placeholder = { Text("Nombre, telefono o correo") },
+                            placeholder = { Text("Nombre, teléfono o correo") },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Search,
@@ -319,7 +319,7 @@ fun WhatsAppReceiptDialog(
 
                     // ── Unified phone input row ──────────────────────
                     Text(
-                        text = if (showCustomerSearch) "O escribe el numero" else "Numero de telefono",
+                        text = if (showCustomerSearch) "O escribe el número" else "Número de teléfono",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -8,7 +8,7 @@ import org.junit.Test
 import java.math.BigDecimal
 
 /**
- * Lo que de verdad sale en el papel del bloque "DESGLOSE POR METODO DE PAGO".
+ * Lo que de verdad sale en el papel del bloque "DESGLOSE POR MÉTODO DE PAGO".
  *
  * `PrinterManager` necesita el SDK de PAX y no se puede instanciar aquí; por eso el
  * bloque se extrajo a un objeto puro. Estas pruebas cubren las dos cosas que el
@@ -41,7 +41,7 @@ class ReportPaymentBlockTest {
     fun `P1 cada metodo imprime venta, propina y total`() {
         val t = render().joinToString("\n")
 
-        assertThat(t).contains("Tarjeta de debito")
+        assertThat(t).contains("Tarjeta de débito")
         assertThat(t).contains("  Venta                $8,966.50")
         assertThat(t).contains("  Propina                $804.65")
         assertThat(t).contains("  Total                $9,771.15")
@@ -61,8 +61,8 @@ class ReportPaymentBlockTest {
     fun `P1 debito y credito salen en bloques SEPARADOS, nunca como un solo Tarjeta`() {
         val t = render().joinToString("\n")
 
-        assertThat(t).contains("Tarjeta de debito")
-        assertThat(t).contains("Tarjeta de credito")
+        assertThat(t).contains("Tarjeta de débito")
+        assertThat(t).contains("Tarjeta de crédito")
         // Un renglon "Tarjeta" a secas seria justo lo que el cliente reclamo.
         assertThat(render()).doesNotContain("Tarjeta")
     }
@@ -81,7 +81,7 @@ class ReportPaymentBlockTest {
         val etiquetas = render().filter { it.startsWith("Tarjeta") || it == "Efectivo" }
 
         assertThat(etiquetas).containsExactly(
-            "Tarjeta de debito", "Tarjeta de credito", "Efectivo"
+            "Tarjeta de débito", "Tarjeta de crédito", "Efectivo"
         ).inOrder()
     }
 
@@ -89,8 +89,8 @@ class ReportPaymentBlockTest {
     fun `las etiquetas son las MISMAS que usa el corte de la tablet`() {
         // Espejo de `tenderLabel()` en avoqado-android. Si allá cambian, aquí cambian.
         assertThat(ReportPaymentBlock.tenderLabel("CASH")).isEqualTo("Efectivo")
-        assertThat(ReportPaymentBlock.tenderLabel("CREDIT_CARD")).isEqualTo("Tarjeta de credito")
-        assertThat(ReportPaymentBlock.tenderLabel("DEBIT_CARD")).isEqualTo("Tarjeta de debito")
+        assertThat(ReportPaymentBlock.tenderLabel("CREDIT_CARD")).isEqualTo("Tarjeta de crédito")
+        assertThat(ReportPaymentBlock.tenderLabel("DEBIT_CARD")).isEqualTo("Tarjeta de débito")
         assertThat(ReportPaymentBlock.tenderLabel("DIGITAL_WALLET")).isEqualTo("Billetera digital")
         assertThat(ReportPaymentBlock.tenderLabel("BANK_TRANSFER")).isEqualTo("Transferencia")
         assertThat(ReportPaymentBlock.tenderLabel("LO_QUE_SEA")).isEqualTo("Otros")
@@ -163,8 +163,8 @@ class ReportPaymentBlockTest {
         val t = lines.joinToString("\n")
 
         // Se imprime lo que SI se sabe...
-        assertThat(t).contains("Tarjeta de debito")
-        assertThat(t).contains("Tarjeta de credito")
+        assertThat(t).contains("Tarjeta de débito")
+        assertThat(t).contains("Tarjeta de crédito")
         assertThat(t).contains("TOTAL VENTA           $20,172.75")
         // ...y se declara lo que falta. Un ticket que se ve completo sin estarlo es peor.
         assertThat(t).contains("No se pudo consultar la")
@@ -182,8 +182,8 @@ class ReportPaymentBlockTest {
         val filas = ReportPaymentBlock.fallbackRows(fallback)
 
         assertThat(filas).containsExactly(
-            "Tarjeta de credito" to bd("100.00"),
-            "Tarjeta de debito" to bd("200.00")
+            "Tarjeta de crédito" to bd("100.00"),
+            "Tarjeta de débito" to bd("200.00")
         ).inOrder()
     }
 
@@ -197,6 +197,6 @@ class ReportPaymentBlockTest {
         val filas = ReportPaymentBlock.fallbackRows(conReembolso)
 
         // Mas reembolsos que cobros es justo cuando alguien quiere ver el renglon.
-        assertThat(filas).containsExactly("Tarjeta de credito" to bd("-350.00"))
+        assertThat(filas).containsExactly("Tarjeta de crédito" to bd("-350.00"))
     }
 }

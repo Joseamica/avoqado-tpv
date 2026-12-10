@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### **Fixed**
+- **Más textos con acento (hz:870855c7:D1)**: tickets y reportes en papel, WhatsApp, avisos sin conexión, actualización, checador y escáner; el aviso de AngelPay dice «comercio».
 - **«Método de pago»: importes con dos decimales y aviso honesto sin conexión (hz:b50625ca:D3)**: la pantalla, «Confirmar pago en efectivo» y la lectura de tarjeta de la PAX decían «$45.0». La confirmación ya no promete registrar «inmediatamente»; sin internet o con el servidor sin contestar dice «Sin conexión: se guarda en la terminal.». Sólo cambia lo que se pinta.
 - **Pagos: «1 seleccionado» en singular (hz:b50625ca:D4)**.
 - **Textos en la Nexgo (hz:e70c0459:D1)**: acentos en «Método de Pago», «Calificación», el aviso del QR del recibo y «Correo electrónico»; el botón «$/%» y la etiqueta «1 seleccionado» ya no se parten en dos renglones.

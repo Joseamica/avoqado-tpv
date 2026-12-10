@@ -264,7 +264,7 @@ class AngelPayTicketBuilder @Inject constructor() {
                 add(
                     PrintTicketItemRequest(
                         type = PrintTicketItemType.TWO_COLUMNS,
-                        left = "Autorizacion",
+                        left = "Autorización",
                         right = authCode.ifBlank { "-" },
                         style = normal,
                     )

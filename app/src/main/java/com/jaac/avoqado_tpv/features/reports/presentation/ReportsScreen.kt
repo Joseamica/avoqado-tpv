@@ -172,7 +172,7 @@ fun ReportsScreen(
     if (showPrintOptionsDialog) {
         AlertDialog(
             onDismissRequest = { showPrintOptionsDialog = false },
-            title = { Text("Opciones de impresion") },
+            title = { Text("Opciones de impresión") },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp)

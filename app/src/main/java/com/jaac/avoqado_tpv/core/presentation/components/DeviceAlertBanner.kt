@@ -138,9 +138,9 @@ internal fun textoDelBanner(alert: DeviceAlert, retryState: ConnectionRetryState
     }
     val esDeConexion = alert is DeviceAlert.NoInternet || alert is DeviceAlert.ServerDown
     return when {
-        retryState is ConnectionRetryState.Retrying && esDeConexion -> "Reconectando..." to "Verificando la conexion con el servidor"
+        retryState is ConnectionRetryState.Retrying && esDeConexion -> "Reconectando..." to "Verificando la conexión con el servidor"
         // Decir explícitamente que los cobros NO se pierden: es verdad, la cola los guarda.
-        retryState is ConnectionRetryState.Failed && esDeConexion -> "No se pudo conectar" to "Los cobros se guardan y se envian al reconectar"
+        retryState is ConnectionRetryState.Failed && esDeConexion -> "No se pudo conectar" to "Los cobros se guardan y se envían al reconectar"
         else -> base
     }
 }

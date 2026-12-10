@@ -69,7 +69,7 @@ class AngelPayResultParser {
 
             // Declined: RESULT_OK but tx.approved == false, or has tx with error
             tx != null && !tx.approved -> {
-                val errorMsg = tx.message ?: call?.message ?: "Transaccion declinada"
+                val errorMsg = tx.message ?: call?.message ?: "Transacción declinada"
                 val errorCode = tx.code ?: call?.code ?: ""
                 Timber.w("🔶 [AngelPay] Transaction DECLINED | code=$errorCode, message=$errorMsg")
                 AngelPayResult.Failure(

@@ -421,7 +421,7 @@ class PrinterManager @Inject constructor(
 
             // Authorization & Reference
             if (!isCash) {
-                printerInstance.printStr("Autorizacion: $authCode\n", null)
+                printerInstance.printStr("Autorización: $authCode\n", null)
                 if (referenceNumber != null) {
                     printerInstance.printStr("Referencia: $referenceNumber\n", null)
                 }
@@ -1078,8 +1078,8 @@ class PrinterManager @Inject constructor(
             // ========================================
             if (ratingsCount != null && ratingsCount > 0) {
                 printerInstance.printStr("--------------------------------\n", null)
-                printerInstance.printStr("RESENAS\n\n", null)
-                printerInstance.printStr(String.format("%-18s %12d\n\n", "Total resenas:", ratingsCount), null)
+                printerInstance.printStr("RESEÑAS\n\n", null)
+                printerInstance.printStr(String.format("%-18s %12d\n\n", "Total reseñas:", ratingsCount), null)
             }
 
             // ========================================
@@ -1140,7 +1140,7 @@ class PrinterManager @Inject constructor(
 
             printerInstance.init()
             printerInstance.printStr("================================\n", null)
-            printerInstance.printStr("   IMPRESION DE PRUEBA\n", null)
+            printerInstance.printStr("   IMPRESIÓN DE PRUEBA\n", null)
             printerInstance.printStr("================================\n\n", null)
             printerInstance.printStr("Impresora PAX funcionando\n", null)
             printerInstance.printStr("correctamente.\n\n", null)
@@ -1477,7 +1477,7 @@ class PrinterManager @Inject constructor(
             // ========================================
             // PAYMENT METHOD
             // ========================================
-            printerInstance.printStr("Metodo: ${payment.getMethodLabel()}\n", null)
+            printerInstance.printStr("Método: ${payment.getMethodLabel()}\n", null)
             printerInstance.printStr("--------------------------------\n", null)
 
             // ========================================

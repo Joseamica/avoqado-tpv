@@ -8,7 +8,7 @@ import java.math.RoundingMode
 import java.util.Locale
 
 /**
- * Arma el bloque "DESGLOSE POR METODO DE PAGO" del ticket de Reporte de ventas.
+ * Arma el bloque "DESGLOSE POR MÉTODO DE PAGO" del ticket de Reporte de ventas.
  *
  * Vive FUERA de `PrinterManager` porque `PrinterManager` necesita el SDK de PAX para
  * existir y no se puede instanciar en una prueba unitaria: aquí lo que sale en el
@@ -57,16 +57,15 @@ object ReportPaymentBlock {
     /**
      * Etiquetas espejo de `tenderLabel()` en avoqado-android
      * (`cashdrawer/presentation/EndOfDayScreen.kt`), que es lo que imprime el corte de
-     * caja. Se copian palabra por palabra —sin acentos, que es la convención de ESTE
-     * ticket: no hay una sola tilde en `printReceipt` ni en `printReport`— para que
-     * los dos papeles se lean igual y el cajero no tenga que traducir.
+     * caja. Se copian palabra por palabra (con sus acentos, como los imprime Android)
+     * para que los dos papeles se lean igual y el cajero no tenga que traducir.
      *
      * 🔴 Si allá cambian, aquí cambian: que hablen igual es el objetivo entero.
      */
     fun tenderLabel(method: String): String = when (method.uppercase()) {
         "CASH" -> "Efectivo"
-        "CREDIT_CARD" -> "Tarjeta de credito"
-        "DEBIT_CARD" -> "Tarjeta de debito"
+        "CREDIT_CARD" -> "Tarjeta de crédito"
+        "DEBIT_CARD" -> "Tarjeta de débito"
         "DIGITAL_WALLET" -> "Billetera digital"
         "BANK_TRANSFER" -> "Transferencia"
         "CARD" -> "Tarjeta"
@@ -74,7 +73,7 @@ object ReportPaymentBlock {
         else -> "Otros"
     }
 
-    const val TITLE = "DESGLOSE POR METODO DE PAGO"
+    const val TITLE = "DESGLOSE POR MÉTODO DE PAGO"
 
     private val DIVIDER = "-".repeat(WIDTH)
 

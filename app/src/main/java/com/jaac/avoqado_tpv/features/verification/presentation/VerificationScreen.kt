@@ -48,7 +48,7 @@ import java.io.File
  * - Header: Payment summary (amount, order number)
  * - Photos section: Horizontal scroll of captured photos + "Add" button
  * - Barcodes section: List of scanned products
- * - Actions: "Tomar Foto", "Escanear Codigo"
+ * - Actions: "Tomar Foto", "Escanear Código"
  * - Footer: "Confirmar" (primary), "Saltar" (secondary, hidden if requirements mandatory)
  * - Back button (PRE-payment mode only)
  *
@@ -183,7 +183,7 @@ fun VerificationScreen(
                     }
                     if (!barcodeRequirementMet) {
                         Text(
-                            text = "* Se requiere escanear al menos 1 codigo",
+                            text = "* Se requiere escanear al menos 1 código",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -467,7 +467,7 @@ private fun BarcodesSection(
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Escanear Codigo")
+            Text("Escanear Código")
         }
 
         Spacer(modifier = Modifier.height(8.dp))

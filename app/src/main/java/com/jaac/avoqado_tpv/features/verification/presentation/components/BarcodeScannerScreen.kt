@@ -598,7 +598,7 @@ private fun PermissionDeniedContent(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Permiso de Camara Requerido",
+            text = "Permiso de Cámara Requerido",
             style = MaterialTheme.typography.titleLarge,
             color = Color.White,
             textAlign = TextAlign.Center
@@ -607,7 +607,7 @@ private fun PermissionDeniedContent(
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Para escanear codigos de barras necesitamos acceso a la camara.",
+            text = "Para escanear códigos de barras necesitamos acceso a la cámara.",
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.8f),
             textAlign = TextAlign.Center

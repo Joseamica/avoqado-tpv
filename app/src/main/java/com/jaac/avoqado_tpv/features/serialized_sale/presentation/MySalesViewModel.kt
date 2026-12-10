@@ -173,7 +173,7 @@ class MySalesViewModel @Inject constructor(
                 Timber.e(e, "Failed to load my sales")
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = "Error de conexion: ${e.message}"
+                    error = "Error de conexión: ${e.message}"
                 )
             }
         }

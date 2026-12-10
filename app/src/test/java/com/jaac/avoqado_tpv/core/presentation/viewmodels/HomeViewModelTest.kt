@@ -760,7 +760,7 @@ class HomeViewModelTest {
                 "unitPrice" to 6000, "totalPrice" to 12000, "modifiers" to listOf("Azul"), "note" to "Entregar junto"))), "success")
         assertThat(lines).containsAtLeast("Subtotal|$120.00 MXN", "Descuento|-$20.00 MXN", "Cargo|$15.00 MXN", "Propina|$5.00 MXN", "TOTAL|$120.00 MXN")
         assertThat(lines.joinToString("\n")).contains("Forma de pago: EFECTIVO")
-        assertThat(lines.joinToString("\n")).doesNotContain("Autorizacion|")
+        assertThat(lines.joinToString("\n")).doesNotContain("Autorización|")
         assertThat(lines.joinToString("\n")).doesNotContain("Referencia|")
         assertThat(lines.joinToString("\n")).contains("2 x Producto A")
         assertThat(lines.joinToString("\n")).contains("Azul")

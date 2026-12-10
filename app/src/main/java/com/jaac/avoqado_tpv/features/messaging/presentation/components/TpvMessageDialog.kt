@@ -192,7 +192,7 @@ fun TpvMessageDialog(
                         Spacer(modifier = Modifier.height(16.dp))
 
                         Text(
-                            text = if (message.surveyMultiSelect) "Selecciona una o mas opciones:" else "Selecciona una opcion:",
+                            text = if (message.surveyMultiSelect) "Selecciona una o más opciones:" else "Selecciona una opción:",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)

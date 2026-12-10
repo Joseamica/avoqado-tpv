@@ -19,11 +19,11 @@ class DeviceAlertBannerTextoTest {
 
     @Test fun `el servidor caido conserva su reemplazo de reintento`() {
         assertEquals(
-            "No se pudo conectar" to "Los cobros se guardan y se envian al reconectar",
+            "No se pudo conectar" to "Lo cobrado se guarda y se envía al reconectar",
             textoDelBanner(DeviceAlert.ServerDown, ConnectionRetryState.Failed),
         )
         assertEquals(
-            "Reconectando..." to "Verificando la conexion con el servidor",
+            "Reconectando..." to "Verificando la conexión con el servidor",
             textoDelBanner(DeviceAlert.NoInternet, ConnectionRetryState.Retrying),
         )
     }

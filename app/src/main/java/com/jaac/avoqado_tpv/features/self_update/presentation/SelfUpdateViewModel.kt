@@ -477,7 +477,7 @@ class SelfUpdateViewModel @Inject constructor(
                 ))
                 _state.value = SelfUpdateState.Error(
                     code = UpdateErrorCode.INSTALL_FAILED,
-                    message = "Error de instalacion: ${e.message}"
+                    message = "Error de instalación: ${e.message}"
                 )
 
                 // Report exception to backend API

@@ -620,7 +620,7 @@ fun MerchantSelectionContent(
                 onDismissRequest = { showPromotionDialog = false },
                 title = {
                     Text(
-                        text = "Seleccione su promocion",
+                        text = "Seleccione su promoción",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )

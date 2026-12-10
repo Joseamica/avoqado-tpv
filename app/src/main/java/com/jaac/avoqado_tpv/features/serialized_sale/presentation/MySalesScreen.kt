@@ -713,7 +713,7 @@ private fun MySalesScreenErrorPreview() {
         MySalesScreenContent(
             uiState = MySalesUiState(
                 isLoading = false,
-                error = "Error de conexion: timeout"
+                error = "Error de conexión: timeout"
             )
         )
     }

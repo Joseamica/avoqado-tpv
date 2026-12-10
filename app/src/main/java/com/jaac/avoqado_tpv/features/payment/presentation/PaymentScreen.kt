@@ -69,6 +69,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentLoadingScreen
@@ -1043,6 +1044,8 @@ fun PaymentScreen(
                         )
                     } else PaymentErrorContent(
                         message = currentState.message,
+                        title = tituloDelError(currentState.message),
+                        icon = if (tituloDelError(currentState.message) != null) "⚠️" else "❌",
                         canRetry = currentState.canRetry,
                         showOpenShiftButton = currentState.showOpenShiftButton,  // 🆕 Show "Abrir caja" button
                         showCashFallback = currentState.showCashFallback &&

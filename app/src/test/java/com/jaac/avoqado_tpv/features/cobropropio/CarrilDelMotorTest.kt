@@ -62,4 +62,11 @@ class CarrilDelMotorTest {
             .isEqualTo("Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses.")
         assertThat(TextosDelMotor.SIN_DEVOLUCIONES).isEqualTo("Esta terminal no hace devoluciones con tarjeta.")
     }
+
+    @Test
+    fun `solo el cobro que pudo entrar deja de titularse Error en el Pago`() {
+        assertThat(tituloDelError(TextosDelMotor.NO_SE_PUDO_TERMINAR)).isEqualTo("Cobro sin terminar")
+        assertThat(tituloDelError(TextosDelMotor.NO_SE_PUDO_PREPARAR)).isNull()
+        assertThat(tituloDelError(mensajeDelFinal(FinalDelMotor.NoSeCobro)!!)).isNull()
+    }
 }

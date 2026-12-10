@@ -330,7 +330,8 @@ fun CloseShiftDialog(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 if (!shift.hasKnownFinancialTotals()) {
-                    Text("El cierre se guardará en este aparato. Las ventas pendientes se enviarán antes del cierre; los totales todavía no están confirmados.")
+                    // hz:e3330e43:D24: no promete el guardado: con un cobro por resolver el cierre se frena al confirmar, con su propio aviso.
+                    Text("Los totales todavía no están confirmados. Si no queda ningún cobro por resolver, el cierre se guarda en este aparato y se envía después de las ventas pendientes.")
                 } else {
                 // Shift summary
                 Column(

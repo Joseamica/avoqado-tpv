@@ -77,7 +77,8 @@ Before working on AngelPay, read: `docs/ANGELPAY_INTEGRATION.md`
 |---------|-----------|-----------|-----|
 | Sandbox | `com.jaac.avoqado_tpv.sandbox` | Blumon sandbox | armeabi |
 | Production | `com.jaac.avoqado_tpv` | Blumon production | armeabi |
-| Nexgo | `com.jaac.avoqado_tpv.sandbox` | AngelPay QA | arm64-v8a |
+| Nexgo (`nexgo`, QA) | `com.jaac.avoqado_tpv.sandbox` | AngelPay QA | arm64-v8a |
+| Nexgo producción (`nexgoProd`) | `com.jaac.avoqado_tpv` (el mismo que PAX: ver «La mina» en `release-and-git.md`) | AngelPay production | arm64-v8a + armeabi-v7a (medido en el APK 2.24.0) |
 | TutorialEmu | `com.jaac.avoqado_tpv.sandbox` | None | arm64-v8a + x86_64 |
 
 Variant-specific files (`sandbox/` and `production/`): `PaymentViewModel.kt`, `InitializationManager.kt`, `BlumonInitializer.kt`

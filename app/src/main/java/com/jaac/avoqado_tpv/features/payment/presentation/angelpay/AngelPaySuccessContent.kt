@@ -339,7 +339,7 @@ fun AngelPaySuccessContent(
                                     size = 120.dp,
                                     padding = 0.dp,
                                 ),
-                                contentDescription = "Codigo QR del recibo",
+                                contentDescription = "Código QR del recibo",
                                 modifier = Modifier
                                     .size(120.dp)
                                     .align(Alignment.Center),
@@ -349,7 +349,7 @@ fun AngelPaySuccessContent(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Text(
-                            text = "Escanea el codigo QR para descargar el recibo",
+                            text = "Escanea el código QR para descargar el recibo",
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -846,7 +846,7 @@ private fun AngelPayEmailDialog(
                     value = email,
                     onValueChange = { email = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Correo electronico") },
+                    label = { Text("Correo electrónico") },
                     placeholder = { Text("ejemplo@correo.com") },
                     singleLine = true,
                     enabled = !isLoading,

@@ -512,9 +512,9 @@ fun AngelPayPaymentScreen(
 
     // ── Top bar title based on state ─────────────────────────────────
     val topBarTitle = when (val estadoDelTitulo = state) {
-        is AngelPayPaymentState.CollectingRating -> "Calificacion"
+        is AngelPayPaymentState.CollectingRating -> "Calificación"
         is AngelPayPaymentState.CollectingTip -> "Propina"
-        is AngelPayPaymentState.SelectingMerchant -> "Metodo de Pago"
+        is AngelPayPaymentState.SelectingMerchant -> "Método de Pago"
         is AngelPayPaymentState.WaitingForResult,
         is AngelPayPaymentState.LaunchingAngelPay,
         is AngelPayPaymentState.LaunchingAngelPaySdk -> "Procesando"

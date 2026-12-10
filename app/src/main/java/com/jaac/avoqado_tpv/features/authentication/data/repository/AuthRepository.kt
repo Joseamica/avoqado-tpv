@@ -4,6 +4,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.dto.datosFiscalesDeLaRespuesta
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.features.authentication.data.dto.MasterLoginRequestDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.toDomain
@@ -60,7 +61,9 @@ class AuthRepository @Inject constructor(
     private val secureStorage: SecureStorage,
     private val tpvSettingsRepository: TpvSettingsRepository,
     private val permissionsRepository: com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository,
-    private val modulesRepository: ModulesRepository
+    private val modulesRepository: ModulesRepository,
+    // hz:41d22374:D2 · Codex r17: el ticket pedido en segundo plano va por su propio carril (CarrilDeFondo).
+    @com.jaac.avoqado_tpv.core.di.TicketDeFondo private val apiDeFondo: ApiService = apiService,
 ) {
 
     /**
@@ -250,6 +253,32 @@ class AuthRepository @Inject constructor(
     }
 
     /**
+     * hz:41d22374:D2 · C (founder, 9-dic, tras la parada de Codex r9): el latido de 30 s (en CUALQUIER pantalla, también
+     * encadenando «Nuevo Pago») vuelve a bajar el ticket (texto del pie, régimen, razón social) cada 2 min 30 s, por el refresco
+     * de siempre. Sin reintentos ni contadores (founder, 9-dic, «A» tras la parada de Codex r13: el reintento al minuto daba una
+     * familia de cruces que no se acababa): lo que el DUEÑO cambia en el panel sale en ≤ 3 min, y si una bajada falla (sin red,
+     * 500, ticket incompleto, sin permiso) la vuelta siguiente lo trae: ≤ 5 min 30 s. Nunca queda viejo para siempre. Sin sesión
+     * (el latido corre también sin nadie adentro), nada: queda lo guardado. Uno a la vez, y la hora se revisa ya con el candado
+     * tomado (Codex r12 #2). De segundo plano: un 401 no renueva la sesión ni tapa un cobro. Inicio, el PIN y la red que vuelve
+     * lo bajan una vez, aparte.
+     */
+    suspend fun alLatido(ahora: Long = System.nanoTime() / 1_000_000L) {
+        if (secureStorage.getToken() == null) return
+        val venueId = secureStorage.getVenueId() ?: return
+        if (!bajandoPorElLatido.compareAndSet(false, true)) return
+        try {
+            if (ahora < proximaVueltaDelTicket) return
+            proximaVueltaDelTicket = ahora + 150_000L // se aparta ANTES de bajar: un latido no pide otra encima
+            refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
+        } finally {
+            bajandoPorElLatido.set(false)
+        }
+    }
+
+    @Volatile private var proximaVueltaDelTicket = Long.MIN_VALUE
+    private val bajandoPorElLatido = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
      * Fetch venue details and cache for receipt/header printing.
      * Does not block login on failure. Lo llaman el PIN (normal, maestro y checador) e Inicio al abrir y al volver la red (D50).
      *
@@ -260,14 +289,14 @@ class AuthRepository @Inject constructor(
      *
      * Codex r1 #3 y r2 #5 (D50): Inicio, la red que vuelve y el PIN pueden pedirlo a la vez. Un refresco que, al llegar, ve que
      * ya empezó otro más nuevo no escribe, y la comprobación y la escritura van juntas bajo el candado: queda el estado del refresco
-     * más nuevo, nunca uno atrasado encima de él (si el más nuevo falla, queda lo de antes e Inicio reintenta).
+     * más nuevo, nunca uno atrasado encima de él (si el más nuevo falla, queda lo de antes y la vuelta siguiente del latido lo trae).
      *
-     * @return si quedaron guardados (o conservados) los datos de [venueId], o si Inicio debe reintentar.
+     * @return si quedaron guardados (o conservados) los datos de [venueId], o si quedó viejo o incompleto (lo trae la vuelta siguiente del latido, `alLatido`).
      */
-    suspend fun refrescarDatosDelNegocio(venueId: String): RefrescoDelNegocio {
+    suspend fun refrescarDatosDelNegocio(venueId: String, enSegundoPlano: Boolean = false): RefrescoDelNegocio {
         val turno = turnoDelRefresco.incrementAndGet()
         try {
-            val response = apiService.getVenueDetails(venueId)
+            val response = if (enSegundoPlano) apiDeFondo.getVenueDetails(venueId, "1") else apiService.getVenueDetails(venueId, null)
             val venue = response.body()
             if (!response.isSuccessful || venue == null) {
                 Timber.w("⚠️ Failed to fetch venue details (HTTP ${response.code()})")
@@ -277,32 +306,58 @@ class AuthRepository @Inject constructor(
                 val sinRemedio = response.code() == 403 || (response.code() == 401 && secureStorage.getToken() == null)
                 return if (sinRemedio) RefrescoDelNegocio.NO_REINTENTAR else RefrescoDelNegocio.REINTENTAR
             }
-            synchronized(turnoDelRefresco) {
+            val atrasada = synchronized(turnoDelRefresco) {
                 val negocioDeLaTerminal = secureStorage.getVenueId()
                 if (venue.id != venueId || negocioDeLaTerminal != venueId) {
                     Timber.w("⚠️ Datos del negocio $venueId descartados: respuesta de ${venue.id}, terminal en $negocioDeLaTerminal")
                     return RefrescoDelNegocio.REINTENTAR
                 }
-                if (turno != turnoDelRefresco.get()) {
-                    Timber.d("Datos del negocio $venueId: ya va un refresco más nuevo, éste no escribe")
-                    return RefrescoDelNegocio.REINTENTAR
+                // hz:41d22374:D2 (Codex r4 #2 y r8 #5): cada parte del ticket tiene su turno: la escribe sólo una respuesta que
+                // EMPEZÓ después de la que la escribió. Así una respuesta atrasada nunca pisa un dato más nuevo, aunque el más nuevo
+                // haya llegado sin la otra parte; y si uno más nuevo falló o llegó sin un bloque (Codex r5 #4 y r6 #1), la respuesta
+                // buena del PIN o del Inicio sí guarda lo que trae.
+                val masNuevaQueLoGuardado = turno > turnoNegocio
+                if (masNuevaQueLoGuardado) {
+                    turnoNegocio = turno
+                    secureStorage.saveVenueName(venue.name)
+                    secureStorage.saveVenueLogo(venue.logo)
+                    secureStorage.saveVenueAddress(venue.address)
+                    secureStorage.saveVenueCity(venue.city)
+                    secureStorage.saveVenueState(venue.state)
+                    secureStorage.saveVenueZipCode(venue.zipCode)
                 }
-                secureStorage.saveVenueName(venue.name)
-                secureStorage.saveVenueLogo(venue.logo)
+                val delServidor = venue.receiptInfo != null
                 val fiscal = datosFiscalesDeLaRespuesta(venue, secureStorage.datosFiscalesDelTicket(venueId).delEmisor)
-                if (fiscal != null) {
-                    secureStorage.guardarDatosFiscales(venueId, fiscal)
-                } else {
+                val textosDelPie = TextosDelPie.deLaRespuesta(venue.receiptLayout)
+                // El respaldo de D50 (las columnas del negocio, sólo sin emisor guardado) no gana el turno del SERVIDOR: el emisor
+                // que llegue después, aunque haya empezado antes, lo pisa (Codex r6 #1). Pero un respaldo atrasado nunca pisa lo
+                // guardado por una respuesta más nueva, sea emisor o respaldo (Codex r9 #4 y r10 #3: borraba un RFC recién puesto).
+                val fiscalNuevo = fiscal != null && turno > turnoFiscal && (delServidor || turno > turnoRespaldo)
+                if (fiscalNuevo) {
+                    secureStorage.guardarDatosFiscales(venueId, fiscal!!)
+                    if (delServidor) turnoFiscal = turno else turnoRespaldo = turno
+                } else if (fiscal == null) {
                     Timber.w("⚠️ El servidor no mandó el encabezado del ticket: se conserva el emisor guardado de $venueId")
                 }
-                secureStorage.saveVenueAddress(venue.address)
-                secureStorage.saveVenueCity(venue.city)
-                secureStorage.saveVenueState(venue.state)
-                secureStorage.saveVenueZipCode(venue.zipCode)
+                // hz:41d22374:D2: los textos del pie (política de cambios…). Sin diseño en la respuesta se conservan los de antes.
+                val pieNuevo = textosDelPie != null && turno > turnoPie
+                if (pieNuevo) {
+                    secureStorage.guardarTextosDelPie(venueId, textosDelPie!!)
+                    turnoPie = turno
+                } else if (textosDelPie == null) {
+                    Timber.w("⚠️ El servidor no mandó el diseño del ticket: se conservan los textos del pie guardados de $venueId")
+                }
+                !masNuevaQueLoGuardado && !fiscalNuevo && !pieNuevo
+            }
+            if (atrasada) {
+                Timber.d("Datos del negocio $venueId: ya se guardó un refresco más nuevo, éste no escribe")
+                return RefrescoDelNegocio.REINTENTAR
             }
             Timber.d("✅ Venue details cached for receipts: ${venue.id}")
-            // Codex r2 #4: sin `receiptInfo` lo guardado puede ser viejo o las columnas de siempre: Inicio vuelve a intentar.
-            return if (venue.receiptInfo == null) RefrescoDelNegocio.REINTENTAR else RefrescoDelNegocio.LISTO
+            // Codex r2 #4: sin `receiptInfo` lo guardado puede ser viejo o las columnas de siempre: la vuelta siguiente del latido lo vuelve a pedir.
+            // D2: lo mismo sin `receiptLayout` (producción lo manda desde el diseñador de tickets; si falta, falló al armarlo).
+            val completo = venue.receiptInfo != null && TextosDelPie.deLaRespuesta(venue.receiptLayout) != null
+            return if (completo) RefrescoDelNegocio.LISTO else RefrescoDelNegocio.REINTENTAR
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Timber.w(e, "⚠️ Failed to fetch venue details")
@@ -312,6 +367,12 @@ class AuthRepository @Inject constructor(
 
     /** D50 (Codex r1 #3): el turno del último refresco que empezó. */
     private val turnoDelRefresco = java.util.concurrent.atomic.AtomicLong()
+
+    /** hz:41d22374:D2 (Codex r4 #2 y r8 #5): el turno del último refresco que guardó cada parte; sólo bajo `turnoDelRefresco`. */
+    private var turnoNegocio = 0L
+    private var turnoFiscal = 0L
+    private var turnoRespaldo = 0L
+    private var turnoPie = 0L
 
     /**
      * Verify PIN and create session for Timeclock

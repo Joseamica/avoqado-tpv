@@ -545,9 +545,225 @@ class AuthRepositoryTest {
     private fun negocio(
         id: String = testVenueId,
         receiptInfo: ReceiptInfoDto? = ReceiptInfoDto("Emisor SA de CV", "EMI010101AA1"),
+        receiptLayout: com.google.gson.JsonElement? = DISENO,
     ) = VenueDetailsDto(
         id = id, name = "Mi Negocio", legalName = "Columna Vieja SA", rfc = "COL010101AA1", receiptInfo = receiptInfo,
+        receiptLayout = receiptLayout,
     )
+
+    /** hz:41d22374:D2: un diseño con un bloque «Texto» (la política de cambios) entre bloques que la terminal no imprime. */
+    private val DISENO = com.google.gson.JsonParser.parseString(
+        """{"schemaVersion":1,"revision":2,"blocks":[{"type":"qr"},{"type":"text","lines":["Cambios en 15 dias"],"align":"center"}]}""",
+    )
+    private val TEXTOS = listOf(
+        com.jaac.avoqado_tpv.core.printer.TextoDelPie(listOf("Cambios en 15 dias"), com.jaac.avoqado_tpv.core.printer.Alineacion.CENTRO),
+    )
+
+    @Test
+    fun `D2 los textos del pie se guardan con su negocio y un diseno sin textos tambien se guarda, vacio`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio())
+        assertEquals(RefrescoDelNegocio.LISTO, authRepository.refrescarDatosDelNegocio(testVenueId))
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+
+        // El dueño borró su texto en el panel: la terminal deja de imprimirlo (no conserva el de antes).
+        respuesta(negocio(receiptLayout = com.google.gson.JsonParser.parseString("""{"blocks":[{"type":"qr"}]}""")))
+        assertEquals(RefrescoDelNegocio.LISTO, authRepository.refrescarDatosDelNegocio(testVenueId))
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, emptyList()) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r7 1 sin diseno en la respuesta se guarda el encabezado valido, se conservan los textos y se vuelve a intentar`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio(receiptLayout = null))
+
+        assertEquals(RefrescoDelNegocio.REINTENTAR, authRepository.refrescarDatosDelNegocio(testVenueId))
+        verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
+        verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r6 1 un 200 sin encabezado del latido no le gana el turno al PIN aunque traiga las columnas`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        every { secureStorage.datosFiscalesDelTicket(testVenueId) } returns DatosFiscalesDelTicket.NINGUNO // terminal nueva
+        val respuestaDelPin = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers { respuestaDelPin.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptInfo = null))
+
+        val elDelPin = async { authRepository.refrescarDatosDelNegocio(testVenueId) }
+        runCurrent()
+        authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) // columnas de respaldo, sin régimen
+        respuestaDelPin.complete(Response.success(negocio())); runCurrent()
+
+        assertEquals(RefrescoDelNegocio.LISTO, elDelPin.await())
+        val guardados = mutableListOf<DatosFiscalesDelTicket>()
+        verify { secureStorage.guardarDatosFiscales(testVenueId, capture(guardados)) }
+        assertEquals(EMISOR, guardados.last()) // el emisor del PIN, el de Facturación
+    }
+
+    @Test
+    fun `P1 D2 C una respuesta incompleta se completa sola en la vuelta siguiente`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        // El DUEÑO guarda su política; la bajada llega sin encabezado: se guarda lo que trae y nada se queda «al día» para siempre.
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptInfo = null))
+        authRepository.alLatido(ahora = 0L)
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
+        authRepository.alLatido(ahora = 150_000L - 1L)
+        authRepository.alLatido(ahora = 150_000L) // founder, «A» (9-dic): la vuelta siguiente lo trae, sin reintento aparte
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
+        verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
+    }
+
+    @Test
+    fun `P1 D2 la respuesta de otro negocio o con la terminal ya en otro no guarda sus textos`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        respuesta(negocio(id = "venue-otro"))
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+
+        respuesta(negocio())
+        every { secureStorage.getVenueId() } returns "venue-B"
+        authRepository.refrescarDatosDelNegocio(testVenueId)
+
+        verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r17 el ticket de fondo va por su propio carril, el del PIN por el de siempre`() = runTest {
+        val apiDeFondo = mockk<ApiService>()
+        val repo = AuthRepository(
+            apiService = apiService,
+            secureStorage = secureStorage,
+            tpvSettingsRepository = tpvSettingsRepository,
+            permissionsRepository = permissionsRepository,
+            modulesRepository = modulesRepository,
+            apiDeFondo = apiDeFondo,
+        )
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiDeFondo.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
+        coEvery { apiService.getVenueDetails(testVenueId, null) } returns Response.success(negocio())
+
+        repo.alLatido(ahora = 0L)
+        repo.refrescarDatosDelNegocio(testVenueId)
+        coVerify(exactly = 1) { apiDeFondo.getVenueDetails(testVenueId, "1") }
+        coVerify(exactly = 0) { apiService.getVenueDetails(testVenueId, "1") } // nunca ocupa la fila de los cobros ni de la cajera
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, null) }
+    }
+
+    @Test
+    fun `D2 A el latido baja el ticket al momento y despues cada 2 min 30 s`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
+
+        authRepository.alLatido(ahora = 0L)
+        authRepository.alLatido(ahora = 30_000L) // el siguiente latido
+        authRepository.alLatido(ahora = 150_000L - 1L)
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido(ahora = 150_000L) // el DUEÑO cambió el texto del pie: con el latido que sigue, ≤ 3 min
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
+        coVerify(exactly = 0) { apiService.getVenueDetails(testVenueId, null) } // nunca como si lo pidiera la cajera
+    }
+
+    @Test
+    fun `P1 D2 A si falla la bajada se conserva lo guardado y la vuelta siguiente lo trae, nunca mas seguido`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.error(500, "".toResponseBody(null)) andThen
+            Response.error(403, "".toResponseBody(null)) andThen Response.success(negocio())
+
+        authRepository.alLatido(ahora = 0L) // sin servidor: se conserva lo guardado
+        authRepository.alLatido(ahora = 60_000L) // founder, «A» (9-dic): sin reintento al minuto
+        authRepository.alLatido(ahora = 150_000L - 1L)
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido(ahora = 150_000L) // la vuelta siguiente: sale sin permiso
+        authRepository.alLatido(ahora = 300_000L - 1L) // tampoco más seguido
+        verify(exactly = 0) { secureStorage.guardarTextosDelPie(any(), any()) }
+        coVerify(exactly = 2) { apiService.getVenueDetails(testVenueId, "1") }
+        authRepository.alLatido(ahora = 300_000L) // el DUEÑO ya le devolvió el permiso
+        coVerify(exactly = 3) { apiService.getVenueDetails(testVenueId, "1") }
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r10 3 un respaldo atrasado no borra el RFC que guardo una respuesta mas nueva`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        every { secureStorage.datosFiscalesDelTicket(testVenueId) } returns DatosFiscalesDelTicket.NINGUNO // sucursal sin emisor
+        val vieja = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers { vieja.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptInfo = null))
+
+        val laVieja = async { authRepository.refrescarDatosDelNegocio(testVenueId) } // leyó la ficha antes del RFC
+        runCurrent()
+        authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) // el DUEÑO ya puso el RFC
+        vieja.complete(Response.success(negocio(receiptInfo = null).copy(rfc = null))); runCurrent()
+        laVieja.await()
+
+        val guardados = mutableListOf<DatosFiscalesDelTicket>()
+        verify { secureStorage.guardarDatosFiscales(testVenueId, capture(guardados)) }
+        assertEquals("COL010101AA1", guardados.last().rfc)
+    }
+
+    @Test
+    fun `P1 D2 C uno a la vez - un latido no pide otro ticket mientras baja el anterior`() = runTest {
+        every { secureStorage.getToken() } returns testAccessToken
+        every { secureStorage.getVenueId() } returns testVenueId
+        val lenta = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } coAnswers { lenta.await() }
+
+        val primera = async { authRepository.alLatido(ahora = 0L) }
+        runCurrent()
+        authRepository.alLatido(ahora = 10 * 60_000L) // la red lenta: la primera sigue bajando
+        lenta.complete(Response.success(negocio())); primera.await()
+        coVerify(exactly = 1) { apiService.getVenueDetails(testVenueId, "1") }
+    }
+
+    @Test
+    fun `P1 D2 C sin nadie adentro no consulta nada`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        every { secureStorage.getToken() } returns null
+        authRepository.alLatido(ahora = 0L)
+        coVerify(exactly = 0) { apiService.getVenueDetails(any(), any()) }
+    }
+
+    @Test
+    fun `P1 D2 Codex r8 5 una respuesta atrasada no pisa el encabezado mas nuevo aunque el nuevo llego sin diseno`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val atrasada = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers { atrasada.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(
+            negocio(receiptInfo = ReceiptInfoDto("Emisor SA de CV", "EMI020202BB2"), receiptLayout = null),
+        )
+
+        val vieja = async { authRepository.refrescarDatosDelNegocio(testVenueId) } // empezó primero, con el RFC de antes
+        runCurrent()
+        authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) // el DUEÑO ya lo corrigió; llega sin diseño
+        atrasada.complete(Response.success(negocio())); runCurrent()
+        vieja.await()
+
+        val guardados = mutableListOf<DatosFiscalesDelTicket>()
+        verify { secureStorage.guardarDatosFiscales(testVenueId, capture(guardados)) }
+        assertEquals("EMI020202BB2", guardados.last().rfc) // el corregido sigue: la atrasada no lo pisa
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) } // su pie sí: no había otro más nuevo
+    }
+
+    @Test
+    fun `P1 D2 Codex r5 4 una respuesta del latido sin diseno no le gana el turno a la completa del PIN`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val respuestaDelPin = CompletableDeferred<Response<VenueDetailsDto>>()
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers { respuestaDelPin.await() }
+        coEvery { apiService.getVenueDetails(testVenueId, "1") } returns Response.success(negocio(receiptLayout = null))
+
+        val elDelPin = async { authRepository.refrescarDatosDelNegocio(testVenueId) } // la CAJERA entra con su PIN
+        runCurrent()
+        authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) // el latido: 200 pero sin diseño
+        respuestaDelPin.complete(Response.success(negocio())); runCurrent()
+
+        assertEquals(RefrescoDelNegocio.LISTO, elDelPin.await())
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+        verify { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
+    }
 
     private val EMISOR = DatosFiscalesDelTicket("Emisor SA de CV", "EMI010101AA1", delEmisor = true)
     private val COLUMNAS = DatosFiscalesDelTicket("Columna Vieja SA", "COL010101AA1", delEmisor = false)
@@ -661,10 +877,39 @@ class AuthRepositoryTest {
             }
 
             assertEquals(RefrescoDelNegocio.LISTO, elNuevo.await())
-            assertEquals(RefrescoDelNegocio.REINTENTAR, elViejo.await())
-            verify(exactly = 1) { secureStorage.guardarDatosFiscales(any(), any()) }
-            verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
+            // Lo que queda guardado es SIEMPRE lo del más nuevo. hz:41d22374:D2 (Codex r4 #2): si el viejo llega primero sí
+            // guarda (nadie más nuevo había guardado), y el nuevo lo reemplaza al llegar; si llega después, ya no escribe.
+            val guardados = mutableListOf<DatosFiscalesDelTicket>()
+            verify { secureStorage.guardarDatosFiscales(testVenueId, capture(guardados)) }
+            assertEquals(EMISOR, guardados.last())
+            if (!primeroElViejo) {
+                assertEquals(RefrescoDelNegocio.REINTENTAR, elViejo.await())
+                assertEquals(listOf(EMISOR), guardados)
+            }
         }
+    }
+
+    @Test
+    fun `P1 D2 Codex r4 2 si el refresco mas nuevo (el latido) falla, la respuesta buena del PIN si se guarda`() = runTest {
+        every { secureStorage.getVenueId() } returns testVenueId
+        val respuestaDelPin = CompletableDeferred<Response<VenueDetailsDto>>()
+        val respuestaDelLatido = CompletableDeferred<Response<VenueDetailsDto>>()
+        var llamadas = 0
+        coEvery { apiService.getVenueDetails(testVenueId, any()) } coAnswers {
+            if (llamadas++ == 0) respuestaDelPin.await() else respuestaDelLatido.await()
+        }
+
+        val elDelPin = async { authRepository.refrescarDatosDelNegocio(testVenueId) } // la CAJERA entra con su PIN
+        runCurrent()
+        val elDelLatido = async { authRepository.refrescarDatosDelNegocio(testVenueId, enSegundoPlano = true) } // empieza después
+        runCurrent()
+        respuestaDelLatido.complete(Response.error(500, "{}".toResponseBody("application/json".toMediaTypeOrNull()))); runCurrent()
+        respuestaDelPin.complete(Response.success(negocio())); runCurrent()
+
+        assertEquals(RefrescoDelNegocio.REINTENTAR, elDelLatido.await())
+        assertEquals(RefrescoDelNegocio.LISTO, elDelPin.await())
+        verify(exactly = 1) { secureStorage.guardarTextosDelPie(testVenueId, TEXTOS) }
+        verify(exactly = 1) { secureStorage.guardarDatosFiscales(testVenueId, EMISOR) }
     }
 
     @Test

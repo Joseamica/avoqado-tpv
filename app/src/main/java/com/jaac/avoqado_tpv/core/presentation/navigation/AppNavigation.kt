@@ -944,6 +944,7 @@ fun AppNavigation(
                                 venueLogoUrl = secureStorage.getVenueLogo(),
                                 venueLegalName = fiscal.legalName,
                                 venueRfc = fiscal.rfc,
+                                venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                                 venueAddress = secureStorage.getVenueAddress(),
                                 venueCity = secureStorage.getVenueCity(),
                                 venueState = secureStorage.getVenueState(),

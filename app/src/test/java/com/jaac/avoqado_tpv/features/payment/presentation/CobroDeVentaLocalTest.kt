@@ -114,10 +114,10 @@ class CobroDeVentaLocalTest {
         every { impresor.checkPrinterStatus() } returns com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(0, true, true, message = "Lista")
         every { impresor.printReceipt(
             receiptUrl = any(), amount = any(), authCode = any(), tipAmount = any(), cardDetails = any(), referenceNumber = any(),
-            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueAddress = any(), venueCity = any(),
+            venueName = any(), venueLogoUrl = any(), venueLegalName = any(), venueRfc = any(), venueRegimenFiscal = any(), venueAddress = any(), venueCity = any(),
             venueState = any(), venueZipCode = any(), staffName = any(), orderNumber = any(), orderItems = any(), discountAmount = any(),
             isRefund = any(), isPortabilidad = any(), serialNumber = any(), categoryName = any(), autofacturaAvailable = any(),
-            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(),
+            serviceChargeAmount = any(), ventaGuardadaSinConexion = any(), textosDelPie = any(),
         ) } answers { impresiones += args.toList(); Result.success(Unit) }
         vm = crearViewModel()
         seleccionar(venta)
@@ -435,13 +435,13 @@ class CobroDeVentaLocalTest {
         assertThat(args[0]).isNull() // QR
         assertThat(args[1]).isEqualTo("105.00")
         assertThat(args[3]).isEqualTo("5.00")
-        assertThat(args[15]).isNull() // Folio
+        assertThat(args[16]).isNull() // Folio (el régimen de D3 va en la 10)
         @Suppress("UNCHECKED_CAST")
-        val items = args[16] as List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>
+        val items = args[17] as List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>
         assertThat(items.single().productName).isEqualTo("Blusa")
         assertThat(items.single().modifiers.single().name).isEqualTo("Bolsa")
         assertThat(items.single().modifiers.single().type).isEqualTo(com.jaac.avoqado_tpv.features.ordering.domain.ModifierType.MULTIPLE_CHOICE)
-        assertThat(args.last()).isEqualTo(true) // Leyenda
+        assertThat(args[args.size - 2]).isEqualTo(true) // Leyenda (el último es el texto al pie de D2)
         coVerify(exactly = 0) { ordenes.getOrder(any(), any()) }
     }
 
@@ -455,8 +455,8 @@ class CobroDeVentaLocalTest {
         vm.printReceipt()
         esperar("No imprimió el ticket subido") { impresiones.isNotEmpty() }
         assertThat(impresiones.single()[0]).isNull()
-        assertThat(impresiones.single()[15]).isNull()
-        assertThat(impresiones.single().last()).isEqualTo(true)
+        assertThat(impresiones.single()[16]).isNull()
+        assertThat(impresiones.single().let { it[it.size - 2] }).isEqualTo(true)
         coVerify(exactly = 0) { ordenes.getOrder(any(), any()) }
     }
 

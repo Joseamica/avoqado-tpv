@@ -13,7 +13,10 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.jaac.avoqado_tpv.core.printer.ImpresoraAngelPay
 import com.jaac.avoqado_tpv.core.printer.LeyendaIva
+import com.jaac.avoqado_tpv.core.printer.TextoDelPie
+import com.jaac.avoqado_tpv.core.printer.TextosDelPie
 import com.jaac.avoqado_tpv.features.payment.domain.processor.UnifiedTransaction
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
@@ -69,6 +72,7 @@ class AngelPayTicketBuilder @Inject constructor() {
         venueName: String?,
         venueLegalName: String? = null,
         venueRfc: String? = null,
+        venueRegimenFiscal: String? = null, // hz:41d22374:D3: debajo del RFC
         venueAddress: String? = null,
         venueCity: String? = null,
         venueState: String? = null,
@@ -88,6 +92,8 @@ class AngelPayTicketBuilder @Inject constructor() {
         paymentMethod: String? = null,
         isCash: Boolean = false,
         ventaGuardadaSinConexion: Boolean = false,
+        // hz:41d22374:D2: los bloques «Texto» del Diseño del ticket (`SecureStorage.textosDelPie`); null = nunca bajaron.
+        textosDelPie: List<TextoDelPie>? = null,
     ): PrintTicketRequest {
         val centerBold = PrintStyleRequest(
             alignment = PrintAlignmentRequest.CENTER,
@@ -145,6 +151,13 @@ class AngelPayTicketBuilder @Inject constructor() {
                         style = centerNormal,
                     )
                 )
+            }
+            // hz:41d22374:D3 (CFF 29-A fr. I): partido POR PALABRAS al ancho de la Nexgo. Un PARAGRAPH no sirve: el SDK lo
+            // corta cada 32 letras, a media palabra («Simplificad» / «o de Confianza»; Codex D3 r1 #3).
+            if (!venueRegimenFiscal.isNullOrBlank()) {
+                TextosDelPie.partirPorPalabras("Régimen: $venueRegimenFiscal", TextosDelPie.ANCHO_NEXGO).forEach { renglon ->
+                    add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = renglon, style = centerNormal))
+                }
             }
             val addressLine = buildAddressLine(venueAddress, venueCity, venueState, venueZipCode)
             if (!addressLine.isNullOrBlank()) {
@@ -323,14 +336,17 @@ class AngelPayTicketBuilder @Inject constructor() {
 
             // ── Closing ────────────────────────────────────────────────
             add(PrintTicketItemRequest(type = PrintTicketItemType.DIVIDER))
-            add(
-                PrintTicketItemRequest(
-                    type = PrintTicketItemType.TEXT,
-                    text = "Gracias por su compra",
-                    style = centerNormalBold,
-                )
-            )
-            add(PrintTicketItemRequest(type = PrintTicketItemType.DIVIDER))
+            // hz:41d22374:D2: los textos del negocio (p. ej. su política de cambios) en lugar del «Gracias» fijo, partidos a
+            // [TextosDelPie.ANCHO_NEXGO] (letra de ancho variable). Sin textos bajados, el «Gracias por su compra» de siempre, en
+            // negritas; un diseño sin textos no imprime nada ni un segundo separador.
+            if (textosDelPie == null) {
+                add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = TextosDelPie.GRACIAS, style = centerNormalBold))
+                add(PrintTicketItemRequest(type = PrintTicketItemType.DIVIDER))
+            } else {
+                val renglones = TextosDelPie.renglones(textosDelPie, TextosDelPie.ANCHO_NEXGO)
+                addAll(ImpresoraAngelPay.piezasDelPie(renglones)) // las mismas piezas que la copia desde «Pagos»
+                if (renglones.isNotEmpty()) add(PrintTicketItemRequest(type = PrintTicketItemType.DIVIDER))
+            }
             if (!appVersionName.isNullOrBlank()) {
                 add(
                     PrintTicketItemRequest(

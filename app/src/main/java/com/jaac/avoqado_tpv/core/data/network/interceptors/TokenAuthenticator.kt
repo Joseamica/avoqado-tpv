@@ -69,6 +69,13 @@ class TokenAuthenticator @Inject constructor(
 
     companion object {
         /**
+         * hz:41d22374:D2 (Codex r3 #2): marca de una consulta que nadie pidió en pantalla (refrescar los datos del negocio desde
+         * el Inicio o el latido). Con 401 NO se renueva la sesión: sin «Verificando sesión...» encima de un cobro ni salto al PIN.
+         * La consulta se rinde y se vuelve a intentar después; la sesión la renueva la siguiente acción de la cajera.
+         */
+        const val SEGUNDO_PLANO = "X-Avq-Segundo-Plano"
+
+        /**
          * Hard cap on the refresh-token request. The "Verificando sesión..." overlay
          * is visible to the user while we wait, so this is the absolute worst-case
          * UX delay. OkHttp's callTimeout (25s) is the upstream cap; we tighten here
@@ -148,6 +155,10 @@ class TokenAuthenticator @Inject constructor(
         // ✅ CRITICAL: Skip token refresh for authentication endpoints
         // A 401 on login/activate means "bad credentials" or "venue suspended"
         // NOT "token expired" - let the calling code handle the error
+        if (response.request.header(SEGUNDO_PLANO) != null) {
+            Timber.d("🔐 [Auth] 401 en una consulta de segundo plano (${response.request.url.encodedPath}): no se renueva la sesión")
+            return null
+        }
         if (isAuthEndpoint(response.request)) {
             Timber.d("🔐 [Auth] 401 on auth endpoint (${response.request.url.encodedPath}) - skipping token refresh")
             return null  // Let the error propagate to LoginViewModel

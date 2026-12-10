@@ -40,8 +40,8 @@ class DatosFiscalesDelTicketTest {
             return e
         }
 
-        fun guardar(venueId: String, legalName: String?, rfc: String?, delEmisor: Boolean = true) =
-            SecureStorage.escribirDatosFiscales(editor(), venueId, legalName, rfc, delEmisor).apply()
+        fun guardar(venueId: String, legalName: String?, rfc: String?, delEmisor: Boolean = true, regimenFiscal: String? = null) =
+            SecureStorage.escribirDatosFiscales(editor(), venueId, legalName, rfc, delEmisor, regimenFiscal).apply()
 
         fun leer(venueIdDelTicket: String?) = SecureStorage.leerDatosFiscales(prefs(), venueIdDelTicket)
     }
@@ -136,6 +136,20 @@ class DatosFiscalesDelTicketTest {
         assertEquals(DatosFiscalesDelTicket(raro, "AAA010101AA1", delEmisor = false), disco.leer("venue-A"))
         assertFalse(disco.leer("venue-A").vacio)
         assertNull(Disco().leer("venue-A").rfc)
+    }
+
+    @Test
+    fun `P1 D3 el regimen se guarda con su negocio y sale igual tras un reinicio sin red`() {
+        val disco = Disco("venue_id" to "venue-A")
+        disco.guardar("venue-A", "Emisor A SA", "AAA010101AA1", regimenFiscal = "601 General de Ley\nPersonas Morales")
+        val datos = disco.leer("venue-A")
+        assertEquals("601 General de Ley Personas Morales", datos.regimenFiscal)
+        // Lo que dejó una versión anterior a D3 (sin la llave) se lee sin régimen, sin tronar.
+        disco.datos["datos_fiscales_del_ticket"]?.let { json ->
+            disco.datos["datos_fiscales_del_ticket"] = json.replace(Regex(",?\"regimenFiscal\":\"[^\"]*\""), "")
+        }
+        assertNull(disco.leer("venue-A").regimenFiscal)
+        assertEquals("AAA010101AA1", disco.leer("venue-A").rfc)
     }
 
     @Test

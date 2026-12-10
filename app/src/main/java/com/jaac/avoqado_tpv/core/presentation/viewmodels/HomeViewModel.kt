@@ -16,7 +16,6 @@ import com.jaac.avoqado_tpv.core.domain.events.VenueStatusEvent
 import com.jaac.avoqado_tpv.features.authentication.domain.models.VenueStatus
 import com.jaac.avoqado_tpv.core.util.HeartbeatScheduler
 import com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository
-import com.jaac.avoqado_tpv.features.authentication.data.repository.RefrescoDelNegocio
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.domain.use_case.GetMerchantsUseCase
 import com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommand
@@ -255,6 +254,11 @@ class HomeViewModel @Inject constructor(
 
     private val initStartTime = System.currentTimeMillis()
 
+    // hz:41d22374:D2 (Codex r2 #5): ANTES del `init`. Declaradas después, Kotlin las inicializaba DESPUÉS de que el `init`
+    // arrancaba el primer refresco: `refrescoDelNegocio` quedaba en null (al volver la red no se cancelaba el que esperaba y
+    // corrían dos series de reintentos) y el «último refresco» en 0.
+    private var refrescoDelNegocio: Job? = null
+
     init {
         Timber.d("[PERF] HomeVM.init START at ${initStartTime}ms")
 
@@ -303,27 +307,21 @@ class HomeViewModel @Inject constructor(
         Timber.d("[PERF] HomeVM.init ALL LAUNCHED in ${System.currentTimeMillis() - initStartTime}ms")
     }
 
-    private var refrescoDelNegocio: Job? = null
 
     /**
      * D50: los datos del negocio para el ticket (el emisor de Facturación) al abrir Inicio y al volver la red, no sólo con el PIN:
      * tras actualizar la app, lo que dejó la versión anterior ya no se imprime (no dice de qué negocio es), y una sesión guardada
-     * no pasa por el PIN. Si el GET falla o llega sin `receiptInfo`, se reintenta solo (30 s, luego el doble, hasta cada 10 min)
-     * mientras Inicio viva; con 403 o con la sesión ya cerrada, no (Codex r2 #4 y #7, r3).
-     * Uno a la vez (Codex r1 #5): al volver la red, el nuevo reemplaza al que esperaba su siguiente intento. El orden entre éste
-     * y el del PIN lo cuida `AuthRepository`.
+     * no pasa por el PIN. Una vez: si falla o llega incompleto, lo trae la vuelta siguiente del latido (`AuthRepository.alLatido`,
+     * cada 2 min 30 s), el único que lo vuelve a pedir (hz:41d22374:D2, Codex r12 #3: dos series sumaban GET de más).
+     * Uno a la vez (Codex r1 #5): al volver la red, el nuevo reemplaza al que esperaba. El orden entre éste y el del PIN lo cuida
+     * `AuthRepository`.
      */
     private fun refrescarDatosDelNegocio(skipDelay: Boolean = false) {
         refrescoDelNegocio?.cancel()
         refrescoDelNegocio = viewModelScope.launch(Dispatchers.IO) {
             if (!skipDelay) delay(3_000)
-            var espera = 30_000L
-            while (true) {
-                val venueId = secureStorage.getVenueId() ?: return@launch
-                if (authRepository.refrescarDatosDelNegocio(venueId) != RefrescoDelNegocio.REINTENTAR) return@launch
-                delay(espera)
-                espera = (espera * 2).coerceAtMost(10 * 60_000L)
-            }
+            val venueId = secureStorage.getVenueId() ?: return@launch
+            authRepository.refrescarDatosDelNegocio(venueId, enSegundoPlano = true)
         }
     }
 
@@ -1346,12 +1344,15 @@ class HomeViewModel @Inject constructor(
                     // D50: UNA lectura para los dos impresores, con el negocio del POS que lo pide (el SERVIDOR ya comprobó que
                     // esta terminal es de ese negocio): si no es el de los datos guardados, sale sin razón social ni RFC. Y si
                     // el recibo dice ser de otro negocio (Codex r1 #1: un POS de B mandando la copia de una venta de A), tampoco.
-                    val fiscal = if (reciboEsDeEsteNegocio(receipt.stringValue("venueName"))) {
+                    val esDeEsteNegocio = reciboEsDeEsteNegocio(receipt.stringValue("venueName"))
+                    val fiscal = if (esDeEsteNegocio) {
                         secureStorage.datosFiscalesDelTicket(event.venueId)
                     } else {
                         Timber.w("🖨️ [Socket] El recibo remoto dice ser de otro negocio: sale sin razón social ni RFC")
                         com.jaac.avoqado_tpv.core.data.local.DatosFiscalesDelTicket.NINGUNO
                     }
+                    // hz:41d22374:D2: los textos del pie, con la misma regla: los de otro negocio nunca; ahí sale «Gracias».
+                    val textosDelPie = if (esDeEsteNegocio) secureStorage.textosDelPie(event.venueId) else null
                     if (usaPaxParaReciboRemoto) {
                     printerManager.printReceipt(
                         receiptUrl = receipt.stringValue("receiptUrl"),
@@ -1364,6 +1365,7 @@ class HomeViewModel @Inject constructor(
                         venueLogoUrl = secureStorage.getVenueLogo(),
                         venueLegalName = fiscal.legalName,
                         venueRfc = fiscal.rfc,
+                        venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                         venueAddress = receipt.stringValue("venueAddress") ?: secureStorage.getVenueAddress(),
                         venueCity = secureStorage.getVenueCity(),
                         venueState = secureStorage.getVenueState(),
@@ -1375,7 +1377,8 @@ class HomeViewModel @Inject constructor(
                         serviceChargeAmount = serviceChargeAmount,
                         // 🔴 La bandera venía en el payload y se tiraba: la terminal imprimía
                         // siempre «…y factura», también para negocios sin autofacturación.
-                        autofacturaAvailable = receipt.booleanValue("autofacturaAvailable")
+                        autofacturaAvailable = receipt.booleanValue("autofacturaAvailable"),
+                        textosDelPie = textosDelPie,
                     )
                     } else {
                         // El builder recibe importe SIN propina; el payload remoto trae el TOTAL.
@@ -1389,6 +1392,7 @@ class HomeViewModel @Inject constructor(
                             venueName = receipt.stringValue("venueName") ?: secureStorage.getVenueName(),
                             venueLegalName = fiscal.legalName,
                             venueRfc = fiscal.rfc,
+                            venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                             venueAddress = receipt.stringValue("venueAddress") ?: secureStorage.getVenueAddress(),
                             venueCity = secureStorage.getVenueCity(),
                             venueState = secureStorage.getVenueState(),
@@ -1400,6 +1404,7 @@ class HomeViewModel @Inject constructor(
                             appVersionName = BuildConfig.VERSION_NAME,
                             maskedPan = receipt.stringValue("cardLastFour")?.let { "****$it" },
                             autofacturaAvailable = receipt.booleanValue("autofacturaAvailable"),
+                            textosDelPie = textosDelPie,
                             orderItems = items,
                             discountAmount = (receipt.optionalCentsValue("discountAmount") ?: 0).toMoney(),
                             serviceChargeAmount = serviceChargeAmount?.toBigDecimal() ?: java.math.BigDecimal.ZERO,

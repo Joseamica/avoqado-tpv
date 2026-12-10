@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptRecord
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptTelemetryStore
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
 import com.jaac.avoqado_tpv.features.remote_command.data.model.CommandResult
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,8 +68,13 @@ class HeartbeatRepository @Inject constructor(
     // 🔒 Same "is a charge in progress?" signal both payment rails already publish
     // (PaymentStateHolder, via this interface) — reused here rather than inventing a
     // second one. See PaymentStateProvider's KDoc.
-    private val paymentStateProvider: PaymentStateProvider
+    private val paymentStateProvider: PaymentStateProvider,
+    // hz:41d22374:D2 · B: Provider, para no atar la creación del latido a la de la sesión.
+    private val authRepository: javax.inject.Provider<com.jaac.avoqado_tpv.features.authentication.data.repository.AuthRepository>
 ) {
+    /** hz:41d22374:D2 · B: bajar el ticket nunca hace esperar al latido (la sonda tiene 8 s y marcaría «sin servidor»). */
+    private val alcanceDelTicket = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
 
     /**
      * Send heartbeat to backend
@@ -137,7 +143,24 @@ class HeartbeatRepository @Inject constructor(
         Result.Error(ApiException.NetworkError(e))
     }
 
-    suspend fun sendHeartbeat(heartbeat: Heartbeat): Result<HeartbeatResponseDto> {
+    /**
+     * hz:41d22374:D2 · A (founder, 9-dic): al terminar cada vuelta del latido, salga bien o mal (Codex r14 #1: con el latido
+     * rechazado y el resto del SERVIDOR bien, el ticket se quedaba viejo todo el turno), se le avisa a la sesión, que vuelve a
+     * bajar el ticket (texto del pie, régimen…) aparte y a lo más cada 2 min 30 s. DESPUÉS del POST, no a la vez (Codex r15 #2:
+     * no le quita otro lugar de la red a un cobro). El latido no lo espera ni se cae por él.
+     */
+    suspend fun sendHeartbeat(heartbeat: Heartbeat): Result<HeartbeatResponseDto> = enviarLatido(heartbeat).also {
+        alcanceDelTicket.launch {
+            try {
+                authRepository.get().alLatido()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Timber.w(e, "⚠️ [Heartbeat] No se pudo volver a bajar el ticket del negocio")
+            }
+        }
+    }
+
+    private suspend fun enviarLatido(heartbeat: Heartbeat): Result<HeartbeatResponseDto> {
         return try {
             Timber.d("📡 Sending heartbeat for terminal ${heartbeat.terminalId}")
 
@@ -175,6 +198,7 @@ class HeartbeatRepository @Inject constructor(
                         Timber.d("📥 Command[$index]: type=${cmd.type}, id=${cmd.commandId}, priority=${cmd.priority}")
                     }
                 }
+
 
                 Result.Success(responseBody)
             } else {

@@ -24,7 +24,7 @@ import retrofit2.Response
 class HeartbeatRepositoryLlaveDeOrdenesTest {
     private val api = mockk<ApiService>()
     private val storage = mockk<SecureStorage>(relaxed = true)
-    private val repo = HeartbeatRepository(api, storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    private val repo = HeartbeatRepository(api, storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), { mockk(relaxed = true) })
     private val serial = "AVQD-N860W175781"
     private val llave = "b".repeat(64)
 

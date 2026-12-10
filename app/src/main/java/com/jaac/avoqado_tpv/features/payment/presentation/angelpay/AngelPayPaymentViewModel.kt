@@ -5695,6 +5695,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             venueName = venueName,
                             venueLegalName = fiscal.legalName,
                             venueRfc = fiscal.rfc,
+                            venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                             venueAddress = secureStorage.getVenueAddress(),
                             venueCity = secureStorage.getVenueCity(),
                             venueState = secureStorage.getVenueState(),
@@ -5708,6 +5709,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             orderItems = cuenta?.items,
                             discountAmount = cuenta?.discountAmount ?: BigDecimal.ZERO,
                             isCash = state?.isCash == true,
+                            textosDelPie = secureStorage.textosDelPie(negocioDelCobro), // hz:41d22374:D2, como los fiscales
                         )
                         // 🖨️ A6 (SDK 1.0.16): `printTicket` RETURNS `kotlin.Result`
                         // instead of throwing (javap: `printTicket-IoAF18A`).

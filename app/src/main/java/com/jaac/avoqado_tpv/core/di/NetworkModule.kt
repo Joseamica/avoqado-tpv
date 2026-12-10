@@ -169,6 +169,9 @@ object NetworkModule {
         okHttpClient: OkHttpClient
     ): OkHttpClient {
         return okHttpClient.newBuilder()
+            // hz:41d22374:D2 · Codex r15 #2 y r16 #1: su propia fila (OkHttp deja 5 a la vez por servidor en cada fila), como el
+            // del arranque: registrar un cobro nunca espera detrás del latido, la sonda, el ticket del negocio u otra consulta.
+            .dispatcher(okhttp3.Dispatcher())
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
@@ -247,6 +250,17 @@ object NetworkModule {
     fun provideApiService(retrofit: Retrofit): ApiService {
         return retrofit.create(ApiService::class.java)
     }
+
+    /** hz:41d22374:D2 · El ticket del negocio pedido en segundo plano, por su propio carril (ver [CarrilDeFondo]). */
+    @Provides
+    @Singleton
+    @TicketDeFondo
+    fun provideApiDeFondo(okHttpClient: OkHttpClient, baseUrl: String): ApiService = Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .client(CarrilDeFondo.cliente(okHttpClient))
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(ApiService::class.java)
 
     /** D36: «atrás» antes de cobrar en «Cobrar» retira la venta que se creó al tocar «Cobrar» (`RetiroDeVentaSinCobro`). */
     @Provides

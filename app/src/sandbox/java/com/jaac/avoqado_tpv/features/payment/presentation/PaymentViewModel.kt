@@ -10299,6 +10299,7 @@ class PaymentViewModel @Inject constructor(
                         venueLogoUrl = secureStorage.getVenueLogo(),  // 🏪 Venue logo (fallback to Avoqado)
                         venueLegalName = fiscal.legalName,  // 🧾 Razón social (D50: del negocio del cobro)
                         venueRfc = fiscal.rfc,  // 🧾 RFC
+                        venueRegimenFiscal = fiscal.regimenFiscal, // hz:41d22374:D3
                         venueAddress = secureStorage.getVenueAddress(),  // 📍 Address
                         venueCity = secureStorage.getVenueCity(),
                         venueState = secureStorage.getVenueState(),
@@ -10311,7 +10312,8 @@ class PaymentViewModel @Inject constructor(
                         isPortabilidad = if (_isSerializedInventoryActive.value) _isPortabilidad.value else null,  // 📱 Sale type for serialized inventory
                         serialNumber = _serialNumber,  // 📱 ICCID/serial for receipt
                         categoryName = _categoryName,  // 📱 Category name for receipt
-                        autofacturaAvailable = currentState.receipt?.autofacturaAvailable ?: false  // 🧾 Same QR, caption mentions autofactura
+                        autofacturaAvailable = currentState.receipt?.autofacturaAvailable ?: false,  // 🧾 Same QR, caption mentions autofactura
+                        textosDelPie = secureStorage.textosDelPie(negocioDelCobro),  // hz:41d22374:D2 (D50: del negocio del cobro)
                     )
                 }
 

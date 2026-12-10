@@ -65,86 +65,91 @@ fun CustomKeyboard(
         listOf(-1, 0, -2) // -1 = C, -2 = .
     )
 
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(gap)
-    ) {
-        // Left side: number grid
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(gap)
+    // Si no cabe el alto completo (hoja de propina en la N86, hz:870855c7:D2), las cuatro filas se reparten el que hay:
+    // con alto fijo, Compose le quitaba todo lo que faltaba a la última («C 0 .»).
+    BoxWithConstraints(modifier = modifier) {
+        val keyHeight = if (constraints.hasBoundedHeight) minOf(btnSize, (maxHeight - gap * 3) / 4) else btnSize
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap)
         ) {
-            keys.forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    row.forEach { key ->
-                        when (key) {
-                            -1 -> KeyboardButton(
-                                modifier = Modifier.size(btnSize),
-                                text = "C",
-                                fontSize = fontSize,
-                                onClick = onClearClick
-                            )
-                            -2 -> KeyboardButton(
-                                modifier = Modifier.size(btnSize),
-                                text = ".",
-                                fontSize = fontSize,
-                                onClick = onDecimalClick
-                            )
-                            else -> KeyboardButton(
-                                modifier = Modifier.size(btnSize),
-                                text = key.toString(),
-                                fontSize = fontSize,
-                                onClick = { onNumberClick(key) }
-                            )
+            // Left side: number grid
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                keys.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { key ->
+                            when (key) {
+                                -1 -> KeyboardButton(
+                                    modifier = Modifier.size(btnSize, keyHeight),
+                                    text = "C",
+                                    fontSize = fontSize,
+                                    onClick = onClearClick
+                                )
+                                -2 -> KeyboardButton(
+                                    modifier = Modifier.size(btnSize, keyHeight),
+                                    text = ".",
+                                    fontSize = fontSize,
+                                    onClick = onDecimalClick
+                                )
+                                else -> KeyboardButton(
+                                    modifier = Modifier.size(btnSize, keyHeight),
+                                    text = key.toString(),
+                                    fontSize = fontSize,
+                                    onClick = { onNumberClick(key) }
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Right side: action buttons (backspace + toggle? + confirm)
-        Column(
-            verticalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            // Backspace button
-            KeyboardButton(
-                modifier = Modifier
-                    .height(btnSize)
-                    .width(actionWidth),
-                icon = Icons.AutoMirrored.Filled.Backspace,
-                onClick = onBackspaceClick
-            )
-
-            // Toggle button ($ / %) - only if showToggle = true
-            if (showToggle && onToggleClick != null) {
+            // Right side: action buttons (backspace + toggle? + confirm)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                // Backspace button
                 KeyboardButton(
                     modifier = Modifier
-                        .height(btnSize)
+                        .height(keyHeight)
                         .width(actionWidth),
-                    text = "$/%",
-                    // En 360 dp (N86) esta columna queda en ~48 dp: con la letra de los números se partía en «$/» y «%».
-                    fontSize = fontSize - 6,
-                    onClick = onToggleClick
+                    icon = Icons.AutoMirrored.Filled.Backspace,
+                    onClick = onBackspaceClick
+                )
+
+                // Toggle button ($ / %) - only if showToggle = true
+                if (showToggle && onToggleClick != null) {
+                    KeyboardButton(
+                        modifier = Modifier
+                            .height(keyHeight)
+                            .width(actionWidth),
+                        text = "$/%",
+                        // En 360 dp (N86) esta columna queda en ~48 dp: con la letra de los números se partía en «$/» y «%».
+                        fontSize = fontSize - 6,
+                        onClick = onToggleClick
+                    )
+                }
+
+                // Confirm button - fills remaining height
+                // Total height: 4 rows * keyHeight + 3 gaps
+                val totalHeight = keyHeight * 4 + gap * 3
+                val confirmHeight = if (showToggle && onToggleClick != null) {
+                    totalHeight - keyHeight * 2 - gap * 2
+                } else {
+                    totalHeight - keyHeight - gap
+                }
+
+                KeyboardButton(
+                    modifier = Modifier
+                        .width(actionWidth)
+                        .height(confirmHeight),
+                    icon = Icons.Default.Check,
+                    isConfirm = true,
+                    onClick = onConfirmClick
                 )
             }
-
-            // Confirm button - fills remaining height
-            // Total height: 4 rows * btnSize + 3 gaps
-            val totalHeight = btnSize * 4 + gap * 3
-            val confirmHeight = if (showToggle && onToggleClick != null) {
-                totalHeight - btnSize * 2 - gap * 2
-            } else {
-                totalHeight - btnSize - gap
-            }
-
-            KeyboardButton(
-                modifier = Modifier
-                    .width(actionWidth)
-                    .height(confirmHeight),
-                icon = Icons.Default.Check,
-                isConfirm = true,
-                onClick = onConfirmClick
-            )
         }
     }
 }

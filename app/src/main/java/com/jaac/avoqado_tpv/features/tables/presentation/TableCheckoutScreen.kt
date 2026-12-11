@@ -1145,6 +1145,17 @@ private fun CheckoutChargeButton(
  * ruta pública), así que EXISTE una forma real de calificar — esta pantalla
  * solo decide CUÁNDO invitar a usarla.
  */
+/** hz:f0b1dac7:D1: un cierre en $0.00 (cuenta regalada) no es un «cobro». */
+internal fun tituloDelRecibo(receipt: CashReceiptSummary): String {
+    val cierre = receipt.totalAmount.signum() == 0
+    return when {
+        cierre && receipt.queued -> "Cierre guardado"
+        cierre -> "Cuenta cerrada"
+        receipt.queued -> "Cobro guardado"
+        else -> "Cobro registrado"
+    }
+}
+
 @Composable
 private fun CashReceiptDialog(
     receipt: CashReceiptSummary,
@@ -1155,7 +1166,7 @@ private fun CashReceiptDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Payments, contentDescription = null) },
-        title = { Text(if (receipt.queued) "Cobro guardado" else "Cobro registrado") },
+        title = { Text(tituloDelRecibo(receipt)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
                 if (!receipt.orderNumber.isNullOrBlank()) {

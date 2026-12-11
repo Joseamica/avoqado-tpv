@@ -48,4 +48,15 @@ class TableCheckoutCerrarEnCeroTest {
         assertThat(TableCheckoutState(isLoading = true, remaining = BigDecimal.ZERO).cierraEnCero).isFalse()
         assertThat(TableCheckoutState(check = regalada, isProvisional = true, remaining = BigDecimal.ZERO).cierraEnCero).isFalse()
     }
+
+    @Test
+    fun D1_el_recibo_de_un_cierre_en_cero_dice_cuenta_cerrada() {
+        fun recibo(total: String, queued: Boolean) = CashReceiptSummary(
+            amount = BigDecimal(total), tipAmount = BigDecimal.ZERO, totalAmount = BigDecimal(total), orderNumber = "A-1",
+            receiptUrl = null, autofacturaAvailable = false, queued = queued, isSettlingPayment = true,
+        )
+        assertThat(tituloDelRecibo(recibo("0.00", queued = false))).isEqualTo("Cuenta cerrada")
+        assertThat(tituloDelRecibo(recibo("0.00", queued = true))).isEqualTo("Cierre guardado")
+        assertThat(tituloDelRecibo(recibo("45.00", queued = false))).isEqualTo("Cobro registrado")
+    }
 }

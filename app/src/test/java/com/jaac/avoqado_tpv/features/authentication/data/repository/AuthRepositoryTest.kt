@@ -415,6 +415,85 @@ class AuthRepositoryTest {
     }
 
     // ═════════════════════════════════════════════════════════════════════════
+    // D19 (hz:e3330e43:D19): «Cambiar usuario» mientras se renueva la sesión de la cajera anterior
+    // ═════════════════════════════════════════════════════════════════════════
+
+    /** La terminal con la sesión de la cajera A guardada, en memoria como SecureStorage. */
+    private fun conSesionDeA(): MutableMap<String, String> {
+        val guardado = mutableMapOf("token" to "token-A", "refresh" to "refresh-A")
+        every { secureStorage.getToken() } answers { guardado["token"] }
+        every { secureStorage.getRefreshToken() } answers { guardado["refresh"] }
+        every { secureStorage.saveToken(any()) } answers { guardado["token"] = firstArg() }
+        every { secureStorage.saveRefreshToken(any()) } answers { guardado["refresh"] = firstArg() }
+        every { secureStorage.clearSession() } answers { guardado.remove("token"); guardado.remove("refresh") }
+        every { secureStorage.getVenueId() } returns testVenueId
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(createAuthResponseDto())
+        coEvery { apiService.getVenueDetails(any()) } returns Response.success(mockk(relaxed = true))
+        return guardado
+    }
+
+    @Test
+    fun `D19 la renovacion tardia de A no pisa el token de B que entro mientras`() = runTest {
+        val guardado = conSesionDeA()
+        coEvery { apiService.refreshToken(testVenueId, any()) } coAnswers {
+            authRepository.logout()                          // A toca «Cambiar usuario»
+            authRepository.loginWithPin(testPin, testVenueId) // entra B
+            Response.success(RefreshTokenResponseDto(accessToken = "token-A-nuevo", expiresIn = 3600, tokenType = "Bearer"))
+        }
+
+        val result = authRepository.refreshAccessToken()
+
+        assertEquals("B conserva su token", testAccessToken, guardado["token"])
+        assertEquals(testRefreshToken, guardado["refresh"])
+        assertTrue(result is Result.Error)
+        assertFalse("no es sesión muerta: nadie va al PIN", (result as Result.Error).exception.sesionMuertaAlRenovar)
+    }
+
+    @Test
+    fun `D19 el rechazo tardio de la renovacion de A no borra la sesion de B`() = runTest {
+        val guardado = conSesionDeA()
+        coEvery { apiService.refreshToken(testVenueId, any()) } coAnswers {
+            authRepository.logout()
+            authRepository.loginWithPin(testPin, testVenueId)
+            Response.error(401, "Unauthorized".toResponseBody("text/plain".toMediaTypeOrNull()))
+        }
+
+        val result = authRepository.refreshAccessToken()
+
+        assertEquals("B conserva su sesión", testAccessToken, guardado["token"])
+        assertEquals(testRefreshToken, guardado["refresh"])
+        assertFalse((result as Result.Error).exception.sesionMuertaAlRenovar)
+    }
+
+    @Test
+    fun `D19 la renovacion tardia de A ya salida no deja su token en la terminal sin nadie`() = runTest {
+        val guardado = conSesionDeA()
+        coEvery { apiService.refreshToken(testVenueId, any()) } coAnswers {
+            authRepository.logout()
+            Response.success(RefreshTokenResponseDto(accessToken = "token-A-nuevo", expiresIn = 3600, tokenType = "Bearer"))
+        }
+
+        authRepository.refreshAccessToken()
+
+        assertNull(guardado["token"])
+    }
+
+    @Test
+    fun `D19 sin cambio de usuario la renovacion guarda y el rechazo borra como siempre`() = runTest {
+        val guardado = conSesionDeA()
+        coEvery { apiService.refreshToken(testVenueId, any()) } returns
+            Response.success(RefreshTokenResponseDto(accessToken = "token-A-nuevo", expiresIn = 3600, tokenType = "Bearer"))
+        assertTrue(authRepository.refreshAccessToken() is Result.Success)
+        assertEquals("token-A-nuevo", guardado["token"])
+
+        coEvery { apiService.refreshToken(testVenueId, any()) } returns
+            Response.error(401, "Unauthorized".toResponseBody("text/plain".toMediaTypeOrNull()))
+        val rechazo = authRepository.refreshAccessToken()
+        assertTrue((rechazo as Result.Error).exception.sesionMuertaAlRenovar)
+        assertNull(guardado["token"])
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
     // LOGOUT TESTS
     // ═════════════════════════════════════════════════════════════════════════
 

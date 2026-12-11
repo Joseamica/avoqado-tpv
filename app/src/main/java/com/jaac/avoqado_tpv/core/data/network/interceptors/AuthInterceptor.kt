@@ -57,6 +57,7 @@ class AuthInterceptor @Inject constructor(
         // If token exists, add Authorization header
         if (token != null) {
             requestBuilder.header("Authorization", "Bearer $token")
+                .tag(SesionDeLaPeticion::class.java, SesionDeLaPeticion(secureStorage.getRefreshToken()))
             Timber.d("🔐 [Auth] Added Authorization + Version headers to ${originalRequest.url}")
         } else {
             Timber.d("📦 [Auth] Added Version headers (no auth) to ${originalRequest.url}")

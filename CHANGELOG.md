@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Fixed**
+- **«Cambiar usuario» mientras se renueva la sesión ya no pisa ni borra la sesión de quien entra (hz:e3330e43:D19)**: si la renovación de la cajera anterior llegaba tarde, podía dejar su token encima del de la nueva, borrar la sesión de la nueva y mandarla a «Iniciar sesión», o dejar el token de la anterior en una terminal ya sin nadie. Ahora la renovación guarda o borra sólo si sigue la misma sesión (su refresh token), y una petición que salió con la sesión anterior ya no se renueva ni se reenvía con la de la nueva. En pantalla no cambia nada.
+
 ---
 
 ## [2.24.1] - 2026-12-10

@@ -145,7 +145,7 @@ class TokenAuthenticatorTest {
         coVerify(exactly = 1) { authRepository.refreshAccessToken() }
 
         // Then: Session was cleared (force logout)
-        verify(exactly = 1) { secureStorage.clearSession() }
+        verify(exactly = 0) { secureStorage.clearSession() } // D19: la borra el repositorio, sólo si sigue la misma sesión
         verify(exactly = 1) { sessionManager.notifySessionExpired() }
     }
 
@@ -209,7 +209,7 @@ class TokenAuthenticatorTest {
         assertNull("Expected null, got request", newRequest)
 
         // Then: Session was cleared
-        verify(exactly = 1) { secureStorage.clearSession() }
+        verify(exactly = 0) { secureStorage.clearSession() } // D19: la borra el repositorio, sólo si sigue la misma sesión
         verify(exactly = 1) { sessionManager.notifySessionExpired() }
     }
 
@@ -300,7 +300,7 @@ class TokenAuthenticatorTest {
         coVerify(exactly = 1) { authRepository.refreshAccessToken() }
 
         // Then: Session was cleared and the UI told (refresh failed → force logout)
-        verify(exactly = 1) { secureStorage.clearSession() }
+        verify(exactly = 0) { secureStorage.clearSession() } // D19: la borra el repositorio, sólo si sigue la misma sesión
         verify(exactly = 1) { sessionManager.notifySessionExpired() }
     }
 
@@ -319,8 +319,68 @@ class TokenAuthenticatorTest {
 
         assertNull("Expected null, got request", newRequest)
         coVerify(exactly = 1) { authRepository.refreshAccessToken() }
-        verify(exactly = 1) { secureStorage.clearSession() }
+        verify(exactly = 0) { secureStorage.clearSession() } // D19: la borra el repositorio, sólo si sigue la misma sesión
         verify(exactly = 1) { sessionManager.notifySessionExpired() }
+    }
+
+    // ===== D19 (hz:e3330e43:D19): «Cambiar usuario» mientras viaja una petición de la cajera anterior =====
+
+    private fun deLaSesion(refreshToken: String, token: String): Request =
+        createRequest(token).newBuilder().tag(SesionDeLaPeticion::class.java, SesionDeLaPeticion(refreshToken)).build()
+
+    @Test
+    fun `D19 un 401 de una peticion de A con B adentro no se renueva ni se reenvia con el token de B`() = runBlocking {
+        every { secureStorage.getRefreshToken() } returns "refresh-B"
+        every { secureStorage.getToken() } returns "token-B"
+
+        val newRequest = authenticator.authenticate(null, create401Response(deLaSesion("refresh-A", "token-A")))
+
+        assertNull("la petición de A no sale con la sesión de B", newRequest)
+        coVerify(exactly = 0) { authRepository.refreshAccessToken() }
+        verify(exactly = 0) { secureStorage.clearSession() }
+        verify(exactly = 0) { sessionManager.notifySessionExpired() }
+        verify { sessionManager.resetSessionExpiringState() }
+    }
+
+    @Test
+    fun `D19 un 401 de la misma sesion ya renovada por otro hilo si se reenvia con el token nuevo`() = runBlocking {
+        every { secureStorage.getRefreshToken() } returns "refresh-A"
+        every { secureStorage.getToken() } returns newToken
+
+        val newRequest = authenticator.authenticate(null, create401Response(deLaSesion("refresh-A", oldToken)))
+
+        assertEquals("Bearer $newToken", newRequest!!.header("Authorization"))
+    }
+
+    @Test
+    fun `D19 si la sesion cambio durante la renovacion no se avisa expiracion ni se reenvia`() = runBlocking {
+        every { secureStorage.getRefreshToken() } returns "refresh-A"
+        every { secureStorage.getToken() } returns oldToken
+        coEvery { authRepository.refreshAccessToken() } returns
+            Result.Error(ApiException.Unknown(IllegalStateException("La sesión cambió mientras se renovaba")))
+
+        val newRequest = authenticator.authenticate(null, create401Response(deLaSesion("refresh-A", oldToken)))
+
+        assertNull(newRequest)
+        verify(exactly = 0) { secureStorage.clearSession() }
+        verify(exactly = 0) { sessionManager.notifySessionExpired() }
+    }
+
+    @Test
+    fun `D19 al renovar se reenvia con el token que devolvio la renovacion, no con el que haya en la terminal`() = runBlocking {
+        every { secureStorage.getRefreshToken() } returns "refresh-A"
+        every { secureStorage.getToken() } returnsMany listOf(oldToken, "token-de-otra")
+        coEvery { authRepository.refreshAccessToken() } returns
+            Result.Success(RefreshTokenResponse(accessToken = newToken, expiresIn = 3600, tokenType = "Bearer"))
+
+        val newRequest = authenticator.authenticate(null, create401Response(deLaSesion("refresh-A", oldToken)))
+
+        assertEquals("Bearer $newToken", newRequest!!.header("Authorization"))
+    }
+
+    @Test
+    fun `D19 la marca de la sesion no muestra el refresh token si alguien imprime la peticion`() {
+        assertEquals(false, deLaSesion("refresh-secreto", oldToken).toString().contains("refresh-secreto"))
     }
 
     // ═════════════════════════════════════════════════════════════════════════

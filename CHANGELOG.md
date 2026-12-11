@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+---
+
+## [2.24.1] - 2026-12-10
+
 ### **Fixed**
 - **«Cerrar caja» sin conexión: el aviso y la pregunta ya no salen pegados (hz:aa4a7aa7:D1)**: el párrafo va centrado y con el mismo espacio antes de la pregunta que cuando sí hay totales. Sólo cambia el acomodo.
 - **La base de la terminal ya no sale en el respaldo de Android ni en la copia a otro aparato (hz:e3330e43:D20)**: `allowBackup="false"` y reglas que excluyen todo en Android 12+; trae ventas, intentos de cobro y la cola sin red.

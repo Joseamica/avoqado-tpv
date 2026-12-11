@@ -308,6 +308,40 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun D1_codex_r1_3_el_cierre_en_cero_no_lleva_la_propina_escrita() = runTest {
+        val item = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("50.00"))
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, BigDecimal.ZERO, any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "pay-0", orderNumber = "A-1", queued = false))
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, BigDecimal.ZERO, any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r1_4_sin_red_el_cierre_en_cero_no_se_guarda_en_la_cola() = runTest {
+        val item = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
+        val viewModel = createViewModel()
+        viewModel.onConnectivityChanged(online = false)
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.error).isEqualTo(CUENTA_EN_CERO_SIN_RED)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun D1_un_efectivo_de_cero_en_una_cuenta_que_no_esta_regalada_no_se_manda() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("150.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns

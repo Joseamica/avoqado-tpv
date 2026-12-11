@@ -518,7 +518,8 @@ private fun TableCheckoutScreenContent(
                         CheckoutSplitType.FULLPAYMENT -> Unit
                     }
 
-                    item(key = "tip") {
+                    // hz:f0b1dac7:D1: el cierre en $0.00 no lleva propina (con ella sería un cobro): no se ofrece.
+                    if (!state.cierraEnCero) item(key = "tip") {
                         OutlinedTextField(
                             value = if (state.tipAmount == BigDecimal.ZERO) "" else state.tipAmount.toPlainString(),
                             onValueChange = { text -> onTipChanged(text.toBigDecimalOrNull() ?: BigDecimal.ZERO) },
@@ -530,7 +531,7 @@ private fun TableCheckoutScreenContent(
                         )
                     }
 
-                    if (!state.isOnline) {
+                    if (!state.isOnline && !state.cierraEnCero) {
                         item(key = "offline-banner") {
                             OfflineCardNotice(reason = state.cardPaymentDisabledReason)
                         }
@@ -893,6 +894,8 @@ internal data class AvisosDelPie(
 internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Boolean): AvisosDelPie {
     val avisoDeLaTarjeta = state.avisoDeSaldoPorConfirmar
     val aviso = avisoDeLaTarjeta ?: state.efectivoBloqueadoPor?.takeIf { !state.isLoading }
+        // hz:f0b1dac7:D1: el cierre en $0.00 espera a la red, como en ANDROID.
+        ?: state.cierreEnCeroEsperaPor?.takeIf { state.cierraEnCero }
     val puedeReintentar = aviso != null && if (avisoDeLaTarjeta != null) {
         !state.revisandoSaldo
     } else {
@@ -902,6 +905,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
             (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
     }
     val razonDeLaTarjeta = when {
+        state.cierraEnCero -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.
         !state.cardPaymentEnabled -> state.cardPaymentDisabledReason
         !cardSupportsThisSplit -> "División no disponible en este equipo — cobra el total o usa efectivo"
         else -> null
@@ -1019,7 +1023,7 @@ private fun CheckoutBottomBar(
                     label = TEXTO_CERRAR_EN_CERO,
                     amountText = null,
                     onClick = onPayCash,
-                    enabled = !cobroEnCurso && efectivoBloqueadoPor == null,
+                    enabled = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null,
                     loading = state.isProcessingCash,
                     icon = Icons.Default.Payments,
                     modifier = Modifier.weight(1f),

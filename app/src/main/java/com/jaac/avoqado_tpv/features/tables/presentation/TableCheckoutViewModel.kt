@@ -282,13 +282,16 @@ data class TableCheckoutState(
         }
 
     /**
-     * hz:f0b1dac7:D1: la cuenta leída del SERVIDOR tiene productos y ya no debe nada (una cortesía o un descuento la cubren toda), y
-     * no está cobrada ni anulada. Se cierra con un efectivo de $0.00, como en ANDROID (`cierraEnCero`); el SERVIDOR sólo lo acepta
-     * si el saldo de verdad es 0. Una abierta sin red aquí no: no se le puede regalar sin el SERVIDOR.
+     * hz:f0b1dac7:D1: la cuenta leída del SERVIDOR es una regalada completa ([regaladaCompleta]) y no le falta nada. Se cierra con un
+     * efectivo de $0.00, como en Mesas de ANDROID (`TableOrderViewModel`: «cobrar $0 es justo lo que la cierra»); el SERVIDOR sólo lo
+     * acepta si el saldo de verdad es 0. Una abierta sin red aquí no: no se le puede regalar sin el SERVIDOR.
      */
     val cierraEnCero: Boolean
-        get() = !isProvisional && remaining.signum() == 0 &&
-            check?.let { it.items.isNotEmpty() && !it.anulada() && !it.cobrada() } == true
+        get() = !isProvisional && remaining.signum() == 0 && check?.regaladaCompleta() == true
+
+    /** hz:f0b1dac7:D1 (como ANDROID, `CUENTA_EN_CERO_SIN_RED`): el cierre en $0.00 espera a la red; `null` = se puede cerrar. */
+    val cierreEnCeroEsperaPor: String?
+        get() = if (!isOnline || !letreroConInternet) CUENTA_EN_CERO_SIN_RED else null
 
     /** D86: aviso de «Cobrar» en una mesa abierta sin red aquí (se cobra con lo que esta terminal le mandó). */
     val avisoSinRed: String?
@@ -971,9 +974,14 @@ class TableCheckoutViewModel @Inject constructor(
             _state.update { it.copy(errorMessage = "No hay venue configurado en este terminal") }
             return
         }
-        // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]).
-        if (amount.signum() < 0 || (amount.signum() == 0 && !_state.value.cierraEnCero)) {
+        // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).
+        val cierreEnCero = amount.signum() == 0
+        if (amount.signum() < 0 || (cierreEnCero && !_state.value.cierraEnCero)) {
             _state.update { it.copy(errorMessage = "Ingresa un monto válido") }
+            return
+        }
+        _state.value.cierreEnCeroEsperaPor?.takeIf { cierreEnCero }?.let { motivo ->
+            _state.update { it.copy(errorMessage = motivo) }
             return
         }
         // D86: sin cuenta leída (o sin saldo sin red seguro) no se cobra con un número que no es el de la cuenta.
@@ -995,7 +1003,8 @@ class TableCheckoutViewModel @Inject constructor(
         // condición que decide si la mesa se libera sola, ver KDoc de
         // [CashReceiptSummary.isSettlingPayment].
         val remainingBeforeThisPayment = _state.value.remaining
-        val tipAtChargeTime = _state.value.tipAmount
+        // hz:f0b1dac7:D1 (Codex r1 #3): el cierre en $0.00 no lleva propina: con ella sería un cobro, no un cierre.
+        val tipAtChargeTime = if (cierreEnCero) BigDecimal.ZERO else _state.value.tipAmount
         val willSettle = amount >= remainingBeforeThisPayment
         // D49 (Codex r1 #2): la sesión que se cobra; si el cajero sale mientras se relee la cuenta, no se cobra.
         val epocaAlTocar = tableSession.epoch
@@ -1580,6 +1589,16 @@ internal const val OTRO_COBRO_EN_CURSO =
 
 /** D49: anulada en el SERVIDOR (conserva sus importes). */
 internal fun OrderDetail.anulada(): Boolean = status == "CANCELLED" || status == "DELETED"
+
+/**
+ * hz:f0b1dac7:D1: una cuenta con productos cuyo TOTAL es $0.00 (una cortesía o un descuento se la comieron toda), sin cobrar ni anular.
+ * Es el TOTAL, no lo que falta (Codex r1 #2): un saldo apartado por otro cobro en curso, o una cuenta ya pagada, también dejan lo que
+ * falta en 0 sin estar regaladas. Igual que Mesas de ANDROID (`totalDelCheque == 0`).
+ */
+internal fun OrderDetail.regaladaCompleta(): Boolean =
+    items.isNotEmpty() && total.signum() == 0 && !anulada() && !cobrada()
+
+internal const val CUENTA_EN_CERO_SIN_RED = "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión."
 
 /** D49: ya cobrada por completo. */
 internal fun OrderDetail.cobrada(): Boolean = paymentStatus == "PAID" || status == "COMPLETED"

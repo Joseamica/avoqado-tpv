@@ -470,6 +470,7 @@ private fun TableOrderScreenContent(
         isProvisional = session.isProvisional,
         checkTotal = checkTotal,
         saldoProvisional = saldoProvisional,
+        regaladaCompleta = check?.regaladaCompleta() == true,
     )
     // Separar/dar cortesía necesitan artículos YA enviados; mover mesa no
     // (una mesa provisional recién abierta offline también se puede mover).
@@ -1119,8 +1120,11 @@ internal fun checkoutButtonVisible(
     isProvisional: Boolean,
     checkTotal: BigDecimal?,
     saldoProvisional: BigDecimal? = null,
+    /** hz:f0b1dac7:D1: la cuenta regalada completa ([regaladaCompleta]) también va a «Cobrar», donde se cierra en $0.00 (como ANDROID). */
+    regaladaCompleta: Boolean = false,
 ): Boolean = !readOnlyForPayment &&
-    (if (isProvisional) saldoProvisional else checkTotal).let { (it ?: BigDecimal.ZERO) > BigDecimal.ZERO }
+    ((!isProvisional && regaladaCompleta) ||
+        (if (isProvisional) saldoProvisional else checkTotal).let { (it ?: BigDecimal.ZERO) > BigDecimal.ZERO })
 
 // ══════════════════════════════════════════════════════════════════════
 // PREVIEWS

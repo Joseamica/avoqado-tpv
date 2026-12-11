@@ -59,4 +59,30 @@ class TableCheckoutCerrarEnCeroTest {
         assertThat(tituloDelRecibo(recibo("0.00", queued = true))).isEqualTo("Cierre guardado")
         assertThat(tituloDelRecibo(recibo("45.00", queued = false))).isEqualTo("Cobro registrado")
     }
+
+    @Test
+    fun D1_codex_r1_2_lo_que_falta_en_cero_con_total_positivo_no_es_regalada() {
+        // Un QR pendiente aparta el saldo (amount_left 0) o la cuenta ya se pagó: el total sigue arriba de 0.
+        val apartada = regalada.copy(total = BigDecimal("348.00"), amountLeft = BigDecimal.ZERO)
+        assertThat(TableCheckoutState(check = apartada, remaining = BigDecimal.ZERO).cierraEnCero).isFalse()
+    }
+
+    @Test
+    fun D1_codex_r1_4_sin_red_el_cierre_espera_con_el_texto_de_android() {
+        val sinRed = TableCheckoutState(check = regalada, remaining = BigDecimal.ZERO, isOnline = false)
+        assertThat(sinRed.cierraEnCero).isTrue()
+        assertThat(sinRed.cierreEnCeroEsperaPor).isEqualTo("Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión.")
+        assertThat(avisosDelPie(sinRed, cardSupportsThisSplit = true).aviso).isEqualTo(sinRed.cierreEnCeroEsperaPor)
+        assertThat(avisosDelPie(sinRed, cardSupportsThisSplit = true).razonDeLaTarjeta).isNull()
+        assertThat(TableCheckoutState(check = regalada, remaining = BigDecimal.ZERO).cierreEnCeroEsperaPor).isNull()
+    }
+
+    @Test
+    fun D1_codex_r1_1_la_cuenta_regalada_completa_ensena_Pagar_en_la_mesa() {
+        assertThat(checkoutButtonVisible(readOnlyForPayment = false, isProvisional = false, checkTotal = BigDecimal.ZERO, regaladaCompleta = true)).isTrue()
+        assertThat(checkoutButtonVisible(readOnlyForPayment = true, isProvisional = false, checkTotal = BigDecimal.ZERO, regaladaCompleta = true)).isFalse()
+        assertThat(checkoutButtonVisible(readOnlyForPayment = false, isProvisional = true, checkTotal = BigDecimal.ZERO, regaladaCompleta = true)).isFalse()
+        assertThat(regalada.regaladaCompleta()).isTrue()
+        assertThat(regalada.copy(items = emptyList()).regaladaCompleta()).isFalse()
+    }
 }

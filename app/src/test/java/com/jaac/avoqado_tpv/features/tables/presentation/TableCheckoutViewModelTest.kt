@@ -285,6 +285,42 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("150.00"))
     }
 
+    @Test
+    fun D1_cuenta_regalada_en_cero_se_cierra_con_un_efectivo_de_cero_y_libera_la_mesa() = runTest {
+        // hz:f0b1dac7:D1: cortesía de toda la cuenta → Total $0.00. Antes «Ingresa un monto válido» y la mesa quedaba ocupada.
+        val item = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.cierraEnCero).isTrue()
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "pay-0", orderNumber = "A-1", queued = false))
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, any(), any()) }
+        coVerify(exactly = 1) { repository.clearTable(venueId, "mesa-1", "orden-1", false) }
+        assertThat(viewModel.state.value.tableReleased).isTrue()
+        assertThat(viewModel.state.value.error).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_un_efectivo_de_cero_en_una_cuenta_que_no_esta_regalada_no_se_manda() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("150.00")))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("150.00"), amountLeft = BigDecimal("150.00")))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO)
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.error).isEqualTo("Ingresa un monto válido")
+        viewModel.viewModelScope.cancel()
+    }
+
     // endregion
 
     // region — D49: otro aparato cambió la cuenta mientras «Cobrar» seguía abierto

@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### **Fixed**
+- **Mesas: una cuenta regalada completa ya se puede cerrar** (hz:f0b1dac7:D1): con una cortesía de toda la cuenta, «Cobrar» quedaba en Total $0.00 sin botón que sirviera (Efectivo exigía más de $0 y el SERVIDOR no dejaba liberar la mesa sin pagar). Ahora sale «Cerrar cuenta ($0.00)», que manda un efectivo de $0 como ANDROID; el SERVIDOR sólo lo acepta si la cuenta de verdad ya no debe nada.
+
 ---
 
 ## [2.24.1] - 2026-12-10

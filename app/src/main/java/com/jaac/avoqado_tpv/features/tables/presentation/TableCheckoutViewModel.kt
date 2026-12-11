@@ -281,6 +281,15 @@ data class TableCheckoutState(
             else -> "No se pudo cargar la cuenta: toca Reintentar."
         }
 
+    /**
+     * hz:f0b1dac7:D1: la cuenta leída del SERVIDOR tiene productos y ya no debe nada (una cortesía o un descuento la cubren toda), y
+     * no está cobrada ni anulada. Se cierra con un efectivo de $0.00, como en ANDROID (`cierraEnCero`); el SERVIDOR sólo lo acepta
+     * si el saldo de verdad es 0. Una abierta sin red aquí no: no se le puede regalar sin el SERVIDOR.
+     */
+    val cierraEnCero: Boolean
+        get() = !isProvisional && remaining.signum() == 0 &&
+            check?.let { it.items.isNotEmpty() && !it.anulada() && !it.cobrada() } == true
+
     /** D86: aviso de «Cobrar» en una mesa abierta sin red aquí (se cobra con lo que esta terminal le mandó). */
     val avisoSinRed: String?
         get() = if (isProvisional && saldoSinRed is SaldoSinRed.Conocido) COBRO_CON_LO_DE_ESTA_TERMINAL else null
@@ -962,7 +971,8 @@ class TableCheckoutViewModel @Inject constructor(
             _state.update { it.copy(errorMessage = "No hay venue configurado en este terminal") }
             return
         }
-        if (amount <= BigDecimal.ZERO) {
+        // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]).
+        if (amount.signum() < 0 || (amount.signum() == 0 && !_state.value.cierraEnCero)) {
             _state.update { it.copy(errorMessage = "Ingresa un monto válido") }
             return
         }
@@ -1027,10 +1037,11 @@ class TableCheckoutViewModel @Inject constructor(
                             isProcessingCash = false,
                             // D9: la propina ya se cobró con ESTE pago; la siguiente parte de la cuenta no la repite.
                             tipAmount = BigDecimal.ZERO,
-                            notice = if (outcome.queued) {
-                                "Sin conexión — cobro guardado; se sincronizará solo"
-                            } else {
-                                "Cobro registrado"
+                            notice = when {
+                                amount.signum() == 0 && outcome.queued -> "Sin conexión — cierre guardado; se sincronizará solo"
+                                amount.signum() == 0 -> "Cuenta cerrada"
+                                outcome.queued -> "Sin conexión — cobro guardado; se sincronizará solo"
+                                else -> "Cobro registrado"
                             },
                             // 🧾 Receipt: on EVERY cash payment (queued or not) — closes
                             // the asymmetry with TARJETA (which already ends on

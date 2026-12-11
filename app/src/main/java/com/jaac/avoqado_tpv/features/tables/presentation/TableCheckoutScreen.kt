@@ -865,6 +865,9 @@ private fun OfflineCardNotice(reason: String?) {
     }
 }
 
+/** hz:f0b1dac7:D1: el mismo texto que ANDROID (`CobroDeCuentaScreen.TEXTO_CERRAR_EN_CERO`). */
+internal const val TEXTO_CERRAR_EN_CERO = "Cerrar cuenta (\$0.00)"
+
 /**
  * Monto que enseña el botón de Efectivo; `null` = sólo «Efectivo».
  * D2 (PAX, 16-nov): sin la cuenta leída y con el efectivo en gris, el monto es el TOTAL del plano con que arranca la sesión
@@ -1010,24 +1013,37 @@ private fun CheckoutBottomBar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
             horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
         ) {
-            CheckoutChargeButton(
-                label = if (!cashSupportsThisSplit) "Efectivo no disponible" else "Efectivo",
-                amountText = montoDelBotonEfectivo(state, chargeableAmount, cashSupportsThisSplit)?.let(::moneyDisplay),
-                onClick = onPayCash,
-                enabled = cashEnabled,
-                loading = state.isProcessingCash,
-                icon = Icons.Default.Payments,
-                modifier = Modifier.weight(1f),
-            )
-            CheckoutChargeButton(
-                label = if (cardAvailable) "Tarjeta" else "Tarjeta no disponible",
-                amountText = if (cardAvailable) moneyDisplay(chargeableAmount) else null,
-                onClick = onPayCard,
-                enabled = cardEnabled,
-                loading = state.isHandingOffToCard,
-                icon = Icons.Default.CreditCard,
-                modifier = Modifier.weight(1f),
-            )
+            // hz:f0b1dac7:D1: una cuenta regalada completa (Total $0.00) no tenía con qué cerrarse; se cierra con un efectivo de $0.00.
+            if (state.cierraEnCero) {
+                CheckoutChargeButton(
+                    label = TEXTO_CERRAR_EN_CERO,
+                    amountText = null,
+                    onClick = onPayCash,
+                    enabled = !cobroEnCurso && efectivoBloqueadoPor == null,
+                    loading = state.isProcessingCash,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                CheckoutChargeButton(
+                    label = if (!cashSupportsThisSplit) "Efectivo no disponible" else "Efectivo",
+                    amountText = montoDelBotonEfectivo(state, chargeableAmount, cashSupportsThisSplit)?.let(::moneyDisplay),
+                    onClick = onPayCash,
+                    enabled = cashEnabled,
+                    loading = state.isProcessingCash,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f),
+                )
+                CheckoutChargeButton(
+                    label = if (cardAvailable) "Tarjeta" else "Tarjeta no disponible",
+                    amountText = if (cardAvailable) moneyDisplay(chargeableAmount) else null,
+                    onClick = onPayCard,
+                    enabled = cardEnabled,
+                    loading = state.isHandingOffToCard,
+                    icon = Icons.Default.CreditCard,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

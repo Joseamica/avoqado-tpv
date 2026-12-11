@@ -341,6 +341,41 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    private fun regaladaCon(vararg ids: String): Result<OrderDetail> = Result.success(
+        OrderDetail(
+            id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO,
+            items = ids.map { com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = it, total = BigDecimal("45.00")) },
+        ),
+    )
+
+    @Test
+    fun D1_codex_r2_1_si_la_relectura_no_contesta_el_cierre_no_sale_ni_se_encola() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(regaladaCon("item-1"), Result.failure(RuntimeException("timeout")))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CIERRE_SIN_CONFIRMAR)
+        assertThat(viewModel.state.value.tableReleased).isFalse()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r2_2_si_llego_otra_ronda_regalada_el_cierre_no_sale_y_ensena_la_cuenta_nueva() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(regaladaCon("item-1"), regaladaCon("item-1", "item-2"))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CUENTA_CAMBIO_ANTES_DE_CERRAR)
+        assertThat(viewModel.state.value.check?.items?.map { it.id }).containsExactly("item-1", "item-2")
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun D1_un_efectivo_de_cero_en_una_cuenta_que_no_esta_regalada_no_se_manda() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("150.00")))

@@ -758,16 +758,22 @@ class TableCheckoutViewModel @Inject constructor(
         if (session.isProvisional) return null
         if (amount.enCentavos() > restanteMostrado.enCentavos()) return cuentaCambio(restanteMostrado)
         val s = _state.value
-        if (!s.isOnline || !s.letreroConInternet) return null
+        // hz:f0b1dac7:D1 (Codex r2 #1/#2): el cierre en $0.00 no es dinero en el cajón: sin la cuenta releída del SERVIDOR, y la MISMA
+        // que vio la cajera, no sale (nunca se queda en la cola por una relectura que no llegó).
+        val cierre = amount.signum() == 0
+        if (!s.isOnline || !s.letreroConInternet) return if (cierre) CUENTA_EN_CERO_SIN_RED else null
         val leida = withTimeoutOrNull(RELECTURA_ANTES_DE_COBRAR_MS) { repository.getOrder(venueId, session.orderId) }
         if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != session.orderId) return SALISTE_DE_LA_CUENTA
-        val detalle = leida?.getOrNull() ?: return null
+        val detalle = leida?.getOrNull() ?: return if (cierre) CIERRE_SIN_CONFIRMAR else null
         val anulada = detalle.anulada()
         val cobrada = !anulada && detalle.cobrada()
         // Sin `amountLeft` el total no dice cuánto queda tras un abono (Codex r1): se cobra como siempre.
-        if (!anulada && !cobrada && detalle.amountLeft == null) return null
+        if (!cierre && !anulada && !cobrada && detalle.amountLeft == null) return null
         val saldo = saldoDeLaCuenta(detalle)
-        if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos()) {
+        val mismaCuentaParaCerrar = !cierre || (detalle.regaladaCompleta() && detalle.renglones() == s.check?.renglones())
+        if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos() &&
+            mismaCuentaParaCerrar
+        ) {
             return null
         }
         // Es la lectura más nueva: una que viajaba antes ya no manda (D86).
@@ -778,6 +784,7 @@ class TableCheckoutViewModel @Inject constructor(
         return when {
             anulada -> CUENTA_ANULADA_EN_OTRO_APARATO
             cobrada -> CUENTA_COBRADA_EN_OTRO_APARATO
+            cierre -> CUENTA_CAMBIO_ANTES_DE_CERRAR
             // Codex r4 #2: el SERVIDOR aparta lo que otro cobro todavía en curso está cobrando (un QR de cripto, D4): «falta $0.00»
             // confundía, y si ese cobro se cancela la pantalla no se entera sola.
             saldo.signum() == 0 -> OTRO_COBRO_EN_CURSO
@@ -1598,6 +1605,11 @@ internal fun OrderDetail.anulada(): Boolean = status == "CANCELLED" || status ==
 internal fun OrderDetail.regaladaCompleta(): Boolean =
     items.isNotEmpty() && total.signum() == 0 && !anulada() && !cobrada()
 
+/** hz:f0b1dac7:D1: lo que la cajera vio (renglón y cantidad), para no cerrar una ronda que llegó después. */
+private fun OrderDetail.renglones(): List<Pair<String, Int>> = items.map { it.id to it.quantity }.sortedBy { it.first }
+
+internal const val CIERRE_SIN_CONFIRMAR = "No se pudo confirmar la cuenta con el servidor: no se cerró. Intenta de nuevo."
+internal const val CUENTA_CAMBIO_ANTES_DE_CERRAR = "La cuenta cambió: revísala antes de cerrarla. No se cerró."
 internal const val CUENTA_EN_CERO_SIN_RED = "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión."
 
 /** D49: ya cobrada por completo. */

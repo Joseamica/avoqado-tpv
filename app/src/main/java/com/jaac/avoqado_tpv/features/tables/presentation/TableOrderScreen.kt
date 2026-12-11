@@ -256,6 +256,7 @@ fun TableOrderScreen(
     }
 
     TableOrderScreenContent(
+        isOnline = isOnline,
         zonaDelNegocio = viewModel.zonaDelNegocio,
         modifier = modifier,
         session = activeSession,
@@ -453,6 +454,8 @@ private fun TableOrderScreenContent(
     onAssignClick: () -> Unit = {},
     onSplitBySeatClick: () -> Unit = {},
     onEditDetailsClick: () -> Unit = {},
+    /** hz:f0b1dac7:D1 (Codex r2 #3): la cuenta regalada completa sólo se cierra con red; sin ella, el aviso de ANDROID. */
+    isOnline: Boolean = true,
 ) {
     val rounds = check?.roundsSentToKitchen() ?: emptyList()
     val pendingCount = pendingLines.sumOf { it.quantity }
@@ -460,7 +463,12 @@ private fun TableOrderScreenContent(
     val checkTotal = check?.total
     // D86: una mesa abierta sin red en ESTA terminal se cobra con su saldo sin red (rondas propias menos efectivo propio).
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
-    val motivoSinPagar = if (session.isProvisional && queuedLines.isNotEmpty()) (saldoSinRed as? SaldoSinRed.EnGris)?.motivo else null
+    val regaladaCompleta = !session.isProvisional && check?.regaladaCompleta() == true
+    val motivoSinPagar = if (session.isProvisional && queuedLines.isNotEmpty()) {
+        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
+    } else {
+        CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
+    }
     // "Pagar" solo tiene sentido con algo YA en la cuenta (rondas enviadas,
     // no lo pendiente de enviar) — una mesa recién abierta sin nada mandado
     // a cocina no tiene cheque contra el cual cobrar. 🔴 Y cuelga de
@@ -470,7 +478,7 @@ private fun TableOrderScreenContent(
         isProvisional = session.isProvisional,
         checkTotal = checkTotal,
         saldoProvisional = saldoProvisional,
-        regaladaCompleta = check?.regaladaCompleta() == true,
+        regaladaCompleta = regaladaCompleta && isOnline,
     )
     // Separar/dar cortesía necesitan artículos YA enviados; mover mesa no
     // (una mesa provisional recién abierta offline también se puede mover).

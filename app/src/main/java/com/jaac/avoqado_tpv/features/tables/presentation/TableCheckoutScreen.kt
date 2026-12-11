@@ -462,60 +462,63 @@ private fun TableCheckoutScreenContent(
                         }
                     }
 
-                    item(key = "split-header") {
-                        Text(
-                            text = "Cómo dividir el cobro",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-
-                    item(key = "split-chips") {
-                        SplitTypeChips(
-                            selected = state.splitType,
-                            itemsAvailable = !check?.items.isNullOrEmpty(),
-                            onSelect = onSelectSplitType,
-                        )
-                    }
-
-                    when (state.splitType) {
-                        CheckoutSplitType.CUSTOMAMOUNT -> item(key = "custom-amount") {
-                            OutlinedTextField(
-                                value = state.customAmountInput,
-                                onValueChange = onCustomAmountChanged,
-                                label = { Text("Monto a cobrar") },
-                                prefix = { Text("$") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
+                    // hz:f0b1dac7:D1 (Codex r2 #4): una cuenta en $0.00 se cierra entera; no hay nada que dividir.
+                    if (!state.cierraEnCero) {
+                        item(key = "split-header") {
+                            Text(
+                                text = "Cómo dividir el cobro",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
 
-                        CheckoutSplitType.EQUALPARTS -> item(key = "equal-parts") {
-                            EqualPartsPicker(
-                                parts = state.equalParts,
-                                payingFor = state.equalPartsPayingFor,
-                                perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
-                                onPartsChanged = onEqualPartsChanged,
-                                onPayingForChanged = onEqualPartsPayingForChanged,
+                        item(key = "split-chips") {
+                            SplitTypeChips(
+                                selected = state.splitType,
+                                itemsAvailable = !check?.items.isNullOrEmpty(),
+                                onSelect = onSelectSplitType,
                             )
                         }
 
-                        CheckoutSplitType.PERPRODUCT -> {
-                            val currentCheck = check
-                            if (currentCheck != null) {
-                                val payableItems = currentCheck.items.filter { it.id !in currentCheck.paidItemIds }
-                                items(payableItems, key = { "split-item-${it.id}" }) { item ->
-                                    SelectableItemRow(
-                                        item = item,
-                                        selected = item.id in state.selectedItemIds,
-                                        onToggle = { onToggleItem(item.id) },
-                                    )
+                        when (state.splitType) {
+                            CheckoutSplitType.CUSTOMAMOUNT -> item(key = "custom-amount") {
+                                OutlinedTextField(
+                                    value = state.customAmountInput,
+                                    onValueChange = onCustomAmountChanged,
+                                    label = { Text("Monto a cobrar") },
+                                    prefix = { Text("$") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            CheckoutSplitType.EQUALPARTS -> item(key = "equal-parts") {
+                                EqualPartsPicker(
+                                    parts = state.equalParts,
+                                    payingFor = state.equalPartsPayingFor,
+                                    perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
+                                    onPartsChanged = onEqualPartsChanged,
+                                    onPayingForChanged = onEqualPartsPayingForChanged,
+                                )
+                            }
+
+                            CheckoutSplitType.PERPRODUCT -> {
+                                val currentCheck = check
+                                if (currentCheck != null) {
+                                    val payableItems = currentCheck.items.filter { it.id !in currentCheck.paidItemIds }
+                                    items(payableItems, key = { "split-item-${it.id}" }) { item ->
+                                        SelectableItemRow(
+                                            item = item,
+                                            selected = item.id in state.selectedItemIds,
+                                            onToggle = { onToggleItem(item.id) },
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        CheckoutSplitType.FULLPAYMENT -> Unit
+                            CheckoutSplitType.FULLPAYMENT -> Unit
+                        }
                     }
 
                     // hz:f0b1dac7:D1: el cierre en $0.00 no lleva propina (con ella sería un cobro): no se ofrece.

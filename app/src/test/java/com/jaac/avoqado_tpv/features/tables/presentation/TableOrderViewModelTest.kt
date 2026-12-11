@@ -81,6 +81,7 @@ class TableOrderViewModelTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val autorizacion = mockk<AutorizacionDeGerente>()
     private val socketManager = mockk<SocketManager>()
+    private val conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager()
     private val avisosDelSocket = MutableSharedFlow<SocketEvent>()
     private var secuenciaDeLaCola = 0L
     private lateinit var tableSession: TableSession
@@ -135,6 +136,7 @@ class TableOrderViewModelTest {
         autorizacionDeGerente = autorizacion,
         saldoDeMesaSinRed = saldoDeMesaSinRed,
         socketManager = socketManager,
+        connectionStateManager = conexion,
     )
 
     // region — D1 (hz:163ad26c:D1): la pantalla de la mesa se entera de lo que OTRO aparato le hace a la cuenta

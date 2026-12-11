@@ -248,7 +248,7 @@ class CobrarMesaAjenaTest {
         val api = mockk<TablesApiService>()
         val outbox = mockk<SyncOutbox>()
         val permissions = mockk<PermissionsRepository>()
-        val repo = TablesRepository(api, outbox, permissions)
+        val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
 
         coEvery { api.getTables("venue-1") } returns Response.success(
             TablesResponse(
@@ -287,7 +287,7 @@ class CobrarMesaAjenaTest {
         val api = mockk<TablesApiService>()
         val outbox = mockk<SyncOutbox>()
         val permissions = mockk<PermissionsRepository>()
-        val repo = TablesRepository(api, outbox, permissions)
+        val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
 
         coEvery { api.getTables("venue-1") } returns Response.success(
             TablesResponse(

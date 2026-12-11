@@ -282,6 +282,12 @@ object NetworkModule {
         return retrofit.create(com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService::class.java)
     }
 
+    /** hz:f0b1dac7:D1: el cierre en $0.00 de Mesas, en vivo (ver KDoc de [com.jaac.avoqado_tpv.features.tables.data.api.CierreEnCeroApi]). */
+    @Provides
+    @Singleton
+    fun provideCierreEnCeroApi(retrofit: Retrofit): com.jaac.avoqado_tpv.features.tables.data.api.CierreEnCeroApi =
+        retrofit.create(com.jaac.avoqado_tpv.features.tables.data.api.CierreEnCeroApi::class.java)
+
     /** Tienda híbrida: «Pedidos por pagar» (`features/onlineorders/`), SOLO `tpv/…`. */
     @Provides
     @Singleton

@@ -81,6 +81,7 @@ import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
@@ -279,7 +280,7 @@ fun TableCheckoutScreen(
         onEqualPartsPayingForChanged = viewModel::setEqualPartsPayingFor,
         onToggleItem = viewModel::toggleItemSelected,
         onTipChanged = viewModel::setTip,
-        onPayCash = { viewModel.payCash(chargeableAmount, restanteDeLaPantalla = restanteDelBoton) },
+        onPayCash = { viewModel.payCash(chargeableAmount, restanteDeLaPantalla = restanteDelBoton, cuentaDeLaPantalla = pantalla.check) },
         onPayCard = {
             // D9: null = ya hay un cobro en curso (efectivo o una tarjeta abriéndose); el toque no hace nada.
             viewModel.prepararCobroConTarjeta(chargeableAmount, restanteDeLaPantalla = restanteDelBoton)?.let { request ->
@@ -462,63 +463,73 @@ private fun TableCheckoutScreenContent(
                         }
                     }
 
-                    item(key = "split-header") {
-                        Text(
-                            text = "Cómo dividir el cobro",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    // hz:f0b1dac7:D1 (Codex r3 #4): lo que se va a cerrar se ve aquí; si la cuenta cambió, aquí se revisa.
+                    val regalados = check?.items.orEmpty()
+                    if (state.cierraEnCero) {
+                        items(regalados, key = { "regalado-${it.id}" }) { item -> ProductoRegalado(item) }
                     }
 
-                    item(key = "split-chips") {
-                        SplitTypeChips(
-                            selected = state.splitType,
-                            itemsAvailable = !check?.items.isNullOrEmpty(),
-                            onSelect = onSelectSplitType,
-                        )
-                    }
-
-                    when (state.splitType) {
-                        CheckoutSplitType.CUSTOMAMOUNT -> item(key = "custom-amount") {
-                            OutlinedTextField(
-                                value = state.customAmountInput,
-                                onValueChange = onCustomAmountChanged,
-                                label = { Text("Monto a cobrar") },
-                                prefix = { Text("$") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
+                    // hz:f0b1dac7:D1 (Codex r2 #4): una cuenta en $0.00 se cierra entera; no hay nada que dividir.
+                    if (!state.cierraEnCero) {
+                        item(key = "split-header") {
+                            Text(
+                                text = "Cómo dividir el cobro",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
 
-                        CheckoutSplitType.EQUALPARTS -> item(key = "equal-parts") {
-                            EqualPartsPicker(
-                                parts = state.equalParts,
-                                payingFor = state.equalPartsPayingFor,
-                                perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
-                                onPartsChanged = onEqualPartsChanged,
-                                onPayingForChanged = onEqualPartsPayingForChanged,
+                        item(key = "split-chips") {
+                            SplitTypeChips(
+                                selected = state.splitType,
+                                itemsAvailable = !check?.items.isNullOrEmpty(),
+                                onSelect = onSelectSplitType,
                             )
                         }
 
-                        CheckoutSplitType.PERPRODUCT -> {
-                            val currentCheck = check
-                            if (currentCheck != null) {
-                                val payableItems = currentCheck.items.filter { it.id !in currentCheck.paidItemIds }
-                                items(payableItems, key = { "split-item-${it.id}" }) { item ->
-                                    SelectableItemRow(
-                                        item = item,
-                                        selected = item.id in state.selectedItemIds,
-                                        onToggle = { onToggleItem(item.id) },
-                                    )
+                        when (state.splitType) {
+                            CheckoutSplitType.CUSTOMAMOUNT -> item(key = "custom-amount") {
+                                OutlinedTextField(
+                                    value = state.customAmountInput,
+                                    onValueChange = onCustomAmountChanged,
+                                    label = { Text("Monto a cobrar") },
+                                    prefix = { Text("$") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            CheckoutSplitType.EQUALPARTS -> item(key = "equal-parts") {
+                                EqualPartsPicker(
+                                    parts = state.equalParts,
+                                    payingFor = state.equalPartsPayingFor,
+                                    perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
+                                    onPartsChanged = onEqualPartsChanged,
+                                    onPayingForChanged = onEqualPartsPayingForChanged,
+                                )
+                            }
+
+                            CheckoutSplitType.PERPRODUCT -> {
+                                val currentCheck = check
+                                if (currentCheck != null) {
+                                    val payableItems = currentCheck.items.filter { it.id !in currentCheck.paidItemIds }
+                                    items(payableItems, key = { "split-item-${it.id}" }) { item ->
+                                        SelectableItemRow(
+                                            item = item,
+                                            selected = item.id in state.selectedItemIds,
+                                            onToggle = { onToggleItem(item.id) },
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        CheckoutSplitType.FULLPAYMENT -> Unit
+                            CheckoutSplitType.FULLPAYMENT -> Unit
+                        }
                     }
 
-                    item(key = "tip") {
+                    // hz:f0b1dac7:D1: el cierre en $0.00 no lleva propina (con ella sería un cobro): no se ofrece.
+                    if (!state.cierraEnCero) item(key = "tip") {
                         OutlinedTextField(
                             value = if (state.tipAmount == BigDecimal.ZERO) "" else state.tipAmount.toPlainString(),
                             onValueChange = { text -> onTipChanged(text.toBigDecimalOrNull() ?: BigDecimal.ZERO) },
@@ -530,7 +541,7 @@ private fun TableCheckoutScreenContent(
                         )
                     }
 
-                    if (!state.isOnline) {
+                    if (!state.isOnline && !state.cierraEnCero) {
                         item(key = "offline-banner") {
                             OfflineCardNotice(reason = state.cardPaymentDisabledReason)
                         }
@@ -846,6 +857,24 @@ private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle
     }
 }
 
+/** hz:f0b1dac7:D1: un renglón de la cuenta regalada, sólo para verlo antes de cerrar. */
+@Composable
+private fun ProductoRegalado(item: OrderDetailItem) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${item.quantity}× ${item.productName ?: "Artículo"}",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(text = moneyDisplay(item.total), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable
 private fun OfflineCardNotice(reason: String?) {
     Row(
@@ -865,6 +894,9 @@ private fun OfflineCardNotice(reason: String?) {
     }
 }
 
+/** hz:f0b1dac7:D1: el mismo texto que ANDROID (`CobroDeCuentaScreen.TEXTO_CERRAR_EN_CERO`). */
+internal const val TEXTO_CERRAR_EN_CERO = "Cerrar cuenta (\$0.00)"
+
 /**
  * Monto que enseña el botón de Efectivo; `null` = sólo «Efectivo».
  * D2 (PAX, 16-nov): sin la cuenta leída y con el efectivo en gris, el monto es el TOTAL del plano con que arranca la sesión
@@ -875,6 +907,16 @@ internal fun montoDelBotonEfectivo(
     chargeableAmount: BigDecimal,
     cashSupportsThisSplit: Boolean,
 ): BigDecimal? = chargeableAmount.takeIf { cashSupportsThisSplit && !(state.check == null && state.efectivoBloqueadoPor != null) }
+
+/**
+ * hz:f0b1dac7:D1 (Codex r3 #3): sin red, el pie ya dice «ciérrala cuando vuelva la conexión»; el aviso de que la red falló a medio
+ * cierre no se enseña encima (eran dos avisos a la vez). Reintentar más tarde es seguro: el cierre lleva la misma llave.
+ */
+internal fun avisoDelCobroVisible(state: TableCheckoutState): String? = state.avisoDelCobro?.takeUnless {
+    state.cierraEnCero && state.cierreEnCeroEsperaPor != null &&
+        // Codex r4 #4: tampoco una copia del mismo aviso sin red (si la red se cae entre el toque y la relectura).
+        (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA || it == CUENTA_EN_CERO_SIN_RED)
+}
 
 /** Lo que el pie enseña arriba de los botones: el [aviso] (con «Reintentar» si [puedeReintentar]) y la [razonDeLaTarjeta]. */
 internal data class AvisosDelPie(
@@ -890,6 +932,8 @@ internal data class AvisosDelPie(
 internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Boolean): AvisosDelPie {
     val avisoDeLaTarjeta = state.avisoDeSaldoPorConfirmar
     val aviso = avisoDeLaTarjeta ?: state.efectivoBloqueadoPor?.takeIf { !state.isLoading }
+        // hz:f0b1dac7:D1: el cierre en $0.00 espera a la red, como en ANDROID.
+        ?: state.cierreEnCeroEsperaPor?.takeIf { state.cierraEnCero }
     val puedeReintentar = aviso != null && if (avisoDeLaTarjeta != null) {
         !state.revisandoSaldo
     } else {
@@ -899,6 +943,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
             (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
     }
     val razonDeLaTarjeta = when {
+        state.cierraEnCero -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.
         !state.cardPaymentEnabled -> state.cardPaymentDisabledReason
         !cardSupportsThisSplit -> "División no disponible en este equipo — cobra el total o usa efectivo"
         else -> null
@@ -949,7 +994,7 @@ private fun CheckoutBottomBar(
         HorizontalDivider()
         // D19: el desenlace de un cobro en efectivo que no entró. En el pie y no en un aviso pasajero: se queda hasta «Entendido»
         // (Codex r4 #3: con tiempo, se agotaba debajo del bloqueo remoto sin verse) y no tapa los demás avisos (Codex r5 #2).
-        state.avisoDelCobro?.let { avisoDelCobro ->
+        avisoDelCobroVisible(state)?.let { avisoDelCobro ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1010,24 +1055,37 @@ private fun CheckoutBottomBar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
             horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
         ) {
-            CheckoutChargeButton(
-                label = if (!cashSupportsThisSplit) "Efectivo no disponible" else "Efectivo",
-                amountText = montoDelBotonEfectivo(state, chargeableAmount, cashSupportsThisSplit)?.let(::moneyDisplay),
-                onClick = onPayCash,
-                enabled = cashEnabled,
-                loading = state.isProcessingCash,
-                icon = Icons.Default.Payments,
-                modifier = Modifier.weight(1f),
-            )
-            CheckoutChargeButton(
-                label = if (cardAvailable) "Tarjeta" else "Tarjeta no disponible",
-                amountText = if (cardAvailable) moneyDisplay(chargeableAmount) else null,
-                onClick = onPayCard,
-                enabled = cardEnabled,
-                loading = state.isHandingOffToCard,
-                icon = Icons.Default.CreditCard,
-                modifier = Modifier.weight(1f),
-            )
+            // hz:f0b1dac7:D1: una cuenta regalada completa (Total $0.00) no tenía con qué cerrarse; se cierra con un efectivo de $0.00.
+            if (state.cierraEnCero) {
+                CheckoutChargeButton(
+                    label = TEXTO_CERRAR_EN_CERO,
+                    amountText = null,
+                    onClick = onPayCash,
+                    enabled = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null,
+                    loading = state.isProcessingCash,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                CheckoutChargeButton(
+                    label = if (!cashSupportsThisSplit) "Efectivo no disponible" else "Efectivo",
+                    amountText = montoDelBotonEfectivo(state, chargeableAmount, cashSupportsThisSplit)?.let(::moneyDisplay),
+                    onClick = onPayCash,
+                    enabled = cashEnabled,
+                    loading = state.isProcessingCash,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f),
+                )
+                CheckoutChargeButton(
+                    label = if (cardAvailable) "Tarjeta" else "Tarjeta no disponible",
+                    amountText = if (cardAvailable) moneyDisplay(chargeableAmount) else null,
+                    onClick = onPayCard,
+                    enabled = cardEnabled,
+                    loading = state.isHandingOffToCard,
+                    icon = Icons.Default.CreditCard,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -1129,6 +1187,16 @@ private fun CheckoutChargeButton(
  * ruta pública), así que EXISTE una forma real de calificar — esta pantalla
  * solo decide CUÁNDO invitar a usarla.
  */
+/** hz:f0b1dac7:D1: un cierre en $0.00 (cuenta regalada) no es un «cobro». */
+internal fun tituloDelRecibo(receipt: CashReceiptSummary): String {
+    val cierre = receipt.totalAmount.signum() == 0
+    return when {
+        cierre -> "Cuenta cerrada"
+        receipt.queued -> "Cobro guardado"
+        else -> "Cobro registrado"
+    }
+}
+
 @Composable
 private fun CashReceiptDialog(
     receipt: CashReceiptSummary,
@@ -1139,7 +1207,7 @@ private fun CashReceiptDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Payments, contentDescription = null) },
-        title = { Text(if (receipt.queued) "Cobro guardado" else "Cobro registrado") },
+        title = { Text(tituloDelRecibo(receipt)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
                 if (!receipt.orderNumber.isNullOrBlank()) {

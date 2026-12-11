@@ -132,7 +132,7 @@ class Task6FixR1ReplayRoomTest {
         outbox = SyncOutbox(db.syncIntentDao(), tableApi, storage, repo, gate)
         tableSession = TableSession()
         coordinator = TableSyncCoordinator(outbox, tableSession, PendingRoundCart())
-        tables = TablesRepository(tableApi, outbox, mockk(relaxed = true))
+        tables = TablesRepository(tableApi, outbox, mockk(relaxed = true), mockk(relaxed = true))
     }
     private fun recreate() { db.close(); reopen() }
     private fun remote(local: String?, id: String = remoteA, drawer: String = drawerA): ShiftDto = Gson().fromJson("""{

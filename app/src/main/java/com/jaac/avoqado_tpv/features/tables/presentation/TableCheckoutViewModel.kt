@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
@@ -35,6 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -182,6 +184,8 @@ data class TableCheckoutState(
      * al letrero para no verse habilitada debajo de él.
      */
     val letreroConInternet: Boolean = true,
+    /** hz:f0b1dac7:D1 (Codex r3 #3): el SERVIDOR contesta (no basta el Wi‑Fi: puede estar «conectado sin salida»). */
+    val servidorContesta: Boolean = true,
     val isProvisional: Boolean = false,
     val isProcessingCash: Boolean = false,
     /**
@@ -281,6 +285,18 @@ data class TableCheckoutState(
             else -> "No se pudo cargar la cuenta: toca Reintentar."
         }
 
+    /**
+     * hz:f0b1dac7:D1: la cuenta leída del SERVIDOR es una regalada completa ([regaladaCompleta]) y no le falta nada. Se cierra con un
+     * efectivo de $0.00, como en Mesas de ANDROID (`TableOrderViewModel`: «cobrar $0 es justo lo que la cierra»); el SERVIDOR sólo lo
+     * acepta si el saldo de verdad es 0. Una abierta sin red aquí no: no se le puede regalar sin el SERVIDOR.
+     */
+    val cierraEnCero: Boolean
+        get() = !isProvisional && remaining.signum() == 0 && check?.regaladaCompleta() == true
+
+    /** hz:f0b1dac7:D1 (como ANDROID, `CUENTA_EN_CERO_SIN_RED`): el cierre en $0.00 espera a la red; `null` = se puede cerrar. */
+    val cierreEnCeroEsperaPor: String?
+        get() = if (!isOnline || !letreroConInternet || !servidorContesta) CUENTA_EN_CERO_SIN_RED else null
+
     /** D86: aviso de «Cobrar» en una mesa abierta sin red aquí (se cobra con lo que esta terminal le mandó). */
     val avisoSinRed: String?
         get() = if (isProvisional && saldoSinRed is SaldoSinRed.Conocido) COBRO_CON_LO_DE_ESTA_TERMINAL else null
@@ -348,6 +364,8 @@ class TableCheckoutViewModel @Inject constructor(
     private val connectionStateManager: ConnectionStateManager,
     /** D9 (Codex r1 de la unión): dinero de TARJETA de esta cuenta que el SERVIDOR todavía no confirma. */
     private val dineroDeTarjeta: DineroDeTarjetaDeLaCuenta,
+    /** hz:f0b1dac7:D1 (Codex r4 #3): el cierre en $0.00 en vivo sólo con la caja abierta y confirmada por el SERVIDOR. */
+    private val shiftRepository: ShiftRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TableCheckoutState())
@@ -380,6 +398,13 @@ class TableCheckoutViewModel @Inject constructor(
     /** D86 (Codex r2 #1): cuántas lecturas de la cuenta y cuántos cobros en efectivo han empezado (para tirar lecturas viejas). */
     private var lecturasIniciadas = 0L
     private var cobrosIniciados = 0L
+
+    /**
+     * hz:f0b1dac7:D1: el cierre en $0.00 que salió sin respuesta, con los renglones que llevaba. El reintento sobre la MISMA cuenta abierta
+     * lleva la misma llave; si la cuenta cambió, se anuló o ya aparece cerrada, se tira (Codex r5 #1/#2).
+     */
+    private data class CierreSinRespuesta(val orderId: String, val llave: String, val renglones: List<Pair<String, Int>>?)
+    private var cierreSinRespuesta: CierreSinRespuesta? = null
 
     /** D86 (Codex r1 #1): la sesión se promovió durante un cobro en efectivo: se aplica al terminarlo. */
     private var promocionPendiente = false
@@ -417,7 +442,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         viewModelScope.launch {
             connectionStateManager.connectionState.collect { conexion ->
-                _state.update { it.copy(letreroConInternet = conexion.hasInternet) }
+                _state.update { it.copy(letreroConInternet = conexion.hasInternet, servidorContesta = conexion.contestaElServidor) }
             }
         }
         viewModelScope.launch {
@@ -555,6 +580,8 @@ class TableCheckoutViewModel @Inject constructor(
                             revisandoSaldo = if (confirmaElSaldo) false else it.revisandoSaldo,
                         )
                     }
+                    // hz:f0b1dac7:D1 (Codex r5 #1/#2): con un cierre en $0.00 sin respuesta, una relectura sola dice en qué quedó.
+                    revisarCierreSinRespuesta(session.orderId, detail)
                     // D86 (Codex r1 #4): con algo propio sin subir, se vuelve a leer sola hasta que suba (no se queda trabada).
                     if (pendiente != null) {
                         programarRelectura()
@@ -742,20 +769,30 @@ class TableCheckoutViewModel @Inject constructor(
         amount: BigDecimal,
         restanteMostrado: BigDecimal,
         epocaAlTocar: Long,
+        cuentaDeLaPantalla: OrderDetail? = null,
     ): String? {
         if (session.isProvisional) return null
         if (amount.enCentavos() > restanteMostrado.enCentavos()) return cuentaCambio(restanteMostrado)
         val s = _state.value
-        if (!s.isOnline || !s.letreroConInternet) return null
-        val leida = withTimeoutOrNull(RELECTURA_ANTES_DE_COBRAR_MS) { repository.getOrder(venueId, session.orderId) }
+        // hz:f0b1dac7:D1 (Codex r2 #1/#2): el cierre en $0.00 no es dinero en el cajón: sin la cuenta releída del SERVIDOR, y la MISMA
+        // que vio la cajera, no sale (nunca se queda en la cola por una relectura que no llegó).
+        val cierre = amount.signum() == 0
+        if (!s.isOnline || !s.letreroConInternet) return if (cierre) CUENTA_EN_CERO_SIN_RED else null
+        if (cierre && !s.servidorContesta) return CUENTA_EN_CERO_SIN_RED
+        // hz:f0b1dac7:D1 (Codex r3 #5): el cierre sí espera la relectura (con red lenta, 3 s no alcanzaba nunca).
+        val plazo = if (cierre) RELECTURA_ANTES_DE_CERRAR_MS else RELECTURA_ANTES_DE_COBRAR_MS
+        val leida = withTimeoutOrNull(plazo) { repository.getOrder(venueId, session.orderId) }
         if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != session.orderId) return SALISTE_DE_LA_CUENTA
-        val detalle = leida?.getOrNull() ?: return null
+        val detalle = leida?.getOrNull() ?: return if (cierre) CIERRE_SIN_CONFIRMAR else null
         val anulada = detalle.anulada()
         val cobrada = !anulada && detalle.cobrada()
         // Sin `amountLeft` el total no dice cuánto queda tras un abono (Codex r1): se cobra como siempre.
-        if (!anulada && !cobrada && detalle.amountLeft == null) return null
+        if (!cierre && !anulada && !cobrada && detalle.amountLeft == null) return null
         val saldo = saldoDeLaCuenta(detalle)
-        if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos()) {
+        val mismaCuentaParaCerrar = !cierre || (detalle.regaladaCompleta() && detalle.renglones() == (cuentaDeLaPantalla ?: s.check)?.renglones())
+        if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos() &&
+            mismaCuentaParaCerrar
+        ) {
             return null
         }
         // Es la lectura más nueva: una que viajaba antes ya no manda (D86).
@@ -766,6 +803,7 @@ class TableCheckoutViewModel @Inject constructor(
         return when {
             anulada -> CUENTA_ANULADA_EN_OTRO_APARATO
             cobrada -> CUENTA_COBRADA_EN_OTRO_APARATO
+            cierre -> CUENTA_CAMBIO_ANTES_DE_CERRAR
             // Codex r4 #2: el SERVIDOR aparta lo que otro cobro todavía en curso está cobrando (un QR de cripto, D4): «falta $0.00»
             // confundía, y si ese cobro se cancela la pantalla no se entera sola.
             saldo.signum() == 0 -> OTRO_COBRO_EN_CURSO
@@ -951,7 +989,7 @@ class TableCheckoutViewModel @Inject constructor(
      * mecanismo write-ahead + replay inmediato. Funciona offline a propósito
      * (regla dura de la Task 8: "cash *can* go offline; card cannot").
      */
-    fun payCash(amount: BigDecimal, restanteDeLaPantalla: BigDecimal? = null) {
+    fun payCash(amount: BigDecimal, restanteDeLaPantalla: BigDecimal? = null, cuentaDeLaPantalla: OrderDetail? = null) {
         val session = tableSession.current()
         if (session == null) {
             _state.update { it.copy(errorMessage = "No hay mesa activa") }
@@ -962,10 +1000,14 @@ class TableCheckoutViewModel @Inject constructor(
             _state.update { it.copy(errorMessage = "No hay venue configurado en este terminal") }
             return
         }
-        if (amount <= BigDecimal.ZERO) {
+        // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).
+        val cierreEnCero = amount.signum() == 0
+        if (amount.signum() < 0 || (cierreEnCero && !_state.value.cierraEnCero)) {
             _state.update { it.copy(errorMessage = "Ingresa un monto válido") }
             return
         }
+        // Codex r5 #4: el pie ya dice por qué espera; el toque no lo repite como aviso pasajero.
+        if (cierreEnCero && _state.value.cierreEnCeroEsperaPor != null) return
         // D86: sin cuenta leída (o sin saldo sin red seguro) no se cobra con un número que no es el de la cuenta.
         _state.value.efectivoBloqueadoPor?.let { motivo ->
             _state.update { it.copy(errorMessage = motivo) }
@@ -978,6 +1020,11 @@ class TableCheckoutViewModel @Inject constructor(
         // D49 (Codex r2 #2): el botón se dibujó con el saldo de SU pantalla; si una lectura ya lo cambió, no se cobra con el importe
         // viejo, sea mayor o menor (un segundo toque antes de repintar cobraba $25 sobre una cuenta que ya debía $75).
         if (botonViejo(restanteDeLaPantalla)) return
+        // hz:f0b1dac7:D1 (founder «A», 11-dic): el cierre en $0.00 va en vivo al SERVIDOR, nunca por la cola.
+        if (cierreEnCero) {
+            cerrarEnCeroEnVivo(vId, session, tableSession.epoch, cuentaDeLaPantalla)
+            return
+        }
 
         // 🧾 Capturado ANTES de mutar el estado: [onPaymentCompleted] (más abajo)
         // recalcula `remaining`, así que "¿este cobro salda la cuenta?" solo se
@@ -1027,10 +1074,9 @@ class TableCheckoutViewModel @Inject constructor(
                             isProcessingCash = false,
                             // D9: la propina ya se cobró con ESTE pago; la siguiente parte de la cuenta no la repite.
                             tipAmount = BigDecimal.ZERO,
-                            notice = if (outcome.queued) {
-                                "Sin conexión — cobro guardado; se sincronizará solo"
-                            } else {
-                                "Cobro registrado"
+                            notice = when {
+                                outcome.queued -> "Sin conexión — cobro guardado; se sincronizará solo"
+                                else -> "Cobro registrado"
                             },
                             // 🧾 Receipt: on EVERY cash payment (queued or not) — closes
                             // the asymmetry with TARJETA (which already ends on
@@ -1100,6 +1146,107 @@ class TableCheckoutViewModel @Inject constructor(
             )
         }
         }
+    }
+
+    /**
+     * hz:f0b1dac7:D1 (founder «A», 11-dic): cierra en $0.00 una cuenta regalada completa EN VIVO y sin la cola, como el efectivo en
+     * línea de ANDROID. Sale sólo con la cuenta releída y la MISMA que vio la cajera (sin propina: sería un cobro, Codex r1 #3). Si el
+     * SERVIDOR no contesta, nada queda guardado: el aviso pide tocar otra vez, y el reintento vuelve a leer la cuenta (Codex r4 #1:
+     * pudo llegar otra ronda). Sin cambios, sale con la MISMA llave. Si la ve ya cerrada (por este intento o por otro aparato) dice «Esta
+     * cuenta ya está cerrada.» sin volver a mandar nada (Codex r5 #2). Va con la caja abierta de esta terminal: si el SERVIDOR ya la
+     * cerró, la venta queda aparte, nunca en otro turno (Codex r5 #3).
+     */
+    private fun cerrarEnCeroEnVivo(vId: String, session: TableSession.Active, epocaAlTocar: Long, cuentaDeLaPantalla: OrderDetail? = null) {
+        _state.update { it.copy(isProcessingCash = true, errorMessage = null, avisoDelCobro = null) }
+        cobrosIniciados++
+        viewModelScope.launch {
+            fila.withLock {
+                val llavePendiente = cierreSinRespuesta?.takeIf { it.orderId == session.orderId }?.llave
+                val motivo = motivoParaNoCobrar(vId, session, BigDecimal.ZERO)
+                if (motivo != null) {
+                    _state.update { it.copy(isProcessingCash = false, errorMessage = motivo) }
+                    alTerminarElCobro()
+                    return@launch
+                }
+                // Codex r7 #2: contra la lista que vio la cajera (la de su pantalla), no contra la que una relectura ya trajo.
+                val cambio = cuentaCambioAntesDeCobrar(vId, session, BigDecimal.ZERO, BigDecimal.ZERO, epocaAlTocar, cuentaDeLaPantalla)
+                if (cambio != null) {
+                    // Codex r4 #1 / r5 #2: cambió, se anuló o ya está cerrada: la llave del intento sin respuesta ya no vale. Cerrada con una
+                    // llave pendiente puede ser por ESTE intento: el texto no culpa a otro aparato.
+                    // Codex r6 #3: sin red o sin relectura no se sabe nada nuevo: la llave sigue.
+                    if (cambio in CUENTA_YA_NO_ES_LA_MISMA) cierreSinRespuesta = null
+                    // Codex r7 #3: con un envío sin respuesta, una relectura fallida no puede decir «no se cerró» (pudo cerrarse).
+                    val aviso = when {
+                        llavePendiente != null && cambio == CUENTA_COBRADA_EN_OTRO_APARATO -> TablesRepository.CUENTA_YA_CERRADA
+                        llavePendiente != null && cambio == CIERRE_SIN_CONFIRMAR -> TablesRepository.CIERRE_SIN_RESPUESTA
+                        else -> cambio
+                    }
+                    _state.update { it.copy(isProcessingCash = false, avisoDelCobro = aviso) }
+                    if (cambio == SALISTE_DE_LA_CUENTA) releerAlTerminarElCobro = false else alTerminarElCobro()
+                    return@launch
+                }
+                val caja = shiftRepository.cajaParaCerrarEnVivo(vId).getOrElse { e ->
+                    _state.update { it.copy(isProcessingCash = false, errorMessage = e.message) }
+                    alTerminarElCobro()
+                    return@launch
+                }
+                val llave = llavePendiente ?: UUID.randomUUID().toString()
+                // Codex r8 #2: la lista que se validó (la de la pantalla), no la que una relectura trajo después.
+                val renglones = (cuentaDeLaPantalla ?: _state.value.check)?.renglones()
+                cierreSinRespuesta = null
+                repository.cerrarEnCero(vId, session.orderId, llave, caja).fold(
+                    onSuccess = { outcome ->
+                        _state.update {
+                            it.copy(
+                                isProcessingCash = false,
+                                tipAmount = BigDecimal.ZERO,
+                                notice = "Cuenta cerrada",
+                                cashReceipt = CashReceiptSummary(
+                                    amount = BigDecimal.ZERO,
+                                    tipAmount = BigDecimal.ZERO,
+                                    totalAmount = BigDecimal.ZERO,
+                                    orderNumber = outcome.orderNumber ?: session.orderNumber,
+                                    receiptUrl = outcome.receiptUrl,
+                                    autofacturaAvailable = outcome.autofacturaAvailable,
+                                    queued = false,
+                                    isSettlingPayment = true,
+                                ),
+                            )
+                        }
+                        onPaymentCompleted(BigDecimal.ZERO)
+                        alTerminarElCobro()
+                    },
+                    onFailure = { e ->
+                        if (e is CancellationException) throw e
+                        val sinRespuesta = e is TablesRepository.CierreSinRespuestaException
+                        if (sinRespuesta) cierreSinRespuesta = CierreSinRespuesta(session.orderId, llave, renglones)
+                        val aviso = e.message?.takeIf { it.isNotBlank() } ?: TablesRepository.CIERRE_SIN_RESPUESTA
+                        _state.update { it.copy(isProcessingCash = false, avisoDelCobro = aviso) }
+                        alTerminarElCobro()
+                        // Un rechazo (la cuenta debe, ya se cerró, es de otro) se ve al releer; sin respuesta, el botón queda para reintentar.
+                        if (!sinRespuesta) loadCheck()
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * hz:f0b1dac7:D1 (Codex r5 #1/#2): una relectura (sola o de un toque) de la cuenta de un cierre en $0.00 sin respuesta. Cerrada
+     * (por ese intento o por otro aparato), anulada o con otros productos: la llave se tira y el aviso que pedía tocar otra vez se
+     * cambia por lo que pasó (el botón pudo desaparecer). Sin cambios, todo sigue igual.
+     */
+    private fun revisarCierreSinRespuesta(orderId: String, detail: OrderDetail) {
+        val pendiente = cierreSinRespuesta?.takeIf { it.orderId == orderId } ?: return
+        val aviso = when {
+            detail.anulada() -> CUENTA_ANULADA_EN_OTRO_APARATO
+            detail.cobrada() -> TablesRepository.CUENTA_YA_CERRADA
+            // Codex r6 #1: también si ya no está en $0.00 (quitaron el descuento) aunque los renglones sean los mismos.
+            detail.renglones() != pendiente.renglones || !detail.regaladaCompleta() -> CUENTA_CAMBIO_ANTES_DE_CERRAR
+            else -> return
+        }
+        cierreSinRespuesta = null
+        _state.update { if (it.avisoDelCobro == null || it.avisoDelCobro in AVISOS_DE_REINTENTAR) it.copy(avisoDelCobro = aviso) else it }
     }
 
     /**
@@ -1561,6 +1708,9 @@ internal const val MAX_RELECTURAS = 24
 /** D49: lo más que el efectivo espera la relectura de la cuenta antes de cobrar con lo último que vio. */
 internal const val RELECTURA_ANTES_DE_COBRAR_MS = 3_000L
 
+/** hz:f0b1dac7:D1 (Codex r3 #5): el cierre en $0.00 no sale sin la relectura; con red lenta la espera, hasta casi el tope de la red. */
+internal const val RELECTURA_ANTES_DE_CERRAR_MS = 20_000L
+
 internal const val CUENTA_ANULADA_EN_OTRO_APARATO = "Esta cuenta se anuló en otro aparato: no se cobró."
 internal const val CUENTA_COBRADA_EN_OTRO_APARATO = "Esta cuenta ya se cobró en otro aparato: no se cobró otra vez."
 internal const val SALISTE_DE_LA_CUENTA = "Saliste de la cuenta antes de cobrar: no se cobró."
@@ -1569,6 +1719,27 @@ internal const val OTRO_COBRO_EN_CURSO =
 
 /** D49: anulada en el SERVIDOR (conserva sus importes). */
 internal fun OrderDetail.anulada(): Boolean = status == "CANCELLED" || status == "DELETED"
+
+/**
+ * hz:f0b1dac7:D1: una cuenta con productos cuyo TOTAL es $0.00 (una cortesía o un descuento se la comieron toda), sin cobrar ni anular.
+ * Es el TOTAL, no lo que falta (Codex r1 #2): un saldo apartado por otro cobro en curso, o una cuenta ya pagada, también dejan lo que
+ * falta en 0 sin estar regaladas. Igual que Mesas de ANDROID (`totalDelCheque == 0`).
+ */
+internal fun OrderDetail.regaladaCompleta(): Boolean =
+    items.isNotEmpty() && total.signum() == 0 && !anulada() && !cobrada()
+
+/** hz:f0b1dac7:D1: lo que la cajera vio (renglón y cantidad), para no cerrar una ronda que llegó después. */
+private fun OrderDetail.renglones(): List<Pair<String, Int>> = items.map { it.id to it.quantity }.sortedBy { it.first }
+
+internal const val CIERRE_SIN_CONFIRMAR = "No se pudo confirmar la cuenta con el servidor: no se cerró. Intenta de nuevo."
+internal const val CUENTA_CAMBIO_ANTES_DE_CERRAR = "La cuenta cambió: revísala antes de cerrarla. No se cerró."
+
+/** hz:f0b1dac7:D1 (Codex r6 #3): la relectura dice que la cuenta del cierre sin respuesta ya no es la misma: su llave ya no vale. */
+private val CUENTA_YA_NO_ES_LA_MISMA = setOf(CUENTA_CAMBIO_ANTES_DE_CERRAR, CUENTA_ANULADA_EN_OTRO_APARATO, CUENTA_COBRADA_EN_OTRO_APARATO)
+
+/** hz:f0b1dac7:D1 (Codex r6 #2): los avisos que piden tocar otra vez; una relectura que sabe en qué quedó los reemplaza. */
+private val AVISOS_DE_REINTENTAR = setOf(TablesRepository.CIERRE_SIN_RESPUESTA, CIERRE_SIN_CONFIRMAR, CUENTA_EN_CERO_SIN_RED)
+internal const val CUENTA_EN_CERO_SIN_RED = "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión."
 
 /** D49: ya cobrada por completo. */
 internal fun OrderDetail.cobrada(): Boolean = paymentStatus == "PAID" || status == "COMPLETED"

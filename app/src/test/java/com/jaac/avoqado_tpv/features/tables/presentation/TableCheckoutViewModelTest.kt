@@ -294,14 +294,16 @@ class TableCheckoutViewModelTest {
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
         val viewModel = createViewModel()
         assertThat(viewModel.state.value.cierraEnCero).isTrue()
-        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, any(), any()) } returns
-            Result.success(TablesRepository.PayCashOutcome(paymentId = "pay-0", orderNumber = "A-1", queued = false))
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any()) } returns cierreRegistrado()
         coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
 
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
 
-        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, any(), any()) }
+        // Founder «A» (11-dic): en vivo, nunca por la cola.
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any()) }
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { repository.clearTable(venueId, "mesa-1", "orden-1", false) }
+        assertThat(viewModel.state.value.notice).isEqualTo("Cuenta cerrada")
         assertThat(viewModel.state.value.tableReleased).isTrue()
         assertThat(viewModel.state.value.error).isNull()
         viewModel.viewModelScope.cancel()
@@ -315,13 +317,14 @@ class TableCheckoutViewModelTest {
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
         val viewModel = createViewModel()
         viewModel.setTip(BigDecimal("50.00"))
-        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, BigDecimal.ZERO, any()) } returns
-            Result.success(TablesRepository.PayCashOutcome(paymentId = "pay-0", orderNumber = "A-1", queued = false))
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any()) } returns cierreRegistrado()
         coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
 
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
 
-        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal.ZERO, BigDecimal.ZERO, any()) }
+        // El cierre no lleva propina (su cuerpo es 0 y 0) y el recibo tampoco la enseña.
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any()) }
+        assertThat(viewModel.state.value.cashReceipt?.totalAmount).isEqualTo(BigDecimal.ZERO)
         viewModel.viewModelScope.cancel()
     }
 
@@ -337,6 +340,7 @@ class TableCheckoutViewModelTest {
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
 
         coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.cerrarEnCero(any(), any(), any()) }
         assertThat(viewModel.state.value.error).isEqualTo(CUENTA_EN_CERO_SIN_RED)
         viewModel.viewModelScope.cancel()
     }
@@ -356,7 +360,7 @@ class TableCheckoutViewModelTest {
 
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
 
-        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.cerrarEnCero(any(), any(), any()) }
         assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CIERRE_SIN_CONFIRMAR)
         assertThat(viewModel.state.value.tableReleased).isFalse()
         viewModel.viewModelScope.cancel()
@@ -370,9 +374,93 @@ class TableCheckoutViewModelTest {
 
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
 
-        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.cerrarEnCero(any(), any(), any()) }
         assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CUENTA_CAMBIO_ANTES_DE_CERRAR)
         assertThat(viewModel.state.value.check?.items?.map { it.id }).containsExactly("item-1", "item-2")
+        viewModel.viewModelScope.cancel()
+    }
+
+    private fun cierreRegistrado() = Result.success(TablesRepository.PayCashOutcome(paymentId = "pay-0", orderNumber = "A-1", queued = false))
+
+    @Test
+    fun D1_codex_r3_2_sin_respuesta_no_se_cierra_y_el_reintento_lleva_la_misma_llave_sin_releer() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns regaladaCon("item-1")
+        val llaves = mutableListOf<String>()
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", capture(llaves)) } returnsMany listOf(
+            Result.failure(TablesRepository.CierreSinRespuestaException()),
+            cierreRegistrado(),
+        )
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TablesRepository.CIERRE_SIN_RESPUESTA)
+        assertThat(viewModel.state.value.tableReleased).isFalse()
+        assertThat(viewModel.state.value.cierraEnCero).isTrue() // el botón sigue para reintentar
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") } // la carga y la relectura del primer toque
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        assertThat(llaves).hasSize(2)
+        assertThat(llaves[1]).isEqualTo(llaves[0])
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") } // el reintento no relee (vería su propio cierre)
+        assertThat(viewModel.state.value.tableReleased).isTrue()
+        assertThat(viewModel.state.value.notice).isEqualTo("Cuenta cerrada")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r3_2_un_rechazo_del_servidor_se_dice_y_se_relee_la_cuenta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns regaladaCon("item-1")
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any()) } returns
+            Result.failure(TablesRepository.PayCashRejectedException("Esta cuenta debe 45.00. No se cerró.", null))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("Esta cuenta debe 45.00. No se cerró.")
+        assertThat(viewModel.state.value.tableReleased).isFalse()
+        coVerify(exactly = 3) { repository.getOrder(venueId, "orden-1") } // carga, relectura y la de después del rechazo
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r3_3_con_el_servidor_mudo_el_cierre_espera_como_sin_red() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns regaladaCon("item-1")
+        val viewModel = createViewModel()
+        letrero.setServerConnected(false) // Wi‑Fi conectado, el SERVIDOR no contesta
+
+        assertThat(viewModel.state.value.cierreEnCeroEsperaPor).isEqualTo(CUENTA_EN_CERO_SIN_RED)
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 0) { repository.cerrarEnCero(any(), any(), any()) }
+        assertThat(viewModel.state.value.error).isEqualTo(CUENTA_EN_CERO_SIN_RED)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r3_5_con_red_lenta_el_cierre_espera_la_relectura_y_cierra() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            lecturas++
+            if (lecturas == 2) kotlinx.coroutines.delay(8_000)
+            regaladaCon("item-1")
+        }
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any()) } returns cierreRegistrado()
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+        testScheduler.advanceTimeBy(8_001)
+        testScheduler.runCurrent()
+
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
         viewModel.viewModelScope.cancel()
     }
 

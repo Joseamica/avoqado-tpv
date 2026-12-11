@@ -81,6 +81,7 @@ import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
@@ -460,6 +461,12 @@ private fun TableCheckoutScreenContent(
                                 fullWidth = true,
                             )
                         }
+                    }
+
+                    // hz:f0b1dac7:D1 (Codex r3 #4): lo que se va a cerrar se ve aquí; si la cuenta cambió, aquí se revisa.
+                    val regalados = check?.items.orEmpty()
+                    if (state.cierraEnCero) {
+                        items(regalados, key = { "regalado-${it.id}" }) { item -> ProductoRegalado(item) }
                     }
 
                     // hz:f0b1dac7:D1 (Codex r2 #4): una cuenta en $0.00 se cierra entera; no hay nada que dividir.
@@ -850,6 +857,24 @@ private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle
     }
 }
 
+/** hz:f0b1dac7:D1: un renglón de la cuenta regalada, sólo para verlo antes de cerrar. */
+@Composable
+private fun ProductoRegalado(item: OrderDetailItem) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${item.quantity}× ${item.productName ?: "Artículo"}",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(text = moneyDisplay(item.total), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable
 private fun OfflineCardNotice(reason: String?) {
     Row(
@@ -882,6 +907,15 @@ internal fun montoDelBotonEfectivo(
     chargeableAmount: BigDecimal,
     cashSupportsThisSplit: Boolean,
 ): BigDecimal? = chargeableAmount.takeIf { cashSupportsThisSplit && !(state.check == null && state.efectivoBloqueadoPor != null) }
+
+/**
+ * hz:f0b1dac7:D1 (Codex r3 #3): sin red, el pie ya dice «ciérrala cuando vuelva la conexión»; el aviso de que la red falló a medio
+ * cierre no se enseña encima (eran dos avisos a la vez). Reintentar más tarde es seguro: el cierre lleva la misma llave.
+ */
+internal fun avisoDelCobroVisible(state: TableCheckoutState): String? = state.avisoDelCobro?.takeUnless {
+    state.cierraEnCero && state.cierreEnCeroEsperaPor != null &&
+        (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA)
+}
 
 /** Lo que el pie enseña arriba de los botones: el [aviso] (con «Reintentar» si [puedeReintentar]) y la [razonDeLaTarjeta]. */
 internal data class AvisosDelPie(
@@ -959,7 +993,7 @@ private fun CheckoutBottomBar(
         HorizontalDivider()
         // D19: el desenlace de un cobro en efectivo que no entró. En el pie y no en un aviso pasajero: se queda hasta «Entendido»
         // (Codex r4 #3: con tiempo, se agotaba debajo del bloqueo remoto sin verse) y no tapa los demás avisos (Codex r5 #2).
-        state.avisoDelCobro?.let { avisoDelCobro ->
+        avisoDelCobroVisible(state)?.let { avisoDelCobro ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1156,7 +1190,6 @@ private fun CheckoutChargeButton(
 internal fun tituloDelRecibo(receipt: CashReceiptSummary): String {
     val cierre = receipt.totalAmount.signum() == 0
     return when {
-        cierre && receipt.queued -> "Cierre guardado"
         cierre -> "Cuenta cerrada"
         receipt.queued -> "Cobro guardado"
         else -> "Cobro registrado"

@@ -33,7 +33,7 @@ class TablesRepositoryReadsTest {
     private val outbox = mockk<SyncOutbox>() // nunca se toca en lecturas
     /** `tables:pay-any` — irrelevante para estos tests; el default niega el override. */
     private val permissions = mockk<PermissionsRepository>(relaxed = true)  // relaxed → hasPermission = false
-    private val repo = TablesRepository(api, outbox, permissions)
+    private val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
 
     private val venueId = "venue-1"
 

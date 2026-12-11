@@ -7,6 +7,8 @@ import com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
 import com.jaac.avoqado_tpv.core.data.network.variantes.datosDeFamiliaDeDto
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.tables.data.api.CierreEnCeroApi
+import com.jaac.avoqado_tpv.features.tables.data.api.CierreEnCeroRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
@@ -88,6 +90,8 @@ class TablesRepository @Inject constructor(
      * que se desincroniza sola en cuanto el venue use un Permission Set.
      */
     private val permissionsRepository: PermissionsRepository,
+    /** hz:f0b1dac7:D1: el cierre en $0.00 en vivo ([cerrarEnCero]). */
+    private val cierreEnCeroApi: CierreEnCeroApi,
 ) {
     private val gson = Gson()
 
@@ -1756,6 +1760,47 @@ class TablesRepository @Inject constructor(
         val autofacturaAvailable: Boolean = false,
     )
 
+    /**
+     * hz:f0b1dac7:D1 (founder «A», 11-dic): cierra EN VIVO una cuenta regalada completa con un efectivo de $0.00, sin la cola (ver
+     * [CierreEnCeroApi]). Nada se guarda en la terminal: o el SERVIDOR contesta, o no se cerró.
+     * - 2xx → cerrada (`queued = false`).
+     * - 4xx → [PayCashRejectedException] con el texto del SERVIDOR («Esta cuenta debe…», la mesa es de otro…).
+     * - Sin respuesta o 5xx → [CierreSinRespuestaException]: pudo cerrarse; reintentar con la MISMA [llave] devuelve ese cierre, nunca otro.
+     */
+    suspend fun cerrarEnCero(venueId: String, orderId: String, llave: String): Result<PayCashOutcome> = try {
+        val response = cierreEnCeroApi.cerrar(venueId, orderId, CierreEnCeroRequest(idempotencyKey = llave))
+        when {
+            response.isSuccessful -> {
+                val pago = response.body()?.jsonObjectOrNull("payment")
+                val recibo = pago?.jsonObjectOrNull("digitalReceipt")
+                Result.success(
+                    PayCashOutcome(
+                        paymentId = pago?.stringOrNull("paymentId"),
+                        orderNumber = pago?.stringOrNull("orderNumber"),
+                        queued = false,
+                        receiptUrl = recibo?.stringOrNull("receiptUrl"),
+                        autofacturaAvailable = recibo?.booleanOrNull("autofacturaAvailable") ?: false,
+                    ),
+                )
+            }
+            response.code() >= 500 -> Result.failure(CierreSinRespuestaException())
+            else -> {
+                val texto = parseBackendErrorMessage(response.errorBody()?.string(), "El sistema no aceptó el cierre (${response.code()})")
+                // El SERVIDOR lo dice en inglés cuando otra caja ya la cobró.
+                val legible = if (texto.contains("already paid", ignoreCase = true)) CUENTA_YA_CERRADA else "$texto No se cerró."
+                Result.failure(PayCashRejectedException(legible, null))
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] Cierre en \$0.00 sin respuesta (venue=%s, order=%s)", venueId, orderId)
+        Result.failure(CierreSinRespuestaException())
+    }
+
+    /** hz:f0b1dac7:D1: el cierre en $0.00 salió y no volvió respuesta: pudo entrar. Se reintenta con la misma llave. */
+    class CierreSinRespuestaException : Exception(CIERRE_SIN_RESPUESTA)
+
     /** Rechazo de NEGOCIO de un `PAY_CASH` (ack `REJECTED`) — no es HTTP, viaja dentro de un 200 de `sync/intents`. */
     class PayCashRejectedException(message: String, val errorCode: String?) : Exception(message)
 
@@ -1817,6 +1862,9 @@ class TablesRepository @Inject constructor(
             "No se pudo confirmar este cobro. NO lo vuelvas a cobrar: revisa la cuenta en un momento (si ya quedó en $0, sal con la flecha). La propina se quitó para no cobrarla dos veces."
 
         /** D19: nada se escribió y no hay otra razón que decir. */
+        /** hz:f0b1dac7:D1. */
+        const val CIERRE_SIN_RESPUESTA = "El servidor no contestó. Toca «Cerrar cuenta (\$0.00)» otra vez: no se cierra dos veces."
+        const val CUENTA_YA_CERRADA = "Esta cuenta ya está cerrada."
         const val COBRO_NO_GUARDADO = "No se pudo guardar el cobro en esta terminal: no se cobró. Intenta otra vez."
 
         /** D19: el SERVIDOR rechazó sin texto (su acuse repetido sólo trae el código). */

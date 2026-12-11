@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -73,6 +75,8 @@ class TableOrderViewModel @Inject constructor(
     private val saldoDeMesaSinRed: SaldoDeMesaSinRed,
     /** D1 (hz:163ad26c:D1): los avisos del SERVIDOR sobre ESTA cuenta (otro aparato abona o manda una ronda). */
     private val socketManager: SocketManager,
+    /** hz:f0b1dac7:D1 (Codex r3 #3): si el SERVIDOR contesta (el Wi‑Fi puede estar conectado sin salida). */
+    connectionStateManager: ConnectionStateManager,
 ) : ViewModel() {
     /** La hora que se le enseña al mesero es la del negocio, no el desfase que trae el servidor. */
     val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
@@ -87,6 +91,11 @@ class TableOrderViewModel @Inject constructor(
      */
     private val _isOnline = MutableStateFlow(networkMonitor.isConnected())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    /** hz:f0b1dac7:D1 (Codex r3 #3): la cuenta regalada sólo se cierra si el SERVIDOR contesta, no basta el Wi‑Fi. */
+    val servidorContesta: StateFlow<Boolean> = connectionStateManager.connectionState
+        .map { it.contestaElServidor }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, connectionStateManager.connectionState.value.contestaElServidor)
 
     private val _check = MutableStateFlow<OrderDetail?>(null)
     val check: StateFlow<OrderDetail?> = _check.asStateFlow()

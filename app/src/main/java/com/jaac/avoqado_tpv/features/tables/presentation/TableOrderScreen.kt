@@ -124,6 +124,7 @@ fun TableOrderScreen(
     val compTerminadas by viewModel.compTerminadas.collectAsStateWithLifecycle()
     val isMoving by viewModel.isMoving.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val servidorContesta by viewModel.servidorContesta.collectAsStateWithLifecycle()
     val availableTargetTables by viewModel.availableTargetTables.collectAsStateWithLifecycle()
     val isLoadingTargetTables by viewModel.isLoadingTargetTables.collectAsStateWithLifecycle()
     val targetTablesUnavailable by viewModel.targetTablesUnavailable.collectAsStateWithLifecycle()
@@ -256,7 +257,8 @@ fun TableOrderScreen(
     }
 
     TableOrderScreenContent(
-        isOnline = isOnline,
+        // hz:f0b1dac7:D1 (Codex r3 #3): con el Wi‑Fi conectado sin salida, la cuenta en $0.00 también espera.
+        isOnline = isOnline && servidorContesta,
         zonaDelNegocio = viewModel.zonaDelNegocio,
         modifier = modifier,
         session = activeSession,

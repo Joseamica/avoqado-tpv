@@ -56,7 +56,6 @@ class TableCheckoutCerrarEnCeroTest {
             receiptUrl = null, autofacturaAvailable = false, queued = queued, isSettlingPayment = true,
         )
         assertThat(tituloDelRecibo(recibo("0.00", queued = false))).isEqualTo("Cuenta cerrada")
-        assertThat(tituloDelRecibo(recibo("0.00", queued = true))).isEqualTo("Cierre guardado")
         assertThat(tituloDelRecibo(recibo("45.00", queued = false))).isEqualTo("Cobro registrado")
     }
 
@@ -84,5 +83,26 @@ class TableCheckoutCerrarEnCeroTest {
         assertThat(checkoutButtonVisible(readOnlyForPayment = false, isProvisional = true, checkTotal = BigDecimal.ZERO, regaladaCompleta = true)).isFalse()
         assertThat(regalada.regaladaCompleta()).isTrue()
         assertThat(regalada.copy(items = emptyList()).regaladaCompleta()).isFalse()
+    }
+
+    @Test
+    fun D1_codex_r3_3_sin_red_el_pie_no_repite_el_aviso_de_la_red_caida_a_medio_cierre() {
+        val sinRed = TableCheckoutState(isLoading = false, check = regalada, remaining = BigDecimal.ZERO, isOnline = false)
+        for (aviso in listOf(CIERRE_SIN_CONFIRMAR, com.jaac.avoqado_tpv.features.tables.data.TablesRepository.CIERRE_SIN_RESPUESTA)) {
+            assertThat(avisoDelCobroVisible(sinRed.copy(avisoDelCobro = aviso))).isNull()
+            assertThat(avisoDelCobroVisible(sinRed.copy(avisoDelCobro = aviso, isOnline = true))).isEqualTo(aviso)
+        }
+        assertThat(avisosDelPie(sinRed, cardSupportsThisSplit = true).aviso).isEqualTo(CUENTA_EN_CERO_SIN_RED)
+        // Otro aviso (un rechazo) sí se queda aunque no haya red.
+        assertThat(avisoDelCobroVisible(sinRed.copy(avisoDelCobro = "Esta cuenta ya está cerrada."))).isEqualTo("Esta cuenta ya está cerrada.")
+    }
+
+    @Test
+    fun D1_codex_r3_3_con_el_servidor_mudo_el_cierre_espera() {
+        val state = TableCheckoutState(isLoading = false, check = regalada, remaining = BigDecimal.ZERO, servidorContesta = false)
+        assertThat(state.cierreEnCeroEsperaPor).isEqualTo(CUENTA_EN_CERO_SIN_RED)
+        val wifiSinSalida = com.jaac.avoqado_tpv.core.util.ConnectionState(wifiSinSalida = com.jaac.avoqado_tpv.core.util.EstadoWifiSinSalida.DETECTADO)
+        assertThat(wifiSinSalida.contestaElServidor).isFalse()
+        assertThat(com.jaac.avoqado_tpv.core.util.ConnectionState().contestaElServidor).isTrue()
     }
 }

@@ -70,7 +70,7 @@ class TablesRepositoryOfflineTest {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         coEvery { outbox.discardPending(any()) } returns Unit
-        repo = TablesRepository(api, outbox, permissions)
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
     }
 
     // region — write-ahead: el intent SIEMPRE se escribe ANTES del intento online

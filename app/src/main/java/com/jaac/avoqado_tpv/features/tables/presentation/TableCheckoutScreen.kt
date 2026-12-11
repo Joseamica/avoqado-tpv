@@ -914,7 +914,8 @@ internal fun montoDelBotonEfectivo(
  */
 internal fun avisoDelCobroVisible(state: TableCheckoutState): String? = state.avisoDelCobro?.takeUnless {
     state.cierraEnCero && state.cierreEnCeroEsperaPor != null &&
-        (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA)
+        // Codex r4 #4: tampoco una copia del mismo aviso sin red (si la red se cae entre el toque y la relectura).
+        (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA || it == CUENTA_EN_CERO_SIN_RED)
 }
 
 /** Lo que el pie enseña arriba de los botones: el [aviso] (con «Reintentar» si [puedeReintentar]) y la [razonDeLaTarjeta]. */

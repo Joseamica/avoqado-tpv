@@ -88,7 +88,8 @@ class TableCheckoutCerrarEnCeroTest {
     @Test
     fun D1_codex_r3_3_sin_red_el_pie_no_repite_el_aviso_de_la_red_caida_a_medio_cierre() {
         val sinRed = TableCheckoutState(isLoading = false, check = regalada, remaining = BigDecimal.ZERO, isOnline = false)
-        for (aviso in listOf(CIERRE_SIN_CONFIRMAR, com.jaac.avoqado_tpv.features.tables.data.TablesRepository.CIERRE_SIN_RESPUESTA)) {
+        // Codex r4 #4: también una copia del propio aviso sin red (la red cayó entre el toque y la relectura).
+        for (aviso in listOf(CIERRE_SIN_CONFIRMAR, com.jaac.avoqado_tpv.features.tables.data.TablesRepository.CIERRE_SIN_RESPUESTA, CUENTA_EN_CERO_SIN_RED)) {
             assertThat(avisoDelCobroVisible(sinRed.copy(avisoDelCobro = aviso))).isNull()
             assertThat(avisoDelCobroVisible(sinRed.copy(avisoDelCobro = aviso, isOnline = true))).isEqualTo(aviso)
         }

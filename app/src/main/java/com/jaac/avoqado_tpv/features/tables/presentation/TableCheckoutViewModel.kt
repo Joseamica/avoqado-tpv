@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
@@ -363,6 +364,8 @@ class TableCheckoutViewModel @Inject constructor(
     private val connectionStateManager: ConnectionStateManager,
     /** D9 (Codex r1 de la unión): dinero de TARJETA de esta cuenta que el SERVIDOR todavía no confirma. */
     private val dineroDeTarjeta: DineroDeTarjetaDeLaCuenta,
+    /** hz:f0b1dac7:D1 (Codex r4 #3): el cierre en $0.00 en vivo sólo con la caja abierta y confirmada por el SERVIDOR. */
+    private val shiftRepository: ShiftRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TableCheckoutState())
@@ -573,6 +576,9 @@ class TableCheckoutViewModel @Inject constructor(
                             revisandoSaldo = if (confirmaElSaldo) false else it.revisandoSaldo,
                         )
                     }
+                    // hz:f0b1dac7:D1 (Codex r4 #2): el cierre en $0.00 que no tuvo respuesta sí entró (la cuenta ya se ve cerrada):
+                    // se pide otra vez con la MISMA llave para enseñar su recibo; el botón ya no está para tocarlo.
+                    if (cierreSinRespuesta?.first == session.orderId && detail.cobrada()) cerrarEnCeroEnVivo(vId, session, epocaDeLaLectura)
                     // D86 (Codex r1 #4): con algo propio sin subir, se vuelve a leer sola hasta que suba (no se queda trabada).
                     if (pendiente != null) {
                         programarRelectura()
@@ -1143,8 +1149,9 @@ class TableCheckoutViewModel @Inject constructor(
     /**
      * hz:f0b1dac7:D1 (founder «A», 11-dic): cierra en $0.00 una cuenta regalada completa EN VIVO y sin la cola, como el efectivo en
      * línea de ANDROID. Sale sólo con la cuenta releída y la MISMA que vio la cajera (sin propina: sería un cobro, Codex r1 #3). Si el
-     * SERVIDOR no contesta, nada queda guardado: el aviso pide tocar otra vez, y el reintento va directo con la MISMA llave (si el
-     * primero sí entró, el SERVIDOR devuelve ese cierre; releer vería la cuenta ya cerrada por él mismo).
+     * SERVIDOR no contesta, nada queda guardado: el aviso pide tocar otra vez, y el reintento vuelve a leer la cuenta (Codex r4 #1:
+     * pudo llegar otra ronda). Si la ve ya cerrada, manda la MISMA llave: si el primero sí entró, el SERVIDOR devuelve ese cierre y la
+     * cajera ve su recibo (Codex r4 #2); si la cerró otro, contesta «ya está cerrada». Si cambió, la llave se tira.
      */
     private fun cerrarEnCeroEnVivo(vId: String, session: TableSession.Active, epocaAlTocar: Long) {
         _state.update { it.copy(isProcessingCash = true, errorMessage = null, avisoDelCobro = null) }
@@ -1152,17 +1159,26 @@ class TableCheckoutViewModel @Inject constructor(
         viewModelScope.launch {
             fila.withLock {
                 val llavePendiente = cierreSinRespuesta?.takeIf { it.first == session.orderId }?.second
-                if (llavePendiente == null) {
-                    val motivo = motivoParaNoCobrar(vId, session, BigDecimal.ZERO)
-                    if (motivo != null) {
-                        _state.update { it.copy(isProcessingCash = false, errorMessage = motivo) }
+                val motivo = motivoParaNoCobrar(vId, session, BigDecimal.ZERO)
+                if (motivo != null) {
+                    _state.update { it.copy(isProcessingCash = false, errorMessage = motivo) }
+                    alTerminarElCobro()
+                    return@launch
+                }
+                val cambio = cuentaCambioAntesDeCobrar(vId, session, BigDecimal.ZERO, BigDecimal.ZERO, epocaAlTocar)
+                // Codex r4 #2: ya cerrada con una llave sin respuesta = puede ser la nuestra; la MISMA llave lo dice sin cerrar dos veces.
+                val recuperar = llavePendiente != null && cambio == CUENTA_COBRADA_EN_OTRO_APARATO
+                if (cambio != null && !recuperar) {
+                    // Codex r4 #1: la cuenta abierta cambió (o se anuló): el primer intento no la cerró y su llave ya no vale.
+                    if (cambio == CUENTA_CAMBIO_ANTES_DE_CERRAR || cambio == CUENTA_ANULADA_EN_OTRO_APARATO) cierreSinRespuesta = null
+                    _state.update { it.copy(isProcessingCash = false, avisoDelCobro = cambio) }
+                    if (cambio == SALISTE_DE_LA_CUENTA) releerAlTerminarElCobro = false else alTerminarElCobro()
+                    return@launch
+                }
+                if (!recuperar) {
+                    shiftRepository.motivoParaCerrarEnVivo(vId)?.let { caja ->
+                        _state.update { it.copy(isProcessingCash = false, errorMessage = caja) }
                         alTerminarElCobro()
-                        return@launch
-                    }
-                    val cambio = cuentaCambioAntesDeCobrar(vId, session, BigDecimal.ZERO, BigDecimal.ZERO, epocaAlTocar)
-                    if (cambio != null) {
-                        _state.update { it.copy(isProcessingCash = false, avisoDelCobro = cambio) }
-                        if (cambio == SALISTE_DE_LA_CUENTA) releerAlTerminarElCobro = false else alTerminarElCobro()
                         return@launch
                     }
                 }

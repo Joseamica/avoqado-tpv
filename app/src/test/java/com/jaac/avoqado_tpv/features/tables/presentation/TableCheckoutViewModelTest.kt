@@ -72,6 +72,10 @@ class TableCheckoutViewModelTest {
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
+    /** hz:f0b1dac7:D1: la caja está abierta y confirmada (el cierre en $0.00 la revisa). */
+    private val caja = mockk<com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository> {
+        io.mockk.coEvery { motivoParaCerrarEnVivo(any()) } returns null
+    }
     private val cambiosDeLaCola = kotlinx.coroutines.flow.MutableStateFlow(0)
     private lateinit var tableSession: TableSession
     private lateinit var letrero: ConnectionStateManager
@@ -111,6 +115,7 @@ class TableCheckoutViewModelTest {
         saldoDeMesaSinRed = saldo,
         connectionStateManager = letrero,
         dineroDeTarjeta = dineroDeTarjeta,
+        shiftRepository = caja,
     )
 
     // region — el cobro con TARJETA apunta a la orden EXISTENTE, nunca crea una nueva
@@ -382,10 +387,18 @@ class TableCheckoutViewModelTest {
 
     private fun cierreRegistrado() = Result.success(TablesRepository.PayCashOutcome(paymentId = "pay-0", orderNumber = "A-1", queued = false))
 
+    private fun cerradaCon(vararg ids: String): Result<OrderDetail> = Result.success(
+        OrderDetail(
+            id = "orden-1", status = "COMPLETED", paymentStatus = "PAID", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO,
+            items = ids.map { com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = it, total = BigDecimal("45.00")) },
+        ),
+    )
+
     @Test
-    fun D1_codex_r3_2_sin_respuesta_no_se_cierra_y_el_reintento_lleva_la_misma_llave_sin_releer() = runTest {
+    fun D1_codex_r4_2_sin_respuesta_el_reintento_relee_y_si_ya_entro_recupera_ese_cierre_con_la_misma_llave() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
-        coEvery { repository.getOrder(venueId, "orden-1") } returns regaladaCon("item-1")
+        // carga · relectura del primer toque · relectura del reintento (el primer envío sí entró: ya está cerrada)
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(regaladaCon("item-1"), regaladaCon("item-1"), cerradaCon("item-1"))
         val llaves = mutableListOf<String>()
         coEvery { repository.cerrarEnCero(venueId, "orden-1", capture(llaves)) } returnsMany listOf(
             Result.failure(TablesRepository.CierreSinRespuestaException()),
@@ -399,15 +412,85 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TablesRepository.CIERRE_SIN_RESPUESTA)
         assertThat(viewModel.state.value.tableReleased).isFalse()
         assertThat(viewModel.state.value.cierraEnCero).isTrue() // el botón sigue para reintentar
-        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") } // la carga y la relectura del primer toque
 
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
 
         assertThat(llaves).hasSize(2)
         assertThat(llaves[1]).isEqualTo(llaves[0])
-        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") } // el reintento no relee (vería su propio cierre)
+        coVerify(exactly = 3) { repository.getOrder(venueId, "orden-1") }
         assertThat(viewModel.state.value.tableReleased).isTrue()
         assertThat(viewModel.state.value.notice).isEqualTo("Cuenta cerrada")
+        assertThat(viewModel.state.value.cashReceipt).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r4_1_sin_respuesta_y_luego_otra_ronda_el_reintento_no_la_cierra_y_la_llave_se_tira() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(
+            regaladaCon("item-1"), regaladaCon("item-1"), regaladaCon("item-1", "item-2"), regaladaCon("item-1", "item-2"),
+        )
+        val llaves = mutableListOf<String>()
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", capture(llaves)) } returnsMany listOf(
+            Result.failure(TablesRepository.CierreSinRespuestaException()),
+            cierreRegistrado(),
+        )
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // llegó otra ronda (también regalada)
+
+        assertThat(llaves).hasSize(1)
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CUENTA_CAMBIO_ANTES_DE_CERRAR)
+        assertThat(viewModel.state.value.check?.items?.map { it.id }).containsExactly("item-1", "item-2")
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // la cajera ya la vio
+
+        assertThat(llaves).hasSize(2)
+        assertThat(llaves[1]).isNotEqualTo(llaves[0])
+        assertThat(viewModel.state.value.notice).isEqualTo("Cuenta cerrada")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r4_2_una_relectura_sola_que_ve_cerrado_el_cierre_sin_respuesta_lo_recupera_sin_tocar_nada() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(
+            regaladaCon("item-1"), regaladaCon("item-1"), cerradaCon("item-1"), cerradaCon("item-1"),
+        )
+        val llaves = mutableListOf<String>()
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", capture(llaves)) } returnsMany listOf(
+            Result.failure(TablesRepository.CierreSinRespuestaException()),
+            cierreRegistrado(),
+        )
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+        cambiosDeLaCola.value = cambiosDeLaCola.value + 1 // la cola de la sucursal cambió: la pantalla relee sola
+        testDispatcher.scheduler.advanceTimeBy(com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+
+        assertThat(llaves).hasSize(2)
+        assertThat(llaves[1]).isEqualTo(llaves[0])
+        assertThat(viewModel.state.value.notice).isEqualTo("Cuenta cerrada")
+        assertThat(viewModel.state.value.tableReleased).isTrue()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r4_3_con_la_caja_sin_confirmar_en_el_servidor_el_cierre_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns regaladaCon("item-1")
+        coEvery { caja.motivoParaCerrarEnVivo(venueId) } returns com.jaac.avoqado_tpv.features.shift.data.repository.CAJA_SE_ESTA_ABRIENDO
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 0) { repository.cerrarEnCero(any(), any(), any()) }
+        assertThat(viewModel.state.value.error).isEqualTo(com.jaac.avoqado_tpv.features.shift.data.repository.CAJA_SE_ESTA_ABRIENDO)
+        assertThat(viewModel.state.value.isProcessingCash).isFalse()
         viewModel.viewModelScope.cancel()
     }
 

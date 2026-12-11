@@ -45,6 +45,10 @@ class TableCheckoutSesionNoQuedaPegadaTest {
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
+    /** hz:f0b1dac7:D1: la caja está abierta y confirmada (el cierre en $0.00 la revisa). */
+    private val caja = mockk<com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository> {
+        io.mockk.coEvery { motivoParaCerrarEnVivo(any()) } returns null
+    }
     private lateinit var tableSession: TableSession
     private val venueId = "venue-1"
 
@@ -77,6 +81,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         saldoDeMesaSinRed = SaldoDeMesaSinRed(syncOutbox),
         connectionStateManager = ConnectionStateManager(),
         dineroDeTarjeta = dineroDeTarjeta,
+        shiftRepository = caja,
     )
 
     private val porCobrar = Result.success(OrderDetail(id = "b", total = BigDecimal("20.00"), amountLeft = BigDecimal("20.00")))

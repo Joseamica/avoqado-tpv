@@ -490,7 +490,8 @@ class TableCheckoutViewModelTest {
 
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // sin respuesta
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // la relectura falla
-        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CIERRE_SIN_CONFIRMAR)
+        // Codex r7 #3: pudo cerrarse: no dice «no se cerró», pide tocar otra vez.
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TablesRepository.CIERRE_SIN_RESPUESTA)
         viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // la cuenta sigue igual: MISMA llave
 
         assertThat(llaves).hasSize(2)
@@ -500,6 +501,22 @@ class TableCheckoutViewModelTest {
         testDispatcher.scheduler.advanceTimeBy(com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS + 1)
         testDispatcher.scheduler.runCurrent()
         assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TablesRepository.CUENTA_YA_CERRADA)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D1_codex_r7_2_el_boton_viejo_compara_contra_la_lista_que_vio_la_cajera() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        // la pantalla pintó item-1; una relectura ya trajo item-1 + item-2 (también regalada) y aún no se repinta
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(regaladaCon("item-1"), regaladaCon("item-1", "item-2"))
+        coEvery { repository.cerrarEnCero(any(), any(), any(), any()) } returns cierreRegistrado()
+        val viewModel = createViewModel()
+        val pintada = viewModel.state.value.check
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO, cuentaDeLaPantalla = pintada)
+
+        coVerify(exactly = 0) { repository.cerrarEnCero(any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CUENTA_CAMBIO_ANTES_DE_CERRAR)
         viewModel.viewModelScope.cancel()
     }
 

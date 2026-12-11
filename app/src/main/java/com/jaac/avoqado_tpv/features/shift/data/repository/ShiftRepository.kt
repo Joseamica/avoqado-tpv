@@ -888,8 +888,9 @@ class ShiftRepository(
 
     /**
      * hz:f0b1dac7:D1 (Codex r4 #3, r5 #3): el cierre en $0.00 de Mesas va EN VIVO (sin la cola). Sale con la caja abierta aquí Y ya
-     * confirmada por el SERVIDOR, y lleva su `cashDrawerSessionId`: si el SERVIDOR ya la cerró, la venta queda aparte, nunca en otro turno.
-     * Éxito = la caja (`null` sin sistema de turnos); falla = el motivo para la cajera.
+     * confirmada por el SERVIDOR, y lleva su `cashDrawerSessionId` si lo conoce: si el SERVIDOR ya la cerró, la venta queda aparte. Una caja
+     * abierta en otro aparato puede llegar sin él (Codex r7 #1): sale igual y el SERVIDOR la pone en su caja abierta, como antes.
+     * Éxito = la caja (`null` sin sistema de turnos o sin el dato); falla = el motivo para la cajera.
      */
     suspend fun cajaParaCerrarEnVivo(venueId: String): kotlin.Result<String?> = try {
         database.withTransaction {
@@ -899,9 +900,9 @@ class ShiftRepository(
                 authority.shiftsEnabled == false -> kotlin.Result.success(null)
                 authority.shiftsEnabled == null -> kotlin.Result.failure(IllegalStateException("No se pudo leer la configuración de Caja."))
                 abierta == null -> kotlin.Result.failure(IllegalStateException("Abre la caja antes de iniciar otra venta."))
-                abierta.openingStatus != "CONFIRMED" || abierta.serverShiftId.isNullOrBlank() || abierta.cashDrawerSessionId.isNullOrBlank() ->
+                abierta.openingStatus != "CONFIRMED" || abierta.serverShiftId.isNullOrBlank() ->
                     kotlin.Result.failure(IllegalStateException(CAJA_SE_ESTA_ABRIENDO))
-                else -> kotlin.Result.success(abierta.cashDrawerSessionId)
+                else -> kotlin.Result.success(abierta.cashDrawerSessionId?.takeIf { it.isNotBlank() })
             }
         }
     } catch (e: kotlinx.coroutines.CancellationException) {

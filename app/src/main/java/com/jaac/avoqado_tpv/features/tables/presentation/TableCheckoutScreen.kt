@@ -280,7 +280,7 @@ fun TableCheckoutScreen(
         onEqualPartsPayingForChanged = viewModel::setEqualPartsPayingFor,
         onToggleItem = viewModel::toggleItemSelected,
         onTipChanged = viewModel::setTip,
-        onPayCash = { viewModel.payCash(chargeableAmount, restanteDeLaPantalla = restanteDelBoton) },
+        onPayCash = { viewModel.payCash(chargeableAmount, restanteDeLaPantalla = restanteDelBoton, cuentaDeLaPantalla = pantalla.check) },
         onPayCard = {
             // D9: null = ya hay un cobro en curso (efectivo o una tarjeta abriéndose); el toque no hace nada.
             viewModel.prepararCobroConTarjeta(chargeableAmount, restanteDeLaPantalla = restanteDelBoton)?.let { request ->

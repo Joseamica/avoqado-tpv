@@ -769,6 +769,7 @@ class TableCheckoutViewModel @Inject constructor(
         amount: BigDecimal,
         restanteMostrado: BigDecimal,
         epocaAlTocar: Long,
+        cuentaDeLaPantalla: OrderDetail? = null,
     ): String? {
         if (session.isProvisional) return null
         if (amount.enCentavos() > restanteMostrado.enCentavos()) return cuentaCambio(restanteMostrado)
@@ -788,7 +789,7 @@ class TableCheckoutViewModel @Inject constructor(
         // Sin `amountLeft` el total no dice cuánto queda tras un abono (Codex r1): se cobra como siempre.
         if (!cierre && !anulada && !cobrada && detalle.amountLeft == null) return null
         val saldo = saldoDeLaCuenta(detalle)
-        val mismaCuentaParaCerrar = !cierre || (detalle.regaladaCompleta() && detalle.renglones() == s.check?.renglones())
+        val mismaCuentaParaCerrar = !cierre || (detalle.regaladaCompleta() && detalle.renglones() == (cuentaDeLaPantalla ?: s.check)?.renglones())
         if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos() &&
             mismaCuentaParaCerrar
         ) {
@@ -988,7 +989,7 @@ class TableCheckoutViewModel @Inject constructor(
      * mecanismo write-ahead + replay inmediato. Funciona offline a propósito
      * (regla dura de la Task 8: "cash *can* go offline; card cannot").
      */
-    fun payCash(amount: BigDecimal, restanteDeLaPantalla: BigDecimal? = null) {
+    fun payCash(amount: BigDecimal, restanteDeLaPantalla: BigDecimal? = null, cuentaDeLaPantalla: OrderDetail? = null) {
         val session = tableSession.current()
         if (session == null) {
             _state.update { it.copy(errorMessage = "No hay mesa activa") }
@@ -1021,7 +1022,7 @@ class TableCheckoutViewModel @Inject constructor(
         if (botonViejo(restanteDeLaPantalla)) return
         // hz:f0b1dac7:D1 (founder «A», 11-dic): el cierre en $0.00 va en vivo al SERVIDOR, nunca por la cola.
         if (cierreEnCero) {
-            cerrarEnCeroEnVivo(vId, session, tableSession.epoch)
+            cerrarEnCeroEnVivo(vId, session, tableSession.epoch, cuentaDeLaPantalla)
             return
         }
 
@@ -1155,7 +1156,7 @@ class TableCheckoutViewModel @Inject constructor(
      * cuenta ya está cerrada.» sin volver a mandar nada (Codex r5 #2). Va con la caja abierta de esta terminal: si el SERVIDOR ya la
      * cerró, la venta queda aparte, nunca en otro turno (Codex r5 #3).
      */
-    private fun cerrarEnCeroEnVivo(vId: String, session: TableSession.Active, epocaAlTocar: Long) {
+    private fun cerrarEnCeroEnVivo(vId: String, session: TableSession.Active, epocaAlTocar: Long, cuentaDeLaPantalla: OrderDetail? = null) {
         _state.update { it.copy(isProcessingCash = true, errorMessage = null, avisoDelCobro = null) }
         cobrosIniciados++
         viewModelScope.launch {
@@ -1167,13 +1168,19 @@ class TableCheckoutViewModel @Inject constructor(
                     alTerminarElCobro()
                     return@launch
                 }
-                val cambio = cuentaCambioAntesDeCobrar(vId, session, BigDecimal.ZERO, BigDecimal.ZERO, epocaAlTocar)
+                // Codex r7 #2: contra la lista que vio la cajera (la de su pantalla), no contra la que una relectura ya trajo.
+                val cambio = cuentaCambioAntesDeCobrar(vId, session, BigDecimal.ZERO, BigDecimal.ZERO, epocaAlTocar, cuentaDeLaPantalla)
                 if (cambio != null) {
                     // Codex r4 #1 / r5 #2: cambió, se anuló o ya está cerrada: la llave del intento sin respuesta ya no vale. Cerrada con una
                     // llave pendiente puede ser por ESTE intento: el texto no culpa a otro aparato.
                     // Codex r6 #3: sin red o sin relectura no se sabe nada nuevo: la llave sigue.
                     if (cambio in CUENTA_YA_NO_ES_LA_MISMA) cierreSinRespuesta = null
-                    val aviso = if (llavePendiente != null && cambio == CUENTA_COBRADA_EN_OTRO_APARATO) TablesRepository.CUENTA_YA_CERRADA else cambio
+                    // Codex r7 #3: con un envío sin respuesta, una relectura fallida no puede decir «no se cerró» (pudo cerrarse).
+                    val aviso = when {
+                        llavePendiente != null && cambio == CUENTA_COBRADA_EN_OTRO_APARATO -> TablesRepository.CUENTA_YA_CERRADA
+                        llavePendiente != null && cambio == CIERRE_SIN_CONFIRMAR -> TablesRepository.CIERRE_SIN_RESPUESTA
+                        else -> cambio
+                    }
                     _state.update { it.copy(isProcessingCash = false, avisoDelCobro = aviso) }
                     if (cambio == SALISTE_DE_LA_CUENTA) releerAlTerminarElCobro = false else alTerminarElCobro()
                     return@launch

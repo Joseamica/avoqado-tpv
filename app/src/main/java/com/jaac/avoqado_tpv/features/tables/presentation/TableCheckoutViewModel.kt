@@ -1191,7 +1191,8 @@ class TableCheckoutViewModel @Inject constructor(
                     return@launch
                 }
                 val llave = llavePendiente ?: UUID.randomUUID().toString()
-                val renglones = _state.value.check?.renglones()
+                // Codex r8 #2: la lista que se validó (la de la pantalla), no la que una relectura trajo después.
+                val renglones = (cuentaDeLaPantalla ?: _state.value.check)?.renglones()
                 cierreSinRespuesta = null
                 repository.cerrarEnCero(vId, session.orderId, llave, caja).fold(
                     onSuccess = { outcome ->

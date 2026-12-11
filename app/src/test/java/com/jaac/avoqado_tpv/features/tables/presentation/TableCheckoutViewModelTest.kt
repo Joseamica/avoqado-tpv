@@ -521,6 +521,29 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun D1_codex_r8_2_el_reintento_guarda_la_lista_que_se_valido_y_conserva_su_llave() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        // pintó item-1 · una relectura trajo item-1 + item-2 · el toque relee item-1 (anularon item-2) · el reintento relee item-1
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany
+            listOf(regaladaCon("item-1"), regaladaCon("item-1", "item-2"), regaladaCon("item-1"), regaladaCon("item-1"))
+        val llaves = mutableListOf<String>()
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", capture(llaves), any()) } returns
+            Result.failure(TablesRepository.CierreSinRespuestaException())
+        val viewModel = createViewModel()
+        val pintada = viewModel.state.value.check
+        cambiosDeLaCola.value = cambiosDeLaCola.value + 1 // la pantalla relee sola y trae item-2 antes de repintar
+        testDispatcher.scheduler.advanceTimeBy(com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO, cuentaDeLaPantalla = pintada)
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO, cuentaDeLaPantalla = pintada)
+
+        assertThat(llaves).hasSize(2)
+        assertThat(llaves[1]).isEqualTo(llaves[0])
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun D1_codex_r4_3_con_la_caja_sin_confirmar_en_el_servidor_el_cierre_no_sale() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
         coEvery { repository.getOrder(venueId, "orden-1") } returns regaladaCon("item-1")

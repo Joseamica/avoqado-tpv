@@ -387,16 +387,17 @@ class LocalShiftSessionRoomTest {
         else -> error("Unexpected result")
     }
 
-    @Test fun `D1 cierre en cero en vivo sale solo con la caja abierta y confirmada por el servidor`() = runTest {
-        assertThat(repo.motivoParaCerrarEnVivo("v1")).isEqualTo("Abre la caja antes de iniciar otra venta.")
+    @Test fun `D1 cierre en cero en vivo sale solo con la caja abierta y confirmada por el servidor y lleva su caja`() = runTest {
+        assertThat(repo.cajaParaCerrarEnVivo("v1").exceptionOrNull()?.message).isEqualTo("Abre la caja antes de iniciar otra venta.")
         val a = open()
-        assertThat(repo.motivoParaCerrarEnVivo("v1")).isEqualTo(com.jaac.avoqado_tpv.features.shift.data.repository.CAJA_SE_ESTA_ABRIENDO)
+        assertThat(repo.cajaParaCerrarEnVivo("v1").exceptionOrNull()?.message)
+            .isEqualTo(com.jaac.avoqado_tpv.features.shift.data.repository.CAJA_SE_ESTA_ABRIENDO)
         db.openHelper.writableDatabase.execSQL(
-            "UPDATE local_shift_sessions SET opening_status = 'CONFIRMED', server_shift_id = ? WHERE local_session_id = ?",
-            arrayOf("cshift0000000000000000001", a.localSessionId),
+            "UPDATE local_shift_sessions SET opening_status = 'CONFIRMED', server_shift_id = ?, cash_drawer_session_id = ? WHERE local_session_id = ?",
+            arrayOf("cshift0000000000000000001", "cdrawer000000000000000001", a.localSessionId),
         )
-        assertThat(repo.motivoParaCerrarEnVivo("v1")).isNull()
+        assertThat(repo.cajaParaCerrarEnVivo("v1").getOrThrow()).isEqualTo("cdrawer000000000000000001")
         mode = false
-        assertThat(repo.motivoParaCerrarEnVivo("v1")).isNull() // sin sistema de turnos no se exige caja
+        assertThat(repo.cajaParaCerrarEnVivo("v1").getOrThrow()).isNull() // sin sistema de turnos no se exige caja
     }
 }

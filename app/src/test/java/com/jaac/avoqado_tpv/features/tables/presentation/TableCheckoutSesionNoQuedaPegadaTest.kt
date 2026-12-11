@@ -47,7 +47,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     /** hz:f0b1dac7:D1: la caja está abierta y confirmada (el cierre en $0.00 la revisa). */
     private val caja = mockk<com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository> {
-        io.mockk.coEvery { motivoParaCerrarEnVivo(any()) } returns null
+        io.mockk.coEvery { cajaParaCerrarEnVivo(any()) } returns Result.success("caja-1")
     }
     private lateinit var tableSession: TableSession
     private val venueId = "venue-1"

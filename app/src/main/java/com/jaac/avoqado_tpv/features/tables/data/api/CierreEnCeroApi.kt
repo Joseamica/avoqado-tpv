@@ -27,4 +27,6 @@ data class CierreEnCeroRequest(
     val amount: Int = 0,
     val tip: Int = 0,
     val method: String = "CASH",
+    /** La caja abierta de esta terminal (como el efectivo en línea de ANDROID): si el SERVIDOR ya la cerró, la venta queda aparte. */
+    val cashDrawerSessionId: String? = null,
 )

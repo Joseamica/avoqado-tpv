@@ -1767,8 +1767,8 @@ class TablesRepository @Inject constructor(
      * - 4xx → [PayCashRejectedException] con el texto del SERVIDOR («Esta cuenta debe…», la mesa es de otro…).
      * - Sin respuesta o 5xx → [CierreSinRespuestaException]: pudo cerrarse; reintentar con la MISMA [llave] devuelve ese cierre, nunca otro.
      */
-    suspend fun cerrarEnCero(venueId: String, orderId: String, llave: String): Result<PayCashOutcome> = try {
-        val response = cierreEnCeroApi.cerrar(venueId, orderId, CierreEnCeroRequest(idempotencyKey = llave))
+    suspend fun cerrarEnCero(venueId: String, orderId: String, llave: String, caja: String? = null): Result<PayCashOutcome> = try {
+        val response = cierreEnCeroApi.cerrar(venueId, orderId, CierreEnCeroRequest(idempotencyKey = llave, cashDrawerSessionId = caja))
         when {
             response.isSuccessful -> {
                 val pago = response.body()?.jsonObjectOrNull("payment")

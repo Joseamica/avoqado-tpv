@@ -34,9 +34,10 @@ class TablesRepositoryCierreEnCeroTest {
             ).asJsonObject,
         )
 
-        val resultado = repo.cerrarEnCero("venue-1", "orden-1", "llave-1").getOrThrow()
+        val resultado = repo.cerrarEnCero("venue-1", "orden-1", "llave-1", caja = "caja-1").getOrThrow()
 
-        assertThat(cuerpo.captured).isEqualTo(CierreEnCeroRequest(idempotencyKey = "llave-1", amount = 0, tip = 0, method = "CASH"))
+        assertThat(cuerpo.captured)
+            .isEqualTo(CierreEnCeroRequest(idempotencyKey = "llave-1", amount = 0, tip = 0, method = "CASH", cashDrawerSessionId = "caja-1"))
         assertThat(resultado.queued).isFalse()
         assertThat(resultado.orderNumber).isEqualTo("A-1")
         assertThat(resultado.receiptUrl).isEqualTo("https://r")

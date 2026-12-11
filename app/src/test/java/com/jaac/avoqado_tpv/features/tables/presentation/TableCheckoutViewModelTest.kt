@@ -452,6 +452,13 @@ class TableCheckoutViewModelTest {
         for ((leida, aviso) in listOf(
             cerradaCon("item-1") to TablesRepository.CUENTA_YA_CERRADA,
             regaladaCon("item-1", "item-2") to CUENTA_CAMBIO_ANTES_DE_CERRAR,
+            // Codex r6 #1: quitaron el descuento: mismos renglones, ya no en $0.00
+            Result.success(
+                OrderDetail(
+                    id = "orden-1", total = BigDecimal("45.00"), amountLeft = BigDecimal("45.00"),
+                    items = listOf(com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))),
+                ),
+            ) to CUENTA_CAMBIO_ANTES_DE_CERRAR,
             regaladaCon("item-1") to TablesRepository.CIERRE_SIN_RESPUESTA, // sin cambios: el reintento sigue con su llave
         )) {
             tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
@@ -467,7 +474,33 @@ class TableCheckoutViewModelTest {
             assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(aviso)
             viewModel.viewModelScope.cancel()
         }
-        coVerify(exactly = 3) { repository.cerrarEnCero(any(), any(), any(), any()) } // nunca se manda solo
+        coVerify(exactly = 4) { repository.cerrarEnCero(any(), any(), any(), any()) } // nunca se manda solo
+    }
+
+    @Test
+    fun D1_codex_r6_2_y_3_una_relectura_fallida_no_tira_la_llave_y_la_que_ve_cerrada_cambia_el_aviso() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(
+            regaladaCon("item-1"), regaladaCon("item-1"), Result.failure(RuntimeException("timeout")), regaladaCon("item-1"), cerradaCon("item-1"),
+        )
+        val llaves = mutableListOf<String>()
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", capture(llaves), any()) } returns
+            Result.failure(TablesRepository.CierreSinRespuestaException())
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // sin respuesta
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // la relectura falla
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(CIERRE_SIN_CONFIRMAR)
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO) // la cuenta sigue igual: MISMA llave
+
+        assertThat(llaves).hasSize(2)
+        assertThat(llaves[1]).isEqualTo(llaves[0])
+
+        cambiosDeLaCola.value = cambiosDeLaCola.value + 1 // y una relectura sola la ve cerrada
+        testDispatcher.scheduler.advanceTimeBy(com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TablesRepository.CUENTA_YA_CERRADA)
+        viewModel.viewModelScope.cancel()
     }
 
     @Test

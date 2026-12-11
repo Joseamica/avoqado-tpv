@@ -1171,7 +1171,8 @@ class TableCheckoutViewModel @Inject constructor(
                 if (cambio != null) {
                     // Codex r4 #1 / r5 #2: cambió, se anuló o ya está cerrada: la llave del intento sin respuesta ya no vale. Cerrada con una
                     // llave pendiente puede ser por ESTE intento: el texto no culpa a otro aparato.
-                    if (cambio != SALISTE_DE_LA_CUENTA && cambio != CIERRE_SIN_CONFIRMAR) cierreSinRespuesta = null
+                    // Codex r6 #3: sin red o sin relectura no se sabe nada nuevo: la llave sigue.
+                    if (cambio in CUENTA_YA_NO_ES_LA_MISMA) cierreSinRespuesta = null
                     val aviso = if (llavePendiente != null && cambio == CUENTA_COBRADA_EN_OTRO_APARATO) TablesRepository.CUENTA_YA_CERRADA else cambio
                     _state.update { it.copy(isProcessingCash = false, avisoDelCobro = aviso) }
                     if (cambio == SALISTE_DE_LA_CUENTA) releerAlTerminarElCobro = false else alTerminarElCobro()
@@ -1232,11 +1233,12 @@ class TableCheckoutViewModel @Inject constructor(
         val aviso = when {
             detail.anulada() -> CUENTA_ANULADA_EN_OTRO_APARATO
             detail.cobrada() -> TablesRepository.CUENTA_YA_CERRADA
-            detail.renglones() != pendiente.renglones -> CUENTA_CAMBIO_ANTES_DE_CERRAR
+            // Codex r6 #1: también si ya no está en $0.00 (quitaron el descuento) aunque los renglones sean los mismos.
+            detail.renglones() != pendiente.renglones || !detail.regaladaCompleta() -> CUENTA_CAMBIO_ANTES_DE_CERRAR
             else -> return
         }
         cierreSinRespuesta = null
-        _state.update { if (it.avisoDelCobro == null || it.avisoDelCobro == TablesRepository.CIERRE_SIN_RESPUESTA) it.copy(avisoDelCobro = aviso) else it }
+        _state.update { if (it.avisoDelCobro == null || it.avisoDelCobro in AVISOS_DE_REINTENTAR) it.copy(avisoDelCobro = aviso) else it }
     }
 
     /**
@@ -1723,6 +1725,12 @@ private fun OrderDetail.renglones(): List<Pair<String, Int>> = items.map { it.id
 
 internal const val CIERRE_SIN_CONFIRMAR = "No se pudo confirmar la cuenta con el servidor: no se cerró. Intenta de nuevo."
 internal const val CUENTA_CAMBIO_ANTES_DE_CERRAR = "La cuenta cambió: revísala antes de cerrarla. No se cerró."
+
+/** hz:f0b1dac7:D1 (Codex r6 #3): la relectura dice que la cuenta del cierre sin respuesta ya no es la misma: su llave ya no vale. */
+private val CUENTA_YA_NO_ES_LA_MISMA = setOf(CUENTA_CAMBIO_ANTES_DE_CERRAR, CUENTA_ANULADA_EN_OTRO_APARATO, CUENTA_COBRADA_EN_OTRO_APARATO)
+
+/** hz:f0b1dac7:D1 (Codex r6 #2): los avisos que piden tocar otra vez; una relectura que sabe en qué quedó los reemplaza. */
+private val AVISOS_DE_REINTENTAR = setOf(TablesRepository.CIERRE_SIN_RESPUESTA, CIERRE_SIN_CONFIRMAR, CUENTA_EN_CERO_SIN_RED)
 internal const val CUENTA_EN_CERO_SIN_RED = "Esta cuenta está en \$0.00: ciérrala cuando vuelva la conexión."
 
 /** D49: ya cobrada por completo. */

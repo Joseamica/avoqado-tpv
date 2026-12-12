@@ -92,6 +92,6 @@ class CobroDelPosSinPantallaTest {
     private fun esperaDeLaRutaDePago(): String {
         val inicio = navegacion.indexOf("val yaContesto = remember { java.util.concurrent.atomic.AtomicBoolean(false) }")
         require(inicio >= 0) { "No encontré la espera del lector de la ruta de pago" }
-        return navegacion.substring(inicio, navegacion.indexOf("AvoqadoLoadingOverlay(message = \"Preparando sistema de pagos...\")", inicio))
+        return navegacion.substring(inicio, navegacion.indexOf("AvoqadoLoadingOverlay(message = \"Preparando sistema de pagos...\"", inicio))
     }
 }

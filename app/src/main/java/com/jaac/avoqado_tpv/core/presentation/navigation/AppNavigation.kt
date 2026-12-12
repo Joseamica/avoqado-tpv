@@ -1003,7 +1003,7 @@ fun AppNavigation(
                     kioskPaymentStaffId = null
                 }
             }
-            AvoqadoLoadingOverlay(message = "Preparando sistema de pagos...")
+            AvoqadoLoadingOverlay(message = "Preparando sistema de pagos...", modifier = Modifier.consumirToques())
             return
         }
 
@@ -1690,7 +1690,7 @@ fun AppNavigation(
 
                 // 🔧 Loading overlay while awaiting Blumon SDK initialization
                 if (isInitializingSdk) {
-                    AvoqadoLoadingOverlay(message = "Inicializando Blumon...")
+                    AvoqadoLoadingOverlay(message = "Inicializando Blumon...", modifier = Modifier.consumirToques())
                 }
             } // End Box
         }
@@ -2056,7 +2056,7 @@ fun AppNavigation(
                         }
                     }
                 }
-                AvoqadoLoadingOverlay(message = "Preparando sistema de pagos...")
+                AvoqadoLoadingOverlay(message = "Preparando sistema de pagos...", modifier = Modifier.consumirToques())
                 return@composable
             }
 

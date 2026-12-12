@@ -66,6 +66,7 @@ import com.jaac.avoqado_tpv.R
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoCard
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
+import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -747,7 +748,8 @@ fun PaymentScreen(
                                 isRefundMode -> "Preparando reembolso..."
                                 skipReview -> "Preparando pago de prueba..."
                                 else -> "Preparando pago..."
-                            }
+                            },
+                            modifier = Modifier.consumirToques(),
                         )
                     }
                 }
@@ -1330,7 +1332,8 @@ private fun PaymentIdleContent(
         // Loading overlay during merchant switch
         if (merchantSwitchingLoading) {
             AvoqadoLoadingOverlay(
-                message = merchantSwitchMessage ?: "Cambiando cuenta..."
+                message = merchantSwitchMessage ?: "Cambiando cuenta...",
+                modifier = Modifier.consumirToques(),
             )
         }
     }
@@ -2632,7 +2635,8 @@ private fun PaymentSuccessContent(
     // 📸 Show loading overlay during proof-of-sale upload
     if (isUploadingProofOfSale) {
         com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay(
-            message = "Guardando foto…"
+            message = "Guardando foto…",
+            modifier = Modifier.consumirToques(),
         )
     }
 

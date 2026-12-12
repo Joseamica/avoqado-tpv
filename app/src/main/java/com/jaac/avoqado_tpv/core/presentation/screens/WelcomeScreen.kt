@@ -83,6 +83,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.components.StaticActionButtonGrid
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoDialog
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
+import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoPullToRefresh
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.components.SalesGoalsPager
@@ -458,7 +459,7 @@ fun WelcomeScreen(
     // Shows during post-login sync to prevent user from seeing intermediate states
     // ═══════════════════════════════════════════════════════════════════════════
     if (isInitialLoading) {
-        AvoqadoLoadingOverlay(message = "Sincronizando terminal...")
+        AvoqadoLoadingOverlay(message = "Sincronizando terminal...", modifier = Modifier.consumirToques())
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

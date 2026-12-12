@@ -22,6 +22,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
+import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.features.authentication.presentation.components.PinDisplay
 import com.jaac.avoqado_tpv.features.authentication.presentation.components.PinPad
@@ -336,7 +337,7 @@ private fun LoginContent(
                 // ✅ Loading overlay (Square/Toast pattern) - Reusable component from Design System
                 // Show overlay for both Loading AND Success to prevent flash during navigation
                 if (state is LoginState.Loading || state is LoginState.Success) {
-                    AvoqadoLoadingOverlay(message = "Autenticando...")
+                    AvoqadoLoadingOverlay(message = "Autenticando...", modifier = Modifier.consumirToques())
                 }
             }
         }

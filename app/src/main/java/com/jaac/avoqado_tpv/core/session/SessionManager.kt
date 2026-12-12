@@ -1,13 +1,11 @@
 package com.jaac.avoqado_tpv.core.session
 
-import com.jaac.avoqado_tpv.core.data.local.SecureStorage
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,7 +39,7 @@ import javax.inject.Singleton
  * @see AppNavigation Where session events are observed
  */
 @Singleton
-class SessionManager @Inject constructor(private val secureStorage: SecureStorage) {
+class SessionManager @Inject constructor() {
 
     /**
      * Session events shared flow
@@ -58,13 +56,7 @@ class SessionManager @Inject constructor(private val secureStorage: SecureStorag
      * Public read-only session events
      * Subscribe to this flow in AppNavigation or ViewModels
      */
-    val sessionEvents: Flow<SessionEvent> = _sessionEvents.asSharedFlow().filter { evento ->
-        // D19 (Codex r2 #2): «sesión vencida» se emite justo después de borrar la sesión que murió. Si al atenderlo ya hay
-        // otra guardada, entró otra cajera en medio («Cambiar Empleado» del kiosco) y no se la saca. Ilegible: llega como antes.
-        (evento != SessionEvent.Expired || runCatching { secureStorage.getRefreshToken() }.getOrNull() == null).also {
-            if (!it) Timber.w("🔐 [SessionManager] Sesión vencida de la cajera anterior: ya entró otra, no se la saca")
-        }
-    }
+    val sessionEvents: SharedFlow<SessionEvent> = _sessionEvents.asSharedFlow()
 
     /**
      * Session expiring state

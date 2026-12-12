@@ -65,6 +65,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
+import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.components.VenueStatusBanner
@@ -3642,7 +3643,8 @@ private fun SplashScreenContentPreview() {
  */
 @Composable
 private fun SessionExpiringOverlay() {
-    AvoqadoLoadingOverlay(message = stringResource(R.string.session_verifying))
+    // hz:0bf412ef:D1: sin esto los toques pasaban al «Cobrar» o «Cambiar usuario» de abajo.
+    AvoqadoLoadingOverlay(message = stringResource(R.string.session_verifying), modifier = Modifier.consumirToques())
 }
 
 

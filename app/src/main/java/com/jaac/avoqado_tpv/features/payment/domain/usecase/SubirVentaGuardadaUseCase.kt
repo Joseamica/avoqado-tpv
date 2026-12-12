@@ -37,7 +37,12 @@ class SubirVentaGuardadaUseCase @Inject constructor(
      * Desenlace de una subida y si el SERVIDOR contestó (encargo 29ef3d). [sinRespuesta] sólo es `true` con
      * [SyncOutcome.Retryable] y cuando el último intento no tuvo respuesta ([nadieContesto]): la cola no cuenta ese intento.
      */
-    data class Subida(val desenlace: SyncOutcome, val sinRespuesta: Boolean)
+    data class Subida(
+        val desenlace: SyncOutcome,
+        val sinRespuesta: Boolean,
+        /** D2 (hz:0bf412ef:D2): el último fallo fue un 401; la cola decide si fue porque cambió la sesión. */
+        val rechazoDeSesion: Boolean = false,
+    )
 
     /** No cierra/suelta el claim: la pantalla y el worker conservan esa responsabilidad. Nunca registra por /fast. */
     suspend operator fun invoke(fila: QueuedPayment): SyncOutcome = subirConPista(fila) {}
@@ -45,11 +50,13 @@ class SubirVentaGuardadaUseCase @Inject constructor(
     /** Igual que [invoke], y además dice si el servidor no contestó (lo usa la cola para no gastar el intento). */
     suspend fun subir(fila: QueuedPayment): Subida {
         var sinRespuesta = false
-        val desenlace = subirConPista(fila) { sinRespuesta = true }
-        return Subida(desenlace, sinRespuesta && desenlace is SyncOutcome.Retryable)
+        var rechazoDeSesion = false
+        val desenlace = subirConPista(fila, alRechazarLaSesion = { rechazoDeSesion = true }) { sinRespuesta = true }
+        val retryable = desenlace is SyncOutcome.Retryable
+        return Subida(desenlace, sinRespuesta && retryable, rechazoDeSesion && retryable)
     }
 
-    private suspend fun subirConPista(fila: QueuedPayment, alNoContestar: () -> Unit): SyncOutcome {
+    private suspend fun subirConPista(fila: QueuedPayment, alRechazarLaSesion: () -> Unit = {}, alNoContestar: () -> Unit): SyncOutcome {
         val token = fila.claimToken?.takeIf { it.isNotBlank() } ?: return SyncOutcome.Retryable
         try {
             val guardada = dao.findByReference(fila.referenceNumber, fila.venueId)
@@ -82,7 +89,7 @@ class SubirVentaGuardadaUseCase @Inject constructor(
             // Una cortesía puede haber quedado PAID sin Payment. Recuperar con la misma llave sobrevive a morir tras el CAS.
             if (orderId.isNullOrBlank() || (amount == 0 && tip == 0)) {
                 val respuesta = api.crearOrden(actual.venueId, pedido.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                falloHttp(respuesta)?.let { return it }
+                falloHttp(respuesta, alRechazarLaSesion)?.let { return it }
                 val cuerpo = respuesta.body()
                 val orden = cuerpo?.get("order")?.takeIf { it.isJsonObject }?.asJsonObject
                     ?: return SyncOutcome.Permanent("El servidor no devolvió la orden creada")
@@ -115,7 +122,7 @@ class SubirVentaGuardadaUseCase @Inject constructor(
                     venueId = actual.venueId, amount = amount, tip = tip, staffId = actual.staffId, idempotencyKey = llave,
                     shiftIdDeLaVenta = resolvedShift, createdAtLocal = actual.createdAt, edadDeLaVentaMs = edadDeLaVenta(actual),
                 ))
-                falloHttp(respuesta)?.let { return it }
+                falloHttp(respuesta, alRechazarLaSesion)?.let { return it }
                 val cuerpo = respuesta.body()
                 val pago = cuerpo?.get("payment")?.takeIf { it.isJsonObject }?.asJsonObject
                     ?: return SyncOutcome.Permanent("El servidor no devolvió el pago")
@@ -137,6 +144,7 @@ class SubirVentaGuardadaUseCase @Inject constructor(
             return SyncOutcome.Permanent("El importe guardado no se puede expresar en centavos")
         } catch (e: Exception) {
             if (nadieContesto(e)) alNoContestar()
+            if (e is BackendHttpException && e.statusCode == 401) alRechazarLaSesion()
             return classifySyncFailure(e)
         }
     }
@@ -169,8 +177,9 @@ class SubirVentaGuardadaUseCase @Inject constructor(
     private fun JsonObject.centavosDesdePesos(nombre: String): BigDecimal? =
         runCatching { get(nombre)?.asBigDecimal?.movePointRight(2)?.setScale(0, RoundingMode.HALF_UP) }.getOrNull()
 
-    private fun falloHttp(respuesta: Response<JsonObject>): SyncOutcome? {
+    private fun falloHttp(respuesta: Response<JsonObject>, alRechazarLaSesion: () -> Unit): SyncOutcome? {
         if (respuesta.isSuccessful) return null
+        if (respuesta.code() == 401) alRechazarLaSesion()
         respuesta.errorBody()?.close()
         return classifySyncFailure(BackendHttpException(respuesta.code(), respuesta.message()))
     }

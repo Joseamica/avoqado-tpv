@@ -118,8 +118,8 @@ class AuthRepositoryTest {
         assertEquals(testStaffName, successResult.data.staff.displayName)
 
         // Then: Session was saved to SecureStorage
-        verify { secureStorage.saveToken(testAccessToken) }
-        verify { secureStorage.saveRefreshToken(testRefreshToken) }
+        // D19 (Codex r2 #1): token y refresh en UNA escritura, para que nadie lea el refresh nuevo con el token viejo
+        verify { secureStorage.saveSessionTokens(testAccessToken, testRefreshToken) }
         verify { secureStorage.saveVenueId(testVenueId) }
         verify { secureStorage.saveStaffId(testStaffId) }
         verify { secureStorage.saveStaffName(testStaffName) }
@@ -148,7 +148,7 @@ class AuthRepositoryTest {
         assertTrue("Expected error result", result is Result.Error)
 
         // Then: Session was NOT saved
-        verify(exactly = 0) { secureStorage.saveToken(any()) }
+        verify(exactly = 0) { secureStorage.saveSessionTokens(any(), any()) }
     }
 
     /**
@@ -252,7 +252,7 @@ class AuthRepositoryTest {
         assertTrue("Expected error result", result is Result.Error)
 
         // Then: Session was NOT saved
-        verify(exactly = 0) { secureStorage.saveToken(any()) }
+        verify(exactly = 0) { secureStorage.saveSessionTokens(any(), any()) }
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -424,7 +424,7 @@ class AuthRepositoryTest {
         every { secureStorage.getToken() } answers { guardado["token"] }
         every { secureStorage.getRefreshToken() } answers { guardado["refresh"] }
         every { secureStorage.saveToken(any()) } answers { guardado["token"] = firstArg() }
-        every { secureStorage.saveRefreshToken(any()) } answers { guardado["refresh"] = firstArg() }
+        every { secureStorage.saveSessionTokens(any(), any()) } answers { guardado["token"] = firstArg(); guardado["refresh"] = secondArg() }
         every { secureStorage.clearSession() } answers { guardado.remove("token"); guardado.remove("refresh") }
         every { secureStorage.getVenueId() } returns testVenueId
         coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.success(createAuthResponseDto())
@@ -491,6 +491,37 @@ class AuthRepositoryTest {
         val rechazo = authRepository.refreshAccessToken()
         assertTrue((rechazo as Result.Error).exception.sesionMuertaAlRenovar)
         assertNull(guardado["token"])
+    }
+
+    // Codex r1 #2: el autenticador le dice qué sesión renovar; aunque B ya esté en la terminal, se manda el refresh de A.
+    @Test
+    fun `D19 renueva la sesion que le piden aunque en la terminal ya este otra`() = runTest {
+        val guardado = conSesionDeA()
+        guardado["token"] = "token-B"; guardado["refresh"] = "refresh-B"
+        coEvery { apiService.refreshToken(testVenueId, any()) } returns
+            Response.success(RefreshTokenResponseDto(accessToken = "token-A-nuevo", expiresIn = 3600, tokenType = "Bearer"))
+
+        val result = authRepository.refreshAccessToken("refresh-A")
+
+        coVerify { apiService.refreshToken(testVenueId, match { it.refreshToken == "refresh-A" }) }
+        assertEquals("token-B", guardado["token"])
+        assertFalse((result as Result.Error).exception.sesionMuertaAlRenovar)
+    }
+
+    // Codex r1 #4: «no hay refresh token» o «no hay venue» tampoco borra la sesión de quien entró en medio.
+    @Test
+    fun `D19 sin refresh token o sin venue no se borra la sesion de quien entro en medio`() = runTest {
+        val guardado = conSesionDeA()
+        guardado["token"] = "token-B"; guardado["refresh"] = "refresh-B"
+
+        val sinRefresh = authRepository.refreshAccessToken(null)
+        every { secureStorage.getVenueId() } returns null
+        val sinVenue = authRepository.refreshAccessToken("refresh-A")
+
+        assertEquals("B conserva su sesión", "token-B", guardado["token"])
+        assertEquals("refresh-B", guardado["refresh"])
+        assertFalse((sinRefresh as Result.Error).exception.sesionMuertaAlRenovar)
+        assertFalse((sinVenue as Result.Error).exception.sesionMuertaAlRenovar)
     }
 
     // ═════════════════════════════════════════════════════════════════════════

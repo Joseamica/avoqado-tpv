@@ -197,11 +197,19 @@ class TokenAuthenticator @Inject constructor(
             // Get current token from storage (antes que el refresh token: el login guarda el refresh primero, así que si este
             // token ya es de otra sesión, la comparación de abajo lo ve)
             val currentToken = secureStorage.getToken()
+            // Codex r1 #7: un refresh token ilegible, como antes de D19: se conserva la sesión y se apaga el letrero.
+            val refreshToken = try {
+                secureStorage.getRefreshToken()
+            } catch (e: Exception) {
+                Timber.w(e, "🔐 [Auth] No se pudo leer el refresh token: se conserva la sesión")
+                sessionManager.resetSessionExpiringState()
+                return null
+            }
 
             // D19: la petición salió con la sesión de otra cajera (tocaron «Cambiar usuario» mientras viajaba): ni se renueva ni
             // se reenvía con la sesión de quien entró. Sin marca (no pasó por AuthInterceptor) sigue como siempre.
             val sesion = response.request.tag(SesionDeLaPeticion::class.java)
-            if (sesion != null && sesion.refreshToken != secureStorage.getRefreshToken()) {
+            if (sesion != null && sesion.refreshToken != refreshToken) {
                 Timber.w("🔐 [Auth] 401 de una petición de otra sesión (cambiaron de usuario): no se renueva ni se reenvía")
                 sessionManager.resetSessionExpiringState()
                 return null
@@ -267,7 +275,8 @@ class TokenAuthenticator @Inject constructor(
                 // connection (pingInterval will have evicted the stale one by then).
                 val refreshResult = runBlocking {
                     withTimeout(REFRESH_TIMEOUT_MS) {
-                        authRepository.refreshAccessToken()
+                        // D19 (Codex r1 #2): se renueva la sesión que se comprobó arriba, no la que haya en la terminal al llegar.
+                        authRepository.refreshAccessToken(refreshToken)
                     }
                 }
                 val refreshElapsed = System.currentTimeMillis() - refreshStartedAt

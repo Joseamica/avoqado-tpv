@@ -78,7 +78,7 @@ class AuthRepository @Inject constructor(
      * renovar, el nuevo se guarda aquí, dentro de la misma llave, y [com.jaac.avoqado_tpv.core.data.network.interceptors.SesionDeLaPeticion]
      * deja de servir como marca.
      */
-    private inline fun siSigueLaSesion(refreshToken: String, accion: () -> Unit): Boolean = synchronized(sesionLock) {
+    private inline fun siSigueLaSesion(refreshToken: String?, accion: () -> Unit): Boolean = synchronized(sesionLock) {
         (secureStorage.getRefreshToken() == refreshToken).also { if (it) accion() }
     }
 
@@ -244,12 +244,8 @@ class AuthRepository @Inject constructor(
     private fun saveSession(authResponse: AuthResponse) {
         Timber.d("💾 Saving session to SecureStorage")
 
-        // Save tokens (D19: con la misma llave que una renovación en vuelo; el refresh token primero, para que quien lea el
-        // token y después el refresh nunca vea el token nuevo con el refresh de la sesión anterior)
-        synchronized(sesionLock) {
-            secureStorage.saveRefreshToken(authResponse.refreshToken)
-            secureStorage.saveToken(authResponse.accessToken)
-        }
+        // Save tokens (D19: con la misma llave que una renovación en vuelo, y los dos en una sola escritura)
+        synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken) }
 
         // Save auth context
         secureStorage.saveVenueId(authResponse.venueId)
@@ -627,17 +623,28 @@ class AuthRepository @Inject constructor(
      *
      * @return Result with new auth data or error
      */
-    suspend fun refreshAccessToken(): Result<RefreshTokenResponse> {
+    suspend fun refreshAccessToken(): Result<RefreshTokenResponse> =
+        try {
+            refreshAccessToken(secureStorage.getRefreshToken())
+        } catch (e: Exception) {
+            Timber.w(e, "❌ Token refresh failed")
+            Result.Error(ApiException.NetworkError(e))
+        }
+
+    /**
+     * D19: renueva ESA sesión (la que el autenticador comprobó en la petición que regresó con 401), no la que haya en la
+     * terminal cuando llega aquí: si en medio tocaron «Cambiar usuario», la de quien entró no se renueva por una petición ajena.
+     */
+    suspend fun refreshAccessToken(refreshToken: String?): Result<RefreshTokenResponse> {
         return try {
             Timber.d("🔄 Refreshing access token")
 
-            // Get refresh token from SecureStorage
             // Sin refresh token o sin venue no hay nada que renovar: sesión muerta (error local, sin red).
-            val refreshToken = secureStorage.getRefreshToken()
-                ?: return sessionDead(ApiException.ValidationError("No refresh token available. Please login again."))
+            refreshToken
+                ?: return sessionDead(null, ApiException.ValidationError("No refresh token available. Please login again."))
 
             val venueId = secureStorage.getVenueId()
-                ?: return sessionDead(ApiException.ValidationError("No venue ID found. Please login again."))
+                ?: return sessionDead(refreshToken, ApiException.ValidationError("No venue ID found. Please login again."))
 
             // Call refresh endpoint
             val request = com.jaac.avoqado_tpv.features.authentication.domain.models.RefreshTokenRequest(refreshToken).toDto()
@@ -676,9 +683,12 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    /** Error local que deja la sesión sin remedio (sin refresh token / venue): se borra y se devuelve el error. */
-    private fun sessionDead(error: ApiException): Result.Error {
-        secureStorage.clearSession()
+    /**
+     * Error local que deja la sesión sin remedio (sin refresh token / venue): se borra y se devuelve el error. D19 (Codex r1
+     * #4): sólo si sigue esa sesión; si en medio entró otra cajera, no se toca la suya ni se la manda al PIN.
+     */
+    private fun sessionDead(refreshToken: String?, error: ApiException): Result.Error {
+        if (!siSigueLaSesion(refreshToken) { secureStorage.clearSession() }) return deOtraSesion()
         return Result.Error(error)
     }
 }

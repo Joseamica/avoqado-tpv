@@ -163,72 +163,55 @@ class PaymentSyncWorkerTest {
         io.mockk.every { it.getRefreshToken() } returnsMany tokens.toList()
     }
 
-    @Test
-    fun `P1 D2 un 401 porque la cajera checo entrada a media subida no gasta intento`() = runTest {
-        val repo = mockk<PaymentQueueRepository>(relaxed = true)
-        val useCase = mockk<RecordPaymentUseCase>()
-        val payment = queuedPayment(reference = "ref-checador", retryCount = 9)
-        coEvery { repo.claimBatch(any()) } returns listOf(payment)
-        coEvery { useCase(any(), any(), any(), any(), true) } returns
-            Result.failure(BackendHttpException(401, "Unauthorized"))
-
-        buildWorker(repo, useCase, secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
-
-        // Con 9 intentos, contar éste la mandaba a FAILED: la siguiente pasada la sube con la sesión nueva.
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 9, error = any()) }
-    }
+    private fun ventaGuardadaQueFalla(rechazoDeSesion: Boolean) =
+        mockk<com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase>().also {
+            coEvery { it.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
+                com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, rechazoDeSesion = rechazoDeSesion,
+            )
+        }
 
     @Test
-    fun `P1 D2 si la sesion se borro a media subida tampoco gasta intento`() = runTest {
+    fun `P1 D2 la venta guardada con 401 y la sesion borrada si gasta intento (Codex r1 1)`() = runTest {
         val repo = mockk<PaymentQueueRepository>(relaxed = true)
-        val useCase = mockk<RecordPaymentUseCase>()
-        val payment = queuedPayment(reference = "ref-salio", retryCount = 3)
+        val payment = queuedPayment(reference = "ref-borrada", retryCount = 4).copy(orderRequestJson = "{}")
         coEvery { repo.claimBatch(any()) } returns listOf(payment)
-        coEvery { useCase(any(), any(), any(), any(), true) } returns
-            Result.failure(BackendHttpException(401, "Unauthorized"))
 
-        buildWorker(repo, useCase, secureStorage = sesiones("refresh-A", null)).doWork()
-
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 3, error = any()) }
-    }
-
-    @Test
-    fun `P1 D2 un 401 con la misma sesion si gasta intento`() = runTest {
-        val repo = mockk<PaymentQueueRepository>(relaxed = true)
-        val useCase = mockk<RecordPaymentUseCase>()
-        val payment = queuedPayment(reference = "ref-401", retryCount = 4)
-        coEvery { repo.claimBatch(any()) } returns listOf(payment)
-        coEvery { useCase(any(), any(), any(), any(), true) } returns
-            Result.failure(BackendHttpException(401, "Unauthorized"))
-
-        buildWorker(repo, useCase, secureStorage = sesiones("refresh-A", "refresh-A")).doWork()
+        buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(true), secureStorage = sesiones("refresh-A", null)).doWork()
 
         coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
     }
 
     @Test
-    fun `P1 D2 otro error con la sesion cambiada si gasta intento`() = runTest {
+    fun `P1 D2 la venta guardada con 500 y la sesion cambiada si gasta intento`() = runTest {
         val repo = mockk<PaymentQueueRepository>(relaxed = true)
-        val useCase = mockk<RecordPaymentUseCase>()
-        val payment = queuedPayment(reference = "ref-500", retryCount = 4)
+        val payment = queuedPayment(reference = "ref-500", retryCount = 4).copy(orderRequestJson = "{}")
         coEvery { repo.claimBatch(any()) } returns listOf(payment)
-        coEvery { useCase(any(), any(), any(), any(), true) } returns
-            Result.failure(BackendHttpException(500, "boom"))
 
-        buildWorker(repo, useCase, secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
+        buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(false), secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
 
         coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
     }
 
     @Test
-    fun `P1 D2 una venta de mas de 24 h con el 401 de sesion cambiada vuelve a contar`() = runTest {
+    fun `P1 D2 la venta guardada de mas de 24 h con el 401 de sesion cambiada vuelve a contar`() = runTest {
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        val payment = queuedPayment(reference = "ref-vieja", retryCount = 4).copy(
+            orderRequestJson = "{}", createdAt = System.currentTimeMillis() - PaymentSyncWorker.VENTANA_SIN_CONTAR_MS - 60_000,
+        )
+        coEvery { repo.claimBatch(any()) } returns listOf(payment)
+
+        buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(true), secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
+
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+    }
+
+    @Test
+    fun `P1 D2 la venta rapida no cambia - el 401 cuenta (su caso de uso ya reintenta con la sesion nueva)`() = runTest {
         val repo = mockk<PaymentQueueRepository>(relaxed = true)
         val useCase = mockk<RecordPaymentUseCase>()
-        val payment = queuedPayment(reference = "ref-vieja", retryCount = 4)
-            .copy(createdAt = System.currentTimeMillis() - PaymentSyncWorker.VENTANA_SIN_CONTAR_MS - 60_000)
+        val payment = queuedPayment(reference = "ref-rapida", retryCount = 4)
         coEvery { repo.claimBatch(any()) } returns listOf(payment)
-        coEvery { useCase(any(), any(), any(), any(), true) } returns
-            Result.failure(BackendHttpException(401, "Unauthorized"))
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(BackendHttpException(401, "Unauthorized"))
 
         buildWorker(repo, useCase, secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
 

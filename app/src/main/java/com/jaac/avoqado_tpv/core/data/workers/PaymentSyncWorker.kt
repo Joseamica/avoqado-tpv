@@ -114,7 +114,7 @@ class PaymentSyncWorker @AssistedInject constructor(
     private val tableSyncCoordinator: com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator,
     /** Cola de fotos de comprobante y números de vinculación; último y con default porque las pruebas construyen por posición. */
     private val proofOfSaleQueueRepository: com.jaac.avoqado_tpv.features.verification.data.ProofOfSaleQueueRepository? = null,
-    /** D2 (hz:0bf412ef:D2): para ver si la sesión de la terminal cambió durante un intento ([laSesionCambio]). */
+    /** D2 (hz:0bf412ef:D2): para ver si la sesión de la terminal cambió durante un intento ([entroOtraSesion]). */
     private val secureStorage: com.jaac.avoqado_tpv.core.data.local.SecureStorage? = null,
 ) : CoroutineWorker(appContext, workerParams) {
 
@@ -171,15 +171,18 @@ class PaymentSyncWorker @AssistedInject constructor(
     private fun sesionDeLaTerminal(): String? = runCatching { secureStorage?.getRefreshToken() }.getOrNull()
 
     /**
-     * D2 (hz:0bf412ef:D2): ¿el intento falló con un 401 porque en medio entró otra sesión (el checador, «Cambiar usuario») o
-     * se borró la que había? Desde D19 el `TokenAuthenticator` no renueva ni reenvía esa petición: el 401 no dice nada de la
+     * D2 (hz:0bf412ef:D2): ¿la subida de una venta guardada falló con un 401 porque en medio ENTRÓ otra sesión (el checador,
+     * «Cambiar usuario»)? Desde D19 el `TokenAuthenticator` no renueva ni reenvía esa petición: el 401 no dice nada de la
      * venta y, como [nadieContesto], no se cuenta (con el mismo tope de [VENTANA_SIN_CONTAR_MS]). La siguiente pasada sube
-     * con la sesión que esté.
+     * con la sesión nueva. Si la sesión se BORRÓ y nadie entró (renovación rechazada, salir) sí cuenta, como antes (Codex r1
+     * #1: ese 401 pudo ser de la misma sesión). La venta rápida no lo necesita: `RecordPaymentUseCase` ya reintenta dentro de
+     * la pasada y su segundo intento sale con la sesión nueva (Codex r1 #3 #4).
      */
-    private fun laSesionCambio(fue401: Boolean, sesionAntes: String?): Boolean =
-        secureStorage != null && fue401 && sesionDeLaTerminal() != sesionAntes
-
-    private fun es401(error: Throwable?): Boolean = error is BackendHttpException && error.statusCode == 401
+    private fun entroOtraSesion(fue401: Boolean, sesionAntes: String?): Boolean {
+        if (secureStorage == null || !fue401) return false
+        val despues = sesionDeLaTerminal() ?: return false
+        return despues != sesionAntes
+    }
 
     /**
      * Execute payment sync task
@@ -398,7 +401,10 @@ class PaymentSyncWorker @AssistedInject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            SubirVentaGuardadaUseCase.Subida(classifySyncFailure(e), sinRespuesta = nadieContesto(e), rechazoDeSesion = es401(e))
+            SubirVentaGuardadaUseCase.Subida(
+                classifySyncFailure(e), sinRespuesta = nadieContesto(e),
+                rechazoDeSesion = e is BackendHttpException && e.statusCode == 401,
+            )
         }
         return when (val outcome = subida.desenlace) {
             is SyncOutcome.Synced -> {
@@ -410,7 +416,7 @@ class PaymentSyncWorker @AssistedInject constructor(
             }
             is SyncOutcome.Retryable -> {
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
-                if (noGastaIntento(payment, subida.sinRespuesta || laSesionCambio(subida.rechazoDeSesion, sesionAntes))) {
+                if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
                     releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento")
                 } else {
                     releaseClaim(payment, payment.retryCount + 1, "No se pudo subir la venta guardada; se reintenta")
@@ -434,7 +440,6 @@ class PaymentSyncWorker @AssistedInject constructor(
     ): Boolean {
         Timber.d("🔄 [Payment Sync] Syncing payment | ref=${payment.referenceNumber} | queueId=${payment.queueId}")
 
-        val sesionAntes = sesionDeLaTerminal()
         val result = try {
             recordPaymentUseCase(
                 context = context,
@@ -536,9 +541,7 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // de esta venta y no se cuenta (hasta VENTANA_SIN_CONTAR_MS). En un corte largo del SERVIDOR cada venta encolada despierta
                 // una pasada; contándolas, a las 10 una venta en efectivo quedaba FAILED y ya no subía sola. Sólo una
                 // respuesta real (500, 429, 401…) acerca la fila a revisión.
-                // D2: tampoco el 401 de una petición que salió con otra sesión ([laSesionCambio]).
-                val error = result.exceptionOrNull()
-                val sinRespuesta = !huboRespuestaAntes && (nadieContesto(error) || laSesionCambio(es401(error), sesionAntes))
+                val sinRespuesta = !huboRespuestaAntes && nadieContesto(result.exceptionOrNull())
                 val intentos = if (noGastaIntento(payment, sinRespuesta)) payment.retryCount else payment.retryCount + 1
                 releaseClaim(payment, retryCount = intentos, error = transientError)
                 false

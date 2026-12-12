@@ -442,6 +442,21 @@ class TableOrderViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server. Sesión provisional = nada que cargar todavía. */
     fun loadCheck() = cargar(reproducir = true)
 
+    private var yaEstuvoAlFrente = false
+
+    /**
+     * hz:80ad6cb1:D2 (visto en la N86, 12-dic): al regresar de «Cobrar» (un descuento, un cargo o un abono puestos en ESTA terminal)
+     * la cuenta se relee: el aviso del SERVIDOR no llega a quien hizo el cambio, y «Pagar» seguía con el total de antes. La primera
+     * vez al frente no: `init` ya la cargó. Sin reproducir la cola (D86 r8), como el aviso.
+     */
+    fun alVolverAlFrente() {
+        if (!yaEstuvoAlFrente) {
+            yaEstuvoAlFrente = true
+            return
+        }
+        cargar(reproducir = false)
+    }
+
     /**
      * D86 (Codex r8 R1): con [reproducir] en `false` sólo lee (sin reproducir la cola). Es la que usa el aviso de la cola: el
      * replay escribe la cola (p. ej. la referencia del turno en cada intento) y, con él, el aviso volvería a disparar la lectura

@@ -372,10 +372,11 @@ private fun TableCheckoutScreenContent(
             AvoqadoTopBar(
                 title = "Cobrar · ${session.label}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
-                subtitle = if (state.check == null && state.efectivoBloqueadoPor != null) {
-                    "Restante: sin conexión"
-                } else {
-                    "Restante ${moneyDisplay(state.remaining)}"
+                subtitle = when {
+                    state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
+                    // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
+                    state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
+                    else -> "Restante ${moneyDisplay(state.remaining)}"
                 },
                 onNavigationClick = onNavigateBack,
             )
@@ -552,8 +553,31 @@ private fun TableCheckoutScreenContent(
     }
 }
 
+/** hz:80ad6cb1:D2: lo que se va a quitar de la cuenta, por su id, esperando el «Quitar» de la confirmación. */
+internal data class PorQuitar(val id: String, val esCargo: Boolean)
+
+internal data class PreguntaDeQuitar(val titulo: String, val renglon: String)
+
+/**
+ * hz:80ad6cb1:D2 (Codex r1 #1): la pregunta enseña el renglón VIGENTE de la cuenta (si se releyó mientras estaba abierta, su importe
+ * nuevo). `null` = ese renglón ya no está o ya no se puede quitar: la pregunta se cierra sin quitar nada.
+ */
+internal fun preguntaDeQuitar(pendiente: PorQuitar, check: OrderDetail?): PreguntaDeQuitar? = when {
+    check == null -> null
+    pendiente.esCargo -> check.serviceCharges.firstOrNull { it.id == pendiente.id && !it.isAutomatic }?.let {
+        PreguntaDeQuitar("¿Quitar el cargo?", "${it.name.ifBlank { "Cobro por servicio" }} · ${moneyDisplay(it.amount)}")
+    }
+    else -> check.orderDiscounts.firstOrNull { it.id == pendiente.id && quitarDeLaRebaja(it, quitandoOtra = false).activo }?.let {
+        PreguntaDeQuitar("¿Quitar el descuento?", "${it.name.ifBlank { "Descuento" }} · ${moneyDisplay(-it.amount)}")
+    }
+}
+
+/**
+ * El desglose de la cuenta. «Cobrar» lo enseña con «Quitar»; «Ver cuenta» (hz:80ad6cb1:D2) lo enseña igual pero sin botones
+ * ([conQuitar] = false), para que el mesero vea el descuento antes de cobrar.
+ */
 @Composable
-private fun CheckSummaryCard(
+internal fun CheckSummaryCard(
     check: OrderDetail?,
     remaining: BigDecimal,
     /** D86: qué decir cuando no hay cheque del SERVIDOR (mesa abierta sin red aquí, o sin red y sin cuenta leída). */
@@ -562,6 +586,7 @@ private fun CheckSummaryCard(
     onRemoveDiscount: (String) -> Unit = {},
     isRemovingServiceCharge: Boolean = false,
     onRemoveServiceCharge: (String) -> Unit = {},
+    conQuitar: Boolean = true,
 ) {
     // D15: la razón de una rebaja fija, al tocar su fila. Sólo explica: no manda a cancelar, cobrar ni reembolsar.
     var razonDeRebajaFija by remember { mutableStateOf<String?>(null) }
@@ -572,6 +597,28 @@ private fun CheckSummaryCard(
             text = { Text(razon) },
             confirmButton = { TextButton(onClick = { razonDeRebajaFija = null }) { Text("Entendido") } },
         )
+    }
+    // hz:80ad6cb1:D2: «Quitar» sube lo que paga el cliente; un toque de más no lo quita sin preguntar.
+    var porQuitar by remember { mutableStateOf<PorQuitar?>(null) }
+    porQuitar?.let { pendiente ->
+        val pregunta = preguntaDeQuitar(pendiente, check)
+        LaunchedEffect(pregunta == null) { if (pregunta == null) porQuitar = null }
+        if (pregunta != null) {
+            // D92: con un cobro en curso (o quitando otro), el «Quitar» de la pregunta también espera.
+            val ocupado = if (pendiente.esCargo) isRemovingServiceCharge else isRemovingDiscount
+            AlertDialog(
+                onDismissRequest = { porQuitar = null },
+                title = { Text(pregunta.titulo) },
+                text = { Text(pregunta.renglon) },
+                confirmButton = {
+                    TextButton(enabled = !ocupado, onClick = {
+                        porQuitar = null
+                        if (pendiente.esCargo) onRemoveServiceCharge(pendiente.id) else onRemoveDiscount(pendiente.id)
+                    }) { Text("Quitar") }
+                },
+                dismissButton = { TextButton(onClick = { porQuitar = null }) { Text("Cancelar") } },
+            )
+        }
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -600,13 +647,14 @@ private fun CheckSummaryCard(
             // contra el cual llamar DELETE, así que no ofrece el control.
             check.orderDiscounts.forEach { discount ->
                 // D15: la rebaja fija del cobro de vales enseña su «Quitar» en gris con su nota; al tocar la fila, la razón.
-                val quitar = quitarDeLaRebaja(discount, quitandoOtra = isRemovingDiscount)
+                val quitar = quitarDeLaRebaja(discount, quitandoOtra = isRemovingDiscount).takeIf { conQuitar } ?: SIN_QUITAR
+                val nombre = discount.name.ifBlank { "Descuento" }
                 SummaryRow(
-                    label = discount.name.ifBlank { "Descuento" },
+                    label = nombre,
                     amount = -discount.amount,
                     color = MaterialTheme.avoqadoColors.statusSuccess,
                     onRemove = if (quitar.ensenaQuitar) {
-                        { onRemoveDiscount(discount.id) }
+                        { porQuitar = PorQuitar(discount.id, esCargo = false) }
                     } else {
                         null
                     },
@@ -627,11 +675,12 @@ private fun CheckSummaryCard(
             // server mientras los comensales sigan calificando; Android
             // (`ServiceChargesDialog`) tiene la misma restricción.
             check.serviceCharges.forEach { charge ->
+                val nombre = charge.name.ifBlank { "Cobro por servicio" }
                 SummaryRow(
-                    label = charge.name.ifBlank { "Cobro por servicio" },
+                    label = nombre,
                     amount = charge.amount,
-                    onRemove = if (charge.id.isNotBlank() && !charge.isAutomatic) {
-                        { onRemoveServiceCharge(charge.id) }
+                    onRemove = if (conQuitar && charge.id.isNotBlank() && !charge.isAutomatic) {
+                        { porQuitar = PorQuitar(charge.id, esCargo = true) }
                     } else {
                         null
                     },
@@ -642,18 +691,49 @@ private fun CheckSummaryCard(
                 SummaryRow(label = "Cobros por servicio", amount = check.serviceChargeAmount)
             }
 
+            val pago = desgloseDelPago(check, remaining)
+            pago.propina?.let { SummaryRow(label = "Propina", amount = it) }
+
             HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
             SummaryRow(label = "Total", amount = check.total, emphasized = true)
 
-            if (check.paidAmount > BigDecimal.ZERO) {
-                SummaryRow(label = "Ya pagado", amount = -check.paidAmount, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            pago.yaPagado?.let {
+                SummaryRow(label = "Ya pagado", amount = -it, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
-            SummaryRow(label = "Restante", amount = remaining, emphasized = true)
+            // hz:80ad6cb1:D2: el total una sola vez; «Restante» sólo cuando dice otra cosa (hubo un abono).
+            if (restanteDistintoDelTotal(check, remaining)) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
+                SummaryRow(label = "Restante", amount = remaining, emphasized = true)
+            }
         }
     }
 }
+
+private val SIN_QUITAR = QuitarDeLaRebaja(ensenaQuitar = false, activo = false)
+
+internal data class DesgloseDelPago(val propina: BigDecimal?, val yaPagado: BigDecimal?)
+
+/**
+ * hz:80ad6cb1:D2 (Codex r1 #3 y r2 #2): que la tarjeta sume. El SERVIDOR mete la propina de un abono al Total, pero la ronda siguiente
+ * recalcula el Total sin ella y la deja en `tipAmount`. Por eso «Propina» sale sólo si el Total la trae (Subtotal − descuentos + cargos +
+ * propina = Total), y «Ya pagado» no pasa de lo que el abono cubrió de esta cuenta (Total − Restante): la propina no es cuenta.
+ * Ej.: $50 + abono $25 con $10 de propina → Total $60, Propina $10, Ya pagado $35, Restante $25. Luego otra ronda de $25 → Total $75
+ * (sin propina), Ya pagado $25, Restante $50.
+ */
+internal fun desgloseDelPago(check: OrderDetail, remaining: BigDecimal): DesgloseDelPago {
+    val tip = check.tipAmount
+    val totalConPropina = tip.signum() > 0 &&
+        (check.subtotal - check.discountAmount + check.serviceChargeAmount + tip).compareTo(check.total) == 0
+    val yaPagado = check.paidAmount.takeIf { it.signum() > 0 }
+        ?.min((check.total - remaining).max(BigDecimal.ZERO))
+        ?.takeIf { it.signum() > 0 }
+    return DesgloseDelPago(propina = tip.takeIf { totalConPropina }, yaPagado = yaPagado)
+}
+
+/** hz:80ad6cb1:D2: «Restante» repite el Total salvo que haya un abono (o el SERVIDOR diga que falta otra cosa). */
+internal fun restanteDistintoDelTotal(check: OrderDetail, remaining: BigDecimal): Boolean =
+    check.paidAmount.signum() > 0 || remaining.compareTo(check.total) != 0
 
 @Composable
 private fun SummaryRow(
@@ -677,38 +757,25 @@ private fun SummaryRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            Column(modifier = Modifier.weight(1f, fill = false)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = if (emphasized) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Normal,
+                color = color ?: MaterialTheme.colorScheme.onSurface,
+            )
+            if (nota != null) {
                 Text(
-                    text = label,
-                    style = if (emphasized) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Normal,
-                    color = color ?: MaterialTheme.colorScheme.onSurface,
+                    text = nota,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (nota != null) {
-                    Text(
-                        text = nota,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
-            if (onRemove != null) {
-                FilledIconButton(
-                    onClick = onRemove,
-                    enabled = removeEnabled,
-                    modifier = Modifier.size(20.dp).padding(start = Spacing.Space1),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Remove,
-                        contentDescription = "Quitar $label",
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
+        }
+        // hz:80ad6cb1:D2: antes un «−» rojo de 20 dp pegado al nombre (fácil de errar); ahora la palabra, con su confirmación.
+        if (onRemove != null) {
+            TextButton(onClick = onRemove, enabled = removeEnabled) {
+                Text("Quitar", style = MaterialTheme.typography.labelLarge)
             }
         }
         Text(

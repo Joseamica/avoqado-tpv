@@ -117,6 +117,11 @@ fun TableOrderScreen(
     val saldoSinRed by viewModel.saldoSinRed.collectAsStateWithLifecycle()
     val cuentaAparte by viewModel.cuentaAparte.collectAsStateWithLifecycle()
     val abriendoCuentaAparte by viewModel.abriendoCuentaAparte.collectAsStateWithLifecycle()
+    // hz:80ad6cb1:D2: al regresar de «Cobrar», la cuenta se relee (el descuento puesto ahí sale aquí y en «Pagar»).
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        viewModel.alVolverAlFrente()
+        onPauseOrDispose { }
+    }
 
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER.
     val isSplitting by viewModel.isSplitting.collectAsStateWithLifecycle()
@@ -481,6 +486,7 @@ private fun TableOrderScreenContent(
         checkTotal = checkTotal,
         saldoProvisional = saldoProvisional,
         regaladaCompleta = regaladaCompleta && isOnline,
+        cerrada = !session.isProvisional && check?.let { it.anulada() || it.cobrada() } == true,
     )
     // Separar/dar cortesía necesitan artículos YA enviados; mover mesa no
     // (una mesa provisional recién abierta offline también se puede mover).
@@ -613,6 +619,18 @@ private fun TableOrderScreenContent(
                             items(round.items, key = { "sent-${it.id}" }) { orderItem ->
                                 SentItemRow(item = orderItem)
                             }
+                        }
+                    }
+
+                    // hz:80ad6cb1:D2: antes «Ver cuenta» sólo pintaba rondas y el «Pagar · $71.50» no cuadraba con los
+                    // productos ($85.00) sin decir por qué. Ahora el mismo desglose de «Cobrar», sin «Quitar».
+                    resumenDeVerCuenta(check, session.isProvisional)?.let { cuenta ->
+                        item(key = "resumen") {
+                            CheckSummaryCard(
+                                check = cuenta,
+                                remaining = montoDePagar(isProvisional = false, check = cuenta, saldoProvisional = null) ?: cuenta.total,
+                                conQuitar = false,
+                            )
                         }
                     }
 
@@ -1123,7 +1141,16 @@ internal fun splitBySeatEnabled(readOnly: Boolean, hasSentItems: Boolean, check:
  * de $40 decía $78 sin red (saldo sin red, D86) y $118 con red. Una mesa abierta sin red AQUÍ sigue con su saldo sin red.
  */
 internal fun montoDePagar(isProvisional: Boolean, check: OrderDetail?, saldoProvisional: BigDecimal?): BigDecimal? =
-    if (isProvisional) saldoProvisional else check?.let { it.amountLeft ?: it.total }
+    // hz:80ad6cb1:D2 (Codex r1 #2): el mismo saldo que «Cobrar»: una cuenta anulada o cobrada en otro aparato ya no debe nada.
+    if (isProvisional) saldoProvisional else check?.let(::saldoDeLaCuenta)
+
+/**
+ * hz:80ad6cb1:D2: la cuenta cuyo desglose (Subtotal, descuentos, cargos, Total) enseña «Ver cuenta». Sólo una del SERVIDOR, viva y con
+ * algo enviado: una mesa abierta sin red aquí no trae esos números (los pone el SERVIDOR), una vacía no tiene qué desglosar, y una anulada
+ * o cobrada en otro aparato conserva importes que ya no se deben (Codex r1 #2).
+ */
+internal fun resumenDeVerCuenta(check: OrderDetail?, isProvisional: Boolean): OrderDetail? =
+    check?.takeIf { !isProvisional && it.items.isNotEmpty() && !it.anulada() && !it.cobrada() }
 
 internal fun checkoutButtonVisible(
     readOnlyForPayment: Boolean,
@@ -1132,7 +1159,9 @@ internal fun checkoutButtonVisible(
     saldoProvisional: BigDecimal? = null,
     /** hz:f0b1dac7:D1: la cuenta regalada completa ([regaladaCompleta]) también va a «Cobrar», donde se cierra en $0.00 (como ANDROID). */
     regaladaCompleta: Boolean = false,
-): Boolean = !readOnlyForPayment &&
+    /** hz:80ad6cb1:D2 (Codex r2 #1): anulada o cobrada en otro aparato: ya no hay qué pagar, aunque conserve su total. */
+    cerrada: Boolean = false,
+): Boolean = !readOnlyForPayment && !cerrada &&
     ((!isProvisional && regaladaCompleta) ||
         (if (isProvisional) saldoProvisional else checkTotal).let { (it ?: BigDecimal.ZERO) > BigDecimal.ZERO })
 
@@ -1190,6 +1219,47 @@ private fun TableOrderScreenFullPreview() {
             readOnly = true,
             readOnlyForPayment = true,
             lockOwnerName = "Fátima Flores",
+            snackbarHostState = remember { SnackbarHostState() },
+            onNavigateBack = {},
+            onAddProducts = {},
+            onSendRound = {},
+            onRetryLoad = {},
+            onNavigateToCheckout = {},
+        )
+    }
+}
+
+/** hz:80ad6cb1:D2: la cuenta con dos descuentos que no cuadraba con sus productos ($85.00 → «Pagar · $71.50»), en la PAX. */
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "PAX 360×640 — Ver cuenta con descuentos")
+@Composable
+private fun TableOrderScreenConDescuentosPreview() {
+    AvoqadoTheme {
+        TableOrderScreenContent(
+            session = TableSession.Active(tableId = "1", tableNumber = "M1", orderId = "order-1", total = BigDecimal("71.50")),
+            check = OrderDetail(
+                id = "order-1",
+                subtotal = BigDecimal("85.00"),
+                discountAmount = BigDecimal("13.50"),
+                total = BigDecimal("71.50"),
+                amountLeft = BigDecimal("71.50"),
+                items = listOf(
+                    OrderDetailItem(id = "i1", productName = "Tacos de pollo", quantity = 1, unitPrice = BigDecimal("55.00"), total = BigDecimal("55.00"), sentToKitchenAt = "2026-12-12T09:22:00Z"),
+                    OrderDetailItem(id = "i2", productName = "Agua de jamaica", quantity = 1, unitPrice = BigDecimal("30.00"), total = BigDecimal("30.00"), sentToKitchenAt = "2026-12-12T09:22:00Z"),
+                ),
+                orderDiscounts = listOf(
+                    com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine(id = "d1", name = "Mesero PIN", amount = BigDecimal("5.00")),
+                    com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine(id = "d2", name = "10 % de la casa", amount = BigDecimal("8.50")),
+                ),
+            ),
+            isLoadingCheck = false,
+            checkLoadFailed = false,
+            isSending = false,
+            sendTakingLong = false,
+            pendingLines = emptyList(),
+            queuedLines = emptyList(),
+            readOnly = false,
+            readOnlyForPayment = false,
+            lockOwnerName = null,
             snackbarHostState = remember { SnackbarHostState() },
             onNavigateBack = {},
             onAddProducts = {},

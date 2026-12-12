@@ -147,6 +147,24 @@ class TableOrderViewModelTest {
      * sin reproducir la cola (la reproduce el trabajador; reproducirla desde un aviso puede dar vueltas, D86 r8).
      */
     @Test
+    fun D2_al_regresar_de_Cobrar_la_cuenta_se_relee_con_el_descuento_puesto_ahi() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            val total = if (++lecturas == 1) "90.00" else "81.00"
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal(total), amountLeft = BigDecimal(total)))
+        }
+        val vm = createViewModel()
+        vm.alVolverAlFrente() // la primera vez al frente: ya la cargó al entrar
+        coVerify(exactly = 1) { repository.getOrder(venueId, "orden-1") }
+
+        vm.alVolverAlFrente() // regresa de «Cobrar», donde se puso un 10 %
+
+        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("81.00"))
+        coVerify(exactly = 1) { tableSyncCoordinator.replay(any()) } // sólo la carga al entrar
+    }
+
+    @Test
     fun D1_un_abono_de_otro_aparato_a_esta_cuenta_la_relee_sola() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         var lecturas = 0

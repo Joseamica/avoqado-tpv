@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -271,7 +272,7 @@ fun AvoqadoFullScreenLoading(
  * - Semi-transparent dark background (scrim)
  * - Elevated card with loading spinner
  * - Centered message
- * - Blocks all user interaction
+ * - NO bloquea los toques por sí solo: quien lo necesite pasa `Modifier.consumirToques()` (hz:0bf412ef:D1)
  *
  * **Usage:**
  * ```kotlin
@@ -319,6 +320,16 @@ fun AvoqadoLoadingOverlay(
                 )
             }
         }
+    }
+}
+
+/**
+ * Se traga todos los toques que caen en este nodo, para que no lleguen a la pantalla de abajo (en Compose pasan solos).
+ * Los botones de arriba del nodo siguen funcionando. hz:0bf412ef:D1.
+ */
+fun Modifier.consumirToques(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent().changes.forEach { it.consume() }
     }
 }
 

@@ -29,6 +29,9 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Singleton
 
+/** hz:f0b1dac7:D1: la caja se abrió sin red y el SERVIDOR todavía no la confirma. */
+const val CAJA_SE_ESTA_ABRIENDO = "La caja todavía se está abriendo en el servidor. Intenta en unos segundos."
+
 /**
  * Shift Repository
  *
@@ -882,6 +885,31 @@ class ShiftRepository(
 
     /** El cierre no se guarda: lo que lo bloqueó, para elegir el texto fuera de la transacción. */
     private class CierreBloqueado(val intentos: Int, val remotas: Int) : Exception()
+
+    /**
+     * hz:f0b1dac7:D1 (Codex r4 #3, r5 #3): el cierre en $0.00 de Mesas va EN VIVO (sin la cola). Sale con la caja abierta aquí Y ya
+     * confirmada por el SERVIDOR, y lleva su `cashDrawerSessionId` si lo conoce: si el SERVIDOR ya la cerró, la venta queda aparte. Una caja
+     * abierta en otro aparato puede llegar sin él (Codex r7 #1): sale igual y el SERVIDOR la pone en su caja abierta, como antes.
+     * Éxito = la caja (`null` sin sistema de turnos o sin el dato); falla = el motivo para la cajera.
+     */
+    suspend fun cajaParaCerrarEnVivo(venueId: String): kotlin.Result<String?> = try {
+        database.withTransaction {
+            val authority = autoridadLocal(venueId, "payments:create")
+            val abierta = database.localShiftSessionDao().abierta(venueId)
+            when {
+                authority.shiftsEnabled == false -> kotlin.Result.success(null)
+                authority.shiftsEnabled == null -> kotlin.Result.failure(IllegalStateException("No se pudo leer la configuración de Caja."))
+                abierta == null -> kotlin.Result.failure(IllegalStateException("Abre la caja antes de iniciar otra venta."))
+                abierta.openingStatus != "CONFIRMED" || abierta.serverShiftId.isNullOrBlank() ->
+                    kotlin.Result.failure(IllegalStateException(CAJA_SE_ESTA_ABRIENDO))
+                else -> kotlin.Result.success(abierta.cashDrawerSessionId?.takeIf { it.isNotBlank() })
+            }
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        kotlin.Result.failure(IllegalStateException(e.message?.takeIf { it.isNotBlank() } ?: "No se pudo revisar la caja."))
+    }
 
     /** Base transaccional para T0; NO sustituye las guardas del SDK ni admite sus callbacks ya aceptados. */
     suspend fun <T> guardarNuevaObligacionDeCaja(

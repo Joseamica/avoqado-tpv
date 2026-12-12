@@ -56,7 +56,7 @@ class TablesRepositoryPhase3ActionsTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         // hz:6d7988af:D4: sin identidad del aparato la llave del toque no viaja (como hoy); las pruebas de la llave la ponen.
         every { outbox.identidadUuid } returns null
-        repo = TablesRepository(api, outbox, permissions)
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
     }
 
     // ══════════════════════════════════════════════════════════════════

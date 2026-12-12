@@ -197,5 +197,7 @@ data class ConnectionState(
     val wifiSinSalida: EstadoWifiSinSalida = EstadoWifiSinSalida.NO,
 ) {
     val isFullyConnected: Boolean get() = hasInternet && hasServer
+    /** hz:f0b1dac7:D1 (Codex r3 #3): internet, el SERVIDOR contesta y el Wi‑Fi no está «conectado sin salida». */
+    val contestaElServidor: Boolean get() = isFullyConnected && wifiSinSalida == EstadoWifiSinSalida.NO
     val hasAnyIssue: Boolean get() = !hasInternet || !hasServer
 }

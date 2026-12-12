@@ -58,7 +58,7 @@ class TablesRepositoryPhase1ActionsTest {
     fun setUp() {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
-        repo = TablesRepository(api, outbox, permissions)
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
     }
 
     // ══════════════════════════════════════════════════════════════════

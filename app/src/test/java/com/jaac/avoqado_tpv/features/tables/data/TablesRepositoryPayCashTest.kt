@@ -57,7 +57,7 @@ class TablesRepositoryPayCashTest {
     @Before
     fun setUp() {
         clearMocks(api, outbox)
-        repo = TablesRepository(api, outbox, permissions)
+        repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
     }
 
     // region — write-ahead + idempotencyKey

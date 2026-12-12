@@ -386,4 +386,24 @@ class LocalShiftSessionRoomTest {
         is Result.Error -> throw AssertionError(exception)
         else -> error("Unexpected result")
     }
+
+    @Test fun `D1 cierre en cero en vivo sale solo con la caja abierta y confirmada por el servidor y lleva su caja`() = runTest {
+        assertThat(repo.cajaParaCerrarEnVivo("v1").exceptionOrNull()?.message).isEqualTo("Abre la caja antes de iniciar otra venta.")
+        val a = open()
+        assertThat(repo.cajaParaCerrarEnVivo("v1").exceptionOrNull()?.message)
+            .isEqualTo(com.jaac.avoqado_tpv.features.shift.data.repository.CAJA_SE_ESTA_ABRIENDO)
+        // Codex r7 #1: una caja abierta en otro aparato puede llegar sin cajón: el cierre sale igual (sin él).
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE local_shift_sessions SET opening_status = 'CONFIRMED', server_shift_id = ? WHERE local_session_id = ?",
+            arrayOf("cshift0000000000000000001", a.localSessionId),
+        )
+        assertThat(repo.cajaParaCerrarEnVivo("v1").getOrThrow()).isNull()
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE local_shift_sessions SET opening_status = 'CONFIRMED', server_shift_id = ?, cash_drawer_session_id = ? WHERE local_session_id = ?",
+            arrayOf("cshift0000000000000000001", "cdrawer000000000000000001", a.localSessionId),
+        )
+        assertThat(repo.cajaParaCerrarEnVivo("v1").getOrThrow()).isEqualTo("cdrawer000000000000000001")
+        mode = false
+        assertThat(repo.cajaParaCerrarEnVivo("v1").getOrThrow()).isNull() // sin sistema de turnos no se exige caja
+    }
 }

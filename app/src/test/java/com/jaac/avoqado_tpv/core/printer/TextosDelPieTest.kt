@@ -78,8 +78,8 @@ class TextosDelPieTest {
     }
 
     @Test
-    fun `nunca bajo el diseno sale Gracias por su compra como hoy`() {
-        assertEquals(listOf("Gracias por su compra" to Alineacion.CENTRO), TextosDelPie.renglones(null))
+    fun `nunca bajo el diseno sale Gracias por tu compra como hoy`() {
+        assertEquals(listOf("Gracias por tu compra" to Alineacion.CENTRO), TextosDelPie.renglones(null))
     }
 
     @Test
@@ -126,7 +126,7 @@ class TextosDelPieTest {
 
     @Test
     fun `la PAX lo acomoda con espacios a 32 columnas`() {
-        assertEquals("     Gracias por su compra", TextosDelPie.acomodar("Gracias por su compra", Alineacion.CENTRO))
+        assertEquals("     Gracias por tu compra", TextosDelPie.acomodar("Gracias por tu compra", Alineacion.CENTRO))
         assertEquals("Izquierda", TextosDelPie.acomodar("Izquierda", Alineacion.IZQUIERDA))
         assertEquals(" ".repeat(25) + "Derecha", TextosDelPie.acomodar("Derecha", Alineacion.DERECHA))
     }

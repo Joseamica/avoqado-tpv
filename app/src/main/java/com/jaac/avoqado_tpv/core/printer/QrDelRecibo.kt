@@ -22,5 +22,5 @@ object QrDelRecibo {
 
     /** El texto que va debajo del QR. Espejo exacto de android e iOS. */
     fun leyenda(autofacturaAvailable: Boolean): String =
-        if (autofacturaAvailable) "Escanea para recibo y factura\n\n" else "Escanea para recibo digital\n\n"
+        if (autofacturaAvailable) "Escanea para tu ticket y factura\n\n" else "Escanea para tu ticket digital\n\n"
 }

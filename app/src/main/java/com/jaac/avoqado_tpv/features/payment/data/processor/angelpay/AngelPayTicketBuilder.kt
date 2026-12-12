@@ -314,7 +314,7 @@ class AngelPayTicketBuilder @Inject constructor() {
                 add(
                     PrintTicketItemRequest(
                         type = PrintTicketItemType.TEXT,
-                        text = if (autofacturaAvailable) "Escanea para recibo y factura" else "Escanea para recibo digital",
+                        text = if (autofacturaAvailable) "Escanea para tu ticket y factura" else "Escanea para tu ticket digital",
                         style = centerNormal,
                     )
                 )

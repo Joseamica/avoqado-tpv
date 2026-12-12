@@ -51,12 +51,18 @@ class AuthInterceptor @Inject constructor(
             requestBuilder.header("X-TPV-Processor", if (BuildConfig.ENABLE_PAX_SDK) "PAX" else "NEXGO")
         }
 
+        // D19 (Codex r1 #1): la marca se lee ANTES que el token. El login guarda el refresh primero, así que si cambian de
+        // cajera entre las dos lecturas la marca queda de la sesión vieja y su 401 no se reenvía con la nueva. Un refresh
+        // ilegible no frena la petición (Codex r1 #7).
+        val sesion = SesionDeLaPeticion(runCatching { secureStorage.getRefreshToken() }.getOrNull())
+
         // Get JWT token from secure storage
         val token = secureStorage.getToken()
 
         // If token exists, add Authorization header
         if (token != null) {
             requestBuilder.header("Authorization", "Bearer $token")
+                .tag(SesionDeLaPeticion::class.java, sesion)
             Timber.d("🔐 [Auth] Added Authorization + Version headers to ${originalRequest.url}")
         } else {
             Timber.d("📦 [Auth] Added Version headers (no auth) to ${originalRequest.url}")

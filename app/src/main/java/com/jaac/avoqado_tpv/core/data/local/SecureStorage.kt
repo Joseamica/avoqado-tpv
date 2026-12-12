@@ -349,12 +349,12 @@ class SecureStorage @Inject constructor(
     }
 
     /**
-     * Save refresh token
-     * @param refreshToken Refresh token from backend
+     * Guarda el token y el refresh token de una sesión nueva en UNA escritura: quien lea los dos (la marca de cada petición,
+     * D19) ve la sesión vieja o la nueva, nunca el refresh de una con el token de la otra (Codex r2 #1, «Cambiar Empleado»).
      */
-    fun saveRefreshToken(refreshToken: String) {
-        encryptedPrefs.edit().putString(KEY_REFRESH_TOKEN, refreshToken).apply()
-        Timber.d("Refresh token saved securely")
+    fun saveSessionTokens(accessToken: String, refreshToken: String) {
+        encryptedPrefs.edit().putString(KEY_SESSION_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).apply()
+        Timber.d("Session tokens saved securely")
     }
 
     /**

@@ -19,6 +19,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * D19 (hz:e3330e43:D19): con qué sesión salió una petición; la pone [AuthInterceptor] junto al token. La sesión es su refresh
+ * token: cada entrada con PIN trae uno nuevo y renovar no lo cambia. Va en una etiqueta de OkHttp (nunca sale a la red) y su
+ * texto no lo enseña, por si alguien imprime la petición en un log.
+ */
+class SesionDeLaPeticion(val refreshToken: String?) {
+    override fun toString() = "SesionDeLaPeticion(…)"
+}
+
+/**
  * Token Authenticator - Handles 401 Unauthorized with Automatic Token Refresh
  *
  * **Why Authenticator instead of Interceptor?**
@@ -185,8 +194,26 @@ class TokenAuthenticator @Inject constructor(
 
         // Prevent multiple simultaneous refreshes (thread-safe)
         synchronized(refreshLock) {
-            // Get current token from storage
+            // Get current token from storage (antes que el refresh token: el login guarda el refresh primero, así que si este
+            // token ya es de otra sesión, la comparación de abajo lo ve)
             val currentToken = secureStorage.getToken()
+            // Codex r1 #7: un refresh token ilegible, como antes de D19: se conserva la sesión y se apaga el letrero.
+            val refreshToken = try {
+                secureStorage.getRefreshToken()
+            } catch (e: Exception) {
+                Timber.w(e, "🔐 [Auth] No se pudo leer el refresh token: se conserva la sesión")
+                sessionManager.resetSessionExpiringState()
+                return null
+            }
+
+            // D19: la petición salió con la sesión de otra cajera (tocaron «Cambiar usuario» mientras viajaba): ni se renueva ni
+            // se reenvía con la sesión de quien entró. Sin marca (no pasó por AuthInterceptor) sigue como siempre.
+            val sesion = response.request.tag(SesionDeLaPeticion::class.java)
+            if (sesion != null && sesion.refreshToken != refreshToken) {
+                Timber.w("🔐 [Auth] 401 de una petición de otra sesión (cambiaron de usuario): no se renueva ni se reenvía")
+                sessionManager.resetSessionExpiringState()
+                return null
+            }
 
             // Check if token was already refreshed by another thread
             // (If request's token != current token, another thread already refreshed)
@@ -248,7 +275,8 @@ class TokenAuthenticator @Inject constructor(
                 // connection (pingInterval will have evicted the stale one by then).
                 val refreshResult = runBlocking {
                     withTimeout(REFRESH_TIMEOUT_MS) {
-                        authRepository.refreshAccessToken()
+                        // D19 (Codex r1 #2): se renueva la sesión que se comprobó arriba, no la que haya en la terminal al llegar.
+                        authRepository.refreshAccessToken(refreshToken)
                     }
                 }
                 val refreshElapsed = System.currentTimeMillis() - refreshStartedAt
@@ -267,20 +295,15 @@ class TokenAuthenticator @Inject constructor(
                         outcome = if (refreshElapsed > REFRESH_SLOW_THRESHOLD_MS) "success_slow" else "success",
                     )
 
-                    // Get new token and retry
-                    val newToken = secureStorage.getToken()
-                    if (newToken != null) {
-                        return buildRequestWithNewToken(response.request, newToken)
-                    } else {
-                        Timber.e("❌ [Auth] Token refresh succeeded but new token not found in storage")
-                        return null
-                    }
+                    // D19: se reenvía con el token que trajo ESTA renovación (el repositorio sólo lo guardó si seguía la misma
+                    // sesión), no con lo que haya en la terminal en este instante.
+                    return buildRequestWithNewToken(response.request, refreshResult.data.accessToken)
                 } else {
                     Timber.e("❌ [Auth] Token refresh failed in ${refreshElapsed}ms: $refreshResult")
 
                     if ((refreshResult as? Result.Error)?.exception?.sesionMuertaAlRenovar == true) {
-                        // 401/403 del refresh, o falta el refresh token / venue → sesión muerta → Force logout
-                        secureStorage.clearSession()
+                        // 401/403 del refresh, o falta el refresh token / venue → sesión muerta → Force logout.
+                        // D19: la borró el repositorio, y sólo si seguía la sesión que pidió renovar; si ya no, no llega aquí.
                         Timber.w("🚪 [Auth] Session cleared: refresh says the session is dead - User must re-login")
 
                         // Notify UI that session has expired → triggers navigation to Login

@@ -67,6 +67,28 @@ class AuthRepository @Inject constructor(
 ) {
 
     /**
+     * D19 (hz:e3330e43:D19): una sola llave para entrar, salir y lo que trae una renovación. Si la cajera A toca «Cambiar
+     * usuario» mientras su renovación viaja, la respuesta tardía no pisa ni borra la sesión de B (ver [siSigueLaSesion]).
+     */
+    private val sesionLock = Any()
+
+    /**
+     * Guarda o borra lo de una renovación sólo si la terminal sigue con la sesión que la pidió. La sesión es su refresh
+     * token: cada entrada con PIN trae uno nuevo y renovar no lo cambia. Si algún día el servidor rota el refresh token al
+     * renovar, el nuevo se guarda aquí, dentro de la misma llave, y [com.jaac.avoqado_tpv.core.data.network.interceptors.SesionDeLaPeticion]
+     * deja de servir como marca.
+     */
+    private inline fun siSigueLaSesion(refreshToken: String?, accion: () -> Unit): Boolean = synchronized(sesionLock) {
+        (secureStorage.getRefreshToken() == refreshToken).also { if (it) accion() }
+    }
+
+    /** La renovación era de una sesión que ya no está: no es «sesión muerta» (nadie va al PIN) y no se tocó lo guardado. */
+    private fun deOtraSesion(): Result.Error {
+        Timber.w("🔐 La sesión cambió mientras se renovaba (Cambiar usuario): no se guarda ni se borra nada")
+        return Result.Error(ApiException.Unknown(IllegalStateException("La sesión cambió mientras se renovaba")))
+    }
+
+    /**
      * Login with PIN
      *
      * Flow:
@@ -222,9 +244,8 @@ class AuthRepository @Inject constructor(
     private fun saveSession(authResponse: AuthResponse) {
         Timber.d("💾 Saving session to SecureStorage")
 
-        // Save tokens
-        secureStorage.saveToken(authResponse.accessToken)
-        secureStorage.saveRefreshToken(authResponse.refreshToken)
+        // Save tokens (D19: con la misma llave que una renovación en vuelo, y los dos en una sola escritura)
+        synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken) }
 
         // Save auth context
         secureStorage.saveVenueId(authResponse.venueId)
@@ -454,7 +475,7 @@ class AuthRepository @Inject constructor(
      */
     fun logout() {
         Timber.d("🚪 Logging out")
-        secureStorage.clearSession()
+        synchronized(sesionLock) { secureStorage.clearSession() }
 
         // 🔐 Clear permissions cache
         permissionsRepository.clearCache()
@@ -602,17 +623,28 @@ class AuthRepository @Inject constructor(
      *
      * @return Result with new auth data or error
      */
-    suspend fun refreshAccessToken(): Result<RefreshTokenResponse> {
+    suspend fun refreshAccessToken(): Result<RefreshTokenResponse> =
+        try {
+            refreshAccessToken(secureStorage.getRefreshToken())
+        } catch (e: Exception) {
+            Timber.w(e, "❌ Token refresh failed")
+            Result.Error(ApiException.NetworkError(e))
+        }
+
+    /**
+     * D19: renueva ESA sesión (la que el autenticador comprobó en la petición que regresó con 401), no la que haya en la
+     * terminal cuando llega aquí: si en medio tocaron «Cambiar usuario», la de quien entró no se renueva por una petición ajena.
+     */
+    suspend fun refreshAccessToken(refreshToken: String?): Result<RefreshTokenResponse> {
         return try {
             Timber.d("🔄 Refreshing access token")
 
-            // Get refresh token from SecureStorage
             // Sin refresh token o sin venue no hay nada que renovar: sesión muerta (error local, sin red).
-            val refreshToken = secureStorage.getRefreshToken()
-                ?: return sessionDead(ApiException.ValidationError("No refresh token available. Please login again."))
+            refreshToken
+                ?: return sessionDead(null, ApiException.ValidationError("No refresh token available. Please login again."))
 
             val venueId = secureStorage.getVenueId()
-                ?: return sessionDead(ApiException.ValidationError("No venue ID found. Please login again."))
+                ?: return sessionDead(refreshToken, ApiException.ValidationError("No venue ID found. Please login again."))
 
             // Call refresh endpoint
             val request = com.jaac.avoqado_tpv.features.authentication.domain.models.RefreshTokenRequest(refreshToken).toDto()
@@ -622,8 +654,8 @@ class AuthRepository @Inject constructor(
                 val refreshDto = response.body()!!
                 val refreshResponse = refreshDto.toDomain()
 
-                // Save new access token
-                secureStorage.saveToken(refreshResponse.accessToken)
+                // Save new access token (D19: sólo si sigue la sesión que pidió renovar)
+                if (!siSigueLaSesion(refreshToken) { secureStorage.saveToken(refreshResponse.accessToken) }) return deOtraSesion()
                 // Note: Backend may optionally return new refresh token
                 // If backend returns new refresh token, it would be in AuthResponseDto (not RefreshTokenResponseDto)
 
@@ -640,7 +672,8 @@ class AuthRepository @Inject constructor(
                 // Sólo un 401/403 explícito es "sesión muerta" (force re-login). Un 5xx u otro código
                 // conserva la sesión: sin red el cajero no puede volver a entrar con PIN.
                 val error = ApiException.HttpError(response.code(), errorMessage)
-                if (error.sesionMuertaAlRenovar) secureStorage.clearSession()
+                // D19: se borra sólo la sesión que pidió renovar; si ya entró otra, no se toca y no se avisa expiración.
+                if (error.sesionMuertaAlRenovar && !siSigueLaSesion(refreshToken) { secureStorage.clearSession() }) return deOtraSesion()
 
                 Result.Error(error)
             }
@@ -650,9 +683,12 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    /** Error local que deja la sesión sin remedio (sin refresh token / venue): se borra y se devuelve el error. */
-    private fun sessionDead(error: ApiException): Result.Error {
-        secureStorage.clearSession()
+    /**
+     * Error local que deja la sesión sin remedio (sin refresh token / venue): se borra y se devuelve el error. D19 (Codex r1
+     * #4): sólo si sigue esa sesión; si en medio entró otra cajera, no se toca la suya ni se la manda al PIN.
+     */
+    private fun sessionDead(refreshToken: String?, error: ApiException): Result.Error {
+        if (!siSigueLaSesion(refreshToken) { secureStorage.clearSession() }) return deOtraSesion()
         return Result.Error(error)
     }
 }

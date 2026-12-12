@@ -195,6 +195,21 @@ class SubirVentaGuardadaUseCaseTest {
         assertThat(fila().orderId).isEqualTo(orderId)
     }
 
+    @Test fun `D2 un 401 al pagar se reporta como rechazo de sesion y sigue reintentable`() = runTest {
+        val guardada = guardar()
+        coEvery { api.pagar(any(), any(), any()) } returns error(401)
+        val subida = subir.subir(guardada.toQueuedPayment())
+        assertThat(subida.desenlace).isEqualTo(SyncOutcome.Retryable)
+        assertThat(subida.rechazoDeSesion).isTrue()
+        assertThat(subida.sinRespuesta).isFalse()
+    }
+
+    @Test fun `D2 un 500 no es rechazo de sesion`() = runTest {
+        val guardada = guardar()
+        coEvery { api.crearOrden(any(), any()) } returns error(500)
+        assertThat(subir.subir(guardada.toQueuedPayment()).rechazoDeSesion).isFalse()
+    }
+
     @Test fun `un 2xx sin id de orden no acredita una venta subida`() = runTest {
         val guardada = guardar()
         coEvery { api.crearOrden(any(), any()) } returns json("""{"success":true,"order":{"orderNumber":"V-101","total":100}}""")

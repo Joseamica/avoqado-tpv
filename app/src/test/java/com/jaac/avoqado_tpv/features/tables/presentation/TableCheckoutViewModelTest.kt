@@ -3026,6 +3026,45 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** Codex b-r4 #4: con un SERVIDOR viejo, el efectivo cobrado no deja un renglón «por confirmar» si la relectura falla. */
+    @Test
+    fun D2_con_servidor_viejo_el_cobro_no_deja_efectivo_por_confirmar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { syncOutbox.leer(venueId, "c1") } returns cobroD2Subido
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(tarjeta = false), Result.failure(IOException("sin red")))
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("0")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r4 #1: el efectivo que quedó en la cola frena la tarjeta en cuanto termina el cobro, aunque la relectura siga en camino. */
+    @Test
+    fun D2_efectivo_en_la_cola_frena_la_tarjeta_antes_de_la_relectura() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (lecturas++ < 2) cuentaD2() else relectura.await() }
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true, intentId = "c1"))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNull()
+        relectura.complete(Result.failure(IOException("sin red")))
+        viewModel.viewModelScope.cancel()
+    }
+
     /** Codex b-r3 #7: lo pegado se ve tal cual; con un tercer decimal no se cobra nada (antes se quedaba el monto anterior). */
     @Test
     fun D2_monto_a_cobrar_con_un_tercer_decimal_no_cobra_y_se_ve() = runTest {

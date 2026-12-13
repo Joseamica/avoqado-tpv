@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
+import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
 import com.jaac.avoqado_tpv.features.tables.data.DineroDeTarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
@@ -1135,7 +1136,15 @@ class TableCheckoutViewModel @Inject constructor(
                     _state.update {
                         it.copy(
                             isProcessingCash = false,
-                            efectivoPorConfirmar = it.efectivoPorConfirmar + amount,
+                            // hz:80ad6cb1:D2 (Codex b-r4 #4): el renglón sólo existe con la tarjeta del SERVIDOR nuevo.
+                            efectivoPorConfirmar = if (it.check?.tarjeta != null) it.efectivoPorConfirmar + amount else it.efectivoPorConfirmar,
+                            // hz:80ad6cb1:D2 (Codex b-r4 #1): un cobro que quedó en la cola frena la tarjeta desde ya, no hasta que
+                            // termine la relectura (es lo que D86 haría al releer; la relectura lo quita cuando suba).
+                            pendienteSinSubir = if (outcome.queued && !session.isProvisional) {
+                                it.pendienteSinSubir ?: MESA_COBRO_SIN_SINCRONIZAR
+                            } else {
+                                it.pendienteSinSubir
+                            },
                             // D9: la propina ya se cobró con ESTE pago; la siguiente parte de la cuenta no la repite.
                             tipAmount = BigDecimal.ZERO,
                             notice = when {

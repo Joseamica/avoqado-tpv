@@ -137,7 +137,7 @@ fun SettingsBottomSheet(
             SettingsToggleOption(
                 icon = Icons.Default.DarkMode,
                 label = "Modo Oscuro",
-                description = "Cambiar apariencia del terminal",
+                description = "Cambiar apariencia de la terminal",
                 enabled = true,
                 checked = isDarkMode,
                 onToggle = { onDarkModeToggle?.invoke() }
@@ -147,7 +147,7 @@ fun SettingsBottomSheet(
             SettingsOption(
                 icon = Icons.Default.Settings,
                 label = "Configuración",
-                description = "Ajustes del terminal",
+                description = "Ajustes de la terminal",
                 enabled = onSettings != null,
                 onClick = { onSettings?.invoke() }
             )

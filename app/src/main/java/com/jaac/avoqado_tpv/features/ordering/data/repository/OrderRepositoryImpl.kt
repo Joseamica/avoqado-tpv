@@ -139,7 +139,7 @@ class OrderRepositoryImpl @Inject constructor(
             // Map technical exceptions to user-friendly messages
             val userFriendlyError = when (e) {
                 is java.net.UnknownHostException, 
-                is java.net.ConnectException -> Exception("Sin conexión a internet. Verifique su red.")
+                is java.net.ConnectException -> Exception("Sin conexión a internet. Verifica tu red.")
                 is java.net.SocketTimeoutException -> Exception("El servidor tardó demasiado en responder.")
                 else -> e
             }

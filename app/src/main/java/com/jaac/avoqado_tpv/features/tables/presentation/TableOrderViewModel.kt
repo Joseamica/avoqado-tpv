@@ -616,7 +616,7 @@ class TableOrderViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _error.value = "No hay venue configurado en este terminal"
+            _error.value = "No hay venue configurado en esta terminal"
             return
         }
         val items = pendingCart.toAddItemsRequests()
@@ -802,7 +802,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "Selecciona al menos un artículo para separar"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isSplitting.value) return
 
         _isSplitting.value = true
@@ -854,10 +854,10 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "Selecciona una razón para la cortesía"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         val staffId = secureStorage.getStaffId()
         if (staffId == null) {
-            _error.value = "No se pudo identificar al mesero en este terminal"
+            _error.value = "No se pudo identificar al mesero en esta terminal"
             return
         }
         if (_isComping.value) return
@@ -958,7 +958,7 @@ class TableOrderViewModel @Inject constructor(
     fun moveOrder(target: DiningTable) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isMoving.value) return
 
         _isMoving.value = true
@@ -1114,7 +1114,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "${etiquetaDeMesa(source.number)} ya no tiene una cuenta abierta"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isMerging.value) return
 
         _isMerging.value = true
@@ -1159,7 +1159,7 @@ class TableOrderViewModel @Inject constructor(
     fun cancelOrder(reason: String?) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isCancelling.value) return
 
         _isCancelling.value = true
@@ -1236,7 +1236,7 @@ class TableOrderViewModel @Inject constructor(
     fun assignOrder(staff: ActiveStaffMember) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isAssigning.value) return
 
         _isAssigning.value = true
@@ -1288,7 +1288,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "La mesa aún no se sincroniza"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isSplittingBySeat.value) return
 
         _isSplittingBySeat.value = true
@@ -1320,7 +1320,7 @@ class TableOrderViewModel @Inject constructor(
     fun updateOrderDetails(name: String?, covers: Int?) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isUpdatingDetails.value) return
 
         _isUpdatingDetails.value = true

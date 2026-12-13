@@ -125,8 +125,8 @@ class RecordRefundUseCase @Inject constructor(
             Timber.e("❌ blumonSerialNumber is required for refund SDK initialization")
             return Result.failure(
                 IllegalArgumentException(
-                    "No se puede procesar el reembolso: número de serie del terminal no disponible. " +
-                    "El pago original no tiene información del terminal."
+                    "No se puede procesar el reembolso: número de serie de la terminal no disponible. " +
+                    "El pago original no tiene información de la terminal."
                 )
             )
         }

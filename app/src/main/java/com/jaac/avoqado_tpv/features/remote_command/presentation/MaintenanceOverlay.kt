@@ -202,7 +202,7 @@ fun MaintenanceOverlay(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Si no puedes salir, contacte al administrador.",
+                        text = "Si no puedes salir, contacta al administrador.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

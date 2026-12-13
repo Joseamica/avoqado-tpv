@@ -81,17 +81,17 @@ class TerminalConfigRepositoryImpl @Inject constructor(
                     404 -> {
                         "Terminal no encontrado.\\n\\n" +
                         "Serial: $serialNumber\\n\\n" +
-                        "Por favor, contacte a soporte para registrar este terminal."
+                        "Por favor, contacta a soporte para registrar esta terminal."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\\n\\n" +
                         "El servidor no está disponible en este momento.\\n" +
-                        "Por favor, intente nuevamente más tarde."
+                        "Por favor, intenta nuevamente más tarde."
                     }
                     else -> {
                         "Error obteniendo configuración.\\n\\n" +
                         "Código: ${response.code()}\\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -108,7 +108,7 @@ class TerminalConfigRepositoryImpl @Inject constructor(
                 Timber.e("❌ [TerminalConfig] Empty or unsuccessful response")
                 return Result.failure(
                     Exception(
-                        "No se pudo obtener la configuración del terminal.\\n\\n" +
+                        "No se pudo obtener la configuración de la terminal.\\n\\n" +
                         "Respuesta vacía del servidor."
                     )
                 )
@@ -202,17 +202,17 @@ class TerminalConfigRepositoryImpl @Inject constructor(
         is java.net.SocketTimeoutException -> {
             "Tiempo de espera agotado.\\n\\n" +
             "La conexión tardó demasiado.\\n" +
-            "Verifique su internet e intente nuevamente."
+            "Verifica tu internet e intenta nuevamente."
         }
         is java.io.IOException -> {
             // Subsume UnknownHostException, ConnectException, SSLException, etc. —
             // cualquier fallo de red que no sea específicamente un timeout.
             "Sin conexión a internet.\\n\\n" +
-            "Verifique su conexión e intente nuevamente."
+            "Verifica tu conexión e intenta nuevamente."
         }
         else -> {
             "Error inesperado al obtener configuración.\\n\\n" +
-            "Por favor, contacte a soporte."
+            "Por favor, contacta a soporte."
         }
     }
 }

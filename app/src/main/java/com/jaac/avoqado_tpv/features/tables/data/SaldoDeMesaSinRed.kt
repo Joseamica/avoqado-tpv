@@ -2,7 +2,11 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
+import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.features.payment.data.repository.toQueuedPayment
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -213,6 +217,29 @@ internal fun efectivoPorConfirmarEn(
     return BigDecimal.valueOf(centavos, 2)
 }
 
+/**
+ * hz:80ad6cb1:D2 (paso C, Codex c-r2 #3/#4): el efectivo de la cuenta cobrado desde la pantalla de tarjeta (su respaldo o «Método de
+ * Pago», con «Por artículo» incluido), que vive en la cola de pagos. Cuenta igual que el de Mesas: sigue subiendo, o subió cuando la
+ * lectura ya había salido ([salidas], con [RelojDeLaCola.idDePago]), y su llave no está en la lectura. Uno rechazado lo frena el
+ * candado D9 («sin registrar»); sin llave no se puede comparar con la lectura y no se cuenta (lo frena el mismo candado mientras sube).
+ */
+internal fun efectivoDeLaColaDePagosEn(
+    filas: List<PendingPaymentEntity>,
+    salidas: Set<String>,
+    pagos: List<OrderDetailPayment>,
+): BigDecimal {
+    val leidas = pagos.filter { it.status == "COMPLETED" && it.type != "REFUND" }.mapNotNull { it.idempotencyKey }.toSet()
+    return filas.filter { fila ->
+        val llave = fila.idempotencyKey
+        val sigue = when (fila.syncStatus) {
+            PendingPaymentEntity.SYNC_STATUS_PENDING, PendingPaymentEntity.SYNC_STATUS_SYNCING -> true
+            PendingPaymentEntity.SYNC_STATUS_SUCCESS -> RelojDeLaCola.idDePago(fila.id) in salidas
+            else -> false
+        }
+        sigue && !llave.isNullOrBlank() && llave !in leidas && runCatching { fila.toQueuedPayment().toCardDetails().isCash }.getOrDefault(false)
+    }.sumOf { runCatching { BigDecimal(it.amount) }.getOrDefault(BigDecimal.ZERO) }.setScale(2, RoundingMode.HALF_UP)
+}
+
 /** La cuenta aparte donde el SERVIDOR confirmó [fila] (`cuentaAparte.orderId` de su acuse); `null` si cayó en la que nombra. */
 private fun destinoAparte(fila: SyncIntentEntity): String? =
     if (fila.status != SyncIntentEntity.STATUS_ACKED) null
@@ -240,7 +267,11 @@ private fun nombra(elemento: JsonElement, cuenta: String): Boolean = when {
  * ronda al mandarla (la cola no trae precios); el saldo se recalcula de la cola cada vez, nunca se acumula.
  */
 @Singleton
-class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) {
+class SaldoDeMesaSinRed @Inject constructor(
+    private val syncOutbox: SyncOutbox,
+    /** hz:80ad6cb1:D2 (paso C, Codex c-r2 #3/#4): la cola de pagos de la pantalla de tarjeta (su efectivo también es de la mesa). */
+    private val colaDePagos: PendingPaymentDao? = null,
+) {
 
     /** Valor de cada ronda mandada sin red, por cuenta provisional y por id del ADD_ITEMS. Muere con el proceso a propósito. */
     class Libreta {
@@ -294,8 +325,16 @@ class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) 
     /** hz:80ad6cb1:D2 (paso C): el sello de una lectura de la cuenta que está por salir (ver [efectivoPorConfirmar]). */
     fun sello(): Long = syncOutbox.reloj.sello()
 
-    /** hz:80ad6cb1:D2 (paso C, Codex c-r1 #1): ¿la cola cambió desde la lectura con el sello [desde]? Entonces la cuenta se relee. */
-    fun cambioLaColaDesde(desde: Long, salvo: Set<String> = emptySet()): Boolean = syncOutbox.reloj.cambioDesde(desde, salvo)
+    /**
+     * hz:80ad6cb1:D2 (paso C, Codex c-r1 #1 y c-r2 #2): ¿la cola de [cuentas] cambió desde la lectura con el sello [desde]? Entonces la
+     * cuenta se relee. [cuentas] vacío (no se pudieron saber): cualquier cambio cuenta.
+     */
+    fun cambioLaColaDesde(desde: Long, salvo: Set<String> = emptySet(), cuentas: Set<String> = emptySet()): Boolean =
+        syncOutbox.reloj.cambioDesde(desde, salvo, cuentas)
+
+    /** hz:80ad6cb1:D2 (Codex c-r2 #2): los ids de la cuenta [orderId] en las colas: el real, [otrosIds] y los locales de su apertura. */
+    suspend fun cuentasDeLaMesa(venueId: String, orderId: String, otrosIds: List<String>): Set<String> =
+        cuentasDe(venueId, orderId, otrosIds).toSet()
 
     /**
      * hz:80ad6cb1:D2 (paso C, la regla única de «Ver cuenta» y «Cobrar»): el efectivo propio que [detalle] (la lectura que salió con el
@@ -318,7 +357,10 @@ class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) 
         val salidas = syncOutbox.reloj.salidasDesde(desde).filterNot { it in pendientes }.associateWith { syncOutbox.leer(venueId, it) }
         val ahora: Map<String, SyncIntentEntity?> = pendientes + salidas
         val candidatos = ahora.mapNotNull { (id, fila) -> fila?.let { efectivoDe(cuentas, it) }?.let { id to it } }.toMap()
-        return efectivoPorConfirmarEn(candidatos, ahora, detalle.payments, cuentas)
+        val deTarjeta = colaDePagos?.let { cola ->
+            efectivoDeLaColaDePagosEn(cola.deLasCuentas(venueId, cuentas), syncOutbox.reloj.salidasDesde(desde), detalle.payments)
+        } ?: BigDecimal.ZERO
+        return efectivoPorConfirmarEn(candidatos, ahora, detalle.payments, cuentas) + deTarjeta
     }
 
     private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =

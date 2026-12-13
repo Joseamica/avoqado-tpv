@@ -75,6 +75,47 @@ class RelojDeLaColaTest {
         assertThat(marcadaAlEscribir).isTrue()
     }
 
+    /** Codex c-r2 #1: una lectura sellada mientras la fila se escribía pudo no verla: al terminar de escribirla, la cola marca otra vez. */
+    @Test
+    fun la_lectura_sellada_mientras_se_escribe_la_fila_ve_el_cambio() = runTest {
+        val dao = mockk<SyncIntentDao>()
+        val secureStorage = mockk<SecureStorage>(relaxed = true)
+        lateinit var outbox: SyncOutbox
+        var lectura = 0L
+        coEvery { dao.insertWithSeq(any()) } coAnswers {
+            lectura = outbox.reloj.sello() // «Cobrar» lee la cuenta mientras la fila todavía no está escrita
+            1L
+        }
+        outbox = SyncOutbox(dao, mockk<TablesApiService>(), secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
+
+        outbox.enqueue("v", SyncIntentTypes.ADD_ITEMS, com.google.gson.JsonObject().apply { addProperty("orderId", "orden-A") }, id = "r1")
+
+        assertThat(outbox.reloj.cambioDesde(lectura, cuentas = setOf("orden-A"))).isTrue()
+        assertThat(outbox.reloj.cambioDesde(lectura, cuentas = setOf("orden-B"))).isFalse()
+    }
+
+    /** Codex c-r2 #2: lo que entra o sale de otra cuenta no cambia la de ésta; lo que no se sabe de quién es, sí. */
+    @Test
+    fun lo_de_otra_cuenta_no_cambia_la_de_esta() {
+        val reloj = RelojDeLaCola()
+        val lectura = reloj.sello()
+        reloj.alEntrar("a1", setOf("orden-A"))
+        reloj.alSalir("a1", setOf("orden-A", "otra"))
+
+        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("orden-B"))).isFalse()
+        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("orden-A"))).isTrue()
+        assertThat(reloj.cambioDesde(lectura)).isTrue()
+
+        reloj.alSalir("x1", null)
+        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("orden-B"))).isTrue()
+    }
+
+    @Test
+    fun las_cuentas_de_una_intencion_son_todos_sus_textos() {
+        assertThat(RelojDeLaCola.textosDe("""{"orderId":"o1","items":[{"productId":"p1","qty":2}]}""", null)).containsExactly("o1", "p1")
+        assertThat(RelojDeLaCola.textosDe("{")).isNull()
+    }
+
     @Test
     fun la_marca_solo_avanza() {
         val reloj = RelojDeLaCola()

@@ -421,6 +421,26 @@ class TableOrderViewModelTest {
         assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
     }
 
+    /**
+     * hz:80ad6cb1:D2 (Codex c-r2 #5): la MESERA toca «Abrir cuenta aparte» y la cola no se puede leer para su «Efectivo por confirmar»:
+     * no se abre con un cero que no se sabe; se queda en la cobrada, lo dice y el aviso queda para volver a intentar.
+     */
+    @Test
+    fun D2_con_la_cola_ilegible_la_cuenta_aparte_no_se_abre() = runTest {
+        enLaCuentaCobradaDeM5()
+        coEvery { syncOutbox.confirmadasConCuentaAparte(venueId, any()) } returns listOf(ackDeRondaEnCuentaAparte())
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("89.00"))
+        coEvery { repository.getOrder(venueId, "O2") } returns Result.success(cuentaAparteLeida().copy(tarjeta = tarjeta))
+        coEvery { syncOutbox.aperturasConfirmadasConResultado(venueId, "O2") } throws IllegalStateException("cola ilegible")
+        val vm = createViewModel()
+
+        vm.abrirCuentaAparte()
+
+        assertThat(tableSession.current()?.orderId).isEqualTo("O1")
+        assertThat(vm.error.value).isEqualTo(TableOrderViewModel.NO_SE_ABRIO_LA_CUENTA_APARTE)
+        assertThat(vm.cuentaAparte.value?.orderId).isEqualTo("O2")
+    }
+
     /** hz:80ad6cb1:D2 (Codex b-r6 #3): con la cola ilegible, una lectura buena no esconde el abono que ya se veía. */
     @Test
     fun D2_con_la_cola_ilegible_la_lectura_buena_no_esconde_el_abono_que_se_veia() = runTest {

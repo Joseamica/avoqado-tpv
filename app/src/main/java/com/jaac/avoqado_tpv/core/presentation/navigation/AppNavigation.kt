@@ -2202,7 +2202,6 @@ fun AppNavigation(
                 socketRequestId = socketRequestId,
                 socketProcessedByStaffId = socketProcessedByStaffId,
                 soloEfectivo = soloEfectivo,  // 💵 D2 «Cobrar sin red»
-                ofrecerEfectivo = !cameFromTables || soloEfectivo,  // 🪑 hz:80ad6cb1:D2: Mesas ya eligió tarjeta en «Cobrar»
                 ventaLocalJson = argumentosDelCobro.get<String>("ventaLocalJson"),
                 newOrderLabel = if (folio != null) "Pedidos por pagar" else null,
                 folio = folio,
@@ -3268,7 +3267,6 @@ fun AppNavigation(
                 paymentSource = paymentSource,
                 socketRequestId = socketRequestId,
                 soloEfectivo = soloEfectivo,
-                ofrecerEfectivo = !cameFromTables || soloEfectivo,  // 🪑 hz:80ad6cb1:D2: Mesas ya eligió tarjeta en «Cobrar»
                 ventaLocalJson = argumentosDelCobro.get<String>("ventaLocalJson"),
                 folio = folio,
                 onNavigateBack = {

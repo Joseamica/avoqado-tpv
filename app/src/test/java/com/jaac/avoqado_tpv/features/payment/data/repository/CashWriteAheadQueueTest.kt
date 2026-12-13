@@ -42,6 +42,34 @@ class CashWriteAheadQueueTest {
         coVerify(exactly = 1) { dao.insert(any()) }
     }
 
+    /** hz:80ad6cb1:D2 (Codex c-r2 #3/#4): el reloj de Mesas ve el efectivo que entra y sale de esta cola, con la cuenta que cobra. */
+    @Test
+    fun `el reloj de Mesas ve el efectivo que entra y sale de esta cola`() = runTest {
+        val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
+        val cola = PaymentQueueRepositoryImpl(dao, reloj)
+        val entity = slot<PendingPaymentEntity>()
+        coEvery { dao.insert(capture(entity)) } returns 7L
+        val lectura = reloj.sello()
+
+        val claimed = cola.enqueueAndClaim(cash()).getOrThrow()
+
+        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("order-cash"))).isTrue()
+        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("otra"))).isFalse()
+
+        val otraLectura = reloj.sello()
+        var marcadaAlEscribir: Boolean? = null
+        coEvery { dao.ownedRow(7L, claimed.claimToken!!) } returns entity.captured.copy(id = 7L)
+        coEvery { dao.markSynced(7L, claimed.claimToken!!) } answers {
+            // Quien vea la fila ya subida ya ve su marca de salida.
+            marcadaAlEscribir = "pago:7" in reloj.salidasDesde(otraLectura)
+            1
+        }
+        cola.markSynced(7L, claimed.claimToken!!)
+
+        assertThat(marcadaAlEscribir).isTrue()
+        assertThat(reloj.cambioDesde(otraLectura, cuentas = setOf("order-cash"))).isTrue()
+    }
+
     @Test
     fun `el choque de referencia no obtiene un claim sobre dinero ajeno`() = runTest {
         coEvery { dao.insert(any()) } returns -1L

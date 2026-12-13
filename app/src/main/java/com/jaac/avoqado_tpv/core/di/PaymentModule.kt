@@ -215,10 +215,13 @@ object PaymentModule {
     @Provides
     @Singleton
     fun providePaymentQueueRepository(
-        pendingPaymentDao: PendingPaymentDao
+        pendingPaymentDao: PendingPaymentDao,
+        // hz:80ad6cb1:D2 (paso C): el MISMO reloj que la cola de Mesas (uno propio aquí no lo vería «Efectivo por confirmar»).
+        reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola,
     ): PaymentQueueRepository {
         return PaymentQueueRepositoryImpl(
-            pendingPaymentDao = pendingPaymentDao
+            pendingPaymentDao = pendingPaymentDao,
+            reloj = reloj,
         )
     }
 

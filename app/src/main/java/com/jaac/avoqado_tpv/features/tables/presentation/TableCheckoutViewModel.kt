@@ -406,6 +406,9 @@ class TableCheckoutViewModel @Inject constructor(
     /** hz:80ad6cb1:D2: el sello ([SaldoDeMesaSinRed.sello]) con que salió la lectura de la cuenta que se ve. */
     private var selloDeLaCuenta = 0L
 
+    /** hz:80ad6cb1:D2 (Codex c-r2 #2): los ids de esta cuenta en las colas; lo de otras mesas no frena su tarjeta. Vacío = no se sabe. */
+    private var cuentasDeLaCuenta: Set<String> = emptySet()
+
     /** hz:80ad6cb1:D2 (paso C): [marcaDeSaldo] cuando se pintó la cuenta que se ve; si cambió, desde entonces salió una tarjeta. */
     private var marcaDeLaCuenta = 0L
 
@@ -559,6 +562,7 @@ class TableCheckoutViewModel @Inject constructor(
             // hz:80ad6cb1:D2 (Codex b-r5 #1 y #2): el renglón se saca ANTES de la segunda revisión, así un efectivo que el renglón vio en
             // la cola también lo ve el bloqueo; y si la cola no se pudo leer para el renglón, no se sabe qué falta: en gris.
             val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarSeguro(vId, session, sello, it) }
+            val cuentas = if (leida.isSuccess) cuentasSeguras(vId, session) else emptySet()
             val pendiente = if (leida.isSuccess) {
                 pendienteAntes ?: pendienteDeSubirSeguro(vId, session) ?: SALDO_NO_RECUPERADO.takeIf { porConfirmar == null }
             } else {
@@ -610,6 +614,7 @@ class TableCheckoutViewModel @Inject constructor(
                     // cobro ya espera por [pendiente]).
                     val freshRemaining = (saldoDeLaCuenta(detail) - (porConfirmar ?: BigDecimal.ZERO)).max(BigDecimal.ZERO)
                     selloDeLaCuenta = sello
+                    cuentasDeLaCuenta = cuentas
                     marcaDeLaCuenta = marcaDeSaldo
                     tableSession.updateTotal(freshRemaining)
                     _state.update {
@@ -900,6 +905,16 @@ class TableCheckoutViewModel @Inject constructor(
         null
     }
 
+    /** Los ids de la cuenta en las colas; si no se pueden leer, vacío (cualquier cambio de la cola frena la tarjeta). */
+    private suspend fun cuentasSeguras(venueId: String, session: TableSession.Active): Set<String> = try {
+        saldoDeMesaSinRed.cuentasDeLaMesa(venueId, session.orderId, listOfNotNull(session.localOrderId))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableCheckout] No se pudieron leer los ids de la cuenta")
+        emptySet()
+    }
+
     /** [SaldoDeMesaSinRed.pendienteDeSubir] sin lanzar: si la cola no se puede leer, cuenta como «no se sabe» (en gris). */
     private suspend fun pendienteDeSubirSeguro(venueId: String, session: TableSession.Active): String? = try {
         saldoDeMesaSinRed.pendienteDeSubir(venueId, session.orderId, listOfNotNull(session.localOrderId))
@@ -1032,7 +1047,7 @@ class TableCheckoutViewModel @Inject constructor(
         if (s.pendienteSinSubir != null || s.cambiosEnCamino > 0) return null
         // hz:80ad6cb1:D2 (paso C, Codex c-r1 #1): un efectivo que entró o subió a la cola después de leer la cuenta que se ve (otra «Cobrar»
         // de esta mesa que se cerró a media venta) puede no estar en lo que falta: primero se relee, y mientras la tarjeta espera.
-        if (saldoDeMesaSinRed.cambioLaColaDesde(selloDeLaCuenta, salvo = efectivoPropioContado)) {
+        if (saldoDeMesaSinRed.cambioLaColaDesde(selloDeLaCuenta, salvo = efectivoPropioContado, cuentas = cuentasDeLaCuenta)) {
             _state.update { it.copy(pendienteSinSubir = CUENTA_SE_ACTUALIZA) }
             cargar(reproducir = false)
             return null

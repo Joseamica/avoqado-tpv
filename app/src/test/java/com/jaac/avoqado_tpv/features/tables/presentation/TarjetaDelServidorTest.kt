@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.tables.data.efectivoDe
+import com.jaac.avoqado_tpv.features.tables.data.efectivoDeLaColaDePagosEn
 import com.jaac.avoqado_tpv.features.tables.data.efectivoPorConfirmarEn
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
@@ -109,6 +110,38 @@ class TarjetaDelServidorTest {
         val ahora = mapOf("c1" to cobro("c1", "orden-1", 5000))
         val pagos = listOf(pago("c1", tipo = "REFUND"), pago("c1", estado = "PENDING"))
         assertThat(efectivoPorConfirmarEn(alLeer, ahora, pagos)).isEqualTo(BigDecimal("50.00"))
+    }
+
+    // region — el efectivo de la pantalla de tarjeta (cola de pagos), Codex c-r2 #3/#4
+
+    private fun pagoEnCola(id: Long, llave: String?, estado: String, efectivo: Boolean = true) =
+        com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity(
+            id = id, referenceNumber = if (efectivo) "CASH-$id" else "REF-$id", venueId = "v", staffId = "s", amount = "50.00", tip = "5.00",
+            rating = null, merchantAccountId = "m", blumonSerialNumber = "b", maskedPan = null, cardBrand = null, entryMode = "CHIP",
+            isInternational = false, authorizationNumber = if (efectivo) "EFECTIVO" else "123456", idempotencyKey = llave,
+            orderId = "orden-1", createdAt = 0L, syncStatus = estado,
+        )
+
+    @Test
+    fun el_efectivo_de_la_pantalla_de_tarjeta_cuenta_mientras_sube_y_si_subio_despues_de_leer() {
+        val sube = pagoEnCola(1, "k1", "SYNCING")
+        val subioDespues = pagoEnCola(2, "k2", "SUCCESS")
+        val subioAntes = pagoEnCola(3, "k3", "SUCCESS")
+        val salidas = setOf(RelojDeLaCola.idDePago(2))
+
+        assertThat(efectivoDeLaColaDePagosEn(listOf(sube, subioDespues, subioAntes), salidas, emptyList())).isEqualTo(BigDecimal("100.00"))
+        // La que la lectura ya trae no se cuenta dos veces.
+        assertThat(efectivoDeLaColaDePagosEn(listOf(sube, subioDespues), salidas, listOf(pago("k2")))).isEqualTo(BigDecimal("50.00"))
+    }
+
+    @Test
+    fun una_tarjeta_un_rechazado_o_uno_sin_llave_de_esa_cola_no_cuentan() {
+        val filas = listOf(
+            pagoEnCola(1, "k1", "PENDING", efectivo = false),
+            pagoEnCola(2, "k2", "FAILED"),
+            pagoEnCola(3, null, "PENDING"),
+        )
+        assertThat(efectivoDeLaColaDePagosEn(filas, emptySet(), emptyList())).isEqualTo(BigDecimal("0.00"))
     }
 
     // region — el sello de cada lectura (paso C): un efectivo cuenta para la lectura que salió antes de que la cola lo confirmara

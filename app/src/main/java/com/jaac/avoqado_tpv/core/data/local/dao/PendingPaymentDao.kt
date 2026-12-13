@@ -298,6 +298,13 @@ interface PendingPaymentDao {
     suspend fun hayCobroSubiendose(venueId: String, orderId: String): Boolean
 
     /**
+     * hz:80ad6cb1:D2 (paso C, Codex c-r2 #3/#4): los cobros de esta terminal a [orderIds] (la cuenta de una mesa y sus ids locales), para
+     * que «Efectivo por confirmar» de Mesas cuente el efectivo cobrado desde la pantalla de tarjeta. Pocas filas por cuenta.
+     */
+    @Query("SELECT * FROM pending_payments WHERE venue_id = :venueId AND order_id IN (:orderIds)")
+    suspend fun deLasCuentas(venueId: String, orderIds: List<String>): List<PendingPaymentEntity>
+
+    /**
      * 🧾 Tienda híbrida (R83): ¿este aparato cobró esa cuenta y el SERVIDOR rechazó para siempre su registro (o pide revisión), y
      * nadie lo ha revisado? El dinero está en la caja y el SERVIDOR ve el folio «por pagar»: cobrarlo otra vez sería cobrar dos
      * veces. Junto con [hayCobroSubiendose] es el MISMO predicado de [bloqueanCierre], acotado a la cuenta.

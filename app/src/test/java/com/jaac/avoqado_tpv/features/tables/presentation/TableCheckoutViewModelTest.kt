@@ -2935,6 +2935,27 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /**
+     * Codex c-r2 #2: mientras la CAJERA tiene abierta «Cobrar» de la mesa 1, la cola sube una ronda de la mesa 2. «Tarjeta» sale al primer
+     * toque; lo de la mesa 1 sí la hace esperar.
+     */
+    @Test
+    fun D2_lo_que_sube_de_otra_mesa_no_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+
+        reloj.alEntrar("r2", setOf("orden-2"))
+        reloj.alSalir("r2", setOf("orden-2"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.cobroConTarjetaNoSalio()
+
+        reloj.alSalir("c1", setOf("orden-1"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
     /** El abono que esta pantalla cobró ya va restado: la tarjeta del resto sale al primer toque (sin un paso de más). */
     @Test
     fun D2_tras_un_abono_propio_la_tarjeta_del_resto_sale_al_primer_toque() = runTest {

@@ -162,9 +162,6 @@ fun PaymentScreen(
     socketRequestId: String? = null,  // Request ID for Socket.IO result callback
     socketProcessedByStaffId: String? = null,
     soloEfectivo: Boolean = false,  // 💵 D2: el cobro sólo puede ir en efectivo (llegó sin red desde Cobrar)
-    // 🪑 hz:80ad6cb1:D2 (paso C, Codex c-r1 #2): la tarjeta de Mesas no vuelve a ofrecer Efectivo («Cobrar» de Mesas ya tiene el suyo, y
-    // un efectivo de aquí va a otra cola que «Efectivo por confirmar» no ve).
-    ofrecerEfectivo: Boolean = true,
     ventaLocalJson: String? = null,
     newOrderLabel: String? = null,  // 🧾 Tienda híbrida: el botón tras cobrar un folio dice a dónde lleva («Pedidos por pagar»)
     folio: com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio? = null,  // 🧾 el cobro es de este folio (mockup 2d)
@@ -601,7 +598,7 @@ fun PaymentScreen(
                         },
                         // 🥝 KIOSK MODE: Cash is enabled (customers may want to pay in cash)
                         // 🛑 …salvo en un cobro que pidió el POS: ver [CobroRemotoDelPos] (interino, P2-9).
-                        showCashOption = ofrecerEfectivo && CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
+                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         // 🪙 Crypto option: controlled by TpvSettings from dashboard
                         showCryptoOption = (tpvSettings?.showCryptoOption ?: false) &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
@@ -1053,7 +1050,7 @@ fun PaymentScreen(
                         icon = if (tituloDelError(currentState.message) != null) "⚠️" else "❌",
                         canRetry = currentState.canRetry,
                         showOpenShiftButton = currentState.showOpenShiftButton,  // 🆕 Show "Abrir caja" button
-                        showCashFallback = currentState.showCashFallback && ofrecerEfectivo &&
+                        showCashFallback = currentState.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
                         onRetry = {

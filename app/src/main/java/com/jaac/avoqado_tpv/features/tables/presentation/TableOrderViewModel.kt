@@ -276,7 +276,7 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 // hz:80ad6cb1:D2 (paso C, Codex c-r1 #3): el sello va ANTES de leer la cuenta aparte, y su «Efectivo por confirmar» cuenta el
-                // efectivo que el SERVIDOR confirmó en ELLA mientras se leía (con la cola ilegible, en cero: la lectura que sigue lo corrige).
+                // efectivo que el SERVIDOR confirmó en ELLA mientras se leía. Con la cola ilegible no se abre (Codex c-r2 #5): no se sabe.
                 val sello = saldoDeMesaSinRed.sello()
                 val leida = repository.getOrder(vId, aviso.orderId).getOrNull()?.takeIf { it.id == aviso.orderId }
                 val actual = tableSession.current()
@@ -291,7 +291,11 @@ class TableOrderViewModel @Inject constructor(
                     return@launch
                 }
                 // Después de revisar lo pendiente: lo que ya no está pendiente ya salió de la cola y su marca lo trae.
-                val porConfirmar = efectivoPorConfirmarDeLaCuenta(vId, leida.id, emptyList(), sello, leida) ?: java.math.BigDecimal.ZERO
+                val porConfirmar = efectivoPorConfirmarDeLaCuenta(vId, leida.id, emptyList(), sello, leida)
+                if (porConfirmar == null) {
+                    _error.value = NO_SE_ABRIO_LA_CUENTA_APARTE
+                    return@launch
+                }
                 if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != original.orderId) return@launch
                 val mismaMesa = mesa == actual.tableId
                 pendingCart.promote(actual.orderId, leida.id)

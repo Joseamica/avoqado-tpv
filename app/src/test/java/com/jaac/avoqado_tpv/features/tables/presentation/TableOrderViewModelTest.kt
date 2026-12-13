@@ -210,6 +210,170 @@ class TableOrderViewModelTest {
     }
 
     /**
+     * hz:80ad6cb1:D2 (Codex b-r4 #3): una lectura que falla calcula «Efectivo por confirmar» contra la cuenta de $115 que se ve;
+     * mientras lee la cola, otra lectura pinta la cuenta que ya trae el abono. El cálculo viejo no cae sobre la nueva (restaba dos veces).
+     */
+    @Test
+    fun D2_el_calculo_de_una_lectura_fallida_no_cae_sobre_la_cuenta_que_otra_pinto_mientras() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("115.00"))
+        val sinAbono = OrderDetail(id = "orden-1", total = BigDecimal("115.00"), amountLeft = BigDecimal("115.00"), tarjeta = tarjeta)
+        val conAbono = sinAbono.copy(
+            paidAmount = BigDecimal("50.00"),
+            amountLeft = BigDecimal("65.00"),
+            payments = listOf(
+                com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment(
+                    id = "p1", amount = BigDecimal("50.00"), status = "COMPLETED", idempotencyKey = "c1", type = "REGULAR",
+                ),
+            ),
+        )
+        val lenta = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            when (++lecturas) {
+                1 -> Result.success(sinAbono)
+                2 -> lenta.await()
+                else -> Result.failure(java.io.IOException("sin red"))
+            }
+        }
+        val subido = SyncIntentEntity(
+            id = "c1", venueId = venueId, seq = 1, type = SyncIntentTypes.PAY_CASH,
+            payloadJson = """{"orderId":"orden-1","amountCents":5000,"tipCents":0}""",
+            status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"orden-1"}""",
+        )
+        val colaLenta = CompletableDeferred<Unit>()
+        var leidas = 0
+        coEvery { syncOutbox.leer(venueId, "c1") } coAnswers {
+            if (++leidas == 1) colaLenta.await()
+            subido
+        }
+        val vm = createViewModel() // lectura 1: $115
+        saldoDeMesaSinRed.anotarCobro("c1") // «Cobrar» cobró $50 con red
+
+        vm.loadCheck() // lectura 2: lenta, ya trae el abono
+        vm.loadCheck() // lectura 3: falla y calcula contra la de $115 (se queda leyendo la cola)
+        lenta.complete(Result.success(conAbono)) // la 2 pinta «Ya pagado −$50»
+        colaLenta.complete(Unit) // la 3 termina su cálculo
+
+        assertThat(vm.check.value?.amountLeft).isEqualTo(BigDecimal("65.00"))
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (Codex b-r5 #3): dos relecturas fallidas sobre la misma cuenta. La primera vio el abono en la cola y se quedó
+     * leyendo; el SERVIDOR lo rechazó y la segunda quitó el renglón. La primera, al terminar tarde, no vuelve a ponerlo.
+     */
+    @Test
+    fun D2_una_relectura_fallida_vieja_no_vuelve_a_poner_un_abono_rechazado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("115.00"))
+        val cuenta = OrderDetail(id = "orden-1", total = BigDecimal("115.00"), amountLeft = BigDecimal("115.00"), tarjeta = tarjeta)
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 1) Result.success(cuenta) else Result.failure(java.io.IOException("sin red"))
+        }
+        val pendiente = SyncIntentEntity(
+            id = "c1", venueId = venueId, seq = 1, type = SyncIntentTypes.PAY_CASH,
+            payloadJson = """{"orderId":"orden-1","amountCents":5000,"tipCents":0}""",
+        )
+        val rechazado = pendiente.copy(status = SyncIntentEntity.STATUS_REJECTED)
+        var cola = listOf(pendiente)
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } coAnswers { cola }
+        val colaLenta = CompletableDeferred<Unit>()
+        var leidas = 0
+        coEvery { syncOutbox.leer(venueId, "c1") } coAnswers {
+            when (++leidas) {
+                1 -> pendiente // la carga al entrar
+                2 -> { colaLenta.await(); pendiente } // la relectura vieja: vio el abono pendiente
+                else -> rechazado
+            }
+        }
+        val vm = createViewModel()
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+
+        vm.loadCheck() // relectura vieja: falla y se queda leyendo la cola
+        cola = listOf(rechazado) // el SERVIDOR rechazó el abono
+        vm.loadCheck() // relectura nueva: falla y quita el renglón
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
+        colaLenta.complete(Unit) // la vieja termina tarde
+
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (Codex b-r6 #2): una lectura buena llega con los MISMOS datos (la pantalla conserva el objeto de antes) y ya sabe
+     * que el abono se rechazó; una fallida que empezó después y vio el abono pendiente termina tarde: no lo vuelve a poner.
+     */
+    @Test
+    fun D2_una_relectura_fallida_no_pisa_una_pintada_con_los_mismos_datos() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("115.00"))
+        val cuenta = OrderDetail(id = "orden-1", total = BigDecimal("115.00"), amountLeft = BigDecimal("115.00"), tarjeta = tarjeta)
+        val lenta = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            when (++lecturas) {
+                1 -> Result.success(cuenta)
+                2 -> lenta.await()
+                else -> Result.failure(java.io.IOException("sin red"))
+            }
+        }
+        val pendiente = SyncIntentEntity(
+            id = "c1", venueId = venueId, seq = 1, type = SyncIntentTypes.PAY_CASH,
+            payloadJson = """{"orderId":"orden-1","amountCents":5000,"tipCents":0}""",
+        )
+        val rechazado = pendiente.copy(status = SyncIntentEntity.STATUS_REJECTED)
+        var cola = listOf(pendiente)
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } coAnswers { cola }
+        val colaLenta = CompletableDeferred<Unit>()
+        var leidas = 0
+        coEvery { syncOutbox.leer(venueId, "c1") } coAnswers {
+            when (++leidas) {
+                1 -> pendiente
+                2 -> { colaLenta.await(); pendiente } // la fallida: vio el abono pendiente
+                else -> rechazado
+            }
+        }
+        val vm = createViewModel()
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+
+        vm.loadCheck() // lectura buena, lenta
+        vm.loadCheck() // lectura fallida, se queda leyendo la cola
+        cola = listOf(rechazado)
+        lenta.complete(Result.success(cuenta.copy())) // pinta los mismos datos y ya no cuenta el abono rechazado
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
+        colaLenta.complete(Unit)
+
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
+    }
+
+    /** hz:80ad6cb1:D2 (Codex b-r6 #3): con la cola ilegible, una lectura buena no esconde el abono que ya se veía. */
+    @Test
+    fun D2_con_la_cola_ilegible_la_lectura_buena_no_esconde_el_abono_que_se_veia() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("150.00"))
+        val cuenta = OrderDetail(id = "orden-1", total = BigDecimal("150.00"), amountLeft = BigDecimal("115.00"), tarjeta = tarjeta)
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 1) Result.success(cuenta) else Result.success(cuenta.copy(orderNumber = "otra lectura"))
+        }
+        val pendiente = SyncIntentEntity(
+            id = "c1", venueId = venueId, seq = 1, type = SyncIntentTypes.PAY_CASH,
+            payloadJson = """{"orderId":"orden-1","amountCents":5000,"tipCents":0}""",
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(pendiente)
+        coEvery { syncOutbox.leer(venueId, "c1") } returns pendiente
+        val vm = createViewModel()
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+
+        coEvery { syncOutbox.leer(venueId, "c1") } throws java.io.IOException("la cola no se pudo leer")
+        vm.loadCheck()
+
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+        assertThat(vm.check.value).isSameInstanceAs(cuenta)
+    }
+
+    /**
      * Otra caja abona $40 a la cuenta de $118 con la pantalla de la mesa abierta en la TPV. Antes la pantalla no se enteraba
      * hasta salir y volver: «Pagar» decía $118 mientras «Cobrar» decía $78. El aviso del SERVIDOR de ESA orden la relee sola,
      * sin reproducir la cola (la reproduce el trabajador; reproducirla desde un aviso puede dar vueltas, D86 r8).

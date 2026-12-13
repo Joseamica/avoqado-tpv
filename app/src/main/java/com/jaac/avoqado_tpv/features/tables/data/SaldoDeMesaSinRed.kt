@@ -301,7 +301,7 @@ class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) 
 
     /** hz:80ad6cb1:D2: el efectivo [intentId] se acaba de cobrar: una lectura que ya había salido puede no traerlo. */
     fun anotarCobro(intentId: String) {
-        sinSubirDesde[intentId] = reloj.get()
+        anotar(intentId, reloj.get())
     }
 
     /** hz:80ad6cb1:D2: el sello de la lectura de [orderId] que está por salir, anotando el efectivo propio que sigue sin subir. */
@@ -332,8 +332,14 @@ class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) 
     }
 
     private suspend fun anotarSinSubir(venueId: String, cuentas: List<String>) {
+        val enCola = efectivoEnColaDe(cuentas, vivasDe(venueId, cuentas)).keys
         val ahora = reloj.get()
-        efectivoEnColaDe(cuentas, vivasDe(venueId, cuentas)).keys.forEach { sinSubirDesde[it] = ahora }
+        enCola.forEach { anotar(it, ahora) }
+    }
+
+    /** hz:80ad6cb1:D2 (Codex b-r4 #2): la marca sólo avanza; una revisión que termina tarde no la regresa. */
+    private fun anotar(intentId: String, sello: Long) {
+        sinSubirDesde.merge(intentId, sello, ::maxOf)
     }
 
     private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =

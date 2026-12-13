@@ -3065,6 +3065,72 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** Codex b-r5 #1: si tras el cobro falla la relectura Y la cola no se puede leer, el abono no se borra (la tarjeta volvía a pedir $115). */
+    @Test
+    fun D2_con_la_relectura_y_la_cola_fallando_el_abono_se_queda() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { syncOutbox.leer(venueId, "c1") } throws IOException("la cola no se pudo leer")
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r5 #1: con la lectura buena pero la cola ilegible para el renglón, no se sabe qué falta: la cuenta espera en gris. */
+    @Test
+    fun D2_con_la_cola_ilegible_para_el_renglon_la_cuenta_espera() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val saldo = SaldoDeMesaSinRed(syncOutbox)
+        val viewModel = createViewModel(saldo)
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+        // Un efectivo se cobra mientras la lectura viaja: el renglón tiene que leerlo de la cola, y la cola no se puede leer.
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            saldo.anotarCobro("c1")
+            cuentaD2()
+        }
+        coEvery { syncOutbox.leer(venueId, "c1") } throws IOException("la cola no se pudo leer")
+
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(SALDO_NO_RECUPERADO)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r6 #1: el efectivo que aparece en la cola durante una relectura fallida baja lo que falta Y frena la tarjeta. */
+    @Test
+    fun D2_efectivo_que_aparece_en_una_relectura_fallida_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 1) {
+                cuentaD2()
+            } else {
+                cambiar(listOf(cobroD2)) // el efectivo que se guardaba al salir de «Cobrar» llega a la cola
+                Result.failure(IOException("sin red"))
+            }
+        }
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
     /** Codex b-r3 #7: lo pegado se ve tal cual; con un tercer decimal no se cobra nada (antes se quedaba el monto anterior). */
     @Test
     fun D2_monto_a_cobrar_con_un_tercer_decimal_no_cobra_y_se_ve() = runTest {

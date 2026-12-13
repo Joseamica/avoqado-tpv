@@ -15,6 +15,9 @@ import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.math.BigDecimal
@@ -140,6 +143,31 @@ class TarjetaDelServidorTest {
 
         // Salió después de que subió: si no lo trae, está en otra parte.
         assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), despues, conTarjeta)).isEqualTo(BigDecimal("0.00"))
+    }
+
+    /** Codex b-r4 #2: «Ver cuenta» y «Cobrar» revisan la cola a la vez; la que termina tarde no regresa la marca de la nueva. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun una_revision_que_termina_tarde_no_regresa_la_marca() = runTest {
+        val s = saldo()
+        filas = listOf(cobro("c1", "orden-1", 5000))
+        val espera = CompletableDeferred<Unit>()
+        var primera = true
+        coEvery { cola.vivasQueMencionan("v", "orden-1") } coAnswers {
+            if (primera) {
+                primera = false
+                espera.await()
+            }
+            filas
+        }
+        val tarde = async { s.antesDeLeer("v", "orden-1") }
+        runCurrent()
+        val nueva = s.antesDeLeer("v", "orden-1")
+        espera.complete(Unit)
+        tarde.await()
+        filas = emptyList(); subidas = mapOf("c1" to subido("c1"))
+
+        assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), nueva, conTarjeta)).isEqualTo(BigDecimal("50.00"))
     }
 
     @Test

@@ -19,13 +19,13 @@ class TextoDelErrorTest {
         assertThat(textoDelErrorParaElCajero(ApiException.HttpError(503, "Error al crear orden: 503", "Error al crear orden: 503"), respaldo))
             .isEqualTo("Error al crear orden: 503")
         assertThat(textoDelErrorParaElCajero(ApiException.HttpError(400, "x"), respaldo))
-            .isEqualTo("Solicitud inválida. Por favor intente nuevamente.")
+            .isEqualTo("Solicitud inválida. Por favor intenta nuevamente.")
     }
 
     @Test fun `un NetworkError muestra el texto en espanol y no el crudo de la IOException`() {
         val e = ApiException.NetworkError(IOException("Unable to resolve host"))
 
-        assertThat(textoDelErrorParaElCajero(e, respaldo)).isEqualTo("Error de conexión. Verifique su internet e intente nuevamente.")
+        assertThat(textoDelErrorParaElCajero(e, respaldo)).isEqualTo("Error de conexión. Verifica tu internet e intenta nuevamente.")
     }
 
     @Test fun `una excepcion cualquiera conserva su mensaje y sin mensaje usa el respaldo`() {

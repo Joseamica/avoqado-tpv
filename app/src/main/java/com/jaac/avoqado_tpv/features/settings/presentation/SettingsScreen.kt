@@ -161,7 +161,7 @@ fun SettingsScreen(
         topBar = {
             AvoqadoTopBar(
                 title = "Configuración",
-                subtitle = "Ajustes del terminal",
+                subtitle = "Ajustes de la terminal",
                 onNavigationClick = onBack
             )
         },
@@ -259,7 +259,7 @@ fun SettingsScreen(
                     CollapsibleSection(
                         title = "Módulo Mesas",
                         icon = Icons.Outlined.TableRestaurant,
-                        subtitle = "Servicio de mesas en el terminal",
+                        subtitle = "Servicio de mesas en la terminal",
                         expanded = tablesExpanded,
                         onToggle = { tablesExpanded = !tablesExpanded }
                     ) {
@@ -343,7 +343,7 @@ fun SettingsScreen(
                         ) {
                             SettingsToggleRow(
                                 label = "Habilitar Kiosko",
-                                description = "Permite activar modo autoservicio en este terminal",
+                                description = "Permite activar modo autoservicio en esta terminal",
                                 enabled = state.tpvSettings.kioskModeEnabled,
                                 isSaving = state.isSaving,
                                 onToggle = { viewModel.toggleKioskModeEnabled() }

@@ -4093,7 +4093,7 @@ class PaymentViewModel @Inject constructor(
                         showPreparationError(preparationAttemptId, PaymentState.Error(
                             message = "Error sincronizando orden antes del pago.\n\n" +
                                      "La orden se guardó localmente pero no se pudo enviar al servidor.\n" +
-                                     "Verifique su conexión e intente nuevamente.",
+                                     "Verifica tu conexión e intenta nuevamente.",
                             context = createPaymentContext()
                         ))
                         return@launch
@@ -4118,7 +4118,7 @@ class PaymentViewModel @Inject constructor(
                     Timber.w("⚠️ [Merchant Switch] Switch already in progress, blocking duplicate request")
                     showPreparationError(preparationAttemptId, PaymentState.Error(
                         message = "Ya hay un cambio de cuenta en progreso.\n\n" +
-                                  "Por favor espere a que termine la operación actual.",
+                                  "Por favor espera a que termine la operación actual.",
                         context = createPaymentContext()
                     ))
                     return@launch
@@ -4244,13 +4244,13 @@ class PaymentViewModel @Inject constructor(
                     Timber.e("❌ [PHASE 2] Detect card failed: $error")
                     val userMessage = when {
                         error.toString().contains("Timeout", ignoreCase = true) ->
-                            "Tiempo de espera agotado.\n\nPor favor, acerque o inserte la tarjeta nuevamente."
+                            "Tiempo de espera agotado.\n\nPor favor, acerca o inserta la tarjeta nuevamente."
                         error.toString().contains("Cancel", ignoreCase = true) ->
                             "Operación cancelada."
                         error.toString().contains("Detect", ignoreCase = true) ->
-                            "No se detectó la tarjeta.\n\nPor favor, inténtelo nuevamente."
+                            "No se detectó la tarjeta.\n\nPor favor, inténtalo nuevamente."
                         else ->
-                            "Error detectando tarjeta.\n\nPor favor, intente de nuevo."
+                            "Error detectando tarjeta.\n\nPor favor, intenta de nuevo."
                     }
                     showPreparationError(preparationAttemptId, PaymentState.Error(
                         message = userMessage,
@@ -4321,14 +4321,14 @@ class PaymentViewModel @Inject constructor(
                     Timber.e("❌ [PHASE 3] EMV failed: $error")
                     // Convert SDK error class to user-friendly message
                     val friendlyMessage = when (error) {
-                        is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantenga la tarjeta insertada hasta que se complete la operación."
-                        is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intente de nuevo."
+                        is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantén la tarjeta insertada hasta que se complete la operación."
+                        is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intenta de nuevo."
                         is StartEmvTransFailure.CancelOperationFailure -> "Operación cancelada."
-                        is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpie el chip e intente de nuevo."
-                        is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, use otra tarjeta."
-                        is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura de tarjeta incompleta. Por favor, intente de nuevo."
-                        is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intente de nuevo."
-                        else -> "Error procesando tarjeta. Por favor, intente de nuevo."
+                        is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpia el chip e intenta de nuevo."
+                        is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, usa otra tarjeta."
+                        is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura de tarjeta incompleta. Por favor, intenta de nuevo."
+                        is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intenta de nuevo."
+                        else -> "Error procesando tarjeta. Por favor, intenta de nuevo."
                     }
                     showPreparationError(preparationAttemptId, PaymentState.Error(
                         message = friendlyMessage,
@@ -5481,7 +5481,7 @@ class PaymentViewModel @Inject constructor(
                         errorString.contains("401", ignoreCase = true) ||
                         errorString.contains("Unauthorized", ignoreCase = true) -> {
                             "Error de autenticación con el banco.\n\n" +
-                            "Verifica la configuración del terminal."
+                            "Verifica la configuración de la terminal."
                         }
                         errorString.contains("timeout", ignoreCase = true) -> {
                             "Tiempo de espera agotado.\n\n" +
@@ -5784,7 +5784,7 @@ class PaymentViewModel @Inject constructor(
                 return RefundAuthorizationResult(
                     response = null,
                     userFriendlyError = "Error de configuración del merchant.\n\n" +
-                        "Por favor, seleccione un merchant antes de procesar el reembolso."
+                        "Por favor, elige un merchant antes de procesar el reembolso."
                 )
             }
 
@@ -5839,7 +5839,7 @@ class PaymentViewModel @Inject constructor(
                     userFriendlyError = "No se pudo reembolsar: la terminal está configurada con otra " +
                         "cuenta de cobro (esperada: ${currentMerchantAccount.displayName}).\n\n" +
                         "El reembolso debe salir de la misma cuenta del pago original. " +
-                        "Vuelva a intentar; si persiste, reporte a soporte."
+                        "Vuelve a intentar; si persiste, avísale a soporte."
                 )
             }
 
@@ -5872,12 +5872,12 @@ class PaymentViewModel @Inject constructor(
                 val failureString = validateFailure.toString()
                 val userMessage = when {
                     failureString.contains("NetworkConnection", ignoreCase = true) ->
-                        "Sin conexión a internet.\n\nVerifique su conexión e intente nuevamente."
+                        "Sin conexión a internet.\n\nVerifica tu conexión e intenta nuevamente."
                     failureString.contains("Momentum", ignoreCase = true) ->
                         "Esta transacción no puede ser cancelada.\n\n" +
                             "Posiblemente ya fue reembolsada o está fuera del periodo permitido por el procesador."
                     else ->
-                        "No se pudo validar la cancelación.\n\nIntente nuevamente o contacte a soporte."
+                        "No se pudo validar la cancelación.\n\nIntenta nuevamente o contacta a soporte."
                 }
                 // 🔴 25-sep: si Blumon contestó que no (4xx), la cancelación nunca se mandó: se cierra el intento para
                 // que la terminal siga cobrando. Lo que no se sabe queda «en duda» por la red del final de startRefund.
@@ -5958,10 +5958,10 @@ class PaymentViewModel @Inject constructor(
                                     "\n\nEl reembolso se hace con la MISMA tarjeta con la que se cobró." else ""
                         }
                         refundErrorString.contains("NetworkConnection", ignoreCase = true) -> {
-                            "Sin conexión a internet.\n\nVerifique su conexión e intente nuevamente."
+                            "Sin conexión a internet.\n\nVerifica tu conexión e intenta nuevamente."
                         }
                         refundErrorString.contains("timeout", ignoreCase = true) -> {
-                            "El banco no respondió a tiempo.\n\nPor favor, intente nuevamente."
+                            "El banco no respondió a tiempo.\n\nPor favor, intenta nuevamente."
                         }
                         else -> {
                             Timber.e("⚠️ [CancelIcc] Unrecognized error — showing raw: $refundErrorString")
@@ -10513,7 +10513,7 @@ class PaymentViewModel @Inject constructor(
                 initializationManager.awaitInitialization(antesDeUsarElLector = true).onFailure { error ->
                     Timber.e(error, "❌ [REFUND] SDK initialization failed")
                     _state.value = PaymentState.Error(
-                        message = "Error inicializando sistema de pago.\n\nPor favor, cierre sesión e intente nuevamente.",
+                        message = "Error inicializando sistema de pago.\n\nPor favor, cierra sesión e intenta nuevamente.",
                         canRetry = false
                     )
                     return@launch
@@ -10645,14 +10645,14 @@ class PaymentViewModel @Inject constructor(
                 Timber.e("❌ [REFUND PHASE 3] EMV failed: $error")
                 // Convert SDK error class to user-friendly message
                 val friendlyMessage = when (error) {
-                    is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantenga la tarjeta insertada."
-                    is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intente de nuevo."
+                    is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantén la tarjeta insertada."
+                    is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intenta de nuevo."
                     is StartEmvTransFailure.CancelOperationFailure -> "Operación cancelada."
-                    is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpie el chip e intente de nuevo."
-                    is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, use otra tarjeta."
-                    is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura incompleta. Por favor, intente de nuevo."
-                    is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intente de nuevo."
-                    else -> "Error procesando tarjeta. Por favor, intente de nuevo."
+                    is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpia el chip e intenta de nuevo."
+                    is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, usa otra tarjeta."
+                    is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura incompleta. Por favor, intenta de nuevo."
+                    is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intenta de nuevo."
+                    else -> "Error procesando tarjeta. Por favor, intenta de nuevo."
                 }
                 _state.value = PaymentState.Error(message = friendlyMessage, canRetry = true)
                 return

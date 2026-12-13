@@ -1520,7 +1520,7 @@ private fun PaymentLoadingContent(
         // Show section when SDK requests PIN OR when there are asterisks
         if (showPinSection || pinState.isNotEmpty()) {
             Text(
-                text = "Ingrese su PIN",
+                text = "Ingresa tu PIN",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

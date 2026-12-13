@@ -442,6 +442,27 @@ class TableOrderViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server. Sesión provisional = nada que cargar todavía. */
     fun loadCheck() = cargar(reproducir = true)
 
+    private var fueACobrar = false
+
+    /** hz:80ad6cb1:D2: la pantalla avisa que se va a «Cobrar» (ver [alVolverAlFrente]). */
+    fun alIrACobrar() {
+        fueACobrar = true
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (visto en la N86, 12-dic): al regresar de «Cobrar» (un descuento, un cargo o un abono puestos en ESTA terminal)
+     * la cuenta se relee: el aviso del SERVIDOR no llega a quien hizo el cambio, y «Pagar» seguía con el total de antes. Sólo al
+     * regresar de «Cobrar» (Codex r5 #2 y #3: volver del menú o de otra app releía y podía pisar la versión de una ronda recién
+     * mandada o el borrador de «Editar detalles»). Sin reproducir la cola (D86 r8), como el aviso. Si falla, se queda lo último
+     * que se sabía, como cualquier relectura de esta pantalla («Cobrar» relee la suya y cobra lo correcto): un reintento propio
+     * abría carreras con el aviso y la relectura de D86 (Codex r6, `docs/audit/2026-12-12-d2-mesas-tpv/direccion.md`).
+     */
+    fun alVolverAlFrente() {
+        if (!fueACobrar) return
+        fueACobrar = false
+        cargar(reproducir = false)
+    }
+
     /**
      * D86 (Codex r8 R1): con [reproducir] en `false` sólo lee (sin reproducir la cola). Es la que usa el aviso de la cola: el
      * replay escribe la cola (p. ej. la referencia del turno en cada intento) y, con él, el aviso volvería a disparar la lectura
@@ -595,7 +616,7 @@ class TableOrderViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _error.value = "No hay venue configurado en este terminal"
+            _error.value = "No hay venue configurado en esta terminal"
             return
         }
         val items = pendingCart.toAddItemsRequests()
@@ -781,7 +802,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "Selecciona al menos un artículo para separar"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isSplitting.value) return
 
         _isSplitting.value = true
@@ -833,10 +854,10 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "Selecciona una razón para la cortesía"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         val staffId = secureStorage.getStaffId()
         if (staffId == null) {
-            _error.value = "No se pudo identificar al mesero en este terminal"
+            _error.value = "No se pudo identificar al mesero en esta terminal"
             return
         }
         if (_isComping.value) return
@@ -937,7 +958,7 @@ class TableOrderViewModel @Inject constructor(
     fun moveOrder(target: DiningTable) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isMoving.value) return
 
         _isMoving.value = true
@@ -1093,7 +1114,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "${etiquetaDeMesa(source.number)} ya no tiene una cuenta abierta"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isMerging.value) return
 
         _isMerging.value = true
@@ -1138,7 +1159,7 @@ class TableOrderViewModel @Inject constructor(
     fun cancelOrder(reason: String?) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isCancelling.value) return
 
         _isCancelling.value = true
@@ -1215,7 +1236,7 @@ class TableOrderViewModel @Inject constructor(
     fun assignOrder(staff: ActiveStaffMember) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isAssigning.value) return
 
         _isAssigning.value = true
@@ -1267,7 +1288,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "La mesa aún no se sincroniza"
             return
         }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isSplittingBySeat.value) return
 
         _isSplittingBySeat.value = true
@@ -1299,7 +1320,7 @@ class TableOrderViewModel @Inject constructor(
     fun updateOrderDetails(name: String?, covers: Int?) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val vId = venueId ?: run { _error.value = "No hay venue configurado en este terminal"; return }
+        val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
         if (_isUpdatingDetails.value) return
 
         _isUpdatingDetails.value = true

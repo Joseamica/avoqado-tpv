@@ -401,7 +401,7 @@ fun WelcomeScreen(
                             blumonInitElapsedSeconds >= 15 ->
                                 "Esto puede tardar un poco en conexiones lentas"
                             else ->
-                                "Espere un momento mientras se configura el terminal"
+                                "Espera un momento mientras se configura la terminal"
                         }
                         val subtitleColor = if (blumonInitElapsedSeconds >= 30)
                             MaterialTheme.colorScheme.error

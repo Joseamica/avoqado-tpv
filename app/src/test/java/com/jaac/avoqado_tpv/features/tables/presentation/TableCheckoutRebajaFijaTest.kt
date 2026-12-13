@@ -74,7 +74,7 @@ class TableCheckoutRebajaFijaCableadoTest {
         assertThat(renglon).contains("Modifier.clickable(onClickLabel = \"Ver por qué está fija\", onClick = onClickFila)")
         assertThat(renglon).contains("if (nota != null)")
 
-        val tarjeta = pantalla.substring(pantalla.indexOf("private fun CheckSummaryCard("), pantalla.indexOf("private fun SummaryRow("))
+        val tarjeta = pantalla.substring(pantalla.indexOf("internal fun CheckSummaryCard("), pantalla.indexOf("private fun SummaryRow("))
         assertThat(tarjeta).contains("razonDeRebajaFija?.let { razon ->")
         assertThat(tarjeta).contains("text = { Text(razon) }")
     }

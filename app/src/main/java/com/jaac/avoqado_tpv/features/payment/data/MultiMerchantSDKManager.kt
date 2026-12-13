@@ -301,7 +301,7 @@ class MultiMerchantSDKManager @Inject constructor(
                                     "Posibles causas:\n" +
                                     "• Conexión a internet lenta\n" +
                                     "• Servidor Blumon no disponible\n\n" +
-                                    "Por favor, verifique su conexión e intente nuevamente."
+                                    "Por favor, verifica tu conexión e intenta nuevamente."
                             }
                             error?.message?.contains("network", ignoreCase = true) == true ||
                                 error?.message?.contains("no connection", ignoreCase = true) == true ||
@@ -310,7 +310,7 @@ class MultiMerchantSDKManager @Inject constructor(
                                     "Posibles causas:\n" +
                                     "• Sin conexión a internet\n" +
                                     "• Servidor Blumon no disponible\n\n" +
-                                    "Verifique su conexión a internet e intente nuevamente."
+                                    "Verifica tu conexión a internet e intenta nuevamente."
                             }
                             error?.message?.contains("unauthorized", ignoreCase = true) == true ||
                                 error?.message?.contains("authentication", ignoreCase = true) == true ||
@@ -319,7 +319,7 @@ class MultiMerchantSDKManager @Inject constructor(
                                     "Posibles causas:\n" +
                                     "• Cuenta inactiva en servidor Blumon\n" +
                                     "• Credenciales incorrectas\n\n" +
-                                    "Contacte a soporte técnico para verificar la cuenta."
+                                    "Contacta a soporte técnico para verificar la cuenta."
                             }
                             else -> {
                                 "No se pudo cambiar a la cuenta '${targetAccount.displayName}'.\n\n" +
@@ -327,7 +327,7 @@ class MultiMerchantSDKManager @Inject constructor(
                                     "• Sin conexión a internet\n" +
                                     "• Cuenta inactiva\n" +
                                     "• Problema con servidor Blumon\n\n" +
-                                    "Intente nuevamente o contacte soporte."
+                                    "Intenta nuevamente o contacta soporte."
                             }
                         }
 
@@ -354,14 +354,14 @@ class MultiMerchantSDKManager @Inject constructor(
                         e.message?.contains("mutex", ignoreCase = true) == true ||
                             e.message?.contains("lock", ignoreCase = true) == true -> {
                             "Ya hay un cambio de cuenta en progreso.\n\n" +
-                                "Por favor espere a que termine la operación actual."
+                                "Por favor espera a que termine la operación actual."
                         }
                         else -> {
                             "Error inesperado al cambiar de cuenta.\n\n" +
                                 "Posibles soluciones:\n" +
                                 "• Cierre y vuelva a abrir la app\n" +
-                                "• Verifique su conexión a internet\n" +
-                                "• Contacte a soporte si el problema persiste"
+                                "• Verifica tu conexión a internet\n" +
+                                "• Contacta a soporte si el problema persiste"
                         }
                     }
 

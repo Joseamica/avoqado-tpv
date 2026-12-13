@@ -473,7 +473,7 @@ class RecordAngelPayRefundUseCase @Inject constructor(
             anotarAprobacion(anterior.attemptId, referenciaDeLaCancelacion, venta.postOperationAuthorization)
             return Result.success(
                 AngelPayRefundApproval(
-                    message = "El reembolso ya está aplicado en AngelPay (ref: $referenciaDeLaCancelacion); se registra en Avoqado",
+                    message = "La cancelación ya está aplicada en AngelPay (ref: $referenciaDeLaCancelacion); se registra en Avoqado",
                     idempotencyKey = anterior.attemptId,
                 )
             )

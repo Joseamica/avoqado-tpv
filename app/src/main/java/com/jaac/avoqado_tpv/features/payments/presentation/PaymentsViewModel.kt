@@ -221,19 +221,19 @@ class PaymentsViewModel @Inject constructor(
                     is Result.Error -> {
                         val errorMessage = when (result.exception) {
                             is com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError -> {
-                                "No se pudo conectar al servidor.\nVerifique su conexión a internet."
+                                "No se pudo conectar al servidor.\nVerifica tu conexión a internet."
                             }
                             is com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError -> {
                                 val httpError = result.exception as com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError
                                 when (httpError.code) {
-                                    401 -> "Sesión expirada. Por favor inicie sesión nuevamente."
+                                    401 -> "Sesión expirada. Por favor inicia sesión nuevamente."
                                     403 -> "No tiene permisos para ver los pagos."
                                     404 -> "No se encontraron pagos."
-                                    else -> "Error del servidor (${httpError.code}).\nIntente nuevamente."
+                                    else -> "Error del servidor (${httpError.code}).\nIntenta nuevamente."
                                 }
                             }
                             else -> {
-                                "Error cargando pagos.\nIntente nuevamente."
+                                "Error cargando pagos.\nIntenta nuevamente."
                             }
                         }
 
@@ -243,7 +243,7 @@ class PaymentsViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [PaymentsViewModel] Unexpected error")
-                if (generation == queryGeneration) _state.value = PaymentsState.Error("Error inesperado.\nIntente nuevamente.")
+                if (generation == queryGeneration) _state.value = PaymentsState.Error("Error inesperado.\nIntenta nuevamente.")
             }
         }
     }

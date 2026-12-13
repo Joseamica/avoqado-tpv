@@ -122,7 +122,7 @@ class AuthRepository @Inject constructor(
 
             // Get serial number from secure storage (set during activation)
             val serialNumber = secureStorage.getSerialNumber()
-                ?: return Result.Error(ApiException.ValidationError("El dispositivo debe activarse primero. Por favor, active el terminal con un código de activación."))
+                ?: return Result.Error(ApiException.ValidationError("El dispositivo debe activarse primero. Por favor, activa la terminal con un código de activación."))
 
             // 🔐 Detect 8-digit TOTP code → Master SUPERADMIN login
             // Regular staff PINs are 4-6 digits, master TOTP codes are 8 digits

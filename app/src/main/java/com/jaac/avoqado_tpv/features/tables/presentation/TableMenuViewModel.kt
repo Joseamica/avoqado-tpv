@@ -73,7 +73,7 @@ class TableMenuViewModel @Inject constructor(
     fun load() {
         val vId = deviceInfoManager.getVenueId()
         if (vId == null) {
-            _uiState.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en este terminal.") }
+            _uiState.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal.") }
             return
         }
         viewModelScope.launch {

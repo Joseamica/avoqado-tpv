@@ -142,6 +142,74 @@ class TableOrderViewModelTest {
     // region — D1 (hz:163ad26c:D1): la pantalla de la mesa se entera de lo que OTRO aparato le hace a la cuenta
 
     /**
+     * hz:80ad6cb1:D2 (visto en la N86, 12-dic): el descuento o el abono puestos en «Cobrar» de ESTA terminal no llegan por el aviso
+     * del SERVIDOR (no le avisa a quien hizo el cambio): al regresar de «Cobrar», la cuenta se relee una vez, sin reproducir la cola.
+     */
+    @Test
+    fun D2_al_regresar_de_Cobrar_la_cuenta_se_relee_con_el_descuento_puesto_ahi() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            val total = if (++lecturas == 1) "90.00" else "81.00"
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal(total), amountLeft = BigDecimal(total)))
+        }
+        val vm = createViewModel()
+
+        vm.alIrACobrar()
+        vm.alVolverAlFrente() // regresa de «Cobrar», donde se puso un 10 %
+
+        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("81.00"))
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
+        coVerify(exactly = 1) { tableSyncCoordinator.replay(any()) } // sólo la carga al entrar
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (Codex r5 #2 y #3): volver al frente SIN haber ido a «Cobrar» (del menú de productos, o de otra app con
+     * «Editar detalles» abierto) no relee: una lectura de más podía pisar la versión de una ronda recién mandada o el borrador
+     * del nombre de la cuenta.
+     */
+    @Test
+    fun D2_volver_al_frente_sin_pasar_por_Cobrar_no_relee() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("90.00"), amountLeft = BigDecimal("90.00")))
+        val vm = createViewModel()
+
+        vm.alVolverAlFrente() // la primera vez al frente
+        vm.alVolverAlFrente() // regresa del menú de productos o de otra app
+        vm.alIrACobrar()
+        vm.alVolverAlFrente() // regresa de «Cobrar»: relee una vez
+        vm.alVolverAlFrente() // otra vez al frente sin «Cobrar»: no
+
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (Codex r5 #1 y r6): si la relectura al regresar de «Cobrar» falla, se queda lo último que se sabía, como
+     * cualquier relectura de esta pantalla, sin un reintento propio (abría carreras con el aviso y la relectura de D86).
+     */
+    @Test
+    fun D2_si_la_relectura_al_regresar_de_Cobrar_falla_se_queda_lo_ultimo_sin_reintento_propio() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 1) {
+                Result.success(OrderDetail(id = "orden-1", total = BigDecimal("90.00"), amountLeft = BigDecimal("90.00")))
+            } else {
+                Result.failure(java.net.SocketTimeoutException("el SERVIDOR no contestó"))
+            }
+        }
+        val vm = createViewModel()
+
+        vm.alIrACobrar()
+        vm.alVolverAlFrente()
+        advanceTimeBy(RELECTURA_MS * 3)
+
+        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("90.00"))
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
+    }
+
+    /**
      * Otra caja abona $40 a la cuenta de $118 con la pantalla de la mesa abierta en la TPV. Antes la pantalla no se enteraba
      * hasta salir y volver: «Pagar» decía $118 mientras «Cobrar» decía $78. El aviso del SERVIDOR de ESA orden la relee sola,
      * sin reproducir la cola (la reproduce el trabajador; reproducirla desde un aviso puede dar vueltas, D86 r8).

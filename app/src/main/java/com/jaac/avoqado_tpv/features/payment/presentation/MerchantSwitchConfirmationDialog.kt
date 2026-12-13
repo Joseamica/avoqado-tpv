@@ -67,7 +67,7 @@ fun MerchantSwitchConfirmationDialog(
         text = {
             Text(
                 text = "¿Desea cambiar a la cuenta '${targetMerchant.displayName}'?\n\n" +
-                       "Este proceso tomará 3-5 segundos y reiniciará la configuración del terminal.",
+                       "Este proceso tomará 3-5 segundos y reiniciará la configuración de la terminal.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

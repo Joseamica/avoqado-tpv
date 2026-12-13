@@ -202,24 +202,24 @@ internal object ContactlessKernelResult {
                 text.contains("ReadingContactlessFailure", ignoreCase = true) -> ContactlessFailureVerdict(
                 outcome = ContactlessOutcome.CARD_REMOVED,
                 userMessage = "La tarjeta se retiró demasiado rápido.\n\n" +
-                    "Por favor, mantenga la tarjeta sobre el lector hasta que aparezca el mensaje de confirmación.",
+                    "Por favor, mantén la tarjeta sobre el lector hasta que aparezca el mensaje de confirmación.",
                 chipOnlyOnRetry = false,
             )
             text.contains("Timeout", ignoreCase = true) -> ContactlessFailureVerdict(
                 outcome = ContactlessOutcome.TIMEOUT,
                 userMessage = "Tiempo de espera agotado.\n\n" +
-                    "Por favor, mantenga la tarjeta cerca del lector durante toda la transacción.",
+                    "Por favor, mantén la tarjeta cerca del lector durante toda la transacción.",
                 chipOnlyOnRetry = false,
             )
             text.contains("Collision", ignoreCase = true) -> ContactlessFailureVerdict(
                 outcome = ContactlessOutcome.COLLISION,
-                userMessage = "Se detectaron múltiples tarjetas.\n\nPor favor, presente solo una tarjeta a la vez.",
+                userMessage = "Se detectaron múltiples tarjetas.\n\nPor favor, presenta solo una tarjeta a la vez.",
                 chipOnlyOnRetry = false,
             )
             else -> ContactlessFailureVerdict(
                 outcome = ContactlessOutcome.OTHER,
                 userMessage = "Error leyendo tarjeta contactless$codigo.\n\n$motivo" +
-                    "Intente nuevamente o inserte la tarjeta en el chip.",
+                    "Intenta nuevamente o inserta la tarjeta en el chip.",
                 chipOnlyOnRetry = false,
             )
         }

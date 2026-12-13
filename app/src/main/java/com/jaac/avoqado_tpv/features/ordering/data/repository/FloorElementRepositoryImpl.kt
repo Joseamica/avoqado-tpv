@@ -38,24 +38,24 @@ class FloorElementRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para ver los elementos del plano.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Venue no encontrado.\n\n" +
-                        "Verifique la configuración del terminal."
+                        "Verifica la configuración de la terminal."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al obtener los elementos del plano.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -132,28 +132,28 @@ class FloorElementRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "Datos inválidos.\n\n" +
-                        "Verifique las coordenadas y dimensiones."
+                        "Verifica las coordenadas y dimensiones."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para crear elementos.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Venue o Área no encontrado.\n\n" +
-                        "Verifique la configuración."
+                        "Verifica la configuración."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al crear el elemento.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -228,28 +228,28 @@ class FloorElementRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "Datos inválidos.\n\n" +
-                        "Verifique las coordenadas."
+                        "Verifica las coordenadas."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para editar elementos.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Elemento no encontrado.\n\n" +
-                        "Verifique que el elemento existe."
+                        "Verifica que el elemento existe."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al actualizar el elemento.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -298,24 +298,24 @@ class FloorElementRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para eliminar elementos.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Elemento no encontrado.\n\n" +
-                        "Verifique que el elemento existe."
+                        "Verifica que el elemento existe."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al eliminar el elemento.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 

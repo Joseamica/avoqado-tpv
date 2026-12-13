@@ -507,7 +507,7 @@ class TableCheckoutViewModel @Inject constructor(
             return
         }
         val vId = venueId ?: run {
-            _state.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en este terminal") }
+            _state.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal") }
             return
         }
         val marcaDeEntrega = marcaDeSaldo
@@ -997,7 +997,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _state.update { it.copy(errorMessage = "No hay venue configurado en este terminal") }
+            _state.update { it.copy(errorMessage = "No hay venue configurado en esta terminal") }
             return
         }
         // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).

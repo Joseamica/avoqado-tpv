@@ -100,6 +100,13 @@ class TableOrderViewModel @Inject constructor(
     private val _check = MutableStateFlow<OrderDetail?>(null)
     val check: StateFlow<OrderDetail?> = _check.asStateFlow()
 
+    /** hz:80ad6cb1:D2 (paso B): el efectivo propio que la cuenta pintada todavía no cuenta (renglón «Efectivo por confirmar»). */
+    private val _efectivoPorConfirmar = MutableStateFlow(java.math.BigDecimal.ZERO)
+
+    /** hz:80ad6cb1:D2: el sello ([SaldoDeMesaSinRed.sello]) con que salió la lectura de la cuenta pintada. */
+    private var selloDeLaPintada = 0L
+    val efectivoPorConfirmar: StateFlow<java.math.BigDecimal> = _efectivoPorConfirmar.asStateFlow()
+
     private val _isLoadingCheck = MutableStateFlow(false)
     val isLoadingCheck: StateFlow<Boolean> = _isLoadingCheck.asStateFlow()
 
@@ -289,6 +296,8 @@ class TableOrderViewModel @Inject constructor(
                     ),
                 )
                 _cuentaAparte.value = null
+                _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
+                selloDeLaPintada = saldoDeMesaSinRed.sello()
                 _check.value = leida
                 loadCheck()
             } finally {
@@ -473,6 +482,7 @@ class TableOrderViewModel @Inject constructor(
         pendingCart.ensureOrder(session.orderId)
         if (session.isProvisional) {
             _check.value = null
+            _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
             recalcularSaldoSinRed()
             return
         }
@@ -499,8 +509,14 @@ class TableOrderViewModel @Inject constructor(
             // ANTES de leer (así la lectura ya trae todo lo propio) ni lo tiene después. Si no, se conserva y se relee sola.
             val colaAntes = ultimaDeLaCola(vId)
             val pendienteAntes = pendienteDeLaMesa(vId, session)
+            // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
+            val sello = antesDeLeerDeLaMesa(vId, session)
             val miCarga = ++cargasDeLaMesa // sin suspensión entre este número y la petición: siguen el mismo orden
             val leida = repository.getOrder(vId, session.orderId)
+            // hz:80ad6cb1:D2 (Codex b-r3 #2): sin lectura nueva, contra la cuenta que ya se ve y el sello con que salió su lectura.
+            val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarDeLaMesa(vId, session, sello, it) }
+                ?: _check.value?.let { efectivoPorConfirmarDeLaMesa(vId, session, selloDeLaPintada, it) }
+                ?: java.math.BigDecimal.ZERO
             // D16: si mientras se leía la sesión pasó a otra cuenta («Abrir cuenta aparte»), esta lectura ya no es de la que se ve:
             // pintarla ponía la cuenta y la versión de la vieja sobre la nueva.
             if (tableSession.current()?.orderId != session.orderId) return@launch
@@ -511,6 +527,8 @@ class TableOrderViewModel @Inject constructor(
             leida.fold(
                 onSuccess = { detail ->
                     cuentaPintada = miCarga
+                    selloDeLaPintada = sello
+                    _efectivoPorConfirmar.value = porConfirmar
                     _check.value = detail
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
@@ -548,6 +566,8 @@ class TableOrderViewModel @Inject constructor(
                     // pudo cargar".
                     if (_check.value == null) {
                         _checkLoadFailed.value = true
+                    } else {
+                        _efectivoPorConfirmar.value = porConfirmar
                     }
                     // D16 (Codex r1 #1): el ACK ya está en la cola aunque la cuenta no se pudo leer: el aviso sale igual.
                     revisarCuentaAparte(vId, session)
@@ -573,6 +593,29 @@ class TableOrderViewModel @Inject constructor(
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [TableOrder] No se pudo leer la secuencia de la cola")
         -1L
+    }
+
+    private suspend fun antesDeLeerDeLaMesa(venueId: String, session: TableSession.Active): Long = try {
+        saldoDeMesaSinRed.antesDeLeer(venueId, session.orderId, listOfNotNull(session.localOrderId))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableOrder] No se pudo leer el efectivo de la cola")
+        saldoDeMesaSinRed.sello()
+    }
+
+    private suspend fun efectivoPorConfirmarDeLaMesa(
+        venueId: String,
+        session: TableSession.Active,
+        desde: Long,
+        detalle: OrderDetail,
+    ): java.math.BigDecimal = try {
+        saldoDeMesaSinRed.efectivoPorConfirmar(venueId, session.orderId, listOfNotNull(session.localOrderId), desde, detalle)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableOrder] No se pudo revisar el efectivo por confirmar")
+        java.math.BigDecimal.ZERO
     }
 
     private suspend fun pendienteDeLaMesa(venueId: String, session: TableSession.Active): String? = try {

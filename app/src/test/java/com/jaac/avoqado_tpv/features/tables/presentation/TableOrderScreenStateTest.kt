@@ -60,7 +60,12 @@ class TableOrderScreenStateTest {
     @Test
     fun D89_el_boton_Pagar_pinta_montoDePagar() {
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation/TableOrderScreen.kt").readText()
-        assertThat(pantalla).contains("checkTotal = montoDePagar(isProvisional = session.isProvisional, check = check, saldoProvisional = saldoProvisional)")
+        val llamada = pantalla.substring(pantalla.indexOf("checkTotal = montoDePagar("))
+        val argumentos = llamada.substring(0, llamada.indexOf("),"))
+        assertThat(argumentos).contains("isProvisional = session.isProvisional")
+        assertThat(argumentos).contains("saldoProvisional = saldoProvisional")
+        // hz:80ad6cb1:D2: «Pagar» dice lo mismo que «Restante», también con efectivo de esta terminal sin confirmar.
+        assertThat(argumentos).contains("porConfirmar = efectivoPorConfirmar")
     }
 
     // endregion

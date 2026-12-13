@@ -84,6 +84,7 @@ import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderServiceChargeLine
@@ -433,6 +434,7 @@ private fun TableCheckoutScreenContent(
                             onRemoveDiscount = onRemoveDiscount,
                             isRemovingServiceCharge = isRemovingServiceCharge || state.isProcessingCash || state.isHandingOffToCard,
                             onRemoveServiceCharge = onRemoveServiceCharge,
+                            porConfirmar = state.efectivoPorConfirmar,
                         )
                     }
 
@@ -496,6 +498,13 @@ private fun TableCheckoutScreenContent(
                                     label = { Text("Monto a cobrar") },
                                     prefix = { Text("$") },
                                     singleLine = true,
+                                    // hz:80ad6cb1:D2: más de dos decimales no se cobra; se dice aquí, no en silencio.
+                                    isError = !montoConCentavos(state.customAmountInput),
+                                    supportingText = if (montoConCentavos(state.customAmountInput)) {
+                                        null
+                                    } else {
+                                        { Text("Usa pesos con hasta dos decimales, por ejemplo 12.50") }
+                                    },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -565,11 +574,27 @@ internal data class PreguntaDeQuitar(val titulo: String, val renglon: String)
 internal fun preguntaDeQuitar(pendiente: PorQuitar, check: OrderDetail?): PreguntaDeQuitar? = when {
     check == null -> null
     pendiente.esCargo -> check.serviceCharges.firstOrNull { it.id == pendiente.id && !it.isAutomatic }?.let {
-        PreguntaDeQuitar("¿Quitar el cargo?", "${it.name.ifBlank { "Cobro por servicio" }} · ${moneyDisplay(it.amount)}")
+        val importe = renglonDelServidor(check, "CARGO", it.id)?.importe ?: it.amount
+        PreguntaDeQuitar("¿Quitar el cargo?", "${it.name.ifBlank { "Cobro por servicio" }} · ${moneyDisplay(importe)}")
     }
     else -> check.orderDiscounts.firstOrNull { it.id == pendiente.id && quitarDeLaRebaja(it, quitandoOtra = false).activo }?.let {
-        PreguntaDeQuitar("¿Quitar el descuento?", "${it.name.ifBlank { "Descuento" }} · ${moneyDisplay(-it.amount)}")
+        // hz:80ad6cb1:D2 (paso B): lo que ese descuento de verdad rebaja hoy (una cortesía sobre un fijo rebaja menos que su importe).
+        val importe = renglonDelServidor(check, "DESCUENTO", it.id)?.importe ?: -it.amount
+        PreguntaDeQuitar("¿Quitar el descuento?", "${it.name.ifBlank { "Descuento" }} · ${moneyDisplay(importe)}")
     }
+}
+
+/** hz:80ad6cb1:D2 (paso B): el renglón de la tarjeta del SERVIDOR de esa fila (descuento o cargo), si la cuenta trae tarjeta. */
+internal fun renglonDelServidor(check: OrderDetail, tipo: String, id: String): RenglonDeLaTarjeta? =
+    check.tarjeta?.renglones?.firstOrNull { it.tipo == tipo && it.id == id }
+
+/**
+ * hz:80ad6cb1:D2 (paso B): ¿la tarjeta enseña «Restante»? Sólo cuando dice otra cosa que el Total: hubo un abono, un cobro en curso,
+ * efectivo por confirmar, o el SERVIDOR dice que falta otra cosa.
+ */
+internal fun muestraRestante(check: OrderDetail, remaining: BigDecimal, porConfirmar: BigDecimal): Boolean {
+    val tarjeta = check.tarjeta ?: return restanteDistintoDelTotal(check, remaining) || porConfirmar.signum() > 0
+    return tarjeta.pagado.signum() > 0 || tarjeta.enCurso.signum() > 0 || porConfirmar.signum() > 0 || remaining.compareTo(tarjeta.total) != 0
 }
 
 /**
@@ -587,6 +612,8 @@ internal fun CheckSummaryCard(
     isRemovingServiceCharge: Boolean = false,
     onRemoveServiceCharge: (String) -> Unit = {},
     conQuitar: Boolean = true,
+    /** hz:80ad6cb1:D2 (paso B): efectivo de esta terminal que la cuenta todavía no cuenta; [remaining] ya viene sin él. */
+    porConfirmar: BigDecimal = BigDecimal.ZERO,
 ) {
     // D15: la razón de una rebaja fija, al tocar su fila. Sólo explica: no manda a cancelar, cobrar ni reembolsar.
     var razonDeRebajaFija by remember { mutableStateOf<String?>(null) }
@@ -636,6 +663,62 @@ internal fun CheckSummaryCard(
                     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
                     SummaryRow(label = "Restante", amount = remaining, emphasized = true)
                 }
+                return@Column
+            }
+
+            // hz:80ad6cb1:D2 (paso B): con la tarjeta del SERVIDOR, cada renglón dice lo que de verdad rebaja o suma y la tarjeta suma
+            // siempre. Sin ella (SERVIDOR viejo, otro sistema, filas que no cuadran), la de antes.
+            val delServidor = check.tarjeta
+            if (delServidor != null) {
+                if (!delServidor.desglose) {
+                    // Codex b-r3 #4: nunca un renglón que no cuadra (un cargo de $15 junto a un Total de $0.00 tras anular todo).
+                    Text(
+                        text = DESGLOSE_NO_DISPONIBLE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                delServidor.renglones.forEach { renglon ->
+                    val descuento = renglon.id?.takeIf { renglon.tipo == "DESCUENTO" }?.let { id -> check.orderDiscounts.firstOrNull { it.id == id } }
+                    val cargo = renglon.id?.takeIf { renglon.tipo == "CARGO" }?.let { id -> check.serviceCharges.firstOrNull { it.id == id } }
+                    if (descuento != null) {
+                        val quitar = quitarDeLaRebaja(descuento, quitandoOtra = isRemovingDiscount).takeIf { conQuitar } ?: SIN_QUITAR
+                        SummaryRow(
+                            label = renglon.etiqueta,
+                            amount = renglon.importe,
+                            color = MaterialTheme.avoqadoColors.statusSuccess,
+                            onRemove = if (quitar.ensenaQuitar) {
+                                { porQuitar = PorQuitar(descuento.id, esCargo = false) }
+                            } else {
+                                null
+                            },
+                            removeEnabled = quitar.activo,
+                            nota = quitar.nota,
+                            onClickFila = quitar.razon?.let { razon -> { razonDeRebajaFija = razon } },
+                        )
+                    } else {
+                        SummaryRow(
+                            label = renglon.etiqueta,
+                            amount = renglon.importe,
+                            color = if (renglon.tipo == "DESCUENTO") MaterialTheme.avoqadoColors.statusSuccess else null,
+                            onRemove = if (conQuitar && cargo != null && !cargo.isAutomatic) {
+                                { porQuitar = PorQuitar(cargo.id, esCargo = true) }
+                            } else {
+                                null
+                            },
+                            removeEnabled = !isRemovingServiceCharge,
+                        )
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
+                SummaryRow(label = "Total", amount = delServidor.total, emphasized = true)
+                if (delServidor.pagado.signum() > 0) {
+                    SummaryRow(label = "Ya pagado", amount = -delServidor.pagado, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (delServidor.enCurso.signum() > 0) {
+                    SummaryRow(label = "Cobro en curso", amount = -delServidor.enCurso, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                FinDeLaTarjeta(check, remaining, porConfirmar)
                 return@Column
             }
 
@@ -701,16 +784,29 @@ internal fun CheckSummaryCard(
                 SummaryRow(label = "Ya pagado", amount = -it, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            // hz:80ad6cb1:D2: el total una sola vez; «Restante» sólo cuando dice otra cosa (hubo un abono).
-            if (restanteDistintoDelTotal(check, remaining)) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
-                SummaryRow(label = "Restante", amount = remaining, emphasized = true)
-            }
+            FinDeLaTarjeta(check, remaining, porConfirmar)
         }
     }
 }
 
+/**
+ * hz:80ad6cb1:D2: el final de la tarjeta. «Efectivo por confirmar» = el efectivo de esta terminal que la cuenta todavía no cuenta (sigue
+ * en la cola o acaba de subir); el total una sola vez y «Restante» sólo cuando dice otra cosa ([muestraRestante]).
+ */
+@Composable
+private fun FinDeLaTarjeta(check: OrderDetail, remaining: BigDecimal, porConfirmar: BigDecimal) {
+    if (porConfirmar.signum() > 0) {
+        SummaryRow(label = "Efectivo por confirmar", amount = -porConfirmar, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (muestraRestante(check, remaining, porConfirmar)) {
+        HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
+        SummaryRow(label = "Restante", amount = remaining, emphasized = true)
+    }
+}
+
 private val SIN_QUITAR = QuitarDeLaRebaja(ensenaQuitar = false, activo = false)
+
+internal const val DESGLOSE_NO_DISPONIBLE = "El detalle de esta cuenta no está disponible; el total sí."
 
 internal data class DesgloseDelPago(val propina: BigDecimal?, val yaPagado: BigDecimal?)
 

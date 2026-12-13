@@ -569,6 +569,9 @@ class SyncOutbox @Inject constructor(
     suspend fun aperturasConfirmadasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.aperturasConfirmadasQueMencionan(venueId, cuenta) }
 
+    /** hz:80ad6cb1:D2: una fila de la cola de [venueId] como está ahora (`null` si ya no existe). */
+    suspend fun leer(venueId: String, id: String): SyncIntentEntity? = withContext(Dispatchers.IO) { dao.leer(venueId, id) }
+
     /** D86 (Codex r7): un aviso por cada escritura de la cola de [venueId] (ver [SyncIntentDao.observarCambios]). */
     fun observarCambios(venueId: String): kotlinx.coroutines.flow.Flow<Int> = dao.observarCambios(venueId)
 

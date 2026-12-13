@@ -185,29 +185,28 @@ class TableOrderViewModelTest {
     }
 
     /**
-     * hz:80ad6cb1:D2 (Codex r5 #1): si la relectura al regresar de «Cobrar» falla (el SERVIDOR no contestó), «Pagar» no se queda
-     * con el total de antes: se vuelve a leer sola con la relectura acotada que ya existe.
+     * hz:80ad6cb1:D2 (Codex r5 #1 y r6): si la relectura al regresar de «Cobrar» falla, se queda lo último que se sabía, como
+     * cualquier relectura de esta pantalla, sin un reintento propio (abría carreras con el aviso y la relectura de D86).
      */
     @Test
-    fun D2_si_la_relectura_al_regresar_de_Cobrar_falla_se_vuelve_a_leer_sola() = runTest {
+    fun D2_si_la_relectura_al_regresar_de_Cobrar_falla_se_queda_lo_ultimo_sin_reintento_propio() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         var lecturas = 0
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
-            when (++lecturas) {
-                1 -> Result.success(OrderDetail(id = "orden-1", total = BigDecimal("90.00"), amountLeft = BigDecimal("90.00")))
-                2 -> Result.failure(java.net.SocketTimeoutException("el SERVIDOR no contestó"))
-                else -> Result.success(OrderDetail(id = "orden-1", total = BigDecimal("81.00"), amountLeft = BigDecimal("81.00")))
+            if (++lecturas == 1) {
+                Result.success(OrderDetail(id = "orden-1", total = BigDecimal("90.00"), amountLeft = BigDecimal("90.00")))
+            } else {
+                Result.failure(java.net.SocketTimeoutException("el SERVIDOR no contestó"))
             }
         }
         val vm = createViewModel()
 
         vm.alIrACobrar()
         vm.alVolverAlFrente()
+        advanceTimeBy(RELECTURA_MS * 3)
+
         assertThat(vm.check.value?.total).isEqualTo(BigDecimal("90.00"))
-
-        advanceTimeBy(RELECTURA_MS + 1)
-
-        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("81.00"))
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
     }
 
     /**

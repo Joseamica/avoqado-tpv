@@ -449,19 +449,17 @@ class TableOrderViewModel @Inject constructor(
         fueACobrar = true
     }
 
-    /** hz:80ad6cb1:D2 (Codex r5 #1): la relectura al regresar de «Cobrar» falló; se reintenta con la relectura acotada. */
-    private var releerSiFalla = false
-
     /**
      * hz:80ad6cb1:D2 (visto en la N86, 12-dic): al regresar de «Cobrar» (un descuento, un cargo o un abono puestos en ESTA terminal)
      * la cuenta se relee: el aviso del SERVIDOR no llega a quien hizo el cambio, y «Pagar» seguía con el total de antes. Sólo al
      * regresar de «Cobrar» (Codex r5 #2 y #3: volver del menú o de otra app releía y podía pisar la versión de una ronda recién
-     * mandada o el borrador de «Editar detalles»). Sin reproducir la cola (D86 r8), como el aviso.
+     * mandada o el borrador de «Editar detalles»). Sin reproducir la cola (D86 r8), como el aviso. Si falla, se queda lo último
+     * que se sabía, como cualquier relectura de esta pantalla («Cobrar» relee la suya y cobra lo correcto): un reintento propio
+     * abría carreras con el aviso y la relectura de D86 (Codex r6, `docs/audit/2026-12-12-d2-mesas-tpv/direccion.md`).
      */
     fun alVolverAlFrente() {
         if (!fueACobrar) return
         fueACobrar = false
-        releerSiFalla = true
         cargar(reproducir = false)
     }
 
@@ -513,7 +511,6 @@ class TableOrderViewModel @Inject constructor(
             leida.fold(
                 onSuccess = { detail ->
                     cuentaPintada = miCarga
-                    releerSiFalla = false
                     _check.value = detail
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
@@ -555,7 +552,7 @@ class TableOrderViewModel @Inject constructor(
                     // D16 (Codex r1 #1): el ACK ya está en la cola aunque la cuenta no se pudo leer: el aviso sale igual.
                     revisarCuentaAparte(vId, session)
                     // D86 (Codex r6 #3, r7 H4): con algo propio sin subir, una lectura fallida no detiene la relectura.
-                    if (_queuedLines.value.isNotEmpty() || habiaPendienteSinSubir || releerSiFalla) programarRelecturaDeLaMesa()
+                    if (_queuedLines.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
                 },
             )
             _isLoadingCheck.value = false

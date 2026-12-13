@@ -405,6 +405,12 @@ class TableCheckoutViewModel @Inject constructor(
     private var lecturasIniciadas = 0L
     /** hz:80ad6cb1:D2: el sello ([SaldoDeMesaSinRed.sello]) con que salió la lectura de la cuenta que se ve. */
     private var selloDeLaCuenta = 0L
+
+    /** hz:80ad6cb1:D2 (paso C): [marcaDeSaldo] cuando se pintó la cuenta que se ve; si cambió, desde entonces salió una tarjeta. */
+    private var marcaDeLaCuenta = 0L
+
+    /** hz:80ad6cb1:D2 (paso C): los cobros en efectivo de esta pantalla, que ella misma ya restó de lo que falta ([payCash]). */
+    private val efectivoPropioContado = mutableSetOf<String>()
     private var cobrosIniciados = 0L
 
     /**
@@ -548,7 +554,7 @@ class TableCheckoutViewModel @Inject constructor(
             // para cobrar (ni efectivo ni tarjeta) y se vuelve a leer sola hasta que suba.
             val pendienteAntes = pendienteDeSubirSeguro(vId, session)
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
-            val sello = antesDeLeerSeguro(vId, session)
+            val sello = saldoDeMesaSinRed.sello()
             val leida = repository.getOrder(vId, session.orderId)
             // hz:80ad6cb1:D2 (Codex b-r5 #1 y #2): el renglón se saca ANTES de la segunda revisión, así un efectivo que el renglón vio en
             // la cola también lo ve el bloqueo; y si la cola no se pudo leer para el renglón, no se sabe qué falta: en gris.
@@ -558,14 +564,12 @@ class TableCheckoutViewModel @Inject constructor(
             } else {
                 null
             }
-            // hz:80ad6cb1:D2 (Codex b-r3 #2 y #3; b-r4, dirección del 13-dic): sin lectura nueva, la cuenta que ya se ve se queda, y su
-            // efectivo por confirmar y lo que falta se vuelven a sacar JUNTOS contra ESA cuenta (el efectivo que subió, el que rechazaron,
-            // el que se acaba de cobrar). Se aplica sólo si sigue siendo la lectura más nueva (`lecturasIniciadas`): la cuenta sólo la
-            // escriben la lectura más nueva y [cuentaCambioAntesDeCobrar], que también la cuenta como nueva; si salió otra mientras se
-            // calculaba, el cálculo se tira (la nueva trae el suyo; Codex b-r6 #2: comparar el objeto no basta). Si la cola no se pudo leer, tampoco
-            // (Codex b-r5 #1: cero borraba el abono y la tarjeta volvía a pedirlo). Sólo con la tarjeta del SERVIDOR nuevo: con uno viejo
-            // se queda lo de antes (lo que falta ya bajó con el cobro, [onPaymentCompleted]).
-            val laQueSeVe = if (leida.isFailure && miLectura == lecturasIniciadas && tableSession.epoch == epocaDeLaLectura) {
+            // hz:80ad6cb1:D2 (paso C): sin lectura nueva, la cuenta que ya se ve se queda, y su efectivo por confirmar y lo que falta se
+            // vuelven a sacar JUNTOS contra ESA cuenta (el efectivo que subió, el que rechazaron). La cuenta sólo la escriben esta lectura y
+            // [cuentaCambioAntesDeCobrar], las dos dentro de la [fila]: nadie la cambia mientras tanto. No se aplica si desde que se pintó
+            // salió una tarjeta (el renglón no sabe de ella; la que regresa ya espera la relectura, D9) ni si la cola no se pudo leer (Codex
+            // b-r5 #1: cero borraba el abono). Sólo con la tarjeta del SERVIDOR nuevo: con uno viejo se queda lo de antes.
+            val laQueSeVe = if (leida.isFailure && marcaDeLaCuenta == marcaDeSaldo && tableSession.epoch == epocaDeLaLectura) {
                 val sello = selloDeLaCuenta
                 _state.value.check?.takeIf { it.tarjeta != null }?.let { c ->
                     efectivoPorConfirmarSeguro(vId, session, sello, c)?.let { enLaVista ->
@@ -606,6 +610,7 @@ class TableCheckoutViewModel @Inject constructor(
                     // cobro ya espera por [pendiente]).
                     val freshRemaining = (saldoDeLaCuenta(detail) - (porConfirmar ?: BigDecimal.ZERO)).max(BigDecimal.ZERO)
                     selloDeLaCuenta = sello
+                    marcaDeLaCuenta = marcaDeSaldo
                     tableSession.updateTotal(freshRemaining)
                     _state.update {
                         it.copy(
@@ -644,10 +649,10 @@ class TableCheckoutViewModel @Inject constructor(
                         // sigue mostrando — nunca se tapa una pantalla que funcionaba.
                         if (current.check != null) {
                             // hz:80ad6cb1:D2: la cuenta de antes se queda, con su efectivo por confirmar y lo que falta ([laQueSeVe]),
-                            // sólo si es la misma cuenta contra la que se calculó. Codex b-r3 #1: lo propio sin subir que se vio al salir
-                            // esta lectura también frena la tarjeta.
+                            // salvo que mientras se calculaba saliera una tarjeta (su regreso ya bajó lo que falta, [onPaymentCompleted]).
+                            // Codex b-r3 #1: lo propio sin subir que se vio al salir esta lectura también frena la tarjeta.
                             val vigenteAun = miLectura == lecturasIniciadas
-                            val aplicable = laQueSeVe?.takeIf { vigenteAun }
+                            val aplicable = laQueSeVe?.takeIf { marcaDeLaCuenta == marcaDeSaldo }
                             restanteAplicado = aplicable?.second
                             current.copy(
                                 isLoading = false,
@@ -861,6 +866,7 @@ class TableCheckoutViewModel @Inject constructor(
         tableSession.updateTotal(saldo)
         // hz:80ad6cb1:D2: sólo se llega sin nada propio sin subir: la lectura ya lo cuenta todo.
         selloDeLaCuenta = sello
+        marcaDeLaCuenta = marcaDeSaldo
         _state.update { it.copy(check = detalle, remaining = saldo, efectivoPorConfirmar = BigDecimal.ZERO) }
         return when {
             anulada -> CUENTA_ANULADA_EN_OTRO_APARATO
@@ -882,16 +888,6 @@ class TableCheckoutViewModel @Inject constructor(
         // Codex r3 #2: no reemplaza un aviso que el cajero todavía no ha visto («Esta cuenta se anuló» no pasa a «falta $0.00»).
         _state.update { it.copy(avisoDelCobro = it.avisoDelCobro ?: cuentaCambio(vigente)) }
         return true
-    }
-
-    /** hz:80ad6cb1:D2: [SaldoDeMesaSinRed.antesDeLeer] sin lanzar (sin cola legible sólo se toma el sello; el cobro ya lo frena [pendienteSinSubir]). */
-    private suspend fun antesDeLeerSeguro(venueId: String, session: TableSession.Active): Long = try {
-        saldoDeMesaSinRed.antesDeLeer(venueId, session.orderId, listOfNotNull(session.localOrderId))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Timber.w(e, "⚠️ [TableCheckout] No se pudo leer el efectivo de la cola")
-        saldoDeMesaSinRed.sello()
     }
 
     /** `null` = la cola no se pudo leer: no se sabe qué efectivo propio falta en [detalle]. */
@@ -1034,6 +1030,13 @@ class TableCheckoutViewModel @Inject constructor(
         if (s.isProcessingCash || s.isHandingOffToCard || s.saldoPorConfirmar || !s.cardPaymentEnabled) return null
         // D92: con un descuento o cargo en camino, o la cuenta por confirmar, no sale con el importe de antes (ya va en lo de arriba).
         if (s.pendienteSinSubir != null || s.cambiosEnCamino > 0) return null
+        // hz:80ad6cb1:D2 (paso C, Codex c-r1 #1): un efectivo que entró o subió a la cola después de leer la cuenta que se ve (otra «Cobrar»
+        // de esta mesa que se cerró a media venta) puede no estar en lo que falta: primero se relee, y mientras la tarjeta espera.
+        if (saldoDeMesaSinRed.cambioLaColaDesde(selloDeLaCuenta, salvo = efectivoPropioContado)) {
+            _state.update { it.copy(pendienteSinSubir = CUENTA_SE_ACTUALIZA) }
+            cargar(reproducir = false)
+            return null
+        }
         val request = buildPaymentPayload(amount)
         _state.update { it.copy(isHandingOffToCard = true) }
         return request
@@ -1156,8 +1159,10 @@ class TableCheckoutViewModel @Inject constructor(
                 saldoEsperado = if (session.isProvisional) null else remainingBeforeThisPayment,
             ).fold(
                 onSuccess = { outcome ->
-                    // hz:80ad6cb1:D2: la cuenta que se ve todavía no lo trae: sale como «Efectivo por confirmar» hasta que una lectura lo traiga.
-                    outcome.intentId?.let(saldoDeMesaSinRed::anotarCobro)
+                    // hz:80ad6cb1:D2: la cuenta que se ve todavía no lo trae: sale como «Efectivo por confirmar» hasta que una lectura lo traiga
+                    // (pendiente en la cola, o confirmado después de su sello: la cola lo marca al confirmarlo, [RelojDeLaCola]). Ya va
+                    // restado aquí: no frena la tarjeta que sigue ([prepararCobroConTarjeta]).
+                    outcome.intentId?.let(efectivoPropioContado::add)
                     _state.update {
                         it.copy(
                             isProcessingCash = false,

@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -107,10 +108,12 @@ class TableOrderViewModel @Inject constructor(
     private var selloDeLaPintada = 0L
 
     /**
-     * hz:80ad6cb1:D2 (Codex b-r6 #2): cuántas veces se ha pintado la cuenta. Un renglón calculado contra la cuenta que se veía sólo se
-     * aplica si no se pintó otra mientras tanto (comparar el objeto no basta: `StateFlow` conserva el anterior si llega igual).
+     * hz:80ad6cb1:D2 (paso C, founder 13-dic): el carril de la cuenta. Leerla y pintarla (la cuenta y su «Efectivo por confirmar») pasa
+     * aquí, una vez a la vez: así ningún cálculo cae sobre una cuenta que otro pintó mientras tanto (Codex b-r4 a b-r7). Hay a lo más
+     * una lectura corriendo y una esperando; la que se pide mientras se junta con la que espera ([cargar]).
      */
-    private var pinturas = 0L
+    private val carril = kotlinx.coroutines.sync.Mutex()
+    private var lecturaEnEspera = false
     val efectivoPorConfirmar: StateFlow<java.math.BigDecimal> = _efectivoPorConfirmar.asStateFlow()
 
     private val _isLoadingCheck = MutableStateFlow(false)
@@ -272,6 +275,9 @@ class TableOrderViewModel @Inject constructor(
         val epocaAlTocar = tableSession.epoch
         viewModelScope.launch {
             try {
+                // hz:80ad6cb1:D2 (paso C, Codex c-r1 #3): el sello va ANTES de leer la cuenta aparte, y su «Efectivo por confirmar» cuenta el
+                // efectivo que el SERVIDOR confirmó en ELLA mientras se leía (con la cola ilegible, en cero: la lectura que sigue lo corrige).
+                val sello = saldoDeMesaSinRed.sello()
                 val leida = repository.getOrder(vId, aviso.orderId).getOrNull()?.takeIf { it.id == aviso.orderId }
                 val actual = tableSession.current()
                 if (tableSession.epoch != epocaAlTocar || actual == null || actual.orderId != original.orderId) return@launch
@@ -284,6 +290,8 @@ class TableOrderViewModel @Inject constructor(
                     _error.value = ESPERA_A_QUE_SE_SUBA_PARA_ABRIR
                     return@launch
                 }
+                // Después de revisar lo pendiente: lo que ya no está pendiente ya salió de la cola y su marca lo trae.
+                val porConfirmar = efectivoPorConfirmarDeLaCuenta(vId, leida.id, emptyList(), sello, leida) ?: java.math.BigDecimal.ZERO
                 if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != original.orderId) return@launch
                 val mismaMesa = mesa == actual.tableId
                 pendingCart.promote(actual.orderId, leida.id)
@@ -302,9 +310,8 @@ class TableOrderViewModel @Inject constructor(
                     ),
                 )
                 _cuentaAparte.value = null
-                _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
-                selloDeLaPintada = saldoDeMesaSinRed.sello()
-                pinturas++
+                _efectivoPorConfirmar.value = porConfirmar
+                selloDeLaPintada = sello
                 _check.value = leida
                 loadCheck()
             } finally {
@@ -341,16 +348,6 @@ class TableOrderViewModel @Inject constructor(
     /** D86 (Codex r5 #2): relectura de la cuenta mientras una ronda propia no sube (con tope). Antes de `init`. */
     private var relecturaDeLaMesa: kotlinx.coroutines.Job? = null
     private var relecturasDeLaMesa = 0
-
-    /**
-     * D86 (Codex r6 #2) y D1 (Codex D88-D90 r6): cuántas veces se ha PEDIDO la cuenta y cuál es la petición de la cuenta que se
-     * ve. El número se toma justo al pedir (antes de pedir, una lectura espera la cola y otra puede adelantársele) y una
-     * respuesta se tira sólo si una petición POSTERIOR ya pintó con éxito: con «la lectura que empezó al último manda», la
-     * lectura buena tras una ronda propia se tiraba si la del aviso del SERVIDOR fallaba después, y con avisos seguidos
-     * ninguna pintaba. Antes de `init`.
-     */
-    private var cargasDeLaMesa = 0L
-    private var cuentaPintada = 0L
 
     /** D86 (Codex r7 H4): la última lectura vio algo propio sin subir de esta cuenta (aunque «Por sincronizar» esté vacío). */
     private var habiaPendienteSinSubir = false
@@ -487,23 +484,13 @@ class TableOrderViewModel @Inject constructor(
     private fun cargar(reproducir: Boolean) {
         val session = tableSession.current() ?: return
         pendingCart.ensureOrder(session.orderId)
-        if (session.isProvisional) {
-            pinturas++
-            _check.value = null
-            _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
-            recalcularSaldoSinRed()
-            return
-        }
-        val vId = venueId ?: return
-        viewModelScope.launch {
-            _isLoadingCheck.value = true
-            // Nueva carga en vuelo — cualquier fallo VIEJO ya no aplica.
-            _checkLoadFailed.value = false
-            // Best-effort: drena el outbox antes de leer, para que el GET ya
-            // vea las rondas que se mandaron sin red. Nunca lanza salvo
-            // CancellationException — se blinda igual (mismo patrón que
-            // TablesViewModel.loadTables).
-            if (reproducir) {
+        val vId = venueId
+        if (reproducir && vId != null && !session.isProvisional) {
+            // Best-effort: drena el outbox antes de leer, para que el GET ya vea las rondas que se mandaron sin red. Nunca lanza salvo
+            // CancellationException — se blinda igual (mismo patrón que TablesViewModel.loadTables). Va FUERA del [carril] (Codex
+            // c-r1 #5): subir varios lotes puede tardar, y mientras tanto la lectura de un aviso no espera; ésta se pide al terminar.
+            viewModelScope.launch {
+                _isLoadingCheck.value = true
                 try {
                     tableSyncCoordinator.replay(vId)
                 } catch (e: CancellationException) {
@@ -511,43 +498,65 @@ class TableOrderViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Timber.w(e, "⚠️ [TableOrder] replay() del outbox falló antes de cargar la cuenta")
                 }
+                pedirLectura()
             }
+            return
+        }
+        pedirLectura()
+    }
 
+    /**
+     * hz:80ad6cb1:D2 (paso C, founder 13-dic): una lectura a la vez ([carril]). La que se pide mientras otra espera se junta con ella;
+     * la que se pide mientras otra corre, espera a que termine. Antes cada aviso lanzaba su lectura y una guardia por caso decidía cuál
+     * pintaba (D1 r6, D86 r6, b-r4 a b-r7).
+     */
+    private fun pedirLectura() {
+        if (lecturaEnEspera) return
+        lecturaEnEspera = true
+        viewModelScope.launch {
+            carril.withLock {
+                lecturaEnEspera = false
+                leerYPintar()
+            }
+        }
+    }
+
+    /** Una lectura de la cuenta, ya en el [carril]. La sesión es la de ahora, no la de cuando se pidió. */
+    private suspend fun leerYPintar() {
+        val session = tableSession.current() ?: return
+        if (session.isProvisional) {
+            _check.value = null
+            _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
+            recalcularSaldoSinRed()
+            return
+        }
+        val vId = venueId ?: return
+        _isLoadingCheck.value = true
+        // Nueva carga en vuelo — cualquier fallo VIEJO ya no aplica.
+        _checkLoadFailed.value = false
+        try {
             // D86 (Codex r5 #2, r6 #2): «Por sincronizar» se va sólo si esta terminal no tenía nada sin subir de esta cuenta
             // ANTES de leer (así la lectura ya trae todo lo propio) ni lo tiene después. Si no, se conserva y se relee sola.
             val colaAntes = ultimaDeLaCola(vId)
             val pendienteAntes = pendienteDeLaMesa(vId, session)
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
-            val sello = antesDeLeerDeLaMesa(vId, session)
-            val miCarga = ++cargasDeLaMesa // sin suspensión entre este número y la petición: siguen el mismo orden
+            val sello = saldoDeMesaSinRed.sello()
             val leida = repository.getOrder(vId, session.orderId)
-            // hz:80ad6cb1:D2 (Codex b-r3 #2, b-r4 #3): sin lectura nueva, contra la cuenta que ya se ve y el sello con que salió su lectura
-            // (los dos juntos, sin suspender entre uno y otro); abajo sólo se aplica si la pantalla sigue con esa misma cuenta.
-            val pintada = _check.value
-            val selloPintada = selloDeLaPintada
-            val pinturaDeLaVista = pinturas
             val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarDeLaMesa(vId, session, sello, it) }
             // hz:80ad6cb1:D2 (Codex b-r6 #3): con la cola ilegible no se sabe qué efectivo propio le falta a la lectura nueva; si ya se
             // veía una cuenta, se queda como una lectura fallida (no se esconde un abono que ya se veía).
-            val leidaUtil = if (leida.isSuccess && porConfirmar == null && pintada != null) {
+            val leidaUtil = if (leida.isSuccess && porConfirmar == null && _check.value != null) {
                 Result.failure(IllegalStateException("No se pudo leer el efectivo de la cola"))
             } else {
                 leida
             }
-            val porConfirmarDeLaVista = if (leidaUtil.isFailure) pintada?.let { efectivoPorConfirmarDeLaMesa(vId, session, selloPintada, it) } else null
-            // D16: si mientras se leía la sesión pasó a otra cuenta («Abrir cuenta aparte»), esta lectura ya no es de la que se ve:
-            // pintarla ponía la cuenta y la versión de la vieja sobre la nueva.
-            if (tableSession.current()?.orderId != session.orderId) return@launch
-            if (miCarga < cuentaPintada) {
-                // Una petición posterior ya pintó la cuenta (y apagó la carga): ésa manda.
-                return@launch
-            }
+            // D16: si mientras se leía la sesión pasó a otra cuenta («Abrir cuenta aparte», que no espera turno), esta lectura ya no es
+            // de la que se ve: pintarla ponía la cuenta y la versión de la vieja sobre la nueva. Sin suspender entre esto y pintar.
+            if (tableSession.current()?.orderId != session.orderId) return
             leidaUtil.fold(
                 onSuccess = { detail ->
-                    cuentaPintada = miCarga
                     selloDeLaPintada = sello
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
-                    pinturas++
                     _check.value = detail
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
@@ -557,8 +566,6 @@ class TableOrderViewModel @Inject constructor(
                     // incluido: «Por sincronizar» se queda y se relee sola.
                     val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
-                    // D86 (Codex r7 H2): si mientras se revisaba la cola una petición posterior ya pintó, ésa decide.
-                    if (miCarga < cuentaPintada) return@fold
                     habiaPendienteSinSubir = pendiente != null
                     if (pendiente == null) {
                         // El replay pudo haber confirmado rondas que estaban en
@@ -583,12 +590,15 @@ class TableOrderViewModel @Inject constructor(
                     // refresh fallido sobre una cuenta YA cargada la deja
                     // intacta, nunca la reemplaza por la pantalla de "no se
                     // pudo cargar".
-                    if (_check.value == null) {
+                    val vista = _check.value
+                    if (vista == null) {
                         _checkLoadFailed.value = true
-                    } else if (porConfirmarDeLaVista != null && pinturas == pinturaDeLaVista && miCarga == cargasDeLaMesa) {
-                        // hz:80ad6cb1:D2 (Codex b-r4 #3, b-r5 #3, b-r6 #2): sólo la carga más nueva y si no se pintó nada mientras se
-                        // calculaba; si no, la que pintó o salió después trae el suyo. Si la cola no se pudo leer, se queda lo que se ve.
-                        _efectivoPorConfirmar.value = porConfirmarDeLaVista
+                    } else {
+                        // hz:80ad6cb1:D2 (paso C): sin lectura nueva, el renglón se vuelve a sacar contra la cuenta que se ve (el efectivo
+                        // que subió, el que rechazaron). En el carril nadie más la pinta mientras tanto. Con la cola ilegible, se queda.
+                        efectivoPorConfirmarDeLaMesa(vId, session, selloDeLaPintada, vista)
+                            ?.takeIf { tableSession.current()?.orderId == session.orderId && _check.value === vista }
+                            ?.let { _efectivoPorConfirmar.value = it }
                     }
                     // D16 (Codex r1 #1): el ACK ya está en la cola aunque la cuenta no se pudo leer: el aviso sale igual.
                     revisarCuentaAparte(vId, session)
@@ -596,6 +606,7 @@ class TableOrderViewModel @Inject constructor(
                     if (_queuedLines.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
                 },
             )
+        } finally {
             _isLoadingCheck.value = false
         }
     }
@@ -616,22 +627,21 @@ class TableOrderViewModel @Inject constructor(
         -1L
     }
 
-    private suspend fun antesDeLeerDeLaMesa(venueId: String, session: TableSession.Active): Long = try {
-        saldoDeMesaSinRed.antesDeLeer(venueId, session.orderId, listOfNotNull(session.localOrderId))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Timber.w(e, "⚠️ [TableOrder] No se pudo leer el efectivo de la cola")
-        saldoDeMesaSinRed.sello()
-    }
-
     private suspend fun efectivoPorConfirmarDeLaMesa(
         venueId: String,
         session: TableSession.Active,
         desde: Long,
         detalle: OrderDetail,
+    ): java.math.BigDecimal? = efectivoPorConfirmarDeLaCuenta(venueId, session.orderId, listOfNotNull(session.localOrderId), desde, detalle)
+
+    private suspend fun efectivoPorConfirmarDeLaCuenta(
+        venueId: String,
+        orderId: String,
+        otrosIds: List<String>,
+        desde: Long,
+        detalle: OrderDetail,
     ): java.math.BigDecimal? = try {
-        saldoDeMesaSinRed.efectivoPorConfirmar(venueId, session.orderId, listOfNotNull(session.localOrderId), desde, detalle)
+        saldoDeMesaSinRed.efectivoPorConfirmar(venueId, orderId, otrosIds, desde, detalle)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

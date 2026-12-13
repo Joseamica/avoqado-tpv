@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.map
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -180,18 +179,14 @@ internal fun cuentaAparteDe(orderId: String, filas: List<SyncIntentEntity>): Cue
 /** hz:80ad6cb1:D2: los centavos de un cobro en efectivo de la cuenta ([cuentas]: su id real y los locales), en cualquier estado; si no, null. */
 internal fun efectivoDe(cuentas: Collection<String>, fila: SyncIntentEntity): Long? {
     if (fila.type != SyncIntentTypes.PAY_CASH) return null
-    val payload = parsear(fila.payloadJson)?.takeIf { p -> cuentas.any { nombra(p, it) } } ?: return null
+    // hz:80ad6cb1:D2 (paso C, Codex c-r1 #3): uno que el SERVIDOR confirmó en una cuenta aparte es de esa cuenta, no de la que nombra.
+    val aparte = destinoAparte(fila)
+    val payload = parsear(fila.payloadJson)?.takeIf { p -> if (aparte != null) aparte in cuentas else cuentas.any { nombra(p, it) } }
+        ?: return null
     return payload.asJsonObject.numero("amountCents")
         ?.let { runCatching { it.longValueExact() }.getOrNull() }
         ?.takeIf { it > 0 }
 }
-
-/** hz:80ad6cb1:D2 (B v3, Codex b-r1 #1 y b-r2 #1): los cobros en efectivo de la cuenta que siguen en la cola, id del intent (= la llave de su `Payment`) → centavos. */
-internal fun efectivoEnColaDe(cuentas: Collection<String>, filas: List<SyncIntentEntity>): Map<String, Long> =
-    filas.asSequence()
-        .filter { it.status == SyncIntentEntity.STATUS_PENDING }
-        .mapNotNull { fila -> efectivoDe(cuentas, fila)?.let { fila.id to it } }
-        .toMap()
 
 /**
  * hz:80ad6cb1:D2 (B v3): de [alLeer] (el efectivo propio que la lectura quizá no trae, ver [SaldoDeMesaSinRed.efectivoPorConfirmar]),
@@ -203,19 +198,26 @@ internal fun efectivoPorConfirmarEn(
     alLeer: Map<String, Long>,
     ahora: Map<String, SyncIntentEntity?>,
     pagos: List<OrderDetailPayment>,
+    cuentas: Collection<String> = emptyList(),
 ): BigDecimal {
     val leidas = pagos.filter { it.status == "COMPLETED" && it.type != "REFUND" }.mapNotNull { it.idempotencyKey }.toSet()
     val centavos = alLeer.entries.sumOf { (id, importe) ->
         val fila = ahora[id]
         val sigueSiendoDeEstaCuenta = when (fila?.status) {
             SyncIntentEntity.STATUS_PENDING -> true
-            SyncIntentEntity.STATUS_ACKED -> fila.resultJson?.let(::parsear)?.asJsonObject?.has("cuentaAparte") != true
+            SyncIntentEntity.STATUS_ACKED -> destinoAparte(fila)?.let { it in cuentas } ?: true
             else -> false
         }
         if (sigueSiendoDeEstaCuenta && id !in leidas) importe else 0L
     }
     return BigDecimal.valueOf(centavos, 2)
 }
+
+/** La cuenta aparte donde el SERVIDOR confirmó [fila] (`cuentaAparte.orderId` de su acuse); `null` si cayó en la que nombra. */
+private fun destinoAparte(fila: SyncIntentEntity): String? =
+    if (fila.status != SyncIntentEntity.STATUS_ACKED) null
+    else fila.resultJson?.let(::parsear)?.takeIf { it.isJsonObject }?.asJsonObject?.get("cuentaAparte")
+        ?.takeIf { it.isJsonObject }?.asJsonObject?.texto("orderId")
 
 private fun com.google.gson.JsonObject.texto(clave: String): String? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
@@ -289,32 +291,18 @@ class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) 
         return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
     }
 
-    // hz:80ad6cb1:D2 (Codex b-r3 #2): cada efectivo propio con el último [sello] en que se supo que la cuenta del SERVIDOR quizá no lo
-    // trae (seguía en la cola, o se acaba de cobrar). Una lectura que salió con un sello menor o igual puede no traerlo; una que salió
-    // después de su último sello, ya lo trae (o el efectivo está en otra cuenta).
-    // ponytail: vive en memoria (se vacía al reiniciar la app) y crece con cada efectivo del día; podar por antigüedad si pesa.
-    private val reloj = AtomicLong()
-    private val sinSubirDesde = ConcurrentHashMap<String, Long>()
+    /** hz:80ad6cb1:D2 (paso C): el sello de una lectura de la cuenta que está por salir (ver [efectivoPorConfirmar]). */
+    fun sello(): Long = syncOutbox.reloj.sello()
 
-    /** hz:80ad6cb1:D2: el sello de una lectura que está por salir. */
-    fun sello(): Long = reloj.incrementAndGet()
-
-    /** hz:80ad6cb1:D2: el efectivo [intentId] se acaba de cobrar: una lectura que ya había salido puede no traerlo. */
-    fun anotarCobro(intentId: String) {
-        anotar(intentId, reloj.get())
-    }
-
-    /** hz:80ad6cb1:D2: el sello de la lectura de [orderId] que está por salir, anotando el efectivo propio que sigue sin subir. */
-    suspend fun antesDeLeer(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Long {
-        val sello = sello()
-        anotarSinSubir(venueId, cuentasDe(venueId, orderId, otrosIds))
-        return sello
-    }
+    /** hz:80ad6cb1:D2 (paso C, Codex c-r1 #1): ¿la cola cambió desde la lectura con el sello [desde]? Entonces la cuenta se relee. */
+    fun cambioLaColaDesde(desde: Long, salvo: Set<String> = emptySet()): Boolean = syncOutbox.reloj.cambioDesde(desde, salvo)
 
     /**
-     * hz:80ad6cb1:D2: el efectivo propio que [detalle] (la lectura que salió con [desde]) todavía no cuenta: se vio sin subir después de
-     * que salió, sigue en la cola o subió a ESTA cuenta, y la lectura no trae su llave ([efectivoPorConfirmarEn]). Sin `tarjeta` (un
-     * SERVIDOR viejo, que quizá no manda las llaves; otro sistema) no se calcula: la cuenta se queda como antes (Codex b-r3 #6).
+     * hz:80ad6cb1:D2 (paso C, la regla única de «Ver cuenta» y «Cobrar»): el efectivo propio que [detalle] (la lectura que salió con el
+     * sello [desde]) todavía no cuenta: el de la cuenta que sigue en la cola, o que la cola confirmó cuando la lectura ya había salido
+     * ([RelojDeLaCola]), sin cuenta aparte y sin su llave en la lectura ([efectivoPorConfirmarEn]). Sin `tarjeta` (un SERVIDOR viejo,
+     * que quizá no manda las llaves; otro sistema) no se calcula: la cuenta se queda como antes (Codex b-r3 #6). Lanza si la cola no se
+     * puede leer: quien llama decide (no se pinta un cero que no se sabe).
      */
     suspend fun efectivoPorConfirmar(
         venueId: String,
@@ -325,21 +313,12 @@ class SaldoDeMesaSinRed @Inject constructor(private val syncOutbox: SyncOutbox) 
     ): BigDecimal {
         if (detalle.tarjeta == null) return BigDecimal.ZERO
         val cuentas = cuentasDe(venueId, orderId, otrosIds)
-        anotarSinSubir(venueId, cuentas)
-        val ahora = sinSubirDesde.filterValues { it >= desde }.keys.associateWith { syncOutbox.leer(venueId, it) }
+        val pendientes = vivasDe(venueId, cuentas).filter { it.status == SyncIntentEntity.STATUS_PENDING }.associateBy { it.id }
+        // Las que salieron de la cola después del sello, como están ahora; las que la primera lectura vio pendientes, como las vio.
+        val salidas = syncOutbox.reloj.salidasDesde(desde).filterNot { it in pendientes }.associateWith { syncOutbox.leer(venueId, it) }
+        val ahora: Map<String, SyncIntentEntity?> = pendientes + salidas
         val candidatos = ahora.mapNotNull { (id, fila) -> fila?.let { efectivoDe(cuentas, it) }?.let { id to it } }.toMap()
-        return efectivoPorConfirmarEn(candidatos, ahora, detalle.payments)
-    }
-
-    private suspend fun anotarSinSubir(venueId: String, cuentas: List<String>) {
-        val enCola = efectivoEnColaDe(cuentas, vivasDe(venueId, cuentas)).keys
-        val ahora = reloj.get()
-        enCola.forEach { anotar(it, ahora) }
-    }
-
-    /** hz:80ad6cb1:D2 (Codex b-r4 #2): la marca sólo avanza; una revisión que termina tarde no la regresa. */
-    private fun anotar(intentId: String, sello: Long) {
-        sinSubirDesde.merge(intentId, sello, ::maxOf)
+        return efectivoPorConfirmarEn(candidatos, ahora, detalle.payments, cuentas)
     }
 
     private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =

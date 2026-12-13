@@ -2,7 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.Gson
-import com.jaac.avoqado_tpv.features.tables.data.efectivoEnColaDe
+import com.jaac.avoqado_tpv.features.tables.data.efectivoDe
 import com.jaac.avoqado_tpv.features.tables.data.efectivoPorConfirmarEn
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
@@ -12,12 +12,11 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
+import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.math.BigDecimal
@@ -45,21 +44,17 @@ class TarjetaDelServidorTest {
         OrderDetailPayment(id = "p-$llave", amount = BigDecimal("50.00"), status = estado, idempotencyKey = llave, type = tipo)
 
     @Test
-    fun en_la_cola_cuenta_solo_el_efectivo_pendiente_de_esta_cuenta_y_sin_propina() {
-        val filas = listOf(
-            cobro("c1", "orden-1", 5000),
-            cobro("c2", "orden-2", 3000),
-            cobro("c3", "orden-1", 2000, estado = SyncIntentEntity.STATUS_ACKED),
-            cobro("c4", "orden-1", 0),
-            SyncIntentEntity(id = "r1", venueId = "v", seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"orderId":"orden-1"}"""),
-        )
-        assertThat(efectivoEnColaDe(listOf("orden-1"), filas)).containsExactly("c1", 5000L)
+    fun de_la_cola_cuenta_solo_el_efectivo_de_esta_cuenta_y_sin_propina() {
+        assertThat(efectivoDe(listOf("orden-1"), cobro("c1", "orden-1", 5000))).isEqualTo(5000L)
+        assertThat(efectivoDe(listOf("orden-1"), cobro("c2", "orden-2", 3000))).isNull()
+        assertThat(efectivoDe(listOf("orden-1"), cobro("c4", "orden-1", 0))).isNull()
+        val ronda = SyncIntentEntity(id = "r1", venueId = "v", seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"orderId":"orden-1"}""")
+        assertThat(efectivoDe(listOf("orden-1"), ronda)).isNull()
     }
 
     @Test
     fun por_el_id_local_de_la_apertura_sin_red_tambien_cuenta() {
-        val filas = listOf(cobro("c1", "local-9", 1500))
-        assertThat(efectivoEnColaDe(listOf("orden-1", "local-9"), filas)).containsExactly("c1", 1500L)
+        assertThat(efectivoDe(listOf("orden-1", "local-9"), cobro("c1", "local-9", 1500))).isEqualTo(1500L)
     }
 
     @Test
@@ -93,6 +88,15 @@ class TarjetaDelServidorTest {
     }
 
     @Test
+    fun el_que_cayo_en_una_cuenta_aparte_es_de_esa_cuenta() {
+        val aparte = cobro("c1", "orden-1", 5000, estado = SyncIntentEntity.STATUS_ACKED, resultado = """{"orderId":"orden-1","cuentaAparte":{"orderId":"orden-7"}}""")
+        assertThat(efectivoDe(listOf("orden-7"), aparte)).isEqualTo(5000L)
+        assertThat(efectivoDe(listOf("orden-1"), aparte)).isNull()
+        assertThat(efectivoPorConfirmarEn(mapOf("c1" to 5000L), mapOf("c1" to aparte), emptyList(), listOf("orden-7")))
+            .isEqualTo(BigDecimal("50.00"))
+    }
+
+    @Test
     fun un_rechazado_o_descartado_no_resta_lo_frena_cobro_por_revisar() {
         val alLeer = mapOf("c1" to 5000L, "c2" to 1000L)
         val ahora = mapOf("c1" to cobro("c1", "orden-1", 5000, estado = SyncIntentEntity.STATUS_REJECTED), "c2" to null)
@@ -107,13 +111,15 @@ class TarjetaDelServidorTest {
         assertThat(efectivoPorConfirmarEn(alLeer, ahora, pagos)).isEqualTo(BigDecimal("50.00"))
     }
 
-    // region — el sello de cada lectura (Codex b-r3 #2): un efectivo cuenta para la lectura que salió antes de que subiera
+    // region — el sello de cada lectura (paso C): un efectivo cuenta para la lectura que salió antes de que la cola lo confirmara
 
     private val cola = mockk<SyncOutbox>()
+    private val reloj = RelojDeLaCola()
     private var filas = listOf<SyncIntentEntity>()
     private var subidas = mapOf<String, SyncIntentEntity>()
 
     private fun saldo(): SaldoDeMesaSinRed {
+        every { cola.reloj } returns reloj
         coEvery { cola.vivasQueMencionan("v", "orden-1") } coAnswers { filas }
         coEvery { cola.aperturasConfirmadasConResultado("v", "orden-1") } returns emptyList()
         coEvery { cola.leer("v", any()) } coAnswers { val id = secondArg<String>(); filas.firstOrNull { it.id == id } ?: subidas[id] }
@@ -123,12 +129,28 @@ class TarjetaDelServidorTest {
     private val conTarjeta = OrderDetail(id = "orden-1", total = BigDecimal("115.00"), tarjeta = TarjetaDeLaCuenta(total = BigDecimal("115.00")))
     private fun subido(id: String) = cobro(id, "orden-1", 5000, estado = SyncIntentEntity.STATUS_ACKED, resultado = """{"orderId":"orden-1"}""")
 
+    /** Lo que hace el único escritor de acuses: marca y después confirma la fila. */
+    private fun confirma(id: String) {
+        reloj.alSalir(id)
+        filas = filas.filterNot { it.id == id }
+        subidas = subidas + (id to subido(id))
+    }
+
+    @Test
+    fun pendiente_cuenta_para_cualquier_lectura() = runTest {
+        val s = saldo()
+        filas = listOf(cobro("c1", "orden-1", 5000))
+        val sello = s.sello()
+
+        assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), sello, conTarjeta)).isEqualTo(BigDecimal("50.00"))
+    }
+
     @Test
     fun subio_despues_de_que_salio_la_lectura_y_ella_no_lo_trae_sigue_por_confirmar() = runTest {
         val s = saldo()
         filas = listOf(cobro("c1", "orden-1", 5000))
-        val sello = s.antesDeLeer("v", "orden-1")
-        filas = emptyList(); subidas = mapOf("c1" to subido("c1"))
+        val sello = s.sello()
+        confirma("c1")
 
         assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), sello, conTarjeta)).isEqualTo(BigDecimal("50.00"))
     }
@@ -137,54 +159,40 @@ class TarjetaDelServidorTest {
     fun una_lectura_que_salio_cuando_ya_habia_subido_no_lo_cuenta() = runTest {
         val s = saldo()
         filas = listOf(cobro("c1", "orden-1", 5000))
-        s.antesDeLeer("v", "orden-1")
-        filas = emptyList(); subidas = mapOf("c1" to subido("c1"))
-        val despues = s.antesDeLeer("v", "orden-1")
+        confirma("c1")
+        val despues = s.sello()
 
         // Salió después de que subió: si no lo trae, está en otra parte.
         assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), despues, conTarjeta)).isEqualTo(BigDecimal("0.00"))
     }
 
-    /** Codex b-r4 #2: «Ver cuenta» y «Cobrar» revisan la cola a la vez; la que termina tarde no regresa la marca de la nueva. */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    /** Codex b-r7 #1: el abono nace y sube entre las dos revisiones de la cola; nadie lo vio pendiente, pero la cola lo marcó al salir. */
     @Test
-    fun una_revision_que_termina_tarde_no_regresa_la_marca() = runTest {
+    fun un_efectivo_que_nace_y_sube_mientras_la_lectura_viaja_si_cuenta() = runTest {
         val s = saldo()
+        val sello = s.sello()
         filas = listOf(cobro("c1", "orden-1", 5000))
-        val espera = CompletableDeferred<Unit>()
-        var primera = true
-        coEvery { cola.vivasQueMencionan("v", "orden-1") } coAnswers {
-            if (primera) {
-                primera = false
-                espera.await()
-            }
-            filas
-        }
-        val tarde = async { s.antesDeLeer("v", "orden-1") }
-        runCurrent()
-        val nueva = s.antesDeLeer("v", "orden-1")
-        espera.complete(Unit)
-        tarde.await()
-        filas = emptyList(); subidas = mapOf("c1" to subido("c1"))
+        confirma("c1")
 
-        assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), nueva, conTarjeta)).isEqualTo(BigDecimal("50.00"))
+        assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), sello, conTarjeta)).isEqualTo(BigDecimal("50.00"))
     }
 
     @Test
-    fun el_cobro_recien_hecho_cuenta_para_la_cuenta_que_ya_se_veia() = runTest {
+    fun uno_rechazado_al_salir_no_resta() = runTest {
         val s = saldo()
-        val vista = s.antesDeLeer("v", "orden-1")
-        subidas = mapOf("c1" to subido("c1"))
-        s.anotarCobro("c1")
+        filas = listOf(cobro("c1", "orden-1", 5000))
+        val sello = s.sello()
+        reloj.alSalir("c1")
+        filas = emptyList(); subidas = mapOf("c1" to cobro("c1", "orden-1", 5000, estado = SyncIntentEntity.STATUS_REJECTED))
 
-        assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), vista, conTarjeta)).isEqualTo(BigDecimal("50.00"))
+        assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), sello, conTarjeta)).isEqualTo(BigDecimal("0.00"))
     }
 
     @Test
     fun sin_tarjeta_del_servidor_no_se_calcula() = runTest {
         val s = saldo()
         filas = listOf(cobro("c1", "orden-1", 5000))
-        val sello = s.antesDeLeer("v", "orden-1")
+        val sello = s.sello()
 
         assertThat(s.efectivoPorConfirmar("v", "orden-1", emptyList(), sello, conTarjeta.copy(tarjeta = null))).isEqualTo(BigDecimal.ZERO)
     }

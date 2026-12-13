@@ -76,6 +76,7 @@ class TableOrderViewModelTest {
     private val repository = mockk<TablesRepository>()
     private val tableSyncCoordinator = mockk<TableSyncCoordinator>()
     private val syncOutbox = mockk<SyncOutbox>()
+    private val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val secureStorage = mockk<SecureStorage>()
     private val networkMonitor = mockk<NetworkMonitor>()
@@ -114,6 +115,7 @@ class TableOrderViewModelTest {
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns cambiosDeLaCola
+        every { syncOutbox.reloj } returns reloj
         every { socketManager.events } returns avisosDelSocket
         coEvery { syncOutbox.ultimaSecuencia(any()) } coAnswers { secuenciaDeLaCola }
         saldoDeMesaSinRed = SaldoDeMesaSinRed(syncOutbox)
@@ -248,7 +250,7 @@ class TableOrderViewModelTest {
             subido
         }
         val vm = createViewModel() // lectura 1: $115
-        saldoDeMesaSinRed.anotarCobro("c1") // «Cobrar» cobró $50 con red
+        reloj.alSalir("c1") // «Cobrar» cobró $50 con red (la cola lo confirmó)
 
         vm.loadCheck() // lectura 2: lenta, ya trae el abono
         vm.loadCheck() // lectura 3: falla y calcula contra la de $115 (se queda leyendo la cola)
@@ -347,6 +349,78 @@ class TableOrderViewModelTest {
         assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
     }
 
+    /**
+     * hz:80ad6cb1:D2 (Codex b-r7 #2, paso C): una lectura buena lenta y una que falla; mientras, el SERVIDOR rechaza el abono de $50. Con
+     * las lecturas una a la vez, la buena saca el renglón al terminar (ya rechazado: nada) y la fallida no lo vuelve a poner.
+     */
+    @Test
+    fun D2_una_lectura_buena_lenta_no_vuelve_a_restar_un_abono_que_rechazaron() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("115.00"))
+        val cuenta = OrderDetail(id = "orden-1", total = BigDecimal("115.00"), amountLeft = BigDecimal("115.00"), tarjeta = tarjeta)
+        val lenta = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            when (++lecturas) {
+                1 -> Result.success(cuenta)
+                2 -> lenta.await()
+                else -> Result.failure(java.io.IOException("sin red"))
+            }
+        }
+        val pendiente = SyncIntentEntity(
+            id = "c1", venueId = venueId, seq = 1, type = SyncIntentTypes.PAY_CASH,
+            payloadJson = """{"orderId":"orden-1","amountCents":5000,"tipCents":0}""",
+        )
+        var cola = listOf(pendiente)
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } coAnswers { cola }
+        coEvery { syncOutbox.leer(venueId, "c1") } coAnswers { cola.firstOrNull() }
+        val vm = createViewModel()
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+
+        vm.loadCheck() // la buena, lenta
+        vm.loadCheck() // la que va a fallar: espera turno
+        cola = listOf(pendiente.copy(status = SyncIntentEntity.STATUS_REJECTED))
+        reloj.alSalir("c1") // el SERVIDOR lo rechaza
+        lenta.complete(Result.success(cuenta.copy()))
+
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("0")
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (paso C, Codex c-r1 #3): la MESERA abre la cuenta aparte y, mientras se lee, el SERVIDOR confirma EN ELLA un abono de
+     * $50 de esta terminal. La cuenta aparte abre con «Efectivo por confirmar −$50.00», no con los $89 completos.
+     */
+    @Test
+    fun D2_el_efectivo_confirmado_en_la_cuenta_aparte_mientras_se_abre_sale_por_confirmar() = runTest {
+        enLaCuentaCobradaDeM5()
+        coEvery { syncOutbox.confirmadasConCuentaAparte(venueId, any()) } returns listOf(ackDeRondaEnCuentaAparte())
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("89.00"))
+        val efectivo = SyncIntentEntity(
+            id = "c1", venueId = venueId, seq = 3, type = SyncIntentTypes.PAY_CASH,
+            payloadJson = """{"orderId":"O1","amountCents":5000,"tipCents":0}""",
+            status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"O1","cuentaAparte":{"orderId":"O2"}}""",
+        )
+        coEvery { syncOutbox.leer(venueId, "c1") } returns efectivo
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        var lecturasDeO2 = 0
+        coEvery { repository.getOrder(venueId, "O2") } coAnswers {
+            if (++lecturasDeO2 == 1) {
+                reloj.alSalir("c1") // la cola lo confirma, en la cuenta aparte, mientras se lee
+                Result.success(cuentaAparteLeida().copy(tarjeta = tarjeta))
+            } else {
+                relectura.await()
+            }
+        }
+        val vm = createViewModel()
+
+        vm.abrirCuentaAparte()
+
+        assertThat(tableSession.current()?.orderId).isEqualTo("O2")
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+        relectura.complete(Result.failure(java.io.IOException("sin red")))
+        assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
+    }
+
     /** hz:80ad6cb1:D2 (Codex b-r6 #3): con la cola ilegible, una lectura buena no esconde el abono que ya se veía. */
     @Test
     fun D2_con_la_cola_ilegible_la_lectura_buena_no_esconde_el_abono_que_se_veia() = runTest {
@@ -366,7 +440,7 @@ class TableOrderViewModelTest {
         val vm = createViewModel()
         assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")
 
-        coEvery { syncOutbox.leer(venueId, "c1") } throws java.io.IOException("la cola no se pudo leer")
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } throws java.io.IOException("la cola no se pudo leer")
         vm.loadCheck()
 
         assertThat(vm.efectivoPorConfirmar.value).isEqualToIgnoringScale("50.00")

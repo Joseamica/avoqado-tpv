@@ -73,6 +73,7 @@ class TableCheckoutViewModelTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
+    private val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     /** hz:f0b1dac7:D1: la caja está abierta y confirmada (el cierre en $0.00 la revisa). */
     private val caja = mockk<com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository> {
@@ -100,6 +101,7 @@ class TableCheckoutViewModelTest {
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns cambiosDeLaCola
+        every { syncOutbox.reloj } returns reloj
         coEvery { dineroDeTarjeta.motivo(any(), any()) } returns null
     }
 
@@ -2904,7 +2906,53 @@ class TableCheckoutViewModelTest {
         var ultima: SyncIntentEntity? = inicial.firstOrNull()
         coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } coAnswers { cola }
         coEvery { syncOutbox.leer(venueId, "c1") } coAnswers { cola.firstOrNull { it.id == "c1" } ?: ultima }
-        return { nueva -> cola = nueva.filter { it.status != SyncIntentEntity.STATUS_ACKED }; ultima = nueva.firstOrNull() ?: ultima }
+        return { nueva ->
+            // Lo que deja de estar pendiente sale de la cola, y la cola lo marca (SyncOutbox.persistTerminalAck).
+            nueva.filter { it.status != SyncIntentEntity.STATUS_PENDING }.forEach { reloj.alSalir(it.id) }
+            cola = nueva.filter { it.status != SyncIntentEntity.STATUS_ACKED }
+            ultima = nueva.firstOrNull() ?: ultima
+        }
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (paso C, Codex c-r1 #1): la CAJERA salió de «Cobrar» a media venta y volvió; el abono de $50 de la otra pantalla entra
+     * a la cola después de que ésta leyó $115. «Tarjeta» no sale con $115: la cuenta se relee y queda en $65.
+     */
+    @Test
+    fun D2_si_la_cola_cambio_desde_la_lectura_la_tarjeta_espera_y_la_cuenta_se_relee() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), cuentaD2(restante = "65.00"))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("115.00")
+
+        reloj.alEntrar("c9") // el abono de la otra pantalla
+        reloj.alSalir("c9")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** El abono que esta pantalla cobró ya va restado: la tarjeta del resto sale al primer toque (sin un paso de más). */
+    @Test
+    fun D2_tras_un_abono_propio_la_tarjeta_del_resto_sale_al_primer_toque() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alEntrar("c1")
+            reloj.alSalir("c1")
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
     }
 
     /** Un abono de $50 de esta terminal sigue en la cola (el replay no pudo) y el SERVIDOR todavía dice que faltan $115. */
@@ -3014,8 +3062,10 @@ class TableCheckoutViewModelTest {
         colaD2(emptyList())
         coEvery { syncOutbox.leer(venueId, "c1") } returns cobroD2Subido
         coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
-        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alSalir("c1") // la cola lo subió y lo marcó (SyncOutbox.persistTerminalAck)
             Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
         val viewModel = createViewModel()
 
         viewModel.payCash(BigDecimal("50.00"))
@@ -3033,8 +3083,10 @@ class TableCheckoutViewModelTest {
         colaD2(emptyList())
         coEvery { syncOutbox.leer(venueId, "c1") } returns cobroD2Subido
         coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(tarjeta = false), Result.failure(IOException("sin red")))
-        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alSalir("c1") // la cola lo subió y lo marcó (SyncOutbox.persistTerminalAck)
             Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
         val viewModel = createViewModel()
 
         viewModel.payCash(BigDecimal("50.00"))
@@ -3072,8 +3124,10 @@ class TableCheckoutViewModelTest {
         colaD2(emptyList())
         coEvery { syncOutbox.leer(venueId, "c1") } throws IOException("la cola no se pudo leer")
         coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
-        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alSalir("c1") // la cola lo subió y lo marcó (SyncOutbox.persistTerminalAck)
             Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
         val viewModel = createViewModel()
 
         viewModel.payCash(BigDecimal("50.00"))
@@ -3095,7 +3149,7 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.pendienteSinSubir).isNull()
         // Un efectivo se cobra mientras la lectura viaja: el renglón tiene que leerlo de la cola, y la cola no se puede leer.
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
-            saldo.anotarCobro("c1")
+            reloj.alSalir("c1") // la cola lo confirma mientras la lectura viaja
             cuentaD2()
         }
         coEvery { syncOutbox.leer(venueId, "c1") } throws IOException("la cola no se pudo leer")

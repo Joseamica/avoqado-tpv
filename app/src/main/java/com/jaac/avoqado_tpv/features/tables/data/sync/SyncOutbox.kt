@@ -78,6 +78,9 @@ class SyncOutbox @Inject constructor(
     private val shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate? = null,
 ) {
     private val replayMutex = Mutex()
+
+    /** hz:80ad6cb1:D2 (paso C): el reloj de la cola: [persistTerminalAck] marca cada intención que sale de ella. */
+    val reloj = RelojDeLaCola()
     private val gson = Gson()
 
     /**
@@ -125,6 +128,8 @@ class SyncOutbox @Inject constructor(
             type = type,
             payloadJson = gson.toJson(payload),
         )
+        // hz:80ad6cb1:D2 (paso C, Codex c-r1 #1): antes de escribir, para que quien ya leyó la cuenta sepa que la cola cambió.
+        reloj.alEntrar(id)
         val seq = withContext(NonCancellable + Dispatchers.IO) {
             if (type == SyncIntentTypes.PAY_CASH) {
                 shiftRepository.guardarNuevaObligacionDeCaja(venueId) { belonging ->
@@ -224,6 +229,8 @@ class SyncOutbox @Inject constructor(
         intentId: String, status: String, errorCode: String?, message: String?, resultJson: String?,
         vigia: VigiaDelIntent? = null,
     ): Guardado = try {
+        // hz:80ad6cb1:D2 (paso C): la marca va ANTES del acuse: quien vea la fila ya confirmada ya ve su marca.
+        reloj.alSalir(intentId)
         if (dao.resolve(intentId, status, errorCode, message, resultJson) == 1) Guardado.SI else Guardado.YA_NO_ESTABA
     } catch (e: CancellationException) {
         throw e

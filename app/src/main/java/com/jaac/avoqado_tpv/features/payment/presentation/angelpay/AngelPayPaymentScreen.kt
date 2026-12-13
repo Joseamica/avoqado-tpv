@@ -121,6 +121,8 @@ fun AngelPayPaymentScreen(
     socketRequestId: String? = null,
     // 💵 D2 «Cobrar sin red»: el cobro sólo puede ir en efectivo (llegó sin red desde Cobrar).
     soloEfectivo: Boolean = false,
+    // 🪑 hz:80ad6cb1:D2 (paso C, Codex c-r1 #2): la tarjeta de Mesas no vuelve a ofrecer Efectivo (ver PaymentScreen).
+    ofrecerEfectivo: Boolean = true,
     ventaLocalJson: String? = null,
     // 🧾 Tienda híbrida: el cobro es de este folio («Folio W7K3P · Ana» bajo el monto, mockup 2d).
     folio: com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio? = null,
@@ -762,7 +764,7 @@ fun AngelPayPaymentScreen(
                         // 🛑 Efectivo y cripto NO se ofrecen en un cobro que pidió el POS: la terminal los
                         // cobra y registra por su cuenta, pero el servidor sólo cierra la solicitud con
                         // TARJETA (interino mientras el founder decide — ver [CobroRemotoDelPos]).
-                        showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
+                        showCashOption = ofrecerEfectivo && CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         showCryptoOption = viewModel.showCryptoOption &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         hideAccountSelector = selector.ocultarLista,

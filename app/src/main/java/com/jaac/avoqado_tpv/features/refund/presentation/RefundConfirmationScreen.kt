@@ -142,7 +142,7 @@ fun RefundConfirmationScreen(
     Scaffold(
         topBar = {
             com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar(
-                title = "Confirmar Reembolso",
+                title = "Confirmar reembolso",
                 onNavigationClick = onNavigateBack
             )
         }
@@ -174,7 +174,7 @@ fun RefundConfirmationScreen(
                         tint = MaterialTheme.colorScheme.error
                     )
                     Text(
-                        text = "Esta acción no se puede deshacer. El dinero será devuelto al cliente.",
+                        text = "Esta acción no se puede deshacer. Se le reembolsa al cliente.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
@@ -191,7 +191,7 @@ fun RefundConfirmationScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Pago Original",
+                        text = "Pago original",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -201,7 +201,7 @@ fun RefundConfirmationScreen(
 
                     // Amount
                     InfoRow(
-                        label = "Monto Total",
+                        label = "Monto total",
                         value = currencyFormatter.format(originalAmount)
                     )
 
@@ -218,7 +218,7 @@ fun RefundConfirmationScreen(
                     }
 
                     // Payment method
-                    InfoRow(label = "Método", value = paymentMethod)
+                    InfoRow(label = "Forma de pago", value = paymentMethod)
 
                     // Date
                     InfoRow(label = "Fecha", value = dateFormatter.format(createdAt))
@@ -252,7 +252,7 @@ fun RefundConfirmationScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Monto a Reembolsar",
+                        text = "Monto a reembolsar",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -413,7 +413,7 @@ fun RefundConfirmationScreen(
                         .selectableGroup()
                 ) {
                     Text(
-                        text = "Motivo del Reembolso",
+                        text = "Motivo del reembolso",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -526,7 +526,7 @@ fun RefundConfirmationScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Procesar Reembolso ${currencyFormatter.format(refundAmount)}",
+                            text = "Reembolsar ${currencyFormatter.format(refundAmount)}",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )

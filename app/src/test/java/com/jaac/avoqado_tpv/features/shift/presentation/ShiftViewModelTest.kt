@@ -431,7 +431,7 @@ class ShiftViewModelTest {
     @Test
     fun `M-4 cargar y cerrar dicen cosas distintas`() {
         assertThat(textoDelCargando(cerrandoCaja = true)).isEqualTo("Cerrando la caja...")
-        assertThat(textoDelCargando(cerrandoCaja = false)).isEqualTo("Cargando turno de caja...")
+        assertThat(textoDelCargando(cerrandoCaja = false)).isEqualTo("Cargando caja...")
     }
 
     @Test
@@ -839,7 +839,7 @@ class ShiftViewModelTest {
 
         val state = viewModel.state.value
         assertThat(state).isInstanceOf(ShiftState.Error::class.java)
-        assertThat((state as ShiftState.Error).message).contains("devoluciones")
+        assertThat((state as ShiftState.Error).message).contains("reembolsos")
         coVerify(exactly = 0) { shiftRepository.closeShift(any(), any(), any(), any()) }
     }
 

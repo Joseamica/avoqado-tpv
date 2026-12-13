@@ -22,7 +22,7 @@ object AngelPayCorte {
 
     /** Por qué ya no se puede devolver desde la terminal (lo que dice la lista de pagos). */
     const val MENSAJE_FUERA_DE_CORTE =
-        "Ya pasó el corte de AngelPay (11 pm del día de la venta). La devolución se gestiona con soporte de AngelPay."
+        "Ya pasó el corte de AngelPay (11 pm del día de la venta). El reembolso se gestiona con soporte de AngelPay."
 
     /** Lo que contesta un INTENTO de devolución que el corte detuvo antes de tocar nada: ése sí sabe que no se hizo nada. */
     const val MENSAJE_FUERA_DE_CORTE_SIN_INTENTO = "$MENSAJE_FUERA_DE_CORTE No se reembolsó nada."

@@ -943,6 +943,6 @@ class CommandExecutorTest {
 
 
     private companion object {
-        const val MOTIVO_PENDIENTES = "Hay pagos o devoluciones pendientes de resolver"
+        const val MOTIVO_PENDIENTES = "Hay pagos o reembolsos pendientes de resolver"
     }
 }

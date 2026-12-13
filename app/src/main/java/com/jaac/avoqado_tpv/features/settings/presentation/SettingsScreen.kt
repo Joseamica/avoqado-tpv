@@ -71,23 +71,23 @@ fun SettingsScreen(
                 )
             },
             title = {
-                Text("Turno de caja activo")
+                Text("Caja abierta")
             },
             text = {
                 Column {
                     Text(
-                        text = "No puedes apagar los turnos de caja mientras haya una caja abierta.",
+                        text = "No puedes apagar la caja mientras esté abierta.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Turno de caja: ${state.activeShiftStaffName ?: "Desconocido"}",
+                        text = "Caja abierta por: ${state.activeShiftStaffName ?: "Desconocido"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Primero cierra la caja desde la pantalla de Turnos de caja.",
+                        text = "Primero cierra la caja desde la pantalla de Caja.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -100,7 +100,7 @@ fun SettingsScreen(
                         onNavigateToShifts()
                     }
                 ) {
-                    Text("Ir a Turnos de caja")
+                    Text("Ir a Caja")
                 }
             },
             dismissButton = {
@@ -133,7 +133,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "El kiosko necesita un turno de caja abierto para procesar pedidos correctamente.",
+                        text = "El kiosko necesita la caja abierta para procesar pedidos correctamente.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -146,7 +146,7 @@ fun SettingsScreen(
                         onNavigateToShifts()
                     }
                 ) {
-                    Text("Ir a Turnos de caja")
+                    Text("Ir a Caja")
                 }
             },
             dismissButton = {
@@ -194,7 +194,7 @@ fun SettingsScreen(
                 // ═══════════════════════════════════════════════════════════════
                 item {
                     CollapsibleSection(
-                        title = "Información del Terminal",
+                        title = "Información de la terminal",
                         icon = Icons.Outlined.Info,
                         expanded = terminalExpanded,
                         onToggle = { terminalExpanded = !terminalExpanded }
@@ -236,14 +236,14 @@ fun SettingsScreen(
                 // ═══════════════════════════════════════════════════════════════
                 item {
                     CollapsibleSection(
-                        title = "Turnos de caja",
+                        title = "Caja",
                         icon = Icons.Filled.Schedule,
                         subtitle = "Gestión de caja y personal",
                         expanded = shiftsExpanded,
                         onToggle = { shiftsExpanded = !shiftsExpanded }
                     ) {
                         SettingsToggleRow(
-                            label = "Usar turnos de caja",
+                            label = "Usar caja",
                             description = "Hay que abrir la caja para poder cobrar",
                             enabled = state.isShiftSystemEnabled,
                             isSaving = false,

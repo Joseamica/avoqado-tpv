@@ -3,7 +3,7 @@ package com.jaac.avoqado_tpv.core.remotepayment
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 
 /** Lo que oye el POS cuando el lector de la terminal no está listo para su cobro (admisión o espera de la ruta, D3). */
-internal const val LECTOR_NO_LISTO_EN_LA_TERMINAL = "Sistema de pagos no inicializado en el terminal"
+internal const val LECTOR_NO_LISTO_EN_LA_TERMINAL = "Sistema de pagos no inicializado en la terminal"
 
 /** Navigation owns the request and calls this only before opening its payment screen/SDK. */
 internal fun rejectRemotePaymentBeforeAuthorization(

@@ -201,7 +201,7 @@ private fun OnlineShiftBanner(
                 // Status icon
                 Icon(
                     imageVector = if (isShiftOpen) Icons.Default.CheckCircle else Icons.Default.Error,
-                    contentDescription = if (isShiftOpen) "Turno de caja abierto" else "Sin turno de caja",
+                    contentDescription = if (isShiftOpen) "Caja abierta" else "Caja cerrada",
                     tint = if (isShiftOpen) MaterialTheme.colorScheme.tertiary else MaterialTheme.avoqadoColors.statusError,
                     modifier = Modifier.size(24.dp)
                 )
@@ -213,7 +213,7 @@ private fun OnlineShiftBanner(
                     if (isShiftOpen && shift != null) {
                         // Turno Abierto
                         Text(
-                            text = "Turno de caja abierto",
+                            text = "Caja abierta",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
@@ -230,7 +230,7 @@ private fun OnlineShiftBanner(
                     } else {
                         // No shift active
                         Text(
-                            text = "Sin turno de caja",
+                            text = "Caja cerrada",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
@@ -325,9 +325,9 @@ private fun OfflineCachedBanner(
                 Column {
                     Text(
                         text = if (cachedInfo.isOpen) {
-                            "Turno de caja abierto"
+                            "Caja abierta"
                         } else {
-                            "Sin turno de caja"
+                            "Caja cerrada"
                         },
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,

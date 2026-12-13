@@ -735,7 +735,7 @@ private fun ReportsSuccessContent(
             ) {
                 // Section header
                 Text(
-                    text = "HISTORIAL DE TURNOS",
+                    text = "CORTES DE CAJA",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -744,7 +744,7 @@ private fun ReportsSuccessContent(
 
                 if (shifts.isEmpty()) {
                     Text(
-                        text = "No hay turnos en este período",
+                        text = "No hay cortes de caja en este período",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier.padding(horizontal = sizes.paddingScreen)

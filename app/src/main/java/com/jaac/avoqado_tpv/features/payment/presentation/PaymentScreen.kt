@@ -337,7 +337,7 @@ fun PaymentScreen(
         is PaymentState.AwaitingCashConfirmation -> "Pago en Efectivo" to null
         is PaymentState.Processing -> tituloAlProcesar(currentState, isRefundMode) to null
         // 💸 Different title for refund mode vs regular payment
-        else -> if (isRefundMode) "Reembolso con Tarjeta" to null else "Pago con Tarjeta" to null
+        else -> if (isRefundMode) "Reembolso con tarjeta" to null else "Pago con Tarjeta" to null
     }
 
     // Hide topBar on Success screen (full-screen receipt)
@@ -1097,7 +1097,7 @@ fun PaymentScreen(
                 // D19: «Reintentar impresión» sólo si el aviso salió del RECIBO (`deRecibo`): vuelve al éxito y pide ese recibo
                 // una vez (`reintentarImpresion`). Si salió de la comanda, se reimprime desde el recibo, que sabe cuál era.
                 is PaymentState.PrintError -> {
-                    val yaPaso = if (currentState.previousState.isRefund) "La devolución sí se hizo." else "El cobro sí quedó aprobado."
+                    val yaPaso = if (currentState.previousState.isRefund) "El reembolso sí se hizo." else "El cobro sí quedó aprobado."
                     // D13 (Codex r5 #5): con la aprobación sin guardar en el equipo, el aviso «NO vuelvas a cobrar» sigue a la vista.
                     val avisoD13 = currentState.previousState.takeIf { it.aprobacionSinGuardar }?.pendingSyncMessage
                     PaymentErrorContent(
@@ -1347,7 +1347,7 @@ private data class SuccessRouting(
 /** D96: mientras se registra un cobro en efectivo la barra no dice «Pago con Tarjeta» (visto en la PAX, 17-nov). */
 internal fun tituloAlProcesar(estado: PaymentState.Processing, esReembolso: Boolean): String = when {
     estado.esEfectivo -> "Pago en Efectivo"
-    esReembolso -> "Reembolso con Tarjeta"
+    esReembolso -> "Reembolso con tarjeta"
     else -> "Pago con Tarjeta"
 }
 
@@ -2874,7 +2874,7 @@ private fun PaymentErrorContent(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = title ?: if (isRefund) "Error en el Reembolso" else "Error en el Pago",
+                        text = title ?: if (isRefund) "Error en el reembolso" else "Error en el Pago",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center

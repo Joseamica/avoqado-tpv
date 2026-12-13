@@ -141,8 +141,8 @@ object TextosPorPagar {
     /** R83: este aparato lo cobró, el SERVIDOR rechazó el registro para siempre y nadie lo ha revisado (dinero en la caja). */
     val COBRO_SIN_REGISTRAR = AvisoDeFolio(
         "Este folio tiene un cobro sin registrar en esta terminal",
-        // Inicio › «Turnos de caja» › «Cerrar caja»: con ventas sin revisar no cierra; enseña «La caja espera a las ventas guardadas».
-        "Pídele a un gerente que lo revise en «Turnos de caja» › «Cerrar caja» antes de volver a cobrarlo.",
+        // Inicio › «Caja» › «Cerrar caja»: con ventas sin revisar no cierra; enseña «La caja espera a las ventas guardadas».
+        "Pídele a un gerente que lo revise en «Caja» › «Cerrar caja» antes de volver a cobrarlo.",
         especifico = true,
     )
     /** R83: esta terminal está cobrando o registrando una tarjeta (la tarjeta no tiene fila en la cola hasta que su registro falla). */
@@ -237,7 +237,7 @@ object TextosPorPagar {
     fun pagadosEnLinea(n: Int) = if (n == 1) "1 pagado en línea" else "$n pagados en línea"
     const val VER = "Ver"
     /** Ruling 67: sin turno abierto (o sin entrada registrada), el recuadro y la banda dicen por dónde se entra. */
-    fun abreTuTurno(n: Int) = if (n > 1) "Abre tu turno para abrir los $n pedidos pagados" else "Abre tu turno para abrir el pedido pagado"
+    fun abreTuTurno(n: Int) = if (n > 1) "Abre la caja para abrir los $n pedidos pagados" else "Abre la caja para abrir el pedido pagado"
     fun registraTuEntrada(n: Int) =
         if (n > 1) "Registra tu entrada para abrir los $n pedidos pagados" else "Registra tu entrada para abrir el pedido pagado"
     /** Ruling 69: esta terminal abrió el pedido y su comanda no salió aquí (sin impresora o falló el papel). */

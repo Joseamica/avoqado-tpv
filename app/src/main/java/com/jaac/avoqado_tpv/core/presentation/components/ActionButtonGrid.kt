@@ -300,7 +300,7 @@ private fun ActionButtonGridPreview() {
                 ),
                 ActionButton(
                     icon = Icons.Default.Schedule,
-                    label = "Turnos de caja",
+                    label = "Caja",
                     enabled = false,
                     badge = "Próximamente",
                     onClick = {}
@@ -367,7 +367,7 @@ private fun ActionButtonGridPreviewSmall() {
                 ),
                 ActionButton(
                     icon = Icons.Default.Schedule,
-                    label = "Turnos de caja",
+                    label = "Caja",
                     enabled = false,
                     badge = "Próximamente",
                     onClick = {}

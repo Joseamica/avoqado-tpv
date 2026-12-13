@@ -654,14 +654,14 @@ sealed class DeviceAlert(
         val message: String get() {
             val partes = mutableListOf<String>()
             if (failedCount > 0) partes += "$failedCount pagos fallidos"
-            if (failedRefundCount > 0) partes += "$failedRefundCount ${if (failedRefundCount == 1) "devolución" else "devoluciones"} rechazada${if (failedRefundCount == 1) "" else "s"}"
+            if (failedRefundCount > 0) partes += "$failedRefundCount ${if (failedRefundCount == 1) "reembolso" else "reembolsos"} rechazado${if (failedRefundCount == 1) "" else "s"}"
             if (partes.isEmpty() && pendingCount > 0) partes += "$pendingCount pagos pendientes"
-            if (partes.isEmpty() && pendingRefundCount > 0) partes += "$pendingRefundCount ${if (pendingRefundCount == 1) "devolución" else "devoluciones"} sin registrar"
+            if (partes.isEmpty() && pendingRefundCount > 0) partes += "$pendingRefundCount ${if (pendingRefundCount == 1) "reembolso" else "reembolsos"} sin registrar"
             if (partes.isEmpty()) partes += "$pendingCount pagos pendientes"
             return partes.joinToString(" · ")
         }
         val description: String get() = when {
-            failedRefundCount > 0 -> "Revísalas en Caja antes de cerrar el turno"
+            failedRefundCount > 0 -> "Revísalos en Caja antes de cerrar la caja"
             failedCount > 0 -> "Toca para reintentar sincronización"
             pendingRefundCount > 0 -> "Se registrarán solas al recuperar la conexión"
             else -> "Pendientes de sincronizar"
@@ -678,9 +678,9 @@ sealed class DeviceAlert(
         fun mensajeTrasReintentar(pagosReencolados: Int): String = when {
             pagosReencolados > 0 -> "Reintentando $pagosReencolados pago(s)..."
             pendingRefundCount > 0 ->
-                "Reintentando $pendingRefundCount devolución${if (pendingRefundCount == 1) "" else "es"} sin registrar..."
+                "Reintentando $pendingRefundCount reembolso${if (pendingRefundCount == 1) "" else "s"} sin registrar..."
             failedRefundCount > 0 ->
-                "Las devoluciones rechazadas no se reintentan: revísalas en Caja al cerrar el turno"
+                "Los reembolsos rechazados no se reintentan: revísalos en Caja al cerrar la caja"
             else -> "No hay pagos pendientes de reintentar en este momento"
         }
     }

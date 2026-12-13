@@ -1013,8 +1013,8 @@ data class FAQ(
 
 private val faqItems = listOf(
     FAQ(
-        question = "¿Cómo inicio un turno?",
-        answer = "Ve a la pantalla de Turnos desde el menú principal y presiona 'Abrir caja'. Ingresa el efectivo inicial en caja y confirma."
+        question = "¿Cómo abro la caja?",
+        answer = "Ve a la pantalla de Caja desde el menú principal y presiona 'Abrir caja'. Ingresa el efectivo inicial en caja y confirma."
     ),
     FAQ(
         question = "¿Cómo registro un pago con tarjeta?",
@@ -1033,8 +1033,8 @@ private val faqItems = listOf(
         answer = "Sí, la app funciona en modo offline. Los datos se sincronizarán automáticamente cuando se restaure la conexión."
     ),
     FAQ(
-        question = "¿Cómo cierro un turno?",
-        answer = "Ve a Turnos → Cerrar caja. Registra el efectivo final en caja y cualquier diferencia será calculada automáticamente."
+        question = "¿Cómo cierro la caja?",
+        answer = "Ve a Caja → Cerrar caja. Registra el efectivo final en caja y cualquier diferencia será calculada automáticamente."
     )
 )
 

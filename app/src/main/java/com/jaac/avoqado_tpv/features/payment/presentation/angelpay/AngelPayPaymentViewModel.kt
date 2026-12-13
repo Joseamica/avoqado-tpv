@@ -1623,7 +1623,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     val mensaje = if (sinServidor) {
                         "Sin conexión con el servidor.\n\nNo se pudo confirmar que la caja esté abierta. Intenta de nuevo cuando regrese la conexión."
                     } else {
-                        "Debes abrir un turno antes de cobrar"
+                        "Debes abrir la caja antes de cobrar"
                     }
                     _state.value = AngelPayPaymentState.Error(
                         message = mensaje,
@@ -5822,7 +5822,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     val shift = withContext(Dispatchers.IO) { shiftRepository.getCurrentShift(venueId) }.getOrNull()
                     if (shift == null) {
                         _state.value = AngelPayPaymentState.Error(
-                            message = "Debes abrir un turno antes de cobrar",
+                            message = "Debes abrir la caja antes de cobrar",
                             canRetry = false,
                             showOpenShiftButton = true,
                         )

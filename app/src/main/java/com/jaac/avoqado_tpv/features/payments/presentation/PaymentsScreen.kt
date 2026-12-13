@@ -590,7 +590,7 @@ private fun PaymentCard(
                                 color = MaterialTheme.colorScheme.errorContainer
                             ) {
                                 Text(
-                                    text = "Reembolsado",
+                                    text = if (payment.isFullyRefunded) "Reembolsado" else "Reembolso parcial",
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,

@@ -944,7 +944,7 @@ class HomeViewModelTest {
         pedirDevolucion("refund-bloqueada")
 
         verify(exactly = 1) {
-            socketManager.emitTerminalRefundResult("refund-bloqueada", "rejected", "La terminal está bloqueada desde Avoqado. No se abrió la devolución.")
+            socketManager.emitTerminalRefundResult("refund-bloqueada", "rejected", "La terminal está bloqueada desde Avoqado. No se abrió el reembolso.")
         }
         verify(exactly = 0) { socketManager.emitTerminalRefundResult("refund-bloqueada", "opened", any()) }
         verify(exactly = 0) { remotePaymentCoordinator.submitSocketRefundRequest(any()) }
@@ -959,7 +959,7 @@ class HomeViewModelTest {
         pedirDevolucion("refund-mantenimiento")
 
         verify(exactly = 1) {
-            socketManager.emitTerminalRefundResult("refund-mantenimiento", "rejected", "La terminal está en mantenimiento. No se abrió la devolución.")
+            socketManager.emitTerminalRefundResult("refund-mantenimiento", "rejected", "La terminal está en mantenimiento. No se abrió el reembolso.")
         }
         verify(exactly = 0) { remotePaymentCoordinator.submitSocketRefundRequest(any()) }
         vm.viewModelScope.cancel()

@@ -60,7 +60,7 @@ class CarrilDelMotorTest {
         assertThat(TextosDelMotor.NO_SE_PUDO_TERMINAR).isEqualTo("No se pudo terminar el cobro.")
         assertThat(TextosDelMotor.SOLO_PAGO_RAPIDO)
             .isEqualTo("Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses.")
-        assertThat(TextosDelMotor.SIN_DEVOLUCIONES).isEqualTo("Esta terminal no hace devoluciones con tarjeta.")
+        assertThat(TextosDelMotor.SIN_DEVOLUCIONES).isEqualTo("Esta terminal no hace reembolsos con tarjeta.")
     }
 
     @Test

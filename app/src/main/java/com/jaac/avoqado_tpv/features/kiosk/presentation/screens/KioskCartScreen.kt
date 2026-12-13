@@ -596,7 +596,7 @@ fun KioskCartScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "Por favor espere",
+                            text = "Por favor espera",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

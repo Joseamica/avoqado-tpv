@@ -52,7 +52,7 @@ sealed class ActivationError(
      */
     object TerminalLocked : ActivationError(
         message = "Terminal locked due to too many failed attempts.",
-        userMessage = "Terminal bloqueado por demasiados intentos fallidos. Contacte soporte."
+        userMessage = "Terminal bloqueado por demasiados intentos fallidos. Contacta soporte."
     )
 
     /**
@@ -60,7 +60,7 @@ sealed class ActivationError(
      */
     object CodeExpired : ActivationError(
         message = "Activation code expired.",
-        userMessage = "Código de activación expirado. Solicite uno nuevo desde el dashboard."
+        userMessage = "Código de activación expirado. Solicita uno nuevo desde el dashboard."
     )
 
     /**
@@ -76,7 +76,7 @@ sealed class ActivationError(
      */
     object TerminalNotRegistered : ActivationError(
         message = "Terminal not registered.",
-        userMessage = "Terminal no registrado. Contacte al administrador."
+        userMessage = "Terminal no registrado. Contacta al administrador."
     )
 
     /**
@@ -86,7 +86,7 @@ sealed class ActivationError(
         override val cause: Throwable
     ) : ActivationError(
         message = "Network error: ${cause.message}",
-        userMessage = "Error de conexión. Verifique su internet e intente nuevamente."
+        userMessage = "Error de conexión. Verifica tu internet e intenta nuevamente."
     )
 
     /**
@@ -96,6 +96,6 @@ sealed class ActivationError(
         override val cause: Throwable
     ) : ActivationError(
         message = "Unknown error: ${cause.message}",
-        userMessage = "Error desconocido. Por favor intente nuevamente."
+        userMessage = "Error desconocido. Por favor intenta nuevamente."
     )
 }

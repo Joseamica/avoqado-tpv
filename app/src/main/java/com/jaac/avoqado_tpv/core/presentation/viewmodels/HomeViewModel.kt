@@ -969,7 +969,7 @@ class HomeViewModel @Inject constructor(
         return if (isNetworkRelatedInitError(error)) {
             "Sin conexión a internet. Verifica tu conexión WiFi e intenta de nuevo."
         } else {
-            "Error al inicializar sistema de pagos. Intente reiniciar."
+            "Error al inicializar sistema de pagos. Intenta reiniciar."
         }
     }
 

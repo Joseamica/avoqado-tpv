@@ -186,7 +186,7 @@ fun LockScreenOverlay(
                     }
 
                     Text(
-                        text = "Contacte al administrador para desbloquear el terminal.",
+                        text = "Contacta al administrador para desbloquear el terminal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -205,7 +205,7 @@ private fun LockScreenOverlayPreview() {
         LockScreenOverlay(
             visible = true,
             lockReason = "Seguridad: Dispositivo reportado como perdido",
-            lockMessage = "Por favor, contacte al soporte técnico al 800-123-4567 para verificar su identidad.",
+            lockMessage = "Por favor, contacta al soporte técnico al 800-123-4567 para verificar tu identidad.",
             lockedBy = "Admin Principal"
         )
     }

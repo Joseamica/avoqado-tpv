@@ -67,32 +67,32 @@ class TableRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "Datos inválidos.\n\n" +
-                        "Verifique el número de mesa, capacidad y forma."
+                        "Verifica el número de mesa, capacidad y forma."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para crear mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Venue o Área no encontrada.\n\n" +
-                        "Verifique que existen."
+                        "Verifica que existen."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al crear la mesa.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -141,28 +141,28 @@ class TableRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para ver las mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Venue no encontrado.\n\n" +
-                        "Verifique la configuración del terminal."
+                        "Verifica la configuración del terminal."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al obtener las mesas.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -227,32 +227,32 @@ class TableRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "Datos inválidos.\n\n" +
-                        "Verifique el número de comensales."
+                        "Verifica el número de comensales."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para asignar mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Mesa no encontrada.\n\n" +
-                        "Verifique que la mesa existe."
+                        "Verifica que la mesa existe."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al asignar la mesa.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -326,28 +326,28 @@ class TableRepositoryImpl @Inject constructor(
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para editar mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Mesa no encontrada.\n\n" +
-                        "Verifique que la mesa existe."
+                        "Verifica que la mesa existe."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al actualizar la posición.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -411,32 +411,32 @@ class TableRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "Datos inválidos.\n\n" +
-                        "Verifique el número de mesa, capacidad y forma."
+                        "Verifica el número de mesa, capacidad y forma."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para editar mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Mesa o Área no encontrada.\n\n" +
-                        "Verifique que existen."
+                        "Verifica que existen."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al actualizar la mesa.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -489,28 +489,28 @@ class TableRepositoryImpl @Inject constructor(
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para eliminar mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Mesa no encontrada.\n\n" +
-                        "Verifique que la mesa existe."
+                        "Verifica que la mesa existe."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al eliminar la mesa.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 
@@ -551,28 +551,28 @@ class TableRepositoryImpl @Inject constructor(
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
-                        "Por favor, inicie sesión nuevamente."
+                        "Por favor, inicia sesión nuevamente."
                     }
                     403 -> {
                         "Sin permisos para limpiar mesas.\n\n" +
-                        "Contacte al administrador."
+                        "Contacta al administrador."
                     }
                     404 -> {
                         "Mesa no encontrada.\n\n" +
-                        "Verifique que la mesa existe."
+                        "Verifica que la mesa existe."
                     }
                     429 -> {
                         "Demasiadas solicitudes.\n\n" +
-                        "Por favor, espere un momento e intente nuevamente."
+                        "Por favor, espera un momento e intenta nuevamente."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +
-                        "El servidor no está disponible. Intente más tarde."
+                        "El servidor no está disponible. Intenta más tarde."
                     }
                     else -> {
                         "Error al limpiar la mesa.\n\n" +
                         "Código: ${response.code()}\n" +
-                        "Por favor, contacte a soporte."
+                        "Por favor, contacta a soporte."
                     }
                 }
 

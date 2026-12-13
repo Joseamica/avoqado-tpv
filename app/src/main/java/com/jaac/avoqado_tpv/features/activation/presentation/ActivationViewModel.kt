@@ -135,7 +135,7 @@ class ActivationViewModel @Inject constructor(
                             venueName = result.data.venueName,
                             message = "Terminal activado, pero no se pudo cargar la configuración.\n\n" +
                                     "Los pagos con tarjeta no funcionarán sin esta configuración.\n\n" +
-                                    "Verifique su conexión a internet e intente nuevamente."
+                                    "Verifica tu conexión a internet e intenta nuevamente."
                         )
                     }
                 }
@@ -195,7 +195,7 @@ class ActivationViewModel @Inject constructor(
             if (!isValidType) {
                 Timber.w("📱 [Activation] Invalid QR type: t=$typeShort, type=$typeLong")
                 _state.value = ActivationState.Error(
-                    message = "Código QR inválido. Escanee un código de activación de Avoqado."
+                    message = "Código QR inválido. Escanea un código de activación de Avoqado."
                 )
                 return
             }
@@ -231,7 +231,7 @@ class ActivationViewModel @Inject constructor(
         } catch (e: com.google.gson.JsonSyntaxException) {
             Timber.e(e, "📱 [Activation] Failed to parse QR JSON")
             _state.value = ActivationState.Error(
-                message = "El código QR no tiene el formato esperado. Intente con la entrada manual."
+                message = "El código QR no tiene el formato esperado. Intenta con la entrada manual."
             )
         } catch (e: Exception) {
             Timber.e(e, "📱 [Activation] Error processing QR")
@@ -404,7 +404,7 @@ class ActivationViewModel @Inject constructor(
                     400 -> {
                         when {
                             exception.errorMessage.contains("expired", ignoreCase = true) ->
-                                "Código de activación expirado. Solicite uno nuevo desde el dashboard."
+                                "Código de activación expirado. Solicita uno nuevo desde el dashboard."
 
                             exception.errorMessage.contains("already activated", ignoreCase = true) ->
                                 "Este terminal ya está activado."
@@ -416,26 +416,26 @@ class ActivationViewModel @Inject constructor(
                     401 -> {
                         when {
                             exception.errorMessage.contains("locked", ignoreCase = true) ->
-                                "Terminal bloqueado por demasiados intentos fallidos. Contacte soporte."
+                                "Terminal bloqueado por demasiados intentos fallidos. Contacta soporte."
 
                             exception.errorMessage.contains("intento", ignoreCase = true) ->
                                 exception.errorMessage // Already has "X intento(s) restantes"
 
-                            else -> "Código de activación incorrecto. Verifique e intente nuevamente."
+                            else -> "Código de activación incorrecto. Verifica e intenta nuevamente."
                         }
                     }
 
-                    404 -> "Terminal no registrado. Contacte al administrador."
+                    404 -> "Terminal no registrado. Contacta al administrador."
 
                     else -> exception.userMessage
                 }
             }
 
             is ApiException.NetworkError ->
-                "Error de conexión. Verifique su internet e intente nuevamente."
+                "Error de conexión. Verifica tu internet e intenta nuevamente."
 
             is ApiException.SessionExpired ->
-                "Sesión expirada. Por favor inicie sesión nuevamente."
+                "Sesión expirada. Por favor inicia sesión nuevamente."
 
             is ApiException.PermissionDenied ->
                 "No tiene permisos para realizar esta acción."
@@ -444,7 +444,7 @@ class ActivationViewModel @Inject constructor(
                 "Error al procesar respuesta del servidor."
 
             is ApiException.Unknown ->
-                "Error desconocido. Por favor intente nuevamente."
+                "Error desconocido. Por favor intenta nuevamente."
 
             is ApiException.ValidationError ->
                 exception.userMessage

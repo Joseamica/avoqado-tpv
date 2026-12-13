@@ -1467,7 +1467,7 @@ class PrinterManager @Inject constructor(
             // ORDER INFO
             // ========================================
             if (!payment.orderNumber.isNullOrBlank()) {
-                printerInstance.printStr("Orden: #${payment.orderNumber}\n", null)
+                printerInstance.printStr("Folio: ${payment.orderNumber}\n", null)
             }
             if (!payment.tableName.isNullOrBlank()) {
                 printerInstance.printStr("Mesa: ${payment.tableName}\n", null)
@@ -1639,7 +1639,7 @@ class PrinterManager @Inject constructor(
                 printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Tarjeta:", cardTotal.setScale(2, java.math.RoundingMode.HALF_UP), cardPayments.size), null)
             }
             if (voucherPayments.isNotEmpty()) {
-                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Voucher:", voucherTotal.setScale(2, java.math.RoundingMode.HALF_UP), voucherPayments.size), null)
+                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Vale:", voucherTotal.setScale(2, java.math.RoundingMode.HALF_UP), voucherPayments.size), null)
             }
             if (otherPayments.isNotEmpty()) {
                 printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Otro:", otherTotal.setScale(2, java.math.RoundingMode.HALF_UP), otherPayments.size), null)
@@ -1936,12 +1936,12 @@ class PrinterManager @Inject constructor(
                 venueZipCode = venueZipCode
             )
 
-            printerInstance.printStr("    Comprobante de Venta\n\n", null)
+            printerInstance.printStr("      Ticket de venta\n\n", null)
             printerInstance.printStr("================================\n\n", null)
 
             // Order number
             if (orderNumber.isNotBlank()) {
-                printerInstance.printStr("Orden #$orderNumber\n\n", null)
+                printerInstance.printStr("Folio: $orderNumber\n\n", null)
             }
 
             // Timestamp
@@ -2061,7 +2061,7 @@ class PrinterManager @Inject constructor(
                 } else {
                     orderNumber
                 }
-                printerInstance.printStr("Orden #$displayOrderNumber\n", null)
+                printerInstance.printStr("Folio: $displayOrderNumber\n", null)
             }
 
             // Timestamp

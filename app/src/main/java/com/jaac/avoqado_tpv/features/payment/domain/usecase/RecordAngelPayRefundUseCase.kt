@@ -105,8 +105,8 @@ class RecordAngelPayRefundUseCase @Inject constructor(
      * forma buena de rechazarlo. Null = adelante.
      */
     fun validateBeforeSdk(paymentVenueId: String, merchantAccountId: String): String? = when {
-        paymentVenueId.isBlank() -> "Este pago no trae sucursal y no podría registrarse la devolución."
-        merchantAccountId.isBlank() -> "Este pago no trae cuenta de cobro y no podría registrarse la devolución."
+        paymentVenueId.isBlank() -> "Este pago no trae sucursal y no podría registrarse el reembolso."
+        merchantAccountId.isBlank() -> "Este pago no trae cuenta de cobro y no podría registrarse el reembolso."
         else -> null
     }
 
@@ -456,7 +456,7 @@ class RecordAngelPayRefundUseCase @Inject constructor(
             )
             return Result.success(
                 AngelPayRefundApproval(
-                    message = "La devolución ya estaba aprobada por AngelPay${anterior.referenceNumber?.let { " (ref: $it)" } ?: ""}; se registra en Avoqado",
+                    message = "El reembolso ya estaba aprobado por AngelPay${anterior.referenceNumber?.let { " (ref: $it)" } ?: ""}; se registra en Avoqado",
                     idempotencyKey = anterior.attemptId,
                 )
             )
@@ -473,7 +473,7 @@ class RecordAngelPayRefundUseCase @Inject constructor(
             anotarAprobacion(anterior.attemptId, referenciaDeLaCancelacion, venta.postOperationAuthorization)
             return Result.success(
                 AngelPayRefundApproval(
-                    message = "La cancelación ya está aplicada en AngelPay (ref: $referenciaDeLaCancelacion); se registra en Avoqado",
+                    message = "El reembolso ya está aplicado en AngelPay (ref: $referenciaDeLaCancelacion); se registra en Avoqado",
                     idempotencyKey = anterior.attemptId,
                 )
             )
@@ -572,7 +572,7 @@ class RecordAngelPayRefundUseCase @Inject constructor(
                 VentaNoSegura(
                     "importe_distinto",
                     "La venta con la referencia $paymentReference en AngelPay es de ${pesos(BigDecimal.valueOf(target.amount))} y este " +
-                        "pago es de ${pesos(importe)}: no se devuelve para no tocar otra venta. Hazla desde el portal de AngelPay o con su soporte.",
+                        "pago es de ${pesos(importe)}: no se reembolsa para no tocar otra venta. Hazlo desde el portal de AngelPay o con su soporte.",
                 ),
             )
         }
@@ -793,11 +793,11 @@ class RecordAngelPayRefundUseCase @Inject constructor(
             val monto = fila.amount.setScale(2).toPlainString()
             return if (fila.permanent) {
                 val motivo = fila.lastError?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-                "Este pago ya tiene una devolución de $$monto hecha en la terminal que Avoqado RECHAZÓ registrar$motivo. " +
-                    "No se hizo otra y no se reintenta sola: avisa al supervisor para registrarla en Avoqado."
+                "Este pago ya tiene un reembolso de $$monto hecho en la terminal que Avoqado RECHAZÓ registrar$motivo. " +
+                    "No se hizo otro y no se reintenta solo: avisa al supervisor para registrarlo en Avoqado."
             } else {
-                "Este pago ya tiene una devolución de $$monto hecha en la terminal y todavía sin registrar en Avoqado. " +
-                    "No se hizo otra. Espera a que se registre (o revísala en Caja)."
+                "Este pago ya tiene un reembolso de $$monto hecho en la terminal y todavía sin registrar en Avoqado. " +
+                    "No se hizo otro. Espera a que se registre (o revísalo en Caja)."
             }
         }
 
@@ -807,23 +807,23 @@ class RecordAngelPayRefundUseCase @Inject constructor(
          */
         const val PARTIAL_REFUND_UNSUPPORTED_MESSAGE =
             "El reembolso parcial no está disponible en terminales AngelPay: la terminal " +
-                "devolvería el monto COMPLETO de la venta original. Realiza el reembolso " +
+                "reembolsaría el monto COMPLETO de la venta original. Realiza el reembolso " +
                 "total o gestiona el parcial con soporte."
 
         /** La libreta no pudo apartar el intento (una venta ocupa el lector, o la base falló): no se llama a AngelPay. */
         const val MENSAJE_NO_SE_GUARDO =
-            "No se pudo iniciar la devolución en este momento. No se reembolsó nada. Vuelve a intentarlo en unos segundos."
+            "No se pudo iniciar el reembolso en este momento. No se reembolsó nada. Vuelve a intentarlo en unos segundos."
 
         /** La llamada a AngelPay salió y no volvió un veredicto: pudo aplicarse. */
         const val MENSAJE_DEVOLUCION_EN_DUDA =
-            "No se pudo confirmar la devolución con AngelPay. NO la repitas: pudo haberse aplicado. " +
-                "Este pago queda bloqueado para otra devolución hasta confirmarlo con el historial o con soporte de AngelPay. " +
+            "No se pudo confirmar el reembolso con AngelPay. NO lo repitas: pudo haberse aplicado. " +
+                "Este pago queda bloqueado para otro reembolso hasta confirmarlo con el historial o con soporte de AngelPay. " +
                 "Las ventas siguen normales."
 
         /** Una devolución anterior de ESTE pago sigue sin confirmarse y el historial todavía no la muestra aplicada. */
         const val MENSAJE_DEVOLUCION_EN_DUDA_PREVIA =
-            "Este pago tiene una devolución anterior que no se pudo confirmar con AngelPay. No se intentó otra para no " +
-                "devolver dos veces. Confírmala con el historial o con soporte de AngelPay. Las ventas siguen normales."
+            "Este pago tiene un reembolso anterior que no se pudo confirmar con AngelPay. No se intentó otro para no " +
+                "reembolsar dos veces. Confírmalo con el historial o con soporte de AngelPay. Las ventas siguen normales."
     }
 
     // ─── Private helpers (extracted from AppNavigation.kt) ────────────────────

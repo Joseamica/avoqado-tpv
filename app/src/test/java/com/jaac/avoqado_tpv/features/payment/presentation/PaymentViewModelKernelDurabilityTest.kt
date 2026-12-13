@@ -1436,7 +1436,7 @@ class PaymentViewModelKernelDurabilityTest {
             }
             assertThat(authorizingAttempted.get()).isTrue()
             assertThat(vm.state.value).isInstanceOf(PaymentState.Error::class.java)
-            assertThat((vm.state.value as PaymentState.Error).message).contains("autorización de la devolución")
+            assertThat((vm.state.value as PaymentState.Error).message).contains("autorización del reembolso")
             assertThat(db.paymentAttemptDao().getById("refund-write-fails")?.state).isEqualTo("KERNEL_ACTIVO")
             coVerify(exactly = 1) { chip.run(any()) }
             coVerify(exactly = 0) { cancel.run(any()) }

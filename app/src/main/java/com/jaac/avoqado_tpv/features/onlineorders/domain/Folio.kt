@@ -92,8 +92,8 @@ private fun BigDecimal.centavos(): Long = setScale(2, RoundingMode.HALF_UP).move
 
 /** D661 (Ruling 36): cómo se cerró un pedido pagado en línea. Con cualquiera, ya no se ofrece «Listo» ni «Entregado». */
 enum class MarcaDeCierre(val texto: String) {
-    DEVUELTO("Devuelto"),
-    DEVOLVIENDO("Devolviendo…"),
+    DEVUELTO("Reembolsado"),
+    DEVOLVIENDO("Reembolsando…"),
     NO_LO_RECOGIO("No lo recogió"),
 }
 

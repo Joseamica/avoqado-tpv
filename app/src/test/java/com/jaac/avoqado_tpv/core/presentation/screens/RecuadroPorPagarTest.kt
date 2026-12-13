@@ -238,21 +238,21 @@ class RecuadroPorPagarTest {
         assertFalse(avisoALaVista(null, ventaEnCurso = false, bloqueada = false, mantenimiento = false))
     }
 
-    @Test fun `Ruling 67 sin turno el recuadro sigue apagado y dice Abre tu turno para abrir el pedido pagado`() {
+    @Test fun `Ruling 67 sin turno el recuadro sigue apagado y dice Abre la caja para abrir el pedido pagado`() {
         val sinTurno = recuadroPorPagar(conTarjetas(tarjeta("t1")), false, true, "Abre la caja primero", 2_000L)!!
         assertFalse(sinTurno.habilitado)
         assertEquals("Abre la caja primero", sinTurno.badge)
-        assertEquals("Abre tu turno para abrir el pedido pagado", sinTurno.subtitulo)
+        assertEquals("Abre la caja para abrir el pedido pagado", sinTurno.subtitulo)
         assertTrue(sinTurno.subtituloEsAviso)
         assertEquals(
-            "Abre tu turno para abrir los 2 pedidos pagados",
+            "Abre la caja para abrir los 2 pedidos pagados",
             recuadroPorPagar(conTarjetas(tarjeta("t1"), tarjeta("t2")), false, true, "Abre la caja primero", 2_000L)!!.subtitulo,
         )
     }
 
     @Test fun `Ruling 67 sin turno o sin entrada la banda dice por donde se entra y su Ver no abre Pedidos por pagar`() {
         val sinTurno = avisoDePagadosEnLinea(conTarjetas(tarjeta("t1")).copy(sinTurno = true), 2_000L, aLaVista = true)!!
-        assertEquals("Abre tu turno para abrir el pedido pagado", sinTurno.texto)
+        assertEquals("Abre la caja para abrir el pedido pagado", sinTurno.texto)
         assertFalse(sinTurno.llevaAPorPagar)
         val sinEntrada = avisoDePagadosEnLinea(conTarjetas(tarjeta("t1"), tarjeta("t2")).copy(sinEntrada = true), 2_000L, aLaVista = true)!!
         assertEquals("Registra tu entrada para abrir los 2 pedidos pagados", sinEntrada.texto)
@@ -268,8 +268,8 @@ class RecuadroPorPagarTest {
         assertEquals("Registra tu entrada", recuadroPorPagar(ninguna, false, false, "Abre la caja primero", 2_000L)!!.badge)
         // Ya con la entrada, falta el turno: la banda lo pide, igual que el recuadro.
         val conEntrada = ninguna.copy(sinEntrada = false)
-        assertEquals("Abre tu turno para abrir el pedido pagado", avisoDePagadosEnLinea(conEntrada, 2_000L, aLaVista = true)!!.texto)
-        assertEquals("Abre tu turno para abrir el pedido pagado", recuadroPorPagar(conEntrada, false, true, "Abre la caja primero", 2_000L)!!.subtitulo)
+        assertEquals("Abre la caja para abrir el pedido pagado", avisoDePagadosEnLinea(conEntrada, 2_000L, aLaVista = true)!!.texto)
+        assertEquals("Abre la caja para abrir el pedido pagado", recuadroPorPagar(conEntrada, false, true, "Abre la caja primero", 2_000L)!!.subtitulo)
     }
 
     @Test fun `Ruling 69 una sola banda para todas las comandas que no salieron aqui`() {

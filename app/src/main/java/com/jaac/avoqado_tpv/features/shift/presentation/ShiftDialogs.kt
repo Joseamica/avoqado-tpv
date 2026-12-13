@@ -481,7 +481,7 @@ private fun CashReconciliationCloseDialog(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "El turno de caja se cerrará, pero no quedará un conteo para revisar.",
+                            text = "La caja se cerrará, pero no quedará un conteo para revisar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -510,7 +510,7 @@ private fun CashReconciliationCloseDialog(
                         )
                     } else {
                         Text(
-                            text = "Arqueo de caja",
+                            text = "Contar efectivo",
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )

@@ -8,7 +8,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 
 internal const val HANDOFF_CONTRACT_CONFLICT = -2L
 internal class PaymentOwnerContractConflictException : IllegalStateException(
-    "La devolución no coincide con el registro original. La evidencia permanece guardada para revisión.")
+    "El reembolso no coincide con el registro original. La evidencia permanece guardada para revisión.")
 
 internal fun PendingRefundEntity.sameFinancialContract(other: PendingRefundEntity): Boolean =
     idempotencyKey == other.idempotencyKey && venueId == other.venueId && staffId == other.staffId && processor == other.processor &&

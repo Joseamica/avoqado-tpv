@@ -236,7 +236,7 @@ class SettingsViewModel @Inject constructor(
                         it.copy(
                             tpvSettings = savedSettings,
                             isSaving = false,
-                            message = if (newValue) "Turnos de caja activados" else "Turnos de caja desactivados"
+                            message = if (newValue) "Caja activada" else "Caja desactivada"
                         )
                     }
                     Timber.i("✅ Shift system ${if (newValue) "ENABLED" else "DISABLED"} - synced to backend")
@@ -324,7 +324,7 @@ class SettingsViewModel @Inject constructor(
                             _state.update {
                                 it.copy(
                                     isSaving = false,
-                                    message = "Error al verificar el turno de caja. Intenta de nuevo."
+                                    message = "Error al verificar la caja. Intenta de nuevo."
                                 )
                             }
                             Timber.e(shiftResult.exception, "🥝 [KIOSK] Error checking shift before kiosk activation")

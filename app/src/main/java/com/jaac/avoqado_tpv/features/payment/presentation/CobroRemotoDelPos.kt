@@ -32,7 +32,7 @@ internal object CobroRemotoDelPos {
 
     /** Lo que ve la tablet cuando la terminal está terminando una devolución con AngelPay (unos segundos, founder 29-sep). */
     const val NO_INICIADO_POR_DEVOLUCION_EN_CURSO =
-        "La terminal está terminando una devolución: este cobro NO se inició. Vuelve a enviarlo en unos segundos, o cobra con otra terminal."
+        "La terminal está terminando un reembolso: este cobro NO se inició. Vuelve a enviarlo en unos segundos, o cobra con otra terminal."
 
     /**
      * 6a2254: lo que ve la tablet cuando la PAX tiene abierto el error de registro del efectivo de ESA cuenta (a la vista o tapado
@@ -92,7 +92,7 @@ internal object CobroRemotoDelPos {
             enMantenimiento -> "está en mantenimiento"
             else -> return null
         }
-        return if (esDevolucion) "La terminal $estado. No se abrió la devolución."
+        return if (esDevolucion) "La terminal $estado. No se abrió el reembolso."
         else "${estado.replaceFirstChar { it.uppercase() }}. Este cobro NO se inició."
     }
 

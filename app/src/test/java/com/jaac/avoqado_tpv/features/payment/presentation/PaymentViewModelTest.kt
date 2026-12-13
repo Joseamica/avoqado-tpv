@@ -1080,7 +1080,7 @@ class PaymentViewModelTest {
         assertThat(state).isInstanceOf(PaymentState.Error::class.java)
         val errorState = state as PaymentState.Error
         assertThat(errorState.showOpenShiftButton).isTrue()
-        assertThat(errorState.message).contains("turno")
+        assertThat(errorState.message).contains("caja")
 
         viewModel.viewModelScope.cancel()
     }
@@ -1493,7 +1493,7 @@ class PaymentViewModelTest {
         coVerify(exactly = 0) { mockPaymentAttemptLedger.markRecorded(any()) }
         coVerify(exactly = 0) { mockPaymentAttemptLedger.markDeliveredToQueue(any()) }
         assertThat(vm.state.value).isInstanceOf(PaymentState.Success::class.java)
-        assertThat((vm.state.value as PaymentState.Success).recordingLostMessage).contains("La devolución SÍ se hizo")
+        assertThat((vm.state.value as PaymentState.Success).recordingLostMessage).contains("El reembolso SÍ se hizo")
         vm.viewModelScope.cancel()
     }
 
@@ -1549,7 +1549,7 @@ class PaymentViewModelTest {
         coVerify { mockPaymentAttemptLedger.markDeliveredToQueue(any()) }
         val estado = vm.state.value
         assertThat(estado).isInstanceOf(PaymentState.Success::class.java)
-        assertThat((estado as PaymentState.Success).pendingSyncMessage).contains("La devolución SÍ se hizo")
+        assertThat((estado as PaymentState.Success).pendingSyncMessage).contains("El reembolso SÍ se hizo")
         assertThat(estado.recordingLostMessage).isNull()
         vm.viewModelScope.cancel()
     }
@@ -1624,7 +1624,7 @@ class PaymentViewModelTest {
 
         coVerify(exactly = 1) { mockRefundQueueRepository.enqueue(match { !it.permanent }) }
         coVerify(exactly = 0) { mockRefundQueueRepository.release(any(), any(), any(), any()) }
-        assertThat((vm.state.value as PaymentState.Success).pendingSyncMessage).contains("La devolución SÍ se hizo")
+        assertThat((vm.state.value as PaymentState.Success).pendingSyncMessage).contains("El reembolso SÍ se hizo")
         vm.viewModelScope.cancel()
     }
 
@@ -1807,7 +1807,7 @@ class PaymentViewModelTest {
         val perdido = vm.buildRefundLostState(exito, "REF-1")!!
 
         for (texto in listOf(pendiente.pendingSyncMessage, rechazado.recordingLostMessage, perdido.recordingLostMessage)) {
-            assertThat(texto).contains("La devolución SÍ se hizo")
+            assertThat(texto).contains("El reembolso SÍ se hizo")
             assertThat(texto).contains("NO vuelvas a reembolsar")
             assertThat(texto).contains("REF-1")
             assertThat(texto).doesNotContain("Error")

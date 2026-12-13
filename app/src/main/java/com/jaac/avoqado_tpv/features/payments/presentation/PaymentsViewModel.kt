@@ -695,7 +695,7 @@ class PaymentsViewModel @Inject constructor(
 
         val orderKey = payment.orderId ?: payment.orderNumber
         if (orderKey in pendingRefundOrders && !(currentProcessor == ProcessorType.ANGELPAY && payment.id in porConfirmar)) {
-            return RefundAvailability(false, "Hay una devolución por confirmar. No vuelvas a reembolsar este pago.")
+            return RefundAvailability(false, "Hay un reembolso por confirmar. No vuelvas a reembolsar este pago.")
         }
 
         if (paymentProcessor != null && paymentProcessor != currentProcessor) {
@@ -728,7 +728,7 @@ class PaymentsViewModel @Inject constructor(
                 payment.status != PaymentStatus.COMPLETED -> "El pago no está completado"
                 payment.isFullyRefunded -> "Este pago ya fue reembolsado"
                 payment.method == PaymentMethod.CASH -> "Los pagos en efectivo no pueden reembolsarse con tarjeta"
-                payment.method != PaymentMethod.CARD -> "Este método de pago no admite reembolso"
+                payment.method != PaymentMethod.CARD -> "Esta forma de pago no admite reembolso"
                 payment.merchantAccountId.isNullOrBlank() -> "Información de comercio no disponible"
                 // ⏰ Founder y AngelPay, 29-sep: pasado el corte de las 11 pm ya no se puede cancelar desde la terminal, y las
                 // devoluciones posteriores están apagadas. Se dice aquí, antes de que el cajero lo intente y falle.

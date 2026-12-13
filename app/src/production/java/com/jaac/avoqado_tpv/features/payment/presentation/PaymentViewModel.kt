@@ -1309,8 +1309,8 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            pendingSyncMessage = "La devolución SÍ se hizo. Avoqado no pudo registrarla de inmediato, pero quedó " +
-                "guardada en este equipo y se completará sola en cuanto haya conexión — no necesitas hacer nada. " +
+            pendingSyncMessage = "El reembolso SÍ se hizo. Avoqado no pudo registrarlo de inmediato, pero quedó " +
+                "guardado en este equipo y se completará solo en cuanto haya conexión — no necesitas hacer nada. " +
                 "NO vuelvas a reembolsar. Referencia: $referenceNumber"
         )
     }
@@ -1321,7 +1321,7 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            recordingLostMessage = "La devolución SÍ se hizo, pero el servidor la rechazó: $reason. NO vuelvas a " +
+            recordingLostMessage = "El reembolso SÍ se hizo, pero el servidor lo rechazó: $reason. NO vuelvas a " +
                 "reembolsar. Avisa al supervisor con la referencia $referenceNumber."
         )
     }
@@ -1332,9 +1332,9 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            recordingLostMessage = "La devolución SÍ se hizo, pero Avoqado no pudo registrarla (ni en el servidor " +
+            recordingLostMessage = "El reembolso SÍ se hizo, pero Avoqado no pudo registrarlo (ni en el servidor " +
                 "ni en este equipo). NO vuelvas a reembolsar. Avisa al supervisor con la referencia $referenceNumber " +
-                "para conciliarla a mano."
+                "para conciliarlo a mano."
         )
     }
 
@@ -3877,8 +3877,8 @@ class PaymentViewModel @Inject constructor(
                     Timber.w("   → Pattern: Square POS / Toast POS - always require open shift for payments")
                     _isPaymentInProgress.value = false  // 🚦 Release guard
                     _state.value = PaymentState.Error(
-                        message = "No hay turno abierto.\n\n" +
-                                 "Abre un turno para procesar pagos.",
+                        message = "No hay caja abierta.\n\n" +
+                                 "Abre la caja para procesar pagos.",
                         context = null,
                         showOpenShiftButton = true  // ⭐ Show "Abrir Turno" button in dialog
                     )
@@ -6574,7 +6574,7 @@ class PaymentViewModel @Inject constructor(
                 // de SelectingMerchant. Fijar «Procesando» sólo DESPUÉS de resolver el turno
                 // (que con el socket medio muerto tarda hasta 30 s) dejaba el botón tocable
                 // durante toda la espera — la ventana exacta de la ráfaga de SN00396.
-                _state.value = PaymentState.Processing("Verificando turno...", esEfectivo = true)
+                _state.value = PaymentState.Processing("Verificando caja...", esEfectivo = true)
 
                 // 🧾 Keep snapshot aligned with UI state before cash processing
                 updateSessionSnapshot(
@@ -6646,8 +6646,8 @@ class PaymentViewModel @Inject constructor(
                                 "Sin conexión con el servidor.\n\n" +
                                     "No se pudo confirmar que la caja esté abierta. Intenta de nuevo cuando regrese la conexión."
                             } else {
-                                "No hay turno abierto.\n\n" +
-                                    "Abre un turno para procesar pagos."
+                                "No hay caja abierta.\n\n" +
+                                    "Abre la caja para procesar pagos."
                             },
                             context = null,
                             showOpenShiftButton = !sinConexion  // ⭐ Show "Abrir Turno" button in dialog
@@ -6987,8 +6987,8 @@ class PaymentViewModel @Inject constructor(
                     if (currentShift == null || currentShift.status != com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN) {
                         Timber.w("⚠️ [Crypto Payment] No active shift - cannot process payment")
                         _state.value = PaymentState.Error(
-                            message = "No hay turno abierto.\n\n" +
-                                     "Abre un turno para procesar pagos.",
+                            message = "No hay caja abierta.\n\n" +
+                                     "Abre la caja para procesar pagos.",
                             context = null,
                             showOpenShiftButton = true
                         )
@@ -10312,9 +10312,9 @@ class PaymentViewModel @Inject constructor(
                     _isPaymentInProgress.value = false
                     refundContextEnVuelo = null
                     _state.value = PaymentState.Error(
-                        message = "Este pago ya tiene una devolución de $${pendiente.amount.setScale(2).toPlainString()} " +
-                            "hecha en la terminal y todavía sin registrar en Avoqado. No se hizo otra. " +
-                            "Espera a que se registre (o revísala en Caja) antes de intentar de nuevo.",
+                        message = "Este pago ya tiene un reembolso de $${pendiente.amount.setScale(2).toPlainString()} " +
+                            "hecho en la terminal y todavía sin registrar en Avoqado. No se hizo otro. " +
+                            "Espera a que se registre (o revísalo en Caja) antes de intentar de nuevo.",
                         canRetry = false
                     )
                     return@launch
@@ -10615,7 +10615,7 @@ class PaymentViewModel @Inject constructor(
         try {
             val attemptId = sessionSnapshot.refundAttemptId
             if (attemptId == null || !paymentAttemptLedger.markKernelEntered(attemptId)) {
-                _state.value = PaymentState.Error(message = "No se pudo guardar la devolución. No se inició el lector.", canRetry = false)
+                _state.value = PaymentState.Error(message = "No se pudo guardar el reembolso. No se inició el lector.", canRetry = false)
                 return
             }
             // STEP 1: Start EMV transaction
@@ -10717,7 +10717,7 @@ class PaymentViewModel @Inject constructor(
 
             // 📒 [Libreta] Barrera pre-SDK: AUTORIZANDO queda en disco antes de que CancelIcc arranque.
             if (!paymentAttemptLedger.markAuthorizing(attemptId)) {
-                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización de la devolución.", canRetry = false)
+                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización del reembolso.", canRetry = false)
                 return
             }
             val authResult = performRefundAuthorization(
@@ -10927,7 +10927,7 @@ class PaymentViewModel @Inject constructor(
 
             // 📒 [Libreta] Barrera pre-SDK: AUTORIZANDO queda en disco antes de que CancelIcc arranque.
             if (sessionSnapshot.refundAttemptId?.let { paymentAttemptLedger.markAuthorizing(it) } != true) {
-                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización de la devolución.", canRetry = false)
+                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización del reembolso.", canRetry = false)
                 return
             }
             val authResult = performRefundAuthorization(
@@ -11161,7 +11161,7 @@ class PaymentViewModel @Inject constructor(
                         sinMerchant -> Result.failure(
                             IllegalArgumentException(
                                 "No se pudo identificar la cuenta del comerciante del pago original. " +
-                                    "La devolución SÍ se hizo en la terminal: hay que registrarla a mano."
+                                    "El reembolso SÍ se hizo en la terminal: hay que registrarlo a mano."
                             )
                         )
                         !hasAuth -> {

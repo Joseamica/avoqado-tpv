@@ -381,7 +381,7 @@ fun MerchantSelectionContent(
                 ) {
                     // Label
                     Text(
-                        text = "Método de pago",
+                        text = "Forma de pago",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 12.dp)

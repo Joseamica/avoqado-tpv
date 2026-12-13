@@ -1389,7 +1389,7 @@ private fun BlumonErrorSimulatorCard() {
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Text(
-                                text = if (previewIsRefund) "Error en el Reembolso" else "Error en el Pago",
+                                text = if (previewIsRefund) "Error en el reembolso" else "Error en el Pago",
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center

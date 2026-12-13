@@ -8,7 +8,7 @@ import org.junit.Test
 import java.math.BigDecimal
 
 /**
- * Lo que de verdad sale en el papel del bloque "DESGLOSE POR MÉTODO DE PAGO".
+ * Lo que de verdad sale en el papel del bloque "DESGLOSE POR FORMA DE PAGO".
  *
  * `PrinterManager` necesita el SDK de PAX y no se puede instanciar aquí; por eso el
  * bloque se extrajo a un objeto puro. Estas pruebas cubren las dos cosas que el
@@ -91,7 +91,7 @@ class ReportPaymentBlockTest {
         assertThat(ReportPaymentBlock.tenderLabel("CASH")).isEqualTo("Efectivo")
         assertThat(ReportPaymentBlock.tenderLabel("CREDIT_CARD")).isEqualTo("Tarjeta de crédito")
         assertThat(ReportPaymentBlock.tenderLabel("DEBIT_CARD")).isEqualTo("Tarjeta de débito")
-        assertThat(ReportPaymentBlock.tenderLabel("DIGITAL_WALLET")).isEqualTo("Billetera digital")
+        assertThat(ReportPaymentBlock.tenderLabel("DIGITAL_WALLET")).isEqualTo("Cartera digital")
         assertThat(ReportPaymentBlock.tenderLabel("BANK_TRANSFER")).isEqualTo("Transferencia")
         assertThat(ReportPaymentBlock.tenderLabel("LO_QUE_SEA")).isEqualTo("Otros")
     }

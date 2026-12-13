@@ -61,7 +61,7 @@ fun PaymentMethodsChart(
         ) {
             // Title
             Text(
-                text = "Métodos de Pago",
+                text = "Formas de pago",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary

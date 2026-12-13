@@ -148,7 +148,7 @@ class UpdateRequestManager @Inject constructor(
         }
 
         if (!CommandExecutionWindow.tryBeginCommand()) {
-            _updateRequestState.value = UpdateRequestState.Error("Vuelve a Inicio sin cobros ni devoluciones para actualizar")
+            _updateRequestState.value = UpdateRequestState.Error("Vuelve a Inicio sin cobros ni reembolsos para actualizar")
             return
         }
         try {
@@ -156,7 +156,7 @@ class UpdateRequestManager @Inject constructor(
         if (db.pendingPaymentDao().getPendingCount() > 0 || db.pendingPaymentDao().getFailedCount() > 0 ||
             db.pendingRefundDao().getPendingCount() > 0 || db.pendingRefundDao().getFailedCount() > 0 ||
             db.paymentAttemptDao().countUnresolvedCharges() > 0) {
-            _updateRequestState.value = UpdateRequestState.Error("Hay pagos o devoluciones pendientes de resolver")
+            _updateRequestState.value = UpdateRequestState.Error("Hay pagos o reembolsos pendientes de resolver")
             return
         }
         // D4 (encargo dd4185): el diálogo puede traer una versión ANTERIOR (`versionCode` del comando), que borra la base.

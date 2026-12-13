@@ -544,7 +544,7 @@ private fun CartItemRow(
 
         Icon(
             imageVector = Icons.Filled.Delete,
-            contentDescription = "Eliminar",
+            contentDescription = "Quitar",
             modifier = Modifier
                 .size(18.dp)
                 .clickable(onClick = onDelete),

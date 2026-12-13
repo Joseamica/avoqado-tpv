@@ -587,14 +587,14 @@ class DeviceHealthViewModelTest {
     @Test
     fun `mensaje tras reintentar - devoluciones PENDING se reintentan solas y lo dice`() {
         val alerta = DeviceAlert.PendingPayments(pendingCount = 0, failedCount = 0, pendingRefundCount = 1, failedRefundCount = 0)
-        assertThat(alerta.mensajeTrasReintentar(pagosReencolados = 0)).isEqualTo("Reintentando 1 devolución sin registrar...")
+        assertThat(alerta.mensajeTrasReintentar(pagosReencolados = 0)).isEqualTo("Reintentando 1 reembolso sin registrar...")
     }
 
     @Test
     fun `mensaje tras reintentar - una devolucion RECHAZADA no se reintenta, manda a Caja`() {
         val alerta = DeviceAlert.PendingPayments(pendingCount = 0, failedCount = 0, pendingRefundCount = 0, failedRefundCount = 1)
         assertThat(alerta.mensajeTrasReintentar(pagosReencolados = 0))
-            .isEqualTo("Las devoluciones rechazadas no se reintentan: revísalas en Caja al cerrar el turno")
+            .isEqualTo("Los reembolsos rechazados no se reintentan: revísalos en Caja al cerrar la caja")
     }
 
     @Test

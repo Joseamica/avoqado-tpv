@@ -949,8 +949,8 @@ internal fun WelcomeScreenContent(
         allButtons.add(
             ActionButton(
                 icon = Icons.Default.Schedule,
-                // El sustantivo lo decidió el founder (27-ago; en Square es «turno de caja»).
-                label = "Turnos de caja",
+                // «Caja», no «Turnos de caja»: glosario de un mismo nombre (hz:abdd85a0:D2, 12-dic).
+                label = "Caja",
                 id = BOTON_TURNOS_DE_CAJA,
                 enabled = true,
                 onClick = onNavigateToShifts

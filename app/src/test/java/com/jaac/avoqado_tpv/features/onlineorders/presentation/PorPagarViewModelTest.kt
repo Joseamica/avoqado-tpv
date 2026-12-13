@@ -333,7 +333,7 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.COBRO_SIN_REGISTRAR)
         assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Este folio tiene un cobro sin registrar en esta terminal")
         assertThat(vm.ui.value.aviso!!.cuerpo)
-            .isEqualTo("Pídele a un gerente que lo revise en «Turnos de caja» › «Cerrar caja» antes de volver a cobrarlo.")
+            .isEqualTo("Pídele a un gerente que lo revise en «Caja» › «Cerrar caja» antes de volver a cobrarlo.")
         coVerify(exactly = 0) { folios.listar(any(), any()) }
     }
 
@@ -1309,7 +1309,7 @@ class PorPagarViewModelTest {
     @Test
     fun `Ruling 36 un pedido devolviendose dice Devolviendo y no ofrece Entregado`() {
         val f = folio("m2c", falta = "0.00", estado = "ACCEPTED").copy(marca = MarcaDeCierre.DEVOLVIENDO)
-        assertThat(f.marca!!.texto).isEqualTo("Devolviendo…")
+        assertThat(f.marca!!.texto).isEqualTo("Reembolsando…")
         assertThat(sePuedeEntregar(f)).isFalse()
         assertThat(marcaDeCierre(noLoRecogio = false, devolviendo = true, devuelto = false)).isEqualTo(MarcaDeCierre.DEVOLVIENDO)
     }
@@ -1319,7 +1319,7 @@ class PorPagarViewModelTest {
         assertThat(marcaDeCierre(noLoRecogio = true, devolviendo = true, devuelto = true)).isEqualTo(MarcaDeCierre.DEVUELTO)
         assertThat(marcaDeCierre(noLoRecogio = false, devolviendo = true, devuelto = true)).isEqualTo(MarcaDeCierre.DEVUELTO)
         assertThat(marcaDeCierre(noLoRecogio = true, devolviendo = true, devuelto = false)).isEqualTo(MarcaDeCierre.DEVOLVIENDO)
-        assertThat(MarcaDeCierre.DEVUELTO.texto).isEqualTo("Devuelto")
+        assertThat(MarcaDeCierre.DEVUELTO.texto).isEqualTo("Reembolsado")
         assertThat(sePuedeEntregar(folio("x", falta = "0.00").copy(marca = MarcaDeCierre.DEVUELTO))).isFalse()
     }
 

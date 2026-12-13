@@ -179,7 +179,7 @@ fun labelFor(type: String): String = when (type) {
     SyncIntentTypes.APPLY_SERVICE_CHARGE -> "Cargo por servicio"
     SyncIntentTypes.COMP_ORDER -> "Cortesía de cuenta"
     SyncIntentTypes.UPDATE_DETAILS -> "Editar detalles"
-    SyncIntentTypes.CANCEL_ORDER -> "Anular cuenta"
+    SyncIntentTypes.CANCEL_ORDER -> "Cancelar cuenta"
     SyncIntentTypes.MOVE_ORDER -> "Mover mesa"
     SyncIntentTypes.ASSIGN_ORDER -> "Asignar mesero"
     SyncIntentTypes.CLEAR_TABLE -> "Liberar mesa"

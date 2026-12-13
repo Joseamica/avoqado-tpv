@@ -241,7 +241,7 @@ fun PaymentDetailBottomSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Reembolsado",
+                                text = if (payment.isFullyRefunded) "Reembolsado" else "Reembolso parcial",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -285,7 +285,7 @@ fun PaymentDetailBottomSheet(
                         )
                     ) {
                         Text(
-                            text = "Procesar Reembolso",
+                            text = "Reembolsar",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )

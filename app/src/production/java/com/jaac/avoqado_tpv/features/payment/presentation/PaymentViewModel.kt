@@ -5481,7 +5481,7 @@ class PaymentViewModel @Inject constructor(
                         errorString.contains("401", ignoreCase = true) ||
                         errorString.contains("Unauthorized", ignoreCase = true) -> {
                             "Error de autenticación con el banco.\n\n" +
-                            "Verifica la configuración del terminal."
+                            "Verifica la configuración de la terminal."
                         }
                         errorString.contains("timeout", ignoreCase = true) -> {
                             "Tiempo de espera agotado.\n\n" +

@@ -46,7 +46,7 @@ class FloorElementRepositoryImpl @Inject constructor(
                     }
                     404 -> {
                         "Venue no encontrado.\n\n" +
-                        "Verifica la configuración del terminal."
+                        "Verifica la configuración de la terminal."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\n\n" +

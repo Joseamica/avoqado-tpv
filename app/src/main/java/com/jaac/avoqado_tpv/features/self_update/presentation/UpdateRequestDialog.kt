@@ -287,7 +287,7 @@ private fun UpdateInstallingDialog() {
                 Spacer(modifier = Modifier.height(Spacing.Space2))
 
                 Text(
-                    text = "No apague el terminal",
+                    text = "No apagues la terminal",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.Bold

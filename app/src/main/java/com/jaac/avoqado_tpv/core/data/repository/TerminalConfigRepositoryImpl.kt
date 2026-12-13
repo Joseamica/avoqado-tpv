@@ -81,7 +81,7 @@ class TerminalConfigRepositoryImpl @Inject constructor(
                     404 -> {
                         "Terminal no encontrado.\\n\\n" +
                         "Serial: $serialNumber\\n\\n" +
-                        "Por favor, contacta a soporte para registrar este terminal."
+                        "Por favor, contacta a soporte para registrar esta terminal."
                     }
                     500, 502, 503 -> {
                         "Error del servidor.\\n\\n" +
@@ -108,7 +108,7 @@ class TerminalConfigRepositoryImpl @Inject constructor(
                 Timber.e("❌ [TerminalConfig] Empty or unsuccessful response")
                 return Result.failure(
                     Exception(
-                        "No se pudo obtener la configuración del terminal.\\n\\n" +
+                        "No se pudo obtener la configuración de la terminal.\\n\\n" +
                         "Respuesta vacía del servidor."
                     )
                 )

@@ -340,7 +340,7 @@ private fun ActivationScreenConfigErrorPreview() {
             onActivate = {},
             isLoading = false,
             errorMessage = null,
-            configErrorMessage = "Terminal activado, pero no se pudo cargar la configuración.\n\n" +
+            configErrorMessage = "Terminal activada, pero no se pudo cargar la configuración.\n\n" +
                     "Los pagos con tarjeta no funcionarán sin esta configuración.\n\n" +
                     "Verifica tu conexión a internet e intenta nuevamente.",
             onRetryConfig = {}

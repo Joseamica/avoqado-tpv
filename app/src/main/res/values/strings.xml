@@ -29,7 +29,7 @@
     <string name="payment_state_processing_card">Leyendo tarjeta %1$s</string>
 
     <string name="payment_state_pin_required">PIN requerido</string>
-    <string name="payment_state_pin_required_subtitle">Por favor ingresa tu PIN en el terminal</string>
+    <string name="payment_state_pin_required_subtitle">Por favor ingresa tu PIN en la terminal</string>
 
     <string name="payment_state_signature_required">Firma requerida</string>
     <string name="payment_state_signature_required_subtitle">Por favor firma el comprobante</string>

@@ -133,7 +133,7 @@ class ActivationViewModel @Inject constructor(
                         _state.value = ActivationState.ConfigError(
                             venueId = result.data.venueId,
                             venueName = result.data.venueName,
-                            message = "Terminal activado, pero no se pudo cargar la configuración.\n\n" +
+                            message = "Terminal activada, pero no se pudo cargar la configuración.\n\n" +
                                     "Los pagos con tarjeta no funcionarán sin esta configuración.\n\n" +
                                     "Verifica tu conexión a internet e intenta nuevamente."
                         )
@@ -416,7 +416,7 @@ class ActivationViewModel @Inject constructor(
                     401 -> {
                         when {
                             exception.errorMessage.contains("locked", ignoreCase = true) ->
-                                "Terminal bloqueado por demasiados intentos fallidos. Contacta soporte."
+                                "Terminal bloqueada por demasiados intentos fallidos. Contacta soporte."
 
                             exception.errorMessage.contains("intento", ignoreCase = true) ->
                                 exception.errorMessage // Already has "X intento(s) restantes"
@@ -425,7 +425,7 @@ class ActivationViewModel @Inject constructor(
                         }
                     }
 
-                    404 -> "Terminal no registrado. Contacta al administrador."
+                    404 -> "Terminal no registrada. Contacta al administrador."
 
                     else -> exception.userMessage
                 }

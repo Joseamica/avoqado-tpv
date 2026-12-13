@@ -52,7 +52,7 @@ sealed class ActivationError(
      */
     object TerminalLocked : ActivationError(
         message = "Terminal locked due to too many failed attempts.",
-        userMessage = "Terminal bloqueado por demasiados intentos fallidos. Contacta soporte."
+        userMessage = "Terminal bloqueada por demasiados intentos fallidos. Contacta soporte."
     )
 
     /**
@@ -76,7 +76,7 @@ sealed class ActivationError(
      */
     object TerminalNotRegistered : ActivationError(
         message = "Terminal not registered.",
-        userMessage = "Terminal no registrado. Contacta al administrador."
+        userMessage = "Terminal no registrada. Contacta al administrador."
     )
 
     /**

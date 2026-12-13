@@ -186,7 +186,7 @@ fun LockScreenOverlay(
                     }
 
                     Text(
-                        text = "Contacta al administrador para desbloquear el terminal.",
+                        text = "Contacta al administrador para desbloquear la terminal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

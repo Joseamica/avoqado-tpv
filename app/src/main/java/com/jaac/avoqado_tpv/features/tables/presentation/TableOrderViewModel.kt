@@ -442,18 +442,26 @@ class TableOrderViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server. Sesión provisional = nada que cargar todavía. */
     fun loadCheck() = cargar(reproducir = true)
 
-    private var yaEstuvoAlFrente = false
+    private var fueACobrar = false
+
+    /** hz:80ad6cb1:D2: la pantalla avisa que se va a «Cobrar» (ver [alVolverAlFrente]). */
+    fun alIrACobrar() {
+        fueACobrar = true
+    }
+
+    /** hz:80ad6cb1:D2 (Codex r5 #1): la relectura al regresar de «Cobrar» falló; se reintenta con la relectura acotada. */
+    private var releerSiFalla = false
 
     /**
      * hz:80ad6cb1:D2 (visto en la N86, 12-dic): al regresar de «Cobrar» (un descuento, un cargo o un abono puestos en ESTA terminal)
-     * la cuenta se relee: el aviso del SERVIDOR no llega a quien hizo el cambio, y «Pagar» seguía con el total de antes. La primera
-     * vez al frente no: `init` ya la cargó. Sin reproducir la cola (D86 r8), como el aviso.
+     * la cuenta se relee: el aviso del SERVIDOR no llega a quien hizo el cambio, y «Pagar» seguía con el total de antes. Sólo al
+     * regresar de «Cobrar» (Codex r5 #2 y #3: volver del menú o de otra app releía y podía pisar la versión de una ronda recién
+     * mandada o el borrador de «Editar detalles»). Sin reproducir la cola (D86 r8), como el aviso.
      */
     fun alVolverAlFrente() {
-        if (!yaEstuvoAlFrente) {
-            yaEstuvoAlFrente = true
-            return
-        }
+        if (!fueACobrar) return
+        fueACobrar = false
+        releerSiFalla = true
         cargar(reproducir = false)
     }
 
@@ -505,6 +513,7 @@ class TableOrderViewModel @Inject constructor(
             leida.fold(
                 onSuccess = { detail ->
                     cuentaPintada = miCarga
+                    releerSiFalla = false
                     _check.value = detail
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
@@ -546,7 +555,7 @@ class TableOrderViewModel @Inject constructor(
                     // D16 (Codex r1 #1): el ACK ya está en la cola aunque la cuenta no se pudo leer: el aviso sale igual.
                     revisarCuentaAparte(vId, session)
                     // D86 (Codex r6 #3, r7 H4): con algo propio sin subir, una lectura fallida no detiene la relectura.
-                    if (_queuedLines.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
+                    if (_queuedLines.value.isNotEmpty() || habiaPendienteSinSubir || releerSiFalla) programarRelecturaDeLaMesa()
                 },
             )
             _isLoadingCheck.value = false

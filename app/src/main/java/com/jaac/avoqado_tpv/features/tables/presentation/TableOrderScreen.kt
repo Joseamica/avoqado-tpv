@@ -117,7 +117,7 @@ fun TableOrderScreen(
     val saldoSinRed by viewModel.saldoSinRed.collectAsStateWithLifecycle()
     val cuentaAparte by viewModel.cuentaAparte.collectAsStateWithLifecycle()
     val abriendoCuentaAparte by viewModel.abriendoCuentaAparte.collectAsStateWithLifecycle()
-    // hz:80ad6cb1:D2: al regresar de «Cobrar», la cuenta se relee (el descuento puesto ahí sale aquí y en «Pagar»).
+    // hz:80ad6cb1:D2: al regresar de «Cobrar» (y sólo de ahí), la cuenta se relee: el descuento puesto ahí sale aquí y en «Pagar».
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         viewModel.alVolverAlFrente()
         onPauseOrDispose { }
@@ -290,7 +290,10 @@ fun TableOrderScreen(
         onSendRound = viewModel::sendRound,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
-        onNavigateToCheckout = onNavigateToCheckout,
+        onNavigateToCheckout = {
+            viewModel.alIrACobrar() // hz:80ad6cb1:D2: al regresar, la cuenta se relee
+            onNavigateToCheckout()
+        },
         onSplitClick = { showSplitSheet = true },
         onCompClick = { showCompSheet = true },
         onMoveClick = {

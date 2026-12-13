@@ -142,9 +142,8 @@ class TableOrderViewModelTest {
     // region — D1 (hz:163ad26c:D1): la pantalla de la mesa se entera de lo que OTRO aparato le hace a la cuenta
 
     /**
-     * Otra caja abona $40 a la cuenta de $118 con la pantalla de la mesa abierta en la TPV. Antes la pantalla no se enteraba
-     * hasta salir y volver: «Pagar» decía $118 mientras «Cobrar» decía $78. El aviso del SERVIDOR de ESA orden la relee sola,
-     * sin reproducir la cola (la reproduce el trabajador; reproducirla desde un aviso puede dar vueltas, D86 r8).
+     * hz:80ad6cb1:D2 (visto en la N86, 12-dic): el descuento o el abono puestos en «Cobrar» de ESTA terminal no llegan por el aviso
+     * del SERVIDOR (no le avisa a quien hizo el cambio): al regresar de «Cobrar», la cuenta se relee una vez, sin reproducir la cola.
      */
     @Test
     fun D2_al_regresar_de_Cobrar_la_cuenta_se_relee_con_el_descuento_puesto_ahi() = runTest {
@@ -155,15 +154,67 @@ class TableOrderViewModelTest {
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal(total), amountLeft = BigDecimal(total)))
         }
         val vm = createViewModel()
-        vm.alVolverAlFrente() // la primera vez al frente: ya la cargó al entrar
-        coVerify(exactly = 1) { repository.getOrder(venueId, "orden-1") }
 
+        vm.alIrACobrar()
         vm.alVolverAlFrente() // regresa de «Cobrar», donde se puso un 10 %
 
         assertThat(vm.check.value?.total).isEqualTo(BigDecimal("81.00"))
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
         coVerify(exactly = 1) { tableSyncCoordinator.replay(any()) } // sólo la carga al entrar
     }
 
+    /**
+     * hz:80ad6cb1:D2 (Codex r5 #2 y #3): volver al frente SIN haber ido a «Cobrar» (del menú de productos, o de otra app con
+     * «Editar detalles» abierto) no relee: una lectura de más podía pisar la versión de una ronda recién mandada o el borrador
+     * del nombre de la cuenta.
+     */
+    @Test
+    fun D2_volver_al_frente_sin_pasar_por_Cobrar_no_relee() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("90.00"), amountLeft = BigDecimal("90.00")))
+        val vm = createViewModel()
+
+        vm.alVolverAlFrente() // la primera vez al frente
+        vm.alVolverAlFrente() // regresa del menú de productos o de otra app
+        vm.alIrACobrar()
+        vm.alVolverAlFrente() // regresa de «Cobrar»: relee una vez
+        vm.alVolverAlFrente() // otra vez al frente sin «Cobrar»: no
+
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (Codex r5 #1): si la relectura al regresar de «Cobrar» falla (el SERVIDOR no contestó), «Pagar» no se queda
+     * con el total de antes: se vuelve a leer sola con la relectura acotada que ya existe.
+     */
+    @Test
+    fun D2_si_la_relectura_al_regresar_de_Cobrar_falla_se_vuelve_a_leer_sola() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            when (++lecturas) {
+                1 -> Result.success(OrderDetail(id = "orden-1", total = BigDecimal("90.00"), amountLeft = BigDecimal("90.00")))
+                2 -> Result.failure(java.net.SocketTimeoutException("el SERVIDOR no contestó"))
+                else -> Result.success(OrderDetail(id = "orden-1", total = BigDecimal("81.00"), amountLeft = BigDecimal("81.00")))
+            }
+        }
+        val vm = createViewModel()
+
+        vm.alIrACobrar()
+        vm.alVolverAlFrente()
+        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("90.00"))
+
+        advanceTimeBy(RELECTURA_MS + 1)
+
+        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("81.00"))
+    }
+
+    /**
+     * Otra caja abona $40 a la cuenta de $118 con la pantalla de la mesa abierta en la TPV. Antes la pantalla no se enteraba
+     * hasta salir y volver: «Pagar» decía $118 mientras «Cobrar» decía $78. El aviso del SERVIDOR de ESA orden la relee sola,
+     * sin reproducir la cola (la reproduce el trabajador; reproducirla desde un aviso puede dar vueltas, D86 r8).
+     */
     @Test
     fun D1_un_abono_de_otro_aparato_a_esta_cuenta_la_relee_sola() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))

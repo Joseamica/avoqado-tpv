@@ -3922,7 +3922,7 @@ class PaymentViewModel @Inject constructor(
                     if (order == null) {
                         Timber.e("❌ [Merchant Validation] Order not found: $orderIdForValidation")
                         _state.value = PaymentState.Error(
-                            message = "Orden no encontrada.\n\nVerifica que la orden existe e intenta nuevamente.",
+                            message = "Cuenta no encontrada.\n\nVerifica que la cuenta existe e intenta nuevamente.",
                             context = null
                         )
                         return@launch
@@ -3939,7 +3939,7 @@ class PaymentViewModel @Inject constructor(
                             Timber.w("   Current merchant: $currentMerchantId (${_currentMerchant.value?.displayName})")
 
                             _state.value = PaymentState.Error(
-                                message = "Esta orden tiene un pago parcial con otra cuenta (${order.merchantAccountName}).\n\n" +
+                                message = "Esta cuenta tiene un pago parcial con otra cuenta de cobro (${order.merchantAccountName}).\n\n" +
                                          "Debes continuar pagando con la misma cuenta para evitar problemas de reconciliación.\n\n" +
                                          "Cuenta actual: ${_currentMerchant.value?.displayName ?: "Ninguna"}\n" +
                                          "Cuenta requerida: ${order.merchantAccountName ?: "Desconocida"}",
@@ -4089,7 +4089,7 @@ class PaymentViewModel @Inject constructor(
                     Timber.d("💾 [Local-First] Order payment detected - syncing to backend before payment")
                     Timber.d("   📦 Order ID: $orderIdForFlow")
 
-                    _state.value = PaymentState.Processing("Sincronizando orden...")
+                    _state.value = PaymentState.Processing("Sincronizando cuenta...")
 
                     try {
                         // Force immediate sync (bypass 5s debounce - payment can't wait)
@@ -4099,8 +4099,8 @@ class PaymentViewModel @Inject constructor(
                     } catch (e: Exception) {
                         Timber.e(e, "❌ [Local-First] Failed to sync order before payment")
                         showPreparationError(preparationAttemptId, PaymentState.Error(
-                            message = "Error sincronizando orden antes del pago.\n\n" +
-                                     "La orden se guardó localmente pero no se pudo enviar al servidor.\n" +
+                            message = "Error sincronizando la cuenta antes del pago.\n\n" +
+                                     "La cuenta se guardó localmente pero no se pudo enviar al servidor.\n" +
                                      "Verifica tu conexión e intenta nuevamente.",
                             context = createPaymentContext()
                         ))
@@ -7487,7 +7487,7 @@ class PaymentViewModel @Inject constructor(
                                 Timber.d("🖨️ [KIOSK CASH] Receipt printed successfully")
                             }.onFailure { error ->
                                 Timber.e(error, "⚠️ [KIOSK CASH] Failed to print receipt - continuing anyway")
-                                printerWarning = "Error al imprimir recibo"
+                                printerWarning = "Error al imprimir ticket"
                             }
                         }
                     } catch (e: Exception) {
@@ -10275,7 +10275,7 @@ class PaymentViewModel @Inject constructor(
 
                 if (currentState.orderId != null && itemsForPrint.isNullOrEmpty()) {
                     Timber.w("⚠️ [Print] Order has no items to print")
-                    mostrarErrorDeImpresion("No se encontraron productos de la orden para imprimir. Intenta de nuevo.", currentState, llaveDelCobro, deRecibo = true)
+                    mostrarErrorDeImpresion("No se encontraron productos de la venta para imprimir. Intenta de nuevo.", currentState, llaveDelCobro, deRecibo = true)
                     return@launch
                 }
 
@@ -10324,7 +10324,7 @@ class PaymentViewModel @Inject constructor(
                 }.onFailure { error ->
                     Timber.e(error, "❌ [Print] Failed to print receipt")
                     _isPrinting.value = false
-                    mostrarErrorDeImpresion(error.message ?: "Error al imprimir recibo", currentState, llaveDelCobro, deRecibo = true)
+                    mostrarErrorDeImpresion(error.message ?: "Error al imprimir ticket", currentState, llaveDelCobro, deRecibo = true)
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Print] Unexpected error during print")
@@ -10386,7 +10386,7 @@ class PaymentViewModel @Inject constructor(
         val receipt = currentState.receipt
         if (receipt == null) {
             Timber.w("⚠️ [SendReceipt] Cannot send: No receipt available (backend recording may have failed)")
-            _sendReceiptMessage.value = "Error: No hay recibo disponible"
+            _sendReceiptMessage.value = "Error: No hay ticket disponible"
             return
         }
 
@@ -10407,9 +10407,9 @@ class PaymentViewModel @Inject constructor(
 
                 if (response.isSuccessful && response.body()?.success == true) {
                     Timber.i("✅ [SendReceipt] Receipt sent successfully to $email")
-                    _sendReceiptMessage.value = "✓ Recibo enviado a $email"
+                    _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    val errorMessage = response.body()?.message ?: "Error al enviar recibo"
+                    val errorMessage = response.body()?.message ?: "Error al enviar ticket"
                     Timber.e("❌ [SendReceipt] Failed: $errorMessage")
                     _sendReceiptMessage.value = "Error: $errorMessage"
                 }
@@ -10442,7 +10442,7 @@ class PaymentViewModel @Inject constructor(
         val receipt = currentState.receipt
         if (receipt == null) {
             Timber.w("⚠️ [SendWhatsApp] Cannot send: No receipt available")
-            _sendReceiptMessage.value = "Error: No hay recibo disponible"
+            _sendReceiptMessage.value = "Error: No hay ticket disponible"
             return
         }
 
@@ -10463,7 +10463,7 @@ class PaymentViewModel @Inject constructor(
 
                 if (response.isSuccessful && response.body()?.success == true) {
                     Timber.i("✅ [SendWhatsApp] Receipt sent successfully to $phone")
-                    _sendReceiptMessage.value = "✓ Recibo enviado por WhatsApp"
+                    _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
                     val errorMessage = response.body()?.message ?: "Error al enviar por WhatsApp"
                     Timber.e("❌ [SendWhatsApp] Failed: $errorMessage")

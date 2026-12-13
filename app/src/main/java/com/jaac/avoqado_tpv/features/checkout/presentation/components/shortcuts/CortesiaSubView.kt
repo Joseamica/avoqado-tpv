@@ -114,7 +114,7 @@ fun CortesiaSubView(
         AlertDialog(
             onDismissRequest = { pendingRemoveItem = null },
             title = { Text("Quitar cortesía") },
-            text = { Text("¿Quitar la cortesía de \"${item.name}\"? El item vuelve a su precio normal.") },
+            text = { Text("¿Quitar la cortesía de \"${item.name}\"? El producto vuelve a su precio normal.") },
             confirmButton = {
                 TextButton(onClick = {
                     onRemove(item.id)

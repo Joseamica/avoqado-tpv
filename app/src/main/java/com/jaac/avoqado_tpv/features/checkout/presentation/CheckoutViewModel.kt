@@ -1142,7 +1142,7 @@ class CheckoutViewModel @Inject constructor(
         val snapshot = SavedCart(
             id = UUID.randomUUID().toString(),
             name = name?.takeIf { it.isNotBlank() }
-                ?: "Carrito ${current.itemCount} item${if (current.itemCount == 1) "" else "s"}",
+                ?: "Carrito ${current.itemCount} producto${if (current.itemCount == 1) "" else "s"}",
             items = current.items.map { it.toSavedCartItem() },
             orderDiscount = current.orderDiscount?.toSaved(),
             manualDiscountCents = current.manualDiscountCents,

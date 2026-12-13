@@ -281,7 +281,7 @@ private fun PaymentSummaryCard(
             if (orderNumber != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Orden #$orderNumber",
+                    text = "Folio: $orderNumber",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

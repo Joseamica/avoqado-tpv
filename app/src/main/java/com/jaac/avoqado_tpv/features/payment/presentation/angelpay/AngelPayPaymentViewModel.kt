@@ -5505,7 +5505,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             return
         }
         val receipt = currentState.receipt ?: run {
-            _sendReceiptMessage.value = "Error: No hay recibo disponible"
+            _sendReceiptMessage.value = "Error: No hay ticket disponible"
             return
         }
         val venueId = cachedVenueId ?: return
@@ -5520,9 +5520,9 @@ class AngelPayPaymentViewModel @Inject constructor(
                     request = request,
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
-                    _sendReceiptMessage.value = "✓ Recibo enviado a $email"
+                    _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar recibo"}"
+                    _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar ticket"}"
                 }
             } catch (e: Exception) {
                 _sendReceiptMessage.value = "Error de conexión: ${e.message}"
@@ -5539,7 +5539,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             return
         }
         val receipt = currentState.receipt ?: run {
-            _sendReceiptMessage.value = "Error: No hay recibo disponible"
+            _sendReceiptMessage.value = "Error: No hay ticket disponible"
             return
         }
         val venueId = cachedVenueId ?: return
@@ -5554,7 +5554,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     request = request,
                 )
                 if (response.isSuccessful && response.body()?.success == true) {
-                    _sendReceiptMessage.value = "✓ Recibo enviado por WhatsApp"
+                    _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
                     _sendReceiptMessage.value = "Error: ${response.body()?.message ?: "Error al enviar por WhatsApp"}"
                 }

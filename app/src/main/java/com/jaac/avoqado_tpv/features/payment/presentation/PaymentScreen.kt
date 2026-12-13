@@ -1107,7 +1107,7 @@ fun PaymentScreen(
                         retryText = "Reintentar impresión",
                         title = "No se pudo imprimir",
                         icon = "🖨️",
-                        cancelText = "Volver al recibo",
+                        cancelText = "Volver al ticket",
                         onRetry = viewModel::reintentarImpresion,
                         onCancel = viewModel::dismissPrintError  // Return to success screen
                     )
@@ -1390,12 +1390,12 @@ private fun resolveSuccessRouting(
     }
 
     if (tableId != null) {
-        return SuccessRouting(text = "Nueva Orden", onClick = { onClearTableAndReturnToFloorPlan(tableId) })
+        return SuccessRouting(text = "Nueva venta", onClick = { onClearTableAndReturnToFloorPlan(tableId) })
     }
 
     return when (flowOrigin) {
         PaymentFlowOrigin.SERIALIZED -> SuccessRouting(text = "Nueva Venta", onClick = onNavigateToSerializedSale)
-        PaymentFlowOrigin.ORDER -> SuccessRouting(text = newOrderLabel ?: "Nueva Orden", onClick = onNewOrder)
+        PaymentFlowOrigin.ORDER -> SuccessRouting(text = newOrderLabel ?: "Nueva venta", onClick = onNewOrder)
         PaymentFlowOrigin.FAST -> SuccessRouting(text = "Nuevo Pago", onClick = onNewFastPayment)
         PaymentFlowOrigin.REFUND -> SuccessRouting(text = "Nuevo Pago", onClick = onNewFastPayment)
         PaymentFlowOrigin.KIOSK -> SuccessRouting(text = "Nuevo Pago", onClick = onNewFastPayment)
@@ -1991,7 +1991,7 @@ private fun PaymentSuccessContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Receipt,
-                                contentDescription = "Ver detalles de la orden",
+                                contentDescription = "Ver detalles de la venta",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -2125,7 +2125,7 @@ private fun PaymentSuccessContent(
                                     size = 140.dp,
                                     padding = 0.dp
                                 ),
-                                contentDescription = "Código QR del recibo",
+                                contentDescription = "Código QR del ticket",
                                 modifier = Modifier
                                     .size(140.dp)
                                     .align(Alignment.Center)
@@ -2159,7 +2159,7 @@ private fun PaymentSuccessContent(
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text(
-                                            text = "Recibo pendiente",
+                                            text = "Ticket pendiente",
                                             textAlign = TextAlign.Center,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2236,7 +2236,7 @@ private fun PaymentSuccessContent(
                         pendingSyncMessage != null -> {
                             Text(
                                 // na783d44 (Codex r1 #5): cierto en los tres casos (en cola, sesión cerrada o sin guardar).
-                                text = "El recibo estará disponible en cuanto Avoqado registre el pago",
+                                text = "El ticket estará disponible en cuanto Avoqado registre el pago",
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2245,7 +2245,7 @@ private fun PaymentSuccessContent(
                         }
                         else -> {
                             Text(
-                                text = "Escanea el código QR para descargar el recibo y dejar una calificación",
+                                text = "Escanea el código QR para descargar el ticket y dejar una calificación",
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2653,7 +2653,7 @@ private fun PaymentSuccessContent(
             ) {
                 // Header
                 Text(
-                    text = if (!displayOrderNumber.isNullOrBlank()) "Orden #$displayOrderNumber" else "Detalles de la Orden",
+                    text = if (!displayOrderNumber.isNullOrBlank()) "Folio: $displayOrderNumber" else "Detalles de la venta",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 16.dp)
@@ -3061,7 +3061,7 @@ private fun EmailReceiptDialog(
 
                 // Title
                 Text(
-                    text = "Enviar recibo",
+                    text = "Enviar ticket",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -3377,7 +3377,7 @@ private fun PaymentPrintErrorPreview() {
             retryText = "Reintentar impresión",
             title = "No se pudo imprimir",
             icon = "🖨️",
-            cancelText = "Volver al recibo",
+            cancelText = "Volver al ticket",
             onRetry = {},
             onCancel = {}
         )

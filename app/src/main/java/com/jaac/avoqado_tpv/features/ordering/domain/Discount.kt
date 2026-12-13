@@ -134,8 +134,8 @@ enum class DiscountScope {
 
     val displayName: String
         get() = when (this) {
-            ORDER -> "Toda la Orden"
-            ITEM -> "Items Específicos"
+            ORDER -> "Toda la cuenta"
+            ITEM -> "Productos específicos"
             CATEGORY -> "Categoría"
         }
 

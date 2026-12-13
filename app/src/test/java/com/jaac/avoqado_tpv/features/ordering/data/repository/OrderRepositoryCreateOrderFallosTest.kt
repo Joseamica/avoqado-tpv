@@ -50,7 +50,7 @@ class OrderRepositoryCreateOrderFallosTest {
 
         assertThat(e.code).isEqualTo(503)
         assertThat(e.servidorNoContesto).isTrue()
-        assertThat(e.userMessage).isEqualTo("Error al crear orden: 503")
+        assertThat(e.userMessage).isEqualTo("Error al crear la cuenta: 503")
     }
 
     @Test fun `un socket cortado tras la peticion es NetworkError y servidorNoContesto`() {
@@ -70,11 +70,11 @@ class OrderRepositoryCreateOrderFallosTest {
 
     @Test fun `los 4xx conservan el texto de hoy y no cuentan como servidor que no contesto`() {
         val esperados = mapOf(
-            400 to "No se pudo crear la orden. Verifica descuentos, cortesías o totales.",
+            400 to "No se pudo crear la cuenta. Verifica descuentos, cortesías o totales.",
             401 to "No autorizado. Por favor inicia sesión nuevamente.",
             404 to "Producto, descuento o staff no encontrado.",
-            422 to "Error al crear orden: 422",
-            500 to "Error al crear orden: 500",
+            422 to "Error al crear la cuenta: 422",
+            500 to "Error al crear la cuenta: 500",
         )
         for ((codigo, texto) in esperados) {
             servidor.enqueue(MockResponse().setResponseCode(codigo))
@@ -115,7 +115,7 @@ class OrderRepositoryCreateOrderFallosTest {
     }
 
     private val conDescuentoDeCatalogo = pedido.copy(discount = BigDecimal("5.00"), orderDiscountId = "d-10", total = BigDecimal("45.00"))
-    private val GENERICO_400 = "No se pudo crear la orden. Verifica descuentos, cortesías o totales."
+    private val GENERICO_400 = "No se pudo crear la cuenta. Verifica descuentos, cortesías o totales."
 
     private fun fallaCon(peticion: TpvCreateOrderWithItemsRequest, mensaje: String): ApiException.HttpError {
         servidor.enqueue(MockResponse().setResponseCode(400).setBody(com.google.gson.JsonObject().apply { addProperty("message", mensaje) }.toString()))

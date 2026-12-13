@@ -674,7 +674,7 @@ class SettingsViewModel @Inject constructor(
                     _state.update {
                         it.copy(
                             isPrinting = false,
-                            message = "Recibo de prueba impreso"
+                            message = "Ticket de prueba impreso"
                         )
                     }
                     Timber.i("🖨️ Test receipt printed")

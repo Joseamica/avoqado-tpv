@@ -1768,7 +1768,7 @@ class PrinterManager @Inject constructor(
 
             // Order number (prominent)
             if (!orderNumber.isNullOrBlank()) {
-                printerInstance.printStr("Orden #$orderNumber\n", null)
+                printerInstance.printStr("Folio: $orderNumber\n", null)
             }
 
             // Table name (if available)
@@ -1989,7 +1989,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir recibo (código: $result)"))
+                Result.failure(Exception("Error al imprimir ticket (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print kiosk receipt")
@@ -2104,7 +2104,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir recibo (código: $result)"))
+                Result.failure(Exception("Error al imprimir ticket (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print cash confirmation receipt")

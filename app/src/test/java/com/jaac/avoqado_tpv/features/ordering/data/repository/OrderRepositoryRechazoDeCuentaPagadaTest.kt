@@ -49,7 +49,7 @@ class OrderRepositoryRechazoDeCuentaPagadaTest {
     private fun anular() = runBlocking { repo.voidItems("v-1", "o-1", listOf("i-1"), "Error", "s-1", 3) }.exceptionOrNull()
     private fun descuento() = runBlocking { repo.applyDiscount("v-1", "o-1", "PERCENTAGE", 10.0, "s-1", null, null, 3) }.exceptionOrNull()
 
-    private val FIJO_PAGADA = "La orden ya está pagada y no puede modificarse."
+    private val FIJO_PAGADA = "La cuenta ya está pagada y no puede modificarse."
     private val FIJO_DESCUENTO = "Descuento inválido. Verifica el valor ingresado."
 
     // ── Con D18: el texto del SERVIDOR ──────────────────────────────────────────────────────────
@@ -179,7 +179,7 @@ class OrderRepositoryRechazoDeCuentaPagadaTest {
 
     @Test fun `los demás códigos no cambian`() {
         servidor.enqueue(MockResponse().setResponseCode(404).setBody(json("Esta cuenta no existe")))
-        assertThat(anular()!!.message).isEqualTo("Orden no encontrada.")
+        assertThat(anular()!!.message).isEqualTo("Cuenta no encontrada.")
         servidor.enqueue(MockResponse().setResponseCode(500).setBody(json("Algo en español")))
         assertThat(cortesia()!!.message).isEqualTo("Error del servidor. Por favor intenta nuevamente.")
     }

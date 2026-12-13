@@ -93,7 +93,7 @@ fun VoidItemsSubView(
             title = { Text("Quitar del carrito") },
             text = {
                 Text(
-                    "¿Quitar \"${item.quantity}× ${item.name}\" del carrito? La orden aún no se ha creado, así que esta acción solo limpia el carrito local.",
+                    "¿Quitar \"${item.quantity}× ${item.name}\" del carrito? La cuenta aún no se ha creado, así que esta acción solo limpia el carrito local.",
                 )
             },
             confirmButton = {

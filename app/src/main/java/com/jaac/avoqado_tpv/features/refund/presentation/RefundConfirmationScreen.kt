@@ -214,7 +214,7 @@ fun RefundConfirmationScreen(
 
                     // Order number
                     if (!orderNumber.isNullOrBlank()) {
-                        InfoRow(label = "Orden", value = orderNumber)
+                        InfoRow(label = "Folio", value = orderNumber)
                     }
 
                     // Payment method

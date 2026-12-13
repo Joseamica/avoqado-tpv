@@ -62,7 +62,7 @@ fun CouponSubView(
         if (cartState.items.isEmpty()) {
             EmptyState(
                 title = "El carrito está vacío",
-                subtitle = "Agrega items antes de aplicar un cupón.",
+                subtitle = "Agrega productos antes de aplicar un cupón.",
             )
             return@Column
         }

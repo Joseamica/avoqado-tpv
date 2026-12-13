@@ -612,7 +612,7 @@ private fun ClockInPhotoPrompt(
     val title = when (photoType) {
         PhotoType.CLOCK_IN_SELFIE -> "Foto de Verificación"
         PhotoType.FACADE -> "Tomar foto del modulo de venta"
-        PhotoType.DEPOSIT_VOUCHER -> "Foto de Voucher Bancario"
+        PhotoType.DEPOSIT_VOUCHER -> "Foto del comprobante de depósito"
         PhotoType.CLOCK_OUT_SELFIE -> "Foto de Registro de Salida"
     }
     val description = when (photoType) {
@@ -799,7 +799,7 @@ private fun PhotoConfirmationScreen(
     val confirmTitle = when (photoType) {
         PhotoType.CLOCK_IN_SELFIE -> "Confirmar Foto de Entrada"
         PhotoType.FACADE -> "Confirmar Foto del Modulo"
-        PhotoType.DEPOSIT_VOUCHER -> "Confirmar Foto de Voucher"
+        PhotoType.DEPOSIT_VOUCHER -> "Confirmar foto del comprobante"
         PhotoType.CLOCK_OUT_SELFIE -> "Confirmar Foto de Salida"
     }
 

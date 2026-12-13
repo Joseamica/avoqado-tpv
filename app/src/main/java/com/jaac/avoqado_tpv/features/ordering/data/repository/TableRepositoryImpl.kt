@@ -485,7 +485,7 @@ class TableRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "No se puede eliminar la mesa.\n\n" +
-                        "La mesa tiene una orden activa sin pagar."
+                        "La mesa tiene una cuenta abierta sin pagar."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +
@@ -547,7 +547,7 @@ class TableRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> {
                         "No se puede limpiar la mesa.\n\n" +
-                        "La orden aún no está pagada completamente."
+                        "La cuenta aún no está pagada completamente."
                     }
                     401 -> {
                         "Sesión expirada.\n\n" +

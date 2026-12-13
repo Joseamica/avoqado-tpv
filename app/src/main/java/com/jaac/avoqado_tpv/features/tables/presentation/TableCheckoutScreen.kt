@@ -1278,7 +1278,7 @@ private fun CashReceiptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
                 if (!receipt.orderNumber.isNullOrBlank()) {
-                    Text("Orden: ${receipt.orderNumber}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Folio: ${receipt.orderNumber}", style = MaterialTheme.typography.bodyMedium)
                 }
                 Text("Cobrado: ${moneyDisplay(receipt.amount)}", style = MaterialTheme.typography.bodyMedium)
                 if (receipt.tipAmount > BigDecimal.ZERO) {
@@ -1292,17 +1292,17 @@ private fun CashReceiptDialog(
                 Spacer(Modifier.height(Spacing.Space2))
                 when {
                     receipt.queued -> Text(
-                        "Sin conexión — el recibo digital estará disponible en cuanto este cobro se sincronice.",
+                        "Sin conexión — el ticket digital estará disponible en cuanto este cobro se sincronice.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     receipt.receiptUrl != null -> Text(
-                        if (receipt.autofacturaAvailable) "El recibo digital incluye acceso a autofactura." else "Recibo digital disponible para compartir.",
+                        if (receipt.autofacturaAvailable) "El ticket digital incluye acceso a autofactura." else "Ticket digital disponible para compartir.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     else -> Text(
-                        "Este cobro no generó recibo digital.",
+                        "Este cobro no generó ticket digital.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1318,7 +1318,7 @@ private fun CashReceiptDialog(
                         )
                         Spacer(Modifier.width(Spacing.Space1))
                         Text(
-                            "Cuenta saldada — comparte el recibo para que el cliente pueda calificar la visita.",
+                            "Cuenta saldada — comparte el ticket para que el cliente pueda calificar la visita.",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1336,7 +1336,7 @@ private fun CashReceiptDialog(
                         type = "text/plain"
                         putExtra(Intent.EXTRA_TEXT, receipt.receiptUrl)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Compartir recibo"))
+                    context.startActivity(Intent.createChooser(shareIntent, "Compartir ticket"))
                 }) {
                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(Spacing.Space1))

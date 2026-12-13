@@ -194,7 +194,7 @@ private fun ShortcutsMainGrid(
         if (snackbarHostState != null) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    message = "Agrega items al carrito primero",
+                    message = "Agrega productos al carrito primero",
                 )
             }
         }

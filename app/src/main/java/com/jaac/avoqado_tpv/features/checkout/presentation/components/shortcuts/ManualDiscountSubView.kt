@@ -103,7 +103,7 @@ private fun ManualDiscountFormBody(
         if (cartState.items.isEmpty()) {
             EmptyState(
                 title = "El carrito está vacío",
-                subtitle = "Agrega items antes de aplicar un descuento.",
+                subtitle = "Agrega productos antes de aplicar un descuento.",
             )
             return@Column
         }

@@ -280,7 +280,7 @@ fun SettingsScreen(
                     CollapsibleSection(
                         title = "Configuración de Pago",
                         icon = Icons.Outlined.CreditCard,
-                        subtitle = "Propina, recibo y calificación",
+                        subtitle = "Propina, ticket y calificación",
                         expanded = paymentExpanded,
                         onToggle = { paymentExpanded = !paymentExpanded }
                     ) {
@@ -301,7 +301,7 @@ fun SettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsToggleRow(
-                            label = "Opciones de Recibo",
+                            label = "Opciones de ticket",
                             description = "Mostrar QR y botón de imprimir",
                             enabled = state.tpvSettings.showReceiptScreen,
                             isSaving = state.isSaving,
@@ -452,7 +452,7 @@ fun SettingsScreen(
                         SettingsActionRow(
                             icon = Icons.Outlined.Print,
                             label = "Imprimir Prueba",
-                            description = "Imprime un recibo de prueba",
+                            description = "Imprime un ticket de prueba",
                             onClick = { viewModel.printTestReceipt() },
                             isLoading = state.isPrinting
                         )

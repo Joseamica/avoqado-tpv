@@ -203,7 +203,7 @@ class OrderPaymentRecorder @Inject constructor(
                     Result.failure(
                         BackendHttpException(
                             statusCode = response.code(),
-                            message = "Orden no encontrada. Verifica que la orden existe.",
+                            message = "Cuenta no encontrada. Verifica que la cuenta existe.",
                             errorCode = errorCode
                         )
                     )
@@ -218,7 +218,7 @@ class OrderPaymentRecorder @Inject constructor(
                     Result.failure(
                         BackendHttpException(
                             statusCode = response.code(),
-                            message = "Esta orden ya está completamente pagada."
+                            message = "Esta cuenta ya está completamente pagada."
                         )
                     )
                 }

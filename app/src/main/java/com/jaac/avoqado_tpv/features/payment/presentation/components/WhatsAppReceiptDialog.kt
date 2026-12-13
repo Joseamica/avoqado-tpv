@@ -189,7 +189,7 @@ fun WhatsAppReceiptDialog(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Enviar recibo por WhatsApp",
+                            text = "Enviar ticket por WhatsApp",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -480,7 +480,7 @@ fun WhatsAppReceiptDialog(
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(
-                            text = if (isLoading) "Enviando..." else "Enviar recibo",
+                            text = if (isLoading) "Enviando..." else "Enviar ticket",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )

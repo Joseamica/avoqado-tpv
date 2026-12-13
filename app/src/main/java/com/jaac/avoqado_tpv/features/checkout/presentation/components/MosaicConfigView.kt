@@ -91,7 +91,7 @@ fun MosaicConfigView(
     Column(modifier = modifier.fillMaxSize()) {
         AvisoDeCatalogo(errorCatalogo = errorCatalogo, isLoading = isLoading, onRetry = onRetry)
         Text(
-            text = "Toca un slot vacío para asignar un producto. Aparecerá en la pestaña Shortcuts.",
+            text = "Toca un slot vacío para asignar un producto. Aparecerá en la pestaña Atajos.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

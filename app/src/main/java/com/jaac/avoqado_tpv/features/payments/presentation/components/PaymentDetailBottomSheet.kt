@@ -97,7 +97,7 @@ fun PaymentDetailBottomSheet(
             // HEADER
             // ═══════════════════════════════════════════════════════════════
             Text(
-                text = "Detalle del Pago",
+                text = "Detalle del pago",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -185,7 +185,7 @@ fun PaymentDetailBottomSheet(
                     if (payment.orderNumber != null) {
                         DetailRow(
                             icon = Icons.Filled.Receipt,
-                            label = "Orden",
+                            label = "Folio",
                             value = OrderNumberFormatter.display(payment.orderNumber) ?: payment.orderNumber ?: "N/A"
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -354,7 +354,7 @@ fun PaymentDetailBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Enviar Recibo por Correo")
+                    Text("Enviar ticket por correo")
                 }
             }
 
@@ -374,11 +374,11 @@ fun PaymentDetailBottomSheet(
     if (showEmailDialog) {
         AlertDialog(
             onDismissRequest = { showEmailDialog = false },
-            title = { Text("Enviar Recibo") },
+            title = { Text("Enviar ticket") },
             text = {
                 Column {
                     Text(
-                        text = "Ingresa el correo electrónico donde deseas enviar el recibo:",
+                        text = "Ingresa el correo electrónico donde deseas enviar el ticket:",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

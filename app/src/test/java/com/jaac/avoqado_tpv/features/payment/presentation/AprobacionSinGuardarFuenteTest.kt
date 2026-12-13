@@ -118,7 +118,7 @@ class AprobacionSinGuardarFuenteTest {
             entre(pantalla, "is PaymentState.PrintError -> {", "onCancel = viewModel::dismissPrintError", "PaymentScreen").contains("aviso = avisoD13"))
         // Encargo 1df453 (Codex r1 #5): un solo texto, cierto también con el aviso de D13 y con la sesión cerrada.
         assertTrue("el recibo dice «se sincronice» con el aviso de D13",
-            pantalla.contains("text = \"El recibo estará disponible en cuanto Avoqado registre el pago\"") &&
+            pantalla.contains("text = \"El ticket estará disponible en cuanto Avoqado registre el pago\"") &&
                 !pantalla.contains("en cuanto el pago se sincronice"))
     }
 

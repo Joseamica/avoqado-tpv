@@ -194,7 +194,7 @@ fun SettingsScreen(
                 // ═══════════════════════════════════════════════════════════════
                 item {
                     CollapsibleSection(
-                        title = "Información del Terminal",
+                        title = "Información de la terminal",
                         icon = Icons.Outlined.Info,
                         expanded = terminalExpanded,
                         onToggle = { terminalExpanded = !terminalExpanded }

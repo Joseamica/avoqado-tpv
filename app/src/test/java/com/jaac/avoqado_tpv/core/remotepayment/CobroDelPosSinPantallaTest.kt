@@ -56,7 +56,7 @@ class CobroDelPosSinPantallaTest {
     @Test
     fun `la admision y la espera de la ruta dicen el mismo texto`() {
         assertThat(navegacion).contains("else com.jaac.avoqado_tpv.core.remotepayment.LECTOR_NO_LISTO_EN_LA_TERMINAL")
-        assertThat(navegacion).doesNotContain("\"Sistema de pagos no inicializado en el terminal\"")
+        assertThat(navegacion).doesNotContain("\"Sistema de pagos no inicializado en la terminal\"")
     }
 
     @Test

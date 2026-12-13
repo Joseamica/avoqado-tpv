@@ -44,7 +44,7 @@ class TicketConTextosDelPieTest {
 
     @Test
     fun `P1 nunca bajo el diseno y sale exactamente el pie de siempre`() {
-        assertEquals(listOf("=".repeat(32), "     Gracias por su compra", "=".repeat(32)), papelPax(null))
+        assertEquals(listOf("=".repeat(32), "     Gracias por tu compra", "=".repeat(32)), papelPax(null))
     }
 
     @Test
@@ -69,7 +69,7 @@ class TicketConTextosDelPieTest {
     @Test
     fun `P1 una devolucion no lleva la politica de cambios, conserva su Gracias`() {
         val pie = papelPax(politica, devolucion = true)
-        assertTrue(pie.toString(), pie.contains("     Gracias por su compra"))
+        assertTrue(pie.toString(), pie.contains("     Gracias por tu compra"))
         assertFalse(pie.toString(), pie.any { "Cambios" in it })
     }
 
@@ -91,7 +91,7 @@ class TicketConTextosDelPieTest {
     fun `P1 en la Nexgo, nunca bajo el diseno y sale el Gracias en negritas de siempre`() {
         val pie = pieNexgo(null)
         val gracias = pie.single { it.type == PrintTicketItemType.TEXT }
-        assertEquals("Gracias por su compra", gracias.text)
+        assertEquals("Gracias por tu compra", gracias.text)
         assertTrue(gracias.style!!.isBold)
     }
 
@@ -113,7 +113,7 @@ class TicketConTextosDelPieTest {
     @Test
     fun `en la Nexgo un diseno sin textos deja un solo separador`() {
         val todo = ticketNexgo(emptyList())
-        assertFalse(todo.any { it.text == "Gracias por su compra" })
+        assertFalse(todo.any { it.text == "Gracias por tu compra" })
         val version = todo.indexOfFirst { it.text?.startsWith("AVOQADO TPV v") == true }
         assertEquals(PrintTicketItemType.DIVIDER, todo[version - 1].type)
         assertTrue("dos separadores seguidos", todo[version - 2].type != PrintTicketItemType.DIVIDER)

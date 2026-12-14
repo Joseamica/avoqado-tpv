@@ -239,6 +239,12 @@ interface PendingRefundDao {
     )
     suspend fun blockingForVenue(venueId: String): List<PendingRefundEntity>
 
+    /** hz:876d904b:D1 · Los rechazados para siempre de ESAS llaves (una página de «Registros de esta caja», ≤ 20), por su PK. */
+    // El «+» le prohíbe a SQLite usar el índice de venue_id (Codex r3: recorría todo el historial de la sucursal): busca por la PK y
+    // DESPUÉS filtra sucursal y rechazo, que siguen en el WHERE.
+    @Query("SELECT * FROM pending_refunds WHERE +venue_id = :venueId AND +permanent = 1 AND idempotency_key IN (:keys)")
+    suspend fun rejectedByKeys(venueId: String, keys: List<String>): List<PendingRefundEntity>
+
     @Query("SELECT COUNT(*) FROM pending_refunds WHERE sync_status IN ('PENDING', 'SYNCING')")
     suspend fun getPendingCount(): Int
 

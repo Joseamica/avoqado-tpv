@@ -42,4 +42,15 @@ class PendingRefundDaoQueriesTest {
         assertThat(consultaDe("blockingForVenue")).contains("acknowledged = 0")
         assertThat(consultaDe("getFailedCount")).contains("acknowledged = 0")
     }
+
+    /** hz:876d904b:D1 · «Registros de esta caja» lee sólo las llaves de su página, de su sucursal y sólo lo rechazado para siempre. */
+    @Test
+    fun `rejectedByKeys lee por llave, por sucursal y solo lo rechazado`() {
+        val q = consultaDe("rejectedByKeys")
+        assertThat(q).contains("venue_id = :venueId")
+        assertThat(q).contains("permanent = 1")
+        assertThat(q).contains("idempotency_key IN (:keys)")
+        // Codex r3: sin el «+», SQLite puede usar el índice de venue_id y recorrer todo el historial de la sucursal.
+        assertThat(q).contains("+venue_id = :venueId")
+    }
 }

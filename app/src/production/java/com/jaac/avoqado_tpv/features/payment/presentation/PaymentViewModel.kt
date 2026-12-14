@@ -1321,7 +1321,9 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            recordingLostMessage = "El reembolso SÍ se hizo, pero el servidor lo rechazó: $reason. NO vuelvas a " +
+            // hz:876d904b:D1: el motivo, sin el «HTTP 400:» y sin decir quién lo rechazó (puede ser un proxy).
+            recordingLostMessage = "El reembolso SÍ se hizo, pero no se pudo registrar. Motivo: " +
+                "${com.jaac.avoqado_tpv.features.shift.presentation.motivoDelRechazo(reason)}. NO vuelvas a " +
                 "reembolsar. Avisa al supervisor con la referencia $referenceNumber."
         )
     }
@@ -10312,9 +10314,9 @@ class PaymentViewModel @Inject constructor(
                     _isPaymentInProgress.value = false
                     refundContextEnVuelo = null
                     _state.value = PaymentState.Error(
-                        message = "Este pago ya tiene un reembolso de $${pendiente.amount.setScale(2).toPlainString()} " +
-                            "hecho en la terminal y todavía sin registrar en Avoqado. No se hizo otro. " +
-                            "Espera a que se registre (o revísalo en Caja) antes de intentar de nuevo.",
+                        // hz:876d904b:D1: el mismo texto que la Nexgo. Si la devolución anterior se rechazó para siempre, «espera a que
+                        // se registre» era una espera infinita: dice el motivo y a quién avisar.
+                        message = com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase.mensajeDelCandado(pendiente),
                         canRetry = false
                     )
                     return@launch

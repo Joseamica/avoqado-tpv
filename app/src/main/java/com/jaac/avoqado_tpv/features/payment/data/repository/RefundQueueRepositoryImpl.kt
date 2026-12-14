@@ -120,6 +120,9 @@ class RefundQueueRepositoryImpl @Inject constructor(
     override suspend fun blockingForVenue(venueId: String): List<QueuedRefund> =
         dao.blockingForVenue(venueId).map { it.toDomain() }
 
+    override suspend fun rejectedByKeys(venueId: String, keys: List<String>): List<QueuedRefund> =
+        if (keys.isEmpty()) emptyList() else dao.rejectedByKeys(venueId, keys).map { it.toDomain() }
+
     override suspend fun acknowledge(idempotencyKey: String, staffId: String?): Int =
         dao.acknowledge(idempotencyKey, by = staffId, at = System.currentTimeMillis()).also { publicarConteos() }
 

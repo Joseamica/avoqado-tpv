@@ -1681,6 +1681,25 @@ class PaymentViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    @Test
+    fun `P2 con la devolucion anterior rechazada el candado dice el motivo y no promete que se registre sola`() = runTest {
+        // hz:876d904b:D1: una fila rechazada para siempre no se reintenta; «espera a que se registre» era una espera infinita.
+        coEvery { mockRefundQueueRepository.unresolvedForPayment("pay-001") } returns listOf(
+            filaEncolada().copy(syncStatus = "FAILED", permanent = true, lastError = "HTTP 400: de este cobro sólo quedan \$9.00"))
+        every { mockGetMerchantsUseCase.invoke() } returns flowOf(listOf(testMerchantA))
+        every { mockMultiMerchantSDKManager.isMerchantActive(any()) } returns true
+        val vm = createViewModel()
+
+        vm.startRefund(createRefundContext())
+
+        val mensaje = (vm.state.value as PaymentState.Error).message
+        assertThat(mensaje).contains("no se pudo registrar. Motivo: de este cobro sólo quedan \$9.00.")
+        assertThat(mensaje).doesNotContain("Espera a que se registre")
+        assertThat(mensaje).doesNotContain("HTTP")
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // D4. 💸 UNA SOLA LLAVE, Y NADA DE BUCLES ETERNOS (revisión del 5-sep-2026)
     //
@@ -1813,6 +1832,11 @@ class PaymentViewModelTest {
             assertThat(texto).doesNotContain("Error")
         }
         assertThat(rechazado.recordingLostMessage).contains("monto excede lo reembolsable")
+        // hz:876d904b:D1: la cola guarda «HTTP 400: <motivo>»; la cajera no lee el código ni a quién se le atribuye.
+        val conCodigo = vm.buildRefundRejectedState(exito, "REF-1", "HTTP 400: de este cobro sólo quedan \$9.00")!!.recordingLostMessage
+        assertThat(conCodigo).contains("Motivo: de este cobro sólo quedan \$9.00. NO vuelvas a reembolsar")
+        assertThat(conCodigo).doesNotContain("HTTP")
+        assertThat(conCodigo).doesNotContain("servidor")
         assertThat(perdido.recordingLostMessage).contains("ni en el servidor")
         // Fuera de Success no hay nada que anotar: el cajero ya no está viendo esa pantalla.
         assertThat(vm.buildRefundPendingSyncState(PaymentState.Idle, "REF-1")).isNull()

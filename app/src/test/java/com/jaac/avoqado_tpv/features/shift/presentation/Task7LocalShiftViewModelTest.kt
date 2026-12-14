@@ -392,6 +392,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(
             reembolso("refundA", permanent = true, lastError = "HTTP 400: no"), reembolso("refundB", permanent = false, lastError = "timeout"))
         coEvery { repo.reconocerReembolsoEnCierreLocal(row.localSessionId, "refundA", "venue", "staff", "token", any()) } returns 1
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\ntpv-shifts:close,shifts:read"
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         // Uno en camino (puede subir solo) y uno de otra página no se pueden marcar.
         vm.acknowledgeLocalRefund("refundB"); vm.acknowledgeLocalRefund("deOtraPagina"); runCurrent()
@@ -408,10 +409,14 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\ntpv-shifts:close,shifts:read"
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isTrue()
         coEvery { permissions.hasPermission("tpv-shifts:close") } returns false
         vm.acknowledgeLocalRefund("refundA"); runCurrent()
         assertThat(vm.localReview.value?.error).contains("permiso")
+        // Codex r2 #4: tras el «sin permiso», el botón ya no sale.
+        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
         assertThat(vm.localReview.value?.busy).isFalse()
         coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
     }
@@ -421,9 +426,11 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
-        coEvery { permissions.hasPermission("tpv-shifts:close") } returns false
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         assertThat(vm.localReview.value?.refundRejections?.keys).containsExactly("refundA")
+        // Codex r2 #2: decidirlo no pregunta a la red (la lista ya se leyó con shifts:read).
+        coVerify(exactly = 0) { permissions.hasPermission("tpv-shifts:close") }
         assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
         vm.acknowledgeLocalRefund("refundA"); runCurrent()
         coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
@@ -435,6 +442,7 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
         coEvery { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) } returns 0
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\ntpv-shifts:close,shifts:read"
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         vm.acknowledgeLocalRefund("refundA"); runCurrent()
         assertThat(vm.localReview.value?.error).contains("No se pudo marcar el reembolso")

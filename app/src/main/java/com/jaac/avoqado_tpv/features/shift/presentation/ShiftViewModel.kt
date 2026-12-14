@@ -893,7 +893,10 @@ class ShiftViewModel @Inject constructor(
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
-                val puedeLiberar = rechazos?.isNotEmpty() == true && permissionsRepository.hasPermission("tpv-shifts:close")
+                // Sólo para enseñar el botón: la última lista guardada, sin red (Codex r2 #2: pedirla otra vez esperaba al SERVIDOR).
+                // El toque vuelve a preguntar el permiso.
+                val puedeLiberar = rechazos?.isNotEmpty() == true &&
+                    PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
                 // hz:876d904b:D2 (Codex r1 #6): sin el motivo tampoco sale «Ya lo vi»; se dice, para que no parezca que no hay salida.
                 val aviso = if (rechazos == null) "No se pudo leer el motivo de un reembolso. Toca «Actualizar / enviar»." else null
                 if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
@@ -964,7 +967,8 @@ class ShiftViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 if (!permissionsRepository.hasPermission("tpv-shifts:close")) {
-                    if (vigente()) _localReview.value = current.copy(error = "No tienes permiso para liberar el cierre de esta caja.")
+                    if (vigente()) _localReview.value = current.copy(puedeLiberarReembolsos = false,
+                        error = "No tienes permiso para liberar el cierre de esta caja.")
                     return@launch
                 }
                 if (!vigente()) return@launch

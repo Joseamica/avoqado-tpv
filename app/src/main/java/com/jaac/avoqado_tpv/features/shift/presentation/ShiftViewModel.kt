@@ -881,8 +881,9 @@ class ShiftViewModel @Inject constructor(
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
         val owner = LocalCajaReview(sessionId, busy = true)
         _localReview.value = owner
-        fun vigente() = _localReview.value === owner && gestosDePantalla.get() == epoch &&
+        fun mismaSesion() = gestosDePantalla.get() == epoch &&
             secureStorage.getVenueId() == venue && secureStorage.getStaffId() == staff && secureStorage.getToken() == token
+        fun vigente() = _localReview.value === owner && mismaSesion()
         viewModelScope.launch {
             try {
                 if (!permissionsRepository.hasPermission("shifts:read")) {
@@ -899,8 +900,14 @@ class ShiftViewModel @Inject constructor(
                     PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
                 // hz:876d904b:D2 (Codex r1 #6): sin el motivo tampoco sale «Ya lo vi»; se dice, para que no parezca que no hay salida.
                 val aviso = if (rechazos == null) "No se pudo leer el motivo de un reembolso. Toca «Actualizar / enviar»." else null
-                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
+                if (!vigente()) return@launch
+                val lista = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
                     puedeLiberarReembolsos = puedeLiberar, busy = false, error = aviso)
+                _localReview.value = lista
+                // Codex r3 #2: un permiso recién dado que la lista guardada aún no trae. Se pregunta DESPUÉS de pintar (la lista no
+                // espera al SERVIDOR) y sólo enciende el botón si la ventana sigue siendo ésta.
+                if (rechazos?.isNotEmpty() == true && !puedeLiberar && permissionsRepository.hasPermission("tpv-shifts:close") &&
+                    _localReview.value === lista && mismaSesion()) _localReview.value = lista.copy(puedeLiberarReembolsos = true)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,
                   error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") }

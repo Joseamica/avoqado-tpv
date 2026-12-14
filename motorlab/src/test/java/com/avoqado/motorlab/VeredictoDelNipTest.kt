@@ -25,6 +25,11 @@ class VeredictoDelNipTest {
             Triple("4103", "0000000000", VeredictoDelNip.DESCONOCIDO),
             Triple(null, "0000000000", VeredictoDelNip.DESCONOCIDO),
             Triple("410302", null, VeredictoDelNip.DESCONOCIDO),
+            // El 9F34 guarda el último CVM: la tarjeta pidió el NIP y el kernel pasó a firma o a «sin CVM»; lo dice el 95.
+            Triple("1E0300", "0000080000", VeredictoDelNip.NO_TECLEADO),
+            Triple("3F0001", "0000A00000", VeredictoDelNip.FALLIDO),
+            Triple("1F0302", "0000200000", VeredictoDelNip.FALLIDO),
+            Triple("410302", "0000100000", VeredictoDelNip.FALLIDO), // requerido y sin teclado: no queda verificado
         )
         // Toda la tabla de una vez: si falla, el diff dice qué renglones.
         assertEquals(

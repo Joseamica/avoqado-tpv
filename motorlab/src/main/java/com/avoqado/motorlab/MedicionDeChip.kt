@@ -95,6 +95,7 @@ internal const val TECLEA_TU_NIP = "TECLEA TU NIP EN EL TECLADO DE LA TERMINAL"
 private const val IMPORTE_DE_MEDICION = 2_550L // el de la lectura seca; no cobra
 private const val REAPERTURA_MS = 500L
 private const val CADA_RETIRO_MS = 200L
+private const val VISTAZO_MS = 100L // cada cuánto el vigilante vuelve a ver el reloj (un aviso de NIP lo reinicia)
 
 /** Lo que el kernel recibe como «respuesta del banco», sin red. Sin script: con el banco que aprueba, 8A = «00» y 91 = ARPC + 8A, como el SDK. */
 internal fun respuestaDeMentira(c: ModoDeCierre): IssuerRspData = IssuerRspData().apply {
@@ -192,6 +193,9 @@ internal class Medicion(
 
     /** El primer aviso de NIP fuera de línea (ms desde el toque): desde ahí el kernel espera el teclado seguro. */
     var nipPedidoA: Long? = null
+
+    /** El último aviso de NIP (ms desde el toque): el aviso y el tope de la llamada en curso se cuentan desde ahí. */
+    var ultimoNipA: Long? = null
     var nativa: Llamada? = null
 
     @Volatile var cancelada = false
@@ -230,7 +234,7 @@ internal fun textoDeLaMedicion(m: Medicion, ahora: Long): String = synchronized(
                 appendLine("  ${l.paso.texto}: ${tiempo(l, t, m.tope)}${restoDelPaso(m, l)}")
                 continue
             }
-            appendLine("${l.paso.texto}: ${l.resultado ?: "…"} · ${tiempo(l, t, m.tope)}")
+            appendLine("${l.paso.texto}: ${l.resultado ?: "…"} · ${tiempo(l, t, m.tope, l.paso == Paso.PRIMERA && m.nipPedidoA != null)}")
             if (l.paso == Paso.PRIMERA) {
                 val insercion = m.llamadas.firstOrNull { it.paso == Paso.SONDEO }?.hasta
                 appendLine(
@@ -275,14 +279,15 @@ private fun restoDelPaso(m: Medicion, nativa: Llamada): String {
 
 private fun entre(a: Long?, b: Long?): String = if (a != null && b != null) "${b - a} ms" else "—"
 
-private fun tiempo(l: Llamada, t: Long, tope: Long): String {
+/** [nip] = la tarjeta ya pidió el NIP en esta llamada: mientras no regrese, el kernel espera a la persona en el teclado. */
+private fun tiempo(l: Llamada, t: Long, tope: Long, nip: Boolean = false): String {
     val dura = (l.hasta ?: t) - l.desde
     return when (ocupacion(dura, l.hasta != null, l.abandonada, l.aviso)) {
         Ocupacion.A_TIEMPO -> "$dura ms"
         Ocupacion.TARDE -> "$dura ms · SIGUIÓ OCUPADA más de ${l.aviso / 1000} s" +
             if (l.abandonada) " y regresó después del tope de ${tope / 1000} s (ALTO)" else ""
         Ocupacion.EN_CURSO -> "en curso ($dura ms)"
-        Ocupacion.SIGUE_OCUPADA -> "SIGUE OCUPADA ($dura ms, más de ${l.aviso / 1000} s)"
+        Ocupacion.SIGUE_OCUPADA -> if (nip) "esperando el NIP en el teclado ($dura ms)" else "SIGUE OCUPADA ($dura ms, más de ${l.aviso / 1000} s)"
         Ocupacion.NO_REGRESO -> "NO REGRESÓ en ${tope / 1000} s (ALTO)"
     }
 }
@@ -324,6 +329,7 @@ internal class OyenteDeMedicion(
     override fun onCardHolderPwd(bOnlinePin: Boolean, leftTimes: Int, pinData: ByteArray?): Int {
         synchronized(m) {
             val ms = m.ms(ahora())
+            m.ultimoNipA = ms
             if (bOnlinePin) {
                 m.nip += "en línea: no se puede, la medición termina la lectura (intentos $leftTimes) a los $ms ms"
             } else {
@@ -331,7 +337,8 @@ internal class OyenteDeMedicion(
                 if (m.nipPedidoA == null) m.nipPedidoA = ms
             }
         }
-        alPedirNip(!bOnlinePin, leftTimes)
+        // El kernel espera este regreso para seguir (`setCallBackResult`): una falla de la pantalla nunca lo deja sin respuesta.
+        runCatching { alPedirNip(!bOnlinePin, leftTimes) }
         return if (bOnlinePin) RetCode.EMV_USER_CANCEL else RetCode.EMV_OK
     }
 }
@@ -339,8 +346,8 @@ internal class OyenteDeMedicion(
 /**
  * «Medir chip (sin dinero)»: una medición a la vez, dueña del lector como un cobro (el folio de [LectorPax]: mientras mide, la
  * lectura seca y «Medir» se rechazan y «Cobrar» se queda esperando; con el lector de otro, «Medir» se rechaza). Cada llamada
- * nativa corre en UN hilo del kernel; la medición la espera hasta [aviso] (la pantalla dice «sigue ocupada») y hasta [tope] (dice
- * «no regresó» y ya no toca el lector). El folio se suelta en ese mismo hilo y SÓLO con un cierre acreditado: tras una llamada que
+ * nativa corre en UN hilo del kernel; la medición la espera hasta [aviso] (la pantalla dice «sigue ocupada», o «esperando el NIP»
+ * si la tarjeta lo pidió) y hasta [tope] (dice «no regresó» y ya no toca el lector), contados desde el último aviso de NIP. El folio se suelta en ese mismo hilo y SÓLO con un cierre acreditado: tras una llamada que
  * regresó tarde o un cierre que falló se cierra una vez más, y si tampoco sale bien el lector se queda apartado («cierre
  * pendiente»). Mientras el kernel captura un NIP fuera de línea, [avisoDeNip] dice [TECLEA_TU_NIP].
  */
@@ -538,18 +545,31 @@ internal class MedidorDeChip(
             }
         }
 
-    /** Corre [b] en el hilo del kernel y lo espera hasta [avisoMs] y luego hasta [tope]. `null` = no regresó (queda abandonada). */
+    /**
+     * Corre [b] en el hilo del kernel y lo espera hasta [avisoMs] y luego hasta [tope], contados desde que empezó o desde el último
+     * aviso de NIP (lo que la persona tarda en teclear no es el kernel ocupado). `null` = no regresó (queda abandonada).
+     */
     private fun <T> llamada(m: Medicion, paso: Paso, describir: (T) -> String, avisoMs: Long = aviso, b: () -> T): Result<T>? {
         val l = nueva(m, paso, avisoMs)
         val f = kernel.submit(Callable { anotar(m, l, describir, b) })
         publicar()
-        val r = esperar(f, avisoMs) ?: run {
-            publicar() // «sigue ocupada»
-            esperar(f, (tope - avisoMs).coerceAtLeast(0))
+        var avisado = false
+        while (true) {
+            val pasado = synchronized(m) { m.ms(ahora()) - maxOf(l.desde, m.ultimoNipA ?: l.desde) }
+            if (pasado >= maxOf(tope, avisoMs)) break
+            if (!avisado && pasado >= avisoMs) {
+                avisado = true
+                publicar() // «sigue ocupada»
+            }
+            val limite = if (avisado) maxOf(tope, avisoMs) else avisoMs
+            esperar(f, minOf(limite - pasado, VISTAZO_MS))?.let { r ->
+                publicar()
+                return r
+            }
         }
-        if (r == null) synchronized(m) { m.llamadas.filter { it.hasta == null }.forEach { it.abandonada = true } }
+        synchronized(m) { m.llamadas.filter { it.hasta == null }.forEach { it.abandonada = true } }
         publicar()
-        return r
+        return null
     }
 
     private fun <T> esperar(f: Future<T>, ms: Long): T? = try {

@@ -23,6 +23,7 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * La medición de chip (rumbo A del 26-nov) con un chip de mentira: lo nativo se mide en la PAX. Aquí sólo la lógica: la decisión
@@ -268,9 +269,11 @@ class MedicionDeChipTest {
 
         assertEquals(RetCode.EMV_OK, oyente.onCardHolderPwd(false, 3, nip))
         assertEquals(3_500L, m.nipPedidoA)
+        assertEquals(3_500L, m.ultimoNipA)
         reloj = 9_000
         assertEquals(RetCode.EMV_OK, oyente.onCardHolderPwd(false, 2, nip)) // otro intento: la marca sigue siendo el primer aviso
         assertEquals(3_500L, m.nipPedidoA)
+        assertEquals("cada aviso reinicia el reloj del vigilante", 8_000L, m.ultimoNipA)
         assertEquals(RetCode.EMV_USER_CANCEL, oyente.onCardHolderPwd(true, 3, null))
 
         assertEquals(listOf(true to 3, true to 2, false to 3), avisos)
@@ -285,6 +288,38 @@ class MedicionDeChipTest {
         assertArrayEquals("el oyente no escribe en el arreglo del NIP", copia, nip)
         val t = textoDeLaMedicion(m, ahora = 10_000)
         listOf("A75DE3", "a75de3", nip.contentToString(), nip.joinToString(",")).forEach { assertFalse("«$it» en:\n$t", it in t) }
+    }
+
+    @Test fun `si la pantalla falla al avisar el NIP el kernel igual recibe su respuesta`() {
+        val m = Medicion(1, ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO, t0 = 0, tope = 120_000)
+        val oyente = OyenteDeMedicion(m, { 4_500L }) { _, _ -> error("la pantalla falló") }
+        assertEquals(RetCode.EMV_OK, oyente.onCardHolderPwd(false, 3, byteArrayOf(0)))
+        assertEquals(RetCode.EMV_USER_CANCEL, oyente.onCardHolderPwd(true, 3, null))
+    }
+
+    @Test fun `el aviso y el tope de la primera generacion se cuentan desde el ultimo aviso de NIP`() {
+        val reloj = AtomicLong(0) // reloj falso: el vigilante lo mira cada 100 ms
+        val chip = ChipDeMentira()
+        val suelta = CountDownLatch(1)
+        chip.alLeer = { o ->
+            o.showConfirmCard()
+            reloj.set(100_000)
+            o.onCardHolderPwd(false, 3, byteArrayOf(0)) // el kernel pide el NIP al segundo 100…
+            reloj.set(190_000) // …y la persona lo teclea al 190: 190 s desde que empezó, 90 s desde el aviso
+            suelta.await(10, TimeUnit.SECONDS)
+            Kernel(null, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_OFFLINE_PIN)
+        }
+        val medidor = MedidorDeChip(chip, lector, reloj::get) // aviso 10 s y tope 120 s
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        val esperando = medidor.espera("Lectura y primera generación: … · esperando el NIP en el teclado (")
+        assertFalse(esperando, "SIGUE OCUPADA" in esperando)
+        Thread.sleep(300) // tres vistazos del vigilante con el reloj en 190 s
+        assertFalse(medidor.texto.value, "NO REGRESÓ" in medidor.texto.value)
+        suelta.countDown()
+        val t = medidor.espera("lector suelto")
+        assertFalse(t, "NO REGRESÓ" in t || "ALTO" in t || "Se dejó de esperar" in t)
+        assertTrue(t, "Lectura y primera generación: código 0 · RESULT_REQ_ONLINE · CVM CVM_OFFLINE_PIN · 190000 ms" in t)
+        assertTrue(t, "  aviso de NIP → regresó la primera generación: 90000 ms" in t)
     }
 
     @Test fun `mientras el kernel captura el NIP fuera de linea la pantalla dice TECLEA TU NIP y se quita al regresar la primera generacion`() {

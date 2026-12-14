@@ -5,16 +5,26 @@ internal enum class VeredictoDelNip { VERIFICADO, FALLIDO, NO_TECLEADO, EN_LINEA
 
 /**
  * [cvm] = tag 9F34 (3 bytes), [tvr] = tag 95 (5 bytes); null o de otro largo ⇒ DESCONOCIDO (EMV Book 3 anexo C3 y Book 4 anexo A).
- * El método es `cvm[0] and 0x3F`: 01, 03, 04 y 05 son NIP fuera de línea, 02 es en línea y lo demás (firma, sin CVM…) no es NIP.
- * Con NIP fuera de línea manda el 95, byte 3: 0x08 = requerido y no tecleado; 0x80 = falló; 0x20 = intentos agotados. Si el
- * resultado (cvm[2]) dice «bien» pero el 95 trae una falla, gana la falla.
+ * El método es `cvm[0] and 0x3F`: 01, 03, 04 y 05 son NIP fuera de línea, 02 es en línea (EN_LINEA) y lo demás (firma, sin CVM…)
+ * no es NIP. Las marcas del NIP son el byte 3 del 95: 0x80 = falló; 0x20 = intentos agotados; 0x10 = requerido y sin teclado o
+ * sin funcionar; 0x08 = requerido y no tecleado.
+ * - Con NIP fuera de línea: 0x08 ⇒ NO_TECLEADO; resultado (cvm[2]) 02 sin 0x80, 0x20 ni 0x10 ⇒ VERIFICADO; resultado 01 o
+ *   alguna de esas marcas ⇒ FALLIDO (si el resultado dice «bien» pero el 95 trae una falla, gana la falla); si no, DESCONOCIDO.
+ * - Con otro método: el 9F34 guarda el ÚLTIMO CVM que se intentó, así que si la tarjeta pidió el NIP y el kernel pasó a firma o a
+ *   «sin CVM», sólo lo dice el 95: 0x08 ⇒ NO_TECLEADO; 0x20 o 0x10 ⇒ FALLIDO; si no, SIN_NIP.
  */
 internal fun veredictoDelNip(cvm: ByteArray?, tvr: ByteArray?): VeredictoDelNip {
     if (cvm == null || tvr == null || cvm.size != 3 || tvr.size != 5) return VeredictoDelNip.DESCONOCIDO
     val metodo = cvm[0].toInt() and 0x3F
     if (metodo == 0x02) return VeredictoDelNip.EN_LINEA
-    if (metodo !in NIP_FUERA_DE_LINEA) return VeredictoDelNip.SIN_NIP
     val marcas = tvr[2].toInt() and 0xFF
+    if (metodo !in NIP_FUERA_DE_LINEA) {
+        return when {
+            (marcas and NO_TECLEADO) != 0 -> VeredictoDelNip.NO_TECLEADO
+            (marcas and (INTENTOS_AGOTADOS or SIN_TECLADO)) != 0 -> VeredictoDelNip.FALLIDO
+            else -> VeredictoDelNip.SIN_NIP
+        }
+    }
     val resultado = cvm[2].toInt()
     return when {
         (marcas and NO_TECLEADO) != 0 -> VeredictoDelNip.NO_TECLEADO
@@ -26,4 +36,6 @@ internal fun veredictoDelNip(cvm: ByteArray?, tvr: ByteArray?): VeredictoDelNip 
 
 private val NIP_FUERA_DE_LINEA = setOf(0x01, 0x03, 0x04, 0x05)
 private const val NO_TECLEADO = 0x08
-private const val MARCAS_DE_FALLA = 0x80 or 0x20 // verificación fallida · intentos agotados
+private const val INTENTOS_AGOTADOS = 0x20
+private const val SIN_TECLADO = 0x10
+private const val MARCAS_DE_FALLA = 0x80 or INTENTOS_AGOTADOS or SIN_TECLADO // falló · intentos agotados · sin teclado

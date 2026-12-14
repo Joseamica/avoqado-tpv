@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
@@ -44,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var lecturaSeca: Button
     private lateinit var resultado: TextView
     private lateinit var medicion: TextView
+    private lateinit var avisoDeNip: TextView
     private lateinit var cobrar: Button
     private lateinit var folios: TextView
 
@@ -77,6 +79,12 @@ class MainActivity : Activity() {
         }
         val medir = boton("Medir chip (sin dinero)") { app.medidor.medir(sondeoElegido, cierreElegido) }
         val cancelarMedicion = boton("Cancelar medición") { app.medidor.cancelar() }
+        // En grande, sólo mientras el kernel captura el NIP fuera de línea en el teclado seguro (la app no ve los dígitos).
+        avisoDeNip = TextView(this).apply {
+            textSize = 28f
+            setTypeface(typeface, Typeface.BOLD)
+            visibility = View.GONE
+        }
         medicion = TextView(this)
         val serie = oculto("Serie de Blumon", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val posId = oculto("posId", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
@@ -104,7 +112,10 @@ class MainActivity : Activity() {
         val columna = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
-            listOf(cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, medir, cancelarMedicion, medicion, serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios).forEach { addView(it) }
+            listOf(
+                cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, medir, cancelarMedicion, avisoDeNip, medicion,
+                serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios,
+            ).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(columna) })
         pintar() // este hilo ES el carril: el primer cuadro ya trae el estado vigente, no una pantalla vacía con «Cobrar» encendido
@@ -122,7 +133,8 @@ class MainActivity : Activity() {
         lab.releer()
         pintor = CoroutineScope(Dispatchers.Default).launch {
             val latido = flow { while (true) { delay(1_000); lab.releer(); emit(Unit) } }
-            momentosDePintar(lab.situacion, merge(lab.folios, app.medidor.texto), latido).collect { runOnUiThread { if (!isDestroyed) pintar() } }
+            momentosDePintar(lab.situacion, merge(lab.folios, app.medidor.texto, app.medidor.avisoDeNip), latido)
+                .collect { runOnUiThread { if (!isDestroyed) pintar() } }
         }
     }
 
@@ -137,6 +149,9 @@ class MainActivity : Activity() {
         val s = lab.situacion.value
         cabeza.ponSiCambia("Pantalla n.º $pantalla\n${app.cabecera()}\n${textoDeLaSituacion(s)}")
         resultado.ponSiCambia(s.lecturaSeca ?: "Lectura seca: sin tocar")
+        val nip = app.medidor.avisoDeNip.value
+        avisoDeNip.ponSiCambia(nip.orEmpty())
+        avisoDeNip.visibility = if (nip == null) View.GONE else View.VISIBLE
         medicion.ponSiCambia(app.medidor.texto.value)
         cobrar.isEnabled = porQueNoCobra(s) == null
         lecturaSeca.isEnabled = s.trabajo == null

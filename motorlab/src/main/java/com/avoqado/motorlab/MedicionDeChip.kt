@@ -25,8 +25,10 @@ import kotlin.concurrent.thread
 
 // Medición de chip (rumbo A del 26-nov, `docs/audit/2026-11-21-sdk-propio-fase-3/motor-chip-parada.md`): cómo se porta el kernel
 // de CONTACTO de la PAX antes de diseñar el chip del motor. Sin dinero y sin red: nada sale a Blumon y la segunda generación se
-// cierra con una respuesta inventada. La pantalla sólo enseña tiempos y códigos (9F34 y 95 en hex): nunca la banda, el PAN, un
-// criptograma, el ARPC ni un script. No toca el motor.
+// cierra con una respuesta inventada. La pantalla sólo enseña tiempos, códigos y los tags de [TAGS_QUE_SE_ENSENAN] en hex: nunca
+// la banda, el PAN, el nombre, un criptograma, el ARPC, un script ni el NIP. El NIP nunca se salta: fuera de línea lo pide el
+// kernel en el teclado seguro de la terminal (la app no ve los dígitos); en línea no se puede y la medición termina la lectura.
+// No toca el motor.
 
 internal enum class ModoDeSondeo(val texto: String) { CHIP("sólo chip"), CHIP_Y_ANTENA("chip + antena") }
 
@@ -38,7 +40,7 @@ internal enum class ModoDeCierre(val texto: String) {
 /** Qué lector ganó el sondeo. */
 internal enum class Gano { CHIP, ANTENA, VENCIO, PARADO, OTRO }
 
-/** La segunda generación: lo que regresó, el criptograma de la tarjeta y si el 91 se le entregó (null = no había 91). */
+/** La segunda generación: lo que regresó, el tipo de criptograma (TC/AAC) y si el 91 se le entregó (null = no había 91). */
 internal class Completado(val kernel: Kernel, val ac: String, val entrego91: Boolean?)
 
 /**
@@ -61,7 +63,7 @@ internal interface ChipDePrueba {
     /** `setIDevice`, el oyente y `startTransProcess(false)`: hasta la primera generación (pedir en línea). */
     fun leerChip(oyente: IEmvTransProcessListener): Kernel
 
-    /** `EmvProcess.getTlv`. La medición sólo pide 9F34 y 95 (lo vigila `PrivacidadTest`). */
+    /** `EmvProcess.getTlv`. La medición sólo pide los de [TAGS_QUE_SE_ENSENAN] (lo vigila `PrivacidadTest`). */
     fun tagDelChip(tag: Int): ByteArray?
 
     /** La segunda generación: llama [alEntrar] justo antes de `EMVCompleteTrans` y [alSalir] justo después. */
@@ -80,6 +82,15 @@ internal const val ARPC_DE_MENTIRA = "0A1B2C3D4E5F6A7B"
 
 /** Autorización (89) inventada. */
 internal const val AUTORIZACION_DE_MENTIRA = "LAB001"
+
+/**
+ * Lo único que la medición le pide a la tarjeta al terminar la primera generación, y lo enseña en hex (lo vigila `PrivacidadTest`):
+ * 9F34 resultado del CVM · 95 TVR · 9B TSI · 9F33 capacidades de la terminal · 9F27 tipo de criptograma · 9F17 intentos de NIP.
+ */
+internal val TAGS_QUE_SE_ENSENAN = listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x9F17)
+
+/** Lo que la pantalla enseña en grande mientras el kernel captura el NIP fuera de línea. */
+internal const val TECLEA_TU_NIP = "TECLEA TU NIP EN EL TECLADO DE LA TERMINAL"
 
 private const val IMPORTE_DE_MEDICION = 2_550L // el de la lectura seca; no cobra
 private const val REAPERTURA_MS = 500L
@@ -178,6 +189,9 @@ internal class Medicion(
     /** Cuándo el kernel confirmó la tarjeta (`showConfirmCard`, después de leer los datos de la aplicación). */
     var msLectura: Long? = null
     val nip = mutableListOf<String>()
+
+    /** El primer aviso de NIP fuera de línea (ms desde el toque): desde ahí el kernel espera el teclado seguro. */
+    var nipPedidoA: Long? = null
     var nativa: Llamada? = null
 
     @Volatile var cancelada = false
@@ -224,6 +238,7 @@ internal fun textoDeLaMedicion(m: Medicion, ahora: Long): String = synchronized(
                         "lectura → fin (autenticación, CVM, riesgo y primera generación): ${entre(m.msLectura, l.hasta)}",
                 )
                 appendLine("Oyente de NIP: " + m.nip.ifEmpty { listOf("no se llamó") }.joinToString("; "))
+                m.nipPedidoA?.let { appendLine("  aviso de NIP → regresó la primera generación: ${entre(it, l.hasta)}") }
             }
         }
         m.notas.forEach { appendLine(it) }
@@ -241,7 +256,8 @@ internal fun textoDeLaMedicion(m: Medicion, ahora: Long): String = synchronized(
                 m.fin == null -> "En curso ($t ms)"
                 m.desenlace == Desenlace.SUELTO -> "Terminada a los ${m.fin} ms · cierre acreditado · lector suelto"
                 m.desenlace == Desenlace.CIERRE_PENDIENTE ->
-                    "CIERRE PENDIENTE: el lector sigue apartado («Cobrar», la lectura seca y «Medir» se rechazan); cierra y abre la app"
+                    "CIERRE PENDIENTE: el lector sigue apartado (la lectura seca y «Medir» se rechazan; «Cobrar» se queda esperando); " +
+                        "cierra y abre la app"
                 m.llamadas.any { it.abandonada && it.hasta == null } ->
                     "Se dejó de esperar a los ${m.fin} ms · cierre pendiente: el lector sigue apartado hasta que la llamada regrese y se cierre bien"
                 else -> "Cerrando el lector antes de soltarlo (${m.fin} ms)"
@@ -273,6 +289,11 @@ private fun tiempo(l: Llamada, t: Long, tope: Long): String {
 
 private fun textoDelKernel(k: Kernel) = "código ${k.codigo} · ${k.resultado ?: "—"} · CVM ${k.cvm ?: "—"}"
 
+/** Cada tag de [TAGS_QUE_SE_ENSENAN] en hex, en su orden, y lo que dicen 9F34 y 95 del NIP. */
+private fun textoDeLosCodigos(tags: Map<Int, ByteArray?>) =
+    tags.entries.joinToString(" · ") { (tag, valor) -> "%X".format(tag) + " " + hex(valor) } +
+        " · veredicto del NIP: ${veredictoDelNip(tags[0x9F34], tags[0x95])}"
+
 private fun textoDeLaSegunda(c: Completado) = "código ${c.kernel.codigo} · ${c.kernel.resultado ?: "—"} · AC ${c.ac} · 91: " +
     when (c.entrego91) {
         null -> "no hay (banco no contestó)"
@@ -282,8 +303,16 @@ private fun textoDeLaSegunda(c: Completado) = "código ${c.kernel.codigo} · ${c
 
 private fun falla(t: Throwable) = "falló (${t.javaClass.simpleName})" // sólo la clase: el mensaje puede traer la tarjeta
 
-/** El oyente del kernel de contacto: anota cuándo confirmó la tarjeta y cada llamada del NIP, y salta el NIP (como `bypassPin`). */
-internal class OyenteDeMedicion(private val m: Medicion, private val ahora: () -> Long) : IEmvTransProcessListener {
+/**
+ * El oyente del kernel de contacto: anota cuándo confirmó la tarjeta y cada vez que pide el NIP, y avisa con [alPedirNip]. Nunca
+ * salta el NIP: fuera de línea contesta `EMV_OK` para que el kernel lo pida en el teclado seguro de la terminal; en línea no se
+ * puede (no hay banco), así que termina la lectura con `EMV_USER_CANCEL` y lo anota.
+ */
+internal class OyenteDeMedicion(
+    private val m: Medicion,
+    private val ahora: () -> Long,
+    private val alPedirNip: (fueraDeLinea: Boolean, intentos: Int) -> Unit,
+) : IEmvTransProcessListener {
     override fun onWaitAppSelect(isFirstSelect: Boolean, candList: MutableList<CandidateAID>?): Int = 0 // la primera
 
     override fun showConfirmCard(): Int {
@@ -293,17 +322,27 @@ internal class OyenteDeMedicion(private val m: Medicion, private val ahora: () -
 
     /** Nunca mira [pinData] (en modo PCI la app no ve dígitos): sólo si es en línea y los intentos que quedan. */
     override fun onCardHolderPwd(bOnlinePin: Boolean, leftTimes: Int, pinData: ByteArray?): Int {
-        synchronized(m) { m.nip += (if (bOnlinePin) "en línea" else "fuera de línea") + " (intentos $leftTimes) a los ${m.ms(ahora())} ms" }
-        return RetCode.EMV_NO_PASSWORD
+        synchronized(m) {
+            val ms = m.ms(ahora())
+            if (bOnlinePin) {
+                m.nip += "en línea: no se puede, la medición termina la lectura (intentos $leftTimes) a los $ms ms"
+            } else {
+                m.nip += "fuera de línea (intentos $leftTimes) a los $ms ms"
+                if (m.nipPedidoA == null) m.nipPedidoA = ms
+            }
+        }
+        alPedirNip(!bOnlinePin, leftTimes)
+        return if (bOnlinePin) RetCode.EMV_USER_CANCEL else RetCode.EMV_OK
     }
 }
 
 /**
- * «Medir chip (sin dinero)»: una medición a la vez, dueña del lector como un cobro (el folio de [LectorPax]: mientras mide,
- * «Cobrar» y la lectura seca se rechazan, y al revés). Cada llamada nativa corre en UN hilo del kernel; la medición la espera
- * hasta [aviso] (la pantalla dice «sigue ocupada») y hasta [tope] (dice «no regresó» y ya no toca el lector). El folio se suelta
- * en ese mismo hilo y SÓLO con un cierre acreditado: tras una llamada que regresó tarde o un cierre que falló se cierra una vez
- * más, y si tampoco sale bien el lector se queda apartado («cierre pendiente»).
+ * «Medir chip (sin dinero)»: una medición a la vez, dueña del lector como un cobro (el folio de [LectorPax]: mientras mide, la
+ * lectura seca y «Medir» se rechazan y «Cobrar» se queda esperando; con el lector de otro, «Medir» se rechaza). Cada llamada
+ * nativa corre en UN hilo del kernel; la medición la espera hasta [aviso] (la pantalla dice «sigue ocupada») y hasta [tope] (dice
+ * «no regresó» y ya no toca el lector). El folio se suelta en ese mismo hilo y SÓLO con un cierre acreditado: tras una llamada que
+ * regresó tarde o un cierre que falló se cierra una vez más, y si tampoco sale bien el lector se queda apartado («cierre
+ * pendiente»). Mientras el kernel captura un NIP fuera de línea, [avisoDeNip] dice [TECLEA_TU_NIP].
  */
 internal class MedidorDeChip(
     private val chip: ChipDePrueba,
@@ -318,6 +357,10 @@ internal class MedidorDeChip(
     private val corriendo = AtomicBoolean(false)
     private val _texto = MutableStateFlow("Medir chip: sin tocar")
     val texto: StateFlow<String> = _texto.asStateFlow()
+    private val _avisoDeNip = MutableStateFlow<String?>(null)
+
+    /** [TECLEA_TU_NIP] desde que el kernel pide el NIP fuera de línea hasta que regresa la primera generación; si no, null. */
+    val avisoDeNip: StateFlow<String?> = _avisoDeNip.asStateFlow()
 
     @Volatile private var actual: Medicion? = null
     @Volatile private var avisoDeLaPantalla: String? = null
@@ -416,10 +459,20 @@ internal class MedidorDeChip(
             nota(m, "No entró al kernel: se tocó Cancelar")
             return true
         }
-        val primera = llamada(m, Paso.PRIMERA, ::textoDelKernel) { chip.leerChip(OyenteDeMedicion(m, ahora)) } ?: return false
+        val oyente = OyenteDeMedicion(m, ahora) { fueraDeLinea, _ ->
+            _avisoDeNip.value = if (fueraDeLinea) TECLEA_TU_NIP else null
+            publicar() // la nota del NIP sale ya, sin esperar el aviso de 10 s
+        }
+        val primera = llamada(m, Paso.PRIMERA, ::textoDelKernel) {
+            try {
+                chip.leerChip(oyente)
+            } finally {
+                _avisoDeNip.value = null // regresó la primera generación (o falló): el teclado seguro ya no espera
+            }
+        } ?: return false
         val k = primera.getOrNull()
         if (k != null && k.codigo == RetCode.EMV_OK) {
-            llamada(m, Paso.CODIGOS, { it }) { "9F34 ${hex(chip.tagDelChip(0x9F34))} · 95 ${hex(chip.tagDelChip(0x95))}" } ?: return false
+            llamada(m, Paso.CODIGOS, ::textoDeLosCodigos) { TAGS_QUE_SE_ENSENAN.associateWith(chip::tagDelChip) } ?: return false
             if (k.resultado == TransResultEnum.RESULT_REQ_ONLINE && m.cancelada) {
                 nota(m, "Sin segunda generación: se tocó Cancelar")
             } else if (k.resultado == TransResultEnum.RESULT_REQ_ONLINE) {

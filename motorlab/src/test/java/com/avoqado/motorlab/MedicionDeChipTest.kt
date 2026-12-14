@@ -4,6 +4,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.Red
 import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.OnlineResult
+import com.pax.jemv.clcommon.RetCode
 import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
 import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.enums.CvmResultEnum
@@ -11,10 +12,13 @@ import com.paxsz.module.emv.process.enums.TransResultEnum
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -22,7 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * La medición de chip (rumbo A del 26-nov) con un chip de mentira: lo nativo se mide en la PAX. Aquí sólo la lógica: la decisión
- * «siguió ocupada», el texto, la respuesta inventada y el orden de los pasos. Ningún dato de una tarjeta: 9F34 y 95 inventados.
+ * «siguió ocupada», el texto, la respuesta inventada, el oyente del NIP y el orden de los pasos. Ningún dato de una tarjeta: los
+ * tags son inventados.
  */
 class MedicionDeChipTest {
 
@@ -39,7 +44,7 @@ class MedicionDeChipTest {
         @Volatile var alCancelarNip: () -> Unit = {}
         @Volatile var alLeer: (IEmvTransProcessListener) -> Kernel = { o ->
             o.showConfirmCard()
-            o.onCardHolderPwd(false, 3, null)
+            o.onCardHolderPwd(false, 3, byteArrayOf(0)) // fuera de línea, como lo llama el kernel
             Kernel(null, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_SIG)
         }
         @Volatile var alCompletar: () -> Completado = {
@@ -58,7 +63,11 @@ class MedicionDeChipTest {
         override fun leerChip(oyente: IEmvTransProcessListener): Kernel = alLeer(oyente).also { llamadas += "leerChip" }
         override fun tagDelChip(tag: Int): ByteArray? {
             llamadas += "tag %X".format(tag)
-            return mapOf(0x9F34 to byteArrayOf(0x1E, 0x03, 0x00), 0x95 to byteArrayOf(0, 0, 0, (0x80).toByte(), 0))[tag]
+            return mapOf(
+                0x9F34 to byteArrayOf(0x41, 0x03, 0x02), // NIP fuera de línea cifrado, verificado
+                0x95 to byteArrayOf(0, 0, 0, (0x80).toByte(), 0),
+                0x9F27 to byteArrayOf((0x80).toByte()),
+            )[tag]
         }
         override fun completar(respuesta: IssuerRspData, alEntrar: () -> Unit, alSalir: () -> Unit): Completado {
             llamadas += "completar"
@@ -146,6 +155,7 @@ class MedicionDeChipTest {
         m.llamadas += Llamada(Paso.PRIMERA, 3_010, 10_000).apply { hasta = 4_200; resultado = "código 0 · RESULT_REQ_ONLINE · CVM CVM_SIG" }
         m.msLectura = 3_400
         m.nip += "fuera de línea (intentos 3) a los 3500 ms"
+        m.nipPedidoA = 3_500
         m.llamadas += Llamada(Paso.SEGUNDA, 4_210, 10_000).apply {
             hasta = 16_210
             resultado = "código 1 · RESULT_ONLINE_CARD_DENIED · AC AAC · 91: no hay (banco no contestó)"
@@ -160,6 +170,7 @@ class MedicionDeChipTest {
             Lectura y primera generación: código 0 · RESULT_REQ_ONLINE · CVM CVM_SIG · 1190 ms
               inserción → lectura: 390 ms · lectura → fin (autenticación, CVM, riesgo y primera generación): 800 ms
             Oyente de NIP: fuera de línea (intentos 3) a los 3500 ms
+              aviso de NIP → regresó la primera generación: 700 ms
             Segunda generación (paso completo): código 1 · RESULT_ONLINE_CARD_DENIED · AC AAC · 91: no hay (banco no contestó) · 12000 ms · SIGUIÓ OCUPADA más de 10 s
               EMVCompleteTrans (sólo la llamada nativa): 11500 ms · SIGUIÓ OCUPADA más de 10 s · resto del paso: 500 ms
             Terminada a los 20000 ms · cierre acreditado · lector suelto
@@ -203,7 +214,11 @@ class MedicionDeChipTest {
         assertTrue(tarde, tarde.contains("«EMVCompleteTrans (sólo la llamada nativa)» regresó a los 129000 ms"))
         assertTrue(tarde, tarde.endsWith("Cerrando el lector antes de soltarlo (121000 ms)"))
         m.desenlace = Desenlace.CIERRE_PENDIENTE
-        assertTrue(textoDeLaMedicion(m, ahora = 131_000).endsWith("CIERRE PENDIENTE: el lector sigue apartado («Cobrar», la lectura seca y «Medir» se rechazan); cierra y abre la app"))
+        assertTrue(
+            textoDeLaMedicion(m, ahora = 131_000).endsWith(
+                "CIERRE PENDIENTE: el lector sigue apartado (la lectura seca y «Medir» se rechazan; «Cobrar» se queda esperando); cierra y abre la app",
+            ),
+        )
     }
 
     @Test fun `una medicion completa en orden, con el banco que no contesto, y suelta el lector`() {
@@ -218,8 +233,9 @@ class MedicionDeChipTest {
             "Sondeo (tope 60 s): CHIP",
             "Lectura y primera generación: código 0 · RESULT_REQ_ONLINE · CVM CVM_SIG",
             "inserción → lectura: ",
-            "Códigos: 9F34 1E0300 · 95 0000008000",
+            "Códigos: 9F34 410302 · 95 0000008000 · 9B — · 9F33 — · 9F27 80 · 9F17 — · veredicto del NIP: VERIFICADO",
             "Oyente de NIP: fuera de línea (intentos 3) a los ",
+            "  aviso de NIP → regresó la primera generación: ",
             "Segunda generación (paso completo): código 1 · RESULT_ONLINE_CARD_DENIED · AC AAC · 91: no hay (banco no contestó)",
             "  EMVCompleteTrans (sólo la llamada nativa): ",
             "Retiro de la tarjeta (tope 60 s): retirada",
@@ -231,12 +247,93 @@ class MedicionDeChipTest {
         assertEquals(OnlineResult.ONLINE_FAILED.toByte(), chip.respuesta!!.onlineResult)
         assertEquals(
             listOf(
-                "detect", "prepararContacto", "sondear ICC 60000", "leerChip", "tag 9F34", "tag 95", "completar",
+                "detect", "prepararContacto", "sondear ICC 60000", "leerChip",
+                "tag 9F34", "tag 95", "tag 9B", "tag 9F33", "tag 9F27", "tag 9F17", "completar",
                 "detect", "detect", "detect", "pararSondeo", "cerrarIcc", "sondear ICC 500", "pararSondeo", "cerrarIcc",
             ),
             chip.llamadas.toList(),
         )
+        assertNull("el aviso de NIP se quita al regresar la primera generación", medidor.avisoDeNip.value)
         assertTrue("el lector quedó apartado", lector.siguienteFolio(AttemptId.nuevo()))
+    }
+
+    @Test fun `el oyente pide el NIP fuera de linea en el teclado seguro, no lo salta, y nunca lee sus bytes`() {
+        val m = Medicion(1, ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO, t0 = 1_000, tope = 120_000)
+        m.llamadas += Llamada(Paso.PRIMERA, 2_000, 10_000) // para que el texto enseñe las notas del oyente
+        var reloj = 4_500L
+        val avisos = mutableListOf<Pair<Boolean, Int>>()
+        val oyente = OyenteDeMedicion(m, { reloj }) { fueraDeLinea, intentos -> avisos += fueraDeLinea to intentos }
+        val nip = byteArrayOf(0, 0xA7.toByte(), 0x5D, 0xE3.toByte()) // bytes que nunca deben salir
+        val copia = nip.copyOf()
+
+        assertEquals(RetCode.EMV_OK, oyente.onCardHolderPwd(false, 3, nip))
+        assertEquals(3_500L, m.nipPedidoA)
+        reloj = 9_000
+        assertEquals(RetCode.EMV_OK, oyente.onCardHolderPwd(false, 2, nip)) // otro intento: la marca sigue siendo el primer aviso
+        assertEquals(3_500L, m.nipPedidoA)
+        assertEquals(RetCode.EMV_USER_CANCEL, oyente.onCardHolderPwd(true, 3, null))
+
+        assertEquals(listOf(true to 3, true to 2, false to 3), avisos)
+        assertEquals( // lo único que guarda: si fue en línea, los intentos y la hora
+            listOf(
+                "fuera de línea (intentos 3) a los 3500 ms",
+                "fuera de línea (intentos 2) a los 8000 ms",
+                "en línea: no se puede, la medición termina la lectura (intentos 3) a los 8000 ms",
+            ),
+            m.nip,
+        )
+        assertArrayEquals("el oyente no escribe en el arreglo del NIP", copia, nip)
+        val t = textoDeLaMedicion(m, ahora = 10_000)
+        listOf("A75DE3", "a75de3", nip.contentToString(), nip.joinToString(",")).forEach { assertFalse("«$it» en:\n$t", it in t) }
+    }
+
+    @Test fun `mientras el kernel captura el NIP fuera de linea la pantalla dice TECLEA TU NIP y se quita al regresar la primera generacion`() {
+        assertEquals("TECLEA TU NIP EN EL TECLADO DE LA TERMINAL", TECLEA_TU_NIP)
+        val chip = ChipDeMentira()
+        val pidio = CountDownLatch(1)
+        val suelta = CountDownLatch(1)
+        chip.alLeer = { o ->
+            o.showConfirmCard()
+            o.onCardHolderPwd(false, 3, byteArrayOf(0))
+            pidio.countDown()
+            suelta.await(10, TimeUnit.SECONDS) // el kernel sigue en el teclado seguro
+            Kernel(null, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_OFFLINE_PIN)
+        }
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        assertNull(medidor.avisoDeNip.value)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        assertTrue(pidio.await(10, TimeUnit.SECONDS))
+        assertEquals(TECLEA_TU_NIP, medidor.avisoDeNip.value)
+        medidor.espera("Oyente de NIP: fuera de línea (intentos 3) a los ") // la pantalla lo enseña ya, sin esperar el aviso de 10 s
+        suelta.countDown()
+        val t = medidor.espera("lector suelto")
+        assertNull(medidor.avisoDeNip.value)
+        assertTrue(t, "veredicto del NIP: VERIFICADO" in t)
+    }
+
+    @Test fun `con NIP en linea la medicion termina la lectura y lo dice`() {
+        val chip = ChipDeMentira()
+        chip.alLeer = { o -> Kernel(null, o.onCardHolderPwd(true, 3, null), null, null) }
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        val t = medidor.espera("lector suelto")
+        assertTrue(t, "Lectura y primera generación: código ${RetCode.EMV_USER_CANCEL} · — · CVM —" in t)
+        assertTrue(t, "Oyente de NIP: en línea: no se puede, la medición termina la lectura (intentos 3) a los " in t)
+        assertFalse(t, "aviso de NIP" in t)
+        assertFalse(chip.llamadas.toString(), chip.llamadas.any { it.startsWith("tag") } || "completar" in chip.llamadas)
+        assertNull(medidor.avisoDeNip.value)
+    }
+
+    /** Ruling 2: se revisan `src/main` y `src/lector` (los dos los compila la app de laboratorio), no `src/test`. */
+    @Test fun `ningun camino del codigo salta el NIP ni lee sus bytes`() {
+        val fuentes = listOf(File("src/main"), File("src/lector")).flatMap { r -> r.walk().filter { it.extension in setOf("kt", "java") }.toList() }
+        assertTrue("no ve los fuentes", fuentes.any { it.name == "MedicionDeChip.kt" } && fuentes.any { it.name == "PaxDeLaTerminal.kt" })
+        assertEquals(emptyList<String>(), fuentes.filter { "EMV_NO_PASSWORD" in it.readText() }.map { it.name })
+        // `pinData` sólo en la firma de los oyentes (y en comentarios): nadie lo lee.
+        val usos = fuentes.flatMap { f ->
+            f.readLines().map(String::trim).filter { "pinData" in it && !it.startsWith("*") && !it.startsWith("/") }.map { "${f.name}: $it" }
+        }
+        assertTrue(usos.toString(), usos.isNotEmpty() && usos.all { "fun onCardHolderPwd(" in it })
     }
 
     @Test fun `una segunda generacion que no regresa aparta el lector, y al regresar se cierra antes de soltarlo`() {
@@ -287,7 +384,7 @@ class MedicionDeChipTest {
             "Cierre pendiente (reintento): falló: icc.close (IllegalStateException)",
         ).forEach { assertTrue("falta «$it» en:\n$t", it in t) }
         assertFalse(t, "lector suelto" in t)
-        assertFalse("«Cobrar» y la lectura seca siguen rechazados", lector.siguienteFolio(AttemptId.nuevo()))
+        assertFalse("la lectura seca y «Medir» siguen rechazados", lector.siguienteFolio(AttemptId.nuevo()))
     }
 
     @Test fun `cancelar durante el sondeo no entra al kernel y anota cuando regreso cada cosa`() {

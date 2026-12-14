@@ -54,9 +54,9 @@ class RefundRecorderTest {
 
     private val tarjeta = CardDetails(maskedPan = "411111******1111", cardBrand = CardBrand.VISA, entryMode = CardEntryMode.CHIP)
 
-    private fun http(code: Int) {
+    private fun http(code: Int, cuerpo: String = """{"success":false,"message":"x"}""") {
         coEvery { api.recordRefund(any(), any(), any()) } returns
-            Response.error(code, """{"success":false,"message":"x"}""".toResponseBody("application/json".toMediaType()))
+            Response.error(code, cuerpo.toResponseBody("application/json".toMediaType()))
     }
 
     private suspend fun registrar() = recorder.recordRefund(
@@ -94,9 +94,31 @@ class RefundRecorderTest {
     }
 
     @Test
-    fun `el mensaje sigue siendo el texto amigable en espanol que ve el cajero`() = runTest {
-        http(400)
-        assertThat(registrar().exceptionOrNull()!!.message).contains("Datos de reembolso inválidos")
+    fun `sin motivo del servidor el cajero lee el texto amigable de siempre`() = runTest {
+        for (cuerpo in listOf("", "<html>Bad Request</html>", """{"success":false}""", """{"message":"  "}""")) {
+            http(400, cuerpo)
+            assertThat(registrar().exceptionOrNull()!!.message).contains("Datos de reembolso inválidos")
+        }
+    }
+
+    // hz:876d904b:D1: el 400 traía el motivo real («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») y la terminal
+    // lo tiraba. Ahora lo lee el cajero en la tarjeta roja del cierre de caja.
+    @Test
+    fun `400 409 y 422 traen el motivo que manda el servidor, con su codigo intacto`() = runTest {
+        val motivo = "No se pudo anotar la devolución de \$10.00: de este cobro sólo quedan \$9.00 por devolver, porque otra " +
+            "devolución se registró antes. Avoqado ya abrió un caso para revisarla con tu gerente"
+        for (code in listOf(400, 409, 422)) {
+            http(code, """{"success":false,"message":"$motivo"}""")
+            val error = registrar().exceptionOrNull() as BackendHttpException
+            assertThat(error.message).isEqualTo(motivo)
+            assertThat(error.statusCode).isEqualTo(code)
+        }
+    }
+
+    @Test
+    fun `un motivo larguisimo se corta a 300 caracteres`() = runTest {
+        http(400, """{"message":"${"a".repeat(1000)}"}""")
+        assertThat(registrar().exceptionOrNull()!!.message).hasLength(300)
     }
 
     @Test

@@ -8,6 +8,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.google.gson.JsonParser
+import retrofit2.Response
 import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
@@ -149,12 +151,15 @@ class RefundRecorder @Inject constructor(
                     Result.success(receipt)
                 }
 
-                response.code() == 400 -> {
-                    Timber.w("⚠️ Bad Request (400) - Invalid refund data")
+                response.code() == 400 || response.code() == 422 -> {
+                    Timber.w("⚠️ Rechazo (${response.code()}) - Invalid refund data")
+                    // hz:876d904b:D1: el motivo del servidor («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») es lo que
+                    // el cajero necesita leer; el texto fijo queda sólo si no viene.
                     Result.failure(
                         BackendHttpException(
                             response.code(),
-                            "Datos de reembolso inválidos. Verifica el monto y la información del pago original."
+                            motivoDelServidor(response)
+                                ?: "Datos de reembolso inválidos. Verifica el monto y la información del pago original."
                         )
                     )
                 }
@@ -196,7 +201,8 @@ class RefundRecorder @Inject constructor(
                     Result.failure(
                         BackendHttpException(
                             response.code(),
-                            "Este pago ya fue reembolsado completamente o hay otro reembolso en proceso."
+                            motivoDelServidor(response)
+                                ?: "Este pago ya fue reembolsado completamente o hay otro reembolso en proceso."
                         )
                     )
                 }
@@ -252,6 +258,12 @@ class RefundRecorder @Inject constructor(
             )
         }
     }
+
+    /** El `message` del cuerpo JSON de error, o null si no viene (cuerpo vacío, HTML de un proxy, sin `message`). */
+    private fun motivoDelServidor(response: Response<*>): String? = runCatching {
+        JsonParser.parseString(response.errorBody()?.string().orEmpty()).asJsonObject.get("message")
+            ?.takeUnless { it.isJsonNull }?.asString
+    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
 
     /**
      * Builds the RefundRequest DTO from domain models.

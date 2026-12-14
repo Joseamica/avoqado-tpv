@@ -120,9 +120,7 @@ private fun RefundBlockingCard(
             Spacer(modifier = Modifier.height(6.dp))
             if (refund.permanent) {
                 Text(
-                    text = "El servidor rechazó el registro: ${refund.lastError ?: "sin motivo"}. " +
-                        "El reembolso SÍ se hizo — NO lo repitas. Un gerente debe conciliarlo a mano " +
-                        "con esta referencia.",
+                    text = textoDelReembolsoRechazado(refund.lastError),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -185,3 +183,15 @@ private fun previewRefund(key: String, permanent: Boolean) = QueuedRefund(
     permanent = permanent,
     lastError = if (permanent) "El monto excede lo reembolsable" else null,
 )
+
+/**
+ * hz:876d904b:D1 · Lo que lee el cajero cuando el servidor rechazó el registro de un reembolso que la terminal YA hizo. El motivo es
+ * el del servidor (`RefundRecorder`); si dice que Avoqado ya abrió un caso, el gerente ya no lo concilia a mano: lo revisa con
+ * Avoqado. ponytail: se reconoce por el texto «abrió un caso» del SERVIDOR (`refund.tpv.service.ts`); si ese texto cambia, sólo
+ * vuelve la frase del gerente, nunca se pierde el aviso de no repetirlo.
+ */
+internal fun textoDelReembolsoRechazado(motivo: String?): String {
+    val elMotivo = motivo?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: "sin motivo"
+    val gerente = if (elMotivo.contains("abrió un caso")) "" else " Un gerente debe conciliarlo a mano con esta referencia."
+    return "El servidor rechazó el registro: $elMotivo. El reembolso SÍ se hizo — NO lo repitas.$gerente"
+}

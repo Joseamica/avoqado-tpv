@@ -405,7 +405,10 @@ class PrinterManager @Inject constructor(
             printerInstance.printStr("================================\n\n", null)
 
             if (!isRefund) {
-                printerInstance.printStr("${amountToWordsEs(totalValue)}\n\n", null)
+                // hz:5aca39b0:D3: el importe con letra pasa de un renglón; se parte por palabras, no donde corte el papel.
+                TextosDelPie.partirPorPalabras(amountToWordsEs(totalValue), if (esHardwarePax) TextosDelPie.ANCHO else TextosDelPie.ANCHO_NEXGO)
+                    .forEach { printerInstance.printStr("$it\n", null) }
+                printerInstance.printStr("\n", null)
             }
 
             // ========================================

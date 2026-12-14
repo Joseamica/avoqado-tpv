@@ -1124,25 +1124,20 @@ class TableCheckoutViewModel @Inject constructor(
         amount: BigDecimal,
         restanteDeLaPantalla: BigDecimal? = null,
         /**
-         * hz:80ad6cb1:D2 (Codex c-r6 #1/#3): la espera a que el sistema de pagos de la PAX esté listo, si no lo estaba al tocar. Va ANTES
-         * de revisar la cuenta: un abono que se registra o la propina que se corrige mientras tanto entran a la revisión.
+         * hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): el sistema de pagos de la PAX ya está listo. Si no, no se espera
+         * dentro del toque (cada espera dejaba cambiar algo a medio cobro): se avisa y la cajera vuelve a tocar, como Square sin lector.
          */
-        prepararTerminal: (suspend () -> Boolean)? = null,
+        terminalLista: Boolean = true,
     ): CardChargeRequest? {
         if (!puedeSalirLaTarjeta(restanteDeLaPantalla, _state.value.isHandingOffToCard)) return null
+        if (!terminalLista) {
+            _state.update { it.copy(errorMessage = null, avisoDelCobro = SISTEMA_DE_PAGOS_PREPARANDOSE) }
+            return null
+        }
         _state.update { it.copy(isHandingOffToCard = true, errorMessage = null, avisoDelCobro = null) }
         var solicitud: CardChargeRequest? = null
         var cancelo = false
         try {
-            if (prepararTerminal != null) {
-                if (!prepararTerminal()) return null
-                // Lo que pasó mientras se preparaba: otra lectura, un cobro, la cajera cambió lo que se cobra.
-                if (!puedeSalirLaTarjeta(restanteDeLaPantalla, false)) return null
-                if (chargeableAmount().enCentavos() != amount.enCentavos()) {
-                    _state.update { it.copy(avisoDelCobro = SELECCION_CAMBIO) }
-                    return null
-                }
-            }
             val s = _state.value
             val session = tableSession.current() ?: return null
             val vId = venueId ?: return null
@@ -1166,7 +1161,7 @@ class TableCheckoutViewModel @Inject constructor(
         return solicitud
     }
 
-    /** Lo que deja salir «Tarjeta» al tocarla (y otra vez tras preparar la terminal). [enCurso] = ya hay una tarjeta abriéndose. */
+    /** Lo que deja salir «Tarjeta» al tocarla. [enCurso] = ya hay una tarjeta abriéndose. */
     private fun puedeSalirLaTarjeta(restanteDeLaPantalla: BigDecimal?, enCurso: Boolean): Boolean {
         // D49 (Codex r2 #2): lo mismo que el efectivo: no sale una tarjeta con el importe de un saldo anterior.
         if (botonViejo(restanteDeLaPantalla)) return false
@@ -1255,6 +1250,11 @@ class TableCheckoutViewModel @Inject constructor(
     /** «Cobrar» no se abrió (la terminal no estaba lista): la casilla CONSERVA la propina (Codex r1 #1). */
     fun cobroConTarjetaNoSalio() {
         _state.update { it.copy(isHandingOffToCard = false) }
+    }
+
+    /** hz:80ad6cb1:D2 (Codex c-r7 #4): el sistema de pagos se cayó entre la revisión y la entrega: no sale, con su aviso y la propina escrita. */
+    fun sistemaDePagosNoListo() {
+        _state.update { it.copy(isHandingOffToCard = false, avisoDelCobro = SISTEMA_DE_PAGOS_PREPARANDOSE) }
     }
 
     /**
@@ -2018,6 +2018,7 @@ private fun OrderDetail.renglones(): List<Pair<String, Int>> = items.map { it.id
 internal const val CIERRE_SIN_CONFIRMAR = "No se pudo confirmar la cuenta con el servidor: no se cerró. Intenta de nuevo."
 
 /** hz:80ad6cb1:D2 (Codex c-plan-b #5): la cajera cambió lo que iba a cobrar mientras «Tarjeta» revisaba la cuenta. */
+internal const val SISTEMA_DE_PAGOS_PREPARANDOSE = "El sistema de pagos se está preparando: toca «Tarjeta» otra vez en un momento."
 internal const val SELECCION_CAMBIO = "Cambiaste lo que se va a cobrar mientras se revisaba la cuenta: revisa y toca «Tarjeta» otra vez."
 
 /** hz:80ad6cb1:D2 (dirección B): «Tarjeta» no sale sin confirmar con el SERVIDOR lo que falta. */

@@ -3265,56 +3265,43 @@ class TableCheckoutViewModelTest {
     }
 
     /**
-     * Codex c-r6 #1: mientras la PAX prepara su sistema de pagos, se registra un abono de $50 en el SERVIDOR. La revisión va DESPUÉS de
-     * esa espera: «Método de Pago» no abre por $115 cuando faltan $65.
+     * hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): con el sistema de pagos de la PAX preparándose, «Tarjeta» no espera
+     * ni lee la cuenta: avisa, el botón queda libre y la propina escrita se queda.
      */
     @Test
-    fun D2_lo_que_entra_mientras_se_prepara_la_terminal_entra_a_la_revision() = runTest {
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
-        colaD2(emptyList())
-        var abonoRegistrado = false
-        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (abonoRegistrado) cuentaD2("65.00") else cuentaD2() }
-        val viewModel = createViewModel()
-
-        val solicitud = viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), prepararTerminal = { abonoRegistrado = true; true })
-
-        assertThat(solicitud).isNull()
-        assertThat(viewModel.state.value.avisoDelCobro).contains("65.00")
-        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
-        viewModel.viewModelScope.cancel()
-    }
-
-    /** Codex c-r6 #3: la cajera corrige la propina de $20 a $30 mientras la PAX se prepara: el cobro lleva los $30. */
-    @Test
-    fun D2_la_propina_corregida_mientras_se_prepara_la_terminal_es_la_que_se_cobra() = runTest {
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
-        colaD2(emptyList())
-        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
-        val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
-
-        val solicitud = viewModel.prepararCobroConTarjeta(
-            BigDecimal("115.00"),
-            prepararTerminal = { viewModel.setTip(BigDecimal("30.00")); true },
-        )
-
-        assertThat(solicitud?.propinaEnCentavos).isEqualTo(3000L)
-        viewModel.viewModelScope.cancel()
-    }
-
-    /** Si el sistema de pagos no quedó listo, no se lee la cuenta ni sale la tarjeta; el botón vuelve a quedar libre. */
-    @Test
-    fun D2_si_la_terminal_no_queda_lista_no_sale_la_tarjeta() = runTest {
+    fun D2_con_el_sistema_de_pagos_sin_listo_la_tarjeta_avisa_sin_revisar() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         colaD2(emptyList())
         var lecturas = 0
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas++; cuentaD2() }
         val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
         val alAbrir = lecturas
 
-        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), prepararTerminal = { false })).isNull()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), terminalLista = false)).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_PREPARANDOSE)
         assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
         assertThat(lecturas).isEqualTo(alAbrir)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r7 #4: el sistema de pagos se cae entre la revisión y la entrega: no sale, lo dice y el botón vuelve a quedar libre. */
+    @Test
+    fun D2_si_el_sistema_de_pagos_se_cae_tras_revisar_la_tarjeta_avisa() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+
+        viewModel.sistemaDePagosNoListo()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_PREPARANDOSE)
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
         viewModel.viewModelScope.cancel()
     }
 

@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +121,10 @@ import java.math.RoundingMode
 fun TableCheckoutScreen(
     onNavigateBack: () -> Unit,
     onProceedToCardPayment: (request: CardChargeRequest, entregado: () -> Unit, noSalio: () -> Unit) -> Unit,
-    /** hz:80ad6cb1:D2 (Codex c-r6 #1/#3): `true` si el sistema de pagos ya está listo; si no, «Tarjeta» espera [prepararTerminal] ANTES de revisar. */
+    /**
+     * hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): `true` si el sistema de pagos ya está listo. Si no, «Tarjeta» no espera
+     * ni revisa la cuenta: avisa y deja que [prepararTerminal] lo prepare en segundo plano; la cajera vuelve a tocar.
+     */
     terminalLista: () -> Boolean = { true },
     prepararTerminal: suspend () -> Boolean = { true },
     onPaymentFinished: () -> Unit,
@@ -249,6 +253,11 @@ fun TableCheckoutScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     // hz:80ad6cb1:D2 (dirección B): «Tarjeta» revisa la cuenta antes de salir; si la pantalla se va mientras, no navega.
     val alcanceDeLaPantalla = rememberCoroutineScope()
+    // Una sola preparación del sistema de pagos a la vez, aunque la cajera toque «Tarjeta» varias veces.
+    val preparacion = remember { mutableStateOf<Job?>(null) }
+    val prepararEnSegundoPlano = {
+        if (preparacion.value?.isActive != true) preparacion.value = alcanceDeLaPantalla.launch { prepararTerminal() }
+    }
     val ciclo = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.notice) {
         state.notice?.let {
@@ -295,11 +304,15 @@ fun TableCheckoutScreen(
         onPayCard = {
             // D9: null = ya hay un cobro en curso, o la cuenta no se pudo confirmar (la pantalla dice por qué); el toque no sale.
             alcanceDeLaPantalla.launch {
-                viewModel.prepararCobroConTarjeta(
-                    chargeableAmount,
-                    restanteDeLaPantalla = restanteDelBoton,
-                    prepararTerminal = prepararTerminal.takeUnless { terminalLista() },
-                )?.let { request ->
+                val lista = terminalLista()
+                if (!lista) prepararEnSegundoPlano()
+                viewModel.prepararCobroConTarjeta(chargeableAmount, restanteDeLaPantalla = restanteDelBoton, terminalLista = lista)?.let { request ->
+                    // hz:80ad6cb1:D2 (Codex c-r7 #4): el sistema de pagos se cayó mientras se revisaba (una renovación de Blumon): no sale, y lo dice.
+                    if (!terminalLista()) {
+                        viewModel.sistemaDePagosNoListo()
+                        prepararEnSegundoPlano()
+                        return@let
+                    }
                     // hz:80ad6cb1:D2 (Codex c-r4 #8): si la app se fue al fondo mientras se revisaba, no se abre «Método de Pago» a
                     // escondidas con una revisión que, al volver, puede ser vieja: la cajera vuelve a tocar «Tarjeta».
                     if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED)) {

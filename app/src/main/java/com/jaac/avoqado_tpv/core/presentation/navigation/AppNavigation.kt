@@ -1907,18 +1907,20 @@ fun AppNavigation(
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
-                // hz:80ad6cb1:D2 (Codex c-r6 #1/#3): la espera a la PAX va ANTES de revisar la cuenta (la pide la pantalla a la vista
-                // modelo), así lo que cambie mientras se prepara entra a la revisión; aquí ya no se espera.
+                // hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): «Tarjeta» no espera al sistema de pagos de la PAX. Si no
+                // está listo, la pantalla avisa y lo prepara en segundo plano (sin el aviso «Preparando…», que ya lo dice ella).
                 terminalLista = { !BuildConfig.ENABLE_PAX_SDK || initializationManager.isInitialized.value },
-                prepararTerminal = { awaitPaxPaymentReady(context, initializationManager, "Table checkout card payment") },
+                prepararTerminal = {
+                    awaitPaxPaymentReady(context, initializationManager, "Table checkout card payment", showPreparingToast = false)
+                },
                 onProceedToCardPayment = { request, entregado, noSalio ->
                     run {
                         // D9 (Codex r1 #1): la casilla de propina sólo se vacía si «Cobrar» de verdad recibió la
                         // solicitud. Si la terminal no estaba lista (o algo corta esto), la propina se queda escrita.
                         var salio = false
                         try {
-                            // hz:80ad6cb1:D2 (Codex c-r5 #4, c-r6 #1): sólo con la terminal lista y «Cobrar mesa» al frente; si el
-                            // sistema de pagos se cayó justo después de revisar, el siguiente toque vuelve a esperarlo.
+                            // hz:80ad6cb1:D2 (Codex c-r5 #4, c-r7 #4): sólo con la terminal lista y «Cobrar mesa» al frente (la pantalla
+                            // ya avisó si el sistema de pagos se cayó al revisar; esto es el último candado, en el mismo instante).
                             if ((BuildConfig.ENABLE_PAX_SDK && !initializationManager.isInitialized.value) ||
                                 navController.currentBackStackEntry != entradaDeCobrar ||
                                 !entradaDeCobrar.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)

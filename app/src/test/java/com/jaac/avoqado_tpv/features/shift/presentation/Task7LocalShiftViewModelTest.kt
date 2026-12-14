@@ -341,6 +341,43 @@ class Task7LocalShiftViewModelTest {
         assertThat(vm.localReview.value?.cashEligible).containsExactly(5L)
     }
 
+    private fun reembolso(key: String, permanent: Boolean, lastError: String?) =
+        mockk<com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund> {
+            every { idempotencyKey } returns key
+            every { this@mockk.permanent } returns permanent
+            every { this@mockk.lastError } returns lastError
+            every { amount } returns BigDecimal("10.00")
+        }
+
+    /** hz:876d904b:D1 · En la caja nueva el cierre se revisa en «Registros de esta caja»: ahí la cajera lee por qué se rechazó. */
+    @Test fun `el renglon de un reembolso rechazado dice la razon del servidor y uno en camino el texto de siempre`() = runTest {
+        val page = LocalShiftObligationPage(2, listOf(obligation("REFUND", "refundA"), obligation("REFUND", "refundB")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", page) } returns emptySet()
+        coEvery { refunds.blockingForVenue("venue") } returns listOf(
+            reembolso("refundA", permanent = true, lastError = "No se pudo anotar el reembolso de \$10.00: de este cobro sólo " +
+                "quedan \$9.00 por reembolsar, porque otro reembolso se registró antes. Avoqado ya abrió un caso para revisarlo con tu gerente"),
+            reembolso("refundB", permanent = false, lastError = "timeout"),
+            reembolso("deOtraPagina", permanent = true, lastError = "x"))
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        val textos = vm.localReview.value?.refundRejections.orEmpty()
+        assertThat(textos.keys).containsExactly("refundA")
+        assertThat(textos.getValue("refundA")).startsWith("Reembolso de \$10.00 rechazado. El servidor rechazó el registro: No se pudo anotar")
+        assertThat(textos.getValue("refundA")).contains("NO lo repitas")
+        assertThat(textos.getValue("refundA")).doesNotContain("conciliarlo a mano")
+    }
+
+    @Test fun `si no se pueden leer los reembolsos la lista sale igual con el texto de siempre`() = runTest {
+        val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", page) } returns emptySet()
+        coEvery { refunds.blockingForVenue("venue") } throws IllegalStateException("room")
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.localReview.value?.page?.total).isEqualTo(1)
+        assertThat(vm.localReview.value?.refundRejections).isEmpty()
+        assertThat(vm.localReview.value?.error).isNull()
+    }
+
     @Test fun `local cash review checks current permission and preserves pending on denial`() = runTest {
         val page = LocalShiftObligationPage(1, listOf(obligation("PAYMENT", "5")), 0)
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page

@@ -238,6 +238,11 @@ internal fun textoDelPendienteDelCierre(owner: String): String = when (owner) {
     else -> "Pago pendiente de registro o revisión"
 }
 
+/** hz:876d904b:D1 · El renglón de un reembolso que el SERVIDOR rechazó: cuánto, por qué y que NO se repita. */
+internal fun textoDelReembolsoEnElCierre(rechazado: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund): String =
+    "Reembolso de $${rechazado.amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()} rechazado. " +
+        textoDelReembolsoRechazado(rechazado.lastError)
+
 @Composable
 fun LocalCajaReviewDialog(review: LocalCajaReview, onDismiss: () -> Unit, onPage: (Int) -> Unit,
     onCash: (Long) -> Unit, onCrypto: (String) -> Unit, onRetry: () -> Unit) {
@@ -246,7 +251,7 @@ fun LocalCajaReviewDialog(review: LocalCajaReview, onDismiss: () -> Unit, onPage
             item { Text(if (review.busy) "Consultando…" else review.page?.let { "${it.total} registros que el cierre espera" } ?: "Lista pendiente de confirmar") }
             review.error?.let { item { Text(it) } }
             review.page?.rows?.forEach { row -> item(key = "${row.owner}:${row.ownerId}") {
-                Text(textoDelPendienteDelCierre(row.owner))
+                Text(review.refundRejections[row.ownerId].takeIf { row.owner == "REFUND" } ?: textoDelPendienteDelCierre(row.owner))
                 Text("Folio: ${row.ownerId}", style = MaterialTheme.typography.bodySmall)
                 if (row.owner == "PAYMENT" && row.ownerId.toLongOrNull()?.let { it in review.cashEligible } == true)
                     TextButton(enabled = !review.busy, onClick = { row.ownerId.toLongOrNull()?.let(onCash) }) { Text("Efectivo: ya lo revisé") }

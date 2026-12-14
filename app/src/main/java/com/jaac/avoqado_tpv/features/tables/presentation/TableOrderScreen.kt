@@ -115,6 +115,7 @@ fun TableOrderScreen(
     val readOnlyForPayment by viewModel.readOnlyForPayment.collectAsStateWithLifecycle()
     val lockOwnerName by viewModel.lockOwnerName.collectAsStateWithLifecycle()
     val saldoSinRed by viewModel.saldoSinRed.collectAsStateWithLifecycle()
+    val efectivoPorConfirmar by viewModel.efectivoPorConfirmar.collectAsStateWithLifecycle()
     val cuentaAparte by viewModel.cuentaAparte.collectAsStateWithLifecycle()
     val abriendoCuentaAparte by viewModel.abriendoCuentaAparte.collectAsStateWithLifecycle()
     // hz:80ad6cb1:D2: al regresar de «Cobrar» (y sólo de ahí), la cuenta se relee: el descuento puesto ahí sale aquí y en «Pagar».
@@ -278,6 +279,7 @@ fun TableOrderScreen(
         readOnlyForPayment = readOnlyForPayment,
         lockOwnerName = lockOwnerName,
         saldoSinRed = saldoSinRed,
+        efectivoPorConfirmar = efectivoPorConfirmar,
         cuentaAparte = cuentaAparte,
         abriendoCuentaAparte = abriendoCuentaAparte,
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
@@ -444,6 +446,8 @@ private fun TableOrderScreenContent(
     lockOwnerName: String?,
     /** D86: saldo de una mesa que esta terminal abrió sin red (`null` si no es provisional). */
     saldoSinRed: SaldoSinRed? = null,
+    /** hz:80ad6cb1:D2 (paso B): ver [TableOrderViewModel.efectivoPorConfirmar]. */
+    efectivoPorConfirmar: BigDecimal = BigDecimal.ZERO,
     /** D16: la ronda de esta terminal que cayó en una cuenta aparte de la mesa (`null` si no hay). */
     cuentaAparte: AvisoDeCuentaAparte? = null,
     abriendoCuentaAparte: Boolean = false,
@@ -555,7 +559,12 @@ private fun TableOrderScreenContent(
                 sendTakingLong = sendTakingLong,
                 readOnly = readOnly,
                 canCheckout = canCheckout,
-                checkTotal = montoDePagar(isProvisional = session.isProvisional, check = check, saldoProvisional = saldoProvisional),
+                checkTotal = montoDePagar(
+                    isProvisional = session.isProvisional,
+                    check = check,
+                    saldoProvisional = saldoProvisional,
+                    porConfirmar = efectivoPorConfirmar,
+                ),
                 motivoSinPagar = motivoSinPagar,
                 onAddProducts = onAddProducts,
                 onSendRound = onSendRound,
@@ -631,8 +640,10 @@ private fun TableOrderScreenContent(
                         item(key = "resumen") {
                             CheckSummaryCard(
                                 check = cuenta,
-                                remaining = montoDePagar(isProvisional = false, check = cuenta, saldoProvisional = null) ?: cuenta.total,
+                                remaining = montoDePagar(isProvisional = false, check = cuenta, saldoProvisional = null, porConfirmar = efectivoPorConfirmar)
+                                    ?: cuenta.total,
                                 conQuitar = false,
+                                porConfirmar = efectivoPorConfirmar,
                             )
                         }
                     }
@@ -1143,9 +1154,15 @@ internal fun splitBySeatEnabled(readOnly: Boolean, hasSentItems: Boolean, check:
  * (`TableCheckoutViewModel.loadCheck`: `amountLeft ?: total`). Antes era el TOTAL de la cuenta: una mesa de $118 con un abono
  * de $40 decía $78 sin red (saldo sin red, D86) y $118 con red. Una mesa abierta sin red AQUÍ sigue con su saldo sin red.
  */
-internal fun montoDePagar(isProvisional: Boolean, check: OrderDetail?, saldoProvisional: BigDecimal?): BigDecimal? =
+internal fun montoDePagar(
+    isProvisional: Boolean,
+    check: OrderDetail?,
+    saldoProvisional: BigDecimal?,
+    /** hz:80ad6cb1:D2 (paso B): el efectivo de esta terminal que la cuenta todavía no cuenta (el de una mesa abierta aquí ya va en su saldo). */
+    porConfirmar: BigDecimal = BigDecimal.ZERO,
+): BigDecimal? =
     // hz:80ad6cb1:D2 (Codex r1 #2): el mismo saldo que «Cobrar»: una cuenta anulada o cobrada en otro aparato ya no debe nada.
-    if (isProvisional) saldoProvisional else check?.let(::saldoDeLaCuenta)
+    if (isProvisional) saldoProvisional else check?.let { (saldoDeLaCuenta(it) - porConfirmar).max(BigDecimal.ZERO) }
 
 /**
  * hz:80ad6cb1:D2: la cuenta cuyo desglose (Subtotal, descuentos, cargos, Total) enseña «Ver cuenta». Sólo una del SERVIDOR, viva y con

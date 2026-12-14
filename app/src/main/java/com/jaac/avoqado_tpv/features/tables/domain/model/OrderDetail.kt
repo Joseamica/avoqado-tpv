@@ -100,6 +100,42 @@ data class OrderDetail(
     val orderDiscounts: List<OrderDiscountLine> = emptyList(),
     /** Desglose de cobros por servicio — SUMAN, no confundir con propina. Solo en `getOrder` (GET). */
     val serviceCharges: List<OrderServiceChargeLine> = emptyList(),
+    /**
+     * hz:80ad6cb1:D2 (paso B): la tarjeta de la cuenta armada por el SERVIDOR (`tarjetaDeLaCuenta.ts`), con lo que de verdad rebaja o
+     * suma cada renglón; siempre cuadra. `null` con un SERVIDOR viejo, una cuenta de otro sistema o filas que no explican la cabecera:
+     * la tarjeta se arma como antes. Sólo en `getOrder` (GET).
+     */
+    val tarjeta: TarjetaDeLaCuenta? = null,
+)
+
+/** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
+data class TarjetaDeLaCuenta(
+    val estado: String = "ABIERTA",
+    /** false = las filas no explican la cuenta: sin renglones, sólo los totales (Codex b-r3 #4). */
+    val desglose: Boolean = true,
+    val renglones: List<RenglonDeLaTarjeta> = emptyList(),
+    val total: BigDecimal = BigDecimal.ZERO,
+    val pagado: BigDecimal = BigDecimal.ZERO,
+    val enCurso: BigDecimal = BigDecimal.ZERO,
+    val restante: BigDecimal = BigDecimal.ZERO,
+    /**
+     * hz:80ad6cb1:D2 (Codex c-plan-b #1): las cuentas de las que nació ésta por rondas tardías. El SERVIDOR manda aquí el efectivo sin
+     * red de ellas, así que su efectivo propio sin subir también es de esta cuenta. `null` con un SERVIDOR que no lo manda.
+     */
+    val origenes: List<String>? = null,
+    /** hz:80ad6cb1:D2 (Codex c-r4 #5): el aparato que abrió esta cuenta aparte; [origenes] sólo es de esta terminal si es ella. */
+    val aparatoDeOrigen: String? = null,
+    /** hz:80ad6cb1:D2 (Codex c-r4 #6): el SERVIDOR no pudo leer [origenes]: esta cuenta no se cobra con tarjeta. */
+    val origenesIncompletos: Boolean = false,
+)
+
+/** hz:80ad6cb1:D2: un renglón de la tarjeta. `tipo` = SUBTOTAL · DESCUENTO · CARGO · IVA · PROPINA; `id` = la fila (null si va agrupado). */
+data class RenglonDeLaTarjeta(
+    val tipo: String = "",
+    val id: String? = null,
+    val etiqueta: String = "",
+    /** Negativo en los descuentos. */
+    val importe: BigDecimal = BigDecimal.ZERO,
 )
 
 /** Espejo de `{id, name, amount}` — `OrderDiscount` seleccionado por `order.tpv.service.ts::getOrder`. */
@@ -176,4 +212,8 @@ data class OrderDetailPayment(
     val method: String = "",
     val status: String = "",
     val splitType: String? = null,
+    /** hz:80ad6cb1:D2: la llave del cobro (la de un efectivo de la cola = el id de su intent); null en SERVIDORES viejos. */
+    val idempotencyKey: String? = null,
+    /** hz:80ad6cb1:D2: `REGULAR`, `REFUND`…; null en SERVIDORES viejos. */
+    val type: String? = null,
 )

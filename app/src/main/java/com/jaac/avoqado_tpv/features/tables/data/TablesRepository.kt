@@ -615,6 +615,7 @@ class TablesRepository @Inject constructor(
                         paymentId = result?.stringOrNull("paymentId"),
                         orderNumber = result?.stringOrNull("orderNumber"),
                         queued = false,
+                        intentId = intentId,
                         // 🧾 `applyPayCash` (sync.mobile.service.ts) YA regresa
                         // `digitalReceipt: { accessKey, receiptUrl, autofacturaAvailable }`
                         // en el ack — el mismo shape que usan avoqado-android/ios. Antes de
@@ -636,7 +637,8 @@ class TablesRepository @Inject constructor(
             )
             // Sin red, o un intent anterior cortó en RETRY: sigue PENDING, se verá como "guardado" — NUNCA como error (regla de oro
             // offline). Un RETRY propio tampoco es la última palabra.
-            SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(PayCashOutcome(paymentId = null, orderNumber = null, queued = true))
+            SyncOutbox.DesenlaceDelIntent.EnEspera ->
+                Result.success(PayCashOutcome(paymentId = null, orderNumber = null, queued = true, intentId = intentId))
             is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
                 Timber.e("❌ [Tables] Cobro en efectivo %s sin desenlace conocido: %s", intentId, desenlace.motivo)
                 Result.failure(PayCashSinConfirmarException())
@@ -1758,6 +1760,8 @@ class TablesRepository @Inject constructor(
         val queued: Boolean,
         val receiptUrl: String? = null,
         val autofacturaAvailable: Boolean = false,
+        /** hz:80ad6cb1:D2: el intent de la cola (= la llave del `Payment`): la cuenta que ya se ve quizá no lo trae. */
+        val intentId: String? = null,
     )
 
     /**

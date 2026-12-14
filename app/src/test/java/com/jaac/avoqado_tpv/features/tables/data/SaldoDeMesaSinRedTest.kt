@@ -135,4 +135,59 @@ class SaldoDeMesaSinRedTest {
         assertThat(idsLocalesDe("orden-1", listOf(confirmada, otra))).containsExactly(cuenta)
         assertThat(aperturaConfirmadaDe(cuenta, listOf(confirmada, otra))?.orderId).isEqualTo("orden-1")
     }
+
+    // region — hz:80ad6cb1:D2 (dirección A, founder 14-dic): la regla única de «Tarjeta»
+
+    private val subiendo = DineroPropio(llave = "k1", estado = "PENDING", quieta = false)
+    private val revisado = DineroPropio(llave = "k2", estado = "FAILED·true·true·false", quieta = true)
+    private fun pago(llave: String, status: String = "COMPLETED", type: String? = "REGULAR") =
+        com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment(idempotencyKey = llave, status = status, type = type)
+
+    @Test
+    fun lo_que_sigue_subiendo_frena_salvo_que_la_lectura_traiga_su_llave() {
+        val foto = mapOf("c1" to subiendo)
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), listOf(pago("k1")))).isFalse()
+        // Un reembolso o un cobro no completado con esa llave no cuenta como traído.
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), listOf(pago("k1", type = "REFUND")))).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), listOf(pago("k1", status = "PENDING")))).isTrue()
+    }
+
+    @Test
+    fun lo_que_ya_estaba_quieto_y_nadie_toco_no_frena() {
+        val foto = mapOf("pago:7" to revisado, "libreta:a1" to DineroPropio(llave = null, estado = "HECHO", quieta = true))
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), emptyList())).isFalse()
+        // Quieto que se borró mientras tanto (un cobro subido que la cola limpia): tampoco.
+        assertThat(laLecturaNoTraeDineroPropio(foto, emptyMap(), emptySet(), emptyList())).isFalse()
+    }
+
+    /** Codex c-r5 #1: un cobro con tarjeta «Revisado» que se reintenta a mano y sube mientras viaja la lectura, que todavía no lo trae. */
+    @Test
+    fun lo_revisado_que_se_reintenta_mientras_se_lee_frena() {
+        val antes = mapOf("pago:7" to revisado)
+        val despues = mapOf("pago:7" to revisado.copy(estado = "SUCCESS·true·true·false"))
+        assertThat(laLecturaNoTraeDineroPropio(antes, despues, setOf("pago:7"), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(antes, despues, setOf("pago:7"), listOf(pago("k2")))).isFalse()
+        // Aunque la fila se vea igual, si el reloj la vio salir de la cola mientras se leía, se compara por su llave.
+        assertThat(laLecturaNoTraeDineroPropio(antes, antes, setOf("pago:7"), emptyList())).isTrue()
+    }
+
+    @Test
+    fun lo_que_aparece_durante_la_lectura_frena_y_sin_llave_siempre() {
+        val nueva = mapOf("c9" to subiendo.copy(llave = "k9"))
+        assertThat(laLecturaNoTraeDineroPropio(emptyMap(), nueva, emptySet(), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(emptyMap(), nueva, emptySet(), listOf(pago("k9")))).isFalse()
+        // Un intento de la libreta que aparta dinero no trae llave: frena mientras aparte.
+        val enLaLibreta = mapOf("libreta:a2" to DineroPropio(llave = null, estado = "CERCA", quieta = false))
+        assertThat(laLecturaNoTraeDineroPropio(enLaLibreta, enLaLibreta, emptySet(), listOf(pago("k9")))).isTrue()
+    }
+
+    @Test
+    fun lo_que_subia_y_desaparece_mientras_se_lee_se_compara_por_su_llave() {
+        val antes = mapOf("c1" to subiendo)
+        assertThat(laLecturaNoTraeDineroPropio(antes, emptyMap(), setOf("c1"), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(antes, emptyMap(), setOf("c1"), listOf(pago("k1")))).isFalse()
+    }
+
+    // endregion
 }

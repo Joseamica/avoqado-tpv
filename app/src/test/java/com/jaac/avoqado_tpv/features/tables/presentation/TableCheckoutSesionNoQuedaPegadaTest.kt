@@ -44,6 +44,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
+    private val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     /** hz:f0b1dac7:D1: la caja está abierta y confirmada (el cierre en $0.00 la revisa). */
     private val caja = mockk<com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository> {
@@ -64,7 +65,9 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns MutableStateFlow(0)
+        every { syncOutbox.reloj } returns reloj
         coEvery { dineroDeTarjeta.motivo(any(), any()) } returns null
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta(any()) } returns emptyMap()
     }
 
     @After

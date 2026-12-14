@@ -891,10 +891,9 @@ class TableCheckoutViewModel @Inject constructor(
             // Codex c-r4 #3: el cierre en $0.00 no cobra artículos: en «Por artículo» sin nada elegido, se rechazaba siempre.
             mismaCuentaParaCerrar && (cierre || laSeleccionSigue(s, detalle, saldo, amount))
         ) {
-            // Codex c-r5 #5: el mismo saldo con otros renglones (los traía la lectura de fondo que «Tarjeta» canceló): se pintan y sigue.
-            if (tarjeta && (detalle.renglones() != s.check?.renglones() || detalle.paidItemIds.toSet() != s.check?.paidItemIds?.toSet())) {
-                pintarLaLecturaDelCobro(detalle, saldo, sello)
-            }
+            // Codex c-r5 #5 y c-r6 #4: el mismo saldo con otra cuenta (otros renglones, otro descuento; la traía la lectura de fondo que
+            // «Tarjeta» canceló): se pinta y sigue.
+            if (tarjeta && detalle != s.check) pintarLaLecturaDelCobro(detalle, saldo, sello)
             return null
         }
         pintarLaLecturaDelCobro(detalle, saldo, sello)
@@ -1121,28 +1120,40 @@ class TableCheckoutViewModel @Inject constructor(
      * tarjeta ya necesita la red. Mientras, el botón enseña su carga ([TableCheckoutState.isHandingOffToCard]). Quien llama lo hace desde
      * el alcance de su pantalla: si la pantalla se va, la revisión se cancela y no navega.
      */
-    suspend fun prepararCobroConTarjeta(amount: BigDecimal, restanteDeLaPantalla: BigDecimal? = null): CardChargeRequest? {
-        // D49 (Codex r2 #2): lo mismo que el efectivo: no sale una tarjeta con el importe de un saldo anterior.
-        if (botonViejo(restanteDeLaPantalla)) return null
-        val s = _state.value
-        // D90: se revalida al tocar, no sólo al pintar el botón (un toque que llegó en el cuadro anterior a la gris).
-        // D9 (encargo 49276c): tras entregar una tarjeta, no sale otra con el saldo de antes de releer.
-        if (s.isProcessingCash || s.isHandingOffToCard || s.saldoPorConfirmar || !s.cardPaymentEnabled) return null
-        // D92: con un descuento o cargo en camino, o la cuenta por confirmar, no sale con el importe de antes (ya va en lo de arriba).
-        if (s.pendienteSinSubir != null || s.cambiosEnCamino > 0) return null
-        val session = tableSession.current() ?: return null
-        val vId = venueId ?: return null
-        val restanteMostrado = s.remaining
-        val epocaAlTocar = tableSession.epoch
-        // Codex c-plan-b #5: importe, división, artículos y propina salen de la MISMA foto: la del toque.
-        val alTocar = buildPaymentPayload(amount)
-        val importeAlTocar = chargeableAmount(s)
+    suspend fun prepararCobroConTarjeta(
+        amount: BigDecimal,
+        restanteDeLaPantalla: BigDecimal? = null,
+        /**
+         * hz:80ad6cb1:D2 (Codex c-r6 #1/#3): la espera a que el sistema de pagos de la PAX esté listo, si no lo estaba al tocar. Va ANTES
+         * de revisar la cuenta: un abono que se registra o la propina que se corrige mientras tanto entran a la revisión.
+         */
+        prepararTerminal: (suspend () -> Boolean)? = null,
+    ): CardChargeRequest? {
+        if (!puedeSalirLaTarjeta(restanteDeLaPantalla, _state.value.isHandingOffToCard)) return null
         _state.update { it.copy(isHandingOffToCard = true, errorMessage = null, avisoDelCobro = null) }
         var solicitud: CardChargeRequest? = null
-        // Codex c-r4 #7: si la tarjeta no sale, la lectura que se canceló se vuelve a pedir (su cambio de la cola sigue ahí).
-        val cancelo = lecturasDeFondo.children.any { it.isActive }
-        lecturasDeFondo.children.forEach { it.cancel() }
+        var cancelo = false
         try {
+            if (prepararTerminal != null) {
+                if (!prepararTerminal()) return null
+                // Lo que pasó mientras se preparaba: otra lectura, un cobro, la cajera cambió lo que se cobra.
+                if (!puedeSalirLaTarjeta(restanteDeLaPantalla, false)) return null
+                if (chargeableAmount().enCentavos() != amount.enCentavos()) {
+                    _state.update { it.copy(avisoDelCobro = SELECCION_CAMBIO) }
+                    return null
+                }
+            }
+            val s = _state.value
+            val session = tableSession.current() ?: return null
+            val vId = venueId ?: return null
+            val restanteMostrado = s.remaining
+            val epocaAlTocar = tableSession.epoch
+            // Codex c-plan-b #5: importe, división, artículos y propina salen de la MISMA foto: la del toque.
+            val alTocar = buildPaymentPayload(amount)
+            val importeAlTocar = chargeableAmount(s)
+            // Codex c-r4 #7: si la tarjeta no sale, la lectura que se canceló se vuelve a pedir (su cambio de la cola sigue ahí).
+            cancelo = lecturasDeFondo.children.any { it.isActive }
+            lecturasDeFondo.children.forEach { it.cancel() }
             // Codex c-plan-b #6: el tope cuenta desde el toque, también la espera de turno detrás de otra lectura de la cuenta.
             val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
                 fila.withLock { solicitud = revisarLaTarjeta(vId, session, amount, restanteMostrado, epocaAlTocar, alTocar, importeAlTocar) }
@@ -1153,6 +1164,18 @@ class TableCheckoutViewModel @Inject constructor(
             if (solicitud == null && cancelo) cargar(reproducir = false)
         }
         return solicitud
+    }
+
+    /** Lo que deja salir «Tarjeta» al tocarla (y otra vez tras preparar la terminal). [enCurso] = ya hay una tarjeta abriéndose. */
+    private fun puedeSalirLaTarjeta(restanteDeLaPantalla: BigDecimal?, enCurso: Boolean): Boolean {
+        // D49 (Codex r2 #2): lo mismo que el efectivo: no sale una tarjeta con el importe de un saldo anterior.
+        if (botonViejo(restanteDeLaPantalla)) return false
+        val s = _state.value
+        // D90: se revalida al tocar, no sólo al pintar el botón (un toque que llegó en el cuadro anterior a la gris).
+        // D9 (encargo 49276c): tras entregar una tarjeta, no sale otra con el saldo de antes de releer.
+        if (s.isProcessingCash || enCurso || s.saldoPorConfirmar || !s.cardPaymentEnabled) return false
+        // D92: con un descuento o cargo en camino, o la cuenta por confirmar, no sale con el importe de antes (ya va en lo de arriba).
+        return s.pendienteSinSubir == null && s.cambiosEnCamino == 0
     }
 
     /** Lo que revisa «Tarjeta» dentro de la [fila] (ver [prepararCobroConTarjeta]). `null` = no sale, con su aviso ya puesto. */

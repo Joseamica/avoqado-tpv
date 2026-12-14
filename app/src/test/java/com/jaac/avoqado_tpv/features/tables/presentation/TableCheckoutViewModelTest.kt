@@ -30,6 +30,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
 import io.mockk.clearMocks
@@ -3260,6 +3261,79 @@ class TableCheckoutViewModelTest {
 
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
         assertThat(viewModel.state.value.check?.items?.map { it.id }).containsExactly("i2")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r6 #1: mientras la PAX prepara su sistema de pagos, se registra un abono de $50 en el SERVIDOR. La revisión va DESPUÉS de
+     * esa espera: «Método de Pago» no abre por $115 cuando faltan $65.
+     */
+    @Test
+    fun D2_lo_que_entra_mientras_se_prepara_la_terminal_entra_a_la_revision() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var abonoRegistrado = false
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (abonoRegistrado) cuentaD2("65.00") else cuentaD2() }
+        val viewModel = createViewModel()
+
+        val solicitud = viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), prepararTerminal = { abonoRegistrado = true; true })
+
+        assertThat(solicitud).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).contains("65.00")
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r6 #3: la cajera corrige la propina de $20 a $30 mientras la PAX se prepara: el cobro lleva los $30. */
+    @Test
+    fun D2_la_propina_corregida_mientras_se_prepara_la_terminal_es_la_que_se_cobra() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
+
+        val solicitud = viewModel.prepararCobroConTarjeta(
+            BigDecimal("115.00"),
+            prepararTerminal = { viewModel.setTip(BigDecimal("30.00")); true },
+        )
+
+        assertThat(solicitud?.propinaEnCentavos).isEqualTo(3000L)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Si el sistema de pagos no quedó listo, no se lee la cuenta ni sale la tarjeta; el botón vuelve a quedar libre. */
+    @Test
+    fun D2_si_la_terminal_no_queda_lista_no_sale_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas++; cuentaD2() }
+        val viewModel = createViewModel()
+        val alAbrir = lecturas
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), prepararTerminal = { false })).isNull()
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        assertThat(lecturas).isEqualTo(alAbrir)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r6 #4: el GERENTE cambia, desde otra caja, un descuento de $15 por otro de $15: mismos artículos, mismo saldo. La lectura
+     * del toque se pinta: «Cobrar» no se queda con el descuento viejo y su «Quitar».
+     */
+    @Test
+    fun D2_la_lectura_del_toque_con_otro_descuento_se_pinta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val antes = cuentaD2().getOrThrow().copy(orderDiscounts = listOf(OrderDiscountLine(id = "d1", name = "Viejo", amount = BigDecimal("15.00"))))
+        val ahora = antes.copy(orderDiscounts = listOf(OrderDiscountLine(id = "d2", name = "Nuevo", amount = BigDecimal("15.00"))))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(Result.success(antes), Result.success(ahora))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.check?.orderDiscounts?.map { it.id }).containsExactly("d1")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        assertThat(viewModel.state.value.check?.orderDiscounts?.map { it.id }).containsExactly("d2")
         viewModel.viewModelScope.cancel()
     }
 

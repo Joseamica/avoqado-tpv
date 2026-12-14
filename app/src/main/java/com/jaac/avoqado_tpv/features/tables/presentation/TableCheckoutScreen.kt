@@ -120,6 +120,9 @@ import java.math.RoundingMode
 fun TableCheckoutScreen(
     onNavigateBack: () -> Unit,
     onProceedToCardPayment: (request: CardChargeRequest, entregado: () -> Unit, noSalio: () -> Unit) -> Unit,
+    /** hz:80ad6cb1:D2 (Codex c-r6 #1/#3): `true` si el sistema de pagos ya está listo; si no, «Tarjeta» espera [prepararTerminal] ANTES de revisar. */
+    terminalLista: () -> Boolean = { true },
+    prepararTerminal: suspend () -> Boolean = { true },
     onPaymentFinished: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: TableCheckoutViewModel = hiltViewModel(),
@@ -292,7 +295,11 @@ fun TableCheckoutScreen(
         onPayCard = {
             // D9: null = ya hay un cobro en curso, o la cuenta no se pudo confirmar (la pantalla dice por qué); el toque no sale.
             alcanceDeLaPantalla.launch {
-                viewModel.prepararCobroConTarjeta(chargeableAmount, restanteDeLaPantalla = restanteDelBoton)?.let { request ->
+                viewModel.prepararCobroConTarjeta(
+                    chargeableAmount,
+                    restanteDeLaPantalla = restanteDelBoton,
+                    prepararTerminal = prepararTerminal.takeUnless { terminalLista() },
+                )?.let { request ->
                     // hz:80ad6cb1:D2 (Codex c-r4 #8): si la app se fue al fondo mientras se revisaba, no se abre «Método de Pago» a
                     // escondidas con una revisión que, al volver, puede ser vieja: la cajera vuelve a tocar «Tarjeta».
                     if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED)) {

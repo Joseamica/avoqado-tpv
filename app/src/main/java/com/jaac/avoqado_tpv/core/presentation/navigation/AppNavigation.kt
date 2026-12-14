@@ -1903,26 +1903,27 @@ fun AppNavigation(
         // los dos composables de arriba (Payment/AngelPayPayment) distinguir
         // este cobro y liberar la mesa correcta al terminar.
         composable(NavRoute.TableCheckout.route) { entradaDeCobrar ->
-            val tableCheckoutScope = rememberCoroutineScope()
             TableCheckoutScreen(
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
+                // hz:80ad6cb1:D2 (Codex c-r6 #1/#3): la espera a la PAX va ANTES de revisar la cuenta (la pide la pantalla a la vista
+                // modelo), así lo que cambie mientras se prepara entra a la revisión; aquí ya no se espera.
+                terminalLista = { !BuildConfig.ENABLE_PAX_SDK || initializationManager.isInitialized.value },
+                prepararTerminal = { awaitPaxPaymentReady(context, initializationManager, "Table checkout card payment") },
                 onProceedToCardPayment = { request, entregado, noSalio ->
-                    tableCheckoutScope.launch {
+                    run {
                         // D9 (Codex r1 #1): la casilla de propina sólo se vacía si «Cobrar» de verdad recibió la
                         // solicitud. Si la terminal no estaba lista (o algo corta esto), la propina se queda escrita.
                         var salio = false
                         try {
-                            if (!awaitPaxPaymentReady(context, initializationManager, "Table checkout card payment")) {
-                                return@launch
-                            }
-                            // hz:80ad6cb1:D2 (Codex c-r5 #4): mientras la PAX se preparaba, «Cobrar mesa» pudo dejar el frente (atrás,
-                            // otra pantalla encima): la tarjeta ya no sale y la propina se queda escrita.
-                            if (navController.currentBackStackEntry != entradaDeCobrar ||
+                            // hz:80ad6cb1:D2 (Codex c-r5 #4, c-r6 #1): sólo con la terminal lista y «Cobrar mesa» al frente; si el
+                            // sistema de pagos se cayó justo después de revisar, el siguiente toque vuelve a esperarlo.
+                            if ((BuildConfig.ENABLE_PAX_SDK && !initializationManager.isInitialized.value) ||
+                                navController.currentBackStackEntry != entradaDeCobrar ||
                                 !entradaDeCobrar.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
                             ) {
-                                return@launch
+                                return@run
                             }
                             entradaDeCobrar.savedStateHandle.apply {
                                 set("initialAmount", request.amount.toPlainString())

@@ -53,15 +53,17 @@ class DineroDeTarjetaDeLaCuenta @Inject constructor(
     /**
      * hz:80ad6cb1:D2 (paso C, Codex c-r5 #1): los intentos de tarjeta de esta cuenta en la libreta, para la foto de «Tarjeta» de Mesas
      * ([laLecturaNoTraeDineroPropio]). No traen la llave con que el SERVIDOR los guarda: sólo pasan si no apartan dinero y no cambiaron
-     * mientras se releía la cuenta. Registrado, cerrado y entregado a la cola son lo mismo aquí: pasar de uno a otro no mueve dinero (el de
-     * la cola lo vigila su fila de la cola de pagos, que sí trae llave). Un fallo SE LANZA.
+     * mientras se releía la cuenta. Sólo importan tres estados: aparta dinero (la cerca de D9), ya registrado (registrado, cerrado o
+     * entregado a la cola, cuyo dinero vigila su fila de la cola de pagos, que sí trae llave) y sin dinero (descartado, o en duda sin nada
+     * que lo aparte). Pasar de uno a otro dentro del mismo no mueve dinero: un intento en duda que el SERVIDOR libera como «no se cobró»
+     * no frena (Codex c-r6 #2). Un fallo SE LANZA.
      */
     suspend fun fotoDeLaLibreta(orderId: String): Map<String, DineroPropio> =
         libreta.intentosDeLaVenta(orderId).associate { intento ->
             val estado = when {
                 intento.cerca -> "CERCA"
                 intento.estado in setOf(STATE_REGISTRADO, STATE_CERRADA, STATE_ENTREGADA_A_COLA) -> "HECHO"
-                else -> intento.estado
+                else -> "SIN_DINERO"
             }
             "libreta:${intento.id}" to DineroPropio(llave = null, estado = estado, quieta = !intento.cerca)
         }

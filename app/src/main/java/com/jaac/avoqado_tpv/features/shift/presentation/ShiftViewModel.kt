@@ -908,7 +908,7 @@ class ShiftViewModel @Inject constructor(
         val llaves = page.rows.filter { it.owner == "REFUND" }.mapTo(HashSet()) { it.ownerId }
         if (llaves.isEmpty()) return emptyMap()
         val filas = try {
-            refundQueueRepository.blockingForVenue(venue)
+            refundQueueRepository.rejectedByKeys(venue, llaves.toList())
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
           catch (error: Exception) { Timber.w(error, "💸 [Shift] No se pudieron leer los reembolsos para Registros de esta caja"); return emptyMap() }
         return filas.filter { it.permanent && it.idempotencyKey in llaves }.associate { it.idempotencyKey to textoDelReembolsoEnElCierre(it) }

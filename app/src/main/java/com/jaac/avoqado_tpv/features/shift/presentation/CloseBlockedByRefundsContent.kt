@@ -191,7 +191,12 @@ private fun previewRefund(key: String, permanent: Boolean) = QueuedRefund(
  * vuelve la frase del gerente, nunca se pierde el aviso de no repetirlo.
  */
 internal fun textoDelReembolsoRechazado(motivo: String?): String {
-    val elMotivo = motivo?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: "sin motivo"
-    val gerente = if (elMotivo.contains("abrió un caso")) "" else " Un gerente debe conciliarlo a mano con esta referencia."
-    return "El servidor rechazó el registro: $elMotivo. El reembolso SÍ se hizo — NO lo repitas.$gerente"
+    // La cola guarda «HTTP 400: <motivo>» cuando el SERVIDOR lo rechazó (SyncOutcome.Permanent); el código es para el log, no para
+    // la cajera. Sin ese prefijo el rechazo nació en la terminal (p. ej. sin cuenta de comerciante): no se le atribuye al servidor.
+    val limpio = motivo?.trim().orEmpty()
+    val delServidor = Regex("^HTTP \\d{3}:").containsMatchIn(limpio)
+    val elMotivo = limpio.replaceFirst(Regex("^HTTP \\d{3}:\\s*"), "").trimEnd('.').ifEmpty { "sin motivo" }
+    val quien = if (delServidor) "El servidor rechazó el registro" else "No se pudo registrar"
+    val gerente = if (delServidor && elMotivo.contains("abrió un caso")) "" else " Un gerente debe conciliarlo a mano con esta referencia."
+    return "$quien: $elMotivo. El reembolso SÍ se hizo — NO lo repitas.$gerente"
 }

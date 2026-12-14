@@ -354,8 +354,8 @@ class Task7LocalShiftViewModelTest {
         val page = LocalShiftObligationPage(2, listOf(obligation("REFUND", "refundA"), obligation("REFUND", "refundB")), 0)
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
         coEvery { repo.efectivoRevisableDelCierre("venue", page) } returns emptySet()
-        coEvery { refunds.blockingForVenue("venue") } returns listOf(
-            reembolso("refundA", permanent = true, lastError = "No se pudo anotar el reembolso de \$10.00: de este cobro sólo " +
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(
+            reembolso("refundA", permanent = true, lastError = "HTTP 400: No se pudo anotar el reembolso de \$10.00: de este cobro sólo " +
                 "quedan \$9.00 por reembolsar, porque otro reembolso se registró antes. Avoqado ya abrió un caso para revisarlo con tu gerente"),
             reembolso("refundB", permanent = false, lastError = "timeout"),
             reembolso("deOtraPagina", permanent = true, lastError = "x"))
@@ -365,13 +365,17 @@ class Task7LocalShiftViewModelTest {
         assertThat(textos.getValue("refundA")).startsWith("Reembolso de \$10.00 rechazado. El servidor rechazó el registro: No se pudo anotar")
         assertThat(textos.getValue("refundA")).contains("NO lo repitas")
         assertThat(textos.getValue("refundA")).doesNotContain("conciliarlo a mano")
+        assertThat(textos.getValue("refundA")).doesNotContain("HTTP 400")
+        // Sólo se leen las llaves de esta página, nunca toda la cola de la sucursal.
+        coVerify { refunds.rejectedByKeys("venue", match { it.toSet() == setOf("refundA", "refundB") }) }
+        coVerify(exactly = 0) { refunds.blockingForVenue(any()) }
     }
 
     @Test fun `si no se pueden leer los reembolsos la lista sale igual con el texto de siempre`() = runTest {
         val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
         coEvery { repo.efectivoRevisableDelCierre("venue", page) } returns emptySet()
-        coEvery { refunds.blockingForVenue("venue") } throws IllegalStateException("room")
+        coEvery { refunds.rejectedByKeys("venue", any()) } throws IllegalStateException("room")
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         assertThat(vm.localReview.value?.page?.total).isEqualTo(1)
         assertThat(vm.localReview.value?.refundRejections).isEmpty()

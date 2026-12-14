@@ -881,16 +881,18 @@ class ShiftViewModel @Inject constructor(
         val staff = secureStorage.getStaffId(); val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
         val owner = LocalCajaReview(sessionId, busy = true)
         _localReview.value = owner
-        fun mismaSesion() = gestosDePantalla.get() == epoch &&
+        fun vigente() = _localReview.value === owner && gestosDePantalla.get() == epoch &&
             secureStorage.getVenueId() == venue && secureStorage.getStaffId() == staff && secureStorage.getToken() == token
-        fun vigente() = _localReview.value === owner && mismaSesion()
+        // Codex r4 #2: si la sesión cambió a media lectura (p. ej. se renovó la credencial) y la ventana sigue siendo ésta, no se queda en
+        // «Consultando…»: vuelve con un aviso y «Actualizar / enviar» habilitado.
+        fun soltar() { if (_localReview.value === owner) _localReview.value = owner.copy(busy = false, error = TEXTO_SESION_CAMBIO_EN_LA_LISTA) }
         viewModelScope.launch {
             try {
                 if (!permissionsRepository.hasPermission("shifts:read")) {
-                    if (vigente()) _localReview.value = owner.copy(busy = false, error = TEXTO_SIN_PERMISO_DE_REVISAR)
+                    if (vigente()) _localReview.value = owner.copy(busy = false, error = TEXTO_SIN_PERMISO_DE_REVISAR) else soltar()
                     return@launch
                 }
-                if (!vigente()) return@launch
+                if (!vigente()) { soltar(); return@launch }
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
@@ -900,17 +902,14 @@ class ShiftViewModel @Inject constructor(
                     PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
                 // hz:876d904b:D2 (Codex r1 #6): sin el motivo tampoco sale «Ya lo vi»; se dice, para que no parezca que no hay salida.
                 val aviso = if (rechazos == null) "No se pudo leer el motivo de un reembolso. Toca «Actualizar / enviar»." else null
-                if (!vigente()) return@launch
-                val lista = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
+                // Codex r3 #2 (y r4 #1): un permiso recién dado llega con «Actualizar / enviar», que vuelve a pedir la lista de permisos
+                // arriba (shifts:read). Preguntarlo aparte en segundo plano ponía en fila dos esperas al SERVIDOR.
+                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
                     puedeLiberarReembolsos = puedeLiberar, busy = false, error = aviso)
-                _localReview.value = lista
-                // Codex r3 #2: un permiso recién dado que la lista guardada aún no trae. Se pregunta DESPUÉS de pintar (la lista no
-                // espera al SERVIDOR) y sólo enciende el botón si la ventana sigue siendo ésta.
-                if (rechazos?.isNotEmpty() == true && !puedeLiberar && permissionsRepository.hasPermission("tpv-shifts:close") &&
-                    _localReview.value === lista && mismaSesion()) _localReview.value = lista.copy(puedeLiberarReembolsos = true)
+                else soltar()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,
-                  error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") }
+                  error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") else soltar() }
         }
     }
 
@@ -1163,6 +1162,7 @@ internal const val TEXTO_SIN_PERMISO_DE_USAR = "Tu puesto no puede cambiar de ca
 internal const val TEXTO_SIN_PERMISO_DE_ABRIR = "Tu puesto no puede abrir la caja. Pide a un cajero, gerente o al dueño que entre y la abra."
 /** D24: lo que dice la pantalla bajo «Abrir caja» cuando el puesto no puede abrirla. */
 internal const val TEXTO_PIN_PARA_ABRIR = "Tu puesto no puede abrir la caja: un cajero, gerente o el dueño pondrá su PIN."
+internal const val TEXTO_SESION_CAMBIO_EN_LA_LISTA = "La sesión cambió mientras se leía la lista. Toca «Actualizar / enviar»."
 internal const val TEXTO_SIN_PERMISO_DE_REVISAR = "Tu puesto no puede revisar la caja. Pide a un cajero, gerente o al dueño que entre y la revise."
 
 // ══════════════════════════════════════════════════════════════════════

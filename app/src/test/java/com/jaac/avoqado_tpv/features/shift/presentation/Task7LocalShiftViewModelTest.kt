@@ -428,51 +428,42 @@ class Task7LocalShiftViewModelTest {
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
         every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
         val vm = vm(); runCurrent()
-        val servidor = CompletableDeferred<Boolean>()
-        coEvery { permissions.hasPermission("tpv-shifts:close") } coAnswers { servidor.await() }
+        clearMocks(permissions, answers = false, recordedCalls = true)  // el arranque de Caja ya preguntó (Codex r3 #1)
         vm.reviewLocalCaja(row.localSessionId); runCurrent()
-        // Codex r2 #2: la lista sale sin esperar al SERVIDOR (se pinta con la última lista guardada).
-        assertThat(vm.localReview.value?.busy).isFalse()
         assertThat(vm.localReview.value?.refundRejections?.keys).containsExactly("refundA")
-        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
-        servidor.complete(false); runCurrent()
+        // Codex r2 #2 y r4 #1: decidirlo no pregunta a la red (la lista ya se leyó con shifts:read).
+        coVerify(exactly = 0) { permissions.hasPermission("tpv-shifts:close") }
         assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
         vm.acknowledgeLocalRefund("refundA"); runCurrent()
         coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
     }
 
-    /** Codex r3 #2: el permiso recién dado, que la lista guardada todavía no trae, enciende el botón cuando el SERVIDOR lo confirma. */
-    @Test fun `el permiso recien dado enciende ya lo vi sin volver a abrir la lista`() = runTest {
+    /** Codex r3 #2: el permiso recién dado llega con «Actualizar / enviar», que vuelve a leer la lista de permisos guardada. */
+    @Test fun `el permiso recien dado aparece al tocar actualizar enviar`() = runTest {
         val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
         coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
         every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
-        val vm = vm(); runCurrent()
-        val servidor = CompletableDeferred<Boolean>()
-        coEvery { permissions.hasPermission("tpv-shifts:close") } coAnswers { servidor.await() }
-        vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
-        servidor.complete(true); runCurrent()
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\ntpv-shifts:close,shifts:read"
+        vm.reviewLocalCaja(row.localSessionId); runCurrent()
         assertThat(vm.localReview.value?.puedeLiberarReembolsos).isTrue()
-        assertThat(vm.localReview.value?.busy).isFalse()
     }
 
-    @Test fun `el permiso que llega tarde no pisa otra lista abierta despues`() = runTest {
+    /** Codex r4 #2: la credencial se renueva mientras se lee la lista (también la recarga tras «Ya lo vi»): no se queda en «Consultando…». */
+    @Test fun `la sesion renovada a media lectura no deja la lista en consultando`() = runTest {
         val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
-        coEvery { repo.obligacionesDelCierreLocal("venue", any(), 0) } returns page
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } answers {
+            every { storage.getToken() } returns "token-renovado"
+            page
+        }
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
-        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
-        every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
-        val vm = vm(); runCurrent()
-        val servidor = CompletableDeferred<Boolean>()
-        coEvery { permissions.hasPermission("tpv-shifts:close") } coAnswers { servidor.await() }
-        vm.reviewLocalCaja(row.localSessionId); runCurrent()
-        coEvery { permissions.hasPermission("tpv-shifts:close") } returns false
-        vm.reviewLocalCaja("otra-caja"); runCurrent()
-        servidor.complete(true); runCurrent()
-        assertThat(vm.localReview.value?.sessionId).isEqualTo("otra-caja")
-        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns emptyList()
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.localReview.value?.busy).isFalse()
+        assertThat(vm.localReview.value?.error).isEqualTo(TEXTO_SESION_CAMBIO_EN_LA_LISTA)
     }
 
     /** Codex r3 #3: la sesión se renueva a media escritura (la transacción la rechaza): la ventana no se queda en «Consultando…». */

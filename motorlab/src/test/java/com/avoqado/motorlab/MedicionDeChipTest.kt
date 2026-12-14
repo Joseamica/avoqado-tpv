@@ -292,9 +292,11 @@ class MedicionDeChipTest {
 
     @Test fun `si la pantalla falla al avisar el NIP el kernel igual recibe su respuesta`() {
         val m = Medicion(1, ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO, t0 = 0, tope = 120_000)
-        val oyente = OyenteDeMedicion(m, { 4_500L }) { _, _ -> error("la pantalla falló") }
+        val oyente = OyenteDeMedicion(m, { 4_500L }) { _, _ -> error("un mensaje que podría traer la tarjeta") }
         assertEquals(RetCode.EMV_OK, oyente.onCardHolderPwd(false, 3, byteArrayOf(0)))
         assertEquals(RetCode.EMV_USER_CANCEL, oyente.onCardHolderPwd(true, 3, null))
+        // La falla queda anotada por su clase, nunca por su mensaje.
+        assertEquals(List(2) { "la pantalla falló al avisar el NIP: IllegalStateException" }, m.notas)
     }
 
     @Test fun `el aviso y el tope de la primera generacion se cuentan desde el ultimo aviso de NIP`() {
@@ -480,5 +482,169 @@ class MedicionDeChipTest {
         medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
         val t = medidor.espera("lector suelto")
         assertTrue(t, "Retiro de la tarjeta (tope 60 s): no la retiraron en 0 s (detect dijo «sin tarjeta» ya vencido el plazo)" in t)
+    }
+
+    @Test fun `rechazoDeMentira trae el 8A 05 y no trae autorizacion ni 91`() {
+        assertEquals("rechazo con datos de mentira", ModoDeCierre.RECHAZO_DE_MENTIRA.texto)
+        val r = respuestaDeMentira(ModoDeCierre.RECHAZO_DE_MENTIRA)
+        assertEquals(OnlineResult.ONLINE_DENIAL.toByte(), r.onlineResult)
+        assertEquals("3035", hex(r.respCode)) // «05»
+        assertEquals(0, r.authData.size + r.authCode.size + r.script.size) // un rechazo no trae ARPC: sin 91
+        val chip = ChipDeMentira()
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.RECHAZO_DE_MENTIRA)
+        val t = medidor.espera("lector suelto")
+        assertTrue(t, "cierre: rechazo con datos de mentira" in t)
+        assertTrue(t, "AC AAC · 91: no hay (el rechazo no lo trae)" in t)
+        assertEquals("3035", hex(chip.respuesta!!.respCode))
+    }
+
+    @Test fun `esperaDelBanco espera 15 s antes de completar, pregunta cada segundo si la tarjeta sigue y completa aunque la retiren`() {
+        val reloj = AtomicLong(0) // reloj falso: cada consulta de la tarjeta lo adelanta 1 s
+        val consultas = Collections.synchronizedList(mutableListOf<Long>())
+        val finDeLaPrimera = AtomicLong(-1)
+        val enCompletar = AtomicLong(-1)
+        val chip = ChipDeMentira().apply {
+            puesta = { n -> if (n == 1) false else (n <= 7).also { consultas += reloj.getAndAdd(1_000) } } // la 8.ª ya no la ve
+            alLeer = { o ->
+                o.showConfirmCard()
+                finDeLaPrimera.set(reloj.get())
+                Kernel(null, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_SIG)
+            }
+            alCompletar = {
+                enCompletar.set(reloj.get())
+                Completado(resultadoDeLaSegunda(0, ACType.AC_AAC), "AAC", null)
+            }
+        }
+        val medidor = MedidorDeChip(chip, lector, reloj::get)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO, esperaDelBancoMs = 15_000)
+        val t = medidor.espera("lector suelto")
+        assertTrue("${enCompletar.get()} - ${finDeLaPrimera.get()}", enCompletar.get() - finDeLaPrimera.get() >= 15_000)
+        assertEquals("una consulta por segundo", (0L until 15_000L step 1_000L).toList(), consultas.filter { it < enCompletar.get() })
+        listOf(
+            "Medición n.º 1 · sólo chip · cierre: banco no contestó · espera del banco: 15 s · sin dinero, sin red",
+            "retirada durante la espera a los 6000 ms",
+            "Espera del banco: 15000 ms, icc.detect cada segundo (15 veces)",
+            "Segunda generación (paso completo): código 1 · RESULT_ONLINE_CARD_DENIED · AC AAC · 91: no hay (banco no contestó)",
+            "Retiro de la tarjeta (tope 60 s): retirada",
+            "cierre acreditado · lector suelto",
+        ).forEach { assertTrue("falta «$it» en:\n$t", it in t) }
+        assertFalse("una línea por consulta taparía lo demás:\n$t", "Tarjeta puesta en la espera del banco" in t)
+    }
+
+    @Test fun `cancelarEnLaEspera corta la espera, no completa con el aprobado y cierra con banco no contesto`() {
+        val enLaEspera = CountDownLatch(1)
+        val cancelado = CountDownLatch(1)
+        val chip = ChipDeMentira().apply {
+            puesta = { n ->
+                if (n == 2) {
+                    enLaEspera.countDown()
+                    cancelado.await(10, TimeUnit.SECONDS)
+                }
+                n >= 2 // nunca la retiran
+            }
+            alLeer = { o ->
+                o.showConfirmCard()
+                Kernel(null, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_SIG)
+            }
+        }
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        val antes = reloj()
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.APROBADO_DE_MENTIRA, esperaDelBancoMs = 15_000)
+        assertTrue(enLaEspera.await(10, TimeUnit.SECONDS))
+        medidor.cancelar()
+        cancelado.countDown()
+        val t = medidor.espera("lector suelto")
+        assertTrue("la espera no se cortó", reloj() - antes < 10_000)
+        assertEquals(chip.llamadas.toString(), 1, chip.cuantas("completar"))
+        assertEquals(OnlineResult.ONLINE_FAILED.toByte(), chip.respuesta!!.onlineResult)
+        assertEquals(0, chip.respuesta!!.authData.size)
+        listOf(
+            "Cancelar cortó la espera del banco: la segunda generación se cierra con «banco no contestó»",
+            "AC AAC · 91: no hay (banco no contestó)",
+            "Retiro de la tarjeta (tope 60 s): dejó de esperar: se tocó Cancelar",
+            "cierre acreditado · lector suelto",
+        ).forEach { assertTrue("falta «$it» en:\n$t", it in t) }
+    }
+
+    @Test fun `tarjetaPuestaAlEmpezar lo anota y sigue con el sondeo`() {
+        val chip = ChipDeMentira().apply { puesta = { n -> n <= 3 } } // ya estaba puesta al tocar «Medir»; se retira después
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        val t = medidor.espera("lector suelto")
+        assertTrue(t, "Tarjeta puesta al empezar (icc.detect): sí, ya había una tarjeta puesta · " in t)
+        assertTrue(t, "Sondeo (tope 60 s): CHIP" in t)
+        assertEquals(listOf("detect", "prepararContacto", "sondear ICC 60000", "leerChip"), chip.llamadas.take(4))
+    }
+
+    @Test fun `nuncaLaRetiran la medicion lo anota al vencer los 60 s y suelta el lector solo con cierre acreditado`() {
+        fun medirSinRetiro(fallaAlCerrar: Boolean): String {
+            val reloj = AtomicLong(0) // reloj falso: cada consulta del retiro lo adelanta 10 s
+            val chip = ChipDeMentira().apply {
+                puesta = { n -> (n > 1).also { if (it) reloj.addAndGet(10_000) } }
+                fallaAlCerrarIcc = fallaAlCerrar
+            }
+            val medidor = MedidorDeChip(chip, lector, reloj::get) // el retiro espera 60 s
+            medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+            return medidor.espera(if (fallaAlCerrar) "CIERRE PENDIENTE" else "lector suelto")
+        }
+        val bien = medirSinRetiro(fallaAlCerrar = false)
+        assertTrue(bien, "Retiro de la tarjeta (tope 60 s): no la retiraron en 60 s · " in bien)
+        assertTrue(bien, "Cierre del lector: todo bien" in bien)
+        val otro = AttemptId.nuevo()
+        assertTrue("con cierre acreditado el lector queda libre", lector.siguienteFolio(otro))
+        assertTrue(lector.soltarFolio(otro))
+        val mal = medirSinRetiro(fallaAlCerrar = true)
+        assertTrue(mal, "Retiro de la tarjeta (tope 60 s): no la retiraron en 60 s · " in mal)
+        assertFalse("sin cierre acreditado el lector sigue apartado", lector.siguienteFolio(AttemptId.nuevo()))
+    }
+
+    @Test fun `cancelarConElNipAbierto llama cancelInput y luego el cierre, y si el kernel nunca regresa el lector queda apartado`() {
+        // El teclado seguro se cancela y el kernel regresa: cancelInput antes del cierre, y el lector se suelta.
+        val chip = ChipDeMentira()
+        val pidio = CountDownLatch(1)
+        val cancelInput = CountDownLatch(1)
+        chip.alCancelarNip = { cancelInput.countDown() }
+        chip.alLeer = { o ->
+            o.showConfirmCard()
+            o.onCardHolderPwd(false, 3, byteArrayOf(0))
+            pidio.countDown()
+            cancelInput.await(10, TimeUnit.SECONDS)
+            Kernel(null, RetCode.EMV_USER_CANCEL, null, null)
+        }
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        assertTrue(pidio.await(10, TimeUnit.SECONDS))
+        medidor.cancelar()
+        val t = medidor.espera("lector suelto")
+        val orden = chip.llamadas.toList()
+        assertTrue(orden.toString(), orden.indexOf("cancelarNip") in 0 until orden.indexOf("cerrarIcc"))
+        assertFalse(orden.toString(), "completar" in orden)
+        assertTrue(t, "Lectura y primera generación: código ${RetCode.EMV_USER_CANCEL} · " in t)
+        assertTrue(t, "cancelInput bien a los " in t)
+        assertNull(medidor.avisoDeNip.value)
+
+        // El kernel nunca regresa: cierre pendiente y el folio no se suelta.
+        val colgado = ChipDeMentira()
+        val pidio2 = CountDownLatch(1)
+        val nunca = CountDownLatch(1)
+        colgado.alLeer = { o ->
+            o.showConfirmCard()
+            o.onCardHolderPwd(false, 3, byteArrayOf(0))
+            pidio2.countDown()
+            nunca.await()
+            Kernel(null, RetCode.EMV_USER_CANCEL, null, null)
+        }
+        val atorado = MedidorDeChip(colgado, lector, ::reloj, aviso = 100, tope = 400)
+        atorado.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        assertTrue(pidio2.await(10, TimeUnit.SECONDS))
+        atorado.cancelar()
+        val p = atorado.espera("Se dejó de esperar", "cancelInput bien a los ")
+        assertTrue(p, "«Lectura y primera generación» sigue sin regresar" in p)
+        assertTrue(p, p.endsWith("cierre pendiente: el lector sigue apartado hasta que la llamada regrese y se cierre bien"))
+        assertTrue("cancelarNip" in colgado.llamadas)
+        assertFalse("con el kernel colgado no se toca el lector", "cerrarIcc" in colgado.llamadas)
+        assertFalse("el folio no se suelta", lector.siguienteFolio(AttemptId.nuevo()))
+        nunca.countDown() // para no dejar el hilo colgado al terminar la prueba
     }
 }

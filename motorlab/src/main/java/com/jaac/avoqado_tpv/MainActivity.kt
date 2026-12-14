@@ -57,7 +57,7 @@ class MainActivity : Activity() {
         cabeza = TextView(this)
         lecturaSeca = boton("Lectura seca de \$25.50") { lab.orden(Orden.LecturaSeca) }
         resultado = TextView(this)
-        // La medición de chip (26-nov): sin dinero y sin red. Los dos modos se eligen tocando su botón; el texto dice el elegido.
+        // La medición de chip (26-nov): sin dinero y sin red. Sondeo, cierre y espera del banco se eligen tocando su botón; el texto dice el elegido.
         // Arriba del botón, la regla de privacidad: las bibliotecas de PAX escriben al registro del aparato (`LogUtils.IS_DEBUG`).
         val reglaDelChip = TextView(this).apply {
             text = "Medir chip: SÓLO con una tarjeta de pruebas de Blumon, nunca una real (ni en sandbox). El kernel escribe datos de " +
@@ -77,7 +77,14 @@ class MainActivity : Activity() {
                 text = "Cierre: ${cierreElegido.texto}"
             }
         }
-        val medir = boton("Medir chip (sin dinero)") { app.medidor.medir(sondeoElegido, cierreElegido) }
+        val espera = Button(this).apply {
+            text = "Espera del banco: ${esperaElegida / 1000} s"
+            setOnClickListener {
+                esperaElegida = if (esperaElegida == 0L) ESPERA_DEL_BANCO_MS else 0L
+                text = "Espera del banco: ${esperaElegida / 1000} s"
+            }
+        }
+        val medir = boton("Medir chip (sin dinero)") { app.medidor.medir(sondeoElegido, cierreElegido, esperaElegida) }
         val cancelarMedicion = boton("Cancelar medición") { app.medidor.cancelar() }
         // En grande, sólo mientras el kernel captura el NIP fuera de línea en el teclado seguro (la app no ve los dígitos).
         avisoDeNip = TextView(this).apply {
@@ -113,7 +120,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
             listOf(
-                cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, medir, cancelarMedicion, avisoDeNip, medicion,
+                cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, espera, medir, cancelarMedicion, avisoDeNip, medicion,
                 serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios,
             ).forEach { addView(it) }
         }
@@ -191,5 +198,9 @@ class MainActivity : Activity() {
         /** Los modos elegidos de la medición de chip (sólo en el hilo de la pantalla): recrearla no los pierde. */
         var sondeoElegido = ModoDeSondeo.CHIP
         var cierreElegido = ModoDeCierre.BANCO_NO_CONTESTO
+        var esperaElegida = 0L
+
+        /** Lo que se simula que tarda el banco en contestar cuando se elige la espera (0 s o esto). */
+        const val ESPERA_DEL_BANCO_MS = 15_000L
     }
 }

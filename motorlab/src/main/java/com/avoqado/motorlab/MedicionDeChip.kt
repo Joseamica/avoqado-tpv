@@ -35,6 +35,7 @@ internal enum class ModoDeSondeo(val texto: String) { CHIP("sólo chip"), CHIP_Y
 internal enum class ModoDeCierre(val texto: String) {
     BANCO_NO_CONTESTO("banco no contestó"),
     APROBADO_DE_MENTIRA("aprobado con datos de mentira"),
+    RECHAZO_DE_MENTIRA("rechazo con datos de mentira"),
 }
 
 /** Qué lector ganó el sondeo. */
@@ -95,9 +96,13 @@ internal const val TECLEA_TU_NIP = "TECLEA TU NIP EN EL TECLADO DE LA TERMINAL"
 private const val IMPORTE_DE_MEDICION = 2_550L // el de la lectura seca; no cobra
 private const val REAPERTURA_MS = 500L
 private const val CADA_RETIRO_MS = 200L
+private const val CADA_CONSULTA_MS = 1_000L // en la espera del banco: cada cuánto se pregunta si la tarjeta sigue puesta
 private const val VISTAZO_MS = 100L // cada cuánto el vigilante vuelve a ver el reloj (un aviso de NIP lo reinicia)
 
-/** Lo que el kernel recibe como «respuesta del banco», sin red. Sin script: con el banco que aprueba, 8A = «00» y 91 = ARPC + 8A, como el SDK. */
+/**
+ * Lo que el kernel recibe como «respuesta del banco», sin red. Sin script: con el banco que aprueba, 8A = «00» y 91 = ARPC + 8A,
+ * como el SDK; con el que rechaza, 8A = «05» sin autorización ni 91 (un rechazo no trae ARPC).
+ */
 internal fun respuestaDeMentira(c: ModoDeCierre): IssuerRspData = IssuerRspData().apply {
     when (c) {
         ModoDeCierre.BANCO_NO_CONTESTO -> onlineResult = OnlineResult.ONLINE_FAILED.toByte()
@@ -106,6 +111,10 @@ internal fun respuestaDeMentira(c: ModoDeCierre): IssuerRspData = IssuerRspData(
             respCode = "00".toByteArray(Charsets.US_ASCII)
             authCode = AUTORIZACION_DE_MENTIRA.toByteArray(Charsets.US_ASCII)
             authData = (ARPC_DE_MENTIRA + "3030").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        }
+        ModoDeCierre.RECHAZO_DE_MENTIRA -> {
+            onlineResult = OnlineResult.ONLINE_DENIAL.toByte()
+            respCode = "05".toByteArray(Charsets.US_ASCII)
         }
     }
 }
@@ -156,6 +165,7 @@ internal enum class Paso(val texto: String) {
     SONDEO("Sondeo (tope 60 s)"),
     PRIMERA("Lectura y primera generación"),
     CODIGOS("Códigos"),
+    EN_LA_ESPERA("Tarjeta puesta en la espera del banco (icc.detect)"),
     SEGUNDA("Segunda generación (paso completo)"),
     NATIVA("EMVCompleteTrans (sólo la llamada nativa)"),
     RETIRO("Retiro de la tarjeta (tope 60 s)"),
@@ -181,6 +191,8 @@ internal class Medicion(
     val cierre: ModoDeCierre,
     private val t0: Long,
     val tope: Long,
+    /** Cuánto se simula que el banco tarda en contestar antes de la segunda generación (0 = nada). */
+    val esperaDelBancoMs: Long = 0,
     /** El folio con el que la medición aparta el lector de [LectorPax]. */
     val folio: AttemptId = AttemptId.nuevo(),
 ) {
@@ -228,8 +240,10 @@ internal fun ocupacion(dura: Long, regreso: Boolean, abandonada: Boolean, aviso:
 internal fun textoDeLaMedicion(m: Medicion, ahora: Long): String = synchronized(m) {
     val t = m.ms(ahora)
     buildString {
-        appendLine("Medición n.º ${m.numero} · ${m.sondeo.texto} · cierre: ${m.cierre.texto} · sin dinero, sin red")
+        val espera = if (m.esperaDelBancoMs > 0) " · espera del banco: ${m.esperaDelBancoMs / 1000} s" else ""
+        appendLine("Medición n.º ${m.numero} · ${m.sondeo.texto} · cierre: ${m.cierre.texto}$espera · sin dinero, sin red")
         for (l in m.llamadas) {
+            if (l.paso == Paso.EN_LA_ESPERA && rutinaria(l, t)) continue // una línea por segundo taparía lo demás: sólo las raras
             if (l.paso == Paso.NATIVA) {
                 appendLine("  ${l.paso.texto}: ${tiempo(l, t, m.tope)}${restoDelPaso(m, l)}")
                 continue
@@ -277,6 +291,12 @@ private fun restoDelPaso(m: Medicion, nativa: Llamada): String {
     return " · resto del paso: ${(finPaso - paso.desde) - (finNativa - nativa.desde)} ms"
 }
 
+/** Una consulta de la espera del banco que regresó a tiempo (o que apenas corre) y no falló: no se enseña. */
+private fun rutinaria(l: Llamada, t: Long): Boolean {
+    val o = ocupacion((l.hasta ?: t) - l.desde, l.hasta != null, l.abandonada, l.aviso)
+    return l.resultado?.startsWith("falló") != true && (o == Ocupacion.A_TIEMPO || o == Ocupacion.EN_CURSO)
+}
+
 private fun entre(a: Long?, b: Long?): String = if (a != null && b != null) "${b - a} ms" else "—"
 
 /** [nip] = la tarjeta ya pidió el NIP en esta llamada: mientras no regrese, el kernel espera a la persona en el teclado. */
@@ -299,9 +319,10 @@ private fun textoDeLosCodigos(tags: Map<Int, ByteArray?>) =
     tags.entries.joinToString(" · ") { (tag, valor) -> "%X".format(tag) + " " + hex(valor) } +
         " · veredicto del NIP: ${veredictoDelNip(tags[0x9F34], tags[0x95])}"
 
-private fun textoDeLaSegunda(c: Completado) = "código ${c.kernel.codigo} · ${c.kernel.resultado ?: "—"} · AC ${c.ac} · 91: " +
+/** [cierre] = con el que de verdad se cerró (tras Cancelar en la espera, «banco no contestó» aunque se hubiera elegido otro). */
+private fun textoDeLaSegunda(c: Completado, cierre: ModoDeCierre) = "código ${c.kernel.codigo} · ${c.kernel.resultado ?: "—"} · AC ${c.ac} · 91: " +
     when (c.entrego91) {
-        null -> "no hay (banco no contestó)"
+        null -> if (cierre == ModoDeCierre.RECHAZO_DE_MENTIRA) "no hay (el rechazo no lo trae)" else "no hay (banco no contestó)"
         true -> "se entregó a la tarjeta"
         false -> "no se entregó (el SDK lo omite: ni el AIP ni el CDOL2 lo piden)"
     }
@@ -337,8 +358,11 @@ internal class OyenteDeMedicion(
                 if (m.nipPedidoA == null) m.nipPedidoA = ms
             }
         }
-        // El kernel espera este regreso para seguir (`setCallBackResult`): una falla de la pantalla nunca lo deja sin respuesta.
-        runCatching { alPedirNip(!bOnlinePin, leftTimes) }
+        // El kernel espera este regreso para seguir (`setCallBackResult`): una falla de la pantalla nunca lo deja sin respuesta, y
+        // queda anotada sólo por su clase (su mensaje podría traer algo de la tarjeta).
+        runCatching { alPedirNip(!bOnlinePin, leftTimes) }.onFailure {
+            synchronized(m) { m.notas += "la pantalla falló al avisar el NIP: ${it.javaClass.simpleName}" }
+        }
         return if (bOnlinePin) RetCode.EMV_USER_CANCEL else RetCode.EMV_OK
     }
 }
@@ -373,11 +397,12 @@ internal class MedidorDeChip(
     @Volatile private var avisoDeLaPantalla: String? = null
     @Volatile private var medidas = 0
 
-    fun medir(sondeo: ModoDeSondeo, cierre: ModoDeCierre) {
+    /** [esperaDelBancoMs] = cuánto se simula que el banco tarda en contestar entre la primera y la segunda generación. */
+    fun medir(sondeo: ModoDeSondeo, cierre: ModoDeCierre, esperaDelBancoMs: Long = 0) {
         if (!corriendo.compareAndSet(false, true)) return avisar("no se acepta «Medir»: hay una medición en curso")
         thread(isDaemon = true, name = "motorlab-medidor") {
             try {
-                correr(sondeo, cierre)
+                correr(sondeo, cierre, esperaDelBancoMs)
             } finally {
                 corriendo.set(false)
             }
@@ -413,8 +438,8 @@ internal class MedidorDeChip(
         }
     }
 
-    private fun correr(sondeo: ModoDeSondeo, cierre: ModoDeCierre) {
-        val m = Medicion(medidas + 1, sondeo, cierre, ahora(), tope)
+    private fun correr(sondeo: ModoDeSondeo, cierre: ModoDeCierre, esperaDelBancoMs: Long) {
+        val m = Medicion(medidas + 1, sondeo, cierre, ahora(), tope, esperaDelBancoMs)
         if (!lector.siguienteFolio(m.folio)) {
             return avisar("no se acepta «Medir»: el lector tiene otro dueño (un cobro, una lectura seca o una medición sin cerrar)")
         }
@@ -441,7 +466,8 @@ internal class MedidorDeChip(
     /** En orden; `null` de [llamada] = no regresó en el tope: ya no se toca el lector hasta que regrese. */
     private fun pasos(m: Medicion) {
         val conAntena = m.sondeo == ModoDeSondeo.CHIP_Y_ANTENA
-        llamada(m, Paso.AL_EMPEZAR, { if (it) "sí" else "no" }) { chip.tarjetaPuesta() } ?: return
+        // Si ya había una tarjeta, se sigue: lo que se mide es qué hace el sondeo con ella.
+        llamada(m, Paso.AL_EMPEZAR, { if (it) "sí, ya había una tarjeta puesta" else "no" }) { chip.tarjetaPuesta() } ?: return
         val contacto = llamada(m, Paso.PREPARAR_CHIP, { "código $it" }) { chip.prepararContacto(IMPORTE_DE_MEDICION) } ?: return
         if (conAntena) {
             val antena = llamada(m, Paso.PREPARAR_ANTENA, { "código $it" }) { chip.prepararAntena(IMPORTE_DE_MEDICION) } ?: return
@@ -483,12 +509,43 @@ internal class MedidorDeChip(
             if (k.resultado == TransResultEnum.RESULT_REQ_ONLINE && m.cancelada) {
                 nota(m, "Sin segunda generación: se tocó Cancelar")
             } else if (k.resultado == TransResultEnum.RESULT_REQ_ONLINE) {
-                llamada(m, Paso.SEGUNDA, ::textoDeLaSegunda) {
-                    chip.completar(respuestaDeMentira(m.cierre), { entraNativa(m) }, { saleNativa(m) })
+                val cierre = if (m.esperaDelBancoMs > 0) esperarAlBanco(m) ?: return false else m.cierre
+                llamada(m, Paso.SEGUNDA, { textoDeLaSegunda(it, cierre) }) {
+                    chip.completar(respuestaDeMentira(cierre), { entraNativa(m) }, { saleNativa(m) })
                 } ?: return false
             }
         }
         return llamada(m, Paso.RETIRO, { it }, esperaRetiro + aviso) { esperarRetiro(m) } != null
+    }
+
+    /**
+     * La espera del banco, en este hilo (nunca en el del kernel): cada segundo pregunta si la tarjeta sigue puesta, cada consulta
+     * con su aviso y su tope como cualquier llamada nativa, y anota cuándo dejó de estar; la segunda generación va igual, puesta o
+     * no. Cancelar la corta y entonces se cierra con «banco no contestó», nunca con el aprobado. `null` = una consulta no regresó.
+     */
+    private fun esperarAlBanco(m: Medicion): ModoDeCierre? {
+        val desde = ahora()
+        var siguiente = desde
+        var consultas = 0
+        var retirada = false
+        while (!m.cancelada && ahora() - desde < m.esperaDelBancoMs) {
+            val t = ahora()
+            if (t < siguiente) {
+                Thread.sleep(minOf(siguiente - t, VISTAZO_MS)) // Cancelar se nota en menos de VISTAZO_MS
+                continue
+            }
+            siguiente = t + CADA_CONSULTA_MS
+            consultas++
+            val puesta = llamada(m, Paso.EN_LA_ESPERA, { if (it) "sí" else "no" }) { chip.tarjetaPuesta() } ?: return null
+            if (!retirada && puesta.getOrNull() == false) { // si `detect` lanza, NO es «retirada»
+                retirada = true
+                nota(m, "retirada durante la espera a los ${m.ms(t)} ms")
+            }
+        }
+        nota(m, "Espera del banco: ${ahora() - desde} ms, icc.detect cada segundo ($consultas veces)")
+        if (!m.cancelada) return m.cierre
+        nota(m, "Cancelar cortó la espera del banco: la segunda generación se cierra con «${ModoDeCierre.BANCO_NO_CONTESTO.texto}»")
+        return ModoDeCierre.BANCO_NO_CONTESTO
     }
 
     private fun entraNativa(m: Medicion) {

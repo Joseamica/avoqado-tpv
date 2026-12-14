@@ -3306,6 +3306,32 @@ class TableCheckoutViewModelTest {
     }
 
     /**
+     * Codex c-r8 #1: la CAJERA escribe $20 de propina y toca «Tarjeta»; la tarjeta se entrega, pero la PAX pierde «listo» al cambiar de
+     * pantalla y no se prepara: «Cobrar» se cierra sin mostrar «Método de Pago». La propina vuelve a la casilla, con el aviso.
+     */
+    @Test
+    fun D2_si_cobrar_se_cierra_sin_abrir_la_propina_vuelve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.cobroConTarjetaEntregado()
+        assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
+
+        viewModel.cobroConTarjetaNoAbrio()
+
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_NO_SE_PREPARO)
+        // Una segunda marca (sin otra entrega) ya no repite la propina sobre la que la cajera escriba.
+        viewModel.setTip(BigDecimal("5.00"))
+        viewModel.cobroConTarjetaNoAbrio()
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("5.00"))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
      * Codex c-r6 #4: el GERENTE cambia, desde otra caja, un descuento de $15 por otro de $15: mismos artículos, mismo saldo. La lectura
      * del toque se pinta: «Cobrar» no se queda con el descuento viejo y su «Quitar».
      */

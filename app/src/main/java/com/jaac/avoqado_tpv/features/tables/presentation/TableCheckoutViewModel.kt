@@ -1229,6 +1229,7 @@ class TableCheckoutViewModel @Inject constructor(
         // D9 (encargo 49276c): desde aquí el saldo de esta pantalla puede ser el de ANTES de la tarjeta.
         marcaDeSaldo++
         alFrenteDesdeLaEntrega = false
+        propinaDeLaEntrega = _state.value.tipAmount
         _state.update {
             it.copy(isHandingOffToCard = false, tipAmount = BigDecimal.ZERO, saldoPorConfirmar = true, revisandoSaldo = false)
         }
@@ -1250,6 +1251,26 @@ class TableCheckoutViewModel @Inject constructor(
     /** «Cobrar» no se abrió (la terminal no estaba lista): la casilla CONSERVA la propina (Codex r1 #1). */
     fun cobroConTarjetaNoSalio() {
         _state.update { it.copy(isHandingOffToCard = false) }
+    }
+
+    /** La propina que viajó con la última tarjeta entregada, por si «Cobrar» se cierra sin abrir «Método de Pago». */
+    private var propinaDeLaEntrega: BigDecimal? = null
+
+    /**
+     * hz:80ad6cb1:D2 (Codex c-r8 #1): «Cobrar» se cerró sin mostrar «Método de Pago» (la PAX perdió «listo» justo al cambiar de pantalla
+     * y no se pudo preparar): no salió ninguna tarjeta, así que la propina que viajó vuelve a la casilla (si la cajera no escribió otra)
+     * y la pantalla lo dice.
+     */
+    fun cobroConTarjetaNoAbrio() {
+        val propina = propinaDeLaEntrega
+        propinaDeLaEntrega = null
+        _state.update {
+            it.copy(
+                isHandingOffToCard = false,
+                tipAmount = if (propina != null && it.tipAmount.signum() == 0) propina else it.tipAmount,
+                avisoDelCobro = SISTEMA_DE_PAGOS_NO_SE_PREPARO,
+            )
+        }
     }
 
     /** hz:80ad6cb1:D2 (Codex c-r7 #4): el sistema de pagos se cayó entre la revisión y la entrega: no sale, con su aviso y la propina escrita. */
@@ -2018,6 +2039,8 @@ private fun OrderDetail.renglones(): List<Pair<String, Int>> = items.map { it.id
 internal const val CIERRE_SIN_CONFIRMAR = "No se pudo confirmar la cuenta con el servidor: no se cerró. Intenta de nuevo."
 
 /** hz:80ad6cb1:D2 (Codex c-plan-b #5): la cajera cambió lo que iba a cobrar mientras «Tarjeta» revisaba la cuenta. */
+internal const val SISTEMA_DE_PAGOS_NO_SE_PREPARO =
+    "El sistema de pagos no se pudo preparar: toca «Tarjeta» otra vez en un momento o reinicia la terminal."
 internal const val SISTEMA_DE_PAGOS_PREPARANDOSE = "El sistema de pagos se está preparando: toca «Tarjeta» otra vez en un momento."
 internal const val SELECCION_CAMBIO = "Cambiaste lo que se va a cobrar mientras se revisaba la cuenta: revisa y toca «Tarjeta» otra vez."
 

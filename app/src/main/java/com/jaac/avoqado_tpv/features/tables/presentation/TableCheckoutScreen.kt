@@ -127,6 +127,12 @@ fun TableCheckoutScreen(
      */
     terminalLista: () -> Boolean = { true },
     prepararTerminal: suspend () -> Boolean = { true },
+    /**
+     * hz:80ad6cb1:D2 (Codex c-r8 #1): `true` cuando «Cobrar» se cerró sin mostrar «Método de Pago» (la PAX no se preparó): la
+     * propina que se le entregó vuelve a la casilla. [alAtenderTarjetaNoAbrio] baja la marca.
+     */
+    tarjetaNoAbrio: Boolean = false,
+    alAtenderTarjetaNoAbrio: () -> Unit = {},
     onPaymentFinished: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: TableCheckoutViewModel = hiltViewModel(),
@@ -139,9 +145,18 @@ fun TableCheckoutScreen(
 
     // D9 (encargo 49276c): al volver al frente tras entregar una tarjeta (p. ej. «atrás» del sistema desde «Aprobado»),
     // relee la cuenta: esta pantalla sigue viva en la pila y su saldo puede ser el de ANTES de la tarjeta.
+    // hz:80ad6cb1:D2 (Codex c-r8 #2): cuántas veces dejó de estar al frente. Un toque de «Tarjeta» sólo sale si la pantalla no se fue
+    // mientras se revisaba: al volver, la cajera vuelve a tocar (no se abre «Método de Pago» con un toque de antes).
+    val salidasDelFrente = remember { java.util.concurrent.atomic.AtomicInteger() }
     LifecycleResumeEffect(Unit) {
         viewModel.alVolverAlFrente()
-        onPauseOrDispose { }
+        onPauseOrDispose { salidasDelFrente.incrementAndGet() }
+    }
+    LaunchedEffect(tarjetaNoAbrio) {
+        if (tarjetaNoAbrio) {
+            viewModel.cobroConTarjetaNoAbrio()
+            alAtenderTarjetaNoAbrio()
+        }
     }
 
     // Fase 1 (2026-08-03) — APPLY_DISCOUNT.
@@ -303,6 +318,7 @@ fun TableCheckoutScreen(
         onPayCash = { viewModel.payCash(chargeableAmount, restanteDeLaPantalla = restanteDelBoton, cuentaDeLaPantalla = pantalla.check) },
         onPayCard = {
             // D9: null = ya hay un cobro en curso, o la cuenta no se pudo confirmar (la pantalla dice por qué); el toque no sale.
+            val salidasAlTocar = salidasDelFrente.get()
             alcanceDeLaPantalla.launch {
                 val lista = terminalLista()
                 if (!lista) prepararEnSegundoPlano()
@@ -315,8 +331,17 @@ fun TableCheckoutScreen(
                     }
                     // hz:80ad6cb1:D2 (Codex c-r4 #8): si la app se fue al fondo mientras se revisaba, no se abre «Método de Pago» a
                     // escondidas con una revisión que, al volver, puede ser vieja: la cajera vuelve a tocar «Tarjeta».
-                    if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                        onProceedToCardPayment(request, viewModel::cobroConTarjetaEntregado, viewModel::cobroConTarjetaNoSalio)
+                    // c-r8 #2: y si salió y volvió antes de terminar la revisión, tampoco: ese toque ya no es de esta vez.
+                    if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED) && salidasDelFrente.get() == salidasAlTocar) {
+                        onProceedToCardPayment(request, viewModel::cobroConTarjetaEntregado) {
+                            // c-r8 #1: el último candado vio la PAX sin listo (se cayó entre las dos miradas): lo dice, no se calla.
+                            if (!terminalLista()) {
+                                viewModel.sistemaDePagosNoListo()
+                                prepararEnSegundoPlano()
+                            } else {
+                                viewModel.cobroConTarjetaNoSalio()
+                            }
+                        }
                     } else {
                         viewModel.cobroConTarjetaNoSalio()
                     }

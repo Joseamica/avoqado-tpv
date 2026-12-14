@@ -135,4 +135,17 @@ class SaldoDeMesaSinRedTest {
         assertThat(idsLocalesDe("orden-1", listOf(confirmada, otra))).containsExactly(cuenta)
         assertThat(aperturaConfirmadaDe(cuenta, listOf(confirmada, otra))?.orderId).isEqualTo("orden-1")
     }
+
+    /** hz:80ad6cb1:D2 (Codex c-r3 #4): la ronda tardía de la cuenta A que cayó en la cuenta aparte B: A es origen de B, nada más. */
+    @Test
+    fun los_origenes_de_una_cuenta_aparte_salen_de_sus_rondas_confirmadas() {
+        val ronda = fila(SyncIntentTypes.ADD_ITEMS, """{"orderId":"orden-A","items":[]}""", estado = SyncIntentEntity.STATUS_ACKED)
+            .copy(resultJson = """{"orderId":"orden-A","cuentaAparte":{"orderId":"orden-B"}}""")
+        val deOtra = ronda.copy(id = "otra", resultJson = """{"orderId":"orden-C","cuentaAparte":{"orderId":"orden-D"}}""")
+        val pendiente = ronda.copy(id = "viva", status = SyncIntentEntity.STATUS_PENDING)
+
+        assertThat(origenesDeLaCuentaAparte("orden-B", listOf(ronda, deOtra, pendiente))).containsExactly("orden-A")
+        assertThat(origenesDeLaCuentaAparte("orden-A", listOf(ronda))).isEmpty()
+        assertThat(origenesDeLaCuentaAparte("orden-B", listOf(ronda.copy(resultJson = "{")))).isEmpty()
+    }
 }

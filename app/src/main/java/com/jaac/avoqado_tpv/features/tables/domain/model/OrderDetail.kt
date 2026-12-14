@@ -118,6 +118,11 @@ data class TarjetaDeLaCuenta(
     val pagado: BigDecimal = BigDecimal.ZERO,
     val enCurso: BigDecimal = BigDecimal.ZERO,
     val restante: BigDecimal = BigDecimal.ZERO,
+    /**
+     * hz:80ad6cb1:D2 (Codex c-plan-b #1): las cuentas de las que nació ésta por rondas tardías. El SERVIDOR manda aquí el efectivo sin
+     * red de ellas, así que su efectivo propio sin subir también es de esta cuenta. `null` con un SERVIDOR que no lo manda.
+     */
+    val origenes: List<String>? = null,
 )
 
 /** hz:80ad6cb1:D2: un renglón de la tarjeta. `tipo` = SUBTOTAL · DESCUENTO · CARGO · IVA · PROPINA; `id` = la fila (null si va agrupado). */

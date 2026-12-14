@@ -468,6 +468,24 @@ class TableOrderViewModelTest {
     }
 
     /**
+     * hz:80ad6cb1:D2 (Codex c-r3 #3): la MESERA entra a la mesa y la cola no se puede leer: no se sabe qué efectivo propio le falta a la
+     * lectura. Sale «No se pudo cargar la cuenta» con «Reintentar», nunca «Pagar · $115.00» sin restar ese efectivo.
+     */
+    @Test
+    fun D2_en_la_primera_entrada_con_la_cola_ilegible_la_cuenta_no_se_pinta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(total = BigDecimal("115.00"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal("115.00"), amountLeft = BigDecimal("115.00"), tarjeta = tarjeta))
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } throws java.io.IOException("la cola no se pudo leer")
+
+        val vm = createViewModel()
+
+        assertThat(vm.check.value).isNull()
+        assertThat(vm.checkLoadFailed.value).isTrue()
+    }
+
+    /**
      * Otra caja abona $40 a la cuenta de $118 con la pantalla de la mesa abierta en la TPV. Antes la pantalla no se enteraba
      * hasta salir y volver: «Pagar» decía $118 mientras «Cobrar» decía $78. El aviso del SERVIDOR de ESA orden la relee sola,
      * sin reproducir la cola (la reproduce el trabajador; reproducirla desde un aviso puede dar vueltas, D86 r8).

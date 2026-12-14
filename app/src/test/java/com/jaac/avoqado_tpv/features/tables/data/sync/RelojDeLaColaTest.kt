@@ -7,10 +7,15 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentDao
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
-/** hz:80ad6cb1:D2 (paso C): la marca de salida la pone el único escritor de acuses, antes de escribirlo, y sólo avanza. */
+/**
+ * hz:80ad6cb1:D2 (paso C): la marca de salida la pone el único escritor de acuses, antes de escribirlo, y sólo avanza; las escrituras de
+ * cobros se cuentan mientras ocurren (dirección B).
+ */
 class RelojDeLaColaTest {
 
     @Test
@@ -44,76 +49,76 @@ class RelojDeLaColaTest {
         assertThat(reloj.salidasDesde(despues)).isEmpty()
     }
 
-    /** Codex c-r1 #1: lo que entra a la cola después de una lectura también cuenta como cambio; el cobro propio ya contado, no. */
+    /** Codex c-r3 #1 (dirección B): mientras la fila de un cobro se escribe todavía no se ve; quien va a cobrar espera a que termine. */
     @Test
-    fun lo_que_entra_cambia_la_cola_salvo_lo_que_ya_se_conto() {
-        val reloj = RelojDeLaCola()
-        val lectura = reloj.sello()
-        assertThat(reloj.cambioDesde(lectura)).isFalse()
-
-        reloj.alEntrar("c1")
-        assertThat(reloj.cambioDesde(lectura)).isTrue()
-        assertThat(reloj.cambioDesde(lectura, salvo = setOf("c1"))).isFalse()
-        assertThat(reloj.cambioDesde(reloj.sello())).isFalse()
-    }
-
-    @Test
-    fun la_marca_de_entrada_ya_esta_puesta_cuando_la_fila_se_escribe() = runTest {
+    fun la_escritura_de_un_cobro_se_cuenta_mientras_ocurre() = runTest {
         val dao = mockk<SyncIntentDao>()
         val secureStorage = mockk<SecureStorage>(relaxed = true)
         lateinit var outbox: SyncOutbox
-        var marcadaAlEscribir: Boolean? = null
+        var terminoMientrasEscribia: Boolean? = null
         coEvery { dao.insertWithSeq(any()) } coAnswers {
-            marcadaAlEscribir = outbox.reloj.cambioDesde(1)
-            1L
-        }
-        outbox = SyncOutbox(dao, mockk<TablesApiService>(), secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
-        outbox.reloj.sello()
-
-        outbox.enqueue("v", SyncIntentTypes.ADD_ITEMS, com.google.gson.JsonObject(), id = "r1")
-
-        assertThat(marcadaAlEscribir).isTrue()
-    }
-
-    /** Codex c-r2 #1: una lectura sellada mientras la fila se escribía pudo no verla: al terminar de escribirla, la cola marca otra vez. */
-    @Test
-    fun la_lectura_sellada_mientras_se_escribe_la_fila_ve_el_cambio() = runTest {
-        val dao = mockk<SyncIntentDao>()
-        val secureStorage = mockk<SecureStorage>(relaxed = true)
-        lateinit var outbox: SyncOutbox
-        var lectura = 0L
-        coEvery { dao.insertWithSeq(any()) } coAnswers {
-            lectura = outbox.reloj.sello() // «Cobrar» lee la cuenta mientras la fila todavía no está escrita
+            terminoMientrasEscribia = outbox.reloj.esperarEscrituras(setOf("orden-A"), topeMs = 20)
             1L
         }
         outbox = SyncOutbox(dao, mockk<TablesApiService>(), secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
 
         outbox.enqueue("v", SyncIntentTypes.ADD_ITEMS, com.google.gson.JsonObject().apply { addProperty("orderId", "orden-A") }, id = "r1")
 
-        assertThat(outbox.reloj.cambioDesde(lectura, cuentas = setOf("orden-A"))).isTrue()
-        assertThat(outbox.reloj.cambioDesde(lectura, cuentas = setOf("orden-B"))).isFalse()
+        assertThat(terminoMientrasEscribia).isFalse()
+        assertThat(outbox.reloj.esperarEscrituras(setOf("orden-A"), topeMs = 0)).isTrue()
     }
 
-    /** Codex c-r2 #2: lo que entra o sale de otra cuenta no cambia la de ésta; lo que no se sabe de quién es, sí. */
     @Test
-    fun lo_de_otra_cuenta_no_cambia_la_de_esta() {
+    fun la_espera_termina_cuando_termina_la_escritura() = runTest {
         val reloj = RelojDeLaCola()
-        val lectura = reloj.sello()
-        reloj.alEntrar("a1", setOf("orden-A"))
-        reloj.alSalir("a1", setOf("orden-A", "otra"))
+        val sigue = kotlinx.coroutines.CompletableDeferred<Unit>()
+        launch { reloj.escribiendo(setOf("orden-A")) { sigue.await() } }
+        testScheduler.runCurrent()
+        val espera = async { reloj.esperarEscrituras(setOf("orden-A"), topeMs = 5_000) }
+        testScheduler.runCurrent()
+        assertThat(espera.isCompleted).isFalse()
 
-        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("orden-B"))).isFalse()
-        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("orden-A"))).isTrue()
-        assertThat(reloj.cambioDesde(lectura)).isTrue()
+        sigue.complete(Unit)
 
-        reloj.alSalir("x1", null)
-        assertThat(reloj.cambioDesde(lectura, cuentas = setOf("orden-B"))).isTrue()
+        assertThat(espera.await()).isTrue()
     }
 
+    /** Una escritura que falla (el disco, la caja cerrada) también deja de contarse: la tarjeta no espera para siempre. */
     @Test
-    fun las_cuentas_de_una_intencion_son_todos_sus_textos() {
-        assertThat(RelojDeLaCola.textosDe("""{"orderId":"o1","items":[{"productId":"p1","qty":2}]}""", null)).containsExactly("o1", "p1")
-        assertThat(RelojDeLaCola.textosDe("{")).isNull()
+    fun una_escritura_que_falla_deja_de_contarse() = runTest {
+        val reloj = RelojDeLaCola()
+        runCatching { reloj.escribiendo<Unit>(setOf("orden-A")) { error("no se pudo guardar") } }
+
+        assertThat(reloj.esperarEscrituras(setOf("orden-A"), topeMs = 0)).isTrue()
+    }
+
+    /** Una escritura atorada (Room o el candado de la caja) no deja la tarjeta esperando para siempre: al tope, no se cobra. */
+    @Test
+    fun una_escritura_atorada_vence_el_tope() = runTest {
+        val reloj = RelojDeLaCola()
+        val atorada = launch { reloj.escribiendo(setOf("orden-A")) { kotlinx.coroutines.awaitCancellation() } }
+        testScheduler.runCurrent()
+
+        assertThat(reloj.esperarEscrituras(setOf("orden-A"), topeMs = 100)).isFalse()
+        atorada.cancel()
+    }
+
+    /** Codex c-plan-b #6: lo que se escribe de otra mesa no hace esperar; lo que no se sabe de quién es, sí. */
+    @Test
+    fun solo_espera_las_escrituras_de_su_cuenta() = runTest {
+        val reloj = RelojDeLaCola()
+        val otraMesa = launch { reloj.escribiendo(setOf("orden-B")) { kotlinx.coroutines.awaitCancellation() } }
+        testScheduler.runCurrent()
+
+        assertThat(reloj.esperarEscrituras(setOf("orden-A", "local-A"), topeMs = 0)).isTrue()
+        assertThat(reloj.esperarEscrituras(setOf("orden-B"), topeMs = 0)).isFalse()
+
+        val sinCuenta = launch { reloj.escribiendo(null) { kotlinx.coroutines.awaitCancellation() } }
+        testScheduler.runCurrent()
+        assertThat(reloj.esperarEscrituras(setOf("orden-A"), topeMs = 0)).isFalse()
+
+        otraMesa.cancel()
+        sinCuenta.cancel()
     }
 
     @Test

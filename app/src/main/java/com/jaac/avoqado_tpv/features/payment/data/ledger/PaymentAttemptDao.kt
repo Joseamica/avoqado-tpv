@@ -337,12 +337,14 @@ interface PaymentAttemptDao {
      * `PendingPaymentDao.hayCobroSinRegistrar` y `hayCobroSubiendose`) y la libreta ([retencionDeLaVenta], la cerca 2). Leídas en
      * dos consultas, el traspaso libreta → cola (una transacción) podía caer ENTRE las dos y ninguna lo veía.
      * 'SIN_REGISTRAR' · 'SUBIENDO' · 'LIBRETA' · null (nada).
+     * hz:80ad6cb1:D2 (Codex c-plan-b #2): un fallo pasajero ya revisado («Revisado») también es 'SUBIENDO': el trabajador lo vuelve a
+     * subir solo al volver la red (`resetAllFailed`), así que su dinero todavía puede llegar al SERVIDOR.
      */
     @Query("""SELECT CASE
         WHEN EXISTS(SELECT 1 FROM pending_payments WHERE venue_id = :venueId AND order_id = :orderId
             AND (sync_status = 'FAILED' OR requiere_revision = 1) AND acknowledged = 0) THEN 'SIN_REGISTRAR'
         WHEN EXISTS(SELECT 1 FROM pending_payments WHERE venue_id = :venueId AND order_id = :orderId
-            AND sync_status IN ('PENDING', 'SYNCING')) THEN 'SUBIENDO'
+            AND (sync_status IN ('PENDING', 'SYNCING') OR (sync_status = 'FAILED' AND permanent = 0))) THEN 'SUBIENDO'
         WHEN EXISTS(SELECT 1 FROM payment_attempts WHERE """ + PaymentAttemptEntity.SQL_CERCA_LA_VENTA + """
             AND instr(payment_context_json, :orderJsonFragment) > 0) THEN 'LIBRETA'
         END""")

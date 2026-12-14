@@ -547,9 +547,10 @@ class TableOrderViewModel @Inject constructor(
             val sello = saldoDeMesaSinRed.sello()
             val leida = repository.getOrder(vId, session.orderId)
             val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarDeLaMesa(vId, session, sello, it) }
-            // hz:80ad6cb1:D2 (Codex b-r6 #3): con la cola ilegible no se sabe qué efectivo propio le falta a la lectura nueva; si ya se
-            // veía una cuenta, se queda como una lectura fallida (no se esconde un abono que ya se veía).
-            val leidaUtil = if (leida.isSuccess && porConfirmar == null && _check.value != null) {
+            // hz:80ad6cb1:D2 (Codex b-r6 #3, c-r3 #3): con la cola ilegible no se sabe qué efectivo propio le falta a la lectura nueva: cuenta
+            // como lectura fallida. Si ya se veía una cuenta, se queda (no se esconde un abono que ya se veía); en la primera entrada sale
+            // «No se pudo cargar la cuenta» con «Reintentar», nunca un «Pagar» que no resta ese efectivo.
+            val leidaUtil = if (leida.isSuccess && porConfirmar == null) {
                 Result.failure(IllegalStateException("No se pudo leer el efectivo de la cola"))
             } else {
                 leida
@@ -654,7 +655,10 @@ class TableOrderViewModel @Inject constructor(
     }
 
     private suspend fun pendienteDeLaMesa(venueId: String, session: TableSession.Active): String? = try {
-        saldoDeMesaSinRed.pendienteDeSubir(venueId, session.orderId, listOfNotNull(session.localOrderId))
+        // hz:80ad6cb1:D2 (Codex c-plan-b #1): con las cuentas de las que nació ésta, según la cuenta que se ve.
+        saldoDeMesaSinRed.pendienteDeSubir(
+            venueId, session.orderId, listOfNotNull(session.localOrderId), _check.value?.tarjeta?.origenes.orEmpty(),
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

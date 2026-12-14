@@ -76,7 +76,7 @@ class SyncOutbox @Inject constructor(
     private val secureStorage: SecureStorage,
     private val shiftRepository: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository,
     private val shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate? = null,
-    /** hz:80ad6cb1:D2 (paso C): el reloj de las colas: [enqueue] marca lo que entra y [persistTerminalAck] lo que sale. */
+    /** hz:80ad6cb1:D2 (paso C): [enqueue] cuenta su escritura y [persistTerminalAck] marca lo que sale ([RelojDeLaCola]). */
     val reloj: RelojDeLaCola = RelojDeLaCola(),
 ) {
     private val replayMutex = Mutex()
@@ -127,11 +127,8 @@ class SyncOutbox @Inject constructor(
             type = type,
             payloadJson = gson.toJson(payload),
         )
-        // hz:80ad6cb1:D2 (paso C, Codex c-r1 #1 y c-r2 #1): antes de escribir y otra vez al terminar, para que quien leyó la cuenta
-        // mientras tanto sepa que la cola cambió (una lectura sellada entre las dos marcas pudo no ver la fila todavía escrita).
-        val cuentas = RelojDeLaCola.textosDe(entity.payloadJson)
-        reloj.alEntrar(id, cuentas)
-        val seq = try {
+        // hz:80ad6cb1:D2 (paso C, Codex c-r3 #1): quien va a cobrar espera a que termine esta escritura antes de revisar la cola.
+        val seq = reloj.escribiendo(cuentasDe(payload)) {
             withContext(NonCancellable + Dispatchers.IO) {
                 if (type == SyncIntentTypes.PAY_CASH) {
                     shiftRepository.guardarNuevaObligacionDeCaja(venueId) { belonging ->
@@ -140,12 +137,17 @@ class SyncOutbox @Inject constructor(
                     }
                 } else dao.insertWithSeq(entity)
             }
-        } finally {
-            reloj.alEntrar(id, cuentas)
         }
         Timber.i("📥 [Tables] Encolado %s seq=%d id=%s venue=%s", type, seq, id, venueId)
         return id
     }
+
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención (`orderId`/`localOrderId`); `null` si ninguna. */
+    private fun cuentasDe(payload: JsonObject): Set<String>? =
+        listOf("orderId", "localOrderId")
+            .mapNotNull { campo -> payload.get(campo)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank) }
+            .toSet()
+            .ifEmpty { null }
 
     /**
      * Descarta un intent PENDING que [enqueue] escribió por adelantado
@@ -188,7 +190,7 @@ class SyncOutbox @Inject constructor(
         message: String? = null,
         resultJson: String? = null,
     ) {
-        applyAckChecked(intentId, status, errorCode, message, resultJson, cuentas = null)
+        applyAckChecked(intentId, status, errorCode, message, resultJson)
     }
 
     /**
@@ -202,11 +204,9 @@ class SyncOutbox @Inject constructor(
     private suspend fun applyAckChecked(
         intentId: String, status: String, errorCode: String?, message: String?, resultJson: String?,
         vigia: VigiaDelIntent? = null,
-        /** hz:80ad6cb1:D2 (Codex c-r2 #2): las cuentas que nombra la intención; `null` = no se sabe (toca a todas). */
-        cuentas: Set<String>?,
     ): Guardado = when (status) {
         SyncIntentEntity.STATUS_ACKED, SyncIntentEntity.STATUS_REJECTED -> {
-            val guardado = persistTerminalAck(intentId, status, errorCode, message, resultJson, vigia, cuentas)
+            val guardado = persistTerminalAck(intentId, status, errorCode, message, resultJson, vigia)
             if (guardado == Guardado.SI && status == SyncIntentEntity.STATUS_REJECTED) {
                 Timber.w("🚫 [Tables] Intent %s RECHAZADO: %s — %s", intentId, errorCode, message)
             }
@@ -235,10 +235,9 @@ class SyncOutbox @Inject constructor(
     private suspend fun persistTerminalAck(
         intentId: String, status: String, errorCode: String?, message: String?, resultJson: String?,
         vigia: VigiaDelIntent? = null,
-        cuentas: Set<String>? = null,
     ): Guardado = try {
         // hz:80ad6cb1:D2 (paso C): la marca va ANTES del acuse: quien vea la fila ya confirmada ya ve su marca.
-        reloj.alSalir(intentId, cuentas)
+        reloj.alSalir(intentId)
         if (dao.resolve(intentId, status, errorCode, message, resultJson) == 1) Guardado.SI else Guardado.YA_NO_ESTABA
     } catch (e: CancellationException) {
         throw e
@@ -496,8 +495,7 @@ class SyncOutbox @Inject constructor(
                         // lo que entra, en orden: si el proceso muere en medio, nunca queda lo nuevo aplicado y lo viejo en
                         // espera (Codex r3).
                         for ((indice, rechazo) in porNumero) {
-                            if (applyAckChecked(rechazo.id, rechazo.status, rechazo.errorCode, rechazo.message, null, vigia,
-                                    RelojDeLaCola.textosDe(batch[indice].payloadJson)) != Guardado.SI) {
+                            if (applyAckChecked(rechazo.id, rechazo.status, rechazo.errorCode, rechazo.message, null, vigia) != Guardado.SI) {
                                 return@procesar Paso.Termina
                             }
                             // D19 (Codex r4 #4): un rechazo por número cuenta sólo si quedó GUARDADO: si no, la fila sigue en
@@ -510,9 +508,7 @@ class SyncOutbox @Inject constructor(
                         piso = null
                         renumerable = false
                     }
-                    val resultado = ack.result?.let { gson.toJson(it) }
-                    val guardado = applyAckChecked(ack.id, ack.status, ack.errorCode, ack.message, resultado, vigia,
-                        RelojDeLaCola.textosDe(intent.payloadJson, resultado))
+                    val guardado = applyAckChecked(ack.id, ack.status, ack.errorCode, ack.message, ack.result?.let { gson.toJson(it) }, vigia)
                     if (ack.isRetry) {
                         onAck(batch[next], ack)
                         return@procesar Paso.Termina

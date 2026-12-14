@@ -13,7 +13,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.concurrent.ConcurrentHashMap
@@ -52,6 +54,9 @@ internal const val COBRO_CON_LO_DE_ESTA_TERMINAL =
 
 /** D86: cuánta calma espera el aviso de la cola antes de que las pantallas recalculen (un replay escribe muchas filas). */
 internal const val CALMA_DE_LA_COLA_MS = 500L
+
+/** hz:80ad6cb1:D2: cuántas cuentas aparte seguidas se siguen hacia atrás (A → B → C…): el tope del SERVIDOR (`ESLABONES_MAX`). */
+private const val TOPE_DE_CUENTAS_APARTE = 50
 
 /** D86: el saldo de una cuenta que esta terminal abrió sin red. */
 sealed interface SaldoSinRed {
@@ -233,12 +238,30 @@ internal fun efectivoDeLaColaDePagosEn(
         val llave = fila.idempotencyKey
         val sigue = when (fila.syncStatus) {
             PendingPaymentEntity.SYNC_STATUS_PENDING, PendingPaymentEntity.SYNC_STATUS_SYNCING -> true
+            // Codex c-plan-b #2: un fallo pasajero vuelve a subir solo (`resetAllFailed`).
+            PendingPaymentEntity.SYNC_STATUS_FAILED -> !fila.permanent
             PendingPaymentEntity.SYNC_STATUS_SUCCESS -> RelojDeLaCola.idDePago(fila.id) in salidas
             else -> false
         }
         sigue && !llave.isNullOrBlank() && llave !in leidas && runCatching { fila.toQueuedPayment().toCardDetails().isCash }.getOrDefault(false)
     }.sumOf { runCatching { BigDecimal(it.amount) }.getOrDefault(BigDecimal.ZERO) }.setScale(2, RoundingMode.HALF_UP)
 }
+
+/**
+ * hz:80ad6cb1:D2 (Codex c-r3 #4): las cuentas cuyas rondas tardías de esta terminal cayeron en la cuenta aparte [orderId] (la A de
+ * A → B). El SERVIDOR le manda a la cuenta aparte el efectivo tardío de A (`cuentaAparteDelCobroTardio`): mientras ése siga en la cola,
+ * es de [orderId]. Mismas filas que [cuentaAparteDe], leídas al revés.
+ */
+internal fun origenesDeLaCuentaAparte(orderId: String, filas: List<SyncIntentEntity>): List<String> =
+    filas.asSequence()
+        .filter { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_ACKED }
+        .mapNotNull { fila ->
+            val result = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
+            val aparte = result.get("cuentaAparte")?.takeIf { it.isJsonObject }?.asJsonObject?.texto("orderId")
+            result.texto("orderId")?.takeIf { aparte == orderId && it != orderId }
+        }
+        .distinct()
+        .toList()
 
 /** La cuenta aparte donde el SERVIDOR confirmó [fila] (`cuentaAparte.orderId` de su acuse); `null` si cayó en la que nombra. */
 private fun destinoAparte(fila: SyncIntentEntity): String? =
@@ -296,7 +319,11 @@ class SaldoDeMesaSinRed @Inject constructor(
      */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     fun cambiosDeLaCola(venueId: String): kotlinx.coroutines.flow.Flow<Unit> =
-        syncOutbox.observarCambios(venueId).drop(1).map { }.debounce(CALMA_DE_LA_COLA_MS)
+        merge(
+            syncOutbox.observarCambios(venueId).drop(1).map { },
+            // hz:80ad6cb1:D2 (Codex c-r3 #2): también la cola de pagos de la pantalla de tarjeta (su efectivo sale en el renglón).
+            colaDePagos?.observarCambios(venueId)?.drop(1)?.map { } ?: emptyFlow(),
+        ).debounce(CALMA_DE_LA_COLA_MS)
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
         saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta), libreta.rondasDe(cuenta))
@@ -317,8 +344,14 @@ class SaldoDeMesaSinRed @Inject constructor(
     suspend fun cuentaAparte(venueId: String, orderId: String): CuentaAparte? =
         cuentaAparteDe(orderId, syncOutbox.confirmadasConCuentaAparte(venueId, orderId))
 
-    suspend fun pendienteDeSubir(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): String? {
-        val cuentas = cuentasDe(venueId, orderId, otrosIds)
+    /** [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR (`tarjeta.origenes` de la última lectura). */
+    suspend fun pendienteDeSubir(
+        venueId: String,
+        orderId: String,
+        otrosIds: List<String> = emptyList(),
+        origenes: List<String> = emptyList(),
+    ): String? {
+        val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
         return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
     }
 
@@ -326,15 +359,16 @@ class SaldoDeMesaSinRed @Inject constructor(
     fun sello(): Long = syncOutbox.reloj.sello()
 
     /**
-     * hz:80ad6cb1:D2 (paso C, Codex c-r1 #1 y c-r2 #2): ¿la cola de [cuentas] cambió desde la lectura con el sello [desde]? Entonces la
-     * cuenta se relee. [cuentas] vacío (no se pudieron saber): cualquier cambio cuenta.
+     * hz:80ad6cb1:D2 (dirección B, Codex c-r3 #1 y c-plan-b #6): espera a que terminen las escrituras de esta terminal que tocan la
+     * cuenta [orderId] (una fila a medio escribir todavía no se ve en la cola); las de otra mesa no. `false` si no terminaron a tiempo:
+     * quien iba a cobrar no cobra.
      */
-    fun cambioLaColaDesde(desde: Long, salvo: Set<String> = emptySet(), cuentas: Set<String> = emptySet()): Boolean =
-        syncOutbox.reloj.cambioDesde(desde, salvo, cuentas)
-
-    /** hz:80ad6cb1:D2 (Codex c-r2 #2): los ids de la cuenta [orderId] en las colas: el real, [otrosIds] y los locales de su apertura. */
-    suspend fun cuentasDeLaMesa(venueId: String, orderId: String, otrosIds: List<String>): Set<String> =
-        cuentasDe(venueId, orderId, otrosIds).toSet()
+    suspend fun esperarEscrituras(
+        venueId: String,
+        orderId: String,
+        otrosIds: List<String> = emptyList(),
+        origenes: List<String> = emptyList(),
+    ): Boolean = syncOutbox.reloj.esperarEscrituras(cuentasDe(venueId, orderId, otrosIds, origenes))
 
     /**
      * hz:80ad6cb1:D2 (paso C, la regla única de «Ver cuenta» y «Cobrar»): el efectivo propio que [detalle] (la lectura que salió con el
@@ -351,20 +385,43 @@ class SaldoDeMesaSinRed @Inject constructor(
         detalle: OrderDetail,
     ): BigDecimal {
         if (detalle.tarjeta == null) return BigDecimal.ZERO
-        val cuentas = cuentasDe(venueId, orderId, otrosIds)
+        val propias = idsDe(venueId, orderId, otrosIds)
+        val cuentas = propias + origenesDe(venueId, orderId, detalle.tarjeta.origenes.orEmpty())
         val pendientes = vivasDe(venueId, cuentas).filter { it.status == SyncIntentEntity.STATUS_PENDING }.associateBy { it.id }
         // Las que salieron de la cola después del sello, como están ahora; las que la primera lectura vio pendientes, como las vio.
         val salidas = syncOutbox.reloj.salidasDesde(desde).filterNot { it in pendientes }.associateWith { syncOutbox.leer(venueId, it) }
         val ahora: Map<String, SyncIntentEntity?> = pendientes + salidas
         val candidatos = ahora.mapNotNull { (id, fila) -> fila?.let { efectivoDe(cuentas, it) }?.let { id to it } }.toMap()
         val deTarjeta = colaDePagos?.let { cola ->
-            efectivoDeLaColaDePagosEn(cola.deLasCuentas(venueId, cuentas), syncOutbox.reloj.salidasDesde(desde), detalle.payments)
+            // Sólo las propias: un cobro de la pantalla de tarjeta sube a la cuenta que nombra (no se va a la cuenta aparte).
+            efectivoDeLaColaDePagosEn(cola.deLasCuentas(venueId, propias), syncOutbox.reloj.salidasDesde(desde), detalle.payments)
         } ?: BigDecimal.ZERO
         return efectivoPorConfirmarEn(candidatos, ahora, detalle.payments, cuentas) + deTarjeta
     }
 
-    private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =
+    private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>, origenes: List<String>): List<String> =
+        (idsDe(venueId, orderId, otrosIds) + origenesDe(venueId, orderId, origenes)).distinct()
+
+    /** Los ids de la cuenta [orderId] en las colas: el real, [otrosIds] y los locales de su apertura sin red. */
+    private suspend fun idsDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =
         (listOf(orderId) + otrosIds + idsLocalesDe(orderId, syncOutbox.aperturasConfirmadasConResultado(venueId, orderId))).distinct()
+
+    /**
+     * hz:80ad6cb1:D2 (Codex c-r3 #4, c-plan-b #1): las cuentas de las que [orderId] salió como cuenta aparte, con sus ids locales: las que
+     * dice el SERVIDOR ([delServidor], también antes de que llegue el acuse de la ronda) y las que la cola confirmó, en cadena.
+     */
+    private suspend fun origenesDe(venueId: String, orderId: String, delServidor: List<String>): List<String> {
+        val vistas = mutableSetOf(orderId)
+        val origenes = mutableListOf<String>()
+        suspend fun nuevas(cuentas: List<String>): List<String> =
+            cuentas.filter(vistas::add).onEach { origenes += idsDe(venueId, it, emptyList()) }
+        var frente = listOf(orderId) + nuevas(delServidor)
+        for (eslabon in 1..TOPE_DE_CUENTAS_APARTE) {
+            frente = nuevas(frente.flatMap { origenesDeLaCuentaAparte(it, syncOutbox.confirmadasConCuentaAparte(venueId, it)) })
+            if (frente.isEmpty()) break
+        }
+        return origenes.distinct()
+    }
 
     private suspend fun vivasDe(venueId: String, cuentas: List<String>): List<SyncIntentEntity> =
         cuentas.flatMap { syncOutbox.vivasQueMencionan(venueId, it) }.distinctBy { it.id }

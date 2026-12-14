@@ -10,7 +10,7 @@ internal const val TARJETA_REGISTRANDOSE =
 
 /** D9: un cobro con tarjeta de esta cuenta está en la cola de la terminal y todavía no sube. */
 internal const val TARJETA_SUBIENDOSE =
-    "Un cobro con tarjeta de esta cuenta todavía no sube al servidor: lo que falta se cobra en cuanto suba."
+    "Un cobro de esta cuenta todavía no sube al servidor: lo que falta se cobra en cuanto suba."
 
 /** D9: el SERVIDOR no registró un cobro con tarjeta de esta cuenta (o pide revisión) y nadie lo ha revisado. */
 internal const val TARJETA_SIN_REGISTRAR =

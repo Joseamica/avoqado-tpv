@@ -114,12 +114,12 @@ class TarjetaDelServidorTest {
 
     // region — el efectivo de la pantalla de tarjeta (cola de pagos), Codex c-r2 #3/#4
 
-    private fun pagoEnCola(id: Long, llave: String?, estado: String, efectivo: Boolean = true) =
+    private fun pagoEnCola(id: Long, llave: String?, estado: String, efectivo: Boolean = true, permanente: Boolean = false) =
         com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity(
             id = id, referenceNumber = if (efectivo) "CASH-$id" else "REF-$id", venueId = "v", staffId = "s", amount = "50.00", tip = "5.00",
             rating = null, merchantAccountId = "m", blumonSerialNumber = "b", maskedPan = null, cardBrand = null, entryMode = "CHIP",
             isInternational = false, authorizationNumber = if (efectivo) "EFECTIVO" else "123456", idempotencyKey = llave,
-            orderId = "orden-1", createdAt = 0L, syncStatus = estado,
+            orderId = "orden-1", createdAt = 0L, syncStatus = estado, permanent = permanente,
         )
 
     @Test
@@ -135,13 +135,19 @@ class TarjetaDelServidorTest {
     }
 
     @Test
-    fun una_tarjeta_un_rechazado_o_uno_sin_llave_de_esa_cola_no_cuentan() {
+    fun una_tarjeta_un_rechazado_para_siempre_o_uno_sin_llave_de_esa_cola_no_cuentan() {
         val filas = listOf(
             pagoEnCola(1, "k1", "PENDING", efectivo = false),
-            pagoEnCola(2, "k2", "FAILED"),
+            pagoEnCola(2, "k2", "FAILED", permanente = true),
             pagoEnCola(3, null, "PENDING"),
         )
         assertThat(efectivoDeLaColaDePagosEn(filas, emptySet(), emptyList())).isEqualTo(BigDecimal("0.00"))
+    }
+
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #2): un fallo pasajero vuelve a subir solo (`resetAllFailed`): sigue por confirmar. */
+    @Test
+    fun un_efectivo_que_fallo_de_paso_sigue_por_confirmar() {
+        assertThat(efectivoDeLaColaDePagosEn(listOf(pagoEnCola(2, "k2", "FAILED")), emptySet(), emptyList())).isEqualTo(BigDecimal("50.00"))
     }
 
     // region — el sello de cada lectura (paso C): un efectivo cuenta para la lectura que salió antes de que la cola lo confirmara
@@ -155,6 +161,7 @@ class TarjetaDelServidorTest {
         every { cola.reloj } returns reloj
         coEvery { cola.vivasQueMencionan("v", "orden-1") } coAnswers { filas }
         coEvery { cola.aperturasConfirmadasConResultado("v", "orden-1") } returns emptyList()
+        coEvery { cola.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
         coEvery { cola.leer("v", any()) } coAnswers { val id = secondArg<String>(); filas.firstOrNull { it.id == id } ?: subidas[id] }
         return SaldoDeMesaSinRed(cola)
     }

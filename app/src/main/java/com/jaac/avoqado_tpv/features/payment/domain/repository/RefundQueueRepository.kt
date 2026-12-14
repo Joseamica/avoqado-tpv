@@ -63,6 +63,9 @@ interface RefundQueueRepository {
      */
     suspend fun blockingForVenue(venueId: String): List<QueuedRefund>
 
+    /** Los rechazados para siempre de estas llaves (sólo las de una página de la caja). */
+    suspend fun rejectedByKeys(venueId: String, keys: List<String>): List<QueuedRefund>
+
     /**
      * El cajero vio el aviso de un rechazo definitivo y libera el cierre.
      *

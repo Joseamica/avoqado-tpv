@@ -39,6 +39,8 @@ class ClasificadorTest {
     private val REVERSO_SIN_SIMULACION = """{"status":true,"id":12347,"dataResponse":{"description":"REVERSADA"}}"""
     private val REVERSO_TX_007 =
         """{"status":false,"id":12347,"error":{"code":"TX_007","description":"LA TRANSACCION NO ESTA DENTRO DEL HORARIO PERMITIDO"}}"""
+    /** D2: el bloque `error` del tope con la forma medida (textos como el aviso de Blumon del 14-dic, sin acento). */
+    private val TOPE = """"httpStatusCode":409,"code":"TX_001","description":"LA TRANSACCION EXCEDE EL MONTO PERMITIDO","simulation":false"""
     private val REVERSO_NUMERICO = """{"status":false,"error":{"code":"123456789012"}}"""
 
     /**
@@ -257,6 +259,56 @@ class ClasificadorTest {
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, VENTA_RECHAZADA_PILOTO)))
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, """{"status":false}""")))
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, """{"dataResponse":{}}""")))
+    }
+
+    /**
+     * hz:4583764e:D2, medido en PRODUCCIÓN el 14-dic (caja con tope de $1, $2 sin contacto): Blumon contestó `TX_001` a los ~5 s;
+     * ELEMENT trae un solo renglón, sin autorización y sin reverso, y en Avoqado hubo 0 pagos. Es una negativa firme de la VENTA:
+     * sale «Rechazada» con su leyenda al momento, sin reverso ni espera. El sobre crudo no se vio (app release): sólo vale con la
+     * FORMA EXACTA del error medido (el `TX_024` del sandbox, 20-nov) y la leyenda del tope en `error.description` (r4, founder
+     * «c»); cualquier otra cosa sigue en la duda de siempre. Los otros topes (`TX_002`, `TX_003`, `TX_015`) y la cancelación
+     * siguen en duda: sin medir.
+     */
+    @Test fun `D2 el tope de la caja TX_001 es un rechazo de la venta`() {
+        val rechazada = DesenlaceDeVenta.Rechazada("TX_001", "LA TRANSACCIÓN EXCEDE EL MONTO PERMITIDO")
+        val cabecera = """"status":false,"requestId":"a1234567-1a23-1a23-1a23-12a1a1a12a12","date":"2026-12-14","time":"10:30:08""""
+        fun sobre(cab: String = cabecera, error: String = TOPE) = "{$cab,\"error\":{$error}}"
+        assertEquals(rechazada, venta(sinEco(200, sobre())))
+        assertEquals(rechazada, venta(sinEco(409, sobre())))
+        // Sin la cabecera opcional, o con la leyenda con acento (la del catálogo), también.
+        assertEquals(rechazada, venta(sinEco(200, sobre(cab = "\"status\":false"))))
+        assertEquals(rechazada, venta(sinEco(200, sobre(error = TOPE.replace("TRANSACCION", "TRANSACCIÓN")))))
+        assertEquals(DesenlaceDeVenta.NoSe, venta(sinEco(503, sobre())))
+        for (otro in listOf(
+            // r1: mezclado con un código del emisor, en cualquier orden y campo.
+            """{"status":false,"codeResponse":"TX_001","error":{$TOPE}}""",
+            """{"status":false,"codeResponse":"51","error":{$TOPE}}""",
+            """{"status":false,"code":"51","error":{$TOPE}}""",
+            // r2: otra clave a cualquier profundidad (folio, datos anidados).
+            """{"status":false,"id":12345,"error":{$TOPE}}""",
+            """{"status":false,"error":{$TOPE},"detalle":{"dataResponse":{"description":"APROBADA"}}}""",
+            // r3: «APROBADA» en un campo permitido, o la cabecera con otro tipo o forma.
+            """{"status":false,"requestId":[{"description":"APROBADA"}],"error":{$TOPE}}""",
+            """{"status":false,"requestId":"APROBADA","error":{$TOPE}}""",
+            """{"status":false,"date":"APROBADA","error":{$TOPE}}""",
+            """{"status":false,"time":["10:30:08"],"error":{$TOPE}}""",
+            """{"status":false,"error":{"httpStatusCode":409,"code":"TX_001","description":"APROBADA","simulation":false}}""",
+            // r4: sin leyenda, o con otro tipo en un campo del error.
+            """{"status":false,"error":{"code":"TX_001"}}""",
+            """{"status":false,"error":{"httpStatusCode":"409","code":"TX_001","description":"LA TRANSACCION EXCEDE EL MONTO PERMITIDO"}}""",
+            """{"status":false,"error":{"code":"TX_001","description":"LA TRANSACCION EXCEDE EL MONTO PERMITIDO","simulation":"false"}}""",
+            """{"status":false,"error":{"code":"TX_001","description":"LA TRANSACCION EXCEDE EL MONTO PERMITIDO","simulation":true}}""",
+            // r4 (Codex): la leyenda va EXACTA; una letra con una marca de más (U+0338), otro espacio o minúsculas no valen.
+            """{"status":false,"error":{"code":"TX_001","description":"LA TRANSACCION E̸XCEDE EL MONTO PERMITIDO"}}""",
+            """{"status":false,"error":{"code":"TX_001","description":"LA TRANSACCION EXCEDE EL MONTO PERMITIDO "}}""",
+            """{"status":false,"error":{"code":"TX_001","description":"La transacción excede el monto permitido"}}""",
+        )) {
+            assertEquals(otro, DesenlaceDeVenta.NoSe, venta(sinEco(200, otro)))
+        }
+        for (sinMedir in listOf("TX_002", "TX_003", "TX_015")) {
+            assertEquals(sinMedir, DesenlaceDeVenta.NoSe, venta(sinEco(200, sobre(error = TOPE.replace("TX_001", sinMedir)))))
+        }
+        assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(sinEco(200, sobre())))
     }
 
     // ---------- Cancelación ----------

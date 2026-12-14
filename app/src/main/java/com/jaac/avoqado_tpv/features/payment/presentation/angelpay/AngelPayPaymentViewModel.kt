@@ -5668,7 +5668,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             referenceNumber = referenceNumber,
                             venueName = venueName,
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber,
+                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
                             autofacturaAvailable = receipt.autofacturaAvailable,
                         )
                     } else {
@@ -5702,7 +5702,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             venueZipCode = secureStorage.getVenueZipCode(),
                             venueTimeZone = java.util.TimeZone.getTimeZone(venueZone),
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber,
+                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
                             receiptUrl = receipt.receiptUrl,
                             appVersionName = BuildConfig.VERSION_NAME,
                             autofacturaAvailable = receipt.autofacturaAvailable,

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.printer
 
+import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import android.content.Context
 import android.os.SystemClock
 import android.graphics.Bitmap
@@ -322,7 +323,8 @@ class PrinterManager @Inject constructor(
 
             // FOLIO (order number) and FECHA
             if (!orderNumber.isNullOrBlank()) {
-                printerInstance.printStr("FOLIO: $orderNumber\n", null)
+                // hz:5aca39b0:D2: el mismo folio corto de la pantalla, no el número largo.
+                printerInstance.printStr("FOLIO: ${OrderNumberFormatter.display(orderNumber)}\n", null)
             }
             printerInstance.printStr("FECHA: $currentDate  $currentTime\n", null)
 
@@ -1467,7 +1469,7 @@ class PrinterManager @Inject constructor(
             // ORDER INFO
             // ========================================
             if (!payment.orderNumber.isNullOrBlank()) {
-                printerInstance.printStr("Folio: ${payment.orderNumber}\n", null)
+                printerInstance.printStr("Folio: ${OrderNumberFormatter.display(payment.orderNumber)}\n", null)
             }
             if (!payment.tableName.isNullOrBlank()) {
                 printerInstance.printStr("Mesa: ${payment.tableName}\n", null)

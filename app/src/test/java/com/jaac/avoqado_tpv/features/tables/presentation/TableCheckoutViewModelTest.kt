@@ -3323,11 +3323,17 @@ class TableCheckoutViewModelTest {
         viewModel.cobroConTarjetaNoAbrio()
 
         assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
-        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_NO_SE_PREPARO)
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_PREPARANDOSE)
+        // c-r9 #3: no salió ninguna tarjeta, así que no hay saldo que confirmar: los botones no se quedan en gris (tampoco sin red).
+        assertThat(viewModel.state.value.saldoPorConfirmar).isFalse()
+        assertThat(viewModel.state.value.revisandoSaldo).isFalse()
         // Una segunda marca (sin otra entrega) ya no repite la propina sobre la que la cajera escriba.
         viewModel.setTip(BigDecimal("5.00"))
         viewModel.cobroConTarjetaNoAbrio()
         assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("5.00"))
+        // Y la cajera vuelve a tocar «Tarjeta»: sale con la propina que ve.
+        viewModel.consumeAvisoDelCobro()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))?.tipAmount).isEqualTo(BigDecimal("5.00"))
         viewModel.viewModelScope.cancel()
     }
 

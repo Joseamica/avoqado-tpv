@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
@@ -82,6 +83,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
@@ -152,12 +154,10 @@ fun TableCheckoutScreen(
         viewModel.alVolverAlFrente()
         onPauseOrDispose { salidasDelFrente.incrementAndGet() }
     }
-    LaunchedEffect(tarjetaNoAbrio) {
-        if (tarjetaNoAbrio) {
-            viewModel.cobroConTarjetaNoAbrio()
-            alAtenderTarjetaNoAbrio()
-        }
-    }
+    // c-r9 #5: el bloqueo y el mantenimiento remotos tapan la pantalla sin pausarla: cuentan como salir del frente.
+    val tapada = LocalPantallaTapada.current
+    val tapadaAhora = rememberUpdatedState(tapada)
+    LaunchedEffect(tapada) { if (tapada) salidasDelFrente.incrementAndGet() }
 
     // Fase 1 (2026-08-03) — APPLY_DISCOUNT.
     val availableDiscounts by viewModel.availableDiscounts.collectAsStateWithLifecycle()
@@ -273,6 +273,14 @@ fun TableCheckoutScreen(
     val prepararEnSegundoPlano = {
         if (preparacion.value?.isActive != true) preparacion.value = alcanceDeLaPantalla.launch { prepararTerminal() }
     }
+    // c-r8 #1, c-r9 #3: «Método de Pago» no abrió (la PAX no estaba lista): se deshace la entrega y la PAX se prepara sola.
+    LaunchedEffect(tarjetaNoAbrio) {
+        if (tarjetaNoAbrio) {
+            viewModel.cobroConTarjetaNoAbrio()
+            alAtenderTarjetaNoAbrio()
+            prepararEnSegundoPlano()
+        }
+    }
     val ciclo = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.notice) {
         state.notice?.let {
@@ -332,7 +340,7 @@ fun TableCheckoutScreen(
                     // hz:80ad6cb1:D2 (Codex c-r4 #8): si la app se fue al fondo mientras se revisaba, no se abre «Método de Pago» a
                     // escondidas con una revisión que, al volver, puede ser vieja: la cajera vuelve a tocar «Tarjeta».
                     // c-r8 #2: y si salió y volvió antes de terminar la revisión, tampoco: ese toque ya no es de esta vez.
-                    if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED) && salidasDelFrente.get() == salidasAlTocar) {
+                    if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED) && !tapadaAhora.value && salidasDelFrente.get() == salidasAlTocar) {
                         onProceedToCardPayment(request, viewModel::cobroConTarjetaEntregado) {
                             // c-r8 #1: el último candado vio la PAX sin listo (se cayó entre las dos miradas): lo dice, no se calla.
                             if (!terminalLista()) {

@@ -1257,18 +1257,24 @@ class TableCheckoutViewModel @Inject constructor(
     private var propinaDeLaEntrega: BigDecimal? = null
 
     /**
-     * hz:80ad6cb1:D2 (Codex c-r8 #1): «Cobrar» se cerró sin mostrar «Método de Pago» (la PAX perdió «listo» justo al cambiar de pantalla
-     * y no se pudo preparar): no salió ninguna tarjeta, así que la propina que viajó vuelve a la casilla (si la cajera no escribió otra)
-     * y la pantalla lo dice.
+     * hz:80ad6cb1:D2 (Codex c-r8 #1, c-r9 #3): «Cobrar» se cerró sin mostrar «Método de Pago» (la PAX no estaba lista al llegar; desde
+     * Mesas no se la espera): no salió ninguna tarjeta, así que se deshace la entrega. La propina que viajó vuelve a la casilla (si la
+     * cajera no escribió otra), el saldo vuelve a ser el de antes (no hay tarjeta que confirmar: «Efectivo» y «Tarjeta» no se quedan en
+     * gris sin red) y la pantalla lo dice. Sólo la PRIMERA marca tras una entrega.
      */
     fun cobroConTarjetaNoAbrio() {
-        val propina = propinaDeLaEntrega
+        val propina = propinaDeLaEntrega ?: run {
+            _state.update { it.copy(isHandingOffToCard = false, avisoDelCobro = SISTEMA_DE_PAGOS_PREPARANDOSE) }
+            return
+        }
         propinaDeLaEntrega = null
         _state.update {
             it.copy(
                 isHandingOffToCard = false,
-                tipAmount = if (propina != null && it.tipAmount.signum() == 0) propina else it.tipAmount,
-                avisoDelCobro = SISTEMA_DE_PAGOS_NO_SE_PREPARO,
+                tipAmount = if (it.tipAmount.signum() == 0) propina else it.tipAmount,
+                saldoPorConfirmar = false,
+                revisandoSaldo = false,
+                avisoDelCobro = SISTEMA_DE_PAGOS_PREPARANDOSE,
             )
         }
     }

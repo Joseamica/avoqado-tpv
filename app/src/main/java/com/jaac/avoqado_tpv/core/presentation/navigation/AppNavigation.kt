@@ -2064,14 +2064,18 @@ fun AppNavigation(
                     contestarAlPos()
                     navController.popBackStack()
                 }
-                // hz:80ad6cb1:D2 (Codex c-r8 #1): desde Mesas, si «Método de Pago» nunca se mostró, «Cobrar mesa» lo dice ella.
-                val desdeMesasSinPantalla = !pantallaYaMostrada && argumentosDelCobro.get<String>("entryPoint") == "tables"
+                // hz:80ad6cb1:D2 (Codex c-r8 #1, c-r9 #3 y #4): desde Mesas, si «Método de Pago» nunca se mostró en ESTA entrada, no se espera
+                // a la PAX: «Cobrar mesa» vuelve al instante con su propina y su aviso (esperar dejaba abrir «Método de Pago» sola con el
+                // importe de antes). La marca vive en la entrada (no en la composición): una pantalla recreada no se toma por nueva.
+                val desdeMesasSinPantalla = !pantallaYaMostrada &&
+                    backStackEntry.savedStateHandle.get<Boolean>(CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA) != true &&
+                    argumentosDelCobro.get<String>("entryPoint") == "tables"
                 LaunchedEffect(Unit) {
-                    val ready = awaitPaxPaymentReady(
+                    val ready = !desdeMesasSinPantalla && awaitPaxPaymentReady(
                         context,
                         initializationManager,
                         "Payment route",
-                        mensajeDeFalla = if (desdeMesasSinPantalla) null else MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO,
+                        mensajeDeFalla = MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO,
                     )
                     if (!ready) {
                         contestarAlPos()
@@ -2184,7 +2188,10 @@ fun AppNavigation(
             val coroutineScope = rememberCoroutineScope()
             // D36: el MISMO ViewModel que usaría la pantalla (el de esta entrada): la navegación lee si alguna vez intentó cobrar.
             val pagoVm: PaymentViewModel = hiltViewModel()
-            SideEffect { pantallaYaMostrada = true }
+            SideEffect {
+                pantallaYaMostrada = true
+                backStackEntry.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true
+            }
 
             PaymentScreen(
                 viewModel = pagoVm,
@@ -4007,6 +4014,9 @@ private const val MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO = "Sistema de pagos n
 
 /** hz:80ad6cb1:D2 (Codex c-r8 #1): en la entrada de «Cobrar mesa», `true` = «Cobrar» se cerró sin mostrar «Método de Pago». */
 internal const val CLAVE_TARJETA_NO_ABRIO = "tarjetaDeMesaNoAbrio"
+
+/** hz:80ad6cb1:D2 (Codex c-r9 #4): en la entrada de «Cobrar», `true` = su «Método de Pago» ya se mostró (sobrevive a recrear la pantalla). */
+internal const val CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA = "pantallaDePagoYaMostrada"
 
 /**
  * Check if this build uses the Nexgo payment route (AngelPay flow) instead of Blumon route.

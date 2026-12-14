@@ -105,4 +105,18 @@ class DineroDeTarjetaDeLaCuentaRoomTest {
         // Y una cuenta cuyo id empieza igual no se confunde (el fragmento cierra con comillas).
         assertThat(consulta("orden")).isNull()
     }
+
+    /** hz:80ad6cb1:D2 (dirección A): la foto de la libreta para «Tarjeta» de Mesas: los intentos de ESTA venta y si apartan dinero. */
+    @Test
+    fun la_foto_de_la_libreta_trae_los_intentos_de_la_venta_y_si_apartan_dinero() = runTest {
+        intento("a1", PaymentAttemptEntity.STATE_AUTORIZADO, "orden-1")
+        intento("a2", PaymentAttemptEntity.STATE_REGISTRADO, "orden-1")
+        intento("a3", PaymentAttemptEntity.STATE_AUTORIZADO, "orden-10")
+
+        val intentos = db.paymentAttemptDao().intentosDeLaVenta(fragmento("orden-1"), token).associateBy { it.id }
+        assertThat(intentos.keys).containsExactly("a1", "a2")
+        assertThat(intentos.getValue("a1").cerca).isTrue()
+        assertThat(intentos.getValue("a2").cerca).isFalse()
+        assertThat(intentos.getValue("a2").estado).isEqualTo(PaymentAttemptEntity.STATE_REGISTRADO)
+    }
 }

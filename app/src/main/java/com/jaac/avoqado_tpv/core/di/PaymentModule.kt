@@ -184,6 +184,9 @@ object PaymentModule {
         shiftRepository: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository,
         actionableSales: com.jaac.avoqado_tpv.features.verification.data.ActionableSalesRepository,
         conexion: com.jaac.avoqado_tpv.core.util.ConnectionStateManager,
+        // hz:80ad6cb1:D2 (Codex c-r4 #1): el MISMO reloj que la cola de Mesas: el efectivo de «Método de Pago» de una mesa cuenta como
+        // escritura en curso de su cuenta hasta que termina su transacción (la «Tarjeta» de Mesas espera).
+        reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola,
     ): RecordPaymentUseCase {
         return RecordPaymentUseCase(
             fastPaymentRecorder = fastPaymentRecorder,
@@ -192,6 +195,7 @@ object PaymentModule {
             shiftRepository = shiftRepository,
             actionableSales = actionableSales,
             conexion = conexion,
+            reloj = reloj,
         )
     }
 
@@ -215,10 +219,13 @@ object PaymentModule {
     @Provides
     @Singleton
     fun providePaymentQueueRepository(
-        pendingPaymentDao: PendingPaymentDao
+        pendingPaymentDao: PendingPaymentDao,
+        // hz:80ad6cb1:D2 (paso C): el MISMO reloj que la cola de Mesas (uno propio aquí no lo vería «Efectivo por confirmar»).
+        reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola,
     ): PaymentQueueRepository {
         return PaymentQueueRepositoryImpl(
-            pendingPaymentDao = pendingPaymentDao
+            pendingPaymentDao = pendingPaymentDao,
+            reloj = reloj,
         )
     }
 

@@ -1,5 +1,8 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_CERRADA
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_ENTREGADA_A_COLA
+import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_REGISTRADO
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -10,7 +13,7 @@ internal const val TARJETA_REGISTRANDOSE =
 
 /** D9: un cobro con tarjeta de esta cuenta está en la cola de la terminal y todavía no sube. */
 internal const val TARJETA_SUBIENDOSE =
-    "Un cobro con tarjeta de esta cuenta todavía no sube al servidor: lo que falta se cobra en cuanto suba."
+    "Un cobro de esta cuenta todavía no sube al servidor: lo que falta se cobra en cuanto suba."
 
 /** D9: el SERVIDOR no registró un cobro con tarjeta de esta cuenta (o pide revisión) y nadie lo ha revisado. */
 internal const val TARJETA_SIN_REGISTRAR =
@@ -45,5 +48,23 @@ class DineroDeTarjetaDeLaCuenta @Inject constructor(
             "SIN_REGISTRAR" -> TARJETA_SIN_REGISTRAR
             "SUBIENDO" -> TARJETA_SUBIENDOSE
             else -> TARJETA_REGISTRANDOSE // 'LIBRETA' (o algo que no se conoce: falla cerrado)
+        }
+
+    /**
+     * hz:80ad6cb1:D2 (paso C, Codex c-r5 #1): los intentos de tarjeta de esta cuenta en la libreta, para la foto de «Tarjeta» de Mesas
+     * ([laLecturaNoTraeDineroPropio]). No traen la llave con que el SERVIDOR los guarda: sólo pasan si no apartan dinero y no cambiaron
+     * mientras se releía la cuenta. Sólo importan tres estados: aparta dinero (la cerca de D9), ya registrado (registrado, cerrado o
+     * entregado a la cola, cuyo dinero vigila su fila de la cola de pagos, que sí trae llave) y sin dinero (descartado, o en duda sin nada
+     * que lo aparte). Pasar de uno a otro dentro del mismo no mueve dinero: un intento en duda que el SERVIDOR libera como «no se cobró»
+     * no frena (Codex c-r6 #2). Un fallo SE LANZA.
+     */
+    suspend fun fotoDeLaLibreta(orderId: String): Map<String, DineroPropio> =
+        libreta.intentosDeLaVenta(orderId).associate { intento ->
+            val estado = when {
+                intento.cerca -> "CERCA"
+                intento.estado in setOf(STATE_REGISTRADO, STATE_CERRADA, STATE_ENTREGADA_A_COLA) -> "HECHO"
+                else -> "SIN_DINERO"
+            }
+            "libreta:${intento.id}" to DineroPropio(llave = null, estado = estado, quieta = !intento.cerca)
         }
 }

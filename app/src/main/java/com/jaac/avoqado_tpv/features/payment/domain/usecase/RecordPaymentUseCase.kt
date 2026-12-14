@@ -101,6 +101,8 @@ class RecordPaymentUseCase @Inject constructor(
      * vivo: si ya se sabe que el servidor no contesta ([ConnectionStateManager.servidorMudo]), no se le pregunta (97042c).
      */
     private val conexion: com.jaac.avoqado_tpv.core.util.ConnectionStateManager? = null,
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #2): cuenta el alta del efectivo como escritura en curso hasta que su transacción termina. */
+    private val reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola? = null,
 ) {
     private suspend fun revisionDeDueno(context: PaymentContext, reference: String, cause: Throwable? = null): CashOwnerReviewRequiredException {
         val compatible = runCatching { shiftRepository.contratoDelPagoGuardadoCoincide(context, reference) }.getOrDefault(false)
@@ -244,8 +246,13 @@ class RecordPaymentUseCase @Inject constructor(
             val owned = try { shiftRepository.pagoTieneDueno(context.venueId, context.idempotencyKey, referenceNumber) }
                 catch (error: Exception) { return Result.failure(CashOwnerReviewRequiredException("No se pudo consultar el registro local de esta venta.", error)) }
             if (owned) return Result.failure(revisionDeDueno(context, referenceNumber))
+            // hz:80ad6cb1:D2 (Codex c-plan-b #2): la fila se ve hasta que la transacción termina; Mesas espera hasta entonces.
+            val cuentaDelCobro = (context as? PaymentContext.OrderPayment)?.orderId ?: (context as? PaymentContext.AngelPayPayment)?.orderId
+            val guardando: suspend (suspend () -> QueuedPayment) -> QueuedPayment = { alta ->
+                reloj?.escribiendo(setOfNotNull(cuentaDelCobro?.takeIf(String::isNotBlank)), alta) ?: alta()
+            }
             try {
-                shiftRepository.guardarNuevaObligacionDeCaja(context.venueId, terminalRequestId = context.terminalPaymentRequestId) { belonging ->
+                guardando { shiftRepository.guardarNuevaObligacionDeCaja(context.venueId, terminalRequestId = context.terminalPaymentRequestId) { belonging ->
                     recordingContext = context.withShiftBelonging(belonging)
                     val payment = QueuedPayment.desdeContexto(
                         context = recordingContext,
@@ -256,7 +263,7 @@ class RecordPaymentUseCase @Inject constructor(
                         error = null,
                     )
                     paymentQueueRepository.enqueueAndClaim(payment).getOrThrow()
-                }
+                } }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) {
                 val existing = runCatching { shiftRepository.pagoTieneDueno(context.venueId, context.idempotencyKey, referenceNumber) }.getOrElse { true }

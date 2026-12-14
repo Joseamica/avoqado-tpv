@@ -141,6 +141,17 @@ class TableSessionTest {
         assertThat(session.current()!!.total).isEqualTo(BigDecimal("100.0"))
     }
 
+    /** hz:80ad6cb1:D2 (Codex c-r1 #4): una lectura que salió antes de la ronda y llega después no regresa la versión. */
+    @Test
+    fun updateVersion_nunca_regresa_a_una_version_anterior() {
+        session.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 7))
+
+        session.updateVersion(8) // la ronda
+        session.updateVersion(7) // la lectura vieja
+
+        assertThat(session.current()!!.version).isEqualTo(8)
+    }
+
     @Test
     fun updateVersion_sin_sesion_activa_no_truena() {
         session.updateVersion(9)

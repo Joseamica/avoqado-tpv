@@ -43,6 +43,7 @@ import com.jaac.avoqado_tpv.core.util.HeartbeatScheduler
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
+import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import com.jaac.avoqado_tpv.features.remote_command.presentation.LockScreenOverlay
 import com.jaac.avoqado_tpv.features.remote_command.presentation.MaintenanceOverlay
 import com.jaac.avoqado_tpv.features.verification.presentation.components.ACTION_CAPTURE_PHOTO
@@ -216,16 +217,19 @@ class MainActivity : ComponentActivity() {
                     when (permissionStatus) {
                         true -> {
                             // Permission granted → Show normal app
-                            AppNavigation(
-                                deviceInfoManager = deviceInfoManager,
-                                secureStorage = secureStorage,
-                                sessionManager = sessionManager,
-                                isDarkMode = isDarkTheme,
-                                onThemeToggle = {
-                                    isDarkTheme = !isDarkTheme
-                                    secureStorage.saveIsDarkMode(isDarkTheme)
-                                }
-                            )
+                            // hz:80ad6cb1:D2 (Codex c-r9 #5): las pantallas saben si el bloqueo o el mantenimiento las tapan.
+                            CompositionLocalProvider(LocalPantallaTapada provides (isLocked || isInMaintenance)) {
+                                AppNavigation(
+                                    deviceInfoManager = deviceInfoManager,
+                                    secureStorage = secureStorage,
+                                    sessionManager = sessionManager,
+                                    isDarkMode = isDarkTheme,
+                                    onThemeToggle = {
+                                        isDarkTheme = !isDarkTheme
+                                        secureStorage.saveIsDarkMode(isDarkTheme)
+                                    }
+                                )
+                            }
                         }
                         false -> {
                             // Permission denied → Show error screen

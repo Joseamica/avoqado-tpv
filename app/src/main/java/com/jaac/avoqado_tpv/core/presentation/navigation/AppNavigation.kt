@@ -104,6 +104,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.PaymentScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.PaymentViewModel
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 import com.jaac.avoqado_tpv.features.ordering.domain.TableRepository
+import com.jaac.avoqado_tpv.features.tables.presentation.SISTEMA_DE_PAGOS_NO_SE_PREPARO
 import com.jaac.avoqado_tpv.features.tables.presentation.TableCheckoutScreen
 import com.jaac.avoqado_tpv.features.tables.presentation.TableMenuScreen
 import com.jaac.avoqado_tpv.features.tables.presentation.TableOrderScreen
@@ -1902,22 +1903,42 @@ fun AppNavigation(
         // NUNCA se toca desde aquí. entryPoint="tables" es lo que le permite a
         // los dos composables de arriba (Payment/AngelPayPayment) distinguir
         // este cobro y liberar la mesa correcta al terminar.
-        composable(NavRoute.TableCheckout.route) {
-            val tableCheckoutScope = rememberCoroutineScope()
+        composable(NavRoute.TableCheckout.route) { entradaDeCobrar ->
             TableCheckoutScreen(
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
+                // hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): «Tarjeta» no espera al sistema de pagos de la PAX. Si no
+                // está listo, la pantalla avisa y lo prepara en segundo plano (sin el aviso «Preparando…», que ya lo dice ella).
+                terminalLista = { !BuildConfig.ENABLE_PAX_SDK || initializationManager.isInitialized.value },
+                prepararTerminal = {
+                    awaitPaxPaymentReady(
+                        context,
+                        initializationManager,
+                        "Table checkout card payment",
+                        showPreparingToast = false,
+                        mensajeDeFalla = SISTEMA_DE_PAGOS_NO_SE_PREPARO,
+                    )
+                },
+                // hz:80ad6cb1:D2 (Codex c-r8 #1): «Cobrar» se cerró sin mostrar «Método de Pago»: la propina vuelve a la casilla.
+                tarjetaNoAbrio = entradaDeCobrar.savedStateHandle.getStateFlow(CLAVE_TARJETA_NO_ABRIO, false)
+                    .collectAsStateWithLifecycle().value,
+                alAtenderTarjetaNoAbrio = { entradaDeCobrar.savedStateHandle[CLAVE_TARJETA_NO_ABRIO] = false },
                 onProceedToCardPayment = { request, entregado, noSalio ->
-                    tableCheckoutScope.launch {
+                    run {
                         // D9 (Codex r1 #1): la casilla de propina sólo se vacía si «Cobrar» de verdad recibió la
                         // solicitud. Si la terminal no estaba lista (o algo corta esto), la propina se queda escrita.
                         var salio = false
                         try {
-                            if (!awaitPaxPaymentReady(context, initializationManager, "Table checkout card payment")) {
-                                return@launch
+                            // hz:80ad6cb1:D2 (Codex c-r5 #4, c-r7 #4): sólo con la terminal lista y «Cobrar mesa» al frente (la pantalla
+                            // ya avisó si el sistema de pagos se cayó al revisar; esto es el último candado, en el mismo instante).
+                            if ((BuildConfig.ENABLE_PAX_SDK && !initializationManager.isInitialized.value) ||
+                                navController.currentBackStackEntry != entradaDeCobrar ||
+                                !entradaDeCobrar.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                            ) {
+                                return@run
                             }
-                            navController.currentBackStackEntry?.savedStateHandle?.apply {
+                            entradaDeCobrar.savedStateHandle.apply {
                                 set("initialAmount", request.amount.toPlainString())
                                 set("orderId", request.orderId)
                                 request.orderNumber?.let { set("orderNumber", it) }
@@ -2043,10 +2064,22 @@ fun AppNavigation(
                     contestarAlPos()
                     navController.popBackStack()
                 }
+                // hz:80ad6cb1:D2 (Codex c-r8 #1, c-r9 #3 y #4): desde Mesas, si «Método de Pago» nunca se mostró en ESTA entrada, no se espera
+                // a la PAX: «Cobrar mesa» vuelve al instante con su propina y su aviso (esperar dejaba abrir «Método de Pago» sola con el
+                // importe de antes). La marca vive en la entrada (no en la composición): una pantalla recreada no se toma por nueva.
+                val desdeMesasSinPantalla = !pantallaYaMostrada &&
+                    backStackEntry.savedStateHandle.get<Boolean>(CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA) != true &&
+                    argumentosDelCobro.get<String>("entryPoint") == "tables"
                 LaunchedEffect(Unit) {
-                    val ready = awaitPaxPaymentReady(context, initializationManager, "Payment route")
+                    val ready = !desdeMesasSinPantalla && awaitPaxPaymentReady(
+                        context,
+                        initializationManager,
+                        "Payment route",
+                        mensajeDeFalla = MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO,
+                    )
                     if (!ready) {
                         contestarAlPos()
+                        if (desdeMesasSinPantalla) navController.previousBackStackEntry?.savedStateHandle?.set(CLAVE_TARJETA_NO_ABRIO, true)
                         val popped = navController.safePopBackStack()
                         if (!popped) {
                             navController.navigate(NavRoute.Home.route) {
@@ -2155,7 +2188,10 @@ fun AppNavigation(
             val coroutineScope = rememberCoroutineScope()
             // D36: el MISMO ViewModel que usaría la pantalla (el de esta entrada): la navegación lee si alguna vez intentó cobrar.
             val pagoVm: PaymentViewModel = hiltViewModel()
-            SideEffect { pantallaYaMostrada = true }
+            SideEffect {
+                pantallaYaMostrada = true
+                backStackEntry.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true
+            }
 
             PaymentScreen(
                 viewModel = pagoVm,
@@ -3938,7 +3974,9 @@ private suspend fun awaitPaxPaymentReady(
     context: Context,
     initializationManager: InitializationManager,
     source: String,
-    showPreparingToast: Boolean = true
+    showPreparingToast: Boolean = true,
+    /** El aviso si no se pudo preparar; `null` = sin aviso (la pantalla que vuelve ya lo dice). */
+    mensajeDeFalla: String? = MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO,
 ): Boolean {
     if (!BuildConfig.ENABLE_PAX_SDK) {
         return true
@@ -3968,13 +4006,17 @@ private suspend fun awaitPaxPaymentReady(
         result.exceptionOrNull(),
         "❌ [$source] Blumon SDK not ready; blocking payment navigation"
     )
-    Toast.makeText(
-        context,
-        "Sistema de pagos no inicializado. Toca Reintentar o reinicia la terminal.",
-        Toast.LENGTH_LONG
-    ).show()
+    if (mensajeDeFalla != null) Toast.makeText(context, mensajeDeFalla, Toast.LENGTH_LONG).show()
     return false
 }
+
+private const val MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO = "Sistema de pagos no inicializado. Toca Reintentar o reinicia la terminal."
+
+/** hz:80ad6cb1:D2 (Codex c-r8 #1): en la entrada de «Cobrar mesa», `true` = «Cobrar» se cerró sin mostrar «Método de Pago». */
+internal const val CLAVE_TARJETA_NO_ABRIO = "tarjetaDeMesaNoAbrio"
+
+/** hz:80ad6cb1:D2 (Codex c-r9 #4): en la entrada de «Cobrar», `true` = su «Método de Pago» ya se mostró (sobrevive a recrear la pantalla). */
+internal const val CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA = "pantallaDePagoYaMostrada"
 
 /**
  * Check if this build uses the Nexgo payment route (AngelPay flow) instead of Blumon route.

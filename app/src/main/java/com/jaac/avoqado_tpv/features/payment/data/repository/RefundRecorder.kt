@@ -151,8 +151,8 @@ class RefundRecorder @Inject constructor(
                     Result.success(receipt)
                 }
 
-                response.code() == 400 || response.code() == 422 -> {
-                    Timber.w("⚠️ Rechazo (${response.code()}) - Invalid refund data")
+                response.code() == 400 -> {
+                    Timber.w("⚠️ Bad Request (400) - Invalid refund data")
                     // hz:876d904b:D1: el motivo del servidor («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») es lo que
                     // el cajero necesita leer; el texto fijo queda sólo si no viene.
                     Result.failure(
@@ -201,8 +201,7 @@ class RefundRecorder @Inject constructor(
                     Result.failure(
                         BackendHttpException(
                             response.code(),
-                            motivoDelServidor(response)
-                                ?: "Este pago ya fue reembolsado completamente o hay otro reembolso en proceso."
+                            "Este pago ya fue reembolsado completamente o hay otro reembolso en proceso."
                         )
                     )
                 }
@@ -259,10 +258,13 @@ class RefundRecorder @Inject constructor(
         }
     }
 
-    /** El `message` del cuerpo JSON de error, o null si no viene (cuerpo vacío, HTML de un proxy, sin `message`). */
+    /**
+     * El `message` (texto) del cuerpo JSON de error, o null si no viene: cuerpo vacío, HTML de un proxy, sin `message` o uno que no
+     * es texto (Codex motivo r1 #3). Sólo en el 400: el 409 se reintenta y nadie lo lee (Codex motivo r1 #1).
+     */
     private fun motivoDelServidor(response: Response<*>): String? = runCatching {
         JsonParser.parseString(response.errorBody()?.string().orEmpty()).asJsonObject.get("message")
-            ?.takeUnless { it.isJsonNull }?.asString
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
     }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
 
     /**

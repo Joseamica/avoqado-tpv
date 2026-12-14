@@ -95,7 +95,7 @@ class RefundRecorderTest {
 
     @Test
     fun `sin motivo del servidor el cajero lee el texto amigable de siempre`() = runTest {
-        for (cuerpo in listOf("", "<html>Bad Request</html>", """{"success":false}""", """{"message":"  "}""")) {
+        for (cuerpo in listOf("", "<html>Bad Request</html>", """{"success":false}""", """{"message":"  "}""", """{"message":false}""", """{"message":{"a":1}}""")) {
             http(400, cuerpo)
             assertThat(registrar().exceptionOrNull()!!.message).contains("Datos de reembolso inválidos")
         }
@@ -104,15 +104,22 @@ class RefundRecorderTest {
     // hz:876d904b:D1: el 400 traía el motivo real («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») y la terminal
     // lo tiraba. Ahora lo lee el cajero en la tarjeta roja del cierre de caja.
     @Test
-    fun `400 409 y 422 traen el motivo que manda el servidor, con su codigo intacto`() = runTest {
-        val motivo = "No se pudo anotar la devolución de \$10.00: de este cobro sólo quedan \$9.00 por devolver, porque otra " +
-            "devolución se registró antes. Avoqado ya abrió un caso para revisarla con tu gerente"
-        for (code in listOf(400, 409, 422)) {
-            http(code, """{"success":false,"message":"$motivo"}""")
-            val error = registrar().exceptionOrNull() as BackendHttpException
-            assertThat(error.message).isEqualTo(motivo)
-            assertThat(error.statusCode).isEqualTo(code)
-        }
+    fun `el 400 trae el motivo que manda el servidor, con su codigo intacto`() = runTest {
+        val motivo = "No se pudo anotar el reembolso de \$10.00: de este cobro sólo quedan \$9.00 por reembolsar, porque otro " +
+            "reembolso se registró antes. Avoqado ya abrió un caso para revisarlo con tu gerente"
+        http(400, """{"success":false,"message":"$motivo"}""")
+        val error = registrar().exceptionOrNull() as BackendHttpException
+        assertThat(error.message).isEqualTo(motivo)
+        assertThat(error.statusCode).isEqualTo(400)
+        assertThat(classifySyncFailure(error)).isInstanceOf(SyncOutcome.Permanent::class.java)
+    }
+
+    @Test
+    fun `409 y 422 se quedan como estaban - el 409 se reintenta y nadie lee su motivo`() = runTest {
+        http(409, """{"message":"El cobro cambió mientras iniciaba el reembolso"}""")
+        assertThat(registrar().exceptionOrNull()!!.message).contains("Este pago ya fue reembolsado completamente")
+        http(422, """{"message":"otra cosa"}""")
+        assertThat(registrar().exceptionOrNull()!!.message).contains("Error desconocido (422)")
     }
 
     @Test

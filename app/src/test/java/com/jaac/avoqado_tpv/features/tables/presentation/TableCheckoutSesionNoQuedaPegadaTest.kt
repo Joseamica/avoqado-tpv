@@ -67,6 +67,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         every { syncOutbox.observarCambios(any()) } returns MutableStateFlow(0)
         every { syncOutbox.reloj } returns reloj
         coEvery { dineroDeTarjeta.motivo(any(), any()) } returns null
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta(any()) } returns emptyMap()
     }
 
     @After

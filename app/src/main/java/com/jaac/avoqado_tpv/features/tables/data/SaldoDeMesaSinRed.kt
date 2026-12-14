@@ -56,9 +56,6 @@ internal const val COBRO_CON_LO_DE_ESTA_TERMINAL =
 /** D86: cuánta calma espera el aviso de la cola antes de que las pantallas recalculen (un replay escribe muchas filas). */
 internal const val CALMA_DE_LA_COLA_MS = 500L
 
-/** hz:80ad6cb1:D2: cuántas cuentas aparte seguidas se siguen hacia atrás (A → B → C…): el tope del SERVIDOR (`ESLABONES_MAX`). */
-private const val TOPE_DE_CUENTAS_APARTE = 50
-
 /** D86: el saldo de una cuenta que esta terminal abrió sin red. */
 sealed interface SaldoSinRed {
     /** [rondas] = lo que esta terminal le mandó (al precio al mandarlo); [cobrado] = el efectivo que ya encoló (sin propina). */
@@ -249,20 +246,46 @@ internal fun efectivoDeLaColaDePagosEn(
 }
 
 /**
- * hz:80ad6cb1:D2 (Codex c-r3 #4): las cuentas cuyas rondas tardías de esta terminal cayeron en la cuenta aparte [orderId] (la A de
- * A → B). El SERVIDOR le manda a la cuenta aparte el efectivo tardío de A (`cuentaAparteDelCobroTardio`): mientras ése siga en la cola,
- * es de [orderId]. Mismas filas que [cuentaAparteDe], leídas al revés.
+ * hz:80ad6cb1:D2 (paso C, dirección A, founder 14-dic): una fila de dinero propio de una cuenta en una cola de esta terminal (la de Mesas,
+ * la de la pantalla de tarjeta o la libreta). [llave] = con la que el SERVIDOR la guarda (`null` = no se puede comparar con la lectura);
+ * [estado] tal como está; [quieta] = ya no sube sola (confirmada, o revisada por un gerente).
  */
-internal fun origenesDeLaCuentaAparte(orderId: String, filas: List<SyncIntentEntity>): List<String> =
-    filas.asSequence()
-        .filter { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_ACKED }
-        .mapNotNull { fila ->
-            val result = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
-            val aparte = result.get("cuentaAparte")?.takeIf { it.isJsonObject }?.asJsonObject?.texto("orderId")
-            result.texto("orderId")?.takeIf { aparte == orderId && it != orderId }
-        }
-        .distinct()
-        .toList()
+data class DineroPropio(val llave: String?, val estado: String, val quieta: Boolean)
+
+/**
+ * hz:80ad6cb1:D2 (paso C, dirección A, founder 14-dic: «lo que recomiendes»; Codex c-r5 #1): la regla única de «Tarjeta». [antes] y
+ * [despues] son la foto del dinero propio de la cuenta justo antes y justo después de releerla ([SaldoDeMesaSinRed.fotoDelDinero]);
+ * [salidas], lo que el reloj vio salir de las colas desde antes de la primera foto. La lectura ([pagos]) no sirve para cobrar si alguna
+ * fila tiene dinero que su llave no trae, salvo una que ya estaba quieta antes y nadie tocó mientras (un cobro viejo, uno revisado).
+ * Así da igual en qué cola o en qué paso estaba: efectivo o tarjeta, subiendo, reintentado a mano o subido mientras viajaba la lectura.
+ */
+internal fun laLecturaNoTraeDineroPropio(
+    antes: Map<String, DineroPropio>,
+    despues: Map<String, DineroPropio>,
+    salidas: Set<String>,
+    pagos: List<OrderDetailPayment>,
+): Boolean {
+    val leidas = pagos.filter { it.status == "COMPLETED" && it.type != "REFUND" }.mapNotNull { it.idempotencyKey }.toSet()
+    return (antes.keys + despues.keys).any { id ->
+        val a = antes[id]
+        val d = despues[id]
+        val nadieLaToco = a != null && a.quieta && (d == null || d == a) && id !in salidas
+        val llave = a?.llave ?: d?.llave
+        !nadieLaToco && (llave == null || llave !in leidas)
+    }
+}
+
+/** La fila de la cola de pagos como [DineroPropio]: sube sola o falta revisarla igual que en el candado D9 (`dineroDeTarjetaDeLaCuenta`). */
+private fun PendingPaymentEntity.comoDineroPropio(): DineroPropio {
+    val sinRegistrar = (syncStatus == PendingPaymentEntity.SYNC_STATUS_FAILED || requiereRevision) && !acknowledged
+    val subiendo = syncStatus == PendingPaymentEntity.SYNC_STATUS_PENDING || syncStatus == PendingPaymentEntity.SYNC_STATUS_SYNCING ||
+        (syncStatus == PendingPaymentEntity.SYNC_STATUS_FAILED && !permanent)
+    return DineroPropio(
+        llave = idempotencyKey?.takeIf { it.isNotBlank() },
+        estado = listOf(syncStatus, permanent, acknowledged, requiereRevision).joinToString("·"),
+        quieta = !sinRegistrar && !subiendo,
+    )
+}
 
 /** La cuenta aparte donde el SERVIDOR confirmó [fila] (`cuentaAparte.orderId` de su acuse); `null` si cayó en la que nombra. */
 private fun destinoAparte(fila: SyncIntentEntity): String? =
@@ -408,6 +431,35 @@ class SaldoDeMesaSinRed @Inject constructor(
         return efectivoPorConfirmarEn(candidatos, ahora, detalle.payments, cuentas) + deTarjeta
     }
 
+    /**
+     * hz:80ad6cb1:D2 (paso C, dirección A): la foto del dinero propio de la cuenta [orderId] en las colas de esta terminal, para
+     * [laLecturaNoTraeDineroPropio]: el efectivo de Mesas que sigue en la cola (también el de las cuentas de las que nació, [origenes],
+     * que el SERVIDOR le manda a ésta), más el que salió de la cola desde [desde] y era de esta cuenta, y todo lo de la cola de pagos de la
+     * pantalla de tarjeta (efectivo y tarjeta), en cualquier estado. La libreta la pone `DineroDeTarjetaDeLaCuenta.fotoDeLaLibreta`. Lanza si
+     * una cola no se puede leer.
+     */
+    suspend fun fotoDelDinero(
+        venueId: String,
+        orderId: String,
+        otrosIds: List<String>,
+        origenes: List<String>,
+        desde: Long? = null,
+    ): Map<String, DineroPropio> {
+        val propias = idsDe(venueId, orderId, otrosIds)
+        val cuentas = (propias + origenesDe(venueId, orderId, origenes)).distinct()
+        val enLaCola = vivasDe(venueId, cuentas).filter { efectivoDe(cuentas, it) != null }
+            .associate { it.id to DineroPropio(llave = it.id, estado = it.status, quieta = false) }
+        val salieron = desde?.let { syncOutbox.reloj.salidasDesde(it) }.orEmpty().filterNot { it in enLaCola || RelojDeLaCola.esDePago(it) }
+            .mapNotNull { id -> syncOutbox.leer(venueId, id)?.takeIf { efectivoDe(cuentas, it) != null } }
+            .associate { it.id to DineroPropio(llave = it.id, estado = it.status, quieta = false) }
+        val deTarjeta = colaDePagos?.deLasCuentas(venueId, propias).orEmpty()
+            .associate { RelojDeLaCola.idDePago(it.id) to it.comoDineroPropio() }
+        return enLaCola + salieron + deTarjeta
+    }
+
+    /** Lo que el reloj vio salir de las colas desde el sello [desde] (ver [laLecturaNoTraeDineroPropio]). */
+    fun salidasDesde(desde: Long): Set<String> = syncOutbox.reloj.salidasDesde(desde)
+
     private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>, origenes: List<String>): List<String> =
         (idsDe(venueId, orderId, otrosIds) + origenesDe(venueId, orderId, origenes)).distinct()
 
@@ -416,21 +468,12 @@ class SaldoDeMesaSinRed @Inject constructor(
         (listOf(orderId) + otrosIds + idsLocalesDe(orderId, syncOutbox.aperturasConfirmadasConResultado(venueId, orderId))).distinct()
 
     /**
-     * hz:80ad6cb1:D2 (Codex c-r3 #4, c-plan-b #1): las cuentas de las que [orderId] salió como cuenta aparte, con sus ids locales: las que
-     * dice el SERVIDOR ([delServidor], también antes de que llegue el acuse de la ronda) y las que la cola confirmó, en cadena.
+     * hz:80ad6cb1:D2 (Codex c-r3 #4, c-plan-b #1, c-r5 #3): las cuentas de las que [orderId] salió como cuenta aparte, con sus ids locales:
+     * sólo las que dice el SERVIDOR ([delServidor]), que sigue la cadena del aparato que la abrió. El acuse local de una ronda no basta:
+     * también dice dónde encontró el SERVIDOR una ronda que la caja separó a otra cuenta, y el efectivo no sigue ese camino (c-r5 #3).
      */
-    private suspend fun origenesDe(venueId: String, orderId: String, delServidor: List<String>): List<String> {
-        val vistas = mutableSetOf(orderId)
-        val origenes = mutableListOf<String>()
-        suspend fun nuevas(cuentas: List<String>): List<String> =
-            cuentas.filter(vistas::add).onEach { origenes += idsDe(venueId, it, emptyList()) }
-        var frente = listOf(orderId) + nuevas(delServidor)
-        for (eslabon in 1..TOPE_DE_CUENTAS_APARTE) {
-            frente = nuevas(frente.flatMap { origenesDeLaCuentaAparte(it, syncOutbox.confirmadasConCuentaAparte(venueId, it)) })
-            if (frente.isEmpty()) break
-        }
-        return origenes.distinct()
-    }
+    private suspend fun origenesDe(venueId: String, orderId: String, delServidor: List<String>): List<String> =
+        delServidor.filter { it != orderId }.distinct().flatMap { idsDe(venueId, it, emptyList()) }.distinct()
 
     private suspend fun vivasDe(venueId: String, cuentas: List<String>): List<SyncIntentEntity> =
         cuentas.flatMap { syncOutbox.vivasQueMencionan(venueId, it) }.distinctBy { it.id }

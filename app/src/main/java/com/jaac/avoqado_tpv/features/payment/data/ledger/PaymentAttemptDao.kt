@@ -351,6 +351,14 @@ interface PaymentAttemptDao {
     suspend fun dineroDeTarjetaDeLaCuenta(venueId: String, orderId: String, orderJsonFragment: String, processToken: String): String?
 
     /**
+     * hz:80ad6cb1:D2 (paso C, Codex c-r5 #1): cada intento de ESTA venta con su estado y si aparta dinero (la misma cerca de
+     * [dineroDeTarjetaDeLaCuenta]). «Tarjeta» de Mesas lo fotografía antes y después de releer la cuenta. Sin filtro de venue, como ella.
+     */
+    @Query("SELECT attempt_id AS id, state AS estado, " + PaymentAttemptEntity.SQL_CERCA_LA_VENTA + " AS cerca FROM payment_attempts " +
+        "WHERE instr(payment_context_json, :orderJsonFragment) > 0")
+    suspend fun intentosDeLaVenta(orderJsonFragment: String, processToken: String): List<IntentoDeLaVenta>
+
+    /**
      * D36 (encargo da7275): ¿esta terminal tiene CUALQUIER rastro de un intento de cobro de esta venta? Un intento de la libreta en
      * cualquier estado (también PREPARANDO y DESCARTADA), un cobro en la cola (cualquier estado) o una operación de cripto. Sin filtro
      * de venue a propósito: lo que se pregunta es «¿se tocó esta venta?», y ante la duda se contesta que sí. Una sola sentencia, una
@@ -1246,3 +1254,6 @@ interface PaymentAttemptDao {
         }
     }
 }
+
+/** hz:80ad6cb1:D2 (paso C): un intento de una venta, como lo fotografía «Tarjeta» de Mesas ([PaymentAttemptDao.intentosDeLaVenta]). */
+data class IntentoDeLaVenta(val id: String, val estado: String, val cerca: Boolean)

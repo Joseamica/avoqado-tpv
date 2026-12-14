@@ -1902,7 +1902,7 @@ fun AppNavigation(
         // NUNCA se toca desde aquí. entryPoint="tables" es lo que le permite a
         // los dos composables de arriba (Payment/AngelPayPayment) distinguir
         // este cobro y liberar la mesa correcta al terminar.
-        composable(NavRoute.TableCheckout.route) {
+        composable(NavRoute.TableCheckout.route) { entradaDeCobrar ->
             val tableCheckoutScope = rememberCoroutineScope()
             TableCheckoutScreen(
                 onNavigateBack = {
@@ -1917,7 +1917,14 @@ fun AppNavigation(
                             if (!awaitPaxPaymentReady(context, initializationManager, "Table checkout card payment")) {
                                 return@launch
                             }
-                            navController.currentBackStackEntry?.savedStateHandle?.apply {
+                            // hz:80ad6cb1:D2 (Codex c-r5 #4): mientras la PAX se preparaba, «Cobrar mesa» pudo dejar el frente (atrás,
+                            // otra pantalla encima): la tarjeta ya no sale y la propina se queda escrita.
+                            if (navController.currentBackStackEntry != entradaDeCobrar ||
+                                !entradaDeCobrar.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                            ) {
+                                return@launch
+                            }
+                            entradaDeCobrar.savedStateHandle.apply {
                                 set("initialAmount", request.amount.toPlainString())
                                 set("orderId", request.orderId)
                                 request.orderNumber?.let { set("orderNumber", it) }

@@ -68,5 +68,8 @@ class RelojDeLaCola @Inject constructor() {
 
         /** El id en este reloj de la fila [queueId] de la cola de pagos de la pantalla de tarjeta (`pending_payments`). */
         fun idDePago(queueId: Long): String = "pago:$queueId"
+
+        /** `true` si [id] es de la cola de pagos ([idDePago]), no de la de Mesas. */
+        fun esDePago(id: String): Boolean = id.startsWith("pago:")
     }
 }

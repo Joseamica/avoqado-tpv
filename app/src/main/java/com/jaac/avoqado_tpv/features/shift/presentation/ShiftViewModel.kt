@@ -892,11 +892,26 @@ class ShiftViewModel @Inject constructor(
                 if (!vigente()) return@launch
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
-                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, busy = false)
+                val rechazos = rechazosDeReembolsos(venue, page)
+                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos, busy = false)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,
                   error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") }
         }
+    }
+
+    /**
+     * hz:876d904b:D1 · Por qué el SERVIDOR rechazó cada reembolso de esta página. Si no se pueden leer, la lista sale igual con el
+     * texto de siempre: el renglón sigue bloqueando el cierre, sólo pierde la razón.
+     */
+    private suspend fun rechazosDeReembolsos(venue: String, page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage): Map<String, String> {
+        val llaves = page.rows.filter { it.owner == "REFUND" }.mapTo(HashSet()) { it.ownerId }
+        if (llaves.isEmpty()) return emptyMap()
+        val filas = try {
+            refundQueueRepository.rejectedByKeys(venue, llaves.toList())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+          catch (error: Exception) { Timber.w(error, "💸 [Shift] No se pudieron leer los reembolsos para Registros de esta caja"); return emptyMap() }
+        return filas.filter { it.permanent && it.idempotencyKey in llaves }.associate { it.idempotencyKey to textoDelReembolsoEnElCierre(it) }
     }
 
     fun acknowledgeLocalCash(id: Long) {

@@ -792,8 +792,9 @@ class RecordAngelPayRefundUseCase @Inject constructor(
         fun mensajeDelCandado(fila: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund): String {
             val monto = fila.amount.setScale(2).toPlainString()
             return if (fila.permanent) {
-                val motivo = fila.lastError?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-                "Este pago ya tiene un reembolso de $$monto hecho en la terminal que Avoqado RECHAZÓ registrar$motivo. " +
+                // hz:876d904b:D1: sin el «HTTP 400:» y sin decir quién lo rechazó (puede ser un proxy o la propia terminal).
+                val motivo = com.jaac.avoqado_tpv.features.shift.presentation.motivoDelRechazo(fila.lastError)
+                "Este pago ya tiene un reembolso de $$monto hecho en la terminal que no se pudo registrar. Motivo: $motivo. " +
                     "No se hizo otro y no se reintenta solo: avisa al supervisor para registrarlo en Avoqado."
             } else {
                 "Este pago ya tiene un reembolso de $$monto hecho en la terminal y todavía sin registrar en Avoqado. " +

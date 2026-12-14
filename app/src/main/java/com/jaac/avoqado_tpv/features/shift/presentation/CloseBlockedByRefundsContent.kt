@@ -120,9 +120,7 @@ private fun RefundBlockingCard(
             Spacer(modifier = Modifier.height(6.dp))
             if (refund.permanent) {
                 Text(
-                    text = "El servidor rechazó el registro: ${refund.lastError ?: "sin motivo"}. " +
-                        "El reembolso SÍ se hizo — NO lo repitas. Un gerente debe conciliarlo a mano " +
-                        "con esta referencia.",
+                    text = textoDelReembolsoRechazado(refund.lastError),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -185,3 +183,24 @@ private fun previewRefund(key: String, permanent: Boolean) = QueuedRefund(
     permanent = permanent,
     lastError = if (permanent) "El monto excede lo reembolsable" else null,
 )
+
+/**
+ * hz:876d904b:D1 · El motivo guardado del rechazo, para la cajera: sin el «HTTP 400:» que la cola pone delante para el log. No dice
+ * QUIÉN lo rechazó (Codex r2-r3): la fila también queda rechazada por un proxy que contesta 400 o por la propia terminal (sin cuenta
+ * de comerciante), y sólo el motivo es cierto en todos los casos.
+ */
+internal fun motivoDelRechazo(motivo: String?): String =
+    motivo?.trim().orEmpty().replaceFirst(Regex("^HTTP \\d{3}:\\s*"), "").trimEnd('.').ifEmpty { "no llegó" }
+
+/**
+ * hz:876d904b:D1 · Lo que lee el cajero cuando no se pudo registrar un reembolso que la terminal YA hizo. Si el SERVIDOR dice que Avoqado
+ * ya abrió un caso, el gerente ya no lo concilia a mano: lo revisa con Avoqado. ponytail: se reconoce por el texto «abrió un caso» de
+ * `refund.tpv.service.ts`, que llega con «HTTP 4xx:» delante; si ese texto cambia, sólo vuelve la frase del gerente, nunca se pierde
+ * el aviso de no repetirlo.
+ */
+internal fun textoDelReembolsoRechazado(motivo: String?): String {
+    val elMotivo = motivoDelRechazo(motivo)
+    val conCaso = Regex("^\\s*HTTP \\d{3}:").containsMatchIn(motivo.orEmpty()) && elMotivo.contains("abrió un caso")
+    val gerente = if (conCaso) "" else " Un gerente debe conciliarlo a mano con esta referencia."
+    return "No se pudo registrar. Motivo: $elMotivo. El reembolso SÍ se hizo — NO lo repitas.$gerente"
+}

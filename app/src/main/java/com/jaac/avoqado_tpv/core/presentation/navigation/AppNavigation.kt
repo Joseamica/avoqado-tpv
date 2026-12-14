@@ -2757,7 +2757,7 @@ fun AppNavigation(
                                                 is com.jaac.avoqado_tpv.features.payment.domain.usecase.RefundQueuedException ->
                                                     if (backendError.permanent) {
                                                         // Sin sync: una fila rechazada no se reproduce, la libera una persona.
-                                                        "$message\n⚠️ El servidor rechazó el registro: ${backendError.reason}. NO vuelvas a reembolsar. Avisa al supervisor con la referencia $referenceNumber."
+                                                        "$message\n⚠️ No se pudo registrar. Motivo: ${com.jaac.avoqado_tpv.features.shift.presentation.motivoDelRechazo(backendError.reason)}. NO vuelvas a reembolsar. Avisa al supervisor con la referencia $referenceNumber."
                                                     } else {
                                                         // 🔔 Sync inmediato (QA Nexgo N86, 7-sep-2026): el cobro encolado ya lo pedía;
                                                         // la devolución esperaba los 15 min del worker aunque el servidor volviera antes.

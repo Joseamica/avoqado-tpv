@@ -100,6 +100,8 @@ data class LocalCajaReview(
     val sessionId: String,
     val page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage? = null,
     val cashEligible: Set<Long> = emptySet(),
+    /** hz:876d904b:D1 · Llave del reembolso → lo que lee la cajera cuando el SERVIDOR lo rechazó para siempre. */
+    val refundRejections: Map<String, String> = emptyMap(),
     val busy: Boolean = false,
     val error: String? = null,
 )

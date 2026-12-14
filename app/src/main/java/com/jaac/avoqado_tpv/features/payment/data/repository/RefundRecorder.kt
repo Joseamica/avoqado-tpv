@@ -8,6 +8,8 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.google.gson.JsonParser
+import retrofit2.Response
 import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
@@ -151,10 +153,15 @@ class RefundRecorder @Inject constructor(
 
                 response.code() == 400 -> {
                     Timber.w("⚠️ Bad Request (400) - Invalid refund data")
+                    // hz:876d904b:D1: el motivo del servidor («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») es lo que
+                    // el cajero necesita leer; el texto fijo queda sólo si no viene.
                     Result.failure(
                         BackendHttpException(
                             response.code(),
-                            "Datos de reembolso inválidos. Verifica el monto y la información del pago original."
+                            motivoDelServidor(response)
+                                // Sin motivo (cuerpo vacío o la página de un proxy) no se adivina uno: «Datos inválidos» hacía creer a la
+                                // cajera que el reembolso estaba mal (Codex r3).
+                                ?: "La respuesta no dijo por qué"
                         )
                     )
                 }
@@ -252,6 +259,15 @@ class RefundRecorder @Inject constructor(
             )
         }
     }
+
+    /**
+     * El `message` (texto) del cuerpo JSON de error, o null si no viene: cuerpo vacío, HTML de un proxy, sin `message` o uno que no
+     * es texto (Codex motivo r1 #3). Sólo en el 400: el 409 se reintenta y nadie lo lee (Codex motivo r1 #1).
+     */
+    private fun motivoDelServidor(response: Response<*>): String? = runCatching {
+        JsonParser.parseString(response.errorBody()?.string().orEmpty()).asJsonObject.get("message")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
 
     /**
      * Builds the RefundRequest DTO from domain models.

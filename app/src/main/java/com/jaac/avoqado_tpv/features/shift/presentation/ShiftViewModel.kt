@@ -964,26 +964,30 @@ class ShiftViewModel @Inject constructor(
         val owner = current.copy(busy = true, error = null); _localReview.value = owner
         fun vigente() = _localReview.value === owner && gestosDePantalla.get() == epoch &&
             secureStorage.getVenueId() == venue && secureStorage.getStaffId() == staff && secureStorage.getToken() == token
+        // Codex r3 #3: si la ventana sigue siendo la nuestra, nunca se queda en «Consultando…» (p. ej. la sesión se renovó a media
+        // escritura y la transacción la rechazó): vuelve con un aviso y la cajera lo toca otra vez.
+        fun dejar(error: String, puede: Boolean = current.puedeLiberarReembolsos) {
+            if (_localReview.value === owner) _localReview.value = current.copy(puedeLiberarReembolsos = puede, error = error)
+        }
         viewModelScope.launch {
             try {
                 if (!permissionsRepository.hasPermission("tpv-shifts:close")) {
-                    if (vigente()) _localReview.value = current.copy(puedeLiberarReembolsos = false,
-                        error = "No tienes permiso para liberar el cierre de esta caja.")
+                    dejar("No tienes permiso para liberar el cierre de esta caja.", puede = false)
                     return@launch
                 }
-                if (!vigente()) return@launch
+                if (!vigente()) { dejar("La sesión cambió. Vuelve a tocar «Ya lo vi»."); return@launch }
                 val changed = shiftRepository.reconocerReembolsoEnCierreLocal(current.sessionId, key, venue, staff, token) {
                     vigente() && PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
                 }
-                if (!vigente()) return@launch
+                if (_localReview.value !== owner) return@launch
                 if (changed == 1) {
                     Timber.i("💸 [Shift] Reembolso rechazado visto en la caja nueva | key=$key | staff=$staff")
                     _localReview.value = current
                     reviewLocalCaja(current.sessionId, current.page?.offset ?: 0)
                 }
-                else _localReview.value = current.copy(error = "No se pudo marcar el reembolso como visto. Actualiza y vuelve a intentar.")
+                else dejar("No se pudo marcar el reembolso como visto. Actualiza y vuelve a intentar.")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-              catch (error: Exception) { if (vigente()) _localReview.value = current.copy(error = "No se pudo marcar el reembolso como visto. Vuelve a intentar.") }
+              catch (error: Exception) { dejar("No se pudo marcar el reembolso como visto. Vuelve a intentar.") }
         }
     }
 

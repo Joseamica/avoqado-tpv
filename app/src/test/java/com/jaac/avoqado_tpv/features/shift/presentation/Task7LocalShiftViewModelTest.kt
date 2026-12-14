@@ -427,13 +427,33 @@ class Task7LocalShiftViewModelTest {
         coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
         coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
         every { storage.getString("permissions_cache", null) } returns "venue|staff\nshifts:read"
-        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        val vm = vm(); runCurrent()
+        clearMocks(permissions, answers = false, recordedCalls = true)  // el arranque de Caja ya preguntó (Codex r3 #1)
+        vm.reviewLocalCaja(row.localSessionId); runCurrent()
         assertThat(vm.localReview.value?.refundRejections?.keys).containsExactly("refundA")
         // Codex r2 #2: decidirlo no pregunta a la red (la lista ya se leyó con shifts:read).
         coVerify(exactly = 0) { permissions.hasPermission("tpv-shifts:close") }
         assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
         vm.acknowledgeLocalRefund("refundA"); runCurrent()
         coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** Codex r3 #3: la sesión se renueva a media escritura (la transacción la rechaza): la ventana no se queda en «Consultando…». */
+    @Test fun `ya lo vi con la sesion renovada a media escritura vuelve con un aviso y no se queda ocupado`() = runTest {
+        val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
+        every { storage.getString("permissions_cache", null) } returns "venue|staff\ntpv-shifts:close,shifts:read"
+        coEvery { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) } answers {
+            every { storage.getToken() } returns "token-renovado"
+            throw IllegalStateException("La sesión cambió. Vuelve a abrir Caja para revisar el reembolso.")
+        }
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        vm.acknowledgeLocalRefund("refundA"); runCurrent()
+        assertThat(vm.localReview.value?.busy).isFalse()
+        assertThat(vm.localReview.value?.error).contains("Vuelve a intentar")
+        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isTrue()
     }
 
     @Test fun `ya lo vi que no cambia ninguna fila lo dice y conserva el renglon`() = runTest {

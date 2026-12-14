@@ -68,7 +68,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import com.jaac.avoqado_tpv.BuildConfig
@@ -244,6 +246,7 @@ fun TableCheckoutScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     // hz:80ad6cb1:D2 (dirección B): «Tarjeta» revisa la cuenta antes de salir; si la pantalla se va mientras, no navega.
     val alcanceDeLaPantalla = rememberCoroutineScope()
+    val ciclo = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.notice) {
         state.notice?.let {
             snackbarHostState.showSnackbar(it)
@@ -290,7 +293,13 @@ fun TableCheckoutScreen(
             // D9: null = ya hay un cobro en curso, o la cuenta no se pudo confirmar (la pantalla dice por qué); el toque no sale.
             alcanceDeLaPantalla.launch {
                 viewModel.prepararCobroConTarjeta(chargeableAmount, restanteDeLaPantalla = restanteDelBoton)?.let { request ->
-                    onProceedToCardPayment(request, viewModel::cobroConTarjetaEntregado, viewModel::cobroConTarjetaNoSalio)
+                    // hz:80ad6cb1:D2 (Codex c-r4 #8): si la app se fue al fondo mientras se revisaba, no se abre «Método de Pago» a
+                    // escondidas con una revisión que, al volver, puede ser vieja: la cajera vuelve a tocar «Tarjeta».
+                    if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        onProceedToCardPayment(request, viewModel::cobroConTarjetaEntregado, viewModel::cobroConTarjetaNoSalio)
+                    } else {
+                        viewModel.cobroConTarjetaNoSalio()
+                    }
                 }
             }
         },

@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
+import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
@@ -344,7 +345,15 @@ class SaldoDeMesaSinRed @Inject constructor(
     suspend fun cuentaAparte(venueId: String, orderId: String): CuentaAparte? =
         cuentaAparteDe(orderId, syncOutbox.confirmadasConCuentaAparte(venueId, orderId))
 
-    /** [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR (`tarjeta.origenes` de la última lectura). */
+    /**
+     * hz:80ad6cb1:D2 (Codex c-plan-b #1, c-r4 #5): las cuentas de las que nació la cuenta de [tarjeta] según el SERVIDOR, sólo si la
+     * cuenta aparte la abrió ESTA terminal: el SERVIDOR manda el efectivo tardío de un aparato por la cadena de ese mismo aparato, así
+     * que el de esta terminal sólo cae aquí si la cadena es suya.
+     */
+    fun origenesDelServidor(tarjeta: TarjetaDeLaCuenta?): List<String> =
+        tarjeta?.origenes?.takeIf { it.isNotEmpty() && tarjeta.aparatoDeOrigen == syncOutbox.deviceId }.orEmpty()
+
+    /** [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). */
     suspend fun pendienteDeSubir(
         venueId: String,
         orderId: String,
@@ -386,7 +395,7 @@ class SaldoDeMesaSinRed @Inject constructor(
     ): BigDecimal {
         if (detalle.tarjeta == null) return BigDecimal.ZERO
         val propias = idsDe(venueId, orderId, otrosIds)
-        val cuentas = propias + origenesDe(venueId, orderId, detalle.tarjeta.origenes.orEmpty())
+        val cuentas = propias + origenesDe(venueId, orderId, origenesDelServidor(detalle.tarjeta))
         val pendientes = vivasDe(venueId, cuentas).filter { it.status == SyncIntentEntity.STATUS_PENDING }.associateBy { it.id }
         // Las que salieron de la cola después del sello, como están ahora; las que la primera lectura vio pendientes, como las vio.
         val salidas = syncOutbox.reloj.salidasDesde(desde).filterNot { it in pendientes }.associateWith { syncOutbox.leer(venueId, it) }

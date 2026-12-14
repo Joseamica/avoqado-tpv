@@ -657,7 +657,7 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun pendienteDeLaMesa(venueId: String, session: TableSession.Active): String? = try {
         // hz:80ad6cb1:D2 (Codex c-plan-b #1): con las cuentas de las que nació ésta, según la cuenta que se ve.
         saldoDeMesaSinRed.pendienteDeSubir(
-            venueId, session.orderId, listOfNotNull(session.localOrderId), _check.value?.tarjeta?.origenes.orEmpty(),
+            venueId, session.orderId, listOfNotNull(session.localOrderId), saldoDeMesaSinRed.origenesDelServidor(_check.value?.tarjeta),
         )
     } catch (e: CancellationException) {
         throw e

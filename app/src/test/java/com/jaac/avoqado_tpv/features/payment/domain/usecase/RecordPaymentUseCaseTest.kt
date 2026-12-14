@@ -426,9 +426,11 @@ class RecordPaymentUseCaseTest {
         }
         stubClaim()
         coEvery { orderRecorder.recordPayment(any(), any(), any(), any()) } returns Result.success(receipt)
-        val conReloj = RecordPaymentUseCase(
-            fastPaymentRecorder = fastRecorder, orderPaymentRecorder = orderRecorder,
-            paymentQueueRepository = queue, shiftRepository = shift, reloj = reloj,
+        // Codex c-r4 #1: por el MISMO proveedor que usa la app (antes la app lo armaba sin el reloj y sólo la prueba se lo pasaba).
+        val conReloj = com.jaac.avoqado_tpv.core.di.PaymentModule.provideRecordPaymentUseCase(
+            fastPaymentRecorder = fastRecorder, orderPaymentRecorder = orderRecorder, paymentQueueRepository = queue,
+            shiftRepository = shift, actionableSales = mockk(relaxed = true),
+            conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(), reloj = reloj,
         )
         val context = PaymentContext.OrderPayment(
             venueId = "FULLTEST-venue", staffId = "FULLTEST-staff", orderId = "FULLTEST-order", amount = BigDecimal("50.00"),

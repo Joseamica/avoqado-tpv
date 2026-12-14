@@ -87,9 +87,9 @@ class SyncOutbox @Inject constructor(
      * KDoc de la clase. `"UNKNOWN-DEVICE"` solo puede ocurrir si Mesas se usa
      * antes de que la terminal se active (no debería pasar: abrir/operar una mesa
      * ya requiere sesión de venue), pero un fallback explícito es preferible a un
-     * NPE en medio de una ronda.
+     * NPE en medio de una ronda. hz:80ad6cb1:D2 (Codex c-r4 #5): es la que el SERVIDOR guarda como el aparato de una ronda tardía.
      */
-    private val deviceId: String
+    val deviceId: String
         get() = secureStorage.getSerialNumber() ?: "UNKNOWN-DEVICE"
 
     /**

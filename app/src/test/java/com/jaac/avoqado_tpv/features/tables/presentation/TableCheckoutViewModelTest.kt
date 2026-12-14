@@ -321,6 +321,25 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** hz:80ad6cb1:D2 (Codex c-r4 #3): en «Por artículo» sin nada elegido, la cuenta regalada en $0.00 también se cierra. */
+    @Test
+    fun D2_por_articulo_sin_nada_elegido_la_cuenta_regalada_se_cierra() = runTest {
+        val item = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.PERPRODUCT)
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any(), any()) } returns cierreRegistrado()
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun D1_codex_r1_3_el_cierre_en_cero_no_lleva_la_propina_escrita() = runTest {
         val item = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))
@@ -3038,12 +3057,89 @@ class TableCheckoutViewModelTest {
         colaD2(emptyList())
         val deLaOriginal = filaD86("c7", SyncIntentTypes.PAY_CASH, """{"orderId":"orden-A","amountCents":5000,"tipCents":0}""")
         coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-A") } returns listOf(deLaOriginal)
-        val aparte = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = listOf("orden-A"))) }
+        every { syncOutbox.deviceId } returns "TPV-1"
+        val aparte = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = listOf("orden-A"), aparatoDeOrigen = "TPV-1")) }
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(aparte)
         val viewModel = createViewModel()
 
         assertThat(viewModel.state.value.pendienteSinSubir).isNotNull()
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r4 #5: la cuenta aparte la abrió OTRA terminal. El SERVIDOR manda el efectivo tardío de ésta por SU cadena, así que el
+     * efectivo sin subir de la original no cae aquí: no frena la tarjeta.
+     */
+    @Test
+    fun D2_la_cuenta_aparte_de_otra_terminal_no_espera_el_efectivo_de_esta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val deLaOriginal = filaD86("c7", SyncIntentTypes.PAY_CASH, """{"orderId":"orden-A","amountCents":5000,"tipCents":0}""")
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-A") } returns listOf(deLaOriginal)
+        every { syncOutbox.deviceId } returns "TPV-1"
+        val aparte = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = listOf("orden-A"), aparatoDeOrigen = "TPV-2")) }
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(aparte)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r4 #6: el SERVIDOR no pudo leer de qué cuentas nació ésta (la cuenta sí se leyó): la tarjeta no sale. */
+    @Test
+    fun D2_sin_los_origenes_del_servidor_la_tarjeta_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val incompleta = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = null, origenesIncompletos = true)) }
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.success(incompleta))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TARJETA_SIN_CONFIRMAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r4 #2: un abono de $50 que estaba «Revisado» se reintenta a mano y sube COMPLETO mientras viaja la lectura de «Tarjeta»:
+     * ya no está en la cola y la lectura no lo trae. La tarjeta no sale con $115 (la misma regla de «Ver cuenta» lo ve).
+     */
+    @Test
+    fun D2_un_efectivo_que_sube_mientras_viaja_la_lectura_de_la_tarjeta_la_frena() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (lecturas++ > 0) cambiar(listOf(cobroD2Subido))
+            cuentaD2()
+        }
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r4 #7: otra mesa cambió la cola y la relectura de fondo de ésta se colgó (red lenta). «Tarjeta» no espera 20 s detrás de
+     * ella: la cancela y lee la cuenta ella misma.
+     */
+    @Test
+    fun D2_la_tarjeta_no_espera_detras_de_una_lectura_de_fondo_colgada() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (lecturas++ == 1) nunca.await() else cuentaD2() }
+        val viewModel = createViewModel()
+        cambiosDeLaCola.value = cambiosDeLaCola.value + 1
+        testDispatcher.scheduler.advanceTimeBy(com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+        assertThat(lecturas).isEqualTo(2)
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        assertThat(lecturas).isEqualTo(3)
         viewModel.viewModelScope.cancel()
     }
 

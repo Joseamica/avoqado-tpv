@@ -409,6 +409,9 @@ class TableCheckoutViewModel @Inject constructor(
     /** hz:80ad6cb1:D2 (Codex c-plan-b #2): la lectura que hizo [cuentaCambioAntesDeCobrar] en este toque (sólo dentro de la [fila]). */
     private var lecturaAlCobrar: OrderDetail? = null
 
+    /** hz:80ad6cb1:D2 (Codex c-r4 #2): el sello que se tomó justo antes de pedir [lecturaAlCobrar]. */
+    private var selloAlCobrar: Long = 0L
+
     /** hz:80ad6cb1:D2 (paso C): [marcaDeSaldo] cuando se pintó la cuenta que se ve; si cambió, desde entonces salió una tarjeta. */
     private var marcaDeLaCuenta = 0L
 
@@ -429,6 +432,12 @@ class TableCheckoutViewModel @Inject constructor(
 
     /** D86 (Codex r1 #4): la relectura periódica mientras hay algo propio sin subir. */
     private var relectura: kotlinx.coroutines.Job? = null
+
+    /**
+     * hz:80ad6cb1:D2 (Codex c-r4 #7): las lecturas que dispara un cambio de la cola (también de otra mesa). «Tarjeta» las cancela al
+     * tocarse: lee la cuenta ella misma, y no se queda los 20 s esperando turno detrás de una que se colgó con la red lenta.
+     */
+    private val lecturasDeFondo = kotlinx.coroutines.SupervisorJob(viewModelScope.coroutineContext[kotlinx.coroutines.Job])
 
     /** D86 (Codex r4): sólo el cálculo más nuevo del saldo sin red se aplica. */
     private var calculosDeSaldo = 0L
@@ -529,7 +538,7 @@ class TableCheckoutViewModel @Inject constructor(
         val confirmaElSaldo = alFrenteDesdeLaEntrega
         // D49 (Codex r2 #3): una lectura de una sesión que el cajero ya dejó no escribe en la que quedó activa.
         val epocaDeLaLectura = tableSession.epoch
-        viewModelScope.launch {
+        viewModelScope.launch(if (reproducir) kotlin.coroutines.EmptyCoroutineContext else lecturasDeFondo) {
             // D9 (encargo 49276c): tras una tarjeta, la lectura que sale con la pantalla ya de vuelta dice «Revisando…» desde
             // que se pide, aunque espere turno en la fila detrás de otra lectura (D86); no «No se pudo confirmar».
             if (confirmaElSaldo) _state.update { it.copy(revisandoSaldo = it.revisandoSaldo || it.saldoPorConfirmar) }
@@ -860,6 +869,9 @@ class TableCheckoutViewModel @Inject constructor(
         if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != session.orderId) return SALISTE_DE_LA_CUENTA
         val detalle = leida?.getOrNull() ?: return if (cierre) CIERRE_SIN_CONFIRMAR else if (tarjeta) TARJETA_SIN_CONFIRMAR else null
         lecturaAlCobrar = detalle
+        selloAlCobrar = sello
+        // Codex c-r4 #6: el SERVIDOR no pudo decir de qué cuentas nació ésta: su efectivo sin subir podría caer aquí.
+        if (tarjeta && detalle.tarjeta?.origenesIncompletos == true) return TARJETA_SIN_CONFIRMAR
         val anulada = detalle.anulada()
         val cobrada = !anulada && detalle.cobrada()
         // Sin `amountLeft` el total no dice cuánto queda tras un abono (Codex r1): el efectivo se cobra como siempre; la tarjeta no sale
@@ -868,7 +880,8 @@ class TableCheckoutViewModel @Inject constructor(
         val saldo = saldoDeLaCuenta(detalle)
         val mismaCuentaParaCerrar = !cierre || (detalle.regaladaCompleta() && detalle.renglones() == (cuentaDeLaPantalla ?: s.check)?.renglones())
         if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos() &&
-            mismaCuentaParaCerrar && laSeleccionSigue(s, detalle, saldo, amount)
+            // Codex c-r4 #3: el cierre en $0.00 no cobra artículos: en «Por artículo» sin nada elegido, se rechazaba siempre.
+            mismaCuentaParaCerrar && (cierre || laSeleccionSigue(s, detalle, saldo, amount))
         ) {
             return null
         }
@@ -929,7 +942,8 @@ class TableCheckoutViewModel @Inject constructor(
      * hz:80ad6cb1:D2 (Codex c-plan-b #1): las cuentas de las que nació ésta (cuenta aparte), según la última lectura del SERVIDOR: su
      * efectivo propio sin subir también cae aquí.
      */
-    private fun origenesDeLaCuenta(detalle: OrderDetail? = _state.value.check): List<String> = detalle?.tarjeta?.origenes.orEmpty()
+    private fun origenesDeLaCuenta(detalle: OrderDetail? = _state.value.check): List<String> =
+        saldoDeMesaSinRed.origenesDelServidor(detalle?.tarjeta)
 
     /** `null` = la cola no se pudo leer: no se sabe qué efectivo propio falta en [detalle]. */
     private suspend fun efectivoPorConfirmarSeguro(venueId: String, session: TableSession.Active, desde: Long, detalle: OrderDetail): BigDecimal? = try {
@@ -1089,6 +1103,9 @@ class TableCheckoutViewModel @Inject constructor(
         val importeAlTocar = chargeableAmount(s)
         _state.update { it.copy(isHandingOffToCard = true, errorMessage = null, avisoDelCobro = null) }
         var solicitud: CardChargeRequest? = null
+        // Codex c-r4 #7: si la tarjeta no sale, la lectura que se canceló se vuelve a pedir (su cambio de la cola sigue ahí).
+        val cancelo = lecturasDeFondo.children.any { it.isActive }
+        lecturasDeFondo.children.forEach { it.cancel() }
         try {
             // Codex c-plan-b #6: el tope cuenta desde el toque, también la espera de turno detrás de otra lectura de la cuenta.
             val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
@@ -1097,6 +1114,7 @@ class TableCheckoutViewModel @Inject constructor(
             if (termino == null) _state.update { it.copy(avisoDelCobro = TARJETA_SIN_CONFIRMAR) }
         } finally {
             if (solicitud == null) _state.update { it.copy(isHandingOffToCard = false) }
+            if (solicitud == null && cancelo) cargar(reproducir = false)
         }
         return solicitud
     }
@@ -1124,6 +1142,18 @@ class TableCheckoutViewModel @Inject constructor(
         // cuentas de origen que acaba de decir el SERVIDOR.
         pendienteDeSubirSeguro(venueId, session, origenesDeLaCuenta(lecturaAlCobrar ?: _state.value.check))?.let { motivo ->
             _state.update { it.copy(pendienteSinSubir = motivo, errorMessage = motivo) }
+            programarRelectura()
+            return null
+        }
+        // Codex c-r4 #2: un efectivo que subió mientras viajaba la lectura (un «Revisado» reintentado a mano) ya no está en la cola, y la
+        // lectura tampoco lo trae: la misma regla de «Ver cuenta» lo ve (salió de la cola después del sello y su llave no está).
+        val leida = lecturaAlCobrar ?: run {
+            _state.update { it.copy(avisoDelCobro = TARJETA_SIN_CONFIRMAR) }
+            return null
+        }
+        val porConfirmar = efectivoPorConfirmarSeguro(venueId, session, selloAlCobrar, leida)
+        if (porConfirmar == null || porConfirmar.signum() != 0) {
+            _state.update { it.copy(pendienteSinSubir = MESA_COBRO_SIN_SINCRONIZAR, errorMessage = MESA_COBRO_SIN_SINCRONIZAR) }
             programarRelectura()
             return null
         }

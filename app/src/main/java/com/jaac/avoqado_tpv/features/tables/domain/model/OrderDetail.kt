@@ -123,6 +123,10 @@ data class TarjetaDeLaCuenta(
      * red de ellas, así que su efectivo propio sin subir también es de esta cuenta. `null` con un SERVIDOR que no lo manda.
      */
     val origenes: List<String>? = null,
+    /** hz:80ad6cb1:D2 (Codex c-r4 #5): el aparato que abrió esta cuenta aparte; [origenes] sólo es de esta terminal si es ella. */
+    val aparatoDeOrigen: String? = null,
+    /** hz:80ad6cb1:D2 (Codex c-r4 #6): el SERVIDOR no pudo leer [origenes]: esta cuenta no se cobra con tarjeta. */
+    val origenesIncompletos: Boolean = false,
 )
 
 /** hz:80ad6cb1:D2: un renglón de la tarjeta. `tipo` = SUBTOTAL · DESCUENTO · CARGO · IVA · PROPINA; `id` = la fila (null si va agrupado). */

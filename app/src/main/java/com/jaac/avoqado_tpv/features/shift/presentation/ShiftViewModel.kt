@@ -893,7 +893,11 @@ class ShiftViewModel @Inject constructor(
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
-                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos, busy = false)
+                val puedeLiberar = rechazos?.isNotEmpty() == true && permissionsRepository.hasPermission("tpv-shifts:close")
+                // hz:876d904b:D2 (Codex r1 #6): sin el motivo tampoco sale «Ya lo vi»; se dice, para que no parezca que no hay salida.
+                val aviso = if (rechazos == null) "No se pudo leer el motivo de un reembolso. Toca «Actualizar / enviar»." else null
+                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
+                    puedeLiberarReembolsos = puedeLiberar, busy = false, error = aviso)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,
                   error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") }
@@ -901,16 +905,16 @@ class ShiftViewModel @Inject constructor(
     }
 
     /**
-     * hz:876d904b:D1 · Por qué el SERVIDOR rechazó cada reembolso de esta página. Si no se pueden leer, la lista sale igual con el
-     * texto de siempre: el renglón sigue bloqueando el cierre, sólo pierde la razón.
+     * hz:876d904b:D1 · Por qué el SERVIDOR rechazó cada reembolso de esta página. Si no se pueden leer (null), la lista sale igual con
+     * el texto de siempre: el renglón sigue bloqueando el cierre, sólo pierde la razón (y su «Ya lo vi», D2).
      */
-    private suspend fun rechazosDeReembolsos(venue: String, page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage): Map<String, String> {
+    private suspend fun rechazosDeReembolsos(venue: String, page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage): Map<String, String>? {
         val llaves = page.rows.filter { it.owner == "REFUND" }.mapTo(HashSet()) { it.ownerId }
         if (llaves.isEmpty()) return emptyMap()
         val filas = try {
             refundQueueRepository.rejectedByKeys(venue, llaves.toList())
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-          catch (error: Exception) { Timber.w(error, "💸 [Shift] No se pudieron leer los reembolsos para Registros de esta caja"); return emptyMap() }
+          catch (error: Exception) { Timber.w(error, "💸 [Shift] No se pudieron leer los reembolsos para Registros de esta caja"); return null }
         return filas.filter { it.permanent && it.idempotencyKey in llaves }.associate { it.idempotencyKey to textoDelReembolsoEnElCierre(it) }
     }
 
@@ -941,6 +945,41 @@ class ShiftViewModel @Inject constructor(
                 else _localReview.value = current.copy(error = "No se pudo marcar el efectivo como revisado. Actualiza y vuelve a intentar.")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = current.copy(error = "No se pudo guardar la revisión del efectivo.") }
+        }
+    }
+
+    /**
+     * hz:876d904b:D2 · «Ya lo vi — liberar el cierre» en la caja nueva: sólo para un reembolso que el SERVIDOR rechazó para siempre
+     * (los de [LocalCajaReview.refundRejections]) y con el mismo permiso que cerrar la caja, como [acknowledgeRefund] en la vieja.
+     */
+    fun acknowledgeLocalRefund(key: String) {
+        val current = _localReview.value ?: return
+        if (current.busy || !current.puedeLiberarReembolsos || key !in current.refundRejections) return
+        val venue = secureStorage.getVenueId() ?: return
+        val staff = secureStorage.getStaffId() ?: return
+        val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
+        val owner = current.copy(busy = true, error = null); _localReview.value = owner
+        fun vigente() = _localReview.value === owner && gestosDePantalla.get() == epoch &&
+            secureStorage.getVenueId() == venue && secureStorage.getStaffId() == staff && secureStorage.getToken() == token
+        viewModelScope.launch {
+            try {
+                if (!permissionsRepository.hasPermission("tpv-shifts:close")) {
+                    if (vigente()) _localReview.value = current.copy(error = "No tienes permiso para liberar el cierre de esta caja.")
+                    return@launch
+                }
+                if (!vigente()) return@launch
+                val changed = shiftRepository.reconocerReembolsoEnCierreLocal(current.sessionId, key, venue, staff, token) {
+                    vigente() && PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
+                }
+                if (!vigente()) return@launch
+                if (changed == 1) {
+                    Timber.i("💸 [Shift] Reembolso rechazado visto en la caja nueva | key=$key | staff=$staff")
+                    _localReview.value = current
+                    reviewLocalCaja(current.sessionId, current.page?.offset ?: 0)
+                }
+                else _localReview.value = current.copy(error = "No se pudo marcar el reembolso como visto. Actualiza y vuelve a intentar.")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+              catch (error: Exception) { if (vigente()) _localReview.value = current.copy(error = "No se pudo marcar el reembolso como visto. Vuelve a intentar.") }
         }
     }
 

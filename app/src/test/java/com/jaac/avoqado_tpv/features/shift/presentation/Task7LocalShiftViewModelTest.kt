@@ -379,7 +379,66 @@ class Task7LocalShiftViewModelTest {
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         assertThat(vm.localReview.value?.page?.total).isEqualTo(1)
         assertThat(vm.localReview.value?.refundRejections).isEmpty()
+        // hz:876d904b:D2 (Codex r1 #6): sin el motivo tampoco sale «Ya lo vi»; la ventana lo dice y cómo recuperarlo.
+        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
+        assertThat(vm.localReview.value?.error).contains("Actualizar / enviar")
+    }
+
+    /** hz:876d904b:D2 · En la caja nueva un reembolso rechazado para siempre se libera con «Ya lo vi», igual que en la vieja. */
+    @Test fun `ya lo vi libera solo el reembolso rechazado para siempre de la pagina y recarga la lista`() = runTest {
+        val page = LocalShiftObligationPage(2, listOf(obligation("REFUND", "refundA"), obligation("REFUND", "refundB")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(
+            reembolso("refundA", permanent = true, lastError = "HTTP 400: no"), reembolso("refundB", permanent = false, lastError = "timeout"))
+        coEvery { repo.reconocerReembolsoEnCierreLocal(row.localSessionId, "refundA", "venue", "staff", "token", any()) } returns 1
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        // Uno en camino (puede subir solo) y uno de otra página no se pueden marcar.
+        vm.acknowledgeLocalRefund("refundB"); vm.acknowledgeLocalRefund("deOtraPagina"); runCurrent()
+        coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
+        vm.acknowledgeLocalRefund("refundA"); runCurrent()
+        coVerify(exactly = 1) { repo.reconocerReembolsoEnCierreLocal(row.localSessionId, "refundA", "venue", "staff", "token", any()) }
+        coVerify(exactly = 2) { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) }
         assertThat(vm.localReview.value?.error).isNull()
+        assertThat(vm.localReview.value?.busy).isFalse()
+    }
+
+    @Test fun `ya lo vi sin permiso de cerrar la caja no libera el reembolso`() = runTest {
+        val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        coEvery { permissions.hasPermission("tpv-shifts:close") } returns false
+        vm.acknowledgeLocalRefund("refundA"); runCurrent()
+        assertThat(vm.localReview.value?.error).contains("permiso")
+        assertThat(vm.localReview.value?.busy).isFalse()
+        coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `quien no puede cerrar la caja ve el motivo pero no el boton de ya lo vi`() = runTest {
+        val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
+        coEvery { permissions.hasPermission("tpv-shifts:close") } returns false
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        assertThat(vm.localReview.value?.refundRejections?.keys).containsExactly("refundA")
+        assertThat(vm.localReview.value?.puedeLiberarReembolsos).isFalse()
+        vm.acknowledgeLocalRefund("refundA"); runCurrent()
+        coVerify(exactly = 0) { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `ya lo vi que no cambia ninguna fila lo dice y conserva el renglon`() = runTest {
+        val page = LocalShiftObligationPage(1, listOf(obligation("REFUND", "refundA")), 0)
+        coEvery { repo.obligacionesDelCierreLocal("venue", row.localSessionId, 0) } returns page
+        coEvery { repo.efectivoRevisableDelCierre("venue", any()) } returns emptySet()
+        coEvery { refunds.rejectedByKeys("venue", any()) } returns listOf(reembolso("refundA", permanent = true, lastError = "HTTP 400: no"))
+        coEvery { repo.reconocerReembolsoEnCierreLocal(any(), any(), any(), any(), any(), any()) } returns 0
+        val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
+        vm.acknowledgeLocalRefund("refundA"); runCurrent()
+        assertThat(vm.localReview.value?.error).contains("No se pudo marcar el reembolso")
+        assertThat(vm.localReview.value?.page?.total).isEqualTo(1)
     }
 
     @Test fun `local cash review checks current permission and preserves pending on denial`() = runTest {

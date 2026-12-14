@@ -1467,7 +1467,7 @@ class PrinterManager @Inject constructor(
             // ORDER INFO
             // ========================================
             if (!payment.orderNumber.isNullOrBlank()) {
-                printerInstance.printStr("Orden: #${payment.orderNumber}\n", null)
+                printerInstance.printStr("Folio: ${payment.orderNumber}\n", null)
             }
             if (!payment.tableName.isNullOrBlank()) {
                 printerInstance.printStr("Mesa: ${payment.tableName}\n", null)
@@ -1639,7 +1639,7 @@ class PrinterManager @Inject constructor(
                 printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Tarjeta:", cardTotal.setScale(2, java.math.RoundingMode.HALF_UP), cardPayments.size), null)
             }
             if (voucherPayments.isNotEmpty()) {
-                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Voucher:", voucherTotal.setScale(2, java.math.RoundingMode.HALF_UP), voucherPayments.size), null)
+                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Vale:", voucherTotal.setScale(2, java.math.RoundingMode.HALF_UP), voucherPayments.size), null)
             }
             if (otherPayments.isNotEmpty()) {
                 printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Otro:", otherTotal.setScale(2, java.math.RoundingMode.HALF_UP), otherPayments.size), null)
@@ -1768,7 +1768,7 @@ class PrinterManager @Inject constructor(
 
             // Order number (prominent)
             if (!orderNumber.isNullOrBlank()) {
-                printerInstance.printStr("Orden #$orderNumber\n", null)
+                printerInstance.printStr("Folio: $orderNumber\n", null)
             }
 
             // Table name (if available)
@@ -1936,12 +1936,12 @@ class PrinterManager @Inject constructor(
                 venueZipCode = venueZipCode
             )
 
-            printerInstance.printStr("    Comprobante de Venta\n\n", null)
+            printerInstance.printStr("      Ticket de venta\n\n", null)
             printerInstance.printStr("================================\n\n", null)
 
             // Order number
             if (orderNumber.isNotBlank()) {
-                printerInstance.printStr("Orden #$orderNumber\n\n", null)
+                printerInstance.printStr("Folio: $orderNumber\n\n", null)
             }
 
             // Timestamp
@@ -1989,7 +1989,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir recibo (código: $result)"))
+                Result.failure(Exception("Error al imprimir ticket (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print kiosk receipt")
@@ -2061,7 +2061,7 @@ class PrinterManager @Inject constructor(
                 } else {
                     orderNumber
                 }
-                printerInstance.printStr("Orden #$displayOrderNumber\n", null)
+                printerInstance.printStr("Folio: $displayOrderNumber\n", null)
             }
 
             // Timestamp
@@ -2104,7 +2104,7 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir recibo (código: $result)"))
+                Result.failure(Exception("Error al imprimir ticket (código: $result)"))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print cash confirmation receipt")

@@ -336,7 +336,7 @@ private fun ActiveShiftContent(
         // Section title
         Spacer(modifier = Modifier.height(1.dp))
         Text(
-            text = "TURNO DE CAJA",
+            text = "CAJA",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
         )
@@ -361,7 +361,7 @@ private fun ActiveShiftContent(
                 ) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Turno de caja abierto",
+                        contentDescription = "Caja abierta",
                         tint = MaterialTheme.colorScheme.tertiary,  // ✅ Verde Avoqado del theme
                         modifier = Modifier.size(24.dp)
                     )
@@ -426,7 +426,7 @@ private fun NoActiveShiftContent(
     canOpenShift: Boolean = true,
     unknownRemoteState: Boolean = false
 ) {
-    val title = if (unknownRemoteState) "Sin caja guardada" else "Sin turno de caja"
+    val title = if (unknownRemoteState) "Sin caja guardada" else "Caja cerrada"
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -502,7 +502,7 @@ internal fun requiresCashReconciliationAcknowledgement(state: ShiftState): Boole
     state is ShiftState.ShiftClosed && state.reconciliationAction != null
 
 internal fun textoDelCargando(cerrandoCaja: Boolean): String =
-    if (cerrandoCaja) "Cerrando la caja..." else "Cargando turno de caja..."
+    if (cerrandoCaja) "Cerrando la caja..." else "Cargando caja..."
 
 internal fun isShiftPullToRefreshEnabled(state: ShiftState): Boolean =
     state !is ShiftState.Loading && !requiresCashReconciliationAcknowledgement(state)
@@ -564,7 +564,7 @@ private fun LegacyShiftClosedContent(shift: Shift) {
             ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
-                    contentDescription = "Turno de caja cerrado",
+                    contentDescription = "Caja cerrada",
                     tint = MaterialTheme.colorScheme.tertiary,  // ✅ Verde Avoqado
                     modifier = Modifier.size(64.dp)
                 )
@@ -572,7 +572,7 @@ private fun LegacyShiftClosedContent(shift: Shift) {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Turno de caja cerrado",
+                    text = "Caja cerrada",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
@@ -617,18 +617,18 @@ private fun CashReconciliationClosedContent(
 
     when {
         action == CashReconciliationAction.SKIPPED -> {
-            title = "Turno cerrado sin conteo"
+            title = "Caja cerrada sin conteo"
             description = if (result?.outcome == CashReconciliationOutcome.SKIPPED) {
-                "El turno de caja quedó cerrado y no se registró un conteo."
+                "La caja quedó cerrada y no se registró un conteo."
             } else {
-                "El turno de caja quedó cerrado; no se recibió un resultado de conciliación."
+                "La caja quedó cerrada; no se recibió un resultado de conciliación."
             }
             statusColor = MaterialTheme.avoqadoColors.statusWarning
             showDifference = false
         }
 
         wasApplied && difference != null && difference.compareTo(BigDecimal.ZERO) == 0 -> {
-            title = "Turno cuadrado"
+            title = "Sin diferencia"
             description = "El efectivo contado coincide con el efectivo esperado."
             statusColor = MaterialTheme.avoqadoColors.statusSuccess
             showDifference = true
@@ -649,8 +649,8 @@ private fun CashReconciliationClosedContent(
         }
 
         else -> {
-            title = "Turno de caja cerrado"
-            description = "La conciliación no está disponible. Revisa el turno de caja en el historial."
+            title = "Caja cerrada"
+            description = "La conciliación no está disponible. Revisa el corte de caja en el historial."
             statusColor = MaterialTheme.avoqadoColors.statusWarning
             showDifference = false
         }
@@ -679,7 +679,7 @@ private fun CashReconciliationClosedContent(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = if (title == "Turno cuadrado") {
+                        imageVector = if (title == "Sin diferencia") {
                             Icons.Default.CheckCircle
                         } else {
                             Icons.Default.Error
@@ -837,7 +837,7 @@ private fun ShiftHistoryList(
     ) {
         // Section title
         Text(
-            text = "HISTORIAL DE TURNOS DE CAJA",
+            text = "CORTES DE CAJA",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
         )
@@ -991,7 +991,7 @@ private fun ShiftHistoryCard(
 
 private fun cashDifferenceLabel(difference: BigDecimal): String = when (difference.signum()) {
     -1 -> "Faltante"
-    0 -> "Turno cuadrado"
+    0 -> "Sin diferencia"
     else -> "Sobrante"
 }
 
@@ -1111,7 +1111,7 @@ private fun ShiftDetailDialog(
         title = {
             Column {
                 Text(
-                    text = "Detalles del turno de caja",
+                    text = "Detalle del corte de caja",
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold
                     )
@@ -1176,7 +1176,7 @@ private fun ShiftDetailDialog(
 
                 // Payment breakdown
                 Text(
-                    text = "MÉTODOS DE PAGO",
+                    text = "FORMAS DE PAGO",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )

@@ -522,7 +522,7 @@ class TableCheckoutViewModel @Inject constructor(
             return
         }
         val vId = venueId ?: run {
-            _state.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en este terminal") }
+            _state.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal") }
             return
         }
         val marcaDeEntrega = marcaDeSaldo
@@ -1180,7 +1180,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _state.update { it.copy(errorMessage = "No hay venue configurado en este terminal") }
+            _state.update { it.copy(errorMessage = "No hay venue configurado en esta terminal") }
             return
         }
         // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).
@@ -1905,7 +1905,7 @@ internal const val RELECTURA_ANTES_DE_COBRAR_MS = 3_000L
 /** hz:f0b1dac7:D1 (Codex r3 #5): el cierre en $0.00 no sale sin la relectura; con red lenta la espera, hasta casi el tope de la red. */
 internal const val RELECTURA_ANTES_DE_CERRAR_MS = 20_000L
 
-internal const val CUENTA_ANULADA_EN_OTRO_APARATO = "Esta cuenta se anuló en otro aparato: no se cobró."
+internal const val CUENTA_ANULADA_EN_OTRO_APARATO = "Esta cuenta se canceló en otro aparato: no se cobró."
 internal const val CUENTA_COBRADA_EN_OTRO_APARATO = "Esta cuenta ya se cobró en otro aparato: no se cobró otra vez."
 internal const val SALISTE_DE_LA_CUENTA = "Saliste de la cuenta antes de cobrar: no se cobró."
 internal const val OTRO_COBRO_EN_CURSO =

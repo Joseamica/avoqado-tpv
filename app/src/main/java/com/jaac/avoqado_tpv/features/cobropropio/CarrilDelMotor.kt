@@ -15,7 +15,7 @@ internal object TextosDelMotor {
     const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
     const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
     const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
-    const val SIN_DEVOLUCIONES = "Esta terminal no hace devoluciones con tarjeta."
+    const val SIN_DEVOLUCIONES = "Esta terminal no hace reembolsos con tarjeta."
     /** 9e r5b: la venta espera a que termine el reverso de la anterior (texto exacto del founder). */
     /** C14 (Task 16): el motor todavía termina la venta anterior; la siguiente espera a que quede libre. */
     const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"

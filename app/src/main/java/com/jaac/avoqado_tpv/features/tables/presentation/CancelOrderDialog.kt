@@ -59,7 +59,7 @@ fun CancelOrderDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Esta acción no se puede deshacer. La mesa se libera y todo lo enviado a cocina se anula.",
+                    text = "Esta acción no se puede deshacer. La mesa se libera y todo lo enviado a cocina se cancela.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(Spacing.Space3))

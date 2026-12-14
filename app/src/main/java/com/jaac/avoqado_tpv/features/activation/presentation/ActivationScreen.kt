@@ -126,7 +126,7 @@ fun ActivationScreen(
 
             // Subtitle
             Text(
-                text = "Ingrese el código de activación proporcionado por el administrador",
+                text = "Ingresa el código de activación proporcionado por el administrador",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -340,9 +340,9 @@ private fun ActivationScreenConfigErrorPreview() {
             onActivate = {},
             isLoading = false,
             errorMessage = null,
-            configErrorMessage = "Terminal activado, pero no se pudo cargar la configuración.\n\n" +
+            configErrorMessage = "Terminal activada, pero no se pudo cargar la configuración.\n\n" +
                     "Los pagos con tarjeta no funcionarán sin esta configuración.\n\n" +
-                    "Verifique su conexión a internet e intente nuevamente.",
+                    "Verifica tu conexión a internet e intenta nuevamente.",
             onRetryConfig = {}
         )
     }

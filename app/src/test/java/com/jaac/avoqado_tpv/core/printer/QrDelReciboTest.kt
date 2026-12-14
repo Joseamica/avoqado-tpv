@@ -51,7 +51,7 @@ class QrDelReciboTest {
     @Test
     fun `P1 sin autofactura la leyenda NO promete factura`() {
         assertThat(QrDelRecibo.leyenda(false)).doesNotContain("factura")
-        assertThat(QrDelRecibo.leyenda(false)).contains("recibo digital")
+        assertThat(QrDelRecibo.leyenda(false)).contains("ticket digital")
     }
 
     @Test

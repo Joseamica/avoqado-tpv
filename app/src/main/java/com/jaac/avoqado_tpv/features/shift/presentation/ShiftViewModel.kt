@@ -622,7 +622,7 @@ class ShiftViewModel @Inject constructor(
                 Timber.e(e, "💸 [Shift] No se pudo leer la cola de reembolsos antes de cerrar")
                 if (!puedePublicar(contexto, ShiftState.Loading)) return@launch
                 _state.value = ShiftState.Error(
-                    "No se pudo verificar si hay devoluciones sin registrar.\n\nVuelve a intentar cerrar la caja."
+                    "No se pudo verificar si hay reembolsos sin registrar.\n\nVuelve a intentar cerrar la caja."
                 )
                 return@launch
             }
@@ -761,7 +761,7 @@ class ShiftViewModel @Inject constructor(
                 val afectadas = refundQueueRepository.acknowledge(idempotencyKey, quien)
                 if (afectadas == 0) {
                     Timber.e("💸 [Shift] acknowledge no afectó filas | key=$idempotencyKey")
-                    _state.value = ShiftState.Error("No se pudo marcar la devolución como vista.\n\nVuelve a intentarlo.")
+                    _state.value = ShiftState.Error("No se pudo marcar el reembolso como visto.\n\nVuelve a intentarlo.")
                     return@launch
                 }
                 Timber.i("💸 [Shift] Devolución rechazada reconocida | key=$idempotencyKey | staff=$quien")
@@ -775,7 +775,7 @@ class ShiftViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 Timber.e(e, "💸 [Shift] No se pudo reconocer la devolución | key=$idempotencyKey")
-                _state.value = ShiftState.Error("No se pudo marcar la devolución como vista.\n\nVuelve a intentarlo.")
+                _state.value = ShiftState.Error("No se pudo marcar el reembolso como visto.\n\nVuelve a intentarlo.")
             }
         }
     }

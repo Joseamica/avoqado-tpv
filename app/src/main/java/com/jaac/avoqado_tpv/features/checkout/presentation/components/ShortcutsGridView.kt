@@ -194,7 +194,7 @@ private fun ShortcutsMainGrid(
         if (snackbarHostState != null) {
             scope.launch {
                 snackbarHostState.showSnackbar(
-                    message = "Agrega items al carrito primero",
+                    message = "Agrega productos al carrito primero",
                 )
             }
         }
@@ -228,9 +228,9 @@ private fun ShortcutsMainGrid(
             ),
             ActionTile(
                 screen = ShortcutsScreen.VOID,
-                // "Eliminar del carrito" — pre-orden, NO es el void-items legacy
+                // "Quitar del carrito" — pre-orden, NO es el void-items legacy
                 // que opera contra órdenes ya creadas en backend con audit trail.
-                label = "Eliminar del carrito",
+                label = "Quitar del carrito",
                 icon = Icons.Filled.RemoveShoppingCart,
                 tint = ActionPalette.voidTile,
                 requiresCartItems = true,

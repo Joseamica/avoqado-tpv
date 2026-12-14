@@ -590,7 +590,7 @@ private fun PaymentCard(
                                 color = MaterialTheme.colorScheme.errorContainer
                             ) {
                                 Text(
-                                    text = "Reembolsado",
+                                    text = if (payment.isFullyRefunded) "Reembolsado" else "Reembolso parcial",
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
@@ -643,7 +643,7 @@ private fun PaymentCard(
                 if (payment.orderNumber != null || payment.tableName != null) {
                     Row {
                         Text(
-                            text = "Orden: ",
+                            text = "Folio: ",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -934,7 +934,7 @@ private fun PaymentPrintDialog(
                             style = MaterialTheme.typography.bodyLarge
                         )
                         Text(
-                            text = "Un recibo por pago",
+                            text = "Un ticket por pago",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -963,7 +963,7 @@ private fun PaymentPrintDialog(
                             style = MaterialTheme.typography.bodyLarge
                         )
                         Text(
-                            text = "Todos los pagos en un recibo",
+                            text = "Todos los pagos en un ticket",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -978,7 +978,7 @@ private fun PaymentPrintDialog(
                         color = MaterialTheme.colorScheme.errorContainer
                     ) {
                         Text(
-                            text = "Se imprimirán $selectedCount recibos. Considera usar modo Resumen.",
+                            text = "Se imprimirán $selectedCount tickets. Considera usar modo Resumen.",
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer

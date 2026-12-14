@@ -221,19 +221,19 @@ class PaymentsViewModel @Inject constructor(
                     is Result.Error -> {
                         val errorMessage = when (result.exception) {
                             is com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError -> {
-                                "No se pudo conectar al servidor.\nVerifique su conexión a internet."
+                                "No se pudo conectar al servidor.\nVerifica tu conexión a internet."
                             }
                             is com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError -> {
                                 val httpError = result.exception as com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError
                                 when (httpError.code) {
-                                    401 -> "Sesión expirada. Por favor inicie sesión nuevamente."
+                                    401 -> "Sesión expirada. Por favor inicia sesión nuevamente."
                                     403 -> "No tiene permisos para ver los pagos."
                                     404 -> "No se encontraron pagos."
-                                    else -> "Error del servidor (${httpError.code}).\nIntente nuevamente."
+                                    else -> "Error del servidor (${httpError.code}).\nIntenta nuevamente."
                                 }
                             }
                             else -> {
-                                "Error cargando pagos.\nIntente nuevamente."
+                                "Error cargando pagos.\nIntenta nuevamente."
                             }
                         }
 
@@ -243,7 +243,7 @@ class PaymentsViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [PaymentsViewModel] Unexpected error")
-                if (generation == queryGeneration) _state.value = PaymentsState.Error("Error inesperado.\nIntente nuevamente.")
+                if (generation == queryGeneration) _state.value = PaymentsState.Error("Error inesperado.\nIntenta nuevamente.")
             }
         }
     }
@@ -695,7 +695,7 @@ class PaymentsViewModel @Inject constructor(
 
         val orderKey = payment.orderId ?: payment.orderNumber
         if (orderKey in pendingRefundOrders && !(currentProcessor == ProcessorType.ANGELPAY && payment.id in porConfirmar)) {
-            return RefundAvailability(false, "Hay una devolución por confirmar. No vuelvas a reembolsar este pago.")
+            return RefundAvailability(false, "Hay un reembolso por confirmar. No vuelvas a reembolsar este pago.")
         }
 
         if (paymentProcessor != null && paymentProcessor != currentProcessor) {
@@ -728,7 +728,7 @@ class PaymentsViewModel @Inject constructor(
                 payment.status != PaymentStatus.COMPLETED -> "El pago no está completado"
                 payment.isFullyRefunded -> "Este pago ya fue reembolsado"
                 payment.method == PaymentMethod.CASH -> "Los pagos en efectivo no pueden reembolsarse con tarjeta"
-                payment.method != PaymentMethod.CARD -> "Este método de pago no admite reembolso"
+                payment.method != PaymentMethod.CARD -> "Esta forma de pago no admite reembolso"
                 payment.merchantAccountId.isNullOrBlank() -> "Información de comercio no disponible"
                 // ⏰ Founder y AngelPay, 29-sep: pasado el corte de las 11 pm ya no se puede cancelar desde la terminal, y las
                 // devoluciones posteriores están apagadas. Se dice aquí, antes de que el cajero lo intente y falle.

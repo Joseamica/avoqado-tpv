@@ -60,8 +60,8 @@ fun CloseBlockedByRefundsContent(
         Text(
             text = buildString {
                 append("Hay ${refunds.size} ")
-                append(if (refunds.size == 1) "devolución que SÍ se hizo" else "devoluciones que SÍ se hicieron")
-                append(" en la terminal pero que Avoqado todavía no tiene registrada")
+                append(if (refunds.size == 1) "reembolso que SÍ se hizo" else "reembolsos que SÍ se hicieron")
+                append(" en la terminal pero que Avoqado todavía no tiene registrado")
                 if (refunds.size != 1) append("s")
                 append(". Si la caja se cerrara ahora, el corte cuadraría de más.")
             },
@@ -70,7 +70,7 @@ fun CloseBlockedByRefundsContent(
         if (pendientes > 0) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Con conexión se registran solas en unos minutos. NO vuelvas a hacer la devolución.",
+                text = "Con conexión se registran solos en unos minutos. NO vuelvas a hacer el reembolso.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.tertiary,
             )
@@ -109,7 +109,7 @@ private fun RefundBlockingCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = "Devolución de $${refund.amount.setScale(2).toPlainString()}",
+                text = "Reembolso de $${refund.amount.setScale(2).toPlainString()}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -121,7 +121,7 @@ private fun RefundBlockingCard(
             if (refund.permanent) {
                 Text(
                     text = "El servidor rechazó el registro: ${refund.lastError ?: "sin motivo"}. " +
-                        "La devolución SÍ se hizo — NO la repitas. Un gerente debe conciliarla a mano " +
+                        "El reembolso SÍ se hizo — NO lo repitas. Un gerente debe conciliarlo a mano " +
                         "con esta referencia.",
                     style = MaterialTheme.typography.bodySmall,
                 )

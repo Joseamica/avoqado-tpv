@@ -140,7 +140,7 @@ class SplitByProductViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            error = "No se encontró la orden"
+                            error = "No se encontró la cuenta"
                         )
                     }
                     Timber.e(error, "Failed to load order for split by product")
@@ -150,7 +150,7 @@ class SplitByProductViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        error = "Error cargando la orden: ${e.message}"
+                        error = "Error cargando la cuenta: ${e.message}"
                     )
                 }
             }

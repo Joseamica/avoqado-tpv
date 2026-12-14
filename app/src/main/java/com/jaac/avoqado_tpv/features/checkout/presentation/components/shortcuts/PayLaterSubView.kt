@@ -70,7 +70,7 @@ fun PayLaterSubView(
         if (cartState.isEmpty) {
             EmptyState(
                 title = "El carrito está vacío",
-                subtitle = "Agrega items antes de marcar como Pagar después.",
+                subtitle = "Agrega productos antes de marcar como Pagar después.",
             )
             return@Column
         }
@@ -138,7 +138,7 @@ fun PayLaterSubView(
 
             // Hint
             Text(
-                text = "La orden quedará pendiente de pago y aparecerá en \"Cuentas por Cobrar\" del dashboard.",
+                text = "La cuenta quedará pendiente de pago y aparecerá en \"Cuentas por cobrar\" del dashboard.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -169,7 +169,7 @@ fun PayLaterSubView(
                             },
                             onFailure = { e ->
                                 isSubmitting = false
-                                error = textoDelErrorParaElCajero(e, "No se pudo crear la orden")
+                                error = textoDelErrorParaElCajero(e, "No se pudo crear la cuenta")
                             },
                         )
                     }

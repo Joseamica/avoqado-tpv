@@ -13,7 +13,7 @@ package com.jaac.avoqado_tpv.features.checkout.presentation
  */
 enum class InputTab(val label: String) {
     KEYPAD("Teclado"),
-    SHORTCUTS("Shortcuts"),
+    SHORTCUTS("Atajos"),
     PRODUCTS("Todos los productos"),
     MOSAIC("Configurar"),
 }

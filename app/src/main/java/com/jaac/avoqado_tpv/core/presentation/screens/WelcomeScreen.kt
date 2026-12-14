@@ -401,7 +401,7 @@ fun WelcomeScreen(
                             blumonInitElapsedSeconds >= 15 ->
                                 "Esto puede tardar un poco en conexiones lentas"
                             else ->
-                                "Espere un momento mientras se configura el terminal"
+                                "Espera un momento mientras se configura la terminal"
                         }
                         val subtitleColor = if (blumonInitElapsedSeconds >= 30)
                             MaterialTheme.colorScheme.error
@@ -949,8 +949,8 @@ internal fun WelcomeScreenContent(
         allButtons.add(
             ActionButton(
                 icon = Icons.Default.Schedule,
-                // El sustantivo lo decidió el founder (27-ago; en Square es «turno de caja»).
-                label = "Turnos de caja",
+                // «Caja», no «Turnos de caja»: glosario de un mismo nombre (hz:abdd85a0:D2, 12-dic).
+                label = "Caja",
                 id = BOTON_TURNOS_DE_CAJA,
                 enabled = true,
                 onClick = onNavigateToShifts

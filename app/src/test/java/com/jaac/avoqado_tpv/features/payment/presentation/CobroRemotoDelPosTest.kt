@@ -150,9 +150,9 @@ class CobroRemotoDelPosTest {
         assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = false, enMantenimiento = true))
             .isEqualTo("Está en mantenimiento. Este cobro NO se inició.")
         assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = true, enMantenimiento = false, esDevolucion = true))
-            .isEqualTo("La terminal está bloqueada desde Avoqado. No se abrió la devolución.")
+            .isEqualTo("La terminal está bloqueada desde Avoqado. No se abrió el reembolso.")
         assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = false, enMantenimiento = true, esDevolucion = true))
-            .isEqualTo("La terminal está en mantenimiento. No se abrió la devolución.")
+            .isEqualTo("La terminal está en mantenimiento. No se abrió el reembolso.")
         // El bloqueo es el más fuerte: sólo Avoqado lo quita (el mantenimiento lo quita el cajero).
         assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = true, enMantenimiento = true)).contains("bloqueada")
         assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = false, enMantenimiento = false)).isNull()

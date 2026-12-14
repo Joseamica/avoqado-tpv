@@ -514,7 +514,7 @@ fun AngelPayPaymentScreen(
     val topBarTitle = when (val estadoDelTitulo = state) {
         is AngelPayPaymentState.CollectingRating -> "Calificación"
         is AngelPayPaymentState.CollectingTip -> "Propina"
-        is AngelPayPaymentState.SelectingMerchant -> "Método de Pago"
+        is AngelPayPaymentState.SelectingMerchant -> "Forma de pago"
         is AngelPayPaymentState.WaitingForResult,
         is AngelPayPaymentState.LaunchingAngelPay,
         is AngelPayPaymentState.LaunchingAngelPaySdk -> "Procesando"
@@ -1305,7 +1305,7 @@ private fun AngelPayErrorPreview() {
     AvoqadoTheme {
         ErrorContent(
             state = AngelPayPaymentState.Error(
-                message = "Debes abrir un turno antes de cobrar",
+                message = "Debes abrir la caja antes de cobrar",
                 canRetry = false,
                 showOpenShiftButton = true,
             ),

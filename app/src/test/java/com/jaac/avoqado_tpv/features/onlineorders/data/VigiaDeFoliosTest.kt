@@ -1309,7 +1309,7 @@ class VigiaDeFoliosTest {
             vigia.sondearYa()
             assertThat(vigia.estado.value.sinEntrada).isFalse()
             assertThat(avisoDePagadosEnLinea(vigia.estado.value, hora, aLaVista = true)!!.texto)
-                .isEqualTo("Abre tu turno para abrir el pedido pagado")
+                .isEqualTo("Abre la caja para abrir el pedido pagado")
             assertThat(cabeceras.last()).isFalse()
         }
     }

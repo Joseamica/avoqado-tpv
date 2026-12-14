@@ -381,7 +381,7 @@ fun MerchantSelectionContent(
                 ) {
                     // Label
                     Text(
-                        text = "Método de pago",
+                        text = "Forma de pago",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 12.dp)
@@ -620,7 +620,7 @@ fun MerchantSelectionContent(
                 onDismissRequest = { showPromotionDialog = false },
                 title = {
                     Text(
-                        text = "Seleccione su promoción",
+                        text = "Elige tu promoción",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )

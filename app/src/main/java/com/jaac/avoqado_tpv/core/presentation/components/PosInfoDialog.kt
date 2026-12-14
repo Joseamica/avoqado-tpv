@@ -58,7 +58,7 @@ fun PosInfoDialog(onDismiss: () -> Unit) {
                 Text("Para tiendas, restaurantes, salones, consultorios, estudios y más.")
                 Text("Las funciones disponibles dependen del plan, la configuración y el giro de tu negocio.")
                 PosInfoFeature("Ventas y catálogo", "Productos, precios y órdenes desde tu punto de venta.")
-                PosInfoFeature("Caja y turnos", "Apertura, movimientos y cierre de caja.")
+                PosInfoFeature("Caja", "Apertura, movimientos y cierre de caja.")
                 PosInfoFeature("Inventario, compras y recetas", "Existencias, insumos y órdenes de compra.")
                 PosInfoFeature("Clientes y lealtad", "Historial de clientes, puntos y sellos.")
                 PosInfoFeature("Reportes y sucursales", "Consulta ventas y resultados de tus negocios.")

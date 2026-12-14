@@ -21,7 +21,7 @@ data class TextoDelPie(val renglones: List<String>, val alineacion: Alineacion)
  */
 object TextosDelPie {
     /** Lo que imprimía la terminal antes de saber del diseño, y lo que imprime si nunca lo ha bajado. */
-    const val GRACIAS = "Gracias por su compra"
+    const val GRACIAS = "Gracias por tu compra"
 
     /** Letras por renglón del ticket de la terminal (el `LINE_WIDTH` de la PAX). */
     const val ANCHO = 32

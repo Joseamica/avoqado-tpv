@@ -66,12 +66,12 @@ fun VoidItemsSubView(
     var pending by remember { mutableStateOf<CartItem?>(null) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        SubViewHeader(title = "Eliminar del carrito", onBack = onBack)
+        SubViewHeader(title = "Quitar del carrito", onBack = onBack)
 
         if (cartState.items.isEmpty()) {
             EmptyState(
                 title = "El carrito está vacío",
-                subtitle = "No hay items que eliminar.",
+                subtitle = "No hay productos que quitar.",
             )
             return@Column
         }
@@ -90,17 +90,17 @@ fun VoidItemsSubView(
     pending?.let { item ->
         AlertDialog(
             onDismissRequest = { pending = null },
-            title = { Text("Eliminar del carrito") },
+            title = { Text("Quitar del carrito") },
             text = {
                 Text(
-                    "¿Eliminar \"${item.quantity}× ${item.name}\" del carrito? La orden aún no se ha creado, así que esta acción solo limpia el carrito local.",
+                    "¿Quitar \"${item.quantity}× ${item.name}\" del carrito? La cuenta aún no se ha creado, así que esta acción solo limpia el carrito local.",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     onRemove(item.id)
                     pending = null
-                }) { Text("Eliminar", color = Color(0xFFE53935)) }
+                }) { Text("Quitar", color = Color(0xFFE53935)) }
             },
             dismissButton = {
                 TextButton(onClick = { pending = null }) { Text("Cancelar") }

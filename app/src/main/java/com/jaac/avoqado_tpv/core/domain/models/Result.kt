@@ -141,14 +141,14 @@ sealed class ApiException(
     ) : ApiException(
         message = "HTTP $code: $errorMessage",
         userMessage = customUserMessage ?: when (code) {
-            400 -> "Solicitud inválida. Por favor intente nuevamente."
-            401 -> "Sesión expirada. Por favor inicie sesión nuevamente."
+            400 -> "Solicitud inválida. Por favor intenta nuevamente."
+            401 -> "Sesión expirada. Por favor inicia sesión nuevamente."
             403 -> "No tiene permisos para realizar esta acción."
             404 -> "Recurso no encontrado."
-            408 -> "Tiempo de espera agotado. Verifique su conexión."
-            429 -> "Demasiadas solicitudes. Por favor espere un momento."
-            in 500..599 -> "Error del servidor. Por favor intente más tarde."
-            else -> "Error de conexión. Por favor intente nuevamente."
+            408 -> "Tiempo de espera agotado. Verifica tu conexión."
+            429 -> "Demasiadas solicitudes. Por favor espera un momento."
+            in 500..599 -> "Error del servidor. Por favor intenta más tarde."
+            else -> "Error de conexión. Por favor intenta nuevamente."
         }
     )
 
@@ -159,7 +159,7 @@ sealed class ApiException(
         override val cause: Throwable
     ) : ApiException(
         message = "Network error: ${cause.message}",
-        userMessage = "Error de conexión. Verifique su internet e intente nuevamente."
+        userMessage = "Error de conexión. Verifica tu internet e intenta nuevamente."
     )
 
     /**
@@ -179,7 +179,7 @@ sealed class ApiException(
         override val cause: Throwable
     ) : ApiException(
         message = "Unknown error: ${cause.message}",
-        userMessage = "Error desconocido. Por favor intente nuevamente."
+        userMessage = "Error desconocido. Por favor intenta nuevamente."
     )
 
     /**
@@ -187,7 +187,7 @@ sealed class ApiException(
      */
     object SessionExpired : ApiException(
         message = "Session expired",
-        userMessage = "Su sesión ha expirado. Por favor inicie sesión nuevamente."
+        userMessage = "Tu sesión expiró. Por favor inicia sesión nuevamente."
     )
 
     /**

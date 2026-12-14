@@ -66,9 +66,9 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 val errorMessage = when (response.code()) {
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                    403 -> "No tienes permisos para ver esta orden."
-                    404 -> "Orden no encontrada."
-                    else -> "Error al obtener orden: ${response.code()}"
+                    403 -> "No tienes permisos para ver esta cuenta."
+                    404 -> "Cuenta no encontrada."
+                    else -> "Error al obtener la cuenta: ${response.code()}"
                 }
                 Timber.e("getOrder failed: $errorMessage")
                 // D23: la cola relee la cuenta para quitar un renglón; si ya no existe, la suelta (como al quitar o agregar).
@@ -139,7 +139,7 @@ class OrderRepositoryImpl @Inject constructor(
             // Map technical exceptions to user-friendly messages
             val userFriendlyError = when (e) {
                 is java.net.UnknownHostException, 
-                is java.net.ConnectException -> Exception("Sin conexión a internet. Verifique su red.")
+                is java.net.ConnectException -> Exception("Sin conexión a internet. Verifica tu red.")
                 is java.net.SocketTimeoutException -> Exception("El servidor tardó demasiado en responder.")
                 else -> e
             }
@@ -248,11 +248,11 @@ class OrderRepositoryImpl @Inject constructor(
                 }
             } else {
                 val errorMessage = when (response.code()) {
-                    400 -> "Solicitud inválida. Verifica los datos de la orden."
+                    400 -> "Solicitud inválida. Verifica los datos de la cuenta."
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
                     403 -> "No tienes permiso para crear órdenes. Contacta a tu administrador."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
-                    else -> "Error al crear orden: ${response.code()}"
+                    else -> "Error al crear la cuenta: ${response.code()}"
                 }
                 Timber.e("createOrder failed: $errorMessage")
                 Result.failure(Exception(errorMessage))
@@ -352,11 +352,11 @@ class OrderRepositoryImpl @Inject constructor(
                         request.couponCode != null -> mensajeDelCuponRechazado(cuerpo)
                         request.orderDiscountId != null -> mensajeDelCuponRechazado(cuerpo)?.takeIf { it.startsWith("El descuento «") }
                         else -> null
-                    } ?: "No se pudo crear la orden. Verifica descuentos, cortesías o totales."
+                    } ?: "No se pudo crear la cuenta. Verifica descuentos, cortesías o totales."
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
                     403 -> "No tienes permiso para crear órdenes."
                     404 -> "Producto, descuento o staff no encontrado."
-                    else -> "Error al crear orden: ${response.code()}"
+                    else -> "Error al crear la cuenta: ${response.code()}"
                 }
                 Timber.e("❌ [Checkout] createOrderWithItems failed: $errorMessage")
                 // Tipado para que «Cobrar» distinga «el servidor no contestó» (502-504, 520-527: se guarda la venta local) de un
@@ -483,16 +483,16 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 if (response.code() == 409) {
                     Timber.w("⚠️ Version conflict - order was modified by another terminal")
-                    Result.failure(ConflictException(serverVersion = "unknown", message = "La orden fue modificada por otra terminal."))
+                    Result.failure(ConflictException(serverVersion = "unknown", message = "La cuenta fue modificada por otra terminal."))
                 } else {
                     val code = response.code()
                     val errorMessage = when (code) {
                         400 -> "No se pudo agregar al pedido: ya está pagado/cerrado o los datos no son válidos."
                         401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                        403 -> "No tienes permiso para modificar esta orden."
-                        404 -> "Orden no encontrada."
+                        403 -> "No tienes permiso para modificar esta cuenta."
+                        404 -> "Cuenta no encontrada."
                         500 -> "Error del servidor. Por favor intenta nuevamente."
-                        else -> "Error al agregar items: $code"
+                        else -> "Error al agregar productos: $code"
                     }
                     Timber.e("addItemsToOrder failed: $errorMessage (HTTP $code)")
                     // Permanent client errors (paid/closed order, forbidden, not found,
@@ -542,16 +542,16 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 if (response.code() == 409) {
                     Timber.w("⚠️ Version conflict - order was modified by another terminal")
-                    Result.failure(ConflictException(serverVersion = "unknown", message = "La orden fue modificada por otra terminal."))
+                    Result.failure(ConflictException(serverVersion = "unknown", message = "La cuenta fue modificada por otra terminal."))
                 } else {
                     val code = response.code()
                     val errorMessage = when (code) {
-                        400 -> textoDelRechazo(response, "La orden ya está pagada y no puede modificarse.")
+                        400 -> textoDelRechazo(response, "La cuenta ya está pagada y no puede modificarse.")
                         401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                        403 -> "No tienes permiso para eliminar items."
-                        404 -> "Orden o item no encontrado."
+                        403 -> "No tienes permiso para quitar productos."
+                        404 -> "Cuenta o producto no encontrado."
                         500 -> "Error del servidor. Por favor intenta nuevamente."
-                        else -> "Error al eliminar item: $code"
+                        else -> "Error al quitar el producto: $code"
                     }
                     Timber.e("removeOrderItem failed: $errorMessage (HTTP $code)")
                     // Same as addItemsToOrder: a permanent 4xx will never succeed on retry.
@@ -651,8 +651,8 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 val errorMessage = when (response.code()) {
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                    403 -> "No tienes permiso para modificar esta orden."
-                    404 -> "Orden no encontrada."
+                    403 -> "No tienes permiso para modificar esta cuenta."
+                    404 -> "Cuenta no encontrada."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
                     else -> "Error al actualizar información del cliente: ${response.code()}"
                 }
@@ -704,10 +704,10 @@ class OrderRepositoryImpl @Inject constructor(
                 }
             } else {
                 val errorMessage = when (response.code()) {
-                    400 -> textoDelRechazo(response, "La orden ya está pagada y no puede modificarse.")
+                    400 -> textoDelRechazo(response, "La cuenta ya está pagada y no puede modificarse.")
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
                     403 -> "No tienes permiso para aplicar cortesías. Contacta a tu administrador."
-                    404 -> "Orden no encontrada."
+                    404 -> "Cuenta no encontrada."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
                     else -> "Error al aplicar cortesía: ${response.code()}"
                 }
@@ -759,15 +759,15 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 if (response.code() == 409) {
                     Timber.w("⚠️ Version conflict - order was modified by another terminal")
-                    Result.failure(ConflictException(serverVersion = "unknown", message = "La orden fue modificada por otra terminal."))
+                    Result.failure(ConflictException(serverVersion = "unknown", message = "La cuenta fue modificada por otra terminal."))
                 } else {
                     val errorMessage = when (response.code()) {
-                        400 -> textoDelRechazo(response, "La orden ya está pagada y no puede modificarse.")
+                        400 -> textoDelRechazo(response, "La cuenta ya está pagada y no puede modificarse.")
                         401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                        403 -> "No tienes permiso para anular items. Contacta a tu administrador."
-                        404 -> "Orden no encontrada."
+                        403 -> "No tienes permiso para cancelar productos. Contacta a tu administrador."
+                        404 -> "Cuenta no encontrada."
                         500 -> "Error del servidor. Por favor intenta nuevamente."
-                        else -> "Error al anular items: ${response.code()}"
+                        else -> "Error al cancelar productos: ${response.code()}"
                     }
                     Timber.e("voidItems failed: $errorMessage (HTTP ${response.code()})")
                     Result.failure(Exception(errorMessage))
@@ -824,13 +824,13 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 if (response.code() == 409) {
                     Timber.w("⚠️ Version conflict - order was modified by another terminal")
-                    Result.failure(ConflictException(serverVersion = "unknown", message = "La orden fue modificada por otra terminal."))
+                    Result.failure(ConflictException(serverVersion = "unknown", message = "La cuenta fue modificada por otra terminal."))
                 } else {
                     val errorMessage = when (response.code()) {
                         400 -> textoDelRechazo(response, "Descuento inválido. Verifica el valor ingresado.")
                         401 -> "No autorizado. Por favor inicia sesión nuevamente."
                         403 -> "No tienes permiso para aplicar descuentos. Contacta a tu administrador."
-                        404 -> "Orden no encontrada."
+                        404 -> "Cuenta no encontrada."
                         500 -> "Error del servidor. Por favor intenta nuevamente."
                         else -> "Error al aplicar descuento: ${response.code()}"
                     }
@@ -876,8 +876,8 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 val errorMessage = when (response.code()) {
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                    403 -> "No tienes permiso para ver esta orden."
-                    404 -> "Orden no encontrada."
+                    403 -> "No tienes permiso para ver esta cuenta."
+                    404 -> "Cuenta no encontrada."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
                     else -> "Error al obtener clientes: ${response.code()}"
                 }
@@ -920,9 +920,9 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 val errorMessage = when (response.code()) {
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                    403 -> "No tienes permiso para modificar esta orden."
-                    404 -> "Orden o cliente no encontrado."
-                    409 -> "Este cliente ya está agregado a la orden."
+                    403 -> "No tienes permiso para modificar esta cuenta."
+                    404 -> "Cuenta o cliente no encontrado."
+                    409 -> "Este cliente ya está agregado a la cuenta."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
                     else -> "Error al agregar cliente: ${response.code()}"
                 }
@@ -964,8 +964,8 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 val errorMessage = when (response.code()) {
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                    403 -> "No tienes permiso para modificar esta orden."
-                    404 -> "Orden o cliente no encontrado."
+                    403 -> "No tienes permiso para modificar esta cuenta."
+                    404 -> "Cuenta o cliente no encontrado."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
                     else -> "Error al quitar cliente: ${response.code()}"
                 }
@@ -1015,8 +1015,8 @@ class OrderRepositoryImpl @Inject constructor(
                 val errorMessage = when (response.code()) {
                     400 -> "Se requiere al menos nombre, teléfono o email."
                     401 -> "No autorizado. Por favor inicia sesión nuevamente."
-                    403 -> "No tienes permiso para modificar esta orden."
-                    404 -> "Orden no encontrada."
+                    403 -> "No tienes permiso para modificar esta cuenta."
+                    404 -> "Cuenta no encontrada."
                     500 -> "Error del servidor. Por favor intenta nuevamente."
                     else -> "Error al crear cliente: ${response.code()}"
                 }

@@ -227,7 +227,7 @@ private fun AvoqadoTopBarWithSettingsPreview() {
     AvoqadoTheme {
         AvoqadoTopBar(
             title = "Hola, Juan Pérez",
-            subtitle = "Sin turno de caja",
+            subtitle = "Caja cerrada",
             onSettingsClick = { /* Open settings */ }
         )
     }

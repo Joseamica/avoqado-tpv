@@ -183,7 +183,7 @@ class CommandExecutor @Inject constructor(
         if (!enCualquierPantalla && (!CommandExecutionWindow.isSafe() || paymentStateProvider.isCharging() ||
             paymentStateProvider.isChargeAttemptActive() || paymentStateProvider.isRefundInFlight())) {
             return@withLock CommandResult(com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED,
-                "Pendiente hasta volver a Inicio sin pagos ni devoluciones")
+                "Pendiente hasta volver a Inicio sin pagos ni reembolsos")
         }
         if (Instant.now().isAfter(command.expiresAt)) {
             val result = CommandResult.rejected("Command expired before execution")
@@ -235,7 +235,7 @@ class CommandExecutor @Inject constructor(
             }
             if (unresolved) return@withLock CommandResult(
                 com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED,
-                "Hay pagos o devoluciones pendientes de resolver")
+                "Hay pagos o reembolsos pendientes de resolver")
         }
         if (!CommandExecutionWindow.tryBeginCommand(requireSafe = !enCualquierPantalla)) return@withLock CommandResult(
             com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.DEFERRED, "La terminal está ocupada")

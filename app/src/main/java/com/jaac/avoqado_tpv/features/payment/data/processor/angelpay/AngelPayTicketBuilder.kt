@@ -311,13 +311,11 @@ class AngelPayTicketBuilder @Inject constructor() {
             // type the link.
             if (!receiptUrl.isNullOrBlank()) {
                 add(PrintTicketItemRequest(type = PrintTicketItemType.SPACER, lines = 1))
-                add(
-                    PrintTicketItemRequest(
-                        type = PrintTicketItemType.TEXT,
-                        text = if (autofacturaAvailable) "Escanea para recibo y factura" else "Escanea para recibo digital",
-                        style = centerNormal,
-                    )
-                )
+                // Por palabras al ancho de la Nexgo: con 32 letras el papel la partía a media palabra (hz:abdd85a0:D2).
+                val leyenda = if (autofacturaAvailable) "Escanea para tu ticket y factura" else "Escanea para tu ticket digital"
+                TextosDelPie.partirPorPalabras(leyenda, TextosDelPie.ANCHO_NEXGO).forEach { renglon ->
+                    add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = renglon, style = centerNormal))
+                }
                 val qrItem = buildQrImageItem(receiptUrl)
                 if (qrItem != null) {
                     add(qrItem)

@@ -66,14 +66,14 @@ object ReportPaymentBlock {
         "CASH" -> "Efectivo"
         "CREDIT_CARD" -> "Tarjeta de crédito"
         "DEBIT_CARD" -> "Tarjeta de débito"
-        "DIGITAL_WALLET" -> "Billetera digital"
+        "DIGITAL_WALLET" -> "Cartera digital"
         "BANK_TRANSFER" -> "Transferencia"
         "CARD" -> "Tarjeta"
         "VOUCHER" -> "Vale"
         else -> "Otros"
     }
 
-    const val TITLE = "DESGLOSE POR MÉTODO DE PAGO"
+    const val TITLE = "DESGLOSE POR FORMA DE PAGO"
 
     private val DIVIDER = "-".repeat(WIDTH)
 

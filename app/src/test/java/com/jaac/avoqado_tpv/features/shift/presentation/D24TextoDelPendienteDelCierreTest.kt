@@ -24,7 +24,7 @@ class D24TextoDelPendienteDelCierreTest {
         assertThat(textoDelPendienteDelCierre("CRYPTO")).isEqualTo("Pago cripto pendiente de confirmación")
         assertThat(textoDelPendienteDelCierre("ATTEMPT")).isEqualTo("Operación pendiente de resolver; no vuelvas a cobrarla")
         assertThat(textoDelPendienteDelCierre("REMOTE")).isEqualTo("Operación pendiente de resolver; no vuelvas a cobrarla")
-        assertThat(textoDelPendienteDelCierre("REFUND")).isEqualTo("Devolución pendiente de registro o revisión")
+        assertThat(textoDelPendienteDelCierre("REFUND")).isEqualTo("Reembolso pendiente de registro o revisión")
         assertThat(textoDelPendienteDelCierre("PAYMENT")).isEqualTo("Pago pendiente de registro o revisión")
     }
 }

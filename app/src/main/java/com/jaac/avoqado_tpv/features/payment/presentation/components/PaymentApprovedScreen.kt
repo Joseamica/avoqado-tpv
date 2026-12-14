@@ -135,7 +135,7 @@ fun PaymentApprovedScreen(
 
             // "Aprobado" / "Reembolso Aprobado" text
             Text(
-                text = if (isRefund) "Reembolso Aprobado" else "Aprobado",
+                text = if (isRefund) "Reembolso aprobado" else "Aprobado",
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = 24.sp

@@ -305,7 +305,7 @@ fun CheckoutScreen(
                                     viewModel.selectCustomer(null)
                                     scope.launch {
                                         snackbarHostState.showSnackbar(
-                                            "Orden ${order.orderNumber} guardada como Pagar después",
+                                            "Cuenta ${order.orderNumber} guardada como Pagar después",
                                         )
                                     }
                                     Result.success(Unit)
@@ -384,7 +384,7 @@ fun CheckoutScreen(
                                 viewModel.clearCart()
                                 showCartDetailsSheet = false
                                 snackbarHostState.showSnackbar(
-                                    message = "Orden ${payload.orderNumber} completada como cortesía",
+                                    message = "Venta ${payload.orderNumber} completada como cortesía",
                                     duration = SnackbarDuration.Long,
                                 )
                             } else if (payload is PaymentNavigationPayload.VentaEnCeroGuardada) {
@@ -457,7 +457,7 @@ fun CheckoutScreen(
                                         viewModel.selectCustomer(null)
                                         showCartDetailsSheet = false
                                         snackbarHostState.showSnackbar(
-                                            message = "Orden ${order.orderNumber} guardada para cobrar después",
+                                            message = "Cuenta ${order.orderNumber} guardada para cobrar después",
                                             duration = SnackbarDuration.Long,
                                         )
                                     },
@@ -466,7 +466,7 @@ fun CheckoutScreen(
                                         // D5 (QA N86): debajo de la hoja no se ve; se cierra antes del aviso. El carrito se queda.
                                         showCartDetailsSheet = false
                                         snackbarHostState.showSnackbar(
-                                            message = textoDelErrorParaElCajero(error, "No se pudo guardar la orden"),
+                                            message = textoDelErrorParaElCajero(error, "No se pudo guardar la cuenta"),
                                             duration = SnackbarDuration.Long,
                                         )
                                     },

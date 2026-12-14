@@ -81,7 +81,7 @@ class RefundQueueRepositoryImpl @Inject constructor(
         if (refund.merchantAccountId.isBlank()) {
             Timber.e("💸🔴 [RefundQueue] fila sin merchantAccountId — definitiva, no se reintenta | key=${refund.idempotencyKey}")
             return SyncOutcome.Permanent(
-                "Sin cuenta de comerciante: la devolución SÍ se hizo en la terminal y hay que registrarla a mano"
+                "Sin cuenta de comerciante: el reembolso SÍ se hizo en la terminal y hay que registrarlo a mano"
             )
         }
 

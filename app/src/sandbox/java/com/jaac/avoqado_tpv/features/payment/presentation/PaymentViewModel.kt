@@ -1317,8 +1317,8 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            pendingSyncMessage = "La devolución SÍ se hizo. Avoqado no pudo registrarla de inmediato, pero quedó " +
-                "guardada en este equipo y se completará sola en cuanto haya conexión — no necesitas hacer nada. " +
+            pendingSyncMessage = "El reembolso SÍ se hizo. Avoqado no pudo registrarlo de inmediato, pero quedó " +
+                "guardado en este equipo y se completará solo en cuanto haya conexión — no necesitas hacer nada. " +
                 "NO vuelvas a reembolsar. Referencia: $referenceNumber"
         )
     }
@@ -1329,7 +1329,7 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            recordingLostMessage = "La devolución SÍ se hizo, pero el servidor la rechazó: $reason. NO vuelvas a " +
+            recordingLostMessage = "El reembolso SÍ se hizo, pero el servidor lo rechazó: $reason. NO vuelvas a " +
                 "reembolsar. Avisa al supervisor con la referencia $referenceNumber."
         )
     }
@@ -1340,9 +1340,9 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            recordingLostMessage = "La devolución SÍ se hizo, pero Avoqado no pudo registrarla (ni en el servidor " +
+            recordingLostMessage = "El reembolso SÍ se hizo, pero Avoqado no pudo registrarlo (ni en el servidor " +
                 "ni en este equipo). NO vuelvas a reembolsar. Avisa al supervisor con la referencia $referenceNumber " +
-                "para conciliarla a mano."
+                "para conciliarlo a mano."
         )
     }
 
@@ -3885,8 +3885,8 @@ class PaymentViewModel @Inject constructor(
                     Timber.w("   → Pattern: Square POS / Toast POS - always require open shift for payments")
                     _isPaymentInProgress.value = false  // 🚦 Release guard
                     _state.value = PaymentState.Error(
-                        message = "No hay turno abierto.\n\n" +
-                                 "Abre un turno para procesar pagos.",
+                        message = "No hay caja abierta.\n\n" +
+                                 "Abre la caja para procesar pagos.",
                         context = null,
                         showOpenShiftButton = true  // ⭐ Show "Abrir Turno" button in dialog
                     )
@@ -3922,7 +3922,7 @@ class PaymentViewModel @Inject constructor(
                     if (order == null) {
                         Timber.e("❌ [Merchant Validation] Order not found: $orderIdForValidation")
                         _state.value = PaymentState.Error(
-                            message = "Orden no encontrada.\n\nVerifica que la orden existe e intenta nuevamente.",
+                            message = "Cuenta no encontrada.\n\nVerifica que la cuenta existe e intenta nuevamente.",
                             context = null
                         )
                         return@launch
@@ -3939,7 +3939,7 @@ class PaymentViewModel @Inject constructor(
                             Timber.w("   Current merchant: $currentMerchantId (${_currentMerchant.value?.displayName})")
 
                             _state.value = PaymentState.Error(
-                                message = "Esta orden tiene un pago parcial con otra cuenta (${order.merchantAccountName}).\n\n" +
+                                message = "Esta cuenta tiene un pago parcial con otra cuenta de cobro (${order.merchantAccountName}).\n\n" +
                                          "Debes continuar pagando con la misma cuenta para evitar problemas de reconciliación.\n\n" +
                                          "Cuenta actual: ${_currentMerchant.value?.displayName ?: "Ninguna"}\n" +
                                          "Cuenta requerida: ${order.merchantAccountName ?: "Desconocida"}",
@@ -4089,7 +4089,7 @@ class PaymentViewModel @Inject constructor(
                     Timber.d("💾 [Local-First] Order payment detected - syncing to backend before payment")
                     Timber.d("   📦 Order ID: $orderIdForFlow")
 
-                    _state.value = PaymentState.Processing("Sincronizando orden...")
+                    _state.value = PaymentState.Processing("Sincronizando cuenta...")
 
                     try {
                         // Force immediate sync (bypass 5s debounce - payment can't wait)
@@ -4099,9 +4099,9 @@ class PaymentViewModel @Inject constructor(
                     } catch (e: Exception) {
                         Timber.e(e, "❌ [Local-First] Failed to sync order before payment")
                         showPreparationError(preparationAttemptId, PaymentState.Error(
-                            message = "Error sincronizando orden antes del pago.\n\n" +
-                                     "La orden se guardó localmente pero no se pudo enviar al servidor.\n" +
-                                     "Verifique su conexión e intente nuevamente.",
+                            message = "Error sincronizando la cuenta antes del pago.\n\n" +
+                                     "La cuenta se guardó localmente pero no se pudo enviar al servidor.\n" +
+                                     "Verifica tu conexión e intenta nuevamente.",
                             context = createPaymentContext()
                         ))
                         return@launch
@@ -4126,7 +4126,7 @@ class PaymentViewModel @Inject constructor(
                     Timber.w("⚠️ [Merchant Switch] Switch already in progress, blocking duplicate request")
                     showPreparationError(preparationAttemptId, PaymentState.Error(
                         message = "Ya hay un cambio de cuenta en progreso.\n\n" +
-                                  "Por favor espere a que termine la operación actual.",
+                                  "Por favor espera a que termine la operación actual.",
                         context = createPaymentContext()
                     ))
                     return@launch
@@ -4252,13 +4252,13 @@ class PaymentViewModel @Inject constructor(
                     Timber.e("❌ [PHASE 2] Detect card failed: $error")
                     val userMessage = when {
                         error.toString().contains("Timeout", ignoreCase = true) ->
-                            "Tiempo de espera agotado.\n\nPor favor, acerque o inserte la tarjeta nuevamente."
+                            "Tiempo de espera agotado.\n\nPor favor, acerca o inserta la tarjeta nuevamente."
                         error.toString().contains("Cancel", ignoreCase = true) ->
                             "Operación cancelada."
                         error.toString().contains("Detect", ignoreCase = true) ->
-                            "No se detectó la tarjeta.\n\nPor favor, inténtelo nuevamente."
+                            "No se detectó la tarjeta.\n\nPor favor, inténtalo nuevamente."
                         else ->
-                            "Error detectando tarjeta.\n\nPor favor, intente de nuevo."
+                            "Error detectando tarjeta.\n\nPor favor, intenta de nuevo."
                     }
                     showPreparationError(preparationAttemptId, PaymentState.Error(
                         message = userMessage,
@@ -4329,14 +4329,14 @@ class PaymentViewModel @Inject constructor(
                     Timber.e("❌ [PHASE 3] EMV failed: $error")
                     // Convert SDK error class to user-friendly message
                     val friendlyMessage = when (error) {
-                        is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantenga la tarjeta insertada hasta que se complete la operación."
-                        is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intente de nuevo."
+                        is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantén la tarjeta insertada hasta que se complete la operación."
+                        is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intenta de nuevo."
                         is StartEmvTransFailure.CancelOperationFailure -> "Operación cancelada."
-                        is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpie el chip e intente de nuevo."
-                        is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, use otra tarjeta."
-                        is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura de tarjeta incompleta. Por favor, intente de nuevo."
-                        is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intente de nuevo."
-                        else -> "Error procesando tarjeta. Por favor, intente de nuevo."
+                        is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpia el chip e intenta de nuevo."
+                        is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, usa otra tarjeta."
+                        is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura de tarjeta incompleta. Por favor, intenta de nuevo."
+                        is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intenta de nuevo."
+                        else -> "Error procesando tarjeta. Por favor, intenta de nuevo."
                     }
                     showPreparationError(preparationAttemptId, PaymentState.Error(
                         message = friendlyMessage,
@@ -4808,9 +4808,9 @@ class PaymentViewModel @Inject constructor(
                     _isPaymentInProgress.value = false
                     refundContextEnVuelo = null
                     _state.value = PaymentState.Error(
-                        message = "Este pago ya tiene una devolución de $${pendiente.amount.setScale(2).toPlainString()} " +
-                            "hecha en la terminal y todavía sin registrar en Avoqado. No se hizo otra. " +
-                            "Espera a que se registre (o revísala en Caja) antes de intentar de nuevo.",
+                        message = "Este pago ya tiene un reembolso de $${pendiente.amount.setScale(2).toPlainString()} " +
+                            "hecho en la terminal y todavía sin registrar en Avoqado. No se hizo otro. " +
+                            "Espera a que se registre (o revísalo en Caja) antes de intentar de nuevo.",
                         canRetry = false
                     )
                     return@launch
@@ -5009,7 +5009,7 @@ class PaymentViewModel @Inject constructor(
                 initializationManager.awaitInitialization(antesDeUsarElLector = true).onFailure { error ->
                     Timber.e(error, "❌ [REFUND] SDK initialization failed")
                     _state.value = PaymentState.Error(
-                        message = "Error inicializando sistema de pago.\n\nPor favor, cierre sesión e intente nuevamente.",
+                        message = "Error inicializando sistema de pago.\n\nPor favor, cierra sesión e intenta nuevamente.",
                         canRetry = false
                     )
                     return@launch
@@ -5111,7 +5111,7 @@ class PaymentViewModel @Inject constructor(
         try {
             val attemptId = sessionSnapshot.refundAttemptId
             if (attemptId == null || !paymentAttemptLedger.markKernelEntered(attemptId)) {
-                _state.value = PaymentState.Error(message = "No se pudo guardar la devolución. No se inició el lector.", canRetry = false)
+                _state.value = PaymentState.Error(message = "No se pudo guardar el reembolso. No se inició el lector.", canRetry = false)
                 return
             }
             // STEP 1: Start EMV transaction
@@ -5141,14 +5141,14 @@ class PaymentViewModel @Inject constructor(
                 Timber.e("❌ [REFUND PHASE 3] EMV failed: $error")
                 // Convert SDK error class to user-friendly message
                 val friendlyMessage = when (error) {
-                    is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantenga la tarjeta insertada."
-                    is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intente de nuevo."
+                    is StartEmvTransFailure.WithdrawnCardFailure -> "Tarjeta retirada antes de tiempo. Por favor, mantén la tarjeta insertada."
+                    is StartEmvTransFailure.TimeoutFailure -> "Tiempo de espera agotado. Por favor, intenta de nuevo."
                     is StartEmvTransFailure.CancelOperationFailure -> "Operación cancelada."
-                    is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpie el chip e intente de nuevo."
-                    is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, use otra tarjeta."
-                    is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura incompleta. Por favor, intente de nuevo."
-                    is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intente de nuevo."
-                    else -> "Error procesando tarjeta. Por favor, intente de nuevo."
+                    is StartEmvTransFailure.DetectChipFailure -> "Error al leer el chip. Por favor, limpia el chip e intenta de nuevo."
+                    is StartEmvTransFailure.CardDeclineByEmvFailure -> "Tarjeta rechazada por el chip. Por favor, usa otra tarjeta."
+                    is StartEmvTransFailure.EmvIncompleteFailure -> "Lectura incompleta. Por favor, intenta de nuevo."
+                    is StartEmvTransFailure.EMVFailure -> "Error al procesar la tarjeta. Por favor, intenta de nuevo."
+                    else -> "Error procesando tarjeta. Por favor, intenta de nuevo."
                 }
                 _state.value = PaymentState.Error(message = friendlyMessage, canRetry = true)
                 return
@@ -5209,7 +5209,7 @@ class PaymentViewModel @Inject constructor(
 
             // 📒 [Libreta] Barrera pre-SDK: AUTORIZANDO queda en disco antes de que CancelIcc arranque.
             if (!paymentAttemptLedger.markAuthorizing(attemptId)) {
-                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización de la devolución.", canRetry = false)
+                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización del reembolso.", canRetry = false)
                 return
             }
             val authResult = performRefundAuthorization(
@@ -5418,7 +5418,7 @@ class PaymentViewModel @Inject constructor(
 
             // 📒 [Libreta] Barrera pre-SDK: AUTORIZANDO queda en disco antes de que CancelIcc arranque.
             if (sessionSnapshot.refundAttemptId?.let { paymentAttemptLedger.markAuthorizing(it) } != true) {
-                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización de la devolución.", canRetry = false)
+                _state.value = PaymentState.Error(message = "No se pudo guardar la autorización del reembolso.", canRetry = false)
                 return
             }
             val authResult = performRefundAuthorization(
@@ -6271,7 +6271,7 @@ class PaymentViewModel @Inject constructor(
                         errorString.contains("401", ignoreCase = true) ||
                         errorString.contains("Unauthorized", ignoreCase = true) -> {
                             "Error de autenticación con el banco.\n\n" +
-                            "Verifica la configuración del terminal."
+                            "Verifica la configuración de la terminal."
                         }
                         errorString.contains("timeout", ignoreCase = true) -> {
                             "Tiempo de espera agotado.\n\n" +
@@ -6580,7 +6580,7 @@ class PaymentViewModel @Inject constructor(
                 return RefundAuthorizationResult(
                     response = null,
                     userFriendlyError = "Error de configuración del merchant.\n\n" +
-                        "Por favor, seleccione un merchant antes de procesar el reembolso."
+                        "Por favor, elige un merchant antes de procesar el reembolso."
                 )
             }
 
@@ -6635,7 +6635,7 @@ class PaymentViewModel @Inject constructor(
                     userFriendlyError = "No se pudo reembolsar: la terminal está configurada con otra " +
                         "cuenta de cobro (esperada: ${currentMerchantAccount.displayName}).\n\n" +
                         "El reembolso debe salir de la misma cuenta del pago original. " +
-                        "Vuelva a intentar; si persiste, reporte a soporte."
+                        "Vuelve a intentar; si persiste, avísale a soporte."
                 )
             }
 
@@ -6668,12 +6668,12 @@ class PaymentViewModel @Inject constructor(
                 val failureString = validateFailure.toString()
                 val userMessage = when {
                     failureString.contains("NetworkConnection", ignoreCase = true) ->
-                        "Sin conexión a internet.\n\nVerifique su conexión e intente nuevamente."
+                        "Sin conexión a internet.\n\nVerifica tu conexión e intenta nuevamente."
                     failureString.contains("Momentum", ignoreCase = true) ->
                         "Esta transacción no puede ser cancelada.\n\n" +
                             "Posiblemente ya fue reembolsada o está fuera del periodo permitido por el procesador."
                     else ->
-                        "No se pudo validar la cancelación.\n\nIntente nuevamente o contacte a soporte."
+                        "No se pudo validar la cancelación.\n\nIntenta nuevamente o contacta a soporte."
                 }
                 // 🔴 25-sep: si Blumon contestó que no (4xx), la cancelación nunca se mandó: se cierra el intento para
                 // que la terminal siga cobrando. Lo que no se sabe queda «en duda» por la red del final de startRefund.
@@ -6754,10 +6754,10 @@ class PaymentViewModel @Inject constructor(
                                     "\n\nEl reembolso se hace con la MISMA tarjeta con la que se cobró." else ""
                         }
                         refundErrorString.contains("NetworkConnection", ignoreCase = true) -> {
-                            "Sin conexión a internet.\n\nVerifique su conexión e intente nuevamente."
+                            "Sin conexión a internet.\n\nVerifica tu conexión e intenta nuevamente."
                         }
                         refundErrorString.contains("timeout", ignoreCase = true) -> {
-                            "El banco no respondió a tiempo.\n\nPor favor, intente nuevamente."
+                            "El banco no respondió a tiempo.\n\nPor favor, intenta nuevamente."
                         }
                         else -> {
                             Timber.e("⚠️ [CancelIcc] Unrecognized error — showing raw: $refundErrorString")
@@ -7367,7 +7367,7 @@ class PaymentViewModel @Inject constructor(
                 // de SelectingMerchant. Fijar «Procesando» sólo DESPUÉS de resolver el turno
                 // (que con el socket medio muerto tarda hasta 30 s) dejaba el botón tocable
                 // durante toda la espera — la ventana exacta de la ráfaga de SN00396.
-                _state.value = PaymentState.Processing("Verificando turno...", esEfectivo = true)
+                _state.value = PaymentState.Processing("Verificando caja...", esEfectivo = true)
 
                 // 🧾 Keep snapshot aligned with UI state before cash processing
                 updateSessionSnapshot(
@@ -7439,8 +7439,8 @@ class PaymentViewModel @Inject constructor(
                                 "Sin conexión con el servidor.\n\n" +
                                     "No se pudo confirmar que la caja esté abierta. Intenta de nuevo cuando regrese la conexión."
                             } else {
-                                "No hay turno abierto.\n\n" +
-                                    "Abre un turno para procesar pagos."
+                                "No hay caja abierta.\n\n" +
+                                    "Abre la caja para procesar pagos."
                             },
                             context = null,
                             showOpenShiftButton = !sinConexion  // ⭐ Show "Abrir Turno" button in dialog
@@ -7487,7 +7487,7 @@ class PaymentViewModel @Inject constructor(
                                 Timber.d("🖨️ [KIOSK CASH] Receipt printed successfully")
                             }.onFailure { error ->
                                 Timber.e(error, "⚠️ [KIOSK CASH] Failed to print receipt - continuing anyway")
-                                printerWarning = "Error al imprimir recibo"
+                                printerWarning = "Error al imprimir ticket"
                             }
                         }
                     } catch (e: Exception) {
@@ -7780,8 +7780,8 @@ class PaymentViewModel @Inject constructor(
                     if (currentShift == null || currentShift.status != com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN) {
                         Timber.w("⚠️ [Crypto Payment] No active shift - cannot process payment")
                         _state.value = PaymentState.Error(
-                            message = "No hay turno abierto.\n\n" +
-                                     "Abre un turno para procesar pagos.",
+                            message = "No hay caja abierta.\n\n" +
+                                     "Abre la caja para procesar pagos.",
                             context = null,
                             showOpenShiftButton = true
                         )
@@ -9618,7 +9618,7 @@ class PaymentViewModel @Inject constructor(
                         sinMerchant -> Result.failure(
                             IllegalArgumentException(
                                 "No se pudo identificar la cuenta del comerciante del pago original. " +
-                                    "La devolución SÍ se hizo en la terminal: hay que registrarla a mano."
+                                    "El reembolso SÍ se hizo en la terminal: hay que registrarlo a mano."
                             )
                         )
                         !hasAuth -> {
@@ -10275,7 +10275,7 @@ class PaymentViewModel @Inject constructor(
 
                 if (currentState.orderId != null && itemsForPrint.isNullOrEmpty()) {
                     Timber.w("⚠️ [Print] Order has no items to print")
-                    mostrarErrorDeImpresion("No se encontraron productos de la orden para imprimir. Intenta de nuevo.", currentState, llaveDelCobro, deRecibo = true)
+                    mostrarErrorDeImpresion("No se encontraron productos de la venta para imprimir. Intenta de nuevo.", currentState, llaveDelCobro, deRecibo = true)
                     return@launch
                 }
 
@@ -10324,7 +10324,7 @@ class PaymentViewModel @Inject constructor(
                 }.onFailure { error ->
                     Timber.e(error, "❌ [Print] Failed to print receipt")
                     _isPrinting.value = false
-                    mostrarErrorDeImpresion(error.message ?: "Error al imprimir recibo", currentState, llaveDelCobro, deRecibo = true)
+                    mostrarErrorDeImpresion(error.message ?: "Error al imprimir ticket", currentState, llaveDelCobro, deRecibo = true)
                 }
             } catch (e: Exception) {
                 Timber.e(e, "❌ [Print] Unexpected error during print")
@@ -10386,7 +10386,7 @@ class PaymentViewModel @Inject constructor(
         val receipt = currentState.receipt
         if (receipt == null) {
             Timber.w("⚠️ [SendReceipt] Cannot send: No receipt available (backend recording may have failed)")
-            _sendReceiptMessage.value = "Error: No hay recibo disponible"
+            _sendReceiptMessage.value = "Error: No hay ticket disponible"
             return
         }
 
@@ -10407,9 +10407,9 @@ class PaymentViewModel @Inject constructor(
 
                 if (response.isSuccessful && response.body()?.success == true) {
                     Timber.i("✅ [SendReceipt] Receipt sent successfully to $email")
-                    _sendReceiptMessage.value = "✓ Recibo enviado a $email"
+                    _sendReceiptMessage.value = "✓ Ticket enviado a $email"
                 } else {
-                    val errorMessage = response.body()?.message ?: "Error al enviar recibo"
+                    val errorMessage = response.body()?.message ?: "Error al enviar ticket"
                     Timber.e("❌ [SendReceipt] Failed: $errorMessage")
                     _sendReceiptMessage.value = "Error: $errorMessage"
                 }
@@ -10442,7 +10442,7 @@ class PaymentViewModel @Inject constructor(
         val receipt = currentState.receipt
         if (receipt == null) {
             Timber.w("⚠️ [SendWhatsApp] Cannot send: No receipt available")
-            _sendReceiptMessage.value = "Error: No hay recibo disponible"
+            _sendReceiptMessage.value = "Error: No hay ticket disponible"
             return
         }
 
@@ -10463,7 +10463,7 @@ class PaymentViewModel @Inject constructor(
 
                 if (response.isSuccessful && response.body()?.success == true) {
                     Timber.i("✅ [SendWhatsApp] Receipt sent successfully to $phone")
-                    _sendReceiptMessage.value = "✓ Recibo enviado por WhatsApp"
+                    _sendReceiptMessage.value = "✓ Ticket enviado por WhatsApp"
                 } else {
                     val errorMessage = response.body()?.message ?: "Error al enviar por WhatsApp"
                     Timber.e("❌ [SendWhatsApp] Failed: $errorMessage")

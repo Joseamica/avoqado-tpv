@@ -691,7 +691,7 @@ class TableCheckoutViewModelTest {
         viewModel.payCash(BigDecimal("100.00"))
 
         coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
-        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("Esta cuenta se anuló en otro aparato: no se cobró.")
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("Esta cuenta se canceló en otro aparato: no se cobró.")
         assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal.ZERO)
         viewModel.viewModelScope.cancel()
     }

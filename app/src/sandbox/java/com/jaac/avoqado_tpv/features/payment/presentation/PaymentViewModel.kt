@@ -1329,7 +1329,9 @@ class PaymentViewModel @Inject constructor(
         if (current !is PaymentState.Success) return null
         return current.copy(
             referenceNumber = referenceNumber,
-            recordingLostMessage = "El reembolso SÍ se hizo, pero el servidor lo rechazó: $reason. NO vuelvas a " +
+            // hz:876d904b:D1: el motivo, sin el «HTTP 400:» y sin decir quién lo rechazó (puede ser un proxy).
+            recordingLostMessage = "El reembolso SÍ se hizo, pero no se pudo registrar. Motivo: " +
+                "${com.jaac.avoqado_tpv.features.shift.presentation.motivoDelRechazo(reason)}. NO vuelvas a " +
                 "reembolsar. Avisa al supervisor con la referencia $referenceNumber."
         )
     }

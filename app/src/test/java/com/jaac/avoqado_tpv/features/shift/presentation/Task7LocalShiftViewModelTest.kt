@@ -362,7 +362,7 @@ class Task7LocalShiftViewModelTest {
         val vm = vm(); runCurrent(); vm.reviewLocalCaja(row.localSessionId); runCurrent()
         val textos = vm.localReview.value?.refundRejections.orEmpty()
         assertThat(textos.keys).containsExactly("refundA")
-        assertThat(textos.getValue("refundA")).startsWith("Reembolso de \$10.00 rechazado. El servidor rechazó el registro: No se pudo anotar")
+        assertThat(textos.getValue("refundA")).startsWith("Reembolso de \$10.00. No se pudo registrar. Motivo: No se pudo anotar")
         assertThat(textos.getValue("refundA")).contains("NO lo repitas")
         assertThat(textos.getValue("refundA")).doesNotContain("conciliarlo a mano")
         assertThat(textos.getValue("refundA")).doesNotContain("HTTP 400")

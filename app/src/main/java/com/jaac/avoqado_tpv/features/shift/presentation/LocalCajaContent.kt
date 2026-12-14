@@ -238,9 +238,9 @@ internal fun textoDelPendienteDelCierre(owner: String): String = when (owner) {
     else -> "Pago pendiente de registro o revisión"
 }
 
-/** hz:876d904b:D1 · El renglón de un reembolso que el SERVIDOR rechazó: cuánto, por qué y que NO se repita. */
+/** hz:876d904b:D1 · El renglón de un reembolso que no se pudo registrar para siempre: cuánto, por qué y que NO se repita. */
 internal fun textoDelReembolsoEnElCierre(rechazado: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund): String =
-    "Reembolso de $${rechazado.amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()} rechazado. " +
+    "Reembolso de $${rechazado.amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()}. " +
         textoDelReembolsoRechazado(rechazado.lastError)
 
 @Composable

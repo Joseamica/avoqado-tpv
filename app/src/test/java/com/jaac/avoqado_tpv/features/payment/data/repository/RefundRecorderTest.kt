@@ -97,7 +97,7 @@ class RefundRecorderTest {
     fun `sin motivo del servidor el cajero lee el texto amigable de siempre`() = runTest {
         for (cuerpo in listOf("", "<html>Bad Request</html>", """{"success":false}""", """{"message":"  "}""", """{"message":false}""", """{"message":{"a":1}}""")) {
             http(400, cuerpo)
-            assertThat(registrar().exceptionOrNull()!!.message).contains("Datos de reembolso inválidos")
+            assertThat(registrar().exceptionOrNull()!!.message).isEqualTo("La respuesta no dijo por qué")
         }
     }
 

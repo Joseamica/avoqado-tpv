@@ -159,7 +159,9 @@ class RefundRecorder @Inject constructor(
                         BackendHttpException(
                             response.code(),
                             motivoDelServidor(response)
-                                ?: "Datos de reembolso inválidos. Verifica el monto y la información del pago original."
+                                // Sin motivo (cuerpo vacío o la página de un proxy) no se adivina uno: «Datos inválidos» hacía creer a la
+                                // cajera que el reembolso estaba mal (Codex r3).
+                                ?: "La respuesta no dijo por qué"
                         )
                     )
                 }

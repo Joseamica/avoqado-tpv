@@ -1813,6 +1813,11 @@ class PaymentViewModelTest {
             assertThat(texto).doesNotContain("Error")
         }
         assertThat(rechazado.recordingLostMessage).contains("monto excede lo reembolsable")
+        // hz:876d904b:D1: la cola guarda «HTTP 400: <motivo>»; la cajera no lee el código ni a quién se le atribuye.
+        val conCodigo = vm.buildRefundRejectedState(exito, "REF-1", "HTTP 400: de este cobro sólo quedan \$9.00")!!.recordingLostMessage
+        assertThat(conCodigo).contains("Motivo: de este cobro sólo quedan \$9.00. NO vuelvas a reembolsar")
+        assertThat(conCodigo).doesNotContain("HTTP")
+        assertThat(conCodigo).doesNotContain("servidor")
         assertThat(perdido.recordingLostMessage).contains("ni en el servidor")
         // Fuera de Success no hay nada que anotar: el cajero ya no está viendo esa pantalla.
         assertThat(vm.buildRefundPendingSyncState(PaymentState.Idle, "REF-1")).isNull()

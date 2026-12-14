@@ -50,5 +50,7 @@ class PendingRefundDaoQueriesTest {
         assertThat(q).contains("venue_id = :venueId")
         assertThat(q).contains("permanent = 1")
         assertThat(q).contains("idempotency_key IN (:keys)")
+        // Codex r3: sin el «+», SQLite puede usar el índice de venue_id y recorrer todo el historial de la sucursal.
+        assertThat(q).contains("+venue_id = :venueId")
     }
 }

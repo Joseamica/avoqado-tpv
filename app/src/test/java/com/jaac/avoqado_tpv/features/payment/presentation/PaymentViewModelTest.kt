@@ -1681,6 +1681,25 @@ class PaymentViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    @Test
+    fun `P2 con la devolucion anterior rechazada el candado dice el motivo y no promete que se registre sola`() = runTest {
+        // hz:876d904b:D1: una fila rechazada para siempre no se reintenta; «espera a que se registre» era una espera infinita.
+        coEvery { mockRefundQueueRepository.unresolvedForPayment("pay-001") } returns listOf(
+            filaEncolada().copy(syncStatus = "FAILED", permanent = true, lastError = "HTTP 400: de este cobro sólo quedan \$9.00"))
+        every { mockGetMerchantsUseCase.invoke() } returns flowOf(listOf(testMerchantA))
+        every { mockMultiMerchantSDKManager.isMerchantActive(any()) } returns true
+        val vm = createViewModel()
+
+        vm.startRefund(createRefundContext())
+
+        val mensaje = (vm.state.value as PaymentState.Error).message
+        assertThat(mensaje).contains("no se pudo registrar. Motivo: de este cobro sólo quedan \$9.00.")
+        assertThat(mensaje).doesNotContain("Espera a que se registre")
+        assertThat(mensaje).doesNotContain("HTTP")
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // D4. 💸 UNA SOLA LLAVE, Y NADA DE BUCLES ETERNOS (revisión del 5-sep-2026)
     //

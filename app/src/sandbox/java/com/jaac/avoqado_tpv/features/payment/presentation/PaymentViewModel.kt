@@ -4810,9 +4810,9 @@ class PaymentViewModel @Inject constructor(
                     _isPaymentInProgress.value = false
                     refundContextEnVuelo = null
                     _state.value = PaymentState.Error(
-                        message = "Este pago ya tiene un reembolso de $${pendiente.amount.setScale(2).toPlainString()} " +
-                            "hecho en la terminal y todavía sin registrar en Avoqado. No se hizo otro. " +
-                            "Espera a que se registre (o revísalo en Caja) antes de intentar de nuevo.",
+                        // hz:876d904b:D1: el mismo texto que la Nexgo. Si la devolución anterior se rechazó para siempre, «espera a que
+                        // se registre» era una espera infinita: dice el motivo y a quién avisar.
+                        message = com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase.mensajeDelCandado(pendiente),
                         canRetry = false
                     )
                     return@launch

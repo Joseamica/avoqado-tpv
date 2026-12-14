@@ -289,8 +289,10 @@ class RecordAngelPayRefundUseCaseTest {
 
         assertTrue(result.isFailure)
         val msg = result.exceptionOrNull()!!.message!!
-        assertTrue(msg.contains("RECHAZÓ registrar"))
-        assertTrue(msg.contains("HTTP 400: Datos de reembolso inválidos"))
+        assertTrue(msg.contains("que no se pudo registrar. Motivo: Datos de reembolso inválidos."))
+        // hz:876d904b:D1: ni el código HTTP ni a quién se le atribuye (puede ser un proxy).
+        assertTrue(!msg.contains("HTTP"))
+        assertTrue(!msg.contains("RECHAZÓ"))
         assertTrue(msg.contains("no se reintenta solo"))
         assertTrue(!msg.contains("Espera a que se registre"))
         coVerify(exactly = 0) { ledger.openAttempt(any(), any(), any(), any(), any(), any(), any(), any()) }

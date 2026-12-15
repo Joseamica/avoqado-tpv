@@ -1,5 +1,10 @@
 package com.avoqado.cobropropio.dominio
 
+import com.avoqado.cobropropio.admision.VeredictoDelNip
+import com.avoqado.cobropropio.admision.marcaPorAid
+import com.avoqado.cobropropio.admision.metodoDelNip
+import com.avoqado.cobropropio.admision.veredictoDelNip
+import com.avoqado.cobropropio.cripto.hexABytes
 import java.util.UUID
 
 /**
@@ -98,11 +103,26 @@ public class Lectura(
         return criptograma + contador
     }
 
+    /** Lo que dice la tarjeta del NIP, de su 9F34 y su 95; sin alguno de los dos, o mal formado, DESCONOCIDO. */
+    @JvmSynthetic internal fun nipDelChip(): VeredictoDelNip = veredictoDelNip(bytesDe(0x9F34), bytesDe(0x95))
+
+    /** El método del CVM (9F34, primer byte con `and 0x3F`), o null si el 9F34 no trae sus 3 bytes. */
+    @JvmSynthetic internal fun metodoDelNip(): Int? = metodoDelNip(bytesDe(0x9F34))
+
+    /** El resultado del CVM (9F34, tercer byte), o null si el 9F34 no trae sus 3 bytes. */
+    @JvmSynthetic internal fun resultadoDelNip(): Int? = bytesDe(0x9F34)?.takeIf { it.size == 3 }?.let { it[2].toInt() and 0xFF }
+
+    /** La marca por el AID del 84 y sólo del 84: sin 84 es null aunque venga el 4F. */
+    @JvmSynthetic internal fun marcaPorAid(): Marca? = marcaPorAid(bytesDe(0x84))
+
+    private fun bytesDe(tag: Int): ByteArray? = tags[tag]?.takeIf { HEX.matches(it) }?.hexABytes()
+
     override fun toString(): String = "Lectura(oculta)"
 
     private companion object {
         val PAN = Regex("^[0-9]{13,19}$")
         val PAIS = Regex("^[0-9]{3,4}$")
+        val HEX = Regex("^([0-9A-Fa-f]{2})*$")
     }
 }
 

@@ -1,5 +1,6 @@
 package com.avoqado.motorlab
 
+import com.avoqado.cobropropio.admision.veredictoDelNip
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.OnlineResult

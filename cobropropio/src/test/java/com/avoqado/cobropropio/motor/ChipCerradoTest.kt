@@ -21,7 +21,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Bloque 2 · T1 (regla 10): el chip está CERRADO. Sin abrirlo a propósito, una lectura por chip no llega al banco. Corre en
+ * Bloque 2 · T1: el chip está CERRADO. Sin abrirlo a propósito, una lectura por chip no llega al banco. Corre en
  * todas las puertas hasta el final del bloque y nunca se invierte. Reloj virtual, Blumon simulado y la libreta real.
  */
 @RunWith(RobolectricTestRunner::class)

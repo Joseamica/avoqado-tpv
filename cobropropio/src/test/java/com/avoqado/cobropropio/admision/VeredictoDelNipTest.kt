@@ -1,4 +1,4 @@
-package com.avoqado.motorlab
+package com.avoqado.cobropropio.admision
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

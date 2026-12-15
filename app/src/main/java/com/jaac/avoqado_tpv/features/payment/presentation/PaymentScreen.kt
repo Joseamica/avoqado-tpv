@@ -258,7 +258,13 @@ fun PaymentScreen(
 
     // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
     val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
-    val sinPermisoAhora = rememberUpdatedState(motivoSinPermiso)  // pudo llegar mientras se revisa la cuenta
+    val tarjetaDeEstaPantalla: Boolean? = when (val ahora = state) {
+        is PaymentState.SelectingMerchant ->
+            tarjetaEncendida(motivoSinPermiso ?: ahora.motivoSinTarjeta, merchantSwitchingLoading || isPreparingMerchantSelection, currentMerchant)
+        is PaymentState.Error -> motivoSinPermiso == null  // «Reintentar»
+        else -> null
+    }
+    AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
@@ -575,12 +581,6 @@ fun PaymentScreen(
                     val motivo = motivoSinPermiso ?: currentState.motivoSinTarjeta
                     val conCripto = (tpvSettings?.showCryptoOption ?: false) &&
                         CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null
-                    val cuentaElegida = currentMerchant?.id
-                    // La cuenta de cobro puede moverse mientras se revisa la de la mesa: entonces no abre, se vuelve a tocar.
-                    val sigueIgual = {
-                        viewModel.state.value is PaymentState.SelectingMerchant &&
-                            viewModel.currentMerchant.value?.id == cuentaElegida && sinPermisoAhora.value == null
-                    }
                     SideEffect { resumenDelCobro = currentState }
                     SalirSolaSiNoHayNadaQueElegir(
                         puerta = puerta,
@@ -590,9 +590,8 @@ fun PaymentScreen(
                             conMeses = visibleMerchants.any { it.availableMsiMonths.isNotEmpty() },
                             conCripto = conCripto,
                             sinTarjeta = motivo != null,
-                            tarjetaEncendida = !merchantSwitchingLoading && !isPreparingMerchantSelection && currentMerchant != null,
+                            tarjetaEncendida = tarjetaDeEstaPantalla == true,
                         ),
-                        sigueValida = sigueIgual,
                     ) {
                         viewModel.startPayment(currentState.subtotal, null)
                     }
@@ -615,11 +614,11 @@ fun PaymentScreen(
                         onStartPayment = {
                             // ✅ FIX: Pass SUBTOTAL (not totalAmount) - tip is tracked separately in currentTip
                             // Backend receives: amount (subtotal) + tip (currentTip) separately
-                            puerta.abrir(sigueIgual) { viewModel.startPayment(currentState.subtotal) }
+                            puerta.abrir { viewModel.startPayment(currentState.subtotal) }
                         },
                         onStartPaymentWithMsi = { selectedMsi ->
                             // ✅ FIX: Pass SUBTOTAL (not totalAmount); MSI only affects Blumon TPV auth params.
-                            puerta.abrir(sigueIgual) { viewModel.startPayment(currentState.subtotal, selectedMsi) }
+                            puerta.abrir { viewModel.startPayment(currentState.subtotal, selectedMsi) }
                         },
                         onStartCashPayment = {
                             // ✅ FIX: Pass SUBTOTAL - processCashPayment reads subtotal from state anyway
@@ -1099,12 +1098,8 @@ fun PaymentScreen(
                                 viewModel.retryPayment(contexto)
                             } else if (contexto != null) {
                                 puerta.abrir(
-                                    sigueValida = { viewModel.state.value is PaymentState.Error && sinPermisoAhora.value == null },
                                     // 🪑 Sin respuesta: a «Método de Pago», que enseña el aviso y ofrece el efectivo (no a este mismo error).
-                                    // Sólo si sigue en el error: «Cobrar en Efectivo» tocado en medio ya está registrando (Codex código-r2 #3).
-                                    sinConfirmar = {
-                                        if (viewModel.state.value is PaymentState.Error) viewModel.returnToSelectingMerchantFromError(contexto)
-                                    },
+                                    sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
                                 ) { viewModel.retryPayment(contexto) }
                             } else {
                                 viewModel.resetPayment()

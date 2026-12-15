@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
+import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -85,10 +87,17 @@ internal fun decidirSiSaleSola(
 internal const val ESPERA_PARA_SALIR_SOLA_MS = 8_000L
 
 /**
+ * Si el botón «Tarjeta» de «Método de Pago» está encendido. UNA regla para el botón y para abrir el lector de una mesa (founder, 15-dic, A):
+ * lo que apaga el botón tampoco deja abrir el lector.
+ */
+internal fun tarjetaEncendida(motivoSinTarjeta: String?, moviendoLaCuenta: Boolean, cuenta: MerchantAccount?): Boolean =
+    motivoSinTarjeta == null && !moviendoLaCuenta && cuenta != null
+
+/**
  * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola) y «Reintentar». Un pedido a la vez, tomado ANTES
- * de esperar a la red; revisa la cuenta y prepara el lector. Si la pantalla deja el frente, o el mesero toca «atrás», el pedido se acaba: ni
- * abre el lector ni regresa a nadie con una respuesta tardía, y hace falta otro toque (Codex plan-r1 #2, plan-r2 #3, código-r1 #2 y #4).
- * Todo corre en el hilo de la pantalla.
+ * de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su siguiente
+ * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca «atrás»,
+ * el pedido se acaba con todo y respuesta (Codex plan-r1 #2, plan-r2 #3, código-r1 y r2). Todo corre en el hilo de la pantalla.
  */
 @Stable
 internal class PuertaDelLector(
@@ -99,6 +108,10 @@ internal class PuertaDelLector(
 
     /** Hay un pedido revisándose: la pantalla enseña «Preparando la tarjeta…» y no acepta otro. */
     var ocupada by mutableStateOf(false)
+        private set
+
+    /** La respuesta de la revisión, esperando a que la pantalla la aplique. */
+    var contestada by mutableStateOf<RevisionDelLector?>(null)
         private set
 
     /** Todavía puede salir sola. Se gasta una vez y no vuelve. */
@@ -115,46 +128,55 @@ internal class PuertaDelLector(
     /** El número del pedido vigente: uno cancelado que termina tarde ya no manda ni libera el de después. */
     private var pedido = 0
     private var trabajo: Job? = null
+    private var preparar: () -> Unit = {}
+    private var sinConfirmar: () -> Unit = {}
 
-    /**
-     * [sigueValida] se pregunta al terminar la revisión (misma pantalla, misma cuenta de cobro, todavía con permiso). [sinConfirmar]: lo que
-     * hace la pantalla si el SERVIDOR no contestó, además del [aviso].
-     */
-    fun abrir(sigueValida: () -> Boolean, sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
+    /** [sinConfirmar]: lo que hace la pantalla si el SERVIDOR no contestó, además del [aviso]. */
+    fun abrir(sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
         val mesa = mesa ?: return preparar()
         if (ocupada) return
         puedeSalirSola = false
         ocupada = true
         aviso = null
+        this.preparar = preparar
+        this.sinConfirmar = sinConfirmar
         val este = ++pedido
         trabajo = alcance.launch {
             try {
                 val revision = mesa.revisar()
-                if (este != pedido) return@launch
-                when (revision) {
-                    RevisionDelLector.Sigue ->
-                        if (sigueValida()) preparar() else Timber.i("🪑 [Puerta del lector] El cobro cambió mientras se revisaba: espera otro toque")
-                    is RevisionDelLector.SinConfirmar -> {
-                        aviso = revision.aviso
-                        sinConfirmar()
-                    }
-                    is RevisionDelLector.Regresa -> {
-                        pedido++ // se queda en «Preparando la tarjeta…»: la pantalla ya se va y no enseña «Método de Pago» un instante
-                        mesa.regresar(revision.aviso)
-                    }
-                }
+                if (este == pedido) contestada = revision
             } finally {
-                if (este == pedido) ocupada = false
+                if (este == pedido && contestada == null) ocupada = false
             }
         }
     }
 
+    /** [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar; `null` = la pantalla ya está en otra cosa. */
+    fun aplicar(tarjeta: Boolean?) {
+        val revision = contestada ?: return
+        if (tarjeta == null) return soltar()
+        contestada = null
+        when (revision) {
+            RevisionDelLector.Sigue -> {
+                ocupada = false
+                if (tarjeta) preparar() else Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
+            }
+            is RevisionDelLector.SinConfirmar -> {
+                ocupada = false
+                aviso = revision.aviso
+                sinConfirmar()
+            }
+            // Se queda en «Preparando la tarjeta…»: la pantalla ya se va y no enseña «Método de Pago» un instante.
+            is RevisionDelLector.Regresa -> mesa?.regresar?.invoke(revision.aviso)
+        }
+    }
+
     /** Cada vez que cambia lo que la pantalla sabe. Sale a lo más una vez. */
-    fun salirSola(decision: SaleSola, sigueValida: () -> Boolean, preparar: () -> Unit) {
+    fun salirSola(decision: SaleSola, preparar: () -> Unit) {
         if (!puedeSalirSola) return
         when {
             decision == SaleSola.NO -> puedeSalirSola = false
-            alFrente && decision == SaleSola.SALE -> abrir(sigueValida, preparar = preparar)
+            alFrente && decision == SaleSola.SALE -> abrir(preparar = preparar)
         }
     }
 
@@ -162,6 +184,7 @@ internal class PuertaDelLector(
     fun soltar() {
         puedeSalirSola = false
         pedido++
+        contestada = null
         ocupada = false
         trabajo?.cancel()
     }
@@ -193,11 +216,20 @@ internal fun rememberPuertaDelLector(cobroDeMesa: CobroDeMesa?, antesDeRegresar:
     return puerta
 }
 
+/**
+ * Aplica la respuesta de la revisión con lo que se acaba de pintar ([tarjeta], ver [PuertaDelLector.aplicar]). Va en un `SideEffect`: corre
+ * justo después de pintar, y después de que [rememberPuertaDelLector] suelte el pedido si en esa misma pintada la terminal quedó tapada.
+ */
+@Composable
+internal fun AplicarLaRevision(puerta: PuertaDelLector, tarjeta: Boolean?) {
+    if (puerta.contestada != null) SideEffect { puerta.aplicar(tarjeta) }
+}
+
 /** En «Método de Pago»: si no hay nada que elegir, la tarjeta de la mesa sale sola; si no se puede en [ESPERA_PARA_SALIR_SOLA_MS], se toca. */
 @Composable
-internal fun SalirSolaSiNoHayNadaQueElegir(puerta: PuertaDelLector, decision: SaleSola, sigueValida: () -> Boolean, preparar: () -> Unit) {
+internal fun SalirSolaSiNoHayNadaQueElegir(puerta: PuertaDelLector, decision: SaleSola, preparar: () -> Unit) {
     if (!puerta.puedeSalirSola) return
-    LaunchedEffect(puerta, decision, puerta.alFrente) { puerta.salirSola(decision, sigueValida, preparar) }
+    LaunchedEffect(puerta, decision, puerta.alFrente) { puerta.salirSola(decision, preparar) }
     LaunchedEffect(puerta) {
         delay(ESPERA_PARA_SALIR_SOLA_MS)
         puerta.soltar()

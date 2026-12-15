@@ -68,11 +68,13 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.core.util.ForegroundRecoveryGate
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
+import com.jaac.avoqado_tpv.features.payment.presentation.AplicarLaRevision
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroDeMesa
 import com.jaac.avoqado_tpv.features.payment.presentation.PreparandoLaTarjeta
 import com.jaac.avoqado_tpv.features.payment.presentation.SalirSolaSiNoHayNadaQueElegir
 import com.jaac.avoqado_tpv.features.payment.presentation.decidirSiSaleSola
 import com.jaac.avoqado_tpv.features.payment.presentation.rememberPuertaDelLector
+import com.jaac.avoqado_tpv.features.payment.presentation.tarjetaEncendida
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 import com.jaac.avoqado_tpv.features.payment.presentation.MerchantSelectionContent
 import com.jaac.avoqado_tpv.features.payment.presentation.ReviewScreen
@@ -187,7 +189,21 @@ fun AngelPayPaymentScreen(
 
     // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
     val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
-    val sinPermisoAhora = rememberUpdatedState(motivoSinPermiso)  // pudo llegar mientras se revisa la cuenta
+    // D3: si la cuenta elegida no puede cobrar esta venta, la lista se queda a la vista con las permitidas (ver [selectorDeCuentas]) mientras
+    // la Nexgo pasa sola a la permitida.
+    val selector = selectorDeCuentas(
+        todas = merchants,
+        reglas = merchantRouting,
+        elegida = currentMerchant,
+        sesionPideElegir = authState is AngelPayAuthState.SelectingMerchant,
+    )
+    // T26: la auth en fondo apaga Tarjeta pero no Efectivo (ver AngelPayMetodosDePago.kt).
+    val bloqueo = bloqueoDeMetodosDePago(selectionInProgress = selectionInProgress, inFlightSwitch = inFlightSwitch, authState = authState)
+    // 🧭 D3: una cuenta que la regla excluye no cuenta como elegida: «Tarjeta» queda apagada con ella.
+    val cuentaDelBoton = currentMerchant.takeIf { selector.elegidaPermitida }
+    val tarjetaDeEstaPantalla: Boolean? = (state as? AngelPayPaymentState.SelectingMerchant)
+        ?.let { tarjetaEncendida(motivoSinPermiso ?: it.motivoSinTarjeta, bloqueo.tarjeta, cuentaDelBoton) }
+    AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is AngelPayPaymentState.SelectingMerchant)
 
     // Toast for receipt send result
@@ -717,35 +733,14 @@ fun AngelPayPaymentScreen(
                 is AngelPayPaymentState.SelectingMerchant -> {
                     // 🧭 MERCHANT_ROUTING_RULES: show only eligible accounts (unless show-all) + banner.
                     val routing = merchantRouting
-                    // D3: si la cuenta elegida no puede cobrar esta venta, la lista se queda a la vista con las permitidas (ver
-                    // [selectorDeCuentas]) mientras la Nexgo pasa sola a la permitida.
-                    val selector = selectorDeCuentas(
-                        todas = merchants,
-                        reglas = routing,
-                        elegida = currentMerchant,
-                        sesionPideElegir = authState is AngelPayAuthState.SelectingMerchant,
-                    )
                     val visibleMerchants = selector.cuentas
                     // D3: el aviso de la cuenta permitida manda sobre el de «mostrando todas» (no salen juntos: ése es sin filtro).
                     val routingBanner = avisoDeCuenta ?: if (routing?.showFallbackBanner == true) {
                         "Mostrando todas las cuentas: ninguna regla de cobro aplica a esta venta."
                     } else null
-                    // T26: la auth en fondo apaga Tarjeta pero no Efectivo (ver AngelPayMetodosDePago.kt).
-                    val bloqueo = bloqueoDeMetodosDePago(
-                        selectionInProgress = selectionInProgress,
-                        inFlightSwitch = inFlightSwitch,
-                        authState = authState,
-                    )
                     val motivo = motivoSinPermiso ?: currentState.motivoSinTarjeta
                     val conCripto = viewModel.showCryptoOption &&
                         CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null
-                    val cuentaElegida = currentMerchant?.id
-                    // La cuenta de cobro puede moverse mientras se revisa la de la mesa: entonces no abre, se vuelve a tocar.
-                    val sigueIgual = {
-                        viewModel.state.value is AngelPayPaymentState.SelectingMerchant &&
-                            viewModel.currentMerchant.value?.id == cuentaElegida && !viewModel.selectionInProgress.value &&
-                            sinPermisoAhora.value == null
-                    }
                     SalirSolaSiNoHayNadaQueElegir(
                         puerta = puerta,
                         decision = decidirSiSaleSola(
@@ -754,9 +749,8 @@ fun AngelPayPaymentScreen(
                             conMeses = false,  // en la Nexgo los meses no se eligen aquí
                             conCripto = conCripto,
                             sinTarjeta = motivo != null || authState is AngelPayAuthState.AuthError,
-                            tarjetaEncendida = !bloqueo.tarjeta && currentMerchant != null && selector.elegidaPermitida,
+                            tarjetaEncendida = tarjetaDeEstaPantalla == true,
                         ),
-                        sigueValida = sigueIgual,
                     ) {
                         viewModel.startCardPayment()
                     }
@@ -770,7 +764,7 @@ fun AngelPayPaymentScreen(
                         merchants = visibleMerchants,
                         // 🧭 D3: una cuenta que la regla excluye no se pasa como elegida: «Tarjeta» queda apagada con ella (el
                         // ViewModel tampoco arranca el SDK: startCardPayment) hasta que la Nexgo pase a la permitida.
-                        currentMerchant = currentMerchant.takeIf { selector.elegidaPermitida },
+                        currentMerchant = cuentaDelBoton,
                         // Multi-AngelPay accounts per venue (2026-05-19): block
                         // Tarjeta/Efectivo/Cripto while a merchant switch is in
                         // flight. Two distinct flight sources, both need to be
@@ -796,7 +790,7 @@ fun AngelPayPaymentScreen(
                         merchantSwitchingLoading = bloqueo.tarjeta,
                         cashSwitchingLoading = bloqueo.efectivo,
                         onSelectMerchant = { viewModel.selectMerchant(it) },
-                        onStartPayment = { puerta.abrir(sigueIgual) { viewModel.startCardPayment() } },
+                        onStartPayment = { puerta.abrir { viewModel.startCardPayment() } },
                         onStartCashPayment = { viewModel.startCashPayment() },
                         onStartCryptoPayment = { viewModel.processCryptoPayment(currentState.totalAmount) },
                         onNavigateBack = null, // Back handled by Scaffold top bar

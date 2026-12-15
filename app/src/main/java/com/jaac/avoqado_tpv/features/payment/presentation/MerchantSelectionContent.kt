@@ -391,7 +391,7 @@ fun MerchantSelectionContent(
 
                     // Segmented button group
                     val buttonShape = RoundedCornerShape(12.dp)
-                    val cardEnabled = motivoSinTarjeta == null && !merchantSwitchingLoading && currentMerchant != null
+                    val cardEnabled = tarjetaEncendida(motivoSinTarjeta, merchantSwitchingLoading, currentMerchant)
                     val cashEnabled = !cashSwitchingLoading
                     val enabledMethodBackground = MaterialTheme.colorScheme.surfaceVariant
                     val disabledMethodBackground = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)

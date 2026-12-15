@@ -212,7 +212,7 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
      * `SONDEANDO` (sondeo, kernel o tags) además ordena `stopPolling`. Si ese folio todavía no es dueño, su reserva ya no se
      * confirmará (H7). A otro folio no le hace nada.
      */
-    fun detener(folio: AttemptId) {
+    override fun detener(folio: AttemptId) {
         synchronized(candado) {
             cortados[folio] = Unit
             turno?.takeIf { it.folio == folio }?.let { parar(it) }

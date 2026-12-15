@@ -83,6 +83,15 @@ object LecturasDePrueba {
     fun mastercardCelularCancelacion(importe: Long = PESO) =
         lectura(Marca.MASTERCARD, ResultadoKernel.NEGADA_SIN_BANCO, 0, Cvm.SIN_CVM, mc(importe, true, false, "3F0002"))
 
+    /**
+     * Bloque 2: Mastercard por CHIP con el NIP verificado por la tarjeta (9F34 440302: NIP cifrado fuera de línea, exitoso), 95 en
+     * ceros, ARQC y el AID de Mastercard. `cvm = PIN` y `entrada = CHIP`: lo que el perfil del chip admitirá.
+     */
+    fun mastercardChipVenta(importe: Long = PESO) = Lectura(
+        Marca.MASTERCARD, Entrada.CHIP, ResultadoKernel.PIDE_BANCO, 0, Cvm.PIN,
+        mc(importe, false, true, "440302") + (0x84 to "A0000000041010"),
+    )
+
     // ── Amex: ARQC en venta y en cancelación, sin 9F03; el plástico trae 9F67 y el celular trae 9F71 sin 9F67 ──
     private fun amex(importe: Long, cancelacion: Boolean, celular: Boolean) =
         tags(PAN_AMEX, importe, cancelacion, true, "1F0002") - 0x9F03 + (0x84 to "A000000025010801") + (0x9F6E to "20700000") +

@@ -864,6 +864,7 @@ public class MotorDeCobro internal constructor(
                 is ResultadoDeLectura.Cortada -> return noSalio(r, MotivoNoSalio.LECTURA_CORTADA)
                 is ResultadoDeLectura.Cancelada -> return noSalio(r, MotivoNoSalio.CANCELADA_EN_LECTOR)
                 is ResultadoDeLectura.Vencida -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
+                is ResultadoDeLectura.Colgada -> return noSalio(r, MotivoNoSalio.LECTOR_COLGADO)
             }
             if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
             val combinacion = when (val a = TablaDeAdmision.evaluar(lectura, operacion, r.importeCentavos)) {

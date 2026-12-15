@@ -110,10 +110,17 @@ public class Lectura(
 public sealed interface ResultadoDeLectura {
     public val cierre: CierreDelLector
 
+    /** Una `Leida` por chip llega `SIN_ACREDITAR`: la ranura sigue abierta. */
     public data class Leida(val lectura: Lectura, override val cierre: CierreDelLector) : ResultadoDeLectura
-    public data class Cortada(val codigoKernel: Int, override val cierre: CierreDelLector) : ResultadoDeLectura
+
+    /** [causa]: por qué se cortó una lectura por chip; `null` en las de hoy. */
+    public data class Cortada(val codigoKernel: Int, override val cierre: CierreDelLector, val causa: CausaDelChip? = null) :
+        ResultadoDeLectura
     public data class Cancelada(override val cierre: CierreDelLector) : ResultadoDeLectura
     public data class Vencida(override val cierre: CierreDelLector) : ResultadoDeLectura
+
+    /** Bloque 2: el lector se quedó colgado en una llamada nativa; la espera de `leer` de ESE folio termina aquí. */
+    public data class Colgada(override val cierre: CierreDelLector) : ResultadoDeLectura
 }
 
 /**
@@ -138,6 +145,32 @@ public interface LectorDeTarjeta {
      * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (venció su reloj, lo cortaron o lanzó).
      */
     public fun soltar(folio: AttemptId): CierreDelLector
+
+    // Bloque 2 (chip con NIP). Todos con cuerpo por omisión: un lector sin chip no cambia.
+
+    /** La reserva sabiendo qué se va a cobrar y si el chip puede entrar; `chip = false` = sólo sin contacto. */
+    public suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean = reservar(folio)
+
+    /** Sin esperar: ese folio ya no lee ni entrega su lectura. A otro folio no le hace nada. */
+    public fun detener(folio: AttemptId) {}
+
+    /** El buzón: lo que contestó el banco para la segunda generación del chip de [folio]. */
+    public fun dejar(folio: AttemptId, respuesta: RespuestaDelBanco) {}
+
+    /** El chip ganó el sondeo de [folio]; una vez `true`, se queda `true`. */
+    public fun sesionDeChip(folio: AttemptId): Boolean = false
+
+    /** El lector se quedó colgado en una llamada nativa. */
+    public fun colgado(): Boolean = false
+
+    /** La evidencia del chip de [folio], esperándola hasta [esperaMs]; no la borra. */
+    public suspend fun evidencia(folio: AttemptId, esperaMs: Long): EvidenciaCapturada? = null
+
+    /** Las evidencias que nadie ha guardado todavía; no las borra. */
+    public fun evidenciasSinTomar(): List<EvidenciaCapturada> = emptyList()
+
+    /** Borra la evidencia de [folio]: el motor la llama cuando ya la guardó (después del commit). */
+    public fun evidenciaGuardada(folio: AttemptId) {}
 }
 
 public interface Red {

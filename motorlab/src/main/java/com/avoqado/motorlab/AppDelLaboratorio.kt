@@ -136,6 +136,7 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
             is ResultadoDeLectura.Cortada -> "Cortada (código ${r.codigoKernel})"
             is ResultadoDeLectura.Vencida -> "Vencida"
             is ResultadoDeLectura.Cancelada -> "Cancelada"
+            is ResultadoDeLectura.Colgada -> "Colgada"
         },
     )
     if (i == null) {

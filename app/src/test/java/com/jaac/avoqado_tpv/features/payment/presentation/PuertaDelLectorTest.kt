@@ -263,7 +263,9 @@ class PuertaDelLectorTest {
         assertThat(bloque).contains("reintentoDeEfectivo")
         assertThat(bloque).contains("puerta.abrir")
         // Codex código-r1 #3: sin respuesta al reintentar, a «Método de Pago» con su aviso y su «Efectivo», no al mismo error.
-        assertThat(bloque).contains("sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) }")
+        // Código-r2 #3: pero si ya se está registrando un efectivo, la respuesta tardía no le cambia la pantalla.
+        assertThat(bloque.substringAfter("sinConfirmar = {").trimStart())
+            .startsWith("if (viewModel.state.value is PaymentState.Error) viewModel.returnToSelectingMerchantFromError(contexto)")
     }
 
     /** Codex código-r1 #1: el puesto perdió «Cobrar» mientras se releía la cuenta: el lector no abre. */

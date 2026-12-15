@@ -1100,7 +1100,10 @@ fun PaymentScreen(
                                 puerta.abrir(
                                     sigueValida = { viewModel.state.value is PaymentState.Error && sinPermisoAhora.value == null },
                                     // 🪑 Sin respuesta: a «Método de Pago», que enseña el aviso y ofrece el efectivo (no a este mismo error).
-                                    sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
+                                    // Sólo si sigue en el error: «Cobrar en Efectivo» tocado en medio ya está registrando (Codex código-r2 #3).
+                                    sinConfirmar = {
+                                        if (viewModel.state.value is PaymentState.Error) viewModel.returnToSelectingMerchantFromError(contexto)
+                                    },
                                 ) { viewModel.retryPayment(contexto) }
                             } else {
                                 viewModel.resetPayment()

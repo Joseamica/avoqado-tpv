@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.payments.data.dto
 
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -30,8 +31,38 @@ class PaymentDtoMesaTest {
         assertEquals("Mesa 5", origen(pagoConMesa(mesa)))
     }
 
+    // Sin mesa, el origen sale de `type` del cobro (PaymentType) y de `source` + `type` de su orden.
+    private fun pagoSinMesa(tipo: String?, origenOrden: String? = null, tipoOrden: String? = null): String {
+        fun campo(nombre: String, valor: String?) = if (valor == null) "" else ",\"$nombre\":\"$valor\""
+        return """
+            {"id":"p1","orderId":"o1","venueId":"v1","amount":"50","tipAmount":"0","method":"CASH",
+             "status":"COMPLETED","createdAt":"2026-11-29T22:34:31.766Z","processedBy":null${campo("type", tipo)},
+             "order":{"id":"o1","orderNumber":"ORD-0000000000031","status":"COMPLETED","total":"50","table":null${campo("source", origenOrden)}${campo("type", tipoOrden)}}}
+        """.trimIndent()
+    }
+
     @Test
-    fun `un cobro sin mesa sigue diciendo Pago rapido`() {
-        assertEquals("Pago rápido", origen(pagoConMesa("null")))
+    fun `una venta de Cobrar dice Cobrar`() {
+        assertEquals("Cobrar", origen(pagoSinMesa("REGULAR", "TPV", "TAKEOUT")))
+    }
+
+    @Test
+    fun `un pago rapido dice Pago rapido, con servidor nuevo o viejo`() {
+        assertEquals("Pago rápido", origen(pagoSinMesa("FAST", "TPV", "TAKEOUT")))
+        assertEquals("Pago rápido", origen(pagoSinMesa("FAST")))
+    }
+
+    @Test
+    fun `lo que no es de Cobrar ni rapido no muestra origen`() {
+        assertNull(origen(pagoSinMesa("REGULAR", "AVOQADO_ANDROID", "TAKEOUT"))) // cuenta de la caja cobrada en la terminal
+        assertNull(origen(pagoSinMesa("REGULAR", "WEB", "PICKUP"))) // pedido en linea
+        assertNull(origen(pagoSinMesa("REGULAR", "TPV", "DINE_IN"))) // venta serializada u orden sin mesa
+        assertNull(origen(pagoSinMesa("REFUND", "TPV", "TAKEOUT"))) // una devolucion no dice de donde fue su venta
+    }
+
+    @Test
+    fun `con un servidor viejo una venta con orden no inventa su origen`() {
+        assertNull(origen(pagoSinMesa("REGULAR")))
+        assertNull(origen(pagoSinMesa(null)))
     }
 }

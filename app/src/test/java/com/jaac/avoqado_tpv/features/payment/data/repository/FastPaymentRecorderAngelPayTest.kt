@@ -168,4 +168,16 @@ class FastPaymentRecorderAngelPayTest {
 
         assertThat(Gson().toJsonTree(captured.captured).asJsonObject["method"].asString).isEqualTo("DEBIT_CARD")
     }
+
+    @Test
+    fun `el recibo del Pago rapido trae el numero de venta que devolvio el SERVIDOR, y sin el queda nulo`() = runTest {
+        val conNumero = successResponse().body()!!.let { it.copy(data = it.data.copy(orderNumber = "FAST-1765728000182473")) }
+        coEvery { apiService.recordFastPayment(venueId = any(), request = any()) } returns Response.success(conNumero)
+        val con = recorder.recordPayment(angelPayFastContext(), CardDetails.CASH, "EFECTIVO", "CASH-1").getOrThrow()
+        assertThat(con.orderNumber).isEqualTo("FAST-1765728000182473")
+
+        coEvery { apiService.recordFastPayment(venueId = any(), request = any()) } returns successResponse()
+        val sin = recorder.recordPayment(angelPayFastContext(), CardDetails.CASH, "EFECTIVO", "CASH-2").getOrThrow()
+        assertThat(sin.orderNumber).isNull()
+    }
 }

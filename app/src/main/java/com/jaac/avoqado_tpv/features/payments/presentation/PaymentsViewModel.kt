@@ -177,7 +177,7 @@ class PaymentsViewModel @Inject constructor(
                 val venueId = secureStorage.getVenueId()
                 if (venueId.isNullOrEmpty()) {
                     Timber.e("❌ [PaymentsViewModel] No venueId found")
-                    _state.value = PaymentsState.Error("No se encontró el ID del local")
+                    _state.value = PaymentsState.Error("No se encontró el ID de la sucursal")
                     return@launch
                 }
 

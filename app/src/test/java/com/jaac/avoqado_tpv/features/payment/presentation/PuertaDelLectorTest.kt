@@ -230,6 +230,7 @@ class PuertaDelLectorTest {
         puerta.abrir(preparar = abre)
         puerta.dejoElFrente()
         puerta.aplicar(tarjeta = true)
+        puerta.soltar() // código-r4: «atrás» del sistema, que el aviso de bloqueo no intercepta
         assertThat(regresos).isEmpty()
         assertThat(puerta.ocupada).isTrue()
         puerta.llegoAlFrente()

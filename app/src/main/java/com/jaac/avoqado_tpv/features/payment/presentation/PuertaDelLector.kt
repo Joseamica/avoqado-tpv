@@ -97,8 +97,8 @@ internal fun tarjetaEncendida(motivoSinTarjeta: String?, moviendoLaCuenta: Boole
  * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola) y «Reintentar». Un pedido a la vez, tomado ANTES
  * de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su siguiente
  * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca «atrás» u
- * otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» sobrevive a dejar el frente: espera
- * a volver para regresar a «Cobrar mesa», porque quedarse ofrecería el importe de antes. Todo corre en el hilo de la pantalla.
+ * otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» no se tira
+ * (r3 #2, r4): espera a estar al frente y regresa a «Cobrar mesa», porque quedarse ofrecería el importe de antes. Todo corre en el hilo de la pantalla.
  */
 @Stable
 internal class PuertaDelLector(
@@ -156,7 +156,7 @@ internal class PuertaDelLector(
     fun aplicar(tarjeta: Boolean?) {
         val revision = contestada ?: return
         if (!alFrente) return
-        if (tarjeta == null) return soltar()
+        if (tarjeta == null) return tirar()
         contestada = null
         when (revision) {
             RevisionDelLector.Sigue -> {
@@ -185,6 +185,10 @@ internal class PuertaDelLector(
     /** Se acabó la espera, el mesero tocó otra cosa o la pantalla dejó el frente: queda lo que haya debajo, esperando un toque. */
     fun soltar() {
         puedeSalirSola = false
+        if (contestada !is RevisionDelLector.Regresa) tirar()
+    }
+
+    private fun tirar() {
         pedido++
         contestada = null
         ocupada = false
@@ -197,7 +201,7 @@ internal class PuertaDelLector(
 
     fun dejoElFrente() {
         alFrente = false
-        if (contestada !is RevisionDelLector.Regresa) soltar()
+        soltar()
     }
 }
 

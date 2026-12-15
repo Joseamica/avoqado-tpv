@@ -578,8 +578,10 @@ class CheckoutViewModel @Inject constructor(
         reason: String?,
         source: String?,
     ) {
-        if (amountCents > 0 && (!_canApplyDiscount.value || permisosDe != sesionActual())) {
-            _aviso.value = "No tienes permiso para aplicar descuentos. Pide apoyo al gerente."
+        // 4d (hz:a3cf9914:D28): sin «Aplicar descuentos» se pone igual y, al cobrar, un gerente lo autoriza con su PIN, atado a esa
+        // venta y a ese importe. El PIN necesita red: sin ella se dice aquí, antes de que la cajera lo cuente en la cuenta.
+        if (amountCents > 0 && (!_canApplyDiscount.value || permisosDe != sesionActual()) && !connectionStateManager.hasInternet()) {
+            _aviso.value = TEXTO_DESCUENTO_SIN_RED
             return
         }
         require(amountCents >= 0) { "Manual discount must be non-negative" }
@@ -732,11 +734,16 @@ class CheckoutViewModel @Inject constructor(
     private var llaveMandada: String? = null
     private var llaveRecuperada: String? = null
 
+    /** 4d: el PIN del descuento a mano de la última llave que salió sin respuesta; sólo en memoria (tras reiniciar se pide otro). */
+    private data class PinDelDescuento(val llave: String, val centavos: Int, val token: String)
+    private var pinGuardadoDelDescuento: PinDelDescuento? = null
+
     private fun olvidarLlave() {
         llaveMandada = null
         llaveRecuperada = null
         orderAttemptExternalId = null
         orderAttemptFingerprint = null
+        pinGuardadoDelDescuento = null
     }
 
     fun selectStaff(staffId: String, staffName: String) {
@@ -1252,7 +1259,9 @@ class CheckoutViewModel @Inject constructor(
         // cobro rápido no tiene orden donde ligarlo: con cupón siempre hay orden, aunque sean puros importes. Igual con el descuento del
         // cliente (D1): se registra como lo que es, en su orden.
         if (current.couponCode != null && !hayServidor) return Result.failure(IllegalStateException(TEXTO_CUPON_SIN_RED))
-        val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente
+        // 4d (ajuste 3): con el PIN del gerente, también «Sólo importes» crea primero la venta autorizada y luego cobra.
+        val pinDelDescuento = descuentoAManoSinPermiso(current)
+        val llevaOrden = current.hasProductItems || current.couponCode != null || current.descuentoEsDelCliente || pinDelDescuento
         val hayRed = if (llevaOrden) hayServidor else connectionStateManager.hasInternet()
         return when (caminoDelCobro(llevaOrden, current.totalCents, hayRed)) {
             CaminoDelCobro.RAPIDO -> {
@@ -1266,8 +1275,10 @@ class CheckoutViewModel @Inject constructor(
             }
             CaminoDelCobro.EN_LINEA -> cobrarEnLinea(current, amountPesos)
             CaminoDelCobro.LOCAL -> {
+                // 4d: una venta local se reproduce sin el PIN: el descuento sin permiso se quedaría sin autorizar con el dinero cobrado.
+                if (pinDelDescuento) return Result.failure(IllegalStateException(TEXTO_DESCUENTO_SIN_RED))
                 // Una venta local se reproduce por /mobile SIN token: una cortesía sin permiso la rechazaría el servidor. El PIN necesita red.
-                if (llevaCortesia(current) && !permissionsRepository.hasPermission("tpv-orders:comp")) {
+                if (llevaCortesia(current) && !permissionsRepository.hasPermission("orders:comp")) {
                     return Result.failure(IllegalStateException(
                         (if (hayRed) "" else "Sin conexión: ") + "el PIN del gerente necesita internet. Quita la cortesía o cobra cuando vuelva la red",
                     ))
@@ -1452,9 +1463,17 @@ class CheckoutViewModel @Inject constructor(
         )
         val current = _cartState.value
         val staffId = staffDe(current) ?: return Result.failure(IllegalStateException("No staffId in secure storage"))
-        val pedido = pedidoEnLinea(current, staffId, _selectedCustomer.value?.id)
+        val cliente = _selectedCustomer.value
+        val pedido = pedidoEnLinea(current, staffId, cliente?.id)
+        val llave = llaveDelIntento(pedido)
+        // 4d (Codex r1 #4): como en Cobrar, ANTES del POST. Si el proceso muere esperando la respuesta (con el PIN del gerente ya gastado
+        // por la cuenta creada), al reabrir vuelve este carrito con ESTA llave y «Pagar después» otra vez encuentra la misma cuenta.
+        // Al crearla, la pantalla vacía el carrito y eso lo borra del aparato.
+        if (!ventaSinRed.guardarCarrito(venueId, llave, current, cliente)) {
+            return Result.failure(IllegalStateException(TEXTO_NO_SE_GUARDO_LA_VENTA))
+        }
         // Sólo lo usa «Pagar después» (createPayLaterOrder): la cuenta queda abierta A PROPÓSITO.
-        return crearOrdenEnLinea(venueId, pedido, llaveDelIntento(pedido), pagarDespues = true)
+        return crearOrdenEnLinea(venueId, pedido, llave, pagarDespues = true)
     }
 
     private fun staffDe(current: CartState): String? =
@@ -1549,13 +1568,27 @@ class CheckoutViewModel @Inject constructor(
             payLater = pagarDespues,
         )
         var token: String? = null
+        // 4d: el PIN del descuento a mano viaja en el CUERPO, atado a ESTA llave y a ESTE importe; el servidor lo gasta al crear la venta.
+        val centavosDelDescuento = _cartState.value.let { c -> if (c.orderDiscount == null) c.manualDiscountCents else 0 }
+        var pinDelDescuento: String? = pinGuardadoDelDescuento?.takeIf { it.llave == llave && it.centavos == centavosDelDescuento }?.token
         // «Sin autorizar» sólo si sabemos que esta llave nunca salió. Si ya salió (o volvió de disco), la orden pudo crearse y se dice.
         fun sinAutorizar(texto: String) =
             Result.failure<Order>(Exception(if (llave == llaveMandada || llave == llaveRecuperada) TEXTO_VENTA_EN_DUDA else texto))
         suspend fun enviar(): Result<Order> {
             llaveMandada = llave // ANTES de la red
-            return orderRepository.createOrderWithItems(venueId = venueId, request = peticion, overrideToken = token)
+            val cuerpo = pinDelDescuento?.let { peticion.copy(autorizacionDelDescuento = it) } ?: peticion
+            return orderRepository.createOrderWithItems(venueId = venueId, request = cuerpo, overrideToken = token)
         }
+        suspend fun autorizarElDescuento(forzar: Boolean): Result<String?> =
+            when (val auth = pedirPinDelDescuento(venueId, llave, centavosDelDescuento, forzar)) {
+                is Autorizacion.ConPin -> Result.success(auth.token).also {
+                    pinGuardadoDelDescuento = PinDelDescuento(llave, centavosDelDescuento, auth.token)
+                }
+                Autorizacion.NoHaceFalta -> Result.success(null)
+                Autorizacion.Cancelada -> sinAutorizar("Descuento sin autorizar").map { null }
+                is Autorizacion.Negada -> sinAutorizar(auth.texto).map { null }
+                null -> sinAutorizar("No se pudo autorizar el descuento").map { null }
+            }
         if (llevaCortesia(_cartState.value)) {
             token = when (val auth = pedirPinDeCortesia(venueId, forzar = false)) {
                 is Autorizacion.ConPin -> auth.token
@@ -1565,7 +1598,18 @@ class CheckoutViewModel @Inject constructor(
                 null -> return sinAutorizar("No se pudo autorizar la cortesía")
             }
         }
+        // Sólo si la sesión de AHORA no puede poner descuentos (con permiso propio viaja como siempre, sin PIN).
+        if (centavosDelDescuento > 0 && pinDelDescuento == null && descuentoAManoSinPermiso(_cartState.value)) {
+            pinDelDescuento = autorizarElDescuento(forzar = false).getOrElse { return Result.failure(it) }
+        }
         var resultado = enviar()
+        // 4d: el servidor dice que la sesión ya no puede poner descuentos (se lo quitaron): se pide el PIN y se manda UNA vez más.
+        if (centavosDelDescuento > 0 && pinDelDescuento == null &&
+            (resultado.exceptionOrNull() as? PermisoRequeridoException)?.required == "discounts:apply"
+        ) {
+            pinDelDescuento = autorizarElDescuento(forzar = true).getOrElse { return Result.failure(it) }
+            if (pinDelDescuento != null) resultado = enviar()
+        }
         val rechazo = resultado.exceptionOrNull() as? PermisoRequeridoException
         if (rechazo?.required == "orders:comp") {
             token = when (val auth = pedirPinDeCortesia(venueId, forzar = true)) {
@@ -1582,9 +1626,12 @@ class CheckoutViewModel @Inject constructor(
         }
         // Con token, nada se encola: la reproducción local va por /mobile sin token y daría 403 con el efectivo ya cobrado.
         // Volver a tocar Cobrar es seguro (misma llave: el servidor devuelve la orden si sí se creó).
-        if (token != null && resultado.exceptionOrNull()?.let { pasaALaVentaLocal(it) } == true) {
+        if ((token != null || pinDelDescuento != null) && resultado.exceptionOrNull()?.let { pasaALaVentaLocal(it) } == true) {
+            // El PIN del descuento se guarda para ESTA llave: «Cobrar» otra vez no le vuelve a pedir el PIN al gerente.
             return Result.failure(Exception(TEXTO_NO_CONFIRMADA_COBRAR))
         }
+        // Una respuesta (creada o rechazada) cierra lo del PIN guardado: si fue rechazo, se vuelve a pedir con el texto del servidor.
+        pinGuardadoDelDescuento = null
         return resultado.onSuccess { olvidarLlave() }
     }
 
@@ -1597,6 +1644,30 @@ class CheckoutViewModel @Inject constructor(
         Timber.e(e, "No se pudo autorizar la cortesía")
         null
     }
+
+    /**
+     * 4d: el PIN del descuento a mano, atado a la venta (su llave, el `externalId`) y al importe que vio el gerente, como el
+     * `descuento-venta` del POS (D21). `null` = el coordinador falló.
+     */
+    private suspend fun pedirPinDelDescuento(venueId: String, llave: String, centavos: Int, forzar: Boolean): Autorizacion? = try {
+        autorizacionDeGerente.paraPermiso(
+            venueId = venueId,
+            permisoLocal = "discounts:apply",
+            permisoServidor = "discounts:apply",
+            motivo = "Descuento de \$" + centavos.centsToPesos().setScale(2).toPlainString(),
+            operationKey = "descuento-venta:manual:$llave:m$centavos",
+            forzar = forzar,
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.e(e, "No se pudo autorizar el descuento")
+        null
+    }
+
+    /** 4d: descuento a mano (no del catálogo) que esta sesión no puede poner sola: lo autoriza un gerente con su PIN al cobrar. */
+    private suspend fun descuentoAManoSinPermiso(c: CartState): Boolean =
+        c.orderDiscount == null && c.manualDiscountCents > 0 && !permissionsRepository.hasPermission("discounts:apply")
 
     /** Una línea de cortesía, o un descuento manual que deja los productos en $0 (en centavos, del carrito). */
     private fun llevaCortesia(c: CartState): Boolean =
@@ -1702,9 +1773,8 @@ class CheckoutViewModel @Inject constructor(
         }
         if (_ventaSinMostrar.value != null) return "Revisa primero la venta que ya quedó cobrada y guardada."
         val sesion = sesionActual()
-        if (cart.orderDiscount == null && cart.manualDiscountCents > 0 && !permissionsRepository.hasPermission("discounts:apply")) {
-            return "La venta tiene un descuento y tu sesión no tiene permiso. Pide apoyo al gerente."
-        }
+        // 4d: el descuento a mano sin permiso lo autoriza un gerente al cobrar; sin red no se puede pedir el PIN.
+        if (descuentoAManoSinPermiso(cart) && !connectionStateManager.hasInternet()) return TEXTO_DESCUENTO_SIN_RED
         // D1: un carrito restaurado (otra cajera, permiso revocado) no se cobra rebajado sin permiso ni PIN. Sin red el PIN no se
         // puede pedir: se dice lo de la red (el freno de la venta local diría lo mismo).
         if (cart.descuentoEsDelCliente && cart.autorizacionDelDescuento == null && !permissionsRepository.hasPermission("discounts:apply")) {
@@ -1775,7 +1845,7 @@ class CheckoutViewModel @Inject constructor(
         permisosJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val descuento = permissionsRepository.hasPermission("discounts:apply")
-                val cortesia = permissionsRepository.hasPermission("tpv-orders:comp")
+                val cortesia = permissionsRepository.hasPermission("orders:comp")
                 if (sesionActual() == dueno) {
                     permisosDe = dueno
                     _canApplyDiscount.value = descuento
@@ -1857,6 +1927,9 @@ private fun Discount.toSaved(): SavedDiscount = SavedDiscount(
     typeName = type.name,
     value = value.toPlainString(),
 )
+
+/** 4d: el descuento a mano sin permiso lo autoriza un gerente con su PIN, y pedirlo necesita red. */
+const val TEXTO_DESCUENTO_SIN_RED = "Necesitas conexión para pedir autorización. Quita el descuento o cobra cuando vuelva la red"
 
 /** 🔴 El cupón es online a propósito: necesita validarse. Sin red se dice, y se reintenta o se quita. El mismo texto que **ANDROID**. */
 const val TEXTO_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Reintenta cuando vuelva la conexión, o quita el cupón para cobrar sin él."

@@ -61,9 +61,19 @@ fun ManualDiscountSubView(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     planLocked: Boolean = false,
+    /** 4d: la sesión no tiene «Aplicar descuentos»: se pone igual y, al cobrar, un gerente lo autoriza con su PIN. */
+    loAutorizaUnGerente: Boolean = false,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         SubViewHeader(title = "Descuento", onBack = onBack)
+        if (loAutorizaUnGerente) {
+            Text(
+                text = "Al cobrar, un gerente lo autoriza con su PIN",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
 
         // Plan gate — blur-preview paywall: when locked, the real form renders
         // dimmed + non-interactive behind the upsell card. Back stays usable

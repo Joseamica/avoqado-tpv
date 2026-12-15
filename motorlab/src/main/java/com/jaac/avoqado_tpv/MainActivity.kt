@@ -58,10 +58,11 @@ class MainActivity : Activity() {
         lecturaSeca = boton("Lectura seca de \$25.50") { lab.orden(Orden.LecturaSeca) }
         resultado = TextView(this)
         // La medición de chip (26-nov): sin dinero y sin red. Sondeo, cierre y espera del banco se eligen tocando su botón; el texto dice el elegido.
-        // Arriba del botón, la regla de privacidad: las bibliotecas de PAX escriben al registro del aparato (`LogUtils.IS_DEBUG`).
+        // Arriba del botón, la regla de privacidad: las bibliotecas de PAX traen su registro Java apagado (`LogUtils.IS_DEBUG = false`,
+        // lo vigila `PrivacidadTest`); lo que escribe lo nativo no se ha medido, por eso la precaución con el registro del aparato.
         val reglaDelChip = TextView(this).apply {
-            text = "Medir chip: SÓLO con una tarjeta de pruebas de Blumon, nunca una real (ni en sandbox). El kernel escribe datos de " +
-                "la tarjeta en el registro del aparato: logcat -c antes y después de cada sesión, y el registro nunca se descarga."
+            text = "Medir chip: sin dinero y sin red. El NIP se teclea sólo en el teclado de la terminal; la app nunca lo ve. Por " +
+                "precaución, logcat -c antes y después de cada sesión, y el registro del aparato nunca se descarga."
         }
         val sondeo = Button(this).apply {
             text = "Sondeo: ${sondeoElegido.texto}"

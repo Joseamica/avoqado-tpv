@@ -37,4 +37,17 @@ class VeredictoDelNipTest {
             casos.map { (cvm, tvr, _) -> "$cvm / $tvr → ${veredictoDelNip(bytes(cvm), bytes(tvr))}" },
         )
     }
+
+    /** Si el oyente anotó un NIP fuera de línea en esta medición, «sin NIP» sería mentira: sale DESCONOCIDO. Lo demás no cambia. */
+    @Test fun `con el NIP pedido el veredicto no dice SIN_NIP`() {
+        val casos = listOf(
+            Triple("1E0300", true, VeredictoDelNip.DESCONOCIDO),
+            Triple("1E0300", false, VeredictoDelNip.SIN_NIP),
+            Triple("410302", true, VeredictoDelNip.VERIFICADO),
+        )
+        assertEquals(
+            casos.map { (cvm, pedido, esperado) -> "$cvm / 0000000000 / pedido $pedido → $esperado" },
+            casos.map { (cvm, pedido, _) -> "$cvm / 0000000000 / pedido $pedido → ${veredictoDelNip(bytes(cvm), bytes("0000000000"), pedido)}" },
+        )
+    }
 }

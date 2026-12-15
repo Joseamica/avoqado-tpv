@@ -80,13 +80,18 @@ internal class ChipDeLaTerminal(private val pax: PaxDeLaTerminal) : ChipDePrueba
     /**
      * La secuencia de `EmvProcess.completeTransProcess` (8A, 89, el 91 con SU regla y `EMVCompleteTrans`), con una marca justo
      * antes y justo después de la llamada nativa, para medir sólo ésa. Sin sus líneas de log ni `EMVGetScriptResult` (sólo
-     * alimentaba un log). El resultado se arma igual que el SDK ([resultadoDeLaSegunda]).
+     * alimentaba un log). El resultado se arma igual que el SDK ([resultadoDeLaSegunda]); el retorno de cada `EMVSetTLVData` se
+     * guarda (el SDK lo tira) y el AC sólo vale con `EMV_OK` ([completadoDe]).
      */
     override fun completar(respuesta: IssuerRspData, alEntrar: () -> Unit, alSalir: () -> Unit): Completado {
-        if (respuesta.respCode.isNotEmpty()) EMVApi.EMVSetTLVData(0x8A.toShort(), respuesta.respCode, respuesta.respCode.size)
-        if (respuesta.authCode.isNotEmpty()) EMVApi.EMVSetTLVData(0x89.toShort(), respuesta.authCode, respuesta.authCode.size)
+        val fallidas = mutableListOf<String>()
+        fun anota(tag: String, r: Int) {
+            if (r != RetCode.EMV_OK) fallidas += "$tag (código $r)"
+        }
+        if (respuesta.respCode.isNotEmpty()) anota("8A", EMVApi.EMVSetTLVData(0x8A.toShort(), respuesta.respCode, respuesta.respCode.size))
+        if (respuesta.authCode.isNotEmpty()) anota("89", EMVApi.EMVSetTLVData(0x89.toShort(), respuesta.authCode, respuesta.authCode.size))
         val entrega91 = if (respuesta.authData.isEmpty()) null else ReglaDel91.pide(EmvProcess.getInstance())
-        if (entrega91 == true) EMVApi.EMVSetTLVData(0x91.toShort(), respuesta.authData, respuesta.authData.size)
+        if (entrega91 == true) anota("91", EMVApi.EMVSetTLVData(0x91.toShort(), respuesta.authData, respuesta.authData.size))
         val ac = ACType()
         alEntrar()
         val ret = try {
@@ -94,7 +99,7 @@ internal class ChipDeLaTerminal(private val pax: PaxDeLaTerminal) : ChipDePrueba
         } finally {
             alSalir()
         }
-        return Completado(resultadoDeLaSegunda(ret, ac.type), tipoDeAc(ac.type), entrega91)
+        return completadoDe(ret, ac.type, entrega91, fallidas)
     }
 
     override fun pararSondeo() = pax.pararSondeo()

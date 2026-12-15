@@ -112,7 +112,7 @@ fun VenueStatusRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Estado del establecimiento",
+            text = "Estado de la sucursal",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -182,7 +182,7 @@ private fun getStatusConfig(status: VenueStatus): StatusConfig {
             backgroundColor = MaterialTheme.avoqadoColors.venueSuspended.copy(alpha = 0.2f),
             textColor = MaterialTheme.avoqadoColors.venueSuspended,
             icon = Icons.Default.Warning,
-            message = "Establecimiento suspendido"
+            message = "Sucursal suspendida"
         )
         VenueStatus.ADMIN_SUSPENDED -> StatusConfig(
             backgroundColor = MaterialTheme.avoqadoColors.venueSuspended.copy(alpha = 0.2f),
@@ -194,7 +194,7 @@ private fun getStatusConfig(status: VenueStatus): StatusConfig {
             backgroundColor = MaterialTheme.avoqadoColors.venueClosed.copy(alpha = 0.2f),
             textColor = MaterialTheme.avoqadoColors.venueClosed,
             icon = Icons.Default.Block,
-            message = "Establecimiento cerrado"
+            message = "Sucursal cerrada"
         )
     }
 }

@@ -264,7 +264,7 @@ private fun LoginContent(
 
                                 // Title
                                 Text(
-                                    text = "Establecimiento No Disponible",
+                                    text = "Sucursal no disponible",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     textAlign = TextAlign.Center,

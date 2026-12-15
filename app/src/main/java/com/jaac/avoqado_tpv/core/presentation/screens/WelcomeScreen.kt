@@ -476,8 +476,8 @@ fun WelcomeScreen(
     // Venue Suspended Dialog
     if (showVenueSuspendedDialog) {
         AvoqadoDialog(
-            title = "Establecimiento Suspendido",
-            message = "Este establecimiento ha sido suspendido.\n\n" +
+            title = "Sucursal suspendida",
+            message = "Esta sucursal ha sido suspendida.\n\n" +
                 "No es posible continuar operando hasta que se resuelva la situación.\n\n" +
                 "Contacta al administrador para más información.",
             icon = Icons.Default.Warning,
@@ -494,8 +494,8 @@ fun WelcomeScreen(
     // Venue Closed Dialog
     if (showVenueClosedDialog) {
         AvoqadoDialog(
-            title = "Establecimiento Cerrado",
-            message = "Este establecimiento ha sido cerrado permanentemente.\n\n" +
+            title = "Sucursal cerrada",
+            message = "Esta sucursal ha sido cerrada permanentemente.\n\n" +
                 "No es posible continuar operando.\n\n" +
                 "Contacta al administrador para más información.",
             icon = Icons.Default.Block,

@@ -111,7 +111,7 @@ class LoginViewModel @Inject constructor(
                         containsAny("no longer active", "ya no está activo") -> {
                             Timber.w("⚠️ Staff no longer active")
                             LoginState.Error(
-                                "Tu cuenta ya no está activa en este establecimiento.\n\n" +
+                                "Tu cuenta ya no está activa en esta sucursal.\n\n" +
                                     "Contacta al administrador."
                             )
                         }

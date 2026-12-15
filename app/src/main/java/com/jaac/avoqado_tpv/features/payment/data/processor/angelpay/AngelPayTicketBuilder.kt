@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.processor.angelpay
 
+import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import com.angelpay.angelpaysdk.models.PrintAlignmentRequest
 import com.angelpay.angelpaysdk.models.PrintFontSizeRequest
 import com.angelpay.angelpaysdk.models.PrintStyleRequest
@@ -182,7 +183,7 @@ class AngelPayTicketBuilder @Inject constructor() {
                     PrintTicketItemRequest(
                         type = PrintTicketItemType.TWO_COLUMNS,
                         left = "FOLIO",
-                        right = orderNumber,
+                        right = OrderNumberFormatter.display(orderNumber) ?: orderNumber, // hz:5aca39b0:D2: el folio de la pantalla
                         style = normal,
                     )
                 )

@@ -269,6 +269,7 @@ fun ShiftScreen(
             LocalCajaReviewDialog(review, viewModel::dismissLocalReview,
                 onPage = { viewModel.reviewLocalCaja(review.sessionId, it) },
                 onCash = viewModel::acknowledgeLocalCash, onCrypto = viewModel::queryLocalCrypto,
+                onRefundSeen = viewModel::acknowledgeLocalRefund,
                 onRetry = {
                     try { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) }
                     catch (error: Exception) { viewModel.onPaymentRetryFailed() }

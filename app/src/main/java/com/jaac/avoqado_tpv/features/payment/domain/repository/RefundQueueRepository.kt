@@ -74,6 +74,9 @@ interface RefundQueueRepository {
      */
     suspend fun acknowledge(idempotencyKey: String, staffId: String?): Int
 
+    /** hz:876d904b:D2 · Vuelve a publicar los conteos del aviso del aparato tras un «Ya lo vi» que se escribió en otra transacción. */
+    suspend fun refrescarConteos()
+
     /** Reclama hasta [limit] filas para el worker; el token se genera adentro y viaja en `claimToken`, igual que en la cola de cobros. */
     suspend fun claimBatch(limit: Int): List<QueuedRefund>
 

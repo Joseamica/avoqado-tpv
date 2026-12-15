@@ -126,6 +126,8 @@ class RefundQueueRepositoryImpl @Inject constructor(
     override suspend fun acknowledge(idempotencyKey: String, staffId: String?): Int =
         dao.acknowledge(idempotencyKey, by = staffId, at = System.currentTimeMillis()).also { publicarConteos() }
 
+    override suspend fun refrescarConteos() = publicarConteos()
+
     override suspend fun claimBatch(limit: Int): List<QueuedRefund> {
         val ahora = System.currentTimeMillis()
         return dao.claimBatch(

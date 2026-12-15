@@ -245,7 +245,7 @@ internal fun textoDelReembolsoEnElCierre(rechazado: com.jaac.avoqado_tpv.feature
 
 @Composable
 fun LocalCajaReviewDialog(review: LocalCajaReview, onDismiss: () -> Unit, onPage: (Int) -> Unit,
-    onCash: (Long) -> Unit, onCrypto: (String) -> Unit, onRetry: () -> Unit) {
+    onCash: (Long) -> Unit, onCrypto: (String) -> Unit, onRetry: () -> Unit, onRefundSeen: (String) -> Unit = {}) {
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Registros de esta caja") },
         text = { LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Text(if (review.busy) "Consultando…" else review.page?.let { "${it.total} registros que el cierre espera" } ?: "Lista pendiente de confirmar") }
@@ -255,6 +255,9 @@ fun LocalCajaReviewDialog(review: LocalCajaReview, onDismiss: () -> Unit, onPage
                 Text("Folio: ${row.ownerId}", style = MaterialTheme.typography.bodySmall)
                 if (row.owner == "PAYMENT" && row.ownerId.toLongOrNull()?.let { it in review.cashEligible } == true)
                     TextButton(enabled = !review.busy, onClick = { row.ownerId.toLongOrNull()?.let(onCash) }) { Text("Efectivo: ya lo revisé") }
+                // hz:876d904b:D2 · sólo el rechazado para siempre (el que trae su razón); el que va en camino sube solo.
+                if (row.owner == "REFUND" && review.puedeLiberarReembolsos && row.ownerId in review.refundRejections)
+                    TextButton(enabled = !review.busy, onClick = { onRefundSeen(row.ownerId) }) { Text("Ya lo vi — liberar el cierre") }
                 if (row.owner == "CRYPTO") TextButton(enabled = !review.busy, onClick = { onCrypto(row.ownerId) }) { Text("Consultar esta operación") }
             } }
             review.page?.let { page -> item { Row {

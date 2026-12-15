@@ -642,7 +642,8 @@ fun PaymentScreen(
                         // 🥝 KIOSK MODE: Hide merchant selector when admin pre-configured a default merchant
                         hideAccountSelector = hideKioskMerchantSelector,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
-                        routingBannerMessage = puerta.aviso ?: routingBanner,
+                        avisoDeFalla = puerta.aviso,
+                        routingBannerMessage = routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta, MSI y cripto en gris con el motivo)
                         motivoSinTarjeta = motivo,
                         folio = folio,

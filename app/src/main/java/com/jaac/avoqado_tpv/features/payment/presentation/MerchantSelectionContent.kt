@@ -84,6 +84,7 @@ fun MerchantSelectionContent(
     showCryptoOption: Boolean = false,  // 🪙 Show/hide crypto button (B4Bit)
     enableMsiPromotions: Boolean = false,
     hideAccountSelector: Boolean = false,  // 🥝 KIOSK: Hide merchant list when default is pre-configured
+    avisoDeFalla: String? = null,  // 🪑 hz:d9cc7052:D2: por qué no salió la tarjeta; en color de falla, no en el del aviso de cuentas
     routingBannerMessage: String? = null,  // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
     // 🧭 D3 (Nexgo, 12-nov): con UNA cuenta que todavía no está elegida, se muestra la lista (una tarjeta) para que la cajera
     // la toque; si no, la vista simple deja «Tarjeta» apagada sin forma de elegir. Por default false: la PAX queda igual.
@@ -144,18 +145,19 @@ fun MerchantSelectionContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     // 🧭 MERCHANT_ROUTING_RULES: notice shown when no rule matched → all accounts visible.
-                    routingBannerMessage?.let { message ->
+                    (avisoDeFalla ?: routingBannerMessage)?.let { message ->
+                        val colores = MaterialTheme.colorScheme
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f))
+                                .background(if (avisoDeFalla != null) colores.errorContainer else colores.tertiaryContainer.copy(alpha = 0.6f))
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = message,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                color = if (avisoDeFalla != null) colores.onErrorContainer else colores.onTertiaryContainer,
                             )
                         }
                     }

@@ -808,7 +808,8 @@ fun AngelPayPaymentScreen(
                         hideAccountSelector = selector.ocultarLista,
                         mostrarListaConUnaCuenta = !selector.ocultarLista,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
-                        routingBannerMessage = puerta.aviso ?: routingBanner,
+                        avisoDeFalla = puerta.aviso,
+                        routingBannerMessage = routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta y cripto en gris con el motivo). Va
                         // directo a MerchantSelectionContent y NO por bloqueoDeMetodosDePago (AngelPayMetodosDePago.kt):
                         // ése es para operaciones de la sesión de AngelPay en vuelo y su efectivo sí se apaga; el motivo

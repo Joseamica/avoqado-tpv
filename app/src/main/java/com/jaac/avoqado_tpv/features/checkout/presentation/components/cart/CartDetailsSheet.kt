@@ -218,7 +218,7 @@ fun CartDetailsSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (necesitaInternet) "Necesita internet" else "${cartState.itemCount} ${if (cartState.itemCount == 1) "artículo" else "artículos"}",
+                    text = if (necesitaInternet) "Necesita internet" else "${cartState.itemCount} ${if (cartState.itemCount == 1) "producto" else "productos"}",
                     style = MaterialTheme.typography.bodyMedium,
                     textDecoration = TextDecoration.Underline,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -65,7 +65,7 @@ enum class CheckoutSplitType(val wireValue: String, val label: String) {
      * combo con la razón visible. TARJETA sí lo soporta completo (mismo
      * contrato que la ruta legacy).
      */
-    PERPRODUCT("PERPRODUCT", "Por artículo"),
+    PERPRODUCT("PERPRODUCT", "Por producto"),
 }
 
 /**

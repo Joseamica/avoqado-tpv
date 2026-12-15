@@ -881,7 +881,7 @@ class TableOrderViewModel @Inject constructor(
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
         if (itemIds.isEmpty()) {
-            _error.value = "Selecciona al menos un artículo para separar"
+            _error.value = "Selecciona al menos un producto para separar"
             return
         }
         val vId = venueId ?: run { _error.value = "No hay venue configurado en esta terminal"; return }
@@ -923,7 +923,7 @@ class TableOrderViewModel @Inject constructor(
      */
     fun compItems(itemIds: Set<String>, reason: String) {
         if (itemIds.isEmpty()) {
-            _error.value = "Selecciona al menos un artículo para dar de cortesía"
+            _error.value = "Selecciona al menos un producto para dar de cortesía"
             return
         }
         compOrderInternal(itemIds = itemIds, reason = reason)

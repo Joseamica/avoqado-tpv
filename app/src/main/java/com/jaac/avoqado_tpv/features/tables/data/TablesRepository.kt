@@ -744,7 +744,7 @@ class TablesRepository @Inject constructor(
      */
     suspend fun splitOrder(venueId: String, orderId: String, itemIds: List<String>): Result<SplitOutcome> {
         if (itemIds.isEmpty()) {
-            return Result.failure(IllegalArgumentException("splitOrder requiere al menos un artículo"))
+            return Result.failure(IllegalArgumentException("splitOrder requiere al menos un producto"))
         }
         val onlineResult = try {
             api.splitOrder(venueId, orderId, SplitOrderRequest(itemIds)).toSplitOrderResult()
@@ -1697,7 +1697,7 @@ class TablesRepository @Inject constructor(
 
     /** Cortesía de un artículo puntual falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [compOrder]. */
     class ItemCompRequiresConnectionException :
-        Exception("La cortesía de artículos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.")
+        Exception("La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.")
 
     /** Se mandó la cortesía con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
     class NoConfirmadaException :

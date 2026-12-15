@@ -36,7 +36,7 @@ fun VentaEnCeroGuardadaDialog(
             Column {
                 ImmersiveSystemUiEffect()
                 Text(
-                    text = "${if (articulos == 1) "1 artículo" else "$articulos artículos"} sin cobro. " +
+                    text = "${if (articulos == 1) "1 producto" else "$articulos productos"} sin cobro. " +
                         "Quedó guardada en la terminal y se registra sola.",
                     style = MaterialTheme.typography.bodyMedium,
                 )

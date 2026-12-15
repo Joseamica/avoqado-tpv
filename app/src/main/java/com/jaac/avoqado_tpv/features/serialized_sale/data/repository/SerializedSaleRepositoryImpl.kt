@@ -205,7 +205,7 @@ class SerializedSaleRepositoryImpl @Inject constructor(
                 val userMessage = when (response.code()) {
                     401 -> "Sesión expirada. Por favor inicia sesión de nuevo."
                     403 -> "No tienes permiso para vender. Contacta al administrador."
-                    409 -> "Este artículo ya fue vendido por otro usuario."
+                    409 -> "Este producto ya fue vendido por otro usuario."
                     422 -> "Datos inválidos. Verifica el precio y categoría."
                     in 500..599 -> "Error del servidor. Intenta de nuevo en unos momentos."
                     else -> "Error de conexión (${response.code()}). Verifica tu red."

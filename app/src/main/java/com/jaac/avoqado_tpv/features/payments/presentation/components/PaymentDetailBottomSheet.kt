@@ -192,12 +192,14 @@ fun PaymentDetailBottomSheet(
                     }
 
                     // Source (Table or Fast Payment)
-                    DetailRow(
-                        icon = if (payment.tableName != null) Icons.Default.Person else Icons.Default.Money,
-                        label = "Origen",
-                        value = payment.getSourceLabel()
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    payment.getSourceLabel()?.let { origen ->
+                        DetailRow(
+                            icon = if (payment.tableName != null) Icons.Default.Person else Icons.Default.Money,
+                            label = "Origen",
+                            value = origen
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
 
                     // Processed By
                     if (payment.processedBy != null) {

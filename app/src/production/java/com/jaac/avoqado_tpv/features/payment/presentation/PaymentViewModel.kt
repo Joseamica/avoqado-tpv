@@ -9232,7 +9232,7 @@ class PaymentViewModel @Inject constructor(
                         venueState = secureStorage.getVenueState(),
                         venueZipCode = secureStorage.getVenueZipCode(),
                         staffName = secureStorage.getStaffName(),  // 👤 Cashier name
-                        orderNumber = OrderNumberFormatter.display(currentState.orderNumber),  // 🆕 Order number (FOLIO)
+                        orderNumber = OrderNumberFormatter.display(currentState.orderNumber ?: currentState.receipt?.orderNumber),  // 🆕 Order number (FOLIO)
                         orderItems = itemsForPrint,  // 🆕 Order items (for itemized receipt)
                         discountAmount = discountForPrint,  // 🆕 Discount for receipt printing
                         isRefund = currentState.isRefund,  // 💸 Pass refund flag for receipt header

@@ -118,6 +118,66 @@ class Task7CajaRoomUiTest {
         assertThat(repo.obligacionesDelCierreLocal("venue", opened.localSessionId).total).isEqualTo(24)
     }
 
+    /** hz:876d904b:D2 · «Ya lo vi» sólo suelta el reembolso rechazado para siempre de ESTE cierre, deja quién y apaga el aviso. */
+    @Test fun `ya lo vi libera del cierre solo el reembolso rechazado para siempre y deja quien`() = runBlocking<Unit> {
+        val queue = mockk<PaymentQueueStateManager>(relaxed = true)
+        val real = com.jaac.avoqado_tpv.features.payment.data.repository.RefundQueueRepositoryImpl(db.pendingRefundDao(), mockk(relaxed = true), queue)
+        val repo = ShiftRepository(api, db, storage, db.cachedShiftDao(), real, context)
+        val opened = (repo.guardarAperturaLocal("venue", "authorA", BigDecimal("50.00")) as Result.Success).data
+        fun refund(key: String) = com.jaac.avoqado_tpv.core.data.local.entity.PendingRefundEntity(
+            idempotencyKey = key, venueId = "venue", staffId = "authorA", processor = "BLUMON", originalPaymentId = "pay",
+            amount = "10.00", originalTotalAmount = "10.00", isPartialRefund = true, refundReason = "OTHER",
+            merchantAccountId = "merchant", blumonSerialNumber = "serial", originalOperationNumber = 1,
+            authorizationNumber = "APPROVED", referenceNumber = "ref-$key", entryMode = "CHIP", createdAt = 1,
+            shiftMembership = "MANAGED", localShiftSessionId = opened.localSessionId)
+        db.pendingRefundDao().insertIgnore(refund("refund-rechazado"))
+        db.pendingRefundDao().insertIgnore(refund("refund-en-camino"))
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE pending_refunds SET sync_status = 'FAILED', permanent = 1, last_error = 'HTTP 400: no' WHERE idempotency_key = 'refund-rechazado'")
+        assertThat(repo.obligacionesDelCierreLocal("venue", opened.localSessionId).total).isEqualTo(2)
+
+        // El que todavía puede subir solo no se suelta: cerraría el corte con dinero sin anotar.
+        assertThat(repo.reconocerReembolsoEnCierreLocal(opened.localSessionId, "refund-en-camino", "venue", "authorA", "tokenA") { true }).isEqualTo(0)
+        // Otro cierre (sin esa obligación) tampoco lo suelta.
+        assertThat(repo.reconocerReembolsoEnCierreLocal("c000000000000000000000099", "refund-rechazado", "venue", "authorA", "tokenA") { true }).isEqualTo(0)
+        assertThat(repo.obligacionesDelCierreLocal("venue", opened.localSessionId).total).isEqualTo(2)
+
+        assertThat(repo.reconocerReembolsoEnCierreLocal(opened.localSessionId, "refund-rechazado", "venue", "authorA", "tokenA") { true }).isEqualTo(1)
+        assertThat(repo.obligacionesDelCierreLocal("venue", opened.localSessionId).total).isEqualTo(1)
+        val visto = db.pendingRefundDao().existingRow("venue", "refund-rechazado")!!
+        assertThat(visto.acknowledged).isTrue()
+        assertThat(visto.acknowledgedBy).isEqualTo("authorA")
+        assertThat(visto.syncStatus).isEqualTo("FAILED")
+        // El aviso «reembolso sin registrar» del aparato se entera en el acto.
+        coVerify { queue.refreshRefundCounts(1, 0) }
+        // Dos toques no escriben dos veces.
+        assertThat(repo.reconocerReembolsoEnCierreLocal(opened.localSessionId, "refund-rechazado", "venue", "authorA", "tokenA") { true }).isEqualTo(0)
+    }
+
+    /** hz:876d904b:D2 (Codex r1 #3 y #4): si la sesión cambia a media escritura se deshace, y el aviso no baja. */
+    @Test fun `ya lo vi se deshace si la sesion cambia a media escritura y no baja el aviso`() = runBlocking<Unit> {
+        val queue = mockk<PaymentQueueStateManager>(relaxed = true)
+        val real = com.jaac.avoqado_tpv.features.payment.data.repository.RefundQueueRepositoryImpl(db.pendingRefundDao(), mockk(relaxed = true), queue)
+        val repo = ShiftRepository(api, db, storage, db.cachedShiftDao(), real, context)
+        val opened = (repo.guardarAperturaLocal("venue", "authorA", BigDecimal("50.00")) as Result.Success).data
+        db.pendingRefundDao().insertIgnore(com.jaac.avoqado_tpv.core.data.local.entity.PendingRefundEntity(
+            idempotencyKey = "refund-rechazado", venueId = "venue", staffId = "authorA", processor = "BLUMON", originalPaymentId = "pay",
+            amount = "10.00", originalTotalAmount = "10.00", isPartialRefund = true, refundReason = "OTHER",
+            merchantAccountId = "merchant", blumonSerialNumber = "serial", originalOperationNumber = 1,
+            authorizationNumber = "APPROVED", referenceNumber = "ref", entryMode = "CHIP", createdAt = 1,
+            shiftMembership = "MANAGED", localShiftSessionId = opened.localSessionId))
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE pending_refunds SET sync_status = 'FAILED', permanent = 1 WHERE idempotency_key = 'refund-rechazado'")
+        var vistas = 0
+        val fallo = runCatching {
+            repo.reconocerReembolsoEnCierreLocal(opened.localSessionId, "refund-rechazado", "venue", "authorA", "tokenA") { vistas++ == 0 }
+        }.exceptionOrNull()
+        assertThat(fallo).isInstanceOf(IllegalStateException::class.java)
+        assertThat(db.pendingRefundDao().existingRow("venue", "refund-rechazado")!!.acknowledged).isFalse()
+        assertThat(repo.obligacionesDelCierreLocal("venue", opened.localSessionId).total).isEqualTo(1)
+        coVerify(exactly = 0) { queue.refreshRefundCounts(any(), any()) }
+    }
+
     @Test fun `fresh Caja VM reads crypto owner from Room and only GETs its K`() = runBlocking<Unit> {
         val opened = (repo.guardarAperturaLocal("venue", "authorA", BigDecimal("50.00")) as Result.Success).data
         val key = CuidV1.next()

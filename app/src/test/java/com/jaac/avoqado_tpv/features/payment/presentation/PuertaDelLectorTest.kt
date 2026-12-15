@@ -317,7 +317,7 @@ class PuertaDelLectorTest {
         assertThat(bloque).contains("sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) }")
         // Código-r3 #1: los otros botones de ese error acaban el reintento: no abre el lector en «Método de Pago» ni pisa el efectivo.
         listOf("onCancel = {", "onCashFallback = {").forEach { boton ->
-            assertThat(alReintentar.substringAfter(boton).trimStart()).startsWith("puerta.soltar()")
+            assertThat(alReintentar.substringAfter(boton).lines().map { it.trim() }.first { it.isNotEmpty() && !it.startsWith("//") }).isEqualTo("puerta.soltar()")
         }
     }
 

@@ -172,7 +172,7 @@ class FastPaymentRecorder @Inject constructor(
                         BackendHttpException(
                             statusCode = response.code(),
                             message = "No tienes permisos para registrar pagos. " +
-                                    "Contacta al administrador del venue."
+                                    "Contacta al administrador de la sucursal."
                         )
                     )
                 }

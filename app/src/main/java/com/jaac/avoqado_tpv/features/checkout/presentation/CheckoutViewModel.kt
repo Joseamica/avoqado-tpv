@@ -1678,7 +1678,7 @@ class CheckoutViewModel @Inject constructor(
         // D1: quien la retoma puede no tener el permiso; sólo el aviso (el carrito y su llave no cambian), y «Cobrar» lo vuelve a revisar.
         revisarDescuentoDelCliente(soloAviso = true)
         _aviso.value = AVISO_VENTA_RECUPERADA
-        Timber.i("🛒 Venta a medias restaurada (${cart.itemCount} productos)")
+        Timber.i("🛒 Venta a medias restaurada (${cart.itemCount} artículos)")
     }
 
     // Va AL FINAL de la clase a propósito: las propiedades de arriba (la llave del intento, el candado) ya están inicializadas cuando

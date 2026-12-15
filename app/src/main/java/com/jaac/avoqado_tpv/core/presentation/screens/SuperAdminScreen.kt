@@ -310,7 +310,7 @@ private fun SuperAdminScreenContent(
                 item {
                     ModuleToggleCard(
                         title = "Serialized Inventory",
-                        description = "Habilita/deshabilita venta de SIMs (Bait/Play Telecom) en este venue.",
+                        description = "Habilita/deshabilita venta de SIMs (Bait/Play Telecom) en esta sucursal.",
                         moduleCode = "SERIALIZED_INVENTORY",
                         isEnabled = state.isSerializedInventoryEnabled,
                         isLoading = state.isModulesLoading,

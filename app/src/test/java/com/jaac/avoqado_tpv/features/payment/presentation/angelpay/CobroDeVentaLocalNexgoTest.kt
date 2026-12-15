@@ -482,11 +482,11 @@ class CobroDeVentaLocalNexgoTest {
         for (cash in listOf(false, true)) {
             val ticket = AngelPayTicketBuilder().buildPaymentTicket(
                 amount = BigDecimal("100.00"), tipAmount = BigDecimal("5.00"), authCode = "AUTORIZADA",
-                referenceNumber = "REFERENCIA", venueName = "Tienda", staffName = "Cajera", orderNumber = "F-1", cardBrand = "VISA", isCash = cash,
+                referenceNumber = "REFERENCIA", venueName = "Tienda", staffName = "Cajera", orderNumber = "ORD-000123", cardBrand = "VISA", isCash = cash,
             )
             val text = Gson().toJson(ticket)
             assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$105.00 MXN")
-            assertThat(text).contains("F-1")
+            assertThat(ticket.body.single { it.left == "FOLIO" }.right).isEqualTo("000123") // hz:5aca39b0:D2: el folio corto de la pantalla
             assertThat(text).doesNotContain("Venta guardada sin conexión")
             if (cash) assertThat(text).doesNotContain("AUTORIZADA") else assertThat(text).contains("AUTORIZADA")
         }

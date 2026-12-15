@@ -83,7 +83,11 @@ data class PaymentDto(
     val deviceSerialNumber: String? = null,
 
     @SerializedName("processor")
-    val processor: String? = null
+    val processor: String? = null,
+
+    // PaymentType del SERVIDOR (REGULAR, FAST, REFUND…), para el «Origen»
+    @SerializedName("type")
+    val type: String? = null
 )
 
 /**
@@ -148,7 +152,14 @@ data class OrderSummaryDto(
     val total: String,
 
     @SerializedName("table")
-    val table: TableDto?
+    val table: TableDto?,
+
+    // OrderSource y OrderType, para el «Origen». Un SERVIDOR viejo no los manda.
+    @SerializedName("source")
+    val source: String? = null,
+
+    @SerializedName("type")
+    val type: String? = null
 )
 
 /**
@@ -300,6 +311,9 @@ fun PaymentDto.toDomain(): Payment {
         // Card brand (Visa, Mastercard, etc.) for display in payment history
         cardBrand = CardBrand.fromString(cardBrand),
         deviceSerialNumber = deviceSerialNumber,
-        processor = processor
+        processor = processor,
+        paymentType = type,
+        orderSource = order?.source,
+        orderType = order?.type
     )
 }

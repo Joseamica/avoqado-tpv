@@ -662,11 +662,13 @@ private fun PaymentCard(
                         }
                     }
                 } else {
-                    Text(
-                        text = payment.getSourceLabel(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    payment.getSourceLabel()?.let { origen ->
+                        Text(
+                            text = origen,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 // Staff Member

@@ -73,6 +73,10 @@ data class PaymentData(
     @SerializedName("digitalReceipt")
     val digitalReceipt: DigitalReceiptData?,
 
+    // El número de la venta; en un Pago rápido lo pone el SERVIDOR. Un SERVIDOR anterior no lo manda.
+    @SerializedName("orderNumber")
+    val orderNumber: String? = null,
+
     // Checkpoint 2 (Codex P1-2): el estado del Payment y `processorData.reconciliation` viajan en el mismo 2xx. Nulos si el
     // servidor no los manda (versión anterior). Gson: un objeto ausente es null, nunca revienta.
     @SerializedName("status")

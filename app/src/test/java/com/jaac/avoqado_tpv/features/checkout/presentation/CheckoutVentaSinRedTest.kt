@@ -837,6 +837,32 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
+    @Test fun `4d el servidor rechaza el PIN guardado - dice su motivo y el siguiente Cobrar pide otro PIN`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelDescuento(Autorizacion.ConPin("tok-d"), llaves)
+        val motivo = "El gerente que autorizó este descuento ya no está activo en el negocio."
+        var vez = 0
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } coAnswers {
+            when (vez++) {
+                0 -> Result.failure(error503)
+                1 -> Result.failure(com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException(null, false, motivo))
+                else -> Result.success(ordenDelServidor(BigDecimal("40.00")))
+            }
+        }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, null)
+
+        vm.prepareForPayment() // respuesta perdida: el PIN queda guardado para esta llave
+        assertEquals(motivo, vm.prepareForPayment().exceptionOrNull()?.message)
+        assertEquals("El PIN guardado no se vuelve a pedir en el reintento", 1, llaves.size)
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        assertEquals("Tras el rechazo, el gerente pone su PIN otra vez", 2, llaves.size)
+        vm.viewModelScope.cancel()
+    }
+
     @Test fun `4d pagar despues con PIN guarda la llave en el aparato antes de mandarla y la respuesta perdida no pide otro PIN`() = runTest {
         coEvery { permissions.hasPermission("discounts:apply") } returns false
         val llaves = mutableListOf<String>()

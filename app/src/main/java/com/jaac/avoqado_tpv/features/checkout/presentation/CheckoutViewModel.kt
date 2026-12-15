@@ -1635,17 +1635,18 @@ class CheckoutViewModel @Inject constructor(
             }
             resultado = enviar()
         }
-        (resultado.exceptionOrNull() as? PermisoRequeridoException)?.let {
-            return Result.failure(Exception(textoDePermiso(it.required, it.message.orEmpty())))
-        }
         // Con token, nada se encola: la reproducción local va por /mobile sin token y daría 403 con el efectivo ya cobrado.
         // Volver a tocar Cobrar es seguro (misma llave: el servidor devuelve la orden si sí se creó).
         if ((token != null || pinDelDescuento != null) && resultado.exceptionOrNull()?.let { pasaALaVentaLocal(it) } == true) {
             // El PIN del descuento se guarda para ESTA llave: «Cobrar» otra vez no le vuelve a pedir el PIN al gerente.
             return Result.failure(Exception(TEXTO_NO_CONFIRMADA_COBRAR))
         }
-        // Una respuesta (creada o rechazada) cierra lo del PIN guardado: si fue rechazo, se vuelve a pedir con el texto del servidor.
+        // Una respuesta (creada o rechazada) cierra lo del PIN guardado: si fue rechazo, el siguiente «Cobrar» lo pide otra vez
+        // (Codex código r1 #4: antes el 403 salía antes de esta línea y el PIN rechazado se volvía a mandar).
         pinGuardadoDelDescuento = null
+        (resultado.exceptionOrNull() as? PermisoRequeridoException)?.let {
+            return Result.failure(Exception(textoDePermiso(it.required, it.message.orEmpty())))
+        }
         return resultado.onSuccess { olvidarLlave() }
     }
 

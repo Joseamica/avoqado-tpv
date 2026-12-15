@@ -738,7 +738,6 @@ fun AngelPayPaymentScreen(
                     val routingBanner = avisoDeCuenta ?: if (routing?.showFallbackBanner == true) {
                         "Mostrando todas las cuentas: ninguna regla de cobro aplica a esta venta."
                     } else null
-                    val motivo = motivoSinPermiso ?: currentState.motivoSinTarjeta
                     val conCripto = viewModel.showCryptoOption &&
                         CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null
                     SalirSolaSiNoHayNadaQueElegir(
@@ -748,7 +747,7 @@ fun AngelPayPaymentScreen(
                             reglaContestada = routing != null,
                             conMeses = false,  // en la Nexgo los meses no se eligen aquí
                             conCripto = conCripto,
-                            sinTarjeta = motivo != null || authState is AngelPayAuthState.AuthError,
+                            sinTarjeta = motivoSinPermiso != null || currentState.motivoSinTarjeta != null || authState is AngelPayAuthState.AuthError,
                             tarjetaEncendida = tarjetaDeEstaPantalla == true,
                         ),
                     ) {
@@ -809,7 +808,7 @@ fun AngelPayPaymentScreen(
                         // ése es para operaciones de la sesión de AngelPay en vuelo y su efectivo sí se apaga; el motivo
                         // nunca apaga el efectivo. Hueco PREVIO, sin tocar: con authState Authenticating el efectivo
                         // también queda apagado (T26, 2026-05-19), aunque sea sin red.
-                        motivoSinTarjeta = motivo,
+                        motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
                         folio = folio,
                     )
                 }

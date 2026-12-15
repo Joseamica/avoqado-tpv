@@ -578,7 +578,6 @@ fun PaymentScreen(
                     val routingBanner = if (routing?.showFallbackBanner == true) {
                         "Mostrando todas las cuentas: ninguna regla de cobro aplica a esta venta."
                     } else null
-                    val motivo = motivoSinPermiso ?: currentState.motivoSinTarjeta
                     val conCripto = (tpvSettings?.showCryptoOption ?: false) &&
                         CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null
                     SideEffect { resumenDelCobro = currentState }
@@ -589,7 +588,7 @@ fun PaymentScreen(
                             reglaContestada = !isPreparingMerchantSelection,
                             conMeses = visibleMerchants.any { it.availableMsiMonths.isNotEmpty() },
                             conCripto = conCripto,
-                            sinTarjeta = motivo != null,
+                            sinTarjeta = motivoSinPermiso != null || currentState.motivoSinTarjeta != null,
                             tarjetaEncendida = tarjetaDeEstaPantalla == true,
                         ),
                     ) {
@@ -644,7 +643,7 @@ fun PaymentScreen(
                         avisoDeFalla = puerta.aviso,
                         routingBannerMessage = routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta, MSI y cripto en gris con el motivo)
-                        motivoSinTarjeta = motivo,
+                        motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
                         folio = folio,
                     )
                 }

@@ -202,26 +202,48 @@ class PuertaDelLectorTest {
     }
 
     /**
-     * Codex código-r1 #4 y r2 #2: bloquearon la terminal a media revisión, o en la misma pintada en que llegó la respuesta. Ni abre el lector
-     * ni cierra el cobro detrás del bloqueo, y al volver hace falta otro toque.
+     * Codex código-r1 #4 y r2 #2: bloquearon la terminal a media revisión, o en la misma pintada en que llegó la respuesta. No abre el lector,
+     * y al volver hace falta otro toque.
      */
-    @Test fun `una respuesta no mueve una pantalla que dejo el frente`() {
-        listOf(RevisionDelLector.Sigue, RevisionDelLector.Regresa("La cuenta cambió")).forEach { respuesta ->
-            listOf(true, false).forEach { yaContesto ->
-                val red = CompletableDeferred<RevisionDelLector>()
-                val puerta = puerta { withContext(NonCancellable) { red.await() } }
-                puerta.abrir(preparar = abre)
-                if (yaContesto) red.complete(respuesta)
-                puerta.dejoElFrente()
-                if (!yaContesto) red.complete(respuesta)
-                puerta.aplicar(tarjeta = true)
-                puerta.llegoAlFrente()
-                puerta.aplicar(tarjeta = true)
-                assertThat(lectores).isEqualTo(0)
-                assertThat(regresos).isEmpty()
-                assertThat(puerta.ocupada).isFalse()
-            }
+    @Test fun `una respuesta no abre el lector de una pantalla que dejo el frente`() {
+        listOf(true, false).forEach { yaContesto ->
+            val red = CompletableDeferred<RevisionDelLector>()
+            val puerta = puerta { withContext(NonCancellable) { red.await() } }
+            puerta.abrir(preparar = abre)
+            if (yaContesto) red.complete(RevisionDelLector.Sigue)
+            puerta.dejoElFrente()
+            if (!yaContesto) red.complete(RevisionDelLector.Sigue)
+            puerta.aplicar(tarjeta = true)
+            puerta.llegoAlFrente()
+            puerta.aplicar(tarjeta = true)
+            assertThat(lectores).isEqualTo(0)
+            assertThat(puerta.ocupada).isFalse()
         }
+    }
+
+    /**
+     * Codex código-r3 #2: la revisión ya confirmó que otra caja abonó y en ese instante bloquean la terminal. No se mueve detrás del bloqueo,
+     * pero tampoco se olvida: al desbloquear regresa a «Cobrar mesa», en vez de ofrecer «Efectivo» por el importe de antes.
+     */
+    @Test fun `la cuenta cambio y bloquearon la terminal, regresa al desbloquear`() {
+        val puerta = puerta { RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.abrir(preparar = abre)
+        puerta.dejoElFrente()
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).isEmpty()
+        assertThat(puerta.ocupada).isTrue()
+        puerta.llegoAlFrente()
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).containsExactly("La cuenta cambió")
+        assertThat(lectores).isEqualTo(0)
+    }
+
+    /** Código-r3 #3, decidido así: con «Tarjeta» ya en gris también regresa. La cuenta sí cambió y quedarse enseñaría el importe de antes. */
+    @Test fun `la cuenta cambio y el boton se apago, regresa igual`() {
+        val puerta = puerta { RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.abrir(preparar = abre)
+        puerta.aplicar(tarjeta = false)
+        assertThat(regresos).containsExactly("La cuenta cambió")
     }
 
     /** Codex código-r1 #2: «atrás» antes de que la revisión alcance a empezar dejaba «Preparando la tarjeta…» sin salida. */
@@ -292,6 +314,10 @@ class PuertaDelLectorTest {
         assertThat(bloque).contains("puerta.abrir")
         // Codex código-r1 #3: sin respuesta al reintentar, a «Método de Pago» con su aviso y su «Efectivo», no al mismo error.
         assertThat(bloque).contains("sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) }")
+        // Código-r3 #1: los otros botones de ese error acaban el reintento: no abre el lector en «Método de Pago» ni pisa el efectivo.
+        listOf("onCancel = {", "onCashFallback = {").forEach { boton ->
+            assertThat(alReintentar.substringAfter(boton).trimStart()).startsWith("puerta.soltar()")
+        }
     }
 
     /** Una sola regla: la que enciende el botón es la que deja abrir el lector, en las dos pantallas. */

@@ -96,8 +96,9 @@ internal fun tarjetaEncendida(motivoSinTarjeta: String?, moviendoLaCuenta: Boole
 /**
  * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola) y «Reintentar». Un pedido a la vez, tomado ANTES
  * de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su siguiente
- * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca «atrás»,
- * el pedido se acaba con todo y respuesta (Codex plan-r1 #2, plan-r2 #3, código-r1 y r2). Todo corre en el hilo de la pantalla.
+ * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca «atrás» u
+ * otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» sobrevive a dejar el frente: espera
+ * a volver para regresar a «Cobrar mesa», porque quedarse ofrecería el importe de antes. Todo corre en el hilo de la pantalla.
  */
 @Stable
 internal class PuertaDelLector(
@@ -154,6 +155,7 @@ internal class PuertaDelLector(
     /** [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar; `null` = la pantalla ya está en otra cosa. */
     fun aplicar(tarjeta: Boolean?) {
         val revision = contestada ?: return
+        if (!alFrente) return
         if (tarjeta == null) return soltar()
         contestada = null
         when (revision) {
@@ -180,7 +182,7 @@ internal class PuertaDelLector(
         }
     }
 
-    /** Se acabó la espera, «atrás» mientras revisa, o la pantalla dejó el frente: queda lo que haya debajo, esperando un toque. */
+    /** Se acabó la espera, el mesero tocó otra cosa o la pantalla dejó el frente: queda lo que haya debajo, esperando un toque. */
     fun soltar() {
         puedeSalirSola = false
         pedido++
@@ -195,7 +197,7 @@ internal class PuertaDelLector(
 
     fun dejoElFrente() {
         alFrente = false
-        soltar()
+        if (contestada !is RevisionDelLector.Regresa) soltar()
     }
 }
 
@@ -222,7 +224,7 @@ internal fun rememberPuertaDelLector(cobroDeMesa: CobroDeMesa?, antesDeRegresar:
  */
 @Composable
 internal fun AplicarLaRevision(puerta: PuertaDelLector, tarjeta: Boolean?) {
-    if (puerta.contestada != null) SideEffect { puerta.aplicar(tarjeta) }
+    if (puerta.contestada != null && puerta.alFrente) SideEffect { puerta.aplicar(tarjeta) }
 }
 
 /** En «Método de Pago»: si no hay nada que elegir, la tarjeta de la mesa sale sola; si no se puede en [ESPERA_PARA_SALIR_SOLA_MS], se toca. */

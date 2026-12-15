@@ -1111,6 +1111,7 @@ fun PaymentScreen(
                             onNavigateToShifts()
                         },
                         onCancel = {
+                            puerta.soltar()  // 🪑 «Cancelar» justo después de «Reintentar»: ese reintento ya no abre el lector
                             // En un cobro del POS no hay otro método que elegir, y esa pantalla lo dejaba esperando sin reloj.
                             // 🔴 1164aa: tras un error de registro del EFECTIVO tampoco: la tarjeta quedaba a un toque (cobro doble).
                             if (cancelarDesdeElErrorVuelveAMetodos(
@@ -1126,6 +1127,7 @@ fun PaymentScreen(
                             }
                         },
                         onCashFallback = {
+                            puerta.soltar()  // 🪑 igual: la respuesta de la tarjeta no pisa el efectivo ni su error
                             viewModel.processCashPaymentFromError(currentState.context)
                         },
                     )

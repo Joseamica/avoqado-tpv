@@ -61,6 +61,24 @@ class PrivacidadTest {
         assertEquals(false, campo.getBoolean(null))
     }
 
+    /**
+     * La medición de chip (26-nov) corre el kernel de contacto: sólo le pide la lista blanca [TAGS_QUE_SE_ENSENAN] (CVM, TVR, TSI,
+     * capacidades de la terminal, tipo de criptograma e intentos de NIP), nunca la banda (57), el PAN (5A), el nombre (5F20), el
+     * criptograma (9F26) ni el ARPC (91); y la guardia de arriba la cubre (vive en `src/main/java`).
+     */
+    @Test fun `la medicion de chip solo pide al kernel los tags de la lista blanca`() {
+        assertEquals(listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x9F17), TAGS_QUE_SE_ENSENAN)
+        val fuentes = File("src/main/java").walk().filter { it.extension == "kt" }.toList()
+        val medicion = fuentes.singleOrNull { it.name == "MedicionDeChip.kt" }
+        assertTrue("la guardia no ve MedicionDeChip.kt", medicion != null)
+        // Fuera de los comentarios, `tagDelChip` sólo sale en su declaración y en la lectura de la lista blanca.
+        val usos = fuentes.flatMap { f -> f.readLines().map(String::trim).filter { "tagDelChip" in it && !it.startsWith("*") && !it.startsWith("/") } }
+        assertTrue(usos.toString(), usos.any { "TAGS_QUE_SE_ENSENAN.associateWith(chip::tagDelChip)" in it })
+        assertTrue(usos.toString(), usos.all { "fun tagDelChip(tag: Int)" in it || "TAGS_QUE_SE_ENSENAN.associateWith(chip::tagDelChip)" in it })
+        val otros = Regex("""\b0x(57|5A|5F20|9F26|91)\b""", RegexOption.IGNORE_CASE)
+        assertEquals(emptyList<String>(), medicion!!.readLines().filter { otros.containsMatchIn(it) })
+    }
+
     @Test fun `la guardia ve nombres sueltos excepciones interpoladas y archivos java`() {
         val raiz = carpeta.root
         File(raiz, "A.kt").writeText("with(l) { val x = bin }\n")

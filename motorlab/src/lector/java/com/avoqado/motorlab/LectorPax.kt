@@ -171,6 +171,14 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     }
 
     /**
+     * [b] bajo el candado del lector y sólo si [folio] sigue siendo el dueño: el `stopPolling` de «Cancelar medición» nunca cae
+     * en el sondeo de otro folio (el folio no puede cambiar de manos mientras corre). `false` = ya no era el dueño.
+     */
+    fun siEsDueno(folio: AttemptId, b: () -> Unit): Boolean = synchronized(candado) {
+        (turno?.folio == folio).also { if (it) b() }
+    }
+
+    /**
      * T7/H7: la reserva que pide el motor con el turno del banco ya tomado. Espera a que el lector quede sin dueño (el cierre de la
      * lectura anterior); un folio ya detenido no se confirma (`false`). Si el motor deja de esperar, nada queda tomado.
      */

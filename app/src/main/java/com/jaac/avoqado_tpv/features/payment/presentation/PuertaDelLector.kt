@@ -1,0 +1,244 @@
+package com.jaac.avoqado_tpv.features.payment.presentation
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
+import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
+import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
+import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import timber.log.Timber
+
+/** Lo que dice la cuenta de la mesa justo antes de preparar el lector (`TableCheckoutViewModel.revisarAntesDelLector`). */
+sealed interface RevisionDelLector {
+    /** Nada cambió: se prepara el lector. */
+    data object Sigue : RevisionDelLector
+
+    /** El SERVIDOR no contestó: no se prepara y el cobro se queda en «Método de Pago», donde el efectivo sigue sirviendo. */
+    data class SinConfirmar(val aviso: String) : RevisionDelLector
+
+    /** La cuenta ya no es la que se entregó: se vuelve a «Cobrar mesa», que ya trae este aviso y la propina escrita. */
+    data class Regresa(val aviso: String) : RevisionDelLector
+}
+
+/**
+ * hz:d9cc7052:D2 (bloque 2): el cobro con tarjeta de una mesa. Lo arma `AppNavigation` sólo si el cobro viene de «Cobrar mesa»; en los
+ * demás (POS, Pago rápido, Cobrar, folios, kiosco, reembolsos) es `null` y la puerta está siempre abierta.
+ */
+class CobroDeMesa(
+    /** «Método de Pago» nunca se mostró en esta entrada: la forma de pago ya se eligió en «Cobrar mesa» y la tarjeta puede salir sola. */
+    val saleSola: Boolean,
+    val revisar: suspend () -> RevisionDelLector,
+    val regresar: (aviso: String) -> Unit,
+    /** Si esta pantalla nunca intentó cobrar, vuelve a «Cobrar mesa» con su propina escrita. `false` = ya lo intentó: se sale como siempre. */
+    val salirSinCobrar: () -> Boolean = { false },
+)
+
+internal enum class SaleSola { SALE, ESPERA, NO }
+
+/**
+ * Si la tarjeta de una mesa puede salir sin pasar por «Método de Pago»: sólo si ahí no hay NADA que elegir. Con dos o más cuentas se espera
+ * la regla de cuentas (puede dejar una sola); con una sola en la terminal no hay otra (una regla nunca deja la venta sin cuenta).
+ */
+internal fun decidirSiSaleSola(
+    cuentas: Int,
+    reglaContestada: Boolean,
+    conMeses: Boolean,
+    conCripto: Boolean,
+    sinTarjeta: Boolean,
+    tarjetaEncendida: Boolean,
+): SaleSola = when {
+    sinTarjeta || conCripto -> SaleSola.NO
+    cuentas > 1 -> if (reglaContestada) SaleSola.NO else SaleSola.ESPERA
+    conMeses -> SaleSola.NO
+    cuentas == 1 && tarjetaEncendida -> SaleSola.SALE
+    else -> SaleSola.ESPERA
+}
+
+/** Lo más que «Preparando la tarjeta…» espera para salir sola; después, «Método de Pago» de siempre. */
+internal const val ESPERA_PARA_SALIR_SOLA_MS = 8_000L
+
+/**
+ * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola) y «Reintentar». Un pedido a la vez, tomado ANTES
+ * de esperar a la red; revisa la cuenta y sólo prepara el lector si la pantalla no dejó el frente desde que se pidió (Codex plan-r1 #2,
+ * plan-r2 #3). Todo corre en el hilo de la pantalla.
+ */
+@Stable
+internal class PuertaDelLector(
+    private val mesa: CobroDeMesa?,
+    private val alcance: CoroutineScope,
+) {
+    val esDeMesa: Boolean = mesa != null
+
+    /** Hay un pedido revisándose: la pantalla enseña «Preparando la tarjeta…» y no acepta otro. */
+    var ocupada by mutableStateOf(false)
+        private set
+
+    /** Todavía puede salir sola. Se gasta una vez y no vuelve. */
+    var puedeSalirSola by mutableStateOf(mesa?.saleSola == true)
+        private set
+
+    var aviso by mutableStateOf<String?>(null)
+        private set
+
+    /** La pantalla ya terminó de entrar y nadie la tapa. Mientras va entrando es `false`: todavía no sale sola. */
+    var alFrente by mutableStateOf(false)
+        private set
+
+    private var salidas = 0
+    private var trabajo: Job? = null
+
+    /** [sigueValida] se pregunta al terminar la revisión (misma cuenta de cobro, misma pantalla). */
+    fun abrir(sigueValida: () -> Boolean = { true }, preparar: () -> Unit) {
+        val mesa = mesa ?: return preparar()
+        if (ocupada) return
+        puedeSalirSola = false
+        ocupada = true
+        aviso = null
+        val salidasAlPedir = salidas
+        trabajo = alcance.launch {
+            var regresa = false
+            try {
+                when (val revision = mesa.revisar()) {
+                    RevisionDelLector.Sigue ->
+                        if (salidas == salidasAlPedir && alFrente && sigueValida()) {
+                            preparar()
+                        } else {
+                            Timber.i("🪑 [Puerta del lector] La pantalla cambió mientras se revisaba la cuenta: espera otro toque")
+                        }
+                    is RevisionDelLector.SinConfirmar -> aviso = revision.aviso
+                    is RevisionDelLector.Regresa -> {
+                        regresa = true
+                        mesa.regresar(revision.aviso)
+                    }
+                }
+            } finally {
+                // Al regresar la pantalla se va: no enseña «Método de Pago» un instante.
+                if (!regresa) ocupada = false
+            }
+        }
+    }
+
+    /** Cada vez que cambia lo que la pantalla sabe. Sale a lo más una vez; si ya dejó el frente, espera el toque del mesero. */
+    fun salirSola(decision: SaleSola, sigueValida: () -> Boolean, preparar: () -> Unit) {
+        if (!puedeSalirSola) return
+        when {
+            salidas > 0 || decision == SaleSola.NO -> puedeSalirSola = false
+            alFrente && decision == SaleSola.SALE -> abrir(sigueValida, preparar)
+        }
+    }
+
+    /** Se acabó la espera, o «atrás» mientras revisa: queda «Método de Pago» de siempre. */
+    fun soltar() {
+        puedeSalirSola = false
+        trabajo?.cancel()
+    }
+
+    fun llegoAlFrente() {
+        alFrente = true
+    }
+
+    fun dejoElFrente() {
+        alFrente = false
+        salidas++
+    }
+}
+
+/** [antesDeRegresar]: lo que la pantalla hace siempre antes de salir (`resetPayment`). */
+@Composable
+internal fun rememberPuertaDelLector(cobroDeMesa: CobroDeMesa?, antesDeRegresar: () -> Unit): PuertaDelLector {
+    val alcance = rememberCoroutineScope()
+    val antes = rememberUpdatedState(antesDeRegresar)
+    val puerta = remember(cobroDeMesa) {
+        PuertaDelLector(cobroDeMesa?.let { CobroDeMesa(it.saleSola, it.revisar, regresar = { aviso -> antes.value(); it.regresar(aviso) }) }, alcance)
+    }
+    // El bloqueo y el mantenimiento remotos tapan la pantalla sin pausarla: cuentan como dejar el frente (como en «Cobrar mesa»).
+    val tapada = LocalPantallaTapada.current
+    LifecycleResumeEffect(puerta, tapada) {
+        if (!tapada) puerta.llegoAlFrente()
+        onPauseOrDispose { puerta.dejoElFrente() }
+    }
+    return puerta
+}
+
+/** En «Método de Pago»: si no hay nada que elegir, la tarjeta de la mesa sale sola; si no se puede en [ESPERA_PARA_SALIR_SOLA_MS], se toca. */
+@Composable
+internal fun SalirSolaSiNoHayNadaQueElegir(puerta: PuertaDelLector, decision: SaleSola, sigueValida: () -> Boolean, preparar: () -> Unit) {
+    if (!puerta.puedeSalirSola) return
+    LaunchedEffect(puerta, decision, puerta.alFrente) { puerta.salirSola(decision, sigueValida, preparar) }
+    LaunchedEffect(puerta) {
+        delay(ESPERA_PARA_SALIR_SOLA_MS)
+        puerta.soltar()
+    }
+}
+
+/** «Consumo $100.00 · Propina $15.00»; sin propina, el total ya lo dice todo. */
+internal fun desgloseDelCobro(consumo: String, propina: String): String? =
+    if ((propina.toBigDecimalOrNull()?.signum() ?: 0) > 0) {
+        "Consumo $${importeConDosDecimales(consumo)} · Propina $${importeConDosDecimales(propina)}"
+    } else {
+        null
+    }
+
+/** Lo que el CLIENTE ve entre la propina y el lector: cuánto va a pagar, mientras se revisa la cuenta. */
+@Composable
+internal fun PreparandoLaTarjeta(total: String, consumo: String, propina: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(Spacing.Space5),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "$${importeConDosDecimales(total)}",
+            style = MaterialTheme.typography.displayLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        desgloseDelCobro(consumo, propina)?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(Spacing.Space5))
+        AvoqadoBrandLoader(size = 72.dp)
+        Spacer(Modifier.height(Spacing.Space3))
+        Text(text = "Preparando la tarjeta…", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun PreparandoLaTarjetaPreview() {
+    AvoqadoTheme { PreparandoLaTarjeta(total = "82.23", consumo = "71.50", propina = "10.73") }
+}

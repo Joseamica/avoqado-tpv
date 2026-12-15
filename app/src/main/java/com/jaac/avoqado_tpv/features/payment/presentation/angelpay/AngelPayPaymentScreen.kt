@@ -68,6 +68,11 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.core.util.ForegroundRecoveryGate
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
+import com.jaac.avoqado_tpv.features.payment.presentation.CobroDeMesa
+import com.jaac.avoqado_tpv.features.payment.presentation.PreparandoLaTarjeta
+import com.jaac.avoqado_tpv.features.payment.presentation.SalirSolaSiNoHayNadaQueElegir
+import com.jaac.avoqado_tpv.features.payment.presentation.decidirSiSaleSola
+import com.jaac.avoqado_tpv.features.payment.presentation.rememberPuertaDelLector
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 import com.jaac.avoqado_tpv.features.payment.presentation.MerchantSelectionContent
 import com.jaac.avoqado_tpv.features.payment.presentation.ReviewScreen
@@ -114,6 +119,8 @@ fun AngelPayPaymentScreen(
     // 🪑 D9 (12-nov): la propina que el mesero escribió en Mesas (centavos). Se cobra sin volver a preguntarla; la
     // calificación sigue igual. Sólo la pone la costura de Mesas; null o ≤ 0 = el camino de siempre.
     propinaYaElegidaCents: Long? = null,
+    // 🪑 hz:d9cc7052:D2: el cobro viene de «Cobrar mesa». null = cualquier otro cobro, sin cambios.
+    cobroDeMesa: CobroDeMesa? = null,
     // 📡 POS→TPV terminal arbitration: set only when this charge was initiated by the POS over
     // Socket.IO (source "SOCKET" + the request id the caller long-polls on). Null for a normal
     // device-initiated charge. Passed straight to the VM so the terminal outcome reports back.
@@ -177,6 +184,10 @@ fun AngelPayPaymentScreen(
     // 🛑 Lo que el POS hizo con este cobro (canceló, o llegó tarde). Null = no hay nada que decir.
     val mensajeDelPos by viewModel.mensajeDelPos.collectAsStateWithLifecycle()
     val activeMerchantName = cachedMerchants.firstOrNull { it.id == activeAngelPayMerchantId }?.name
+
+    // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
+    val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
+    val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is AngelPayPaymentState.SelectingMerchant)
 
     // Toast for receipt send result
     val context = LocalContext.current
@@ -552,7 +563,8 @@ fun AngelPayPaymentScreen(
         when (state) {
             is AngelPayPaymentState.CollectingRating,
             is AngelPayPaymentState.CollectingTip,
-            is AngelPayPaymentState.SelectingMerchant -> if (!viewModel.goBackOneStep()) onNavigateBack()
+            is AngelPayPaymentState.SelectingMerchant ->
+                if (preparandoLaTarjeta) puerta.soltar() else if (!viewModel.goBackOneStep()) onNavigateBack()
             else -> {
                 viewModel.resetPayment()
                 onNavigateBack()
@@ -571,7 +583,9 @@ fun AngelPayPaymentScreen(
                             is AngelPayPaymentState.CollectingRating,
                             is AngelPayPaymentState.CollectingTip,
                             is AngelPayPaymentState.SelectingMerchant -> {
-                                if (!viewModel.goBackOneStep()) {
+                                if (preparandoLaTarjeta) {
+                                    puerta.soltar()  // 🪑 todavía no hay lector: queda «Método de Pago»
+                                } else if (!viewModel.goBackOneStep()) {
                                     onNavigateBack()
                                 }
                             }
@@ -721,7 +735,32 @@ fun AngelPayPaymentScreen(
                         inFlightSwitch = inFlightSwitch,
                         authState = authState,
                     )
-                    MerchantSelectionContent(
+                    val motivo = motivoSinPermiso ?: currentState.motivoSinTarjeta
+                    val conCripto = viewModel.showCryptoOption &&
+                        CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null
+                    val cuentaElegida = currentMerchant?.id
+                    // La cuenta de cobro puede moverse mientras se revisa la de la mesa: entonces no abre, se vuelve a tocar.
+                    val sigueIgual = {
+                        viewModel.state.value is AngelPayPaymentState.SelectingMerchant &&
+                            viewModel.currentMerchant.value?.id == cuentaElegida && !viewModel.selectionInProgress.value
+                    }
+                    SalirSolaSiNoHayNadaQueElegir(
+                        puerta = puerta,
+                        decision = decidirSiSaleSola(
+                            cuentas = visibleMerchants.size,
+                            reglaContestada = routing != null,
+                            conMeses = false,  // en la Nexgo los meses no se eligen aquí
+                            conCripto = conCripto,
+                            sinTarjeta = motivo != null || authState is AngelPayAuthState.AuthError,
+                            tarjetaEncendida = !bloqueo.tarjeta && currentMerchant != null && selector.elegidaPermitida,
+                        ),
+                        sigueValida = sigueIgual,
+                    ) {
+                        viewModel.startCardPayment()
+                    }
+                    if (preparandoLaTarjeta) {
+                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount)
+                    } else MerchantSelectionContent(
                         subtotalAmount = currentState.subtotal,
                         totalAmount = currentState.totalAmount,
                         tipAmount = currentState.tipAmount,
@@ -755,7 +794,7 @@ fun AngelPayPaymentScreen(
                         merchantSwitchingLoading = bloqueo.tarjeta,
                         cashSwitchingLoading = bloqueo.efectivo,
                         onSelectMerchant = { viewModel.selectMerchant(it) },
-                        onStartPayment = { viewModel.startCardPayment() },
+                        onStartPayment = { puerta.abrir(sigueIgual) { viewModel.startCardPayment() } },
                         onStartCashPayment = { viewModel.startCashPayment() },
                         onStartCryptoPayment = { viewModel.processCryptoPayment(currentState.totalAmount) },
                         onNavigateBack = null, // Back handled by Scaffold top bar
@@ -763,18 +802,17 @@ fun AngelPayPaymentScreen(
                         // cobra y registra por su cuenta, pero el servidor sólo cierra la solicitud con
                         // TARJETA (interino mientras el founder decide — ver [CobroRemotoDelPos]).
                         showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
-                        showCryptoOption = viewModel.showCryptoOption &&
-                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
+                        showCryptoOption = conCripto,
                         hideAccountSelector = selector.ocultarLista,
                         mostrarListaConUnaCuenta = !selector.ocultarLista,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
-                        routingBannerMessage = routingBanner,
+                        routingBannerMessage = puerta.aviso ?: routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta y cripto en gris con el motivo). Va
                         // directo a MerchantSelectionContent y NO por bloqueoDeMetodosDePago (AngelPayMetodosDePago.kt):
                         // ése es para operaciones de la sesión de AngelPay en vuelo y su efectivo sí se apaga; el motivo
                         // nunca apaga el efectivo. Hueco PREVIO, sin tocar: con authState Authenticating el efectivo
                         // también queda apagado (T26, 2026-05-19), aunque sea sin red.
-                        motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
+                        motivoSinTarjeta = motivo,
                         folio = folio,
                     )
                 }

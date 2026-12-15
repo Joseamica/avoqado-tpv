@@ -2193,6 +2193,8 @@ fun AppNavigation(
                 backStackEntry.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true
             }
 
+            val cobroDeMesa = rememberCobroDeMesa(navController, backStackEntry, pagoVm::yaSeIntentoCobrar)  // 🪑 hz:d9cc7052:D2
+
             PaymentScreen(
                 viewModel = pagoVm,
                 sesionCerrada = salidaAlPinPendiente != null,
@@ -2205,6 +2207,7 @@ fun AppNavigation(
                 externalRating = externalRating,
                 externalSkipReview = externalSkipReview,
                 propinaYaElegidaCents = propinaYaElegidaCents,  // 🪑 D9
+                cobroDeMesa = cobroDeMesa,
                 skipLocalOrderValidation = skipLocalOrderValidation,  // 📱 SERIALIZED SALE: Order exists only on backend
                 isPortabilidad = isPortabilidad,  // 📱 PORTABILIDAD: 1 vs 2 proof-of-sale photos
                 serialNumber = serialNumber,  // 📱 ICCID/serial for receipt
@@ -2427,8 +2430,12 @@ fun AppNavigation(
                         // own loadCheck() re-fetches the fresh remaining balance.
                         // D9 (encargo 49276c): también quita la cuenta y el «Cobrar mesa» VIEJOS de la pila; si no,
                         // «atrás» caía en el cobro viejo con el saldo de antes de la tarjeta (ver su KDoc).
-                        Timber.i("🪑 [Navigation] Mesas: volviendo a la cuenta de la mesa (orden %s)", continueOrderId)
-                        navController.volverALaCuentaDeLaMesa()
+                        // hz:d9cc7052:D2: si esta pantalla NUNCA intentó cobrar, «atrás» vuelve a «Cobrar mesa» con la propina escrita
+                        // (ella relee su saldo al volver al frente); tras un intento, a la cuenta, como siempre.
+                        if (cobroDeMesa?.salirSinCobrar() != true) {
+                            Timber.i("🪑 [Navigation] Mesas: volviendo a la cuenta de la mesa (orden %s)", continueOrderId)
+                            navController.volverALaCuentaDeLaMesa()
+                        }
                     } else if (cameFromCheckout) {
                         // D34 (Codex r1 #1 y r2 #1-#2): antes abría la orden en «Órdenes», que ya no existe. Se regresa a un Cobrar
                         // NUEVO y VACÍO, nunca al carrito de esta venta: este camino también lo toma «atrás» DESPUÉS de un cobro
@@ -3286,10 +3293,12 @@ fun AppNavigation(
 
             // D36: el MISMO ViewModel que usaría la pantalla (el de esta entrada): la navegación lee si alguna vez intentó cobrar.
             val angelVm: com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayPaymentViewModel = hiltViewModel()
+            val cobroDeMesa = rememberCobroDeMesa(navController, backStackEntry, angelVm::yaSeIntentoCobrar)  // 🪑 hz:d9cc7052:D2
             com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayPaymentScreen(
                 viewModel = angelVm,
                 // D36 (Codex r2 #7): sólo en una venta de Cobrar el atrás del sistema pasa por la misma salida que la flecha.
-                atrasDelSistemaComoLaFlecha = cameFromCheckout && folio == null,
+                // hz:d9cc7052:D2: y en una mesa: por ahí vuelve la propina escrita y se suelta «Preparando la tarjeta…».
+                atrasDelSistemaComoLaFlecha = (cameFromCheckout || cameFromTables) && folio == null,
                 initialAmount = initialAmount,
                 orderId = orderId,
                 orderNumber = orderNumber,
@@ -3300,6 +3309,7 @@ fun AppNavigation(
                 externalRating = externalRating,
                 externalSkipReview = externalSkipReview,
                 propinaYaElegidaCents = propinaYaElegidaCents,  // 🪑 D9
+                cobroDeMesa = cobroDeMesa,
                 paymentSource = paymentSource,
                 socketRequestId = socketRequestId,
                 soloEfectivo = soloEfectivo,
@@ -3315,7 +3325,7 @@ fun AppNavigation(
                     }
                     if (folio != null) {
                         volverALosFolios(navController, vigiaDeFolios, cobrado = false)
-                    } else {
+                    } else if (cobroDeMesa?.salirSinCobrar() != true) {
                         val popped = navController.safePopBackStack()
                         if (!popped) {
                             navController.safePopBackStack(NavRoute.Home.route, inclusive = false)

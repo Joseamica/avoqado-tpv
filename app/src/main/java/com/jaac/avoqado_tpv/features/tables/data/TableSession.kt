@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -115,9 +116,12 @@ class TableSession @Inject constructor() {
         )
     }
 
-    /** Refresca la `version` (CAS) tras una ronda/ack exitosos. */
+    /**
+     * Refresca la `version` (CAS) tras una ronda/ack exitosos. Sólo avanza (hz:80ad6cb1:D2, Codex c-r1 #4): una lectura que salió antes
+     * de una ronda y llega después no regresa la versión que la ronda ya confirmó (la siguiente ronda salía con la vieja: 409 propio).
+     */
     fun updateVersion(version: Int) {
-        _active.value = _active.value?.copy(version = version)
+        _active.update { a -> a?.takeIf { version > it.version }?.copy(version = version) ?: a }
     }
 
     /**

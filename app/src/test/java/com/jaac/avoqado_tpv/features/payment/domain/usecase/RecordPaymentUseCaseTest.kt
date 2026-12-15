@@ -406,6 +406,44 @@ class RecordPaymentUseCaseTest {
         coVerify(exactly = 0) { fastRecorder.recordPayment(any(), any(), any(), any()) }
     }
 
+    /**
+     * hz:80ad6cb1:D2 (Codex c-plan-b #2): el efectivo de la pantalla de tarjeta se ve en la cola hasta que su transacción termina; mientras
+     * tanto Mesas lo cuenta como escritura en curso de SU cuenta (la «Tarjeta» de esa mesa espera).
+     */
+    @Test
+    fun `D2 el efectivo cuenta como escritura en curso de su cuenta hasta que termina la transaccion`() = runTest {
+        val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
+        val shift = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture()
+        var esperaDeSuMesa: Boolean? = null
+        var esperaDeOtraMesa: Boolean? = null
+        coEvery { shift.guardarNuevaObligacionDeCaja<Any?>(any(), any(), any(), any()) } coAnswers {
+            val guardado = arg<suspend (com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging) -> Any?>(3)
+                .invoke(com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging())
+            // La fila ya se escribió, pero la transacción todavía no termina.
+            esperaDeSuMesa = reloj.esperarEscrituras(setOf("FULLTEST-order"), topeMs = 0)
+            esperaDeOtraMesa = reloj.esperarEscrituras(setOf("otra-mesa"), topeMs = 0)
+            guardado
+        }
+        stubClaim()
+        coEvery { orderRecorder.recordPayment(any(), any(), any(), any()) } returns Result.success(receipt)
+        // Codex c-r4 #1: por el MISMO proveedor que usa la app (antes la app lo armaba sin el reloj y sólo la prueba se lo pasaba).
+        val conReloj = com.jaac.avoqado_tpv.core.di.PaymentModule.provideRecordPaymentUseCase(
+            fastPaymentRecorder = fastRecorder, orderPaymentRecorder = orderRecorder, paymentQueueRepository = queue,
+            shiftRepository = shift, actionableSales = mockk(relaxed = true),
+            conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager(), reloj = reloj,
+        )
+        val context = PaymentContext.OrderPayment(
+            venueId = "FULLTEST-venue", staffId = "FULLTEST-staff", orderId = "FULLTEST-order", amount = BigDecimal("50.00"),
+            merchantAccountId = null, idempotencyKey = "de9d91c6-13fc-40e8-8044-27e129096ca9",
+        )
+
+        conReloj(context, CardDetails.CASH, authorization, reference)
+
+        assertThat(esperaDeSuMesa).isFalse()
+        assertThat(esperaDeOtraMesa).isTrue()
+        assertThat(reloj.esperarEscrituras(setOf("FULLTEST-order"), topeMs = 0)).isTrue()
+    }
+
     @Test
     fun `P1 fallo permanente suelta el claim propio sin borrar ni acreditar el pago`() = runTest {
         stubClaim()

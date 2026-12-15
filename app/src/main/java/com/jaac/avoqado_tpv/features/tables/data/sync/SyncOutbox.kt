@@ -76,6 +76,8 @@ class SyncOutbox @Inject constructor(
     private val secureStorage: SecureStorage,
     private val shiftRepository: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository,
     private val shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate? = null,
+    /** hz:80ad6cb1:D2 (paso C): [enqueue] cuenta su escritura y [persistTerminalAck] marca lo que sale ([RelojDeLaCola]). */
+    val reloj: RelojDeLaCola = RelojDeLaCola(),
 ) {
     private val replayMutex = Mutex()
     private val gson = Gson()
@@ -85,9 +87,9 @@ class SyncOutbox @Inject constructor(
      * KDoc de la clase. `"UNKNOWN-DEVICE"` solo puede ocurrir si Mesas se usa
      * antes de que la terminal se active (no debería pasar: abrir/operar una mesa
      * ya requiere sesión de venue), pero un fallback explícito es preferible a un
-     * NPE en medio de una ronda.
+     * NPE en medio de una ronda. hz:80ad6cb1:D2 (Codex c-r4 #5): es la que el SERVIDOR guarda como el aparato de una ronda tardía.
      */
-    private val deviceId: String
+    val deviceId: String
         get() = secureStorage.getSerialNumber() ?: "UNKNOWN-DEVICE"
 
     /**
@@ -125,17 +127,27 @@ class SyncOutbox @Inject constructor(
             type = type,
             payloadJson = gson.toJson(payload),
         )
-        val seq = withContext(NonCancellable + Dispatchers.IO) {
-            if (type == SyncIntentTypes.PAY_CASH) {
-                shiftRepository.guardarNuevaObligacionDeCaja(venueId) { belonging ->
-                    dao.insertWithSeq(entity.copy(shiftMembership = belonging.kind, localShiftSessionId = belonging.localSessionId,
-                        cashDrawerSessionId = belonging.cashDrawerSessionId))
-                }
-            } else dao.insertWithSeq(entity)
+        // hz:80ad6cb1:D2 (paso C, Codex c-r3 #1): quien va a cobrar espera a que termine esta escritura antes de revisar la cola.
+        val seq = reloj.escribiendo(cuentasDe(payload)) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (type == SyncIntentTypes.PAY_CASH) {
+                    shiftRepository.guardarNuevaObligacionDeCaja(venueId) { belonging ->
+                        dao.insertWithSeq(entity.copy(shiftMembership = belonging.kind, localShiftSessionId = belonging.localSessionId,
+                            cashDrawerSessionId = belonging.cashDrawerSessionId))
+                    }
+                } else dao.insertWithSeq(entity)
+            }
         }
         Timber.i("📥 [Tables] Encolado %s seq=%d id=%s venue=%s", type, seq, id, venueId)
         return id
     }
+
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención (`orderId`/`localOrderId`); `null` si ninguna. */
+    private fun cuentasDe(payload: JsonObject): Set<String>? =
+        listOf("orderId", "localOrderId")
+            .mapNotNull { campo -> payload.get(campo)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank) }
+            .toSet()
+            .ifEmpty { null }
 
     /**
      * Descarta un intent PENDING que [enqueue] escribió por adelantado
@@ -224,6 +236,8 @@ class SyncOutbox @Inject constructor(
         intentId: String, status: String, errorCode: String?, message: String?, resultJson: String?,
         vigia: VigiaDelIntent? = null,
     ): Guardado = try {
+        // hz:80ad6cb1:D2 (paso C): la marca va ANTES del acuse: quien vea la fila ya confirmada ya ve su marca.
+        reloj.alSalir(intentId)
         if (dao.resolve(intentId, status, errorCode, message, resultJson) == 1) Guardado.SI else Guardado.YA_NO_ESTABA
     } catch (e: CancellationException) {
         throw e
@@ -568,6 +582,9 @@ class SyncOutbox @Inject constructor(
     /** D86: las aperturas ya confirmadas que mencionan [cuenta] (para promover una sesión cuyo ACK llegó por otro camino). */
     suspend fun aperturasConfirmadasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.aperturasConfirmadasQueMencionan(venueId, cuenta) }
+
+    /** hz:80ad6cb1:D2: una fila de la cola de [venueId] como está ahora (`null` si ya no existe). */
+    suspend fun leer(venueId: String, id: String): SyncIntentEntity? = withContext(Dispatchers.IO) { dao.leer(venueId, id) }
 
     /** D86 (Codex r7): un aviso por cada escritura de la cola de [venueId] (ver [SyncIntentDao.observarCambios]). */
     fun observarCambios(venueId: String): kotlinx.coroutines.flow.Flow<Int> = dao.observarCambios(venueId)

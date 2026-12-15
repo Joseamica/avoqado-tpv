@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.payment.domain.model.SyncStatus
 import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
+import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -37,8 +38,17 @@ import javax.inject.Inject
  * ```
  */
 class PaymentQueueRepositoryImpl @Inject constructor(
-    private val pendingPaymentDao: PendingPaymentDao
+    private val pendingPaymentDao: PendingPaymentDao,
+    /**
+     * hz:80ad6cb1:D2 (paso C): el mismo reloj que la cola de Mesas. El efectivo de la pantalla de tarjeta (respaldo o «Método de Pago»)
+     * de una mesa entra aquí: su escritura se cuenta (la tarjeta de Mesas espera a que termine) y lo que sale se marca (el renglón
+     * «Efectivo por confirmar» lo cuenta).
+     */
+    private val reloj: RelojDeLaCola = RelojDeLaCola(),
 ) : PaymentQueueRepository {
+
+    /** La fila [queueId] sale de la cola: la marca va ANTES de escribirlo. */
+    private fun marcarSalida(queueId: Long) = reloj.alSalir(RelojDeLaCola.idDePago(queueId))
 
     override suspend fun enqueue(payment: QueuedPayment): Result<Unit> = withContext(Dispatchers.IO) {
         try {
@@ -61,8 +71,10 @@ class PaymentQueueRepositoryImpl @Inject constructor(
             // duplicados que sigue (findByReference, cuando hay choque de índice) es una
             // LECTURA sobre una fila que, de existir, ya quedó a salvo por un intento
             // anterior — no protege dinero nuevo y no necesita el escudo.
-            val id = withContext(NonCancellable + Dispatchers.IO) {
-                pendingPaymentDao.insert(entity)
+            val id = reloj.escribiendo(entity.orderId?.takeIf(String::isNotBlank)?.let(::setOf)) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    pendingPaymentDao.insert(entity)
+                }
             }
 
             if (id > 0) {
@@ -157,7 +169,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
                     claimToken = token,
                     claimedAt = now,
                 )
-                val id = pendingPaymentDao.insert(entity)
+                val id = reloj.escribiendo(entity.orderId?.takeIf(String::isNotBlank)?.let(::setOf)) { pendingPaymentDao.insert(entity) }
                 check(id > 0) { "El pago ya está guardado; no se enviará otra vez desde esta pantalla" }
                 Result.success(entity.copy(id = id).toQueuedPayment())
             } catch (e: Exception) {
@@ -178,6 +190,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
 
     override suspend fun markSynced(queueId: Long, token: String): Int = withContext(Dispatchers.IO) {
         try {
+            marcarSalida(queueId)
             val affected = pendingPaymentDao.markSynced(queueId, token)
             if (affected > 0) {
                 Timber.i("✅ [Payment Queue] Payment marked as synced | queueId=$queueId")
@@ -273,6 +286,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
     override suspend fun markPermanentlyFailed(queueId: Long, token: String, error: String): Int =
         withContext(Dispatchers.IO) {
             try {
+                marcarSalida(queueId)
                 val affected = pendingPaymentDao.markPermanentlyFailed(queueId, token, error)
                 if (affected > 0) {
                     Timber.i("🚫 [Payment Queue] Payment marked as permanently failed | queueId=$queueId")

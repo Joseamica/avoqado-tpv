@@ -29,9 +29,9 @@ import com.pax.jemv.clcommon.ByteArray as PaxBytes
  * La medición de chip de la app de laboratorio (26-nov) vive aparte, en `motorlab/src/main` (esta carpeta también la compila
  * :app, que no la conoce), y sólo le pide a esta clase [iniciar], [venta] y la antena.
  *
- * Privacidad: en una `debug` (sin R8) las bibliotecas de PAX y de Blumon sí escriben datos de la tarjeta
- * (`ClssPayWaveProcess.getTlv`, `ClssPayPassProcess.getTlv`, `DeviceImplNeptune.iccCommand`, con `LogUtils.IS_DEBUG` fijo en
- * `true`): la lectura seca no descarga el registro del aparato y lo borra al terminar.
+ * Privacidad: las bibliotecas de PAX traen su registro Java apagado (`LogUtils.IS_DEBUG = false`, lo vigila `PrivacidadTest`), pero
+ * lo que escriben lo nativo y el AAR de Blumon no se ha medido: el registro del aparato nunca se descarga y se borra antes y
+ * después de cada sesión.
  */
 internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
 

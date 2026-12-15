@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
@@ -12,6 +13,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.avoqado.motorlab.AppDelLaboratorio
 import com.avoqado.motorlab.Laboratorio
+import com.avoqado.motorlab.ModoDeCierre
+import com.avoqado.motorlab.ModoDeSondeo
 import com.avoqado.motorlab.Orden
 import com.avoqado.motorlab.centavosDe
 import com.avoqado.motorlab.momentosDePintar
@@ -22,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
@@ -40,6 +44,8 @@ class MainActivity : Activity() {
     private lateinit var cabeza: TextView
     private lateinit var lecturaSeca: Button
     private lateinit var resultado: TextView
+    private lateinit var medicion: TextView
+    private lateinit var avisoDeNip: TextView
     private lateinit var cobrar: Button
     private lateinit var folios: TextView
 
@@ -51,6 +57,43 @@ class MainActivity : Activity() {
         cabeza = TextView(this)
         lecturaSeca = boton("Lectura seca de \$25.50") { lab.orden(Orden.LecturaSeca) }
         resultado = TextView(this)
+        // La medición de chip (26-nov): sin dinero y sin red. Sondeo, cierre y espera del banco se eligen tocando su botón; el texto dice el elegido.
+        // Arriba del botón, la regla de privacidad: las bibliotecas de PAX traen su registro Java apagado (`LogUtils.IS_DEBUG = false`,
+        // lo vigila `PrivacidadTest`); lo que escribe lo nativo no se ha medido, por eso la precaución con el registro del aparato.
+        val reglaDelChip = TextView(this).apply {
+            text = "Medir chip: sin dinero y sin red. El NIP se teclea sólo en el teclado de la terminal; la app nunca lo ve. Por " +
+                "precaución, logcat -c antes y después de cada sesión, y el registro del aparato nunca se descarga."
+        }
+        val sondeo = Button(this).apply {
+            text = "Sondeo: ${sondeoElegido.texto}"
+            setOnClickListener {
+                sondeoElegido = ModoDeSondeo.entries[(sondeoElegido.ordinal + 1) % ModoDeSondeo.entries.size]
+                text = "Sondeo: ${sondeoElegido.texto}"
+            }
+        }
+        val cierre = Button(this).apply {
+            text = "Cierre: ${cierreElegido.texto}"
+            setOnClickListener {
+                cierreElegido = ModoDeCierre.entries[(cierreElegido.ordinal + 1) % ModoDeCierre.entries.size]
+                text = "Cierre: ${cierreElegido.texto}"
+            }
+        }
+        val espera = Button(this).apply {
+            text = "Espera del banco: ${esperaElegida / 1000} s"
+            setOnClickListener {
+                esperaElegida = if (esperaElegida == 0L) ESPERA_DEL_BANCO_MS else 0L
+                text = "Espera del banco: ${esperaElegida / 1000} s"
+            }
+        }
+        val medir = boton("Medir chip (sin dinero)") { app.medidor.medir(sondeoElegido, cierreElegido, esperaElegida) }
+        val cancelarMedicion = boton("Cancelar medición") { app.medidor.cancelar() }
+        // En grande, sólo mientras el kernel captura el NIP fuera de línea en el teclado seguro (la app no ve los dígitos).
+        avisoDeNip = TextView(this).apply {
+            textSize = 28f
+            setTypeface(typeface, Typeface.BOLD)
+            visibility = View.GONE
+        }
+        medicion = TextView(this)
         val serie = oculto("Serie de Blumon", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val posId = oculto("posId", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         val fisica = oculto("Serie física (vacía: la misma)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
@@ -77,7 +120,10 @@ class MainActivity : Activity() {
         val columna = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
-            listOf(cabeza, lecturaSeca, resultado, serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios).forEach { addView(it) }
+            listOf(
+                cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, espera, medir, cancelarMedicion, avisoDeNip, medicion,
+                serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios,
+            ).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(columna) })
         pintar() // este hilo ES el carril: el primer cuadro ya trae el estado vigente, no una pantalla vacía con «Cobrar» encendido
@@ -95,7 +141,8 @@ class MainActivity : Activity() {
         lab.releer()
         pintor = CoroutineScope(Dispatchers.Default).launch {
             val latido = flow { while (true) { delay(1_000); lab.releer(); emit(Unit) } }
-            momentosDePintar(lab.situacion, lab.folios, latido).collect { runOnUiThread { if (!isDestroyed) pintar() } }
+            momentosDePintar(lab.situacion, merge(lab.folios, app.medidor.texto, app.medidor.avisoDeNip), latido)
+                .collect { runOnUiThread { if (!isDestroyed) pintar() } }
         }
     }
 
@@ -110,6 +157,10 @@ class MainActivity : Activity() {
         val s = lab.situacion.value
         cabeza.ponSiCambia("Pantalla n.º $pantalla\n${app.cabecera()}\n${textoDeLaSituacion(s)}")
         resultado.ponSiCambia(s.lecturaSeca ?: "Lectura seca: sin tocar")
+        val nip = app.medidor.avisoDeNip.value
+        avisoDeNip.ponSiCambia(nip.orEmpty())
+        avisoDeNip.visibility = if (nip == null) View.GONE else View.VISIBLE
+        medicion.ponSiCambia(app.medidor.texto.value)
         cobrar.isEnabled = porQueNoCobra(s) == null
         lecturaSeca.isEnabled = s.trabajo == null
         folios.ponSiCambia(lab.folios.value)
@@ -144,5 +195,13 @@ class MainActivity : Activity() {
     private companion object {
         /** Cuántas veces se creó la pantalla en este proceso (sólo en el hilo de la pantalla): «Pantalla n.º». */
         var pantallas = 0
+
+        /** Los modos elegidos de la medición de chip (sólo en el hilo de la pantalla): recrearla no los pierde. */
+        var sondeoElegido = ModoDeSondeo.CHIP
+        var cierreElegido = ModoDeCierre.BANCO_NO_CONTESTO
+        var esperaElegida = 0L
+
+        /** Lo que se simula que tarda el banco en contestar cuando se elige la espera (0 s o esto). */
+        const val ESPERA_DEL_BANCO_MS = 15_000L
     }
 }

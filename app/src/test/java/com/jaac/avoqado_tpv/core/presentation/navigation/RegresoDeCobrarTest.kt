@@ -89,10 +89,12 @@ class RegresoDeCobrarTest {
         assertThat(gate).doesNotContain("alRegresarSinCobrar")
     }
 
+    /** hz:d9cc7052:D2: también en un cobro de mesa: por la flecha vuelve la propina que escribió el mesero. Los demás flujos, como siempre. */
     @Test
-    fun `D36 Nexgo el atras del SISTEMA pasa por la misma salida que la flecha, SOLO en una venta de Cobrar (Codex r1 #5 y r2 #7)`() {
+    fun `D36 Nexgo el atras del SISTEMA pasa por la misma salida que la flecha, SOLO en Cobrar y en Mesas (Codex r1 #5 y r2 #7)`() {
         val nexgo = navegacion.substring(navegacion.indexOf("composable(NavRoute.AngelPayPayment.route)"))
-        assertThat(nexgo.substringBefore("onNavigateBack = {")).contains("atrasDelSistemaComoLaFlecha = cameFromCheckout && folio == null,")
+        assertThat(nexgo.substringBefore("onNavigateBack = {"))
+            .contains("atrasDelSistemaComoLaFlecha = (cameFromCheckout || cameFromTables) && folio == null,")
         val pantalla = File(
             "src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/angelpay/AngelPayPaymentScreen.kt",
         ).readText()

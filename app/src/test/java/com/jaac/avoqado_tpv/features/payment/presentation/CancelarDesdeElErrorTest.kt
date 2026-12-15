@@ -53,6 +53,7 @@ class CancelarDesdeElErrorTest {
             .lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("//") }.joinToString("\n")
         val esperado = listOf(
             "onCancel = {",
+            "puerta.soltar()", // hz:d9cc7052:D2: antes de decidir, acaba un «Reintentar» de mesa que siga revisando; no cambia a dónde va
             "if (cancelarDesdeElErrorVuelveAMetodos(",
             "currentState,",
             "esReembolso = isRefundMode,",

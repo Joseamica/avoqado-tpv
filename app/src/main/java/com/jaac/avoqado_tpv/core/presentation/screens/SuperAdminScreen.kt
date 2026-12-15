@@ -304,7 +304,7 @@ private fun SuperAdminScreenContent(
 
                 // 🎛️ Venue Modules Section
                 item {
-                    SectionHeader(title = "Venue Modules")
+                    SectionHeader(title = "Módulos de la sucursal")
                 }
 
                 item {

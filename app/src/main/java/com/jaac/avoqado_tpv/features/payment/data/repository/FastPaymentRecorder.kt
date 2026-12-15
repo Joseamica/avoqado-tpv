@@ -182,7 +182,7 @@ class FastPaymentRecorder @Inject constructor(
                     Result.failure(
                         BackendHttpException(
                             statusCode = response.code(),
-                            message = "Venue no encontrado. Verifica tu configuración."
+                            message = "Sucursal no encontrada. Verifica tu configuración."
                         )
                     )
                 }

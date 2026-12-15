@@ -108,6 +108,10 @@ internal val TAGS_QUE_SE_ENSENAN = listOf(0x9F34, 0x95, 0x9B, 0x9F33, 0x9F27, 0x
 /** Lo que la pantalla enseña en grande mientras el kernel captura el NIP fuera de línea. */
 internal const val TECLEA_TU_NIP = "TECLEA TU NIP EN EL TECLADO DE LA TERMINAL"
 
+/** El aviso de «Medir» rechazado mientras el Cancelar anterior no regresa; se quita cuando regresa. */
+private const val CANCELAR_SIN_REGRESAR =
+    "no se acepta «Medir»: el «Cancelar» de la medición anterior no ha regresado; si no regresa, fuerza el cierre de la app y ábrela"
+
 private const val IMPORTE_DE_MEDICION = 2_550L // el de la lectura seca; no cobra
 private const val REAPERTURA_MS = 500L
 private const val CADA_RETIRO_MS = 200L
@@ -223,6 +227,9 @@ internal class Medicion(
 
     /** El último aviso de NIP (ms desde el toque): el aviso y el tope de la llamada en curso se cuentan desde ahí. */
     var ultimoNipA: Long? = null
+
+    /** La tarjeta pidió un NIP fuera de línea en esta medición, aunque la medición no lo haya pedido en el teclado. */
+    var tarjetaPidioNip = false
     var nativa: Llamada? = null
 
     @Volatile var cancelada = false
@@ -332,21 +339,28 @@ private fun tiempo(l: Llamada, t: Long, tope: Long, nip: Boolean = false): Strin
 
 private fun textoDelKernel(k: Kernel) = "código ${k.codigo} · ${k.resultado ?: "—"} · CVM ${k.cvm ?: "—"}"
 
-/** Cada tag de [TAGS_QUE_SE_ENSENAN] en hex, en su orden, y lo que dicen 9F34 y 95 del NIP ([nipPedido]: el oyente lo anotó). */
+/** Cada tag de [TAGS_QUE_SE_ENSENAN] en hex, en su orden, y lo que dicen 9F34 y 95 del NIP ([nipPedido]: la tarjeta lo pidió). */
 private fun textoDeLosCodigos(tags: Map<Int, ByteArray?>, nipPedido: Boolean) =
     tags.entries.joinToString(" · ") { (tag, valor) -> "%X".format(tag) + " " + hex(valor) } +
         " · veredicto del NIP: ${veredictoDelNip(tags[0x9F34], tags[0x95], nipPedido)}"
 
-/** [cierre] = con el que de verdad se cerró (tras Cancelar, «banco no contestó» aunque se hubiera elegido otro). */
+/**
+ * [cierre] = con el que de verdad se cerró (tras Cancelar, «banco no contestó» aunque se hubiera elegido otro). Si
+ * `EMVCompleteTrans` falló no se enseña resultado ni criptograma: el SDK le pone «rechazada» a cualquier retorno ≠ 0.
+ */
 private fun textoDeLaSegunda(c: Completado, cierre: ModoDeCierre): String {
     val el91 = when (c.entrego91) {
         null -> if (cierre == ModoDeCierre.RECHAZO_DE_MENTIRA) "no hay (el rechazo no lo trae)" else "no hay (banco no contestó)"
-        true -> "cargado al kernel"
+        true -> if (c.cargasFallidas.any { it.startsWith("91 ") }) "no se pudo cargar al kernel" else "cargado al kernel"
         false -> "no se entregó (el SDK lo omite: ni el AIP ni el CDOL2 lo piden)"
     }
     val fallidas = if (c.cargasFallidas.isEmpty()) "" else " · EMVSetTLVData falló: " + c.cargasFallidas.joinToString()
-    return "retorno nativo ${c.retNativo} · código ${c.kernel.codigo} · ${c.kernel.resultado ?: "—"} · " +
-        "AC ${c.ac ?: "— (la llamada falló: no hay criptograma que valga)"} · 91: $el91$fallidas"
+    val desenlace = if (c.retNativo == RetCode.EMV_OK) {
+        "código ${c.kernel.codigo} · ${c.kernel.resultado ?: "—"} · AC ${c.ac ?: "—"}"
+    } else {
+        "la llamada falló: no hay resultado ni criptograma que valgan"
+    }
+    return "retorno nativo ${c.retNativo} · $desenlace · 91: $el91$fallidas"
 }
 
 private fun falla(t: Throwable) = "falló (${t.javaClass.simpleName})" // sólo la clase: el mensaje puede traer la tarjeta
@@ -354,8 +368,9 @@ private fun falla(t: Throwable) = "falló (${t.javaClass.simpleName})" // sólo 
 /**
  * El oyente del kernel de contacto: anota cuándo confirmó la tarjeta y cada vez que pide el NIP, y avisa con [alPedirNip]. Nunca
  * salta el NIP: fuera de línea contesta `EMV_OK` para que el kernel lo pida en el teclado seguro de la terminal; en línea no se
- * puede (no hay banco), así que termina la lectura con `EMV_USER_CANCEL` y lo anota. Si ya se tocó «Cancelar medición», tampoco
- * lo pide: `EMV_USER_CANCEL`, sin aviso y sin marcar el NIP como pedido.
+ * puede (no hay banco), así que termina la lectura con `EMV_USER_CANCEL` y lo anota. Si ya se tocó «Cancelar medición» o la
+ * medición ya dejó de esperar una llamada, tampoco lo pide: `EMV_USER_CANCEL`, sin aviso y sin marcar el NIP como pedido (sólo
+ * [Medicion.tarjetaPidioNip], para el veredicto).
  */
 internal class OyenteDeMedicion(
     private val m: Medicion,
@@ -369,11 +384,21 @@ internal class OyenteDeMedicion(
         return RetCode.EMV_OK
     }
 
-    /** Nunca mira [pinData] (en modo PCI la app no ve dígitos): sólo si es en línea y los intentos que quedan. */
+    /**
+     * Nunca mira [pinData] (en modo PCI la app no ve dígitos): sólo si es en línea y los intentos que quedan. Decide bajo el candado
+     * de la medición, el mismo con el que la medición decide abandonar una llamada: o el NIP se anota primero, o el abandono.
+     * Un Cancelar que llega después de esta comprobación ya es «Cancelar con el NIP pedido»: lo atiende el `cancelInput` de `cancelar()`.
+     */
     override fun onCardHolderPwd(bOnlinePin: Boolean, leftTimes: Int, pinData: ByteArray?): Int {
         synchronized(m) {
-            if (m.cancelada) {
-                m.nip += "no se pidió: ya se había tocado Cancelar (intentos $leftTimes) a los ${m.ms(ahora())} ms"
+            if (!bOnlinePin) m.tarjetaPidioNip = true
+            val porQueNo = when {
+                m.cancelada -> "ya se había tocado Cancelar"
+                m.llamadas.any { it.abandonada } -> "la medición ya había dejado de esperar"
+                else -> null
+            }
+            if (porQueNo != null) {
+                m.nip += "no se pidió: $porQueNo (intentos $leftTimes) a los ${m.ms(ahora())} ms"
                 return RetCode.EMV_USER_CANCEL
             }
             val ms = m.ms(ahora())
@@ -434,9 +459,7 @@ internal class MedidorDeChip(
         if (!corriendo.compareAndSet(false, true)) return avisar("no se acepta «Medir»: hay una medición en curso")
         if (cancelesVivos.get() > 0) {
             corriendo.set(false)
-            return avisar(
-                "no se acepta «Medir»: el «Cancelar» de la medición anterior no ha regresado; si no regresa, fuerza el cierre de la app y ábrela",
-            )
+            return avisar(CANCELAR_SIN_REGRESAR)
         }
         thread(isDaemon = true, name = "motorlab-medidor") {
             try {
@@ -478,6 +501,7 @@ internal class MedidorDeChip(
                 synchronized(m) { m.stopPolling = sondeo }
             } finally {
                 cancelesVivos.decrementAndGet() // antes de publicar: cuando la pantalla dice que regresó, «Medir» ya se acepta
+                if (avisoDeLaPantalla == CANCELAR_SIN_REGRESAR) avisoDeLaPantalla = null // ya regresó: el aviso ya no es cierto
             }
             publicar()
         }
@@ -550,8 +574,8 @@ internal class MedidorDeChip(
         } ?: return false
         val k = primera.getOrNull()
         if (k != null) { // con cualquier código: un NIP que vence o se cancela también deja su 9F34, 95 y 9F17
-            // `describir` corre en `anotar`, bajo el candado de la medición: ahí ya es seguro leer `nipPedidoA`.
-            llamada(m, Paso.CODIGOS, { textoDeLosCodigos(it, m.nipPedidoA != null) }) {
+            // `describir` corre en `anotar`, bajo el candado de la medición: ahí ya es seguro leer `tarjetaPidioNip`.
+            llamada(m, Paso.CODIGOS, { textoDeLosCodigos(it, m.tarjetaPidioNip) }) {
                 TAGS_QUE_SE_ENSENAN.associateWith(chip::tagDelChip)
             } ?: return false
             val pideEnLinea = k.codigo == RetCode.EMV_OK && k.resultado == TransResultEnum.RESULT_REQ_ONLINE
@@ -561,6 +585,8 @@ internal class MedidorDeChip(
                 val elegido = if (m.esperaDelBancoMs > 0) esperarAlBanco(m) ?: return false else m.cierre
                 llamada(m, Paso.SEGUNDA, { (c, usado) -> textoDeLaSegunda(c, usado) }) {
                     // En el hilo del kernel, justo antes de completar: también cuenta un Cancelar que llegó después de la espera.
+                    // Decidir aquí ES entrar a la segunda generación: un Cancelar posterior es «Cancelar durante la segunda
+                    // generación», y la línea «Cancelar: …» de la pantalla lo dice.
                     antesDeCompletar()
                     val usado = if (m.cancelada && elegido != ModoDeCierre.BANCO_NO_CONTESTO) {
                         nota(m, "Cancelar llegó antes de la segunda generación: se cierra con «${ModoDeCierre.BANCO_NO_CONTESTO.texto}»")
@@ -669,7 +695,13 @@ internal class MedidorDeChip(
         publicar()
         var avisado = false
         while (true) {
-            val pasado = synchronized(m) { m.ms(ahora()) - maxOf(l.desde, m.ultimoNipA ?: l.desde) }
+            // Leer el plazo y abandonar, bajo el candado con el que el oyente anota un NIP: si lo acaba de anotar, ya no está
+            // vencido y se sigue esperando; si se abandona primero, el oyente ya no pide el NIP ni pone el aviso.
+            val pasado = synchronized(m) {
+                val p = m.ms(ahora()) - maxOf(l.desde, m.ultimoNipA ?: l.desde)
+                if (p >= maxOf(tope, avisoMs)) m.llamadas.filter { it.hasta == null }.forEach { it.abandonada = true }
+                p
+            }
             if (pasado >= maxOf(tope, avisoMs)) break
             if (!avisado && pasado >= avisoMs) {
                 avisado = true
@@ -681,8 +713,7 @@ internal class MedidorDeChip(
                 return r
             }
         }
-        synchronized(m) { m.llamadas.filter { it.hasta == null }.forEach { it.abandonada = true } }
-        _avisoDeNip.value = null // la medición ya no espera el teclado
+        _avisoDeNip.value = null // ya abandonada: la medición ya no espera el teclado
         publicar()
         return null
     }

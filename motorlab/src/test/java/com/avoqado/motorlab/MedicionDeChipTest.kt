@@ -732,7 +732,8 @@ class MedicionDeChipTest {
         )
         assertEquals(chip.llamadas.toString(), antes, sondeos())
         nip.countDown()
-        medidor.espera("stopPolling no se llamó: el lector ya no era de esta medición")
+        val regreso = medidor.espera("stopPolling no se llamó: el lector ya no era de esta medición")
+        assertFalse("R3: el aviso se quita cuando el Cancelar regresa:\n$regreso", "no ha regresado" in regreso)
         medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
         val b = medidor.espera("Medición n.º 2", "lector suelto")
         assertTrue(b, sondeos() > antes)
@@ -798,13 +799,53 @@ class MedicionDeChipTest {
         val t = medir(ModoDeCierre.BANCO_NO_CONTESTO, fallo)
         assertTrue(
             t,
-            "Segunda generación (paso completo): retorno nativo -11 · código -11 · RESULT_ONLINE_CARD_DENIED · " +
-                "AC — (la llamada falló: no hay criptograma que valga) · 91: no hay (banco no contestó) · " in t,
+            "Segunda generación (paso completo): retorno nativo -11 · la llamada falló: no hay resultado ni criptograma que valgan · " +
+                "91: no hay (banco no contestó) · " in t,
         )
+        // R2: un cierre fallido no acredita un rechazo de la tarjeta ni un criptograma.
+        assertFalse(t, "RESULT_ONLINE_CARD_DENIED" in t)
+        val segunda = t.lines().first { it.startsWith("Segunda generación (paso completo):") }
+        assertFalse(segunda, "AC " in segunda)
         val carga = medir(ModoDeCierre.APROBADO_DE_MENTIRA, completadoDe(0, ACType.AC_TC, true, listOf("8A (código -5)")))
         assertTrue(
             carga,
             "retorno nativo 0 · código 0 · RESULT_ONLINE_APPROVED · AC TC · 91: cargado al kernel · EMVSetTLVData falló: 8A (código -5) · " in carga,
         )
+        // R5: el 91 que no se pudo cargar no dice «cargado».
+        val sin91 = medir(ModoDeCierre.APROBADO_DE_MENTIRA, completadoDe(0, ACType.AC_TC, true, listOf("91 (código -6)")))
+        assertTrue(sin91, "91: no se pudo cargar al kernel · EMVSetTLVData falló: 91 (código -6) · " in sin91)
+        assertFalse(sin91, "91: cargado al kernel" in sin91)
+    }
+
+    @Test fun `R1 el oyente no pide el NIP si la medicion ya dejo de esperar una llamada`() {
+        val m = Medicion(1, ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO, t0 = 1_000, tope = 120_000)
+        m.llamadas += Llamada(Paso.PRIMERA, 0, 10_000).apply { abandonada = true }
+        val avisos = mutableListOf<Pair<Boolean, Int>>()
+        val oyente = OyenteDeMedicion(m, { 4_500L }) { fueraDeLinea, intentos -> avisos += fueraDeLinea to intentos }
+        assertEquals(RetCode.EMV_USER_CANCEL, oyente.onCardHolderPwd(false, 3, byteArrayOf(0)))
+        assertEquals("sin el aviso grande", emptyList<Pair<Boolean, Int>>(), avisos)
+        assertNull(m.nipPedidoA)
+        assertNull("tampoco reinicia el reloj del vigilante", m.ultimoNipA)
+        assertTrue("R4: la tarjeta sí lo pidió", m.tarjetaPidioNip)
+        assertEquals(listOf("no se pidió: la medición ya había dejado de esperar (intentos 3) a los 3500 ms"), m.nip)
+    }
+
+    @Test fun `R4 el veredicto sabe que la tarjeta pidio el NIP aunque la medicion lo haya cancelado`() {
+        lateinit var medidor: MedidorDeChip
+        val chip = ChipDeMentira().apply {
+            tags = mapOf(0x9F34 to byteArrayOf(0x1E, 0x03, 0x00), 0x95 to ByteArray(5)) // el kernel terminó en firma
+            alLeer = { o ->
+                o.showConfirmCard()
+                medidor.cancelar() // Cancelar llega antes de que la tarjeta pida el NIP
+                o.onCardHolderPwd(false, 3, byteArrayOf(0))
+                Kernel(null, RetCode.EMV_USER_CANCEL, null, null)
+            }
+        }
+        medidor = MedidorDeChip(chip, lector, ::reloj)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        val t = medidor.espera("lector suelto")
+        assertTrue(t, "no se pidió: ya se había tocado Cancelar (intentos 3)" in t)
+        assertTrue(t, "· veredicto del NIP: DESCONOCIDO" in t)
+        assertFalse(t, "SIN_NIP" in t)
     }
 }

@@ -12,7 +12,8 @@ internal enum class VeredictoDelNip { VERIFICADO, FALLIDO, NO_TECLEADO, EN_LINEA
  *   alguna de esas marcas ⇒ FALLIDO (si el resultado dice «bien» pero el 95 trae una falla, gana la falla); si no, DESCONOCIDO.
  * - Con otro método: el 9F34 guarda el ÚLTIMO CVM que se intentó, así que si la tarjeta pidió el NIP y el kernel pasó a firma o a
  *   «sin CVM», sólo lo dice el 95: 0x08 ⇒ NO_TECLEADO; 0x20 o 0x10 ⇒ FALLIDO; si no, SIN_NIP.
- * - [nipPedido] = el oyente anotó un NIP fuera de línea en esta medición: lo que sería SIN_NIP sale DESCONOCIDO.
+ * - [nipPedido] = la tarjeta pidió un NIP fuera de línea en esta medición (aunque la medición no lo haya pedido en el teclado): lo
+ *   que sería SIN_NIP sale DESCONOCIDO.
  */
 internal fun veredictoDelNip(cvm: ByteArray?, tvr: ByteArray?, nipPedido: Boolean = false): VeredictoDelNip {
     if (cvm == null || tvr == null || cvm.size != 3 || tvr.size != 5) return VeredictoDelNip.DESCONOCIDO

@@ -23,8 +23,8 @@ import com.pax.jemv.clcommon.ByteArray as PaxBytes
  * antena. Corre en el hilo de la medición, salvo [cancelarNip] y [pararSondeo]; el folio de [LectorPax] impide que la medición y
  * el lector usen la PAX a la vez.
  *
- * Privacidad: en una `debug` (sin R8) el kernel de contacto escribe el 8A, el 91 y el 9F10 al registro del aparato
- * (`LogUtils.IS_DEBUG` fijo en `true`): la medición no descarga el registro y lo borra al terminar.
+ * Privacidad: las bibliotecas de PAX traen su registro Java apagado (`LogUtils.IS_DEBUG = false`, lo vigila `PrivacidadTest`); lo
+ * que escribe lo nativo no se ha medido: el registro del aparato nunca se descarga y se borra (`logcat -c`) antes y después de cada sesión.
  */
 internal class ChipDeLaTerminal(private val pax: PaxDeLaTerminal) : ChipDePrueba {
 

@@ -165,6 +165,8 @@ class CheckoutViewModel @Inject constructor(
     val canCompItems: StateFlow<Boolean> = _canCompItems.asStateFlow()
     private val _canApplyDiscount = MutableStateFlow(false)
     val canApplyDiscount: StateFlow<Boolean> = _canApplyDiscount.asStateFlow()
+    private val _canRedeemCoupons = MutableStateFlow(false)
+    val canRedeemCoupons: StateFlow<Boolean> = _canRedeemCoupons.asStateFlow()
     private val _errorRecuperacion = MutableStateFlow<String?>(null)
     val errorRecuperacion: StateFlow<String?> = _errorRecuperacion.asStateFlow()
     val sinRed: StateFlow<Boolean> = connectionStateManager.connectionState.map { !it.hasInternet }
@@ -627,9 +629,7 @@ class CheckoutViewModel @Inject constructor(
         }
         val venueId = secureStorage.getVenueId()
             ?: return Result.failure(IllegalStateException("No venueId in secure storage"))
-        if (!permissionsRepository.hasPermission("coupons:redeem")) {
-            return Result.failure(IllegalStateException("Tu sesión no tiene permiso para canjear cupones. Pide apoyo al gerente."))
-        }
+        // 4d: sin «Canjear cupones» el cupón se pone igual y un gerente lo autoriza con su PIN al cobrar (`crearOrdenEnLinea`).
         // Contra lo que vale la venta sin el descuento de cuenta: la misma base que el monto. Y con su cliente: sin él no se mira su límite.
         val cartTotal = _cartState.value.subtotalCents / 100.0
         return discountRepository.validateCoupon(venueId, trimmed, cartTotal, _selectedCustomer.value?.id).fold(
@@ -734,8 +734,20 @@ class CheckoutViewModel @Inject constructor(
     private var llaveMandada: String? = null
     private var llaveRecuperada: String? = null
 
-    /** 4d: el PIN del descuento a mano de la última llave que salió sin respuesta; sólo en memoria (tras reiniciar se pide otro). */
-    private data class PinDelDescuento(val llave: String, val centavos: Int, val token: String)
+    /**
+     * 4d: el descuento de la cuenta que un gerente autoriza con su PIN al cobrar si la sesión no tiene su permiso: el escrito a mano
+     * (`discounts:apply`) o el cupón (`coupons:redeem`). La etiqueta y los centavos van en la llave del PIN, como el D21 del POS.
+     */
+    private data class DescuentoConPin(val permiso: String, val etiqueta: String, val centavos: Int)
+
+    private fun descuentoAutorizable(c: CartState): DescuentoConPin? = when {
+        c.orderDiscount == null && c.manualDiscountCents > 0 -> DescuentoConPin("discounts:apply", "manual", c.manualDiscountCents)
+        c.couponCode != null -> DescuentoConPin("coupons:redeem", "cupon", c.discountCents)
+        else -> null
+    }
+
+    /** 4d: el PIN del descuento de la última llave que salió sin respuesta; sólo en memoria (tras reiniciar se pide otro). */
+    private data class PinDelDescuento(val llave: String, val descuento: DescuentoConPin, val token: String)
     private var pinGuardadoDelDescuento: PinDelDescuento? = null
 
     private fun olvidarLlave() {
@@ -1568,9 +1580,10 @@ class CheckoutViewModel @Inject constructor(
             payLater = pagarDespues,
         )
         var token: String? = null
-        // 4d: el PIN del descuento a mano viaja en el CUERPO, atado a ESTA llave y a ESTE importe; el servidor lo gasta al crear la venta.
-        val centavosDelDescuento = _cartState.value.let { c -> if (c.orderDiscount == null) c.manualDiscountCents else 0 }
-        var pinDelDescuento: String? = pinGuardadoDelDescuento?.takeIf { it.llave == llave && it.centavos == centavosDelDescuento }?.token
+        // 4d: el PIN del descuento a mano o del cupón viaja en el CUERPO, atado a ESTA llave y a ESTE importe; el servidor lo gasta al
+        // crear la venta.
+        val autorizable = descuentoAutorizable(_cartState.value)
+        var pinDelDescuento: String? = pinGuardadoDelDescuento?.takeIf { it.llave == llave && it.descuento == autorizable }?.token
         // «Sin autorizar» sólo si sabemos que esta llave nunca salió. Si ya salió (o volvió de disco), la orden pudo crearse y se dice.
         fun sinAutorizar(texto: String) =
             Result.failure<Order>(Exception(if (llave == llaveMandada || llave == llaveRecuperada) TEXTO_VENTA_EN_DUDA else texto))
@@ -1579,13 +1592,14 @@ class CheckoutViewModel @Inject constructor(
             val cuerpo = pinDelDescuento?.let { peticion.copy(autorizacionDelDescuento = it) } ?: peticion
             return orderRepository.createOrderWithItems(venueId = venueId, request = cuerpo, overrideToken = token)
         }
-        suspend fun autorizarElDescuento(forzar: Boolean): Result<String?> =
-            when (val auth = pedirPinDelDescuento(venueId, llave, centavosDelDescuento, forzar)) {
+        suspend fun autorizarElDescuento(d: DescuentoConPin, forzar: Boolean): Result<String?> =
+            when (val auth = pedirPinDelDescuento(venueId, llave, d, forzar)) {
                 is Autorizacion.ConPin -> Result.success(auth.token).also {
-                    pinGuardadoDelDescuento = PinDelDescuento(llave, centavosDelDescuento, auth.token)
+                    pinGuardadoDelDescuento = PinDelDescuento(llave, d, auth.token)
                 }
                 Autorizacion.NoHaceFalta -> Result.success(null)
-                Autorizacion.Cancelada -> sinAutorizar("Descuento sin autorizar").map { null }
+                Autorizacion.Cancelada ->
+                    sinAutorizar(if (d.etiqueta == "cupon") "Cupón sin autorizar" else "Descuento sin autorizar").map { null }
                 is Autorizacion.Negada -> sinAutorizar(auth.texto).map { null }
                 null -> sinAutorizar("No se pudo autorizar el descuento").map { null }
             }
@@ -1598,16 +1612,16 @@ class CheckoutViewModel @Inject constructor(
                 null -> return sinAutorizar("No se pudo autorizar la cortesía")
             }
         }
-        // Sólo si la sesión de AHORA no puede poner descuentos (con permiso propio viaja como siempre, sin PIN).
-        if (centavosDelDescuento > 0 && pinDelDescuento == null && descuentoAManoSinPermiso(_cartState.value)) {
-            pinDelDescuento = autorizarElDescuento(forzar = false).getOrElse { return Result.failure(it) }
+        // Sólo si la sesión de AHORA no tiene el permiso (con permiso propio viaja como siempre, sin PIN).
+        if (autorizable != null && pinDelDescuento == null && !permissionsRepository.hasPermission(autorizable.permiso)) {
+            pinDelDescuento = autorizarElDescuento(autorizable, forzar = false).getOrElse { return Result.failure(it) }
         }
         var resultado = enviar()
-        // 4d: el servidor dice que la sesión ya no puede poner descuentos (se lo quitaron): se pide el PIN y se manda UNA vez más.
-        if (centavosDelDescuento > 0 && pinDelDescuento == null &&
-            (resultado.exceptionOrNull() as? PermisoRequeridoException)?.required == "discounts:apply"
+        // 4d: el servidor dice que la sesión ya no tiene el permiso (se lo quitaron): se pide el PIN y se manda UNA vez más.
+        if (autorizable != null && pinDelDescuento == null &&
+            (resultado.exceptionOrNull() as? PermisoRequeridoException)?.required == autorizable.permiso
         ) {
-            pinDelDescuento = autorizarElDescuento(forzar = true).getOrElse { return Result.failure(it) }
+            pinDelDescuento = autorizarElDescuento(autorizable, forzar = true).getOrElse { return Result.failure(it) }
             if (pinDelDescuento != null) resultado = enviar()
         }
         val rechazo = resultado.exceptionOrNull() as? PermisoRequeridoException
@@ -1646,16 +1660,17 @@ class CheckoutViewModel @Inject constructor(
     }
 
     /**
-     * 4d: el PIN del descuento a mano, atado a la venta (su llave, el `externalId`) y al importe que vio el gerente, como el
+     * 4d: el PIN del descuento a mano o del cupón, atado a la venta (su llave, el `externalId`) y al importe que vio el gerente, como el
      * `descuento-venta` del POS (D21). `null` = el coordinador falló.
      */
-    private suspend fun pedirPinDelDescuento(venueId: String, llave: String, centavos: Int, forzar: Boolean): Autorizacion? = try {
+    private suspend fun pedirPinDelDescuento(venueId: String, llave: String, d: DescuentoConPin, forzar: Boolean): Autorizacion? = try {
+        val importe = "\$" + d.centavos.centsToPesos().setScale(2).toPlainString()
         autorizacionDeGerente.paraPermiso(
             venueId = venueId,
-            permisoLocal = "discounts:apply",
-            permisoServidor = "discounts:apply",
-            motivo = "Descuento de \$" + centavos.centsToPesos().setScale(2).toPlainString(),
-            operationKey = "descuento-venta:manual:$llave:m$centavos",
+            permisoLocal = d.permiso,
+            permisoServidor = d.permiso,
+            motivo = if (d.etiqueta == "cupon") "Cupón de $importe" else "Descuento de $importe",
+            operationKey = "descuento-venta:${d.etiqueta}:$llave:m${d.centavos}",
             forzar = forzar,
         )
     } catch (e: CancellationException) {
@@ -1840,16 +1855,19 @@ class CheckoutViewModel @Inject constructor(
         permisosJob?.cancel()
         _canCompItems.value = false
         _canApplyDiscount.value = false
+        _canRedeemCoupons.value = false
         permisosDe = null
         val dueno = sesionActual()
         permisosJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val descuento = permissionsRepository.hasPermission("discounts:apply")
                 val cortesia = permissionsRepository.hasPermission("orders:comp")
+                val cupones = permissionsRepository.hasPermission("coupons:redeem")
                 if (sesionActual() == dueno) {
                     permisosDe = dueno
                     _canApplyDiscount.value = descuento
                     _canCompItems.value = cortesia
+                    _canRedeemCoupons.value = cupones
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

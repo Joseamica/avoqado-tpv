@@ -1412,12 +1412,60 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    @Test fun `sin el permiso se dice antes de preguntar`() = runTest {
+    // ── Permisos como Square 4d: el cupón sin «Canjear cupones» se pone y lo autoriza un gerente al cobrar ──
+
+    private fun pinDelCupon(resultado: Autorizacion, llaves: MutableList<String>? = null) {
+        coEvery { autorizacion.paraPermiso("venue-1", "coupons:redeem", "coupons:redeem", any(), any(), any()) } coAnswers {
+            llaves?.add(arg<String?>(4).orEmpty())
+            resultado
+        }
+    }
+
+    @Test fun `4d sin canjear cupones el cupon se pone y al cobrar pide el PIN atado a la llave y al importe`() = runTest {
         coEvery { permissions.hasPermission("coupons:redeem") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelCupon(Autorizacion.ConPin("tok-c"), llaves)
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados), any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("45.00")))
         val vm = viewModel()
         vm.addProduct(producto())
-        assertTrue(vm.validateAndApplyCoupon("DESC10").exceptionOrNull()!!.message!!.contains("permiso"))
-        coVerify(exactly = 0) { discountRepository.validateCoupon(any(), any(), any(), any()) }
+        conCupon(vm)
+        assertEquals(4500, vm.cartState.value.totalCents)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+
+        val enviado = enviados.single()
+        assertEquals("DESC10", enviado.couponCode)
+        assertEquals("tok-c", enviado.autorizacionDelDescuento)
+        assertEquals(listOf("descuento-venta:cupon:${enviado.externalId}:m500"), llaves)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d el cupon con permiso propio no pide PIN`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados), any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("45.00")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conCupon(vm)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+
+        assertNull(enviados.single().autorizacionDelDescuento)
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), "coupons:redeem", any(), any(), any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d el cupon que el gerente no autoriza no crea la venta`() = runTest {
+        coEvery { permissions.hasPermission("coupons:redeem") } returns false
+        pinDelCupon(Autorizacion.Cancelada)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conCupon(vm)
+
+        assertEquals("Cupón sin autorizar", vm.prepareForPayment().exceptionOrNull()?.message)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any(), any()) }
         vm.viewModelScope.cancel()
     }
 

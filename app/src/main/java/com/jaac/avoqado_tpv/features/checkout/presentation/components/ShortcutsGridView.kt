@@ -101,6 +101,7 @@ fun ShortcutsGridView(
     sinRed: Boolean = false,
     canCompItems: Boolean = false,
     canApplyDiscount: Boolean = false,
+    canRedeemCoupons: Boolean = false,
     errorCatalogo: String? = null,
     isLoading: Boolean = false,
     onRetry: () -> Unit = {},
@@ -151,6 +152,7 @@ fun ShortcutsGridView(
             onClear = onClearManualDiscount,
             onBack = { screen = ShortcutsScreen.MAIN },
             modifier = modifier,
+            loAutorizaUnGerente = !canRedeemCoupons,
         )
         ShortcutsScreen.VOID -> VoidItemsSubView(
             cartState = cartState,

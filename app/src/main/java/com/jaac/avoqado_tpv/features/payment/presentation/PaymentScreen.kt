@@ -258,6 +258,7 @@ fun PaymentScreen(
 
     // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
     val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
+    val sinPermisoAhora = rememberUpdatedState(motivoSinPermiso)  // pudo llegar mientras se revisa la cuenta
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
@@ -577,7 +578,8 @@ fun PaymentScreen(
                     val cuentaElegida = currentMerchant?.id
                     // La cuenta de cobro puede moverse mientras se revisa la de la mesa: entonces no abre, se vuelve a tocar.
                     val sigueIgual = {
-                        viewModel.state.value is PaymentState.SelectingMerchant && viewModel.currentMerchant.value?.id == cuentaElegida
+                        viewModel.state.value is PaymentState.SelectingMerchant &&
+                            viewModel.currentMerchant.value?.id == cuentaElegida && sinPermisoAhora.value == null
                     }
                     SideEffect { resumenDelCobro = currentState }
                     SalirSolaSiNoHayNadaQueElegir(
@@ -1095,7 +1097,11 @@ fun PaymentScreen(
                                 // 🪑 El efectivo ya se recibió: sólo se registra; no espera a la cuenta ni abre la tarjeta.
                                 viewModel.retryPayment(contexto)
                             } else if (contexto != null) {
-                                puerta.abrir({ viewModel.state.value is PaymentState.Error }) { viewModel.retryPayment(contexto) }
+                                puerta.abrir(
+                                    sigueValida = { viewModel.state.value is PaymentState.Error && sinPermisoAhora.value == null },
+                                    // 🪑 Sin respuesta: a «Método de Pago», que enseña el aviso y ofrece el efectivo (no a este mismo error).
+                                    sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
+                                ) { viewModel.retryPayment(contexto) }
                             } else {
                                 viewModel.resetPayment()
                             }

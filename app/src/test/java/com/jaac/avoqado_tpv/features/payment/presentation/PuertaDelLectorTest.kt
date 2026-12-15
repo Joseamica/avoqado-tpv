@@ -3,9 +3,11 @@ package com.jaac.avoqado_tpv.features.payment.presentation
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Test
 import java.io.File
 
@@ -59,7 +61,7 @@ class PuertaDelLectorTest {
 
     @Test fun `fuera de Mesas la puerta esta abierta y nunca sale sola`() {
         val puerta = PuertaDelLector(null, alcance)
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         assertThat(lectores).isEqualTo(1)
         puerta.salirSola(SaleSola.SALE, { true }, abre)
         assertThat(lectores).isEqualTo(1)
@@ -85,8 +87,8 @@ class PuertaDelLectorTest {
         val puerta = puerta { red.await() }
         puerta.salirSola(SaleSola.SALE, { true }, abre)
         assertThat(puerta.ocupada).isTrue()
-        puerta.abrir(preparar = abre)
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         red.complete(RevisionDelLector.Sigue)
         assertThat(lectores).isEqualTo(1)
         assertThat(puerta.ocupada).isFalse()
@@ -99,7 +101,7 @@ class PuertaDelLectorTest {
         puerta.soltar()
         puerta.salirSola(SaleSola.SALE, { true }, abre)
         assertThat(lectores).isEqualTo(0)
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         assertThat(lectores).isEqualTo(1)
     }
 
@@ -112,7 +114,7 @@ class PuertaDelLectorTest {
     @Test fun `atras mientras revisa no abre el lector y deja tocar otra vez`() {
         val red = CompletableDeferred<RevisionDelLector>()
         val puerta = puerta { red.await() }
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         puerta.soltar()
         red.complete(RevisionDelLector.Sigue)
         assertThat(lectores).isEqualTo(0)
@@ -135,7 +137,7 @@ class PuertaDelLectorTest {
     @Test fun `si dejo el frente y volvio mientras se revisaba, no abre`() {
         val red = CompletableDeferred<RevisionDelLector>()
         val puerta = puerta { red.await() }
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         puerta.dejoElFrente()
         puerta.llegoAlFrente()
         red.complete(RevisionDelLector.Sigue)
@@ -146,7 +148,7 @@ class PuertaDelLectorTest {
     @Test fun `si sigue tapada al terminar, no abre`() {
         lateinit var puerta: PuertaDelLector
         puerta = puerta { puerta.dejoElFrente(); RevisionDelLector.Sigue }
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         assertThat(lectores).isEqualTo(0)
     }
 
@@ -161,10 +163,46 @@ class PuertaDelLectorTest {
         assertThat(lectores).isEqualTo(1)
     }
 
+    /** Codex código-r1 #4: bloquearon la terminal a media revisión y otra caja abonó: la respuesta tardía no cierra el cobro detrás del bloqueo. */
+    @Test fun `una respuesta que ordena regresar no mueve una pantalla que dejo el frente`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val puerta = puerta { withContext(NonCancellable) { red.await() } }
+        puerta.abrir({ true }, preparar = abre)
+        puerta.dejoElFrente()
+        red.complete(RevisionDelLector.Regresa("La cuenta cambió"))
+        assertThat(regresos).isEmpty()
+        assertThat(puerta.ocupada).isFalse()
+    }
+
+    /** Un pedido soltado que termina tarde no libera el que vino después: si lo liberara, otro toque abriría un segundo lector. */
+    @Test fun `un pedido viejo que termina tarde no libera el nuevo`() {
+        val redes = List(2) { CompletableDeferred<RevisionDelLector>() }
+        var pedidos = 0
+        val puerta = puerta { val red = redes[pedidos++]; withContext(NonCancellable) { red.await() } }
+        puerta.abrir({ true }, preparar = abre)
+        puerta.soltar()
+        puerta.abrir({ true }, preparar = abre)
+        redes[0].complete(RevisionDelLector.Sigue)
+        assertThat(puerta.ocupada).isTrue()
+        puerta.abrir({ true }, preparar = abre)
+        redes[1].complete(RevisionDelLector.Sigue)
+        assertThat(lectores).isEqualTo(1)
+        assertThat(pedidos).isEqualTo(2)
+    }
+
+    /** Codex código-r1 #2: «atrás» antes de que la revisión alcance a empezar dejaba «Preparando la tarjeta…» sin salida. */
+    @Test fun `soltar antes de que empiece la revision deja la pantalla libre`() {
+        val puerta = PuertaDelLector(CobroDeMesa(true, { RevisionDelLector.Sigue }, regresar = {}), TestScope(StandardTestDispatcher()))
+        puerta.abrir({ true }, preparar = abre)
+        assertThat(puerta.ocupada).isTrue()
+        puerta.soltar()
+        assertThat(puerta.ocupada).isFalse()
+    }
+
     /** Codex plan-r2 #4: la cuenta de cobro cambió mientras se releía la de la mesa. */
     @Test fun `si la cuenta de cobro ya es otra, no abre`() {
         val puerta = puerta()
-        puerta.abrir(sigueValida = { false }, preparar = abre)
+        puerta.abrir({ false }, preparar = abre)
         assertThat(lectores).isEqualTo(0)
         assertThat(puerta.ocupada).isFalse()
     }
@@ -178,10 +216,13 @@ class PuertaDelLectorTest {
         val puerta = puerta { if (contesta) RevisionDelLector.Sigue else RevisionDelLector.SinConfirmar("sin confirmar") }
         puerta.salirSola(SaleSola.SALE, { true }, abre)
         assertThat(puerta.aviso).isEqualTo("sin confirmar")
+        var aMetodos = 0
+        puerta.abrir({ true }, sinConfirmar = { aMetodos++ }, preparar = abre)
+        assertThat(aMetodos).isEqualTo(1)
         assertThat(puerta.ocupada).isFalse()
         assertThat(regresos).isEmpty()
         contesta = true
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         assertThat(puerta.aviso).isNull()
         assertThat(lectores).isEqualTo(1)
     }
@@ -189,7 +230,7 @@ class PuertaDelLectorTest {
     @Test fun `la cuenta cambio y regresa una vez, sin ensenar Metodo de Pago`() {
         val puerta = puerta { RevisionDelLector.Regresa("La cuenta cambió") }
         puerta.salirSola(SaleSola.SALE, { true }, abre)
-        puerta.abrir(preparar = abre)
+        puerta.abrir({ true }, preparar = abre)
         assertThat(regresos).containsExactly("La cuenta cambió")
         assertThat(lectores).isEqualTo(0)
         assertThat(puerta.ocupada).isTrue()
@@ -221,6 +262,14 @@ class PuertaDelLectorTest {
         val bloque = alReintentar.substring(0, alReintentar.indexOf("onOpenShift = {"))
         assertThat(bloque).contains("reintentoDeEfectivo")
         assertThat(bloque).contains("puerta.abrir")
+        // Codex código-r1 #3: sin respuesta al reintentar, a «Método de Pago» con su aviso y su «Efectivo», no al mismo error.
+        assertThat(bloque).contains("sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) }")
+    }
+
+    /** Codex código-r1 #1: el puesto perdió «Cobrar» mientras se releía la cuenta: el lector no abre. */
+    @Test fun `el permiso se vuelve a mirar al terminar la revision`() {
+        assertThat(fuente("PaymentScreen.kt").split("sinPermisoAhora.value == null").size - 1).isEqualTo(2)
+        assertThat(fuente("angelpay/AngelPayPaymentScreen.kt").split("sinPermisoAhora.value == null").size - 1).isEqualTo(1)
     }
 
     /** La propina sólo vuelve a «Cobrar mesa» si esta pantalla NUNCA intentó cobrar (ni tarjeta ni efectivo): con un intento, sale como siempre. */

@@ -86,8 +86,9 @@ internal const val ESPERA_PARA_SALIR_SOLA_MS = 8_000L
 
 /**
  * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola) y «Reintentar». Un pedido a la vez, tomado ANTES
- * de esperar a la red; revisa la cuenta y sólo prepara el lector si la pantalla no dejó el frente desde que se pidió (Codex plan-r1 #2,
- * plan-r2 #3). Todo corre en el hilo de la pantalla.
+ * de esperar a la red; revisa la cuenta y prepara el lector. Si la pantalla deja el frente, o el mesero toca «atrás», el pedido se acaba: ni
+ * abre el lector ni regresa a nadie con una respuesta tardía, y hace falta otro toque (Codex plan-r1 #2, plan-r2 #3, código-r1 #2 y #4).
+ * Todo corre en el hilo de la pantalla.
  */
 @Stable
 internal class PuertaDelLector(
@@ -111,52 +112,57 @@ internal class PuertaDelLector(
     var alFrente by mutableStateOf(false)
         private set
 
-    private var salidas = 0
+    /** El número del pedido vigente: uno cancelado que termina tarde ya no manda ni libera el de después. */
+    private var pedido = 0
     private var trabajo: Job? = null
 
-    /** [sigueValida] se pregunta al terminar la revisión (misma cuenta de cobro, misma pantalla). */
-    fun abrir(sigueValida: () -> Boolean = { true }, preparar: () -> Unit) {
+    /**
+     * [sigueValida] se pregunta al terminar la revisión (misma pantalla, misma cuenta de cobro, todavía con permiso). [sinConfirmar]: lo que
+     * hace la pantalla si el SERVIDOR no contestó, además del [aviso].
+     */
+    fun abrir(sigueValida: () -> Boolean, sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
         val mesa = mesa ?: return preparar()
         if (ocupada) return
         puedeSalirSola = false
         ocupada = true
         aviso = null
-        val salidasAlPedir = salidas
+        val este = ++pedido
         trabajo = alcance.launch {
-            var regresa = false
             try {
-                when (val revision = mesa.revisar()) {
+                val revision = mesa.revisar()
+                if (este != pedido) return@launch
+                when (revision) {
                     RevisionDelLector.Sigue ->
-                        if (salidas == salidasAlPedir && alFrente && sigueValida()) {
-                            preparar()
-                        } else {
-                            Timber.i("🪑 [Puerta del lector] La pantalla cambió mientras se revisaba la cuenta: espera otro toque")
-                        }
-                    is RevisionDelLector.SinConfirmar -> aviso = revision.aviso
+                        if (sigueValida()) preparar() else Timber.i("🪑 [Puerta del lector] El cobro cambió mientras se revisaba: espera otro toque")
+                    is RevisionDelLector.SinConfirmar -> {
+                        aviso = revision.aviso
+                        sinConfirmar()
+                    }
                     is RevisionDelLector.Regresa -> {
-                        regresa = true
+                        pedido++ // se queda en «Preparando la tarjeta…»: la pantalla ya se va y no enseña «Método de Pago» un instante
                         mesa.regresar(revision.aviso)
                     }
                 }
             } finally {
-                // Al regresar la pantalla se va: no enseña «Método de Pago» un instante.
-                if (!regresa) ocupada = false
+                if (este == pedido) ocupada = false
             }
         }
     }
 
-    /** Cada vez que cambia lo que la pantalla sabe. Sale a lo más una vez; si ya dejó el frente, espera el toque del mesero. */
+    /** Cada vez que cambia lo que la pantalla sabe. Sale a lo más una vez. */
     fun salirSola(decision: SaleSola, sigueValida: () -> Boolean, preparar: () -> Unit) {
         if (!puedeSalirSola) return
         when {
-            salidas > 0 || decision == SaleSola.NO -> puedeSalirSola = false
-            alFrente && decision == SaleSola.SALE -> abrir(sigueValida, preparar)
+            decision == SaleSola.NO -> puedeSalirSola = false
+            alFrente && decision == SaleSola.SALE -> abrir(sigueValida, preparar = preparar)
         }
     }
 
-    /** Se acabó la espera, o «atrás» mientras revisa: queda «Método de Pago» de siempre. */
+    /** Se acabó la espera, «atrás» mientras revisa, o la pantalla dejó el frente: queda lo que haya debajo, esperando un toque. */
     fun soltar() {
         puedeSalirSola = false
+        pedido++
+        ocupada = false
         trabajo?.cancel()
     }
 
@@ -166,7 +172,7 @@ internal class PuertaDelLector(
 
     fun dejoElFrente() {
         alFrente = false
-        salidas++
+        soltar()
     }
 }
 

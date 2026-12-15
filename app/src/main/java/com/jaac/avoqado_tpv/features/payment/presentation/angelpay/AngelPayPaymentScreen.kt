@@ -187,6 +187,7 @@ fun AngelPayPaymentScreen(
 
     // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
     val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
+    val sinPermisoAhora = rememberUpdatedState(motivoSinPermiso)  // pudo llegar mientras se revisa la cuenta
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is AngelPayPaymentState.SelectingMerchant)
 
     // Toast for receipt send result
@@ -742,7 +743,8 @@ fun AngelPayPaymentScreen(
                     // La cuenta de cobro puede moverse mientras se revisa la de la mesa: entonces no abre, se vuelve a tocar.
                     val sigueIgual = {
                         viewModel.state.value is AngelPayPaymentState.SelectingMerchant &&
-                            viewModel.currentMerchant.value?.id == cuentaElegida && !viewModel.selectionInProgress.value
+                            viewModel.currentMerchant.value?.id == cuentaElegida && !viewModel.selectionInProgress.value &&
+                            sinPermisoAhora.value == null
                     }
                     SalirSolaSiNoHayNadaQueElegir(
                         puerta = puerta,

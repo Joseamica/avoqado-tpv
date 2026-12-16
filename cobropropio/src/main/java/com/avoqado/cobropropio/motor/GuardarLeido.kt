@@ -15,13 +15,15 @@ import kotlinx.coroutines.delay
  *   §3 pinta: un aprobado conocido queda, a lo más, «No se pudo terminar el cobro.»); el intento termina y el dueño se suelta
  *   sin esperar la lectura tardía de la venta (L10).
  *
+ * [sinCobroDe] (bloque 2): el folio de una venta que salió con cero bytes; cada intento pasa por [MotorDeCobro.sinCobro].
+ *
  * ponytail: toda `SQLiteException` cuenta como pasajera (también una restricción, que no lo es): el techo de +60 acota la espera;
  * separarlas por subclase si alguna vez aparece una en la PAX.
  */
-internal suspend fun <T> MotorDeCobro.guardarLeido(t0: Long, bloque: () -> T): T {
+internal suspend fun <T> MotorDeCobro.guardarLeido(t0: Long, sinCobroDe: MotorDeCobro.Registro? = null, bloque: () -> T): T {
     while (true) {
         try {
-            return enLibreta(bloque)
+            return if (sinCobroDe != null) sinCobro(sinCobroDe, bloque) else enLibreta(bloque = bloque)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

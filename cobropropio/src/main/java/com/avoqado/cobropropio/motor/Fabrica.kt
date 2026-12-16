@@ -34,6 +34,7 @@ import javax.crypto.SecretKey
  * en PRODUCCION; [pinDelServidor] opcional (hoy la app lo tiene apagado a propósito, `NetworkModule.provideCertificatePinner`),
  * pero si trae pines, alguno aplica al host y la URL es `https://` (OkHttp sólo revisa el pin en TLS).
  * Una segunda llamada sobre la misma libreta truena.
+ * [abrirChipMastercard] (bloque 2): la venta Mastercard por chip con NIP. Sólo lo pasa el laboratorio; la app lo deja cerrado.
  */
 public fun crearMotorDeCobro(
     context: Context,
@@ -48,6 +49,7 @@ public fun crearMotorDeCobro(
     // Anulable y no `= Libreta.abrir(context)`: ese valor por defecto se evaluaría ANTES del cuerpo y abriría la libreta con un
     // SERVIDOR que se va a rechazar (FabricaTest, C2).
     libreta: Libreta? = null,
+    abrirChipMastercard: Boolean = false,
 ): MotorDeCobro {
     // Lo inválido del SERVIDOR truena ANTES de abrir la libreta; una identidad sin forma truena en el constructor del motor, que
     // así no toma el dueño. Una llamada fallida nunca deja la libreta tomada.
@@ -61,6 +63,7 @@ public fun crearMotorDeCobro(
     return MotorDeCobro(
         identidad, lector, red, blumon, laLibreta, ColaDeResultados(laLibreta, servidor), HuellaHmac(llaveDeHuellas),
         CatalogoDeRechazos.BLUMON, Relojes(), CoroutineScope(SupervisorJob() + Dispatchers.Default), ahora, Instant::now,
+        chipMastercard = abrirChipMastercard,
     )
 }
 

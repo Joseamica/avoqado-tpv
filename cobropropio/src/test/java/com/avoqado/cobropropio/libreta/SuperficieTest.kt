@@ -48,7 +48,7 @@ class SuperficieTest {
      */
     @Test fun `el motor solo deja cobrar cancelar cortar recuperar y escuchar`() {
         assertEquals(
-            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion", "trabajaEn"), // Task 5: `ocupacion`; Task 16: `trabajaEn`
+            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion", "trabajaEn", "limiteDelFolio"), // Task 5: `ocupacion`; Task 16: `trabajaEn`; bloque 2: `limiteDelFolio`
             publicas(MotorDeCobro::class.java),
         )
     }

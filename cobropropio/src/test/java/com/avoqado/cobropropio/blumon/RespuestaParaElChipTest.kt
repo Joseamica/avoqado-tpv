@@ -114,7 +114,8 @@ class RespuestaParaElChipTest {
     @Test fun `r4b un codigo que no es de dos caracteres es 05 la negativa generica`() {
         assertEquals(DesenlaceDeVenta.NoSe, Clasificador.venta(error("TX_024"), esperado, CatalogoDeRechazos.BLUMON))
         val d = Clasificador.cancelacion(error("TX_024"), esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeCancelacion.Rechazada
-        for (codigo in listOf(d.codigo, "TX_051", "", "5", "n0", "051", "5１", "51\n")) {
+        // «00» le diría a la tarjeta que se aprobó: un rechazo nunca lo lleva.
+        for (codigo in listOf(d.codigo, "00", "TX_051", "", "5", "n0", "051", "5１", "51\n")) {
             val r = RespuestaParaElChip.rechazada(codigo)
             assertEquals(codigo, Presente("05"), r.codigoEmv)
             assertEquals(codigo, EntregaAlChip.COMPLETA, r.entrega())

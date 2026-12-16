@@ -60,6 +60,7 @@ import kotlin.time.Duration
  * [antesDeEscribir] y [alVaciar] (Task 6) son los ganchos del emisor de `EnvioUnico` (`ganchoAntesDeEscribir`, con los bytes ya
  * escritos, y `ganchoDelVaciado`): corren en el hilo de OkHttp para TODA petición, así que la prueba los arma sólo cuando los usa.
  * [bitacora] (Task 14, C7) ve `SESION`, `CAS_PASO` y `MARCAR_ENVIADO` en el orden en que el motor los hace.
+ * [abrirChipMastercard] (bloque 2) es el de `crearMotorDeCobro`.
  */
 public fun crearMotorDeCobroParaPruebas(
     lector: LectorDeTarjeta,
@@ -74,6 +75,7 @@ public fun crearMotorDeCobroParaPruebas(
     antesDeEscribir: (bytesEscritos: Long) -> Unit = {},
     alVaciar: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> },
     bitacora: (String) -> Unit = {},
+    abrirChipMastercard: Boolean = false,
     alResolver: (String) -> Unit = {},
 ): MotorDeCobro {
     val endpoints = Endpoints(urlDeBlumon + "oauth/token", urlDeBlumon)
@@ -109,6 +111,7 @@ public fun crearMotorDeCobroParaPruebas(
     return MotorDeCobro(
         PilaDePrueba.IDENTIDAD, lector, red, blumon, libreta, ColaDeResultados(libreta, servidor), PilaDePrueba.HUELLA,
         CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, relojDePared,
+        chipMastercard = abrirChipMastercard,
     ).also { it.bitacora = bitacora }
 }
 

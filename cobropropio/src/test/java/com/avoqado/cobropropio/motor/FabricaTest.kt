@@ -7,6 +7,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
+import com.avoqado.cobropropio.admision.PerfilMedido
+import com.avoqado.cobropropio.admision.Perfiles
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
@@ -27,6 +29,8 @@ import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.red.Endpoints
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
 import com.avoqado.cobropropio.servidor.ReversoDelServidorHttp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import okhttp3.CertificatePinner
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import java.io.File
+import java.time.Instant
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
 
@@ -84,9 +89,10 @@ class FabricaTest {
         url: String = "https://api.ejemplo.invalid/",
         pinner: CertificatePinner? = null,
         libreta: Libreta? = null,
+        abrirChipMastercard: Boolean = false,
     ) = crearMotorDeCobro(
         contexto, identidad.copy(ambiente = ambiente), lector, red, CredencialDelCliente("usuario-de-prueba", "clave-de-prueba"),
-        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta,
+        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta, abrirChipMastercard,
     )
 
     @After fun cerrar() = Libreta.abrir(context).cerrar()
@@ -98,6 +104,28 @@ class FabricaTest {
         assertSame(Libreta.abrir(context), m.libreta)
         assertTrue(m.blumon is ClienteBlumon)
         assertTrue(m.cola.campo("servidor") is ReversoDelServidorHttp) // bloque S: el SERVIDOR sólo lo usa la cola
+    }
+
+    /** Bloque 2: el chip se abre sólo con el parámetro, en las dos fábricas. */
+    @Test fun `ab0 crearMotorDeCobro sin el parametro deja perfiles igual a MEDIDOS y con el parametro agrega el de chip`() {
+        fun paraPruebas(abrir: Boolean?): MotorDeCobro {
+            val libreta = Libreta.abrir(context)
+            val fondo = CoroutineScope(Job())
+            val url = "https://localhost:1/"
+            return if (abrir == null) crearMotorDeCobroParaPruebas(lector, red, libreta, url, url, { 0L }, { Instant.EPOCH }, fondo)
+            else crearMotorDeCobroParaPruebas(lector, red, libreta, url, url, { 0L }, { Instant.EPOCH }, fondo, abrirChipMastercard = abrir)
+        }
+        val conChip = Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP
+        val casos = listOf<Pair<() -> MotorDeCobro, List<PerfilMedido>>>(
+            { crear() } to Perfiles.MEDIDOS,
+            { crear(abrirChipMastercard = true) } to conChip,
+            { paraPruebas(null) } to Perfiles.MEDIDOS,
+            { paraPruebas(true) } to conChip,
+        )
+        for ((fabrica, perfiles) in casos) {
+            assertEquals(perfiles, fabrica().perfiles)
+            Libreta.abrir(context).cerrar() // una fábrica por libreta
+        }
     }
 
     /** Un campo privado de lo armado. Sólo pruebas: así se ve lo que la fábrica ARMA sin abrir nada en producción. */

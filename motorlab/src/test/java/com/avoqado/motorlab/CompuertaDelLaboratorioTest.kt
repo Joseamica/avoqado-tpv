@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -39,6 +40,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+@ConscryptMode(ConscryptMode.Mode.OFF) // OkHttp se queda con el TLS de la primera prueba del proceso (MotorConLectorPaxTest)
 class CompuertaDelLaboratorioTest {
     @get:Rule val carpeta = TemporaryFolder()
 

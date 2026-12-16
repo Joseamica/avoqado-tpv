@@ -21,7 +21,7 @@ internal object RespuestaParaElChip {
 
     private const val APROBADO = "00"
 
-    /** Producción manda los dos caracteres ASCII en hexadecimal: `00` llega como `3030`. */
+    /** Los dos caracteres ASCII en hexadecimal, `00` como `3030`: visto en un sobre de producción. */
     private const val APROBADO_EN_HEX = "3030"
 
     /** La negativa genérica: lo que se le dice a la tarjeta si el rechazo no trae un código de dos caracteres (`TX_…`). */
@@ -40,9 +40,9 @@ internal object RespuestaParaElChip {
         )
     }
 
-    /** [codigo] es el de `DesenlaceDeVenta.Rechazada`: un rechazo definitivo no trae `dataResponse`. Siempre da `COMPLETA`. */
+    /** [codigo] es el de `DesenlaceDeVenta.Rechazada`: un rechazo definitivo no trae `dataResponse`. Siempre da `COMPLETA`, y nunca `00`. */
     fun rechazada(codigo: String): RespuestaDelBanco.Rechazada =
-        RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(codigo)).takeIf { it.entrega() == EntregaAlChip.COMPLETA }
+        RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(codigo)).takeIf { codigo != APROBADO && it.entrega() == EntregaAlChip.COMPLETA }
             ?: RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(NEGATIVA_GENERICA))
 
     /** La forma del sobre para el laboratorio: rutas, tipos y largos, nunca un valor. `null` = no trae un cuerpo que se pueda leer. */

@@ -1244,9 +1244,10 @@ class TableCheckoutViewModel @Inject constructor(
 
     /**
      * hz:59bd10f3:D2: lo que falta de la cuenta después del cobro que se entregó (lo leído menos lo entregado, sin propina). El recibo de
-     * la PAX lo enseña cuando el SERVIDOR todavía no contó ese cobro. `null` = no se entregó nada.
+     * la PAX lo enseña cuando el SERVIDOR todavía no contó ese cobro. Lo entregado es el importe que VIAJÓ al cobro (el del botón), no el
+     * que la pantalla calculaba en ese instante. `null` = no se entregó nada.
      */
-    fun quedaDespuesDeLoEntregado(): BigDecimal? = entrega?.let { (it.restante - it.importe).max(BigDecimal.ZERO) }
+    fun quedaDespuesDeLoEntregado(): BigDecimal? = entrega?.let { (it.restante - it.solicitud.amount).max(BigDecimal.ZERO) }
 
     /**
      * hz:d9cc7052:D2 (bloque 2): entre «Tarjeta» y el lector el CLIENTE califica y elige propina, y otra caja pudo cobrar, abonar o cancelar.

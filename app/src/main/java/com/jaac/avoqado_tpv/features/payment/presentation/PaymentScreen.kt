@@ -1838,6 +1838,7 @@ private fun PaymentSuccessContent(
 
     // ⭐ Check if there's remaining balance (split payment scenario)
     val hasRemainingBalance = remainingBalance != null && remainingBalance > java.math.BigDecimal.ZERO
+    val vuelveALaCuenta = elReciboVuelveALaCuenta(remainingBalance, restoLoCobraElPos, hayCuenta = orderId != null)
 
     // 🔙 Encargo f84e3a: la acción del botón principal se calcula UNA vez; el «atrás» del sistema hace lo mismo (abajo).
     val successRouting = resolveSuccessRouting(
@@ -1854,7 +1855,7 @@ private fun PaymentSuccessContent(
     )
     val accionPrincipal: () -> Unit = when {
         isRefund -> onRefundComplete
-        hasRemainingBalance -> onContinuePayment
+        vuelveALaCuenta -> onContinuePayment
         else -> successRouting.onClick
     }
 
@@ -2000,7 +2001,7 @@ private fun PaymentSuccessContent(
                                 }
                             }
                             // ⭐ Split payment: Show "Continuar pagando" button with remaining amount
-                            hasRemainingBalance -> {
+                            vuelveALaCuenta -> {
                                 Button(
                                     onClick = { yaSalioPorAtras = true; onContinuePayment() },
                                     shape = RoundedCornerShape(12.dp),
@@ -3719,10 +3720,18 @@ private fun ProofOfSalePlaceholder(
 }
 
 /**
+ * ¿El botón del recibo regresa a cobrar lo que falta, en vez de empezar otra venta? hz:59bd10f3:D2 (Codex r2): en un cobro de una cuenta que
+ * mandó el POS, también si el SERVIDOR no dijo cuánto falta: «Nueva venta» sacaba a la terminal de donde estaba y perdía su carrito.
+ */
+internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean, hayCuenta: Boolean): Boolean =
+    if (restante != null) restante.signum() > 0 else restoLoCobraElPos && hayCuenta
+
+/**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó
  * el POS no hay cuenta que abrir aquí (el pedido es del POS): regresa a donde estaba la terminal y lo dice.
  */
 internal fun textoDelBotonDeLoQueFalta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean): String {
+    if (restante == null && restoLoCobraElPos) return "Listo"
     val importe = String.format(java.util.Locale.US, "%.2f", restante ?: java.math.BigDecimal.ZERO)
     return if (restoLoCobraElPos) "Listo · faltan $$importe en el POS" else "Continuar pagando $$importe"
 }

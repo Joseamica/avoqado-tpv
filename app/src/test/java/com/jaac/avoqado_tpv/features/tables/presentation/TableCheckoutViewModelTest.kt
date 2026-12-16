@@ -3858,6 +3858,23 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** Codex r2: el botón todavía decía $25 cuando el mesero ya había tecleado 250. Se cobran los $25 del botón, y eso se resta. */
+    @Test
+    fun hz59bd10f3_D2_se_resta_lo_que_viajo_al_cobro_y_no_lo_tecleado_despues() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("25")
+        val delBoton = viewModel.chargeableAmount()
+        viewModel.setCustomAmountInput("250")
+
+        assertThat(viewModel.prepararCobroConTarjeta(delBoton)?.amount).isEqualToIgnoringScale("25.00")
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isEqualToIgnoringScale("90.00")
+        viewModel.viewModelScope.cancel()
+    }
+
     /** La cuenta completa: no queda nada, aunque la copia de la terminal diga que sí. */
     @Test
     fun hz59bd10f3_D2_cobrar_todo_no_deja_nada_por_pagar() = runTest {

@@ -267,9 +267,9 @@ private fun OccupiedTableContent(
     if (order != null) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
+            // hz:403fe421:D7: el folio cede el espacio; sin esto, $1,234.00 salía «$1234.0» y abajo «0» en la N86.
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Cuenta ${order.orderNumber}".trim(),
                     style = MaterialTheme.typography.titleMedium,
@@ -289,10 +289,12 @@ private fun OccupiedTableContent(
                 }
             }
             if (!order.diceRestante) {
+                Spacer(Modifier.width(Spacing.Space2))
                 Text(
                     text = order.porCobrarDisplay,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    softWrap = false,
                 )
             }
         }

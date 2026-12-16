@@ -44,6 +44,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,10 +219,10 @@ fun TablesScreen(
 @Composable
 private fun rememberHoraDelPlano(tiempo: TiempoEnMesa): Long {
     val dueno = LocalLifecycleOwner.current
-    val hora by produceState(System.currentTimeMillis() + tiempo.desfaseDelServidorMs, tiempo, dueno) {
+    val hora by produceState(tiempo.horaMs(), tiempo, dueno) {
         dueno.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                value = System.currentTimeMillis() + tiempo.desfaseDelServidorMs
+                value = tiempo.horaMs()
                 delay(30_000)
             }
         }
@@ -536,13 +538,16 @@ private fun TableFloorCanvas(
                 Box(
                     modifier = Modifier.offset(x = offsetXDp, y = offsetYDp),
                 ) {
-                    TableChip(
-                        table = table,
-                        size = chipSize,
-                        isMySession = table.id == activeSessionTableId,
-                        espera = esperaDe(table),
-                        onClick = { onTableClick(table) },
-                    )
+                    // La ficha no crece con la letra del aparato: la letra llega hasta donde cabe, o el tiempo (el último renglón) quedaría fuera.
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = minOf(density.fontScale, chipSize / 56.dp))) {
+                        TableChip(
+                            table = table,
+                            size = chipSize,
+                            isMySession = table.id == activeSessionTableId,
+                            espera = esperaDe(table),
+                            onClick = { onTableClick(table) },
+                        )
+                    }
                 }
             }
         }
@@ -638,12 +643,12 @@ private fun TableChip(
             // de mesas ocupadas.
             .then(
                 if (isMySession) {
-                    Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape)
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
                 } else {
                     Modifier
                 },
             )
-            // 1 dp: dos mesas pegadas del mismo color no se ven como una sola.
+            // 1 dp libre: dos mesas pegadas del mismo color no se ven como una sola, ni el halo se pierde en una mesa clara.
             .padding(if (isMySession) 3.dp else 1.dp)
             .clip(shape)
             .background(colores.relleno)
@@ -677,6 +682,7 @@ private fun TableChip(
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp),
                 color = colores.letraChica,
                 textAlign = TextAlign.Center,
+                softWrap = false,
                 maxLines = 3,
             )
         }

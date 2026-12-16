@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import android.os.SystemClock
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -51,6 +52,7 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -154,6 +156,7 @@ class TablesRepository @Inject constructor(
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
+    private val turnosDelPlano = AtomicLong()
     private val _tiempoEnMesa = MutableStateFlow(TiempoEnMesa())
 
     /** hz:d9cc7052:D2: con qué minutos y con qué hora se pinta el plano. Lo pone cada [getTables]; sin red se queda el último. */
@@ -169,16 +172,15 @@ class TablesRepository @Inject constructor(
      * no aquí — este método solo reporta qué pasó.
      */
     suspend fun getTables(venueId: String): Result<List<DiningTable>> = try {
+        val turno = turnosDelPlano.incrementAndGet()
         val response = api.getTables(venueId)
         val body = response.body()
         val data = body?.data
         if (response.isSuccessful && data != null) {
+            val encendidaEnMs = response.headers().getDate("Date")?.let { it.time - SystemClock.elapsedRealtime() }
             _tiempoEnMesa.update { ultimo ->
-                TiempoEnMesa(
-                    ajuste = body.settings?.tableTimeColors ?: ultimo.ajuste,
-                    desfaseDelServidorMs = response.headers().getDate("Date")?.let { it.time - System.currentTimeMillis() }
-                        ?: ultimo.desfaseDelServidorMs,
-                )
+                if (turno < ultimo.turno) return@update ultimo
+                TiempoEnMesa(body.settings?.tableTimeColors ?: ultimo.ajuste, encendidaEnMs ?: ultimo.encendidaEnMs, turno)
             }
             // Side-effect deliberado: cada refresco del plano es también la
             // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni

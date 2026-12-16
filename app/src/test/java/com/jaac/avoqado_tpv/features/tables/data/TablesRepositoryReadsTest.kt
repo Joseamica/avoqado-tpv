@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import android.os.SystemClock
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
@@ -12,8 +13,14 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -140,7 +147,42 @@ class TablesRepositoryReadsTest {
 
         repo.getTables(venueId)
 
-        assertThat(repo.tiempoEnMesa.value.desfaseDelServidorMs.toDouble()).isWithin(5_000.0).of(3_600_000.0)
+        assertThat(repo.tiempoEnMesa.value.horaMs().toDouble()).isWithin(5_000.0).of(horaDelServidor.toEpochMilli().toDouble())
+    }
+
+    /** Codex b4 r1 #1: con el plano abierto, el tiempo avanza con lo que lleva encendida la terminal; corregirle la hora no mueve las mesas. */
+    @Test
+    fun D2_cambiar_la_hora_de_la_terminal_con_el_plano_abierto_no_cambia_el_tiempo() = runTest {
+        mockkStatic(SystemClock::class)
+        try {
+            val fecha = "Wed, 16 Dec 2026 19:00:00 GMT"
+            every { SystemClock.elapsedRealtime() } returns 500_000L
+            coEvery { api.getTables(venueId) } returns conColores(null, fecha)
+            repo.getTables(venueId)
+
+            every { SystemClock.elapsedRealtime() } returns 560_000L
+
+            assertThat(repo.tiempoEnMesa.value.horaMs()).isEqualTo(Instant.parse("2026-12-16T19:01:00Z").toEpochMilli())
+        } finally {
+            unmockkStatic(SystemClock::class)
+        }
+    }
+
+    /** Codex b4 r1 #2: el DUEÑO apaga los colores y una respuesta pedida ANTES llega al final: no los vuelve a prender. */
+    @Test
+    fun D2_una_respuesta_pedida_antes_que_llega_al_final_no_regresa_los_colores_viejos() = runTest {
+        val viejos = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        val apagados = TableTimeColors(enabled = false, orangeMinutes = 30, redMinutes = 60)
+        val laPrimera = CompletableDeferred<Response<TablesResponse>>()
+        coEvery { api.getTables(venueId) } coAnswers { laPrimera.await() } coAndThen { conColores(apagados) }
+
+        val lenta = launch { repo.getTables(venueId) }
+        runCurrent()
+        repo.getTables(venueId)
+        laPrimera.complete(conColores(viejos))
+        lenta.join()
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(apagados)
     }
 
     // endregion

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.domain
 
+import android.os.SystemClock
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import java.time.Instant
@@ -21,9 +22,13 @@ data class EsperaDeMesa(val minutos: Int, val nivel: NivelDeEspera) {
 /** Con qué minutos y con qué hora se pinta el plano. [ajuste] `null` = SERVIDOR viejo: se ve el tiempo, sin naranja ni rojo. */
 data class TiempoEnMesa(
     val ajuste: TableTimeColors? = null,
-    /** Hora del SERVIDOR menos la de esta terminal: una hora corregida a mano en el aparato no adelanta ni atrasa los colores. */
-    val desfaseDelServidorMs: Long = 0L,
-)
+    /** Qué hora tenía el SERVIDOR cuando se encendió esta terminal. Con [horaMs] avanza sola: cambiarle la hora al aparato no mueve los colores. */
+    val encendidaEnMs: Long = System.currentTimeMillis() - SystemClock.elapsedRealtime(),
+    /** El turno de la petición que lo trajo: una respuesta pedida antes y que llega después no lo reemplaza. */
+    val turno: Long = 0L,
+) {
+    fun horaMs(): Long = encendidaEnMs + SystemClock.elapsedRealtime()
+}
 
 /** Lo que lleva la cuenta abierta MÁS VIEJA de la mesa a las [horaMs]. `null` = sin cuenta o sin una hora legible. Límites inclusivos. */
 fun DiningTable.espera(ajuste: TableTimeColors?, horaMs: Long): EsperaDeMesa? {

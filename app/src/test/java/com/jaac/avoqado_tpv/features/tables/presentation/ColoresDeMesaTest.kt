@@ -103,6 +103,16 @@ class ColoresDeMesaCableadoTest {
         val codigo = funcion(plano, "rememberHoraDelPlano")
         assertThat(codigo).contains("tiempo, dueno")
         assertThat(codigo).contains("repeatOnLifecycle(Lifecycle.State.STARTED)")
-        assertThat(codigo).contains("tiempo.desfaseDelServidorMs")
+        assertThat(codigo).contains("tiempo.horaMs()")
+    }
+
+    /** Codex b4 r1 #3 y #4: la letra del aparato no empuja el tiempo fuera de la ficha, y el aro de «Tu mesa» no se pega a la mesa clara. */
+    @Test
+    fun `en el plano el tiempo siempre cabe y el aro de Tu mesa se separa de la mesa`() {
+        assertThat(funcion(plano, "TableFloorCanvas")).contains("fontScale = minOf(density.fontScale, chipSize / 56.dp)")
+        val codigo = funcion(plano, "TableChip")
+        assertThat(codigo).contains("softWrap = false")
+        assertThat(codigo).contains("Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)")
+        assertThat(codigo).contains(".padding(if (isMySession) 3.dp else 1.dp)")
     }
 }

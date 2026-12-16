@@ -1674,7 +1674,7 @@ class PorPagarViewModelTest {
         val vm = vm()
 
         assertThat(vm.yaLlego(g)).isNull()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN")
 
         // Permisos 4d-2: el botón sigue; el siguiente toque pide el PIN aunque el aparato diga que sí puede (forzar).
         assertThat(vm.yaLlego(g)).isNull()
@@ -1919,7 +1919,7 @@ class PorPagarViewModelTest {
             ResultadoCancelarGuardado.YA_NO_ESTA to "Este pedido ya no está en la lista",
             ResultadoCancelarGuardado.SIN_RESPUESTA to "No se pudo confirmar si se canceló",
             ResultadoCancelarGuardado.RECHAZO to "No se pudo cancelar el pedido",
-            ResultadoCancelarGuardado.SIN_PERMISO to "Tu puesto ya no puede cancelar pedidos",
+            ResultadoCancelarGuardado.SIN_PERMISO to "Tu puesto ya no puede cancelar pedidos: toca «Cancelar pedido» otra vez y un gerente pone su PIN",
         )
         for ((r, texto) in casos) {
             coEvery { folios.cancelarGuardado("v1", "g1") } returns r

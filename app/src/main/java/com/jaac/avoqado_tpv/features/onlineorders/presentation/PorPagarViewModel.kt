@@ -288,8 +288,8 @@ object TextosPorPagar {
     const val YA_NO_ESTA_EN_LA_LISTA = "Este pedido ya no está en la lista"
     /** Rumbo A (founder, 5-dic): igual en ANDROID. La pestaña de folios de la terminal se llama «Por pagar» ([POR_PAGAR]). */
     const val NO_SE_PUDO_CONFIRMAR_LLEGADA = "No se pudo confirmar si ya llegó: vuelve a tocar «Ya llegó» o búscalo en «Por pagar»"
-    const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede cobrar pedidos en línea"
-    const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos"
+    const val SIN_PERMISO_YA_LLEGO = "Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN"
+    const val SIN_PERMISO_CANCELAR_GUARDADO = "Tu puesto ya no puede cancelar pedidos: toca «Cancelar pedido» otra vez y un gerente pone su PIN"
     // Permisos 4d-2 (hz:a3cf9914:D28): el PIN de un gerente en «Listo», «Entregado», «Cancelar folio», «Cancelar pedido» y «Ya llegó».
     const val PIN_SIN_RED = "Necesitas conexión para pedir autorización"
     /** Un 403 de permiso del SERVIDOR: el siguiente toque pide el PIN de un gerente aunque el aparato crea que sí puede. */

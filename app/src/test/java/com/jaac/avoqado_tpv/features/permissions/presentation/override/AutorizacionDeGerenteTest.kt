@@ -35,7 +35,7 @@ class AutorizacionDeGerenteTest {
         mockkObject(PermissionsRepository.Companion)
         every { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) } returns Unit
         every { storage.getStaffId() } returns "s1"
-        coEvery { permisos.hasPermission("tpv-orders:comp") } returns false
+        coEvery { permisos.hasPermission("orders:comp") } returns false
         coEvery { repo.pedirToken("v1", "1234", "orders:comp") } returns Result.success("tok-1")
         coEvery { repo.pinPrendido(any()) } returns null
     }
@@ -46,9 +46,19 @@ class AutorizacionDeGerenteTest {
         async { auth.paraCortesia("v1", motivo, forzar) }
 
     @Test fun con_permiso_no_abre_dialogo() = runTest {
-        coEvery { permisos.hasPermission("tpv-orders:comp") } returns true
+        coEvery { permisos.hasPermission("orders:comp") } returns true
         assertThat(auth.paraCortesia("v1", "m")).isEqualTo(Autorizacion.NoHaceFalta)
         assertThat(auth.prompt.value).isNull()
+    }
+
+    // 4d (hz:a3cf9914:D28): la terminal pide el MISMO nombre que la ruta (`orders:comp`), como el POS de ANDROID. El viejo
+    // `tpv-orders:comp` solo ya no alcanza: con él y sin `orders:comp` la ruta contesta 403, así que se pide el PIN.
+    @Test fun con_solo_el_nombre_viejo_pide_pin() = runTest {
+        coEvery { permisos.hasPermission("tpv-orders:comp") } returns true
+        val r = pide(); advanceUntilIdle()
+        val p = auth.prompt.value!!
+        auth.enviarPin(p.id, "1234"); advanceUntilIdle()
+        assertThat(r.await()).isEqualTo(Autorizacion.ConPin("tok-1"))
     }
 
     @Test fun sin_permiso_con_pin_bueno_devuelve_token_y_cierra() = runTest {
@@ -192,7 +202,7 @@ class AutorizacionDeGerenteTest {
     }
 
     @Test fun forzar_pide_pin_aunque_tenga_permiso_e_invalida_la_cache() = runTest {
-        coEvery { permisos.hasPermission("tpv-orders:comp") } returns true
+        coEvery { permisos.hasPermission("orders:comp") } returns true
         val r = pide(forzar = true); advanceUntilIdle()
         assertThat(auth.prompt.value).isNotNull()
         verify { PermissionsRepository.invalidarListaTrasRechazo(storage, "v1", "s1") }
@@ -218,7 +228,7 @@ class AutorizacionDeGerenteTest {
     }
 
     @Test fun con_permiso_no_consulta_el_interruptor() = runTest {
-        coEvery { permisos.hasPermission("tpv-orders:comp") } returns true
+        coEvery { permisos.hasPermission("orders:comp") } returns true
         auth.paraCortesia("v1", "m")
         coVerify(exactly = 0) { repo.pinPrendido(any()) }
     }
@@ -296,7 +306,7 @@ class AutorizacionDeGerenteTest {
         assertThat(p.motivo).isEqualTo("Descuento de Cecilia")
         auth.enviarPin(p.id, "1234"); advanceUntilIdle()
         assertThat(r.await()).isEqualTo(Autorizacion.ConPin("tok-d"))
-        coVerify(exactly = 0) { permisos.hasPermission("tpv-orders:comp") }
+        coVerify(exactly = 0) { permisos.hasPermission("orders:comp") }
     }
 
     @Test fun paraPermiso_con_su_permiso_no_abre_dialogo() = runTest {

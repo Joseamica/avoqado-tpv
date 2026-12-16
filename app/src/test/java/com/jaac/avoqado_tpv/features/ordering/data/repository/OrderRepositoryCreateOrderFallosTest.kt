@@ -94,6 +94,17 @@ class OrderRepositoryCreateOrderFallosTest {
         assertThat(falla()!!.message).isEqualTo("No tienes permiso para crear órdenes.")
     }
 
+    @Test fun `4d el PIN del gerente rechazado sale con el motivo del servidor, no sin permiso para crear`() {
+        val motivo = "El gerente que autorizó este descuento ya no está activo en el negocio. Quita el descuento y vuelve a ponerlo."
+        servidor.enqueue(
+            MockResponse().setResponseCode(403)
+                .setBody("""{"message":"$motivo","code":"DESCUENTO_DE_CUENTA_SIN_AUTORIZACION"}"""),
+        )
+        val e = falla() as com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
+        assertThat(e.required).isNull()
+        assertThat(e.message).isEqualTo(motivo)
+    }
+
     @Test fun `D1 la autorizacion del descuento viaja en el cuerpo y la cortesia en el encabezado`() {
         servidor.enqueue(MockResponse().setResponseCode(503))
         val conDescuento = pedido.copy(

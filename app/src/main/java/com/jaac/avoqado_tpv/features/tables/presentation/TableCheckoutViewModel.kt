@@ -1151,7 +1151,8 @@ class TableCheckoutViewModel @Inject constructor(
     fun setEqualParts(parts: Int) {
         if (cobroEnCurso()) return
         val p = parts.coerceIn(2, 20)
-        tableSession.current()?.partes?.let { tableSession.updatePartes(it.copy(faltan = p)) }
+        // Codex r5 #1: el número que escribe el mesero manda: un cobro que todavía no se ve en la cuenta ya no se lo mueve al entrar.
+        tableSession.current()?.partes?.let { tableSession.updatePartes(it.copy(faltan = p, enCamino = it.enCamino?.copy(personas = 0))) }
         _state.update { it.copy(equalParts = p, equalPartsPayingFor = it.equalPartsPayingFor.coerceIn(1, p)) }
     }
 
@@ -1175,6 +1176,12 @@ class TableCheckoutViewModel @Inject constructor(
         val faltan = solicitud.equalPartsPartySize ?: tableSession.current()?.partes?.faltan ?: return
         val enCamino = TableSession.CobroEnCamino(solicitud.amount, solicitud.equalPartsPayedFor, pagosAntes)
         tableSession.updatePartes(TableSession.PartesPorCobrar(faltan, cobrado, enCamino))
+    }
+
+    /** Codex r5 #2: la tarjeta entregada ni se intentó: ya no se espera, y un abono igual de otra terminal no se confunde con ella. */
+    private fun noSalioElCobro() {
+        if (entrega?.epoca != tableSession.epoch) return
+        tableSession.current()?.partes?.let { tableSession.updatePartes(it.copy(enCamino = null)) }
     }
 
     /** El cobro que salió ya entró: faltan menos personas. */
@@ -1471,6 +1478,7 @@ class TableCheckoutViewModel @Inject constructor(
     fun cobroConTarjetaNoSeIntento() {
         val propina = propinaDeLaEntrega ?: return
         propinaDeLaEntrega = null
+        noSalioElCobro()
         entrega = null
         _state.update { it.copy(tipAmount = if (it.tipAmount.signum() == 0) propina else it.tipAmount) }
     }
@@ -1524,6 +1532,7 @@ class TableCheckoutViewModel @Inject constructor(
             return
         }
         propinaDeLaEntrega = null
+        noSalioElCobro()
         _state.update {
             it.copy(
                 isHandingOffToCard = false,

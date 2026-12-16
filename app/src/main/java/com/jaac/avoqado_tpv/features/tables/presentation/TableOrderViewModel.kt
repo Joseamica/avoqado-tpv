@@ -752,6 +752,7 @@ class TableOrderViewModel @Inject constructor(
                             // Ronda encolada por TablesRepository (sin red) — se ve
                             // como enviada, marcada "Por sincronizar", NUNCA como error.
                             _queuedLines.value = _queuedLines.value + lines
+                            programarRelecturaDeLaMesa() // la cola pudo confirmarla antes de que se viera aquí (hz:ad478f92:D1)
                             _notice.value = "Sin conexión — ronda guardada; se sincronizará sola"
                         } else {
                             _notice.value = "Ronda enviada a cocina"

@@ -306,13 +306,28 @@ class TablesRepositoryOfflineTest {
     }
 
     @Test
-    fun D1_si_no_se_sabe_pide_revisar_la_cuenta() = runTest {
+    fun D1_si_no_se_sabe_la_manda_la_cola_y_no_se_ofrece_enviarla_otra_vez() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
         coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.NoSeSabe("base")
 
-        val error = repo.addItems(venueId, orderId, items, version = 1).exceptionOrNull()
+        val result = repo.addItems(venueId, orderId, items, version = 1)
 
-        assertThat(error!!.message).isEqualTo(TablesRepository.RONDA_SIN_CONFIRMAR)
+        assertThat(TablesRepository.wasQueuedOffline(result.getOrThrow())).isTrue()
+        coVerify(exactly = 0) { outbox.discardPending(any()) }
+    }
+
+    @Test
+    fun D1_si_llego_pero_la_cuenta_no_se_puede_leer_se_queda_con_la_version_del_acuse() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
+        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(
+            com.google.gson.JsonObject().apply { addProperty("version", 9) },
+        )
+        coEvery { api.getOrder(venueId, orderId) } throws java.io.IOException("sin red")
+
+        val detalle = repo.addItems(venueId, orderId, items, version = 1).getOrThrow()
+
+        assertThat(detalle.version).isEqualTo(9)
+        assertThat(TablesRepository.wasQueuedOffline(detalle)).isTrue()
     }
 
     // endregion

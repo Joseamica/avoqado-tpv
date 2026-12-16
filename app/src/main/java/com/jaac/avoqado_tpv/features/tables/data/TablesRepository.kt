@@ -533,7 +533,13 @@ class TablesRepository @Inject constructor(
         items: List<AddOrderItemRequest>,
     ): Result<OrderDetail> = when (val desenlace = syncOutbox.reproducirYResolver(venueId, intentId)) {
         is SyncOutbox.DesenlaceDelIntent.Aceptado ->
-            Result.success(getOrder(venueId, orderId).getOrElse { optimisticAddItemsResult(orderId, items) })
+            Result.success(
+                getOrder(venueId, orderId).getOrElse {
+                    // Ya está en la cuenta, pero no se pudo leer: se ve «Por sincronizar» hasta la relectura, con la versión del acuse.
+                    val version = runCatching { desenlace.result?.get("version")?.asInt }.getOrNull() ?: 0
+                    optimisticAddItemsResult(orderId, items).copy(version = version)
+                },
+            )
         SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(optimisticAddItemsResult(orderId, items))
         is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
             devolverRondaRechazada(venueId, intentId, desenlace.message)
@@ -542,8 +548,10 @@ class TablesRepository @Inject constructor(
             )
         }
         is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
+            // La ronda se escribió en la cola antes de mandarla y ahí sigue: la manda la cola, con las mismas llaves. Devolverla a
+            // «Por enviar» dejaba mandarla otra vez con llaves nuevas (Codex r1 #1).
             Timber.e("❌ [Tables] Ronda %s sin desenlace conocido: %s", intentId, desenlace.motivo)
-            Result.failure(BackendHttpException(500, RONDA_SIN_CONFIRMAR))
+            Result.success(optimisticAddItemsResult(orderId, items))
         }
     }
 
@@ -1933,9 +1941,6 @@ class TablesRepository @Inject constructor(
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
-
-        /** hz:ad478f92:D1: ni la cola supo decir si la ronda entró (la base de la terminal falló). */
-        const val RONDA_SIN_CONFIRMAR = "No pudimos confirmar si la ronda llegó. Revisa la cuenta antes de enviarla otra vez."
 
         /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =

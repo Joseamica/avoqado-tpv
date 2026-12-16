@@ -643,7 +643,8 @@ private fun TableChip(
                     Modifier
                 },
             )
-            .padding(if (isMySession) 3.dp else 0.dp)
+            // 1 dp: dos mesas pegadas del mismo color no se ven como una sola.
+            .padding(if (isMySession) 3.dp else 1.dp)
             .clip(shape)
             .background(colores.relleno)
             .border(2.5.dp, colores.borde, shape)
@@ -779,7 +780,7 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
             )
             Spacer(Modifier.padding(start = Spacing.Space2))
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = Spacing.Space2)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = etiquetaDeMesa(table.number),

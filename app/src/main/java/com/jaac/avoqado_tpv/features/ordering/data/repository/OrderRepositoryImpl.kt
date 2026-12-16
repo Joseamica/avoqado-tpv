@@ -340,6 +340,17 @@ class OrderRepositoryImpl @Inject constructor(
             } else {
                 // 403 de permiso: el VM decide si pide el PIN de un gerente y reintenta (una vez).
                 val cuerpo = response.errorBody()?.string() // se lee UNA vez: el cupón (400) usa el mismo cuerpo
+                // 4d (Codex código r1 #4): el SERVIDOR no aceptó el PIN del gerente para el descuento a mano o el cupón (el gerente
+                // ya no está activo, ya se usó, o es de otra venta o importe). La cajera lee ESE motivo, no «sin permiso para crear».
+                if (response.code() == 403 && codigoDelRechazo(cuerpo) == "DESCUENTO_DE_CUENTA_SIN_AUTORIZACION") {
+                    return Result.failure(
+                        com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException(
+                            required = null,
+                            overridable = false,
+                            texto = mensajeDelCuponRechazado(cuerpo) ?: "El código del gerente no cubre este descuento. Toca Cobrar otra vez.",
+                        ),
+                    )
+                }
                 com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe(
                     response.code(), cuerpo, "No tienes permiso para crear órdenes.",
                 )?.let { return Result.failure(it) }

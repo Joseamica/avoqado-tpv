@@ -101,6 +101,7 @@ fun ShortcutsGridView(
     sinRed: Boolean = false,
     canCompItems: Boolean = false,
     canApplyDiscount: Boolean = false,
+    canRedeemCoupons: Boolean = false,
     errorCatalogo: String? = null,
     isLoading: Boolean = false,
     onRetry: () -> Unit = {},
@@ -109,7 +110,7 @@ fun ShortcutsGridView(
 
     LaunchedEffect(sinRed, canCompItems, canApplyDiscount) {
         if ((sinRed && screen in listOf(ShortcutsScreen.COUPON, ShortcutsScreen.PAY_LATER)) ||
-            (!canApplyDiscount && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
+            (sinRed && !canApplyDiscount && screen == ShortcutsScreen.DISCOUNT)) screen = ShortcutsScreen.MAIN
     }
 
     when (screen) {
@@ -143,6 +144,7 @@ fun ShortcutsGridView(
             onBack = { screen = ShortcutsScreen.MAIN },
             modifier = modifier,
             planLocked = manualDiscountPlanLocked,
+            loAutorizaUnGerente = !canApplyDiscount,
         )
         ShortcutsScreen.COUPON -> CouponSubView(
             cartState = cartState,
@@ -150,6 +152,7 @@ fun ShortcutsGridView(
             onClear = onClearManualDiscount,
             onBack = { screen = ShortcutsScreen.MAIN },
             modifier = modifier,
+            loAutorizaUnGerente = !canRedeemCoupons,
         )
         ShortcutsScreen.VOID -> VoidItemsSubView(
             cartState = cartState,
@@ -279,7 +282,8 @@ private fun ShortcutsMainGrid(
         items(items = actionTiles, key = { "action_${it.label}" }) { tile ->
             val bloqueo = when {
                 sinRed && tile.screen in listOf(ShortcutsScreen.COUPON, ShortcutsScreen.PAY_LATER) -> "Necesita internet"
-                !canApplyDiscount && tile.screen == ShortcutsScreen.DISCOUNT -> "Sin permiso"
+                // 4d: sin «Aplicar descuentos» se pone y lo autoriza un gerente con su PIN al cobrar; el PIN necesita red.
+                sinRed && !canApplyDiscount && tile.screen == ShortcutsScreen.DISCOUNT -> "Necesita internet"
                 else -> null
             }
             ActionTileView(

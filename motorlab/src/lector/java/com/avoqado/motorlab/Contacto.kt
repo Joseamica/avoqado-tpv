@@ -2,6 +2,7 @@ package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.CampoDelBanco
 import com.avoqado.cobropropio.dominio.EntregaAlChip
+import com.avoqado.cobropropio.dominio.RegresoDelChip
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.TipoDeCriptograma
 import com.pax.jemv.clcommon.ACType
@@ -100,6 +101,22 @@ internal fun issuerRspDe(r: RespuestaDelBanco, entrega: EntregaAlChip): IssuerRs
         }
     }
 }
+
+/** Lo que de verdad recibió la tarjeta. Sin [cargas] (la carga lanzó) no se sabe: queda la [forma] del sobre. */
+internal fun entregaEfectiva(r: RespuestaDelBanco, forma: EntregaAlChip, cargas: Cargas?): EntregaAlChip = when {
+    cargas == null -> forma
+    cargas.fallidas.isNotEmpty() -> EntregaAlChip.CARGA_RECHAZADA
+    r is RespuestaDelBanco.Aprobada && forma == EntregaAlChip.COMPLETA && cargas.entrego91 != true -> EntregaAlChip.SIN_ARPC
+    else -> forma
+}
+
+/**
+ * Bien sólo con `EMV_OK` y un TC o un AAC; si no, el código tal cual: nunca se deduce un AAC de un −11. La evidencia guarda a lo más 5
+ * cifras: los códigos de PAX van de 0 a −200, y uno fuera de ahí queda en el tope en vez de perderla.
+ */
+internal fun regresoDe(c: Completado): RegresoDelChip =
+    c.criptograma?.takeIf { c.retNativo == RetCode.EMV_OK }?.let(RegresoDelChip::Ok)
+        ?: RegresoDelChip.Codigo(c.retNativo.coerceIn(-99_999, 99_999))
 
 private fun valorDe(c: CampoDelBanco): String = (c as? CampoDelBanco.Presente)?.valor.orEmpty()
 

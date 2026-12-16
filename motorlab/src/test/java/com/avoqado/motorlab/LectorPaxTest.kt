@@ -155,7 +155,7 @@ class LectorPaxTest {
         }
         assertEquals(
             mapOf(0x57 to "378282246310005D291210100000000000", 0x9F26 to "A1B2C3D4E5F60718", 0x9F71 to "010203", 0x9F34 to "1F0002"),
-            leerTags(pax),
+            leerTags(pax::tag),
         )
         assertEquals(TAGS.size, pax.llamadas.count { it == "tag" }) // se pide cada tag una vez
         assertEquals(TAGS.size, TAGS.toSet().size)

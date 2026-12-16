@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -67,9 +69,23 @@ class LectorChipTest {
         "el motor deja de esperar" to { _, leyendo -> leyendo.cancel() },
     )
 
-    /** Con [sinVigilante] la primera vuelta cae después de la prueba: así la lista de llamadas es exacta. */
-    private fun lector(relojes: RelojesDelLector = sinVigilante, paradas: Executor? = null) =
-        if (paradas == null) LectorPax(pax, conRed, relojes, reloj::ahora) else LectorPax(pax, conRed, relojes, reloj::ahora, paradas)
+    /** Las llamadas a la PAX que no regresan ([seCuelga]) esperan aquí: la prueba lo abre para que regresen tarde. */
+    private val regresaTarde = CountDownLatch(1)
+
+    /** Se abre cuando una llamada ya no regresa. */
+    private val colgada = CountDownLatch(1)
+
+    @After fun soltarLasColgadas() = regresaTarde.countDown()
+
+    /**
+     * Con [sinVigilante] la primera vuelta cae después de la prueba: así la lista de llamadas es exacta. Sin [arranque], el proceso ya
+     * inició la PAX y cerró la ranura: esas dos llamadas de la primera reserva con chip sólo las miran las pruebas `l21`.
+     */
+    private fun lector(relojes: RelojesDelLector = sinVigilante, paradas: Executor? = null, arranque: Boolean = false): LectorPax {
+        val lector = if (paradas == null) LectorPax(pax, conRed, relojes, reloj::ahora) else LectorPax(pax, conRed, relojes, reloj::ahora, paradas)
+        LectorPax::class.java.getDeclaredField("ranuraCerradaAlArrancar").apply { isAccessible = true }.setBoolean(lector, !arranque)
+        return lector
+    }
 
     private fun LectorPax.reservarYa(folio: AttemptId, chip: Boolean = true, operacion: Operacion = Operacion.VENTA) =
         runBlocking { withTimeout(TOPE) { reservar(folio, operacion, IMPORTE, chip) } }
@@ -879,6 +895,35 @@ class LectorChipTest {
         }
     }
 
+    /**
+     * Inyecta el reloj y una excepción, del kernel o de un `getTlv`: en su tope sale el error de siempre; un milisegundo después, vencida,
+     * y cancelada si además la detuvieron.
+     */
+    @Test fun `l35f antena que lanza despues de sus 30 s regresa Vencida y antes conserva su error`() {
+        pax.ambos = { Gano.ANTENA }
+        pax.tags = object : Map<Int, ByteArray> by VISA {
+            override fun get(key: Int): ByteArray? = error("4111111111111111")
+        }
+        for (enLosTags in listOf(false, true)) for (chip in listOf(true, false)) {
+            fun sale(ms: Long, detener: Boolean): Pair<ResultadoDeLectura, Causa> {
+                val lector = lector()
+                pax.alLeer = { reloj.adelantar(ms); if (detener) lector.detener(a); check(enLosTags) }
+                assertTrue(lector.reservarYa(a, chip))
+                return lector.leerYa() to lector.informes.value!!.causa
+            }
+            val caso = "en los tags $enLosTags, chip $chip"
+            assertEquals(caso, ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.ACREDITADO) to Causa.ERROR, sale(ESPERA, detener = false))
+            assertEquals(caso, ResultadoDeLectura.Vencida(Cierre.ACREDITADO) to Causa.VENCIDA, sale(ESPERA + 1, detener = false))
+            assertEquals(caso, ResultadoDeLectura.Cancelada(Cierre.ACREDITADO) to Causa.DETENIDA, sale(ESPERA + 1, detener = true))
+        }
+        pax.ambos = { Gano.CHIP }
+        pax.lecturaDelChip = { reloj.adelantar(ESPERA + 1); error("el kernel del chip") }
+        val lector = lector()
+        assertTrue(lector.reservarYa(a))
+        assertEquals("al chip no le toca", ResultadoDeLectura.Cortada(SIN_CODIGO, Cierre.ACREDITADO), lector.leerYa())
+        assertEquals(Causa.ERROR, lector.informes.value!!.causa)
+    }
+
     /** Inyecta el reloj: al chip no le toca el tope de la antena, porque el cliente puede tardar en teclear. */
     @Test fun `l35c el tope de la antena no corta un chip`() {
         pax.lecturaDelChip = { reloj.adelantar(2 * ESPERA); PIDE_BANCO }
@@ -931,10 +976,17 @@ class LectorChipTest {
     /** Inyecta la ranura (adentro, vacía, adentro) y espera una tercera consulta que no debe llegar: con la marca ya no se mira. */
     @Test fun `l2 ranura vacia una vez tras LEIDA omite la segunda generacion con RETIRADA aunque vuelva a estar puesta`() {
         val consultas = AtomicInteger()
+        val segunda = CountDownLatch(1)
         val tercera = CountDownLatch(1)
-        tarjetaAdentro { (consultas.incrementAndGet() != 2).also { if (consultas.get() == 3) tercera.countDown() } }
+        tarjetaAdentro {
+            val n = consultas.incrementAndGet()
+            if (n == 2) segunda.countDown()
+            if (n == 3) tercera.countDown()
+            n != 2
+        }
         val lector = lector(vigilanteRapido)
         assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        aguanta(segunda)
         assertFalse(tercera.await(200, TimeUnit.MILLISECONDS))
         assertEquals(2, consultas.get())
         lector.dejar(a, APROBADA)
@@ -1088,6 +1140,7 @@ class LectorChipTest {
             val lector = lector()
             assertEquals(texto, lector.cierraCon(APROBADA))
             assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
+            assertEquals("sólo la clase", "IllegalStateException", lector.informes.value!!.error)
             assertEquals(Cierre.ACREDITADO, lector.soltar(a))
             assertTrue(lector.siguienteFolio(b))
         }
@@ -1174,8 +1227,9 @@ class LectorChipTest {
     }
 
     @Test fun `l28 un chip que termina antes de LEIDA captura solo su cierre`() {
-        pax.lecturaDelChip = { codigo(RetCode.EMV_TIME_OUT) }
-        for ((alCerrar, cierre) in listOf<Pair<() -> Unit, Cierre>>({} to Cierre.ACREDITADO, { error("sin icc") } to Cierre.SIN_ACREDITAR)) {
+        val cierres = listOf<Pair<() -> Unit, Cierre>>({} to Cierre.ACREDITADO, { error("sin icc") } to Cierre.SIN_ACREDITAR)
+        for (lanza in listOf(false, true)) for ((alCerrar, cierre) in cierres) {
+            pax.lecturaDelChip = { check(!lanza); codigo(RetCode.EMV_TIME_OUT) }
             pax.alCerrarIcc = alCerrar
             val lector = lector()
             assertEquals(cierre, lector.cobrarConChip().cierre)
@@ -1279,6 +1333,348 @@ class LectorChipTest {
         }
     }
 
+    // ───────────── El arranque del proceso ─────────────
+
+    @Test fun `l21 la primera reserva con chip del proceso inicia y cierra la ranura antes de consultarla y la segunda no`() {
+        val lector = lector(arranque = true)
+        assertTrue(lector.reservarYa(b, chip = false))
+        lector.soltar(b)
+        assertEquals("sin chip no hace falta", emptyList<String>(), pax.pasosConChip())
+        assertTrue(lector.reservarYa(a))
+        assertEquals(ARRANQUE + CHIP_ARMADO, pax.pasosConChip())
+        lector.soltar(a)
+        lector.alDia()
+        pax.llamadas.clear()
+        assertTrue(lector.reservarYa(AttemptId.nuevo()))
+        assertEquals(CHIP_ARMADO, pax.pasosConChip())
+    }
+
+    /** Cuelga una de las dos llamadas del arranque; en la otra vuelta el folio se suelta mientras tanto, y su `reservar` también contesta. */
+    @Test fun `l21b iniciar que no regresa en el arranque deja el lector colgado`() {
+        for (alCerrar in listOf(false, true)) for (soltado in listOf(false, true)) otraVuelta { seCuelga ->
+            pax.alIniciar = { if (!alCerrar) seCuelga() }
+            pax.alCerrarIcc = { if (alCerrar) seCuelga() }
+            val lector = lector(cortos, arranque = true)
+            val caso = "al cerrar $alCerrar, soltado $soltado"
+            runBlocking {
+                val reserva = async(Dispatchers.Default) { lector.reservar(a, Operacion.VENTA, IMPORTE, true) }
+                if (soltado) {
+                    aguanta(colgada)
+                    lector.soltar(a)
+                }
+                assertEquals(caso, false, withTimeoutOrNull(TOPE) { reserva.await() })
+                reserva.cancel()
+            }
+            assertTrue(caso, lector.colgado())
+            assertEquals(caso, false, lector.reservarOSigue(b))
+            assertEquals(caso, if (alCerrar) ARRANQUE else ARRANQUE.take(1), pax.pasosConChip())
+        }
+    }
+
+    /** Inyecta la falla del arranque: no se sabe si la ranura quedó cerrada, así que ni se consulta; la venta que sigue lo reintenta. */
+    @Test fun `l21c un arranque que falla deja la venta solo por antena y la siguiente con chip lo reintenta`() {
+        pax.alIniciar = { error("sin PAX") }
+        val lector = lector(arranque = true)
+        assertTrue(lector.reservarYa(a))
+        assertEquals(a, lector.soloAntena.value)
+        assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+        assertEquals(ARRANQUE.take(1) + ANTENA, pax.pasosConChip())
+        pax.alIniciar = {}
+        pax.llamadas.clear()
+        assertTrue(lector.reservarYa(b))
+        assertEquals(ARRANQUE + CHIP_ARMADO, pax.pasosConChip())
+    }
+
+    // ───────────── El vigía: una llamada a la PAX que no regresa ─────────────
+
+    /** Cuelga al kernel del chip, y en la otra vuelta a un `getTlv` ya leído el chip: ninguno entrega. */
+    @Test fun `l15 kernel que no regresa en su tramo termina leer con Colgada y deja el lector colgado`() {
+        for (enUnTag in listOf(false, true)) otraVuelta { seCuelga ->
+            pax.lecturaDelChip = { if (!enUnTag) seCuelga(); PIDE_BANCO }
+            pax.tagsDelChip = object : Map<Int, ByteArray> by MASTERCARD_CON_NIP {
+                override fun get(key: Int): ByteArray? = MASTERCARD_CON_NIP[key].also { if (enUnTag) seCuelga() }
+            }
+            val lector = lector(cortos)
+            assertFalse(lector.colgado())
+            assertTrue(lector.reservarYa(a))
+            assertEquals("en un tag $enUnTag", COLGADA, lector.leerOSigue())
+            assertTrue(lector.colgado())
+        }
+    }
+
+    /**
+     * El NIP tarda más que el tramo (300 ms) y se entrega. Después se cuelga tras dos avisos separados: el plazo de 1,500 ms corre desde
+     * el segundo. Con menos tiempo del que se afirma nunca puede salir: una máquina lenta sólo lo alarga.
+     */
+    @Test fun `l15b el NIP que sigue avisando no vence el tramo y el plazo se rearma desde el ultimo aviso`() {
+        val relojes = cortos.copy(nipMs = 1_500, buzonMs = 1)
+        pax.lecturaDelChip = { o -> o.pideNip(); Thread.sleep(600); PIDE_BANCO }
+        val bien = lector(relojes)
+        assertTrue(bien.reservarYa(a))
+        assertTrue(bien.leerOSigue() is ResultadoDeLectura.Leida)
+        bien.alDia()
+        assertFalse(bien.colgado())
+
+        val ultimoAviso = AtomicReference(0L)
+        pax.lecturaDelChip = { o ->
+            o.pideNip()
+            Thread.sleep(300)
+            ultimoAviso.set(System.nanoTime())
+            o.pideNip()
+            seCuelga()
+            PIDE_BANCO
+        }
+        val lector = lector(relojes)
+        assertTrue(lector.reservarYa(a))
+        assertEquals(COLGADA, lector.leerOSigue())
+        val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ultimoAviso.get())
+        assertTrue("venció a los $ms ms del último aviso", ms >= 1_500)
+    }
+
+    /** Cuelga al kernel del chip antes de pedir el NIP y con el teclado abierto; al final lo deja regresar tarde. */
+    @Test fun `l15c con el vigia vencido sesionDeChip del folio sigue true y colgado es true`() {
+        for (conNip in listOf(false, true)) otraVuelta { seCuelga ->
+            pax.lecturaDelChip = { o -> if (conNip) o.pideNip(); seCuelga(); PIDE_BANCO }
+            val lector = lector(cortos)
+            assertTrue(lector.reservarYa(a))
+            assertEquals(COLGADA, lector.leerOSigue())
+            assertTrue(lector.colgado())
+            assertTrue(lector.sesionDeChip(a))
+            regresaTarde.countDown()
+            lector.alDia()
+            assertTrue(lector.colgado())
+            assertTrue(lector.sesionDeChip(a))
+        }
+    }
+
+    /** Cuelga al kernel con cada aviso de la sesión puesto, y el sondeo de una venta que quedó sólo por antena. Tarde, no reviven. */
+    @Test fun `l15d con el vigia vencido el aviso de chip de ese folio pasa a Nada y soloAntena a null`() {
+        for (conNip in listOf(false, true)) otraVuelta { seCuelga ->
+            lateinit var lector: LectorPax
+            val antes = AtomicReference<AvisoDelLector>()
+            pax.lecturaDelChip = { o -> if (conNip) o.pideNip(); antes.set(lector.aviso.value); seCuelga(); PIDE_BANCO }
+            lector = lector(cortos)
+            assertTrue(lector.reservarYa(a))
+            assertEquals(COLGADA, lector.leerOSigue())
+            assertEquals(if (conNip) AvisoDelLector.PideNip(a, 1) else AvisoDelLector.NoRetiresLaTarjeta(a), antes.get())
+            assertEquals(AvisoDelLector.Nada, lector.aviso.value)
+            regresaTarde.countDown()
+            lector.alDia()
+            assertEquals(AvisoDelLector.Nada, lector.aviso.value)
+        }
+        otraVuelta { seCuelga ->
+            pax.codigoDeContacto = -1
+            pax.sondeo = { seCuelga(); Sondeo.TARJETA }
+            val lector = lector(cortos)
+            assertTrue(lector.reservarYa(a))
+            assertEquals(a, lector.soloAntena.value)
+            assertEquals(COLGADA, lector.leerOSigue(espera = 100))
+            assertNull(lector.soloAntena.value)
+        }
+    }
+
+    /** Todas las llamadas regresan a tiempo y el guion se queda en el buzón más que dos tramos: no hay ninguna que pueda vencer. */
+    @Test fun `l15e un vigia desarmado nunca vence`() {
+        tarjetaAdentro()
+        val lector = lector(cortos)
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.enElBuzon()
+        Thread.sleep(700)
+        assertFalse(lector.colgado())
+        lector.dejar(a, APROBADA)
+        assertEquals("COMPLETA|OK:TC", lector.textoDe(a))
+    }
+
+    /** Cuelga `EMVCompleteTrans` con la `Leida` ya entregada; al final la deja regresar tarde: ni así hay evidencia. */
+    @Test fun `l17 segunda generacion colgada deja el lector colgado y la siguiente reserva contesta false`() {
+        tarjetaAdentro()
+        pax.segunda = { seCuelga(); completadoDe(RetCode.EMV_OK, ACType.AC_TC, null) }
+        val lector = lector(cortos)
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.dejar(a, APROBADA)
+        assertTrue(lector.quedoColgado())
+        assertEquals(false, lector.reservarOSigue(b))
+        regresaTarde.countDown()
+        lector.alDia()
+        lector.sigueCercado()
+    }
+
+    /** Cuelga las cargas, y en la otra vuelta la consulta del buzón: al regresar tarde sólo se cierra, sin esperar los 120 s del banco. */
+    @Test fun `l17b una carga o una consulta que regresa tarde no corre la segunda generacion`() {
+        for (enLaCarga in listOf(true, false)) otraVuelta { seCuelga ->
+            tarjetaAdentro { if (!enLaCarga) seCuelga(); true }
+            pax.cargas = { seCuelga(); Cargas(true, emptyList()) }
+            val lector = lector(cortos)
+            assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+            if (enLaCarga) {
+                lector.enElBuzon()
+                lector.dejar(a, APROBADA)
+            }
+            val caso = "en la carga $enLaCarga"
+            assertTrue(caso, lector.quedoColgado())
+            regresaTarde.countDown()
+            lector.alDia()
+            val hasta = if (enLaCarga) listOf("chip:leerChip", "chip:ranura", "chip:cargarRespuesta") else listOf("chip:leerChip", "chip:ranura")
+            val pasos = pax.pasosSinTags()
+            assertEquals(caso, CIERRE_CON_CHIP, pasos.takeLast(3))
+            assertEquals(caso, hasta, pasos.drop(4).dropLast(3).distinct())
+            lector.sigueCercado()
+        }
+    }
+
+    /** Cuelga el sondeo: el de las dos, y el de la antena reservada de las dos maneras. No vence antes de su espera más el vigía. */
+    @Test fun `l25 sondeo que no regresa termina leer con Colgada a su vigia`() {
+        val reservas = listOf<Pair<String, suspend (LectorPax) -> Boolean>>(
+            "con chip" to { it.reservar(a, Operacion.VENTA, IMPORTE, true) },
+            "sin chip" to { it.reservar(a, Operacion.VENTA, IMPORTE, false) },
+            "solo el folio" to { it.reservar(a) },
+        )
+        for ((caso, reserva) in reservas) otraVuelta { seCuelga ->
+            pax.ambos = { seCuelga(); Gano.ANTENA }
+            pax.sondeo = { seCuelga(); Sondeo.TARJETA }
+            val lector = lector(sinVigilante.copy(vigiaDelSondeoExtraMs = 200))
+            assertTrue(caso, runBlocking { reserva(lector) })
+            val desde = System.nanoTime()
+            assertEquals(caso, COLGADA, lector.leerOSigue(espera = 100))
+            assertTrue(caso, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - desde) >= 300)
+            assertTrue(caso, lector.colgado())
+        }
+    }
+
+    /** Cuelga la consulta final de A, ya entregada su venta, con la lectura de B formada detrás: B tampoco se queda esperando, ni sondea. */
+    @Test fun `l25b la consulta final de A que no regresa termina la lectura de B con Colgada`() {
+        pax.ambos = { pax.ranura = { seCuelga(); false }; Gano.ANTENA }
+        val lector = lector(cortos)
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        aguanta(colgada)
+        lector.reservarOSigue(b, chip = false) // true, o false si el vigía ya venció
+        assertEquals(COLGADA, lector.leerOSigue())
+        regresaTarde.countDown()
+        lector.alDia()
+        assertEquals("la de A", 1, pax.pasosConChip().count { it.startsWith("preparar") })
+        assertTrue(lector.colgado())
+    }
+
+    /** La parada de A tarda 1 s en regresar (menos que su plazo); B espera su turno. Nadie se cuelga. */
+    @Test fun `l24 la parada de A no alcanza el sondeo de B`() {
+        val enSondeo = CountDownLatch(1)
+        val deA = AtomicBoolean(true)
+        val primera = AtomicBoolean(true)
+        pax.ambos = { if (deA.getAndSet(false)) { enSondeo.countDown(); aguanta(pax.parado); Gano.PARADO } else Gano.ANTENA }
+        pax.alPararSondeo = { if (primera.getAndSet(false)) { Thread.sleep(1_000); pax.llamadas += "regreso la parada de A" } }
+        val lector = lector()
+        runBlocking {
+            assertTrue(lector.reservar(a, Operacion.VENTA, IMPORTE, true))
+            val leyendo = async(Dispatchers.Default) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) }
+            aguanta(enSondeo)
+            lector.detener(a)
+            assertTrue(withTimeout(TOPE) { lector.reservar(b, Operacion.VENTA, IMPORTE, true) })
+            assertTrue(withTimeout(TOPE) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) } is ResultadoDeLectura.Leida)
+            assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), leyendo.await())
+        }
+        val pasos = pax.pasosConChip()
+        val regreso = pasos.indexOf("regreso la parada de A")
+        assertTrue("$pasos", regreso > pasos.indexOf("chip:sondearAmbos 30000"))
+        assertTrue("$pasos", pasos.lastIndexOf("chip:sondearAmbos 30000") > regreso)
+        assertFalse(lector.colgado())
+    }
+
+    /** Cuelga la parada del ayudante, que sí despertó al sondeo. El plazo es por parada y aquí va de 200 ms; el de verdad es 5 s. */
+    @Test fun `l24b ayudante que no regresa en 5 s deja el lector colgado`() {
+        assertEquals(5_000L, RelojesDelLector().paradaMs)
+        val enSondeo = CountDownLatch(1)
+        val primera = AtomicBoolean(true)
+        pax.sondeo = { enSondeo.countDown(); aguanta(pax.parado); Sondeo.PARADO }
+        pax.alPararSondeo = { if (primera.getAndSet(false)) seCuelga() }
+        val lector = lector(sinVigilante.copy(paradaMs = 200))
+        assertTrue(lector.reservarYa(a, chip = false))
+        runBlocking {
+            val leyendo = async(Dispatchers.Default) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) }
+            aguanta(enSondeo)
+            lector.detener(a)
+            assertEquals(COLGADA, withTimeoutOrNull(TOPE) { leyendo.await() })
+            leyendo.cancel()
+        }
+        lector.sigueCercado()
+    }
+
+    /** Cuelga al kernel de A mientras B ya esperaba su turno; después, todas las maneras de pedir el lector. */
+    @Test fun `l26 reservar contesta en menos de 3 s con el lector colgado`() = runBlocking {
+        pax.lecturaDelChip = { seCuelga(); PIDE_BANCO }
+        val lector = lector(cortos)
+        assertTrue(lector.reservar(a, Operacion.VENTA, IMPORTE, true))
+        val deA = async(Dispatchers.Default) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) }
+        aguanta(colgada)
+        val deB = async(start = CoroutineStart.UNDISPATCHED) { lector.reservar(b) }
+        assertEquals("el que ya esperaba", false, withTimeoutOrNull(TOPE) { deB.await() })
+        deB.cancel()
+        for (folio in listOf(a, b)) {
+            assertEquals(false, withTimeoutOrNull(3_000) { lector.reservar(folio) })
+            assertEquals(false, withTimeoutOrNull(3_000) { lector.reservar(folio, Operacion.VENTA, IMPORTE, true) })
+        }
+        assertFalse(lector.siguienteFolio(b))
+        deA.cancel()
+    }
+
+    /** Cuelga la consulta de la reserva, y en la otra vuelta la preparación del contacto: ésa, al regresar tarde, se cierra. */
+    @Test fun `l26b una consulta de la ranura que no regresa en la reserva deja el lector colgado y reservar contesta false`() {
+        for (alPreparar in listOf(false, true)) otraVuelta { seCuelga ->
+            pax.ranura = { if (!alPreparar) seCuelga(); false }
+            pax.alPrepararContacto = { seCuelga() }
+            val lector = lector(cortos)
+            val caso = "al preparar $alPreparar"
+            assertEquals(caso, false, lector.reservarOSigue(a))
+            assertTrue(caso, lector.colgado())
+            assertNull(caso, lector.soloAntena.value)
+            regresaTarde.countDown()
+            lector.alDia()
+            assertEquals(caso, if (alPreparar) CHIP_ARMADO + "chip:cerrarIcc" else CHIP_ARMADO.take(1), pax.pasosConChip())
+            lector.sigueCercado()
+        }
+    }
+
+    /** Cuelga la vuelta del vigilante del aviso con A ya reservada, y en la otra vuelta con el lector sin dueño. */
+    @Test fun `l26c una vuelta del vigilante que no regresa deja el lector colgado y nadie mas lo usa`() {
+        for (conDueno in listOf(true, false)) otraVuelta { seCuelga ->
+            val consultas = AtomicInteger()
+            pax.ranura = { if (consultas.incrementAndGet() > 1) seCuelga(); true }
+            val lector = lector(cortos.copy(consultaDeRanuraMs = 2))
+            assertTrue(lector.reservarYa(a))
+            if (!conDueno) lector.soltar(a)
+            assertTrue("con dueño $conDueno", lector.quedoColgado())
+            assertEquals(COLGADA, lector.leerOSigue())
+            for (folio in listOf(a, b)) assertEquals(false, lector.reservarOSigue(folio, chip = false))
+            assertFalse(lector.siguienteFolio(b))
+            regresaTarde.countDown()
+            lector.alDia()
+            Thread.sleep(50) // varias vueltas del vigilante, si siguiera encendido
+            lector.alDia()
+            assertEquals("ya no consulta", listOf("chip:ranura", "chip:ranura"), pax.pasosConChip())
+        }
+    }
+
+    /**
+     * Cuelga una llamada y la deja regresar tarde con una tarjeta buena: el kernel del chip, el de la antena, y el último paso del cierre
+     * con la lectura de la antena ya hecha. El guion sólo cierra lo que le falta, y el lector sigue colgado.
+     */
+    @Test fun `l27 una lectura tardia de un turno sellado nunca se entrega`() {
+        val casos = listOf<Triple<String, PaxDeMentira.(() -> Unit) -> Unit, List<String>>>(
+            Triple("chip", { cuelga -> lecturaDelChip = { cuelga(); PIDE_BANCO } }, listOf("chip:leerChip") + CIERRE_CON_CHIP),
+            Triple("antena", { cuelga -> ambos = { Gano.ANTENA }; alLeer = cuelga }, listOf("kernel") + CIERRE_CON_CHIP),
+            Triple("cierre", { cuelga -> ambos = { Gano.ANTENA }; alCerrar = cuelga }, listOf("kernel") + CIERRE_CON_CHIP),
+        )
+        for ((caso, arma, pasos) in casos) otraVuelta { seCuelga ->
+            pax.arma(seCuelga)
+            val lector = lector(cortos)
+            assertTrue(lector.reservarYa(a))
+            assertEquals(caso, COLGADA, lector.leerOSigue())
+            regresaTarde.countDown()
+            lector.alDia()
+            assertEquals(caso, pasos, pax.pasosSinTags().drop(4))
+            lector.sigueCercado()
+        }
+    }
+
     // ───────────── Privacidad ─────────────
 
     /** Sin el folio, que es al azar, y sólo valores de 3 bytes o más: uno de 1 byte («00») coincide con cualquier número. */
@@ -1310,6 +1706,45 @@ class LectorChipTest {
     }
 
     // ───────────── Ayudantes ─────────────
+
+    /** Una llamada a la PAX que no regresa hasta que la prueba abra [regresaTarde]. */
+    private fun seCuelga() {
+        colgada.countDown()
+        regresaTarde.await()
+    }
+
+    /** Una prueba de varias vueltas que se cuelgan: cada una corre en una clase nueva, con su PAX, sus folios y sus latches. */
+    private fun otraVuelta(vuelta: LectorChipTest.(seCuelga: () -> Unit) -> Unit) = LectorChipTest().run {
+        try {
+            vuelta { seCuelga() }
+        } finally {
+            soltarLasColgadas()
+        }
+    }
+
+    /** Null si `leer` no regresa: sin el vigía, la prueba falla en vez de quedarse colgada. */
+    private fun LectorPax.leerOSigue(espera: Long = ESPERA) = runBlocking { withTimeoutOrNull(TOPE) { leer(Operacion.VENTA, IMPORTE, espera) } }
+
+    /** Null si `reservar` no regresa, como [leerOSigue]. */
+    private fun LectorPax.reservarOSigue(folio: AttemptId, chip: Boolean = true) =
+        runBlocking { withTimeoutOrNull(TOPE) { reservar(folio, Operacion.VENTA, IMPORTE, chip) } }
+
+    /** Espera a que el vigía venza; `false` si nunca lo hizo. */
+    private fun LectorPax.quedoColgado(): Boolean {
+        val tope = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TOPE)
+        while (!colgado() && System.nanoTime() < tope) Thread.sleep(5)
+        return colgado()
+    }
+
+    /** Colgado con A adentro: ni informe, ni evidencia, ni lector libre, aunque la llamada ya haya regresado. */
+    private fun LectorPax.sigueCercado() {
+        assertTrue(colgado())
+        assertNull(informes.value)
+        assertEquals(emptyList<EvidenciaCapturada>(), evidenciasSinTomar())
+        assertEquals(Cierre.SIN_ACREDITAR, soltar(a))
+        assertEquals(false, reservarOSigue(b))
+        assertEquals(false, reservarOSigue(b, chip = false))
+    }
 
     /** La reserva ve la ranura vacía; desde que el chip gana el sondeo, cada consulta contesta [consulta]. */
     private fun tarjetaAdentro(consulta: () -> Boolean = { true }) {
@@ -1488,6 +1923,10 @@ class LectorChipTest {
         /** Con el chip leído, el guion cierra enseguida aunque nadie conteste. */
         val buzonCorto = sinVigilante.copy(buzonMs = 1)
 
+        /** Una llamada a la PAX que no regresa se da por colgada a los 300 ms (con NIP, desde su aviso), y un sondeo, 200 después de su espera. */
+        val cortos = sinVigilante.copy(tramoDelKernelMs = 300, nipMs = 300, vigiaDelSondeoExtraMs = 200)
+        val COLGADA = ResultadoDeLectura.Colgada(Cierre.SIN_ACREDITAR)
+
         val PIDE_BANCO = Kernel(null, RetCode.EMV_OK, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_OFFLINE_PIN)
 
         val APROBADA = RespuestaDelBanco.Aprobada(Presente("00"), Presente(AUTORIZACION_DE_MENTIRA), Presente(ARPC_DE_MENTIRA))
@@ -1498,6 +1937,9 @@ class LectorChipTest {
 
         /** Los pasos de una venta sin contacto, los de la primera prueba de `LectorPaxTest`. */
         val ANTENA = listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc")
+
+        /** Lo que hace una sola vez la primera reserva con chip del proceso, antes de consultar la ranura. */
+        val ARRANQUE = listOf("chip:iniciar", "chip:cerrarIcc")
 
         /** La reserva que deja el chip armado. */
         val CHIP_ARMADO = listOf("chip:ranura", "chip:prepararContacto 2550")

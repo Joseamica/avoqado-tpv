@@ -48,7 +48,7 @@ class AtrasTrasUnCobroTest {
             "PaymentSuccessContent debe calcular su acción principal UNA vez (reembolso → Listo, saldo → Continuar pagando, si no " +
                 "la ruta de resolveSuccessRouting) para que el botón y el «atrás» no puedan separarse.",
             Regex(
-                """val accionPrincipal: \(\) -> Unit = when \{\s*isRefund -> onRefundComplete\s*hasRemainingBalance -> onContinuePayment\s*else -> successRouting\.onClick\s*}""",
+                """val accionPrincipal: \(\) -> Unit = when \{\s*isRefund -> onRefundComplete\s*vuelveALaCuenta -> onContinuePayment\s*else -> successRouting\.onClick\s*}""",
             ).containsMatchIn(exito),
         )
         assertTrue(

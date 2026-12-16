@@ -49,6 +49,7 @@ internal fun rememberCobroDeMesa(
                 (!yaSeIntentoCobrar() && cobrarMesa != null && navController.popBackStack(NavRoute.TableCheckout.route, inclusive = false))
                     .also { volvio -> if (volvio) cobrarMesa?.cobroConTarjetaNoSeIntento() }
             },
+            quedaPorPagar = { cobrarMesa?.quedaDespuesDeLoEntregado() },
         )
     }
     SideEffect { entrada.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true }

@@ -1918,12 +1918,12 @@ class TablesRepository @Inject constructor(
 
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 
-        /** D19: la duda — el cobro pudo entrar. */
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
 
         /** hz:ad478f92:D1: ni la cola supo decir si la ronda entró (la base de la terminal falló). */
         const val RONDA_SIN_CONFIRMAR = "No pudimos confirmar si la ronda llegó. Revisa la cuenta antes de enviarla otra vez."
 
+        /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =
             "No se pudo confirmar este cobro. NO lo vuelvas a cobrar: revisa la cuenta en un momento (si ya quedó en $0, sal con la flecha). La propina se quitó para no cobrarla dos veces."
 

@@ -193,4 +193,13 @@ class TotalesDelCobroTest {
     fun `D3 un cobro parcial sigue sin renglon de descuento aunque vengan nombres`() {
         assertEquals(1, TotalesDelCobro.renglonesPax(papel(total = "50.00", descuento = "35.00"), emptyList(), nombres("Martes 2x1" to "35")).size)
     }
+
+    @Test
+    fun `el nombre largo de un paquete sigue abajo y uno corto sale igual que antes`() {
+        assertEquals(
+            listOf("1     Paquete Desayuno   $150.00", "      Familiar"),
+            TotalesDelCobro.renglonesDelProducto("1", "Paquete Desayuno Familiar", "$150.00"),
+        )
+        assertEquals(listOf("2     Pizza              $360.00"), TotalesDelCobro.renglonesDelProducto("2", "Pizza", "$360.00"))
+    }
 }

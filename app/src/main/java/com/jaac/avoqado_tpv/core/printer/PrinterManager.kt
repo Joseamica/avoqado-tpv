@@ -362,10 +362,8 @@ class PrinterManager @Inject constructor(
                 // Print each item
                 orderItems.forEach { item ->
                     // Format: "2     Pizza Margherita   $360.00"
-                    val qty = item.quantity.toString().padEnd(6, ' ')
-                    val desc = item.productName.take(16).padEnd(16, ' ')
-                    val price = item.formattedTotalPrice.padStart(10, ' ')
-                    printerInstance.printStr("$qty$desc$price\n", null)
+                    TotalesDelCobro.renglonesDelProducto(item.quantity.toString(), item.productName, item.formattedTotalPrice)
+                        .forEach { printerInstance.printStr("$it\n", null) }
 
                     // Modifiers (if any) - indented
                     if (item.modifiers.isNotEmpty()) {

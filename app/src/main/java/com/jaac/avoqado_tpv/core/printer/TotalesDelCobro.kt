@@ -52,6 +52,12 @@ object TotalesDelCobro {
         if (p.propina > BigDecimal.ZERO) add(renglon("Propina:", "$${formato(p.propina)} MXN"))
     }
 
+    /** «CANT DESCRIPCION IMPORTE» de la PAX. El nombre que no cabe en su columna sigue abajo: dos paquetes parecidos no se confunden. */
+    fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> =
+        TextosDelPie.partirPorPalabras(nombre, 16).mapIndexed { i, parte ->
+            if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(16, ' ') + importe.padStart(10, ' ') else " ".repeat(6) + parte
+        }
+
     private fun renglon(etiqueta: String, importe: String) = etiqueta.padEnd((ANCHO - importe.length).coerceAtLeast(etiqueta.length + 1), ' ') + importe
 
     private fun formato(v: BigDecimal) = v.setScale(2, RoundingMode.HALF_UP).toPlainString()

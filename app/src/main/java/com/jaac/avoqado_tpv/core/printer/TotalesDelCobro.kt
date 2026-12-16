@@ -58,6 +58,9 @@ object TotalesDelCobro {
             if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(16, ' ') + importe.padStart(10, ' ') else " ".repeat(6) + parte
         }
 
+    /** La nota del producto (ahí vienen las piezas de un paquete): por palabras, porque la PAX corta sin avisar lo que pasa del renglón. */
+    fun renglonesDeNota(nota: String): List<String> = TextosDelPie.partirPorPalabras("($nota)", ANCHO - 6).map { " ".repeat(6) + it }
+
     private fun renglon(etiqueta: String, importe: String) = etiqueta.padEnd((ANCHO - importe.length).coerceAtLeast(etiqueta.length + 1), ' ') + importe
 
     private fun formato(v: BigDecimal) = v.setScale(2, RoundingMode.HALF_UP).toPlainString()

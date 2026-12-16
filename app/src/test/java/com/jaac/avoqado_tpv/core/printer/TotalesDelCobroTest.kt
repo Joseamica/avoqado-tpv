@@ -200,6 +200,9 @@ class TotalesDelCobroTest {
             listOf("1     Paquete Desayuno   $150.00", "      Familiar"),
             TotalesDelCobro.renglonesDelProducto("1", "Paquete Desayuno Familiar", "$150.00"),
         )
+        val nota = TotalesDelCobro.renglonesDeNota("1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía)")
+        assertEquals("(1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía))", nota.joinToString(" ") { it.trim() })
+        assertEquals(true, nota.all { it.length <= TextosDelPie.ANCHO })
         assertEquals(listOf("2     Pizza              $360.00"), TotalesDelCobro.renglonesDelProducto("2", "Pizza", "$360.00"))
     }
 }

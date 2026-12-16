@@ -376,7 +376,7 @@ class PrinterManager @Inject constructor(
 
                     // Notes (if any) - indented
                     if (!item.notes.isNullOrBlank()) {
-                        printerInstance.printStr("      (${item.notes})\n", null)
+                        TotalesDelCobro.renglonesDeNota(item.notes).forEach { printerInstance.printStr("$it\n", null) }
                     }
                 }
 

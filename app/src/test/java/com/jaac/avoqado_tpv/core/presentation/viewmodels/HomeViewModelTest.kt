@@ -777,6 +777,13 @@ class HomeViewModelTest {
         assertThat(lines.none { it.startsWith("Descuento|") }).isTrue()
     }
 
+    @Test fun `D2 un paquete de nombre largo y sus piezas salen completos en la Nexgo`() = runTest(testDispatcher) {
+        val piezas = "1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía)"
+        val lines = remotePublicNexgoT11(receiptT11() + mapOf("receiptUrl" to "", "items" to listOf(mapOf("name" to "Paquete Desayuno Familiar",
+            "quantity" to 1, "unitPrice" to 12000, "totalPrice" to 12000, "note" to piezas))), "success")
+        assertThat(lines.joinToString(" ")).contains("1 x Paquete Desayuno Familiar \$120.00 MXN $piezas")
+    }
+
     @Test fun `T11 public Nexgo partial never subtracts whole order discount`() = runTest(testDispatcher) {
         val lines = remotePublicNexgoT11(receiptT11() + mapOf("total" to 5500, "serviceChargeAmount" to 1500, "receiptUrl" to ""), "success")
         assertThat(lines).containsAtLeast("Subtotal|$35.00 MXN", "Cargo|$15.00 MXN", "Propina|$5.00 MXN", "TOTAL|$55.00 MXN")

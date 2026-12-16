@@ -5,19 +5,26 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.FloorElementsResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.TableOwnershipSettingsDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import retrofit2.Response
 import java.io.IOException
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 /**
  * `TablesRepository.getTables`/`getFloorElements` (Plan C, Task 6) — las
@@ -84,6 +91,56 @@ class TablesRepositoryReadsTest {
         }
 
         assertThat(propagated).isTrue()
+    }
+
+    // endregion
+
+    // region — hz:d9cc7052:D2 (bloque 4): colores por tiempo
+
+    private fun conColores(colores: TableTimeColors?, fecha: String? = null): Response<TablesResponse> {
+        val cuerpo = TablesResponse(success = true, settings = TableOwnershipSettingsDto(tableTimeColors = colores))
+        return if (fecha == null) Response.success(cuerpo) else Response.success(cuerpo, Headers.headersOf("Date", fecha))
+    }
+
+    @Test
+    fun D2_guarda_los_minutos_que_puso_el_dueno() = runTest {
+        val colores = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        coEvery { api.getTables(venueId) } returns conColores(colores)
+
+        repo.getTables(venueId)
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(colores)
+    }
+
+    @Test
+    fun D2_si_una_respuesta_no_trae_los_minutos_o_no_hay_red_se_quedan_los_ultimos() = runTest {
+        val colores = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        coEvery { api.getTables(venueId) } returns conColores(colores) andThen conColores(null) andThenThrows IOException("sin red")
+
+        repeat(3) { repo.getTables(venueId) }
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(colores)
+    }
+
+    @Test
+    fun D2_un_servidor_viejo_no_pinta_por_tiempo() = runTest {
+        coEvery { api.getTables(venueId) } returns conColores(null)
+
+        repo.getTables(venueId)
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isNull()
+    }
+
+    /** Una terminal con la hora corregida a mano (el horario de verano viejo de la PAX y la N86) no adelanta ni atrasa los colores. */
+    @Test
+    fun D2_la_hora_la_pone_el_servidor_y_no_el_reloj_de_la_terminal() = runTest {
+        val horaDelServidor = Instant.now().plus(1, ChronoUnit.HOURS)
+        val fecha = DateTimeFormatter.RFC_1123_DATE_TIME.format(horaDelServidor.atOffset(ZoneOffset.UTC))
+        coEvery { api.getTables(venueId) } returns conColores(null, fecha)
+
+        repo.getTables(venueId)
+
+        assertThat(repo.tiempoEnMesa.value.desfaseDelServidorMs.toDouble()).isWithin(5_000.0).of(3_600_000.0)
     }
 
     // endregion

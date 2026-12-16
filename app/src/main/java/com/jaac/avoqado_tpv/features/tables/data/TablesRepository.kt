@@ -27,6 +27,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TablesSyncOutcome
 import com.jaac.avoqado_tpv.features.tables.data.sync.classifyTablesSyncFailure
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
@@ -43,6 +44,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import retrofit2.Response
 import timber.log.Timber
 import java.io.IOException
@@ -152,6 +154,11 @@ class TablesRepository @Inject constructor(
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
+    private val _tiempoEnMesa = MutableStateFlow(TiempoEnMesa())
+
+    /** hz:d9cc7052:D2: con qué minutos y con qué hora se pinta el plano. Lo pone cada [getTables]; sin red se queda el último. */
+    val tiempoEnMesa: StateFlow<TiempoEnMesa> = _tiempoEnMesa.asStateFlow()
+
     /**
      * `GET tpv/venues/{venueId}/tables` — el plano en vivo (Plan C, Task 6).
      * Lectura pura: a diferencia de [addItems], una falla aquí NUNCA se
@@ -166,6 +173,13 @@ class TablesRepository @Inject constructor(
         val body = response.body()
         val data = body?.data
         if (response.isSuccessful && data != null) {
+            _tiempoEnMesa.update { ultimo ->
+                TiempoEnMesa(
+                    ajuste = body.settings?.tableTimeColors ?: ultimo.ajuste,
+                    desfaseDelServidorMs = response.headers().getDate("Date")?.let { it.time - System.currentTimeMillis() }
+                        ?: ultimo.desfaseDelServidorMs,
+                )
+            }
             // Side-effect deliberado: cada refresco del plano es también la
             // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni
             // [addItems] traen `settings`/`viewer`, así que si no se captura

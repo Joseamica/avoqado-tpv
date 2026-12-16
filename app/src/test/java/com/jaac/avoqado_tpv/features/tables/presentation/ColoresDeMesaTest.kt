@@ -1,0 +1,108 @@
+package com.jaac.avoqado_tpv.features.tables.presentation
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoColors
+import com.jaac.avoqado_tpv.core.presentation.theme.DarkAvoqadoColors
+import com.jaac.avoqado_tpv.core.presentation.theme.DarkColorScheme
+import com.jaac.avoqado_tpv.core.presentation.theme.LightAvoqadoColors
+import com.jaac.avoqado_tpv.core.presentation.theme.LightColorScheme
+import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
+import org.junit.Test
+import java.io.File
+
+/** hz:d9cc7052:D2 (bloque 4): cómo se pinta cada mesa. Los mismos colores que el POS (`tableColors` de avoqado-android). */
+class ColoresDeMesaTest {
+
+    private val temas: Map<String, Pair<ColorScheme, AvoqadoColors>> =
+        mapOf("oscuro" to (DarkColorScheme to DarkAvoqadoColors), "claro" to (LightColorScheme to LightAvoqadoColors))
+
+    private fun contraste(a: Color, b: Color): Float {
+        val (mas, menos) = listOf(a.luminance(), b.luminance()).sortedDescending()
+        return (mas + 0.05f) / (menos + 0.05f)
+    }
+
+    @Test
+    fun `libre no lleva verde ni rojo y ocupada se invierte`() {
+        temas.forEach { (tema, colores) ->
+            val (esquema, avoqado) = colores
+            val libre = coloresDeMesa(TableDisplayStatus.FREE, NivelDeEspera.NORMAL, esquema, avoqado)
+            assertWithMessage(tema).that(libre.relleno).isEqualTo(esquema.surfaceContainerHigh)
+            // El contorno gris es lo que la dibuja sobre el plano: 3:1 como mínimo (`outline` en oscuro da 1.2:1).
+            assertWithMessage(tema).that(contraste(libre.borde, esquema.surface)).isAtLeast(3f)
+
+            val ocupada = coloresDeMesa(TableDisplayStatus.OCCUPIED, NivelDeEspera.NORMAL, esquema, avoqado)
+            assertWithMessage(tema).that(ocupada.relleno).isEqualTo(esquema.onSurface)
+            assertWithMessage(tema).that(ocupada.letra).isEqualTo(esquema.surface)
+        }
+    }
+
+    @Test
+    fun `naranja y rojo son los del POS en los dos temas`() {
+        temas.values.forEach { (esquema, avoqado) ->
+            assertThat(coloresDeMesa(TableDisplayStatus.OCCUPIED, NivelDeEspera.NARANJA, esquema, avoqado).relleno).isEqualTo(Color(0xFFC2410C))
+            assertThat(coloresDeMesa(TableDisplayStatus.OCCUPIED, NivelDeEspera.ROJO, esquema, avoqado).relleno).isEqualTo(Color(0xFFB91C1C))
+        }
+    }
+
+    @Test
+    fun `reservada y en atencion conservan su color`() {
+        temas.values.forEach { (esquema, avoqado) ->
+            assertThat(coloresDeMesa(TableDisplayStatus.RESERVED, NivelDeEspera.NORMAL, esquema, avoqado).borde).isEqualTo(avoqado.tableReserved)
+            assertThat(coloresDeMesa(TableDisplayStatus.NEEDS_ATTENTION, NivelDeEspera.NORMAL, esquema, avoqado).borde).isEqualTo(avoqado.statusWarning)
+        }
+    }
+
+    @Test
+    fun `todo lo que se escribe en la mesa se alcanza a leer`() {
+        temas.forEach { (tema, colores) ->
+            val (esquema, avoqado) = colores
+            TableDisplayStatus.entries.forEach { estado ->
+                NivelDeEspera.entries.forEach { nivel ->
+                    val c = coloresDeMesa(estado, nivel, esquema, avoqado)
+                    val caso = "$tema · $estado · $nivel"
+                    assertWithMessage("$caso · letra").that(contraste(c.letra, c.relleno)).isAtLeast(4.5f)
+                    assertWithMessage("$caso · letra chica").that(contraste(c.letraChica.compositeOver(c.relleno), c.relleno)).isAtLeast(4.5f)
+                }
+            }
+        }
+    }
+}
+
+/** El cableado, que aquí no se puede ejecutar (`createComposeRule` sólo está en `androidTest`): se lee la fuente. */
+class ColoresDeMesaCableadoTest {
+    private val carpeta = "src/main/java/com/jaac/avoqado_tpv/features/tables/presentation"
+    private val plano = File("$carpeta/TablesScreen.kt").readText()
+    private val ventana = File("$carpeta/TableSheet.kt").readText()
+
+    private fun funcion(fuente: String, nombre: String) =
+        fuente.substring(fuente.indexOf("fun $nombre(")).let { it.substring(0, it.indexOf("\n}\n")) }
+
+    @Test
+    fun `el plano y la lista escriben el tiempo y pintan con la misma regla`() {
+        listOf("TableChip", "TableListRow").forEach { pieza ->
+            val codigo = funcion(plano, pieza)
+            assertWithMessage(pieza).that(codigo).contains("coloresDeMesa(status, espera?.nivel)")
+            assertWithMessage(pieza).that(codigo).contains("espera?.texto")
+        }
+    }
+
+    @Test
+    fun `la ventana de la mesa dice el tiempo junto a Ocupada`() {
+        val codigo = funcion(ventana, "TableSheet")
+        assertThat(codigo).contains("StatusDot(status, espera?.nivel)")
+        assertThat(codigo).contains("espera?.texto")
+    }
+
+    @Test
+    fun `el reloj vuelve a leer la hora con un ajuste nuevo y al regresar a la pantalla`() {
+        val codigo = funcion(plano, "rememberHoraDelPlano")
+        assertThat(codigo).contains("tiempo, dueno")
+        assertThat(codigo).contains("repeatOnLifecycle(Lifecycle.State.STARTED)")
+        assertThat(codigo).contains("tiempo.desfaseDelServidorMs")
+    }
+}

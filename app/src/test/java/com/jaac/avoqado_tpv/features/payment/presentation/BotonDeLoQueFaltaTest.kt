@@ -28,6 +28,14 @@ class BotonDeLoQueFaltaTest {
         assertThat(elReciboVuelveALaCuenta(null, restoLoCobraElPos = true, hayCuenta = true)).isTrue()
     }
 
+    /** Codex r3: con la tarjeta aprobada y el registro en cola, el éxito no trae la cuenta: la pone la pantalla. */
+    @Test
+    fun `D2 con el cobro del POS en cola tambien dice Listo`() {
+        val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
+        val llamada = pantalla.substringAfter("                            PaymentSuccessContent(\n").substringBefore("onPrintReceipt")
+        assertThat(llamada).contains("orderId = currentState.orderId ?: orderId,")
+    }
+
     @Test
     fun `D2 lo demas no cambia de boton`() {
         // Pagado completo, cobro de la terminal sin saldo conocido y pago rápido del POS (sin cuenta): «Nueva venta» o «Nuevo Pago».

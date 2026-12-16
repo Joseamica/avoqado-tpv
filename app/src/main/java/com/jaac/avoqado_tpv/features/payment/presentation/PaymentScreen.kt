@@ -945,7 +945,7 @@ fun PaymentScreen(
                                 authCode = currentState.authCode,
                                 amount = currentState.amount,
                                 receipt = currentState.receipt,
-                                orderId = currentState.orderId,
+                                orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
                                 orderItems = currentState.orderItems,
                                 tableId = tableId,

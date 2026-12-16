@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
 
 /** Bloque 2 (chip con NIP): la reserva con chip, la cancelación y el aviso de la ranura, con una PAX de mentira. Datos SINTÉTICOS. */
@@ -279,10 +280,11 @@ class LectorChipTest {
         val primera = AtomicBoolean(true)
         pax.alPararSondeo = { if (primera.getAndSet(false)) { enLaParada.countDown(); aguanta(seguirLaParada) } }
         detenerSondeando { paradas, regresaElSondeo, guionEsperando, sigueTomado ->
-            val ayudante = thread(isDaemon = true) { paradas.remove().run() }
+            val parada = paradas.remove()
+            val ayudante = thread(isDaemon = true) { parada.run() }
             aguanta(enLaParada)
             regresaElSondeo()
-            guionEsperando()
+            guionEsperando(parada)
             sigueTomado(listOf("preparar 2550", "sondear 30000", "pararSondeo"))
             seguirLaParada.countDown()
             ayudante.join(TOPE)
@@ -293,10 +295,69 @@ class LectorChipTest {
     @Test fun `l31b si el sondeo regresa antes de correr la parada la reserva no se suelta hasta que la parada termina`() {
         detenerSondeando { paradas, regresaElSondeo, guionEsperando, sigueTomado ->
             regresaElSondeo()
-            guionEsperando()
+            guionEsperando(paradas.element())
             sigueTomado(listOf("preparar 2550", "sondear 30000"))
             paradas.remove().run()
         }
+    }
+
+    /**
+     * Ejecutor manual con dos órdenes: sus paradas terminan en los dos órdenes posibles (dos `detener` a la vez registran en uno y
+     * encargan en el otro). Con una todavía pendiente, sea cual sea, el lector no se suelta: le caería al sondeo del folio siguiente.
+     */
+    @Test fun `l31c dos ordenes encargan dos paradas y la reserva no se suelta hasta que terminan las dos`() {
+        for (primeroLaUltima in listOf(false, true)) {
+            detenerSondeando(ordenes = 2) { paradas, regresaElSondeo, guionEsperando, sigueTomado ->
+                regresaElSondeo()
+                val enOrden = paradas.toList().let { if (primeroLaUltima) it.reversed() else it }
+                enOrden.first().run()
+                guionEsperando(enOrden.last())
+                sigueTomado(listOf("preparar 2550", "sondear 30000", "pararSondeo"))
+                enOrden.last().run()
+            }
+        }
+    }
+
+    /**
+     * La PAX de mentira ignora la primera parada (como si cayera antes de que el sondeo arrancara): sólo la segunda lo despierta. La
+     * venta es sin chip, y la segunda orden llega por los dos caminos de hoy: otro `detener`, o el motor que deja de esperar.
+     */
+    @Test fun `l31d una parada perdida se repite con la segunda orden y el lector queda libre`() {
+        val segundas = listOf<Pair<String, (LectorPax, Deferred<ResultadoDeLectura>) -> Unit>>(
+            "otro detener" to { lector, _ -> lector.detener(a) },
+            "el motor deja de esperar" to { _, leyendo -> leyendo.cancel() },
+        )
+        for ((caso, segunda) in segundas) {
+            val enSondeo = CountDownLatch(1)
+            val perdida = CountDownLatch(1)
+            val obedecida = CountDownLatch(1)
+            pax.sondeo = { enSondeo.countDown(); aguanta(obedecida); Sondeo.PARADO }
+            pax.alPararSondeo = { if (perdida.count > 0) perdida.countDown() else obedecida.countDown() }
+            val lector = lector()
+            runBlocking {
+                assertTrue(lector.reservar(a, Operacion.VENTA, IMPORTE, false))
+                val leyendo = async(Dispatchers.Default) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) }
+                aguanta(enSondeo)
+                lector.detener(a)
+                aguanta(perdida)
+                segunda(lector, leyendo)
+                aguanta(obedecida)
+                assertTrue(caso, withTimeout(TOPE) { lector.reservar(b, Operacion.VENTA, IMPORTE, false) })
+                assertEquals(caso, Causa.DETENIDA, lector.informes.value!!.causa)
+                if (!leyendo.isCancelled) assertEquals(caso, ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), leyendo.await())
+            }
+        }
+    }
+
+    /** Ejecutor manual: un folio detenido antes de sondear no encarga ninguna parada, se le ordene las veces que se le ordene. */
+    @Test fun `l31e detener dos veces antes de sondear no encarga ninguna parada`() {
+        val paradas = ConcurrentLinkedQueue<Runnable>()
+        val lector = lector(paradas = Executor { paradas.add(it) })
+        assertTrue(lector.reservarYa(a, chip = false))
+        repeat(2) { lector.detener(a) }
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO), lector.leerYa())
+        assertEquals(0, paradas.size)
+        assertEquals(listOf("preparar 2550"), pax.pasos())
     }
 
     // ───────────── `soloAntena` ─────────────
@@ -357,12 +418,14 @@ class LectorChipTest {
     }
 
     /**
-     * A sondeando, detenida, y su parada en un ejecutor manual. [prueba] recibe la cola de paradas, cómo hacer que el sondeo regrese,
-     * cómo esperar a que el guion se quede parado (el estado de su hilo, sin dormir) y la comprobación de que el lector sigue tomado.
+     * A sondeando, con [ordenes] de detener, y sus paradas en un ejecutor manual: una por orden. [prueba] recibe la cola de paradas, cómo hacer que el sondeo regrese,
+     * cómo esperar a que el guion se quede detenido en ESA parada (lo que bloquea a su hilo, sin dormir) y la comprobación de que el lector sigue tomado.
      */
     private fun detenerSondeando(
-        prueba: (ConcurrentLinkedQueue<Runnable>, regresa: () -> Unit, esperando: () -> Unit, sigueTomado: (List<String>) -> Unit) -> Unit,
+        ordenes: Int = 1,
+        prueba: (ConcurrentLinkedQueue<Runnable>, regresa: () -> Unit, esperando: (Runnable) -> Unit, sigueTomado: (List<String>) -> Unit) -> Unit,
     ) = runBlocking {
+        pax.llamadas.clear()
         val paradas = ConcurrentLinkedQueue<Runnable>()
         val enSondeo = CountDownLatch(1)
         val seguir = CountDownLatch(1)
@@ -372,16 +435,15 @@ class LectorChipTest {
         assertTrue(lector.reservar(a))
         val leyendo = async(Dispatchers.Default) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) }
         aguanta(enSondeo)
-        lector.detener(a)
-        lector.detener(a) // dos veces no encarga dos paradas
-        assertEquals(1, paradas.size)
+        repeat(ordenes) { lector.detener(a) }
+        assertEquals(ordenes, paradas.size)
         val tope = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TOPE)
         prueba(
             paradas,
             { seguir.countDown() },
-            {
-                while (hilo.get()?.state !in listOf(Thread.State.WAITING, Thread.State.TIMED_WAITING)) {
-                    check(System.nanoTime() < tope) { "prueba colgada" }
+            { parada ->
+                while (hilo.get()?.let(LockSupport::getBlocker) !== parada) {
+                    check(System.nanoTime() < tope) { "el guion no espera esa parada" }
                     Thread.yield()
                 }
             },
@@ -393,7 +455,8 @@ class LectorChipTest {
             },
         )
         assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), withTimeout(TOPE) { leyendo.await() })
-        assertEquals(listOf("preparar 2550", "sondear 30000", "pararSondeo", "pararSondeo", "cerrarPicc"), pax.pasos())
+        // Una parada por orden, y al final la del cierre.
+        assertEquals(listOf("preparar 2550", "sondear 30000") + List(ordenes + 1) { "pararSondeo" } + "cerrarPicc", pax.pasos())
         assertTrue(lector.siguienteFolio(b))
     }
 

@@ -180,8 +180,9 @@ private fun AvisoDelLector.esDeRanura() = this is AvisoDelLector.RetiraLaTarjeta
  *
  * [detener] y la cancelación de `leer` (el motor dejó de esperar) marcan al dueño. El adaptador no INICIA el sondeo de un folio
  * marcado; si ya decidió iniciarlo, ORDENA pararlo (`stopPolling` sólo en la fase `SONDEANDO`, que abarca el sondeo, el kernel y
- * la lectura de los tags). La parada se decide bajo el candado y la corre un ayudante ([paradas]), fuera de él; el guion la espera
- * antes de cerrar y de soltar al dueño, para que nunca le caiga al sondeo de otro folio. Al volver del sondeo, si ya
+ * la lectura de los tags). La parada se decide bajo el candado y la corre un ayudante ([paradas]), fuera de él; cada
+ * orden manda la suya, por si la anterior se perdió, y el guion las espera todas antes de cerrar y de soltar al dueño, para que
+ * ninguna le caiga al sondeo de otro folio. Al volver del sondeo, si ya
  * está marcado no se llama al kernel; una marca que cae después de esa revisión deja correr el kernel. La decisión final va
  * después del cierre y la marca manda sobre toda salida anterior al sondeo: un folio detenido nunca entrega una `Lectura`. Sale
  * `Cancelada`, salvo que el intento ya haya sondeado y termine sin lectura (kernel ≠ 0, sin banda,
@@ -215,8 +216,8 @@ internal class LectorPax(
         /** La ranura estaba ocupada al reservar. */
         var ranuraConTarjeta = false
 
-        /** La única parada de este turno: el guion la espera antes de su cierre. */
-        var parada: FutureTask<*>? = null
+        /** Una por orden de detener mientras sondeaba: el guion las espera TODAS antes de su cierre. */
+        val encargadas = mutableListOf<FutureTask<*>>()
     }
 
     private val candado = Any()
@@ -444,19 +445,19 @@ internal class LectorPax(
     }
 
     /**
-     * Marca a [t] y, si sondeaba, encarga su parada: se registra bajo el candado (el guion la ve y la espera) y corre fuera de él.
-     * Una sola por turno: la segunda vez ya está `DETENIDA`. Desde `LEIDA` no hace nada. Cerrando un intento que no llegó ahí sólo
-     * marca, y la decisión final de [correr] la respeta.
+     * Marca a [t] y, si ya sondeaba, encarga OTRA parada: la anterior pudo caer antes de que el sondeo arrancara y perderse. Se
+     * registra bajo el candado (el guion la ve y la espera) y corre fuera de él. Uno detenido antes de sondear no encarga ninguna.
+     * Desde `LEIDA` no hace nada. Cerrando un intento que no llegó ahí sólo marca, y la decisión final de [correr] la respeta.
      */
     private fun parar(t: Turno) {
         val parada = synchronized(candado) {
-            val sondeaba = t.fase == Fase.SONDEANDO
-            if (!pasar(t, ANTES_DE_LEIDA, Fase.DETENIDA)) {
+            val sondeaba = t.fase == Fase.SONDEANDO || t.encargadas.isNotEmpty()
+            if (!pasar(t, ANTES_DE_LEIDA + Fase.DETENIDA, Fase.DETENIDA)) {
                 if (t.fase == Fase.CERRANDO) t.detenido = true
                 return
             }
             t.detenido = true
-            if (sondeaba) FutureTask { pax.pararSondeo() }.also { t.parada = it } else null
+            if (sondeaba) FutureTask { pax.pararSondeo() }.also { t.encargadas += it } else null
         }
         parada?.let(paradas::execute)
     }
@@ -507,13 +508,14 @@ internal class LectorPax(
             // También un `UnsatisfiedLinkError` de las librerías de PAX. Sólo la clase: el mensaje puede traer la tarjeta.
             { c: Cierre -> ResultadoDeLectura.Cortada(SIN_CODIGO, c) }.also { h.causa = Causa.ERROR; h.error = e.javaClass.simpleName }
         }
-        // Desde aquí ya no se registra otra parada. La que haya termina ANTES de cerrar y de soltar al dueño: en vuelo, le caería al
-        // sondeo del folio siguiente. Si falló, el cierre vuelve a parar.
-        val parada = synchronized(candado) {
+        // Desde aquí ya no se registra otra parada. Las que haya terminan ANTES de cerrar y de soltar al dueño: en vuelo, una le
+        // caería al sondeo del folio siguiente. Todas y no sólo la última: dos `detener` a la vez pueden registrarlas en un orden y
+        // encargarlas en el otro. Si una falló, el cierre vuelve a parar.
+        val encargadas = synchronized(candado) {
             pasar(t, ANTES_DE_LEIDA + Fase.DETENIDA, Fase.CERRANDO)
-            t.parada
+            t.encargadas.toList()
         }
-        runCatching { parada?.get() }
+        encargadas.forEach { runCatching { it.get() } }
         if (h.sondeo) cerrar(h)
         if (t.chipArmado) cerrarElContacto()
         return synchronized(candado) {

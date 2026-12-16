@@ -194,6 +194,37 @@ class MotorChipTest {
     @Test fun `a5b rechazo que no se puede guardar deja SIN_RESPUESTA y nunca Rechazada`() =
         sinPoderGuardar("guardarRechazo") { http(200, RECHAZADA) }
 
+    /** Lo que se le autorizó a medias no se pudo guardar: no hay reverso que esperar y la fila se cierra como huérfana. */
+    @Test fun `a5c parcial que no se puede guardar deja SIN_RESPUESTA`() = sinPoderGuardar("transicionar") { http(200, PARCIAL) }
+
+    /**
+     * El guardado no falla, pero contesta que la fila ya dice otra cosa: la cambia la prueba mientras el banco contesta. Sólo si la fila
+     * dice lo mismo que el banco, la tarjeta lo oye.
+     */
+    @Test fun `a5d el chip solo oye lo que la fila dice`() {
+        val aprobada: (String) -> Respuesta = { http(200, APROBADA_CON_CHIP.replace("@REF@", it)) }
+        val rechazada: (String) -> Respuesta = { http(200, RECHAZADA) }
+        val aprueba: MundoDelDueno.(AttemptId) -> Unit = { libreta.guardarAprobacion(it, 12345, "ABC123") }
+        val rechaza: MundoDelDueno.(AttemptId) -> Unit = { libreta.guardarRechazo(it, "51", "FONDOS") }
+        val enDuda: MundoDelDueno.(AttemptId) -> Unit = { motor.ponerNoSe(it) }
+        val casos = listOf(
+            Triple("aprueba y la fila ya era RECHAZADO", aprobada to rechaza, null),
+            Triple("aprueba y la fila ya era NO_SE", aprobada to enDuda, null),
+            Triple("aprueba y la fila ya era APROBADO", aprobada to aprueba, RespuestaDelBanco.Aprobada::class),
+            Triple("rechaza y la fila ya era APROBADO", rechazada to aprueba, null),
+            Triple("rechaza y la fila ya era NO_SE", rechazada to enDuda, null),
+            Triple("rechaza y la fila ya era RECHAZADO", rechazada to rechaza, RespuestaDelBanco.Rechazada::class),
+        )
+        for ((caso, contestaYCambia, oye) in casos) prueba {
+            porChip()
+            val s = solicitud()
+            blumon.venta = { contestaYCambia.second(this, s.id); contestaYCambia.first(it) }
+            cobrar(s)
+            prueba.advanceUntilIdle()
+            if (oye == null) soloSinRespuesta(caso, s) else assertEquals(caso, oye, dejadas(s).first()::class)
+        }
+    }
+
     private fun sinPoderGuardar(operacion: String, respuesta: (String) -> Respuesta) = prueba {
         porChip()
         blumon.venta = { respuesta(it) }
@@ -428,6 +459,10 @@ class MotorChipTest {
         val casos = listOf(
             Caso("admisión negada", MotivoNoSalio.NIP_INCORRECTO, 0) { porChip { it.con(tags = mapOf(0x9F34 to "440301", 0x95 to "0000800000")) } },
             Caso("plazo vencido", MotivoNoSalio.PLAZO, 1) { motor.antesDelPuntoSinRetorno = { delay(15_000) } },
+            Caso("token que no se renueva", MotivoNoSalio.SIN_LLAVES, 1) {
+                blumon.sinToken = true
+                porChip { it.also { motor.tokenVencido("token-del-dueno") } } // vencido ya con la sesión del paso 2
+            },
             // El veto durable del corte se queda esperando: el que escribe es el de `sinRetorno`.
             Caso("veto del corte", MotivoNoSalio.INTERRUMPIDO, 1) { s ->
                 val enElVeto = CompletableDeferred<Unit>()

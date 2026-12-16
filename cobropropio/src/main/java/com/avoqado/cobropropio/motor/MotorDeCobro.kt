@@ -36,6 +36,7 @@ import com.avoqado.cobropropio.dominio.Solicitud
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
+import com.avoqado.cobropropio.libreta.Arbitraje
 import com.avoqado.cobropropio.libreta.DatosDelEnvio
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
@@ -1193,13 +1194,13 @@ public class MotorDeCobro internal constructor(
             // Task 9 (§4, paso 10): lo leído ya está en `d`; si su guardado falla, sólo se repite el guardado ([guardarLeido]).
             when (val d = Clasificador.venta(respuesta, salida.esperado, catalogo)) {
                 is DesenlaceDeVenta.Aprobada -> {
-                    guardarLeido(t0) { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
-                    contestarleAlChip(r) { RespuestaParaElChip.aprobada(respuesta, d.autorizacion) }
+                    val quedo = guardarLeido(t0) { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
+                    if (quedo.quedoEn(EstadoDelIntento.APROBADO)) contestarleAlChip(r) { RespuestaParaElChip.aprobada(respuesta, d.autorizacion) }
                     emitirFila(r)
                 }
                 is DesenlaceDeVenta.Rechazada -> {
-                    guardarLeido(t0) { libreta.guardarRechazo(r.id, d.codigo, d.leyenda) }
-                    contestarleAlChip(r) { RespuestaParaElChip.rechazada(d.codigo) }
+                    val quedo = guardarLeido(t0) { libreta.guardarRechazo(r.id, d.codigo, d.leyenda) }
+                    if (quedo.quedoEn(EstadoDelIntento.RECHAZADO)) contestarleAlChip(r) { RespuestaParaElChip.rechazada(d.codigo) }
                     emitirFila(r)
                 }
                 DesenlaceDeVenta.NoEnviada -> {
@@ -1243,6 +1244,10 @@ public class MotorDeCobro internal constructor(
     private fun contestarleAlChip(r: Registro, respuesta: () -> RespuestaDelBanco) {
         if (r.leidaDeChipEn != null) runCatching { lector.dejar(r.id, respuesta()) }
     }
+
+    /** La fila dice [estado]: lo acaba de escribir este guardado, o ya estaba así. Si no, al chip le contesta el `finally` de [arrancar]. */
+    private fun Arbitraje.quedoEn(estado: EstadoDelIntento): Boolean =
+        this == Arbitraje.Vigente || (this as? Arbitraje.YaResuelta)?.fila?.estado == estado
 
     /**
      * T9: la cancelación ya salió. Un solo reloj (`peorCasoCajera`) y nada se tira ([conBuzon]); a los `peorCasoCajera` termina

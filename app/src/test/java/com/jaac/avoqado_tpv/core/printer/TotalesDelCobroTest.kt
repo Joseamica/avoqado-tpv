@@ -207,6 +207,10 @@ class TotalesDelCobroTest {
             listOf("1     Maquinaria     \$1000000.00", "      pesada"),
             TotalesDelCobro.renglonesDelProducto("1", "Maquinaria pesada", "\$1000000.00"),
         )
+        // Codex r5: un renglón vacío tumba el ticket entero en la Nexgo, y un emoji no se parte a la mitad.
+        assertEquals(listOf("Sin cebolla", "Bien cocido"), TextosDelPie.partirComoVino("Sin cebolla\n\n  \nBien cocido\n", 28))
+        assertEquals(listOf(" "), TextosDelPie.partirComoVino(" \n", 28))
+        assertEquals(listOf("a".repeat(27), "🍋b"), TextosDelPie.partirComoVino("a".repeat(27) + "🍋b", 28))
         // Como lo manda el POS nuevo: cada pieza en su renglón; y «—» sigue como lo escribió el negocio.
         assertEquals(
             listOf("      (1x Hamburguesa", "      2x Papas — chicas)"),

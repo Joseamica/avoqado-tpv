@@ -1308,6 +1308,78 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("0.15"))
     }
 
+    // hz:97eaf58b:D2: el SERVIDOR deja el renglón regalado a su precio (total = 10) y lo descuenta de la cuenta: $60 en productos, $50 por pagar.
+    private fun cuentaConRegalo(regalados: Set<String> = setOf("pan"), pagados: List<String> = emptyList(), restante: String = "50.00") = Result.success(
+        OrderDetail(
+            id = "orden-1", total = BigDecimal(restante), amountLeft = BigDecimal(restante), paidItemIds = pagados,
+            items = listOf("cafe" to "30.00", "postre" to "20.00", "pan" to "10.00").map { (id, total) ->
+                OrderDetailItem(id = id, productName = id, total = BigDecimal(total), isCortesia = id in regalados)
+            },
+            tarjeta = TarjetaDeLaCuenta(total = BigDecimal(restante), restante = BigDecimal(restante)),
+        ),
+    )
+
+    private fun porProducto(vararg elegidos: String): TableCheckoutViewModel = createViewModel().apply {
+        selectSplitType(CheckoutSplitType.PERPRODUCT)
+        elegidos.forEach(::toggleItemSelected)
+    }
+
+    /** Visto en la PAX (16-dic): el pan de cortesía salía a $10.00 y el botón decía «Tarjeta $10.00». */
+    @Test
+    fun D2_por_producto_lo_regalado_no_se_cobra_ni_viaja_como_pagado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConRegalo()
+
+        assertThat(porProducto("pan").chargeableAmount()).isEqualToIgnoringScale("0")
+
+        val viewModel = porProducto("cafe", "pan")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("30.00")
+        assertThat(viewModel.buildPaymentPayload(BigDecimal("30.00")).paidProductIds).containsExactly("cafe")
+    }
+
+    /** El café ya se pagó y el pan es cortesía: el postre cobra justo lo que falta. */
+    @Test
+    fun D2_por_producto_con_uno_pagado_y_uno_regalado_queda_el_que_falta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConRegalo(pagados = listOf("cafe"), restante = "20.00")
+
+        val viewModel = porProducto("cafe", "postre", "pan")
+
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("20.00")
+        assertThat(viewModel.buildPaymentPayload(BigDecimal("20.00")).paidProductIds).containsExactly("postre")
+    }
+
+    /** El GERENTE regala el pan desde otro aparato con el pan ya elegido, y esta pantalla relee la cuenta. */
+    @Test
+    fun D2_por_producto_lo_que_se_regala_ya_elegido_deja_de_estarlo_al_releer() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var ahora = cuentaConRegalo(regalados = emptySet(), restante = "60.00")
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { ahora }
+        val viewModel = porProducto("cafe", "pan")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("40.00")
+        ahora = cuentaConRegalo()
+
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.selectedItemIds).containsExactly("cafe")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("30.00")
+    }
+
+    /** Lo mismo, pero la pantalla no se enteró: al tocar «Tarjeta $10.00» se relee, la tarjeta no sale y el pan deja de estar elegido. */
+    @Test
+    fun D2_por_producto_la_tarjeta_no_sale_con_algo_recien_regalado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaConRegalo(regalados = emptySet(), restante = "60.00"), cuentaConRegalo())
+        val viewModel = porProducto("pan")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("10.00"))).isNull()
+
+        assertThat(viewModel.state.value.selectedItemIds).isEmpty()
+        assertThat(viewModel.state.value.avisoDelCobro).contains("La cuenta cambió")
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun chargeableAmount_nunca_excede_el_restante_sin_importar_el_monto_tecleado() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))

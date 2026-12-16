@@ -1078,7 +1078,7 @@ private fun Stepper(value: Int, onDecrement: () -> Unit, onIncrement: () -> Unit
 }
 
 @Composable
-private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -> Unit) {
+internal fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1089,16 +1089,25 @@ private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle
                 .padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            // hz:97eaf58b:D2: lo regalado se ve (el cliente lo busca en su cuenta), en $0.00 y sin casilla: nadie lo paga.
+            if (item.isCortesia) Spacer(Modifier.size(48.dp)) else Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "${item.quantity}× ${item.productName ?: "Producto"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.isCortesia) {
+                    Text("Cortesía", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.avoqadoColors.statusInfo)
+                }
+            }
             Text(
-                text = "${item.quantity}× ${item.productName ?: "Producto"}",
+                text = moneyDisplay(if (item.isCortesia) BigDecimal.ZERO else item.total),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.Medium,
             )
-            Text(text = moneyDisplay(item.total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Icon(
+            if (item.isCortesia) Spacer(Modifier.width(Spacing.Space2 + 20.dp)) else Icon(
                 imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                 contentDescription = null,
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,

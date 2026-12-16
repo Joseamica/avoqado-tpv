@@ -9,7 +9,10 @@ import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
 import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
@@ -24,6 +27,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 /**
  * La medición de chip (rumbo A del 26-nov) con un chip de mentira: lo nativo se mide en la PAX. Aquí sólo la lógica: la decisión
@@ -737,6 +741,62 @@ class MedicionDeChipTest {
         medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
         val b = medidor.espera("Medición n.º 2", "lector suelto")
         assertTrue(b, sondeos() > antes)
+    }
+
+    @Test fun `F3 una pantalla rezagada nunca dice a la vez que el Cancelar regreso y que no ha regresado`() {
+        val chip = ChipDeMentira()
+        val nip = CountDownLatch(1)
+        val vence = CountDownLatch(1)
+        val soltarLector = CountDownLatch(1)
+        lateinit var hiloDeCancelar: Thread
+        chip.alCancelarNip = {
+            hiloDeCancelar = Thread.currentThread()
+            nip.await(10, TimeUnit.SECONDS)
+        }
+        chip.gano = { Gano.VENCIO.also { vence.await(10, TimeUnit.SECONDS) } }
+        val prueba = Thread.currentThread()
+        var armado = false
+        var llego = false
+        val medidor = MedidorDeChip(chip, lector, {
+            // Dentro de un `publicar()` de esta prueba: no sigue hasta que el Cancelar terminó y espera su turno para publicar.
+            if (armado && Thread.currentThread() === prueba) {
+                armado = false
+                soltarLector.countDown()
+                val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!llego && System.nanoTime() < limite) {
+                    llego = hiloDeCancelar.state == Thread.State.BLOCKED && hiloDeCancelar.stackTrace.any { it.methodName == "publicar" }
+                }
+            }
+            reloj()
+        })
+        val vistos = Collections.synchronizedList(mutableListOf<String>())
+        val mirando = CoroutineScope(Dispatchers.Unconfined).launch { medidor.texto.collect { vistos += it } } // cada texto, sin perder uno
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        medidor.espera("Sondeo (tope 60 s): … · en curso")
+        medidor.cancelar()
+        vence.countDown()
+        medidor.espera("lector suelto")
+        val otro = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(otro))
+        val apartado = CountDownLatch(1)
+        thread(isDaemon = true) {
+            lector.siEsDueno(otro) {
+                apartado.countDown()
+                soltarLector.await(10, TimeUnit.SECONDS)
+            }
+        }
+        assertTrue(apartado.await(10, TimeUnit.SECONDS))
+        nip.countDown()
+        medidor.espera("cancelInput bien") // ya publicó; ahora espera el candado del lector para decidir su stopPolling
+        armado = true
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO) // rechazado: pone el aviso y publica
+        val regreso = medidor.espera("stopPolling no se llamó")
+        mirando.cancel()
+        assertTrue("el Cancelar no llegó a esperar su turno: la prueba no midió nada", llego)
+        assertFalse(regreso, "no ha regresado" in regreso)
+        synchronized(vistos) {
+            assertEquals(emptyList<String>(), vistos.filter { "stopPolling no se llamó" in it && "no ha regresado" in it })
+        }
     }
 
     @Test fun `F4 una lectura que no regresa tras el aviso de NIP quita el aviso y pide forzar el cierre de la app`() {

@@ -100,7 +100,7 @@ internal class PaxDeMentira : Pax {
     }
 
     override fun prepararContacto(importeCentavos: Long): Int {
-        llamadas += "chip:prepararContacto"
+        llamadas += "chip:prepararContacto $importeCentavos"
         alPrepararContacto()
         return codigoDeContacto
     }
@@ -115,7 +115,7 @@ internal class PaxDeMentira : Pax {
     }
 
     override fun sondearAmbos(esperaMs: Long): Gano {
-        llamadas += "chip:sondearAmbos"
+        llamadas += "chip:sondearAmbos $esperaMs"
         return ambos()
     }
 

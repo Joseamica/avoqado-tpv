@@ -333,7 +333,8 @@ class LaboratorioTest {
         motor.alCobrar = leyendo()
         val vioLaParada = AtomicBoolean(false)
         val sueltaCorte = CompletableDeferred<Unit>()
-        motor.alCortar = { vioLaParada.set("pararSondeo" in synchronized(pax.pasos) { pax.pasos.toList() }); sueltaCorte.await() }
+        // La parada va en un ayudante: aquí sólo llega si `detener` ya se llamó, porque el corte no regresa hasta verla.
+        motor.alCortar = { vioLaParada.set(pax.parado.await(5, TimeUnit.SECONDS)); sueltaCorte.await() }
         l.orden(Orden.Cobrar(2_537))
         aguanta(pax.enSondeo)
         l.orden(Orden.Cancelar)

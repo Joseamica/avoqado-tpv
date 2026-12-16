@@ -124,7 +124,8 @@ class ContactoTest {
         assertTrue(cuerpo, cuerpo.startsWith("override fun segundaGeneracion(rsp: IssuerRspData"))
         val llamada = "EMVApi.EMVCompleteTrans(rsp.onlineResult.toInt(), rsp.script, rsp.script.size, "
         assertTrue(cuerpo, llamada in cuerpo)
-        assertTrue("la última comprobación va antes de la llamada", cuerpo.indexOf("antesDeLlamar()") in 0 until cuerpo.indexOf(llamada))
+        val comprobacion = "if (!antesDeLlamar()) return null"
+        assertTrue("sin el sí de la última comprobación no hay llamada", cuerpo.indexOf(comprobacion) in 0 until cuerpo.indexOf(llamada))
         assertEquals("una sola segunda generación en el archivo", 1, terminal.split("EMVCompleteTrans(").size - 1)
         assertFalse("no arma otra respuesta", "IssuerRspData(" in terminal)
     }

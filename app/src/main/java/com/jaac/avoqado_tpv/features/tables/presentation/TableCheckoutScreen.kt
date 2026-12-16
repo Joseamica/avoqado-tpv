@@ -605,6 +605,7 @@ private fun TableCheckoutScreenContent(
                                     payingFor = state.equalPartsPayingFor,
                                     faltan = state.faltanPartes,
                                     perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
+                                    enabled = !state.isProcessingCash && !state.isHandingOffToCard,
                                     onPartsChanged = onEqualPartsChanged,
                                     onPayingForChanged = onEqualPartsPayingForChanged,
                                 )
@@ -1023,6 +1024,8 @@ private fun EqualPartsPicker(
     /** hz:d0449812:D1: [parts] son las personas que faltan por pagar, no todas las de la mesa. */
     faltan: Boolean,
     perPart: BigDecimal,
+    /** Con un cobro saliendo, las personas no se cambian. */
+    enabled: Boolean,
     onPartsChanged: (Int) -> Unit,
     onPayingForChanged: (Int) -> Unit,
 ) {
@@ -1034,7 +1037,12 @@ private fun EqualPartsPicker(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (faltan) "Faltan por pagar" else "Dividir entre", style = MaterialTheme.typography.bodyMedium)
-                Stepper(value = parts, onDecrement = { onPartsChanged(parts - 1) }, onIncrement = { onPartsChanged(parts + 1) })
+                Stepper(
+                    value = parts,
+                    enabled = enabled,
+                    onDecrement = { onPartsChanged(parts - 1) },
+                    onIncrement = { onPartsChanged(parts + 1) },
+                )
             }
             Spacer(Modifier.height(Spacing.Space2))
             Row(
@@ -1045,6 +1053,7 @@ private fun EqualPartsPicker(
                 Text("Cobrando", style = MaterialTheme.typography.bodyMedium)
                 Stepper(
                     value = payingFor,
+                    enabled = enabled,
                     onDecrement = { onPayingForChanged(payingFor - 1) },
                     onIncrement = { onPayingForChanged(payingFor + 1) },
                 )
@@ -1060,10 +1069,11 @@ private fun EqualPartsPicker(
 }
 
 @Composable
-private fun Stepper(value: Int, onDecrement: () -> Unit, onIncrement: () -> Unit) {
+private fun Stepper(value: Int, enabled: Boolean, onDecrement: () -> Unit, onIncrement: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.Space3)) {
         FilledIconButton(
             onClick = onDecrement,
+            enabled = enabled,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1079,6 +1089,7 @@ private fun Stepper(value: Int, onDecrement: () -> Unit, onIncrement: () -> Unit
         )
         FilledIconButton(
             onClick = onIncrement,
+            enabled = enabled,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

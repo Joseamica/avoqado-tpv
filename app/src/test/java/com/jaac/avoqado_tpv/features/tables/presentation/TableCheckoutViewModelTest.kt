@@ -4643,18 +4643,34 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
-    fun partes_corregir_las_personas_mientras_se_revisa_el_efectivo_manda() = runTest {
-        // Codex r3 #2: con la red lenta la revisión tarda; el mesero sube de 5 a 6 antes de que salga el cobro de $100.
+    fun partes_con_un_cobro_saliendo_no_se_cambian_las_personas() = runTest {
+        // Codex r3 #2 y r4 #2: con la red lenta la revisión tarda; el mesero toca los controles antes de que salga el cobro de $300 por tres.
         val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
         val revision = CompletableDeferred<Unit>()
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { revision.await(); cuentaEnPartes("500.00") }
-        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("500.00"))
-        viewModel.setEqualParts(6)
+        viewModel.setEqualPartsPayingFor(3)
+        viewModel.payCash(BigDecimal("300.00"), restanteDeLaPantalla = BigDecimal("500.00"))
+        viewModel.setEqualParts(4)
+        viewModel.setEqualPartsPayingFor(1)
         revision.complete(Unit)
 
-        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
-        assertThat(viewModel.state.value.equalParts).isEqualTo(5)
-        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("80.00"))
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("300.00"), any(), any()) }
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_dos_abonos_de_otra_caja_no_dan_por_buena_la_tarjeta_que_se_cancelo() = runTest {
+        // Codex r4 #1: $500 entre 5; la tarjeta de $200 por dos se cancela y otra caja cobra $100 en partes y $100 por monto.
+        val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("300.00", pagoEnPartes("otra-1"), pagoEnPartes("otra-2", forma = "CUSTOMAMOUNT"))
+        viewModel.alVolverAlFrente()
+
+        assertEmpiezaDeCero(viewModel, falta = "300.00")
     }
 
     @Test

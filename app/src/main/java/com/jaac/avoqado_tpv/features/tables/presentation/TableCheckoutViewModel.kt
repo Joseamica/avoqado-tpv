@@ -1147,13 +1147,18 @@ class TableCheckoutViewModel @Inject constructor(
         _state.update { it.copy(customAmountInput = text) }
     }
 
+    /** hz:d0449812:D1 (Codex r3 #2, r4 #2): con un cobro saliendo no se cambia cuántas personas faltan ni por cuántas se cobra. */
+    private fun TableCheckoutState.cobroSaliendo() = isProcessingCash || isHandingOffToCard
+
     fun setEqualParts(parts: Int) {
+        if (_state.value.cobroSaliendo()) return
         val p = parts.coerceIn(2, 20)
         tableSession.current()?.partes?.let { tableSession.updatePartes(it.copy(faltan = p)) }
         _state.update { it.copy(equalParts = p, equalPartsPayingFor = it.equalPartsPayingFor.coerceIn(1, p)) }
     }
 
     fun setEqualPartsPayingFor(parts: Int) {
+        if (_state.value.cobroSaliendo()) return
         _state.update { it.copy(equalPartsPayingFor = parts.coerceIn(1, it.equalParts)) }
     }
 
@@ -1198,10 +1203,11 @@ class TableCheckoutViewModel @Inject constructor(
     private fun revisarLasPartes(cobrado: BigDecimal, detalle: OrderDetail? = null) {
         val partes = tableSession.current()?.partes ?: return
         val enCamino = partes.enCamino
-        // Codex r2 #2 y r3 #1: la tarjeta de aquí es un pago NUEVO en «Partes iguales». Si se canceló, otro aparato pudo abonar lo mismo en
-        // otra forma, y una parte anterior del mismo importe no la prueba.
+        // Codex r2 #2, r3 #1 y r4 #1: la tarjeta de aquí es UN pago nuevo de ese importe en «Partes iguales». Si se canceló, ni lo que otro
+        // aparato abone en otra forma ni una parte anterior igual la prueban.
         val esDeOtro = enCamino?.pagosAntes != null && detalle?.payments?.none {
-            it.id !in enCamino.pagosAntes && it.status == "COMPLETED" && it.splitType == CheckoutSplitType.EQUALPARTS.wireValue
+            it.id !in enCamino.pagosAntes && it.status == "COMPLETED" && it.splitType == CheckoutSplitType.EQUALPARTS.wireValue &&
+                it.amount.enCentavos() == enCamino.importe.enCentavos()
         } == true
         when {
             cobrado.enCentavos() == partes.cobrado.enCentavos() -> Unit
@@ -1626,8 +1632,7 @@ class TableCheckoutViewModel @Inject constructor(
                 return@launch
             }
             saleUnCobro(
-                // Codex r3 #2: si el mesero corrigió cuántas faltan mientras se revisaba la cuenta (red lenta), manda lo que ve.
-                solicitudAlTocar.copy(equalPartsPartySize = solicitudAlTocar.equalPartsPartySize?.let { _state.value.equalParts }),
+                solicitudAlTocar,
                 cobrado = tableSession.current()?.partes?.cobrado ?: _state.value.run {
                     (saldoSinRed as? SaldoSinRed.Conocido)?.cobrado ?: ((check?.cobradoSinPropina() ?: BigDecimal.ZERO) + efectivoPorConfirmar)
                 },

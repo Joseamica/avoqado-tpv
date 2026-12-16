@@ -680,7 +680,7 @@ private fun TableChip(
             val textoChico = listOfNotNull(importe, espera?.texto).joinToString("\n")
             Text(
                 text = textoChico,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = letraDeLaFicha(textoChico), lineHeight = 11.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = letraDeLaFicha(textoChico), lineHeight = 11.sp, letterSpacing = 0.sp),
                 color = colores.letraChica,
                 textAlign = TextAlign.Center,
                 softWrap = false,

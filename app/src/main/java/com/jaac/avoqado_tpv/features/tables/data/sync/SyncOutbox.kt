@@ -167,6 +167,13 @@ class SyncOutbox @Inject constructor(
         }
     }
 
+    /** Lo que [discardPending] descartó porque el SERVIDOR lo rechazó, pero cuya pantalla se cerró antes de enseñarlo. */
+    suspend fun rechazarDescartada(id: String, message: String?) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            dao.rechazarDescartada(id, message)
+        }
+    }
+
     /**
      * Aplica el ack del server a un intent.
      *

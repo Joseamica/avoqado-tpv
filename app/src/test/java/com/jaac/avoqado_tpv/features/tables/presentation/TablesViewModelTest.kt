@@ -1332,6 +1332,19 @@ class TablesViewModelTest {
     }
 
     @Test
+    fun D6_con_algo_sin_enviar_de_la_mesa_abierta_sin_red_tampoco_se_ofrece_cobrar() {
+        // Codex r3 #5: el plano ya trae la cuenta real, pero lo capturado sigue con el id local hasta que llega su acuse.
+        val vm = createViewModel()
+        val mesa = table(id = "m12").copy(openOrders = listOf(conAbono))
+        assertThat(vm.cuentaPorCobrar(mesa)).isNotNull()
+        pendingCart.ensureOrder(TableSession.Active(tableId = "m12", orderId = "local-12", isProvisional = true))
+        pendingCart.addSimple(productId = "p1", name = "Agua", unitPrice = BigDecimal("20.00"))
+
+        assertThat(vm.cuentaPorCobrar(mesa)).isNull()
+        assertThat(vm.cuentaPorCobrar(mesa.copy(id = "m13"))).isNotNull()
+    }
+
+    @Test
     fun D2_si_la_cuenta_se_separo_mientras_tanto_cobrar_no_elige_una_por_el_mesero() {
         // Codex código r1 #1: el toque salió de la ventana con una cuenta; el plano vigente ya trae dos.
         val mesaDeLaVentana = table(id = "m12").copy(openOrders = listOf(conAbono))

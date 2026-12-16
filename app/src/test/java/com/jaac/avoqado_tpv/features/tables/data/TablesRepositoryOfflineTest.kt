@@ -65,6 +65,19 @@ class TablesRepositoryOfflineTest {
     private val orderId = "order-1"
     private val items = listOf(AddOrderItemRequest(productId = "prod-1", quantity = 2))
 
+    /** Codex r3 #1 de hz:403fe421:D6: la pantalla se cerró mientras se guardaba el descarte de una ronda rechazada. */
+    @Test
+    fun D6_un_rechazo_que_nadie_alcanzo_a_ver_queda_en_acciones_rechazadas() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns errorResponse(400)
+        coEvery { outbox.discardPending(any()) } throws CancellationException("se cerró la mesa")
+        coEvery { outbox.rechazarDescartada(any(), any()) } returns Unit
+
+        val salio = runCatching { repo.addItems(venueId, orderId, items, version = 1) }
+
+        assertThat(salio.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        coVerify(exactly = 1) { outbox.rechazarDescartada(any(), any()) }
+    }
+
     @Before
     fun setUp() {
         clearMocks(api, outbox)

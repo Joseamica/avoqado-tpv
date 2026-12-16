@@ -197,8 +197,8 @@ class TableOrderViewModel @Inject constructor(
      * sin cheque cargado todavía) siempre da `false` aquí — [TableOwnership.isLockedForMe]
      * exige `ownerId != null` — nunca bloquea antes de saber quién es el dueño.
      */
-    val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
-        ownership.isLockedForMe(check?.servedBy?.id)
+    val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership, tableSession.active) { check, ownership, sesion ->
+        ownership.isLockedForMe(if (check != null) check.servedBy?.id else sesion?.waiterId)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Piezas de la ronda que va en camino. Salir no la pierde: ya está en la cola ([TablesRepository.addItems]) y se manda sola. */
@@ -318,6 +318,7 @@ class TableOrderViewModel @Inject constructor(
                         mode = TableSession.Mode.ORDERING,
                         isProvisional = false,
                         localOrderId = null,
+                        waiterId = leida.servedBy?.id,
                     ),
                 )
                 _cuentaAparte.value = null
@@ -364,7 +365,7 @@ class TableOrderViewModel @Inject constructor(
     private var habiaPendienteSinSubir = false
 
     init {
-        tableSession.current()?.let { pendingCart.ensureOrder(it.orderId) }
+        tableSession.current()?.let { pendingCart.ensureOrder(it) }
         viewModelScope.launch {
             // D86: al volver la red, la cuenta se relee sola (antes «Por sincronizar» se quedaba hasta otra acción).
             var conectadaAntes = networkMonitor.isConnected()
@@ -394,14 +395,16 @@ class TableOrderViewModel @Inject constructor(
             }
         }
         venueId?.let { vId ->
-            viewModelScope.launch { pasarLoGuardadoASuCuenta(vId) } // la cola sólo avisa cuando cambia, no al abrir la cuenta
+            viewModelScope.launch {
+                // Con la foto de ahora: el acuse que llegue entre abrir la cuenta y empezar a observar viene en ella (Codex r3 #3).
+                saldoDeMesaSinRed.cambiosDeLaCola(vId, conLaDeAhora = true).collect { pasarLoGuardadoASuCuenta(vId) }
+            }
             viewModelScope.launch {
                 // D86 (Codex r7 H2–H4): cada cambio de la cola (un ACK, un rechazo, una ronda que sube, también del trabajador)
                 // vuelve a calcular: el saldo sin red de una mesa provisional, o la cuenta si algo propio estaba sin subir.
                 // r8 H2: sin condiciones (una lectura vieja pudo apagar las banderas antes de que llegara el aviso), y r8 R1:
                 // sin reproducir la cola (si no, la escritura del replay vuelve a avisar sin fin).
                 saldoDeMesaSinRed.cambiosDeLaCola(vId).collect {
-                    pasarLoGuardadoASuCuenta(vId)
                     val actual = tableSession.current() ?: return@collect
                     if (actual.isProvisional) recalcularSaldoSinRed() else cargar(reproducir = false)
                 }
@@ -490,7 +493,7 @@ class TableOrderViewModel @Inject constructor(
      */
     private fun cargar(reproducir: Boolean) {
         val session = tableSession.current() ?: return
-        pendingCart.ensureOrder(session.orderId)
+        pendingCart.ensureOrder(session)
         val vId = venueId
         if (reproducir && vId != null && !session.isProvisional) {
             // Best-effort: drena el outbox antes de leer, para que el GET ya vea las rondas que se mandaron sin red. Nunca lanza salvo

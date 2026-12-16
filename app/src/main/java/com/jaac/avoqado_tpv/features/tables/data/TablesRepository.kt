@@ -494,7 +494,14 @@ class TablesRepository @Inject constructor(
                 // El server rechazó (o el fallo es desconocido) — nada que
                 // reproducir: se descarta el intent write-ahead y se propaga
                 // el error tal cual, NUNCA se deja pendiente.
-                syncOutbox.discardPending(intentId)
+                try {
+                    syncOutbox.discardPending(intentId)
+                } catch (e: CancellationException) {
+                    // La pantalla se cerró justo al descartarla: nadie va a ver este error. Queda en «Acciones rechazadas» en vez de
+                    // desaparecer (hz:403fe421:D6, Codex r3 #1).
+                    syncOutbox.rechazarDescartada(intentId, onlineResult.exceptionOrNull()?.message)
+                    throw e
+                }
                 onlineResult
             }
         }

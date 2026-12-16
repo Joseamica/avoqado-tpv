@@ -623,6 +623,7 @@ class TablesViewModel @Inject constructor(
                 version = order.version,
                 // hz:d9cc7052:D2: lo que falta; «Cobrar mesa» lo pinta mientras relee la cuenta.
                 total = order.porCobrar,
+                waiterId = order.waiterId,
             ),
         )
         onReady()
@@ -644,7 +645,8 @@ class TablesViewModel @Inject constructor(
             !pendingCart.tieneSinEnviar(cuenta.id)
 
     /** La cuenta que la ventana de [table] ofrece cobrar; `null` = ninguna. Con varias, cada renglón abre la suya, como siempre. */
-    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? = table.openChecks.singleOrNull()?.takeIf(::sePuedeCobrar)
+    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? =
+        table.openChecks.singleOrNull()?.takeIf { sePuedeCobrar(it) && !pendingCart.tieneSinEnviarSinRed(table.id) }
 
     /**
      * «Cobrar» de la ventana, de la [cuenta] que el mesero vio en el botón. Se decide con el plano VIGENTE: si otro aparato la acaba de

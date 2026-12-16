@@ -1,5 +1,10 @@
 package com.jaac.avoqado_tpv.features.tables.data.sync
 
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
+import kotlinx.coroutines.CoroutineStart
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.ResponseBody.Companion.toResponseBody
 import android.app.Application
 import android.database.sqlite.SQLiteFullException
 import androidx.room.Room
@@ -370,6 +375,21 @@ class SyncOutboxDesenlaceDelCobroTest {
     }
 
     // endregion
+
+    @Test
+    fun `D6 la mesa se cierra justo al descartar una ronda rechazada - queda en acciones rechazadas`() = runTest {
+        // hz:403fe421:D6 (Codex r3 #1): el descarte termina aunque la pantalla ya no exista, y nadie veía el rechazo.
+        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        coEvery { api.addItems(any(), any(), any()) } returns
+            Response.error(400, """{"message":"Se vende por peso"}""".toResponseBody("application/json".toMediaTypeOrNull()))
+        lateinit var envio: Job
+        coEvery { dao.discardPending(any()) } coAnswers { envio.cancel(); callOriginal() }
+
+        envio = launch(start = CoroutineStart.LAZY) { repo.addItems(VENUE, "orden-1", listOf(AddOrderItemRequest(productId = "p", quantity = 1)), 1) }
+        envio.join()
+
+        assertThat(outbox.rejectedIntents(VENUE).map { it.type }).containsExactly(SyncIntentTypes.ADD_ITEMS)
+    }
 
     private companion object {
         const val VENUE = "venue-1"

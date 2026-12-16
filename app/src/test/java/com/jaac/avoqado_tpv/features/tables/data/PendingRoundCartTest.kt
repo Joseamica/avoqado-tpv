@@ -209,6 +209,39 @@ class PendingRoundCartTest {
     }
 
     @Test
+    fun D6_lo_que_viajo_se_quita_de_SU_cuenta_aunque_ya_se_vea_otra_o_ya_tenga_su_id_real() {
+        // Codex r3 #4: el envío de la 3 termina con la 7 en pantalla. Si volviera a salir «Por enviar», se mandaría dos veces.
+        cart.ensureOrder("local-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        val enviadas = cart.lines.value
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00")) // uno más, ya con el envío en camino
+        cart.ensureOrder("order-7")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.promote("local-3", "real-3")
+
+        cart.removeSent(enviadas)
+
+        assertThat(cart.lines.value.single().quantity).isEqualTo(1) // lo de la 7, intacto
+        cart.ensureOrder("real-3")
+        assertThat(cart.lines.value.single().quantity).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_una_mesa_abierta_sin_red_se_reconoce_por_su_mesa_hasta_que_tiene_su_id_real() {
+        cart.ensureOrder("local-3", mesaSinRed = "mesa-3")
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isFalse()
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("order-7")
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isTrue()
+        assertThat(cart.tieneSinEnviarSinRed("mesa-7")).isFalse()
+
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isFalse()
+        assertThat(cart.tieneSinEnviar("real-3")).isTrue()
+    }
+
+    @Test
     fun D6_lo_guardado_de_una_mesa_abierta_sin_red_pasa_a_su_cuenta_real() {
         cart.ensureOrder("local-3")
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))

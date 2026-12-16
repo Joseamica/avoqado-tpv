@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizac
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
+import com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
@@ -2445,6 +2446,23 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun D6_mientras_carga_la_cuenta_de_otro_mesero_tampoco_le_tira_lo_capturado() = runTest {
+        // Codex r3 #2: el plano ya dice de quién es; no hay que esperar a que cargue.
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", waiterId = "otro-mesero"))
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { CompletableDeferred<Result<OrderDetail>>().await() }
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+
+        assertThat(vm.check.value).isNull()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0)
+        vm.exitToFloor()
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
+    }
+
+    @Test
     fun D6_lo_guardado_de_una_mesa_sin_red_aparece_al_abrir_su_cuenta_real() = runTest {
         pendingCart.ensureOrder("local-1")
         pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
@@ -2458,6 +2476,7 @@ class TableOrderViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
 
         val vm = createViewModel()
+        advanceTimeBy(CALMA_DE_LA_COLA_MS + 1)
         runCurrent()
 
         assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")

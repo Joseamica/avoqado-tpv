@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
 import com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
 import com.jaac.avoqado_tpv.core.data.network.variantes.datosDeFamiliaDeDto
@@ -406,10 +407,9 @@ class TablesRepository @Inject constructor(
      *   PENDING y se regresa éxito con un `OrderDetail` OPTIMISTA — el mesero
      *   sigue viendo su ronda como enviada, el outbox drena solo.
      * - 401/403 (sesión/permiso — el usuario debe verlo), cualquier otro
-     *   4xx (rechazo de negocio, incluye 400/404/422 permanentes y 409 CAS:
-     *   la `version` local ya no coincide — el reducer del server la vuelve
-     *   a leer al aplicar, así que un 409 aquí es SIEMPRE de la llamada
-     *   online, nunca del replay), 500 (podría ser un bug real del server),
+     *   4xx (rechazo de negocio, incluye 400/404/422 permanentes; el 409 de
+     *   `version` no: ese lo resuelve [resolverRondaConLaCola]), 500 (podría
+     *   ser un bug real del server),
      *   o un throwable desconocido (podría ser un bug propio): el intent
      *   write-ahead se descarta (nada que reproducir) y el error se propaga
      *   TAL CUAL — encolarlo reintentaría para siempre contra algo que no va
@@ -460,7 +460,12 @@ class TablesRepository @Inject constructor(
             return onlineResult
         }
 
-        return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
+        val fallo = onlineResult.exceptionOrNull()
+        if (fallo is BackendHttpException && fallo.errorCode == VERSION_CONFLICT) {
+            return resolverRondaConLaCola(venueId, orderId, intentId, itemsWithKey)
+        }
+
+        return when (classifyTablesSyncFailure(fallo)) {
             is TablesSyncOutcome.Retryable -> {
                 // El intent ya está escrito — nada más que hacer, el próximo
                 // replay lo reproduce solo.
@@ -475,6 +480,34 @@ class TablesRepository @Inject constructor(
                 syncOutbox.discardPending(intentId)
                 onlineResult
             }
+        }
+    }
+
+    /**
+     * hz:ad478f92:D1: un choque de versión no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
+     * seguía en camino, u OkHttp al repetir la petición tras perder la respuesta. Antes se quedaba en «Por enviar» y el segundo
+     * «Enviar ronda» salía con llaves nuevas: doble en la cuenta. Se le pregunta a la cola, como el efectivo ([payCash], D19): manda
+     * la MISMA ronda con sus mismas llaves, así que si ya estaba el SERVIDOR la reconoce, y si no, entra sobre la cuenta vigente.
+     */
+    private suspend fun resolverRondaConLaCola(
+        venueId: String,
+        orderId: String,
+        intentId: String,
+        items: List<AddOrderItemRequest>,
+    ): Result<OrderDetail> = when (val desenlace = syncOutbox.reproducirYResolver(venueId, intentId)) {
+        is SyncOutbox.DesenlaceDelIntent.Aceptado ->
+            Result.success(getOrder(venueId, orderId).getOrElse { optimisticAddItemsResult(orderId, items) })
+        SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(optimisticAddItemsResult(orderId, items))
+        is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
+            // El mesero lo ve aquí y la ronda vuelve a «Por enviar»: no se queda también en «Acciones rechazadas».
+            syncOutbox.dismissRejected(venueId, intentId)
+            Result.failure(
+                BackendHttpException(400, desenlace.message?.takeIf { it.isNotBlank() } ?: "El servidor no aceptó la ronda", errorCode = desenlace.errorCode),
+            )
+        }
+        is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
+            Timber.e("❌ [Tables] Ronda %s sin desenlace conocido: %s", intentId, desenlace.motivo)
+            Result.failure(BackendHttpException(500, RONDA_SIN_CONFIRMAR))
         }
     }
 
@@ -504,10 +537,12 @@ class TablesRepository @Inject constructor(
         return if (isSuccessful && data != null) {
             Result.success(data)
         } else {
+            val cuerpo = errorBody()?.string()
             Result.failure(
                 BackendHttpException(
                     statusCode = code(),
-                    message = parseBackendErrorMessage(errorBody()?.string(), message()),
+                    message = parseBackendErrorMessage(cuerpo, message()),
+                    errorCode = parseBackendErrorCode(cuerpo),
                 ),
             )
         }
@@ -1862,6 +1897,11 @@ class TablesRepository @Inject constructor(
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 
         /** D19: la duda — el cobro pudo entrar. */
+        private const val VERSION_CONFLICT = "VERSION_CONFLICT"
+
+        /** hz:ad478f92:D1: ni la cola supo decir si la ronda entró (la base de la terminal falló). */
+        const val RONDA_SIN_CONFIRMAR = "No pudimos confirmar si la ronda llegó. Revisa la cuenta antes de enviarla otra vez."
+
         const val COBRO_SIN_CONFIRMAR =
             "No se pudo confirmar este cobro. NO lo vuelvas a cobrar: revisa la cuenta en un momento (si ya quedó en $0, sal con la flecha). La propina se quitó para no cobrarla dos veces."
 

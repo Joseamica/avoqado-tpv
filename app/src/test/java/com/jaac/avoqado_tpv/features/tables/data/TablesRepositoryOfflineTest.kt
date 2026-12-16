@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
@@ -227,12 +228,9 @@ class TablesRepositoryOfflineTest {
     }
 
     @Test
-    fun un_409_de_version_conflict_descarta_el_intent_write_ahead() = runTest {
-        // 409 en la llamada ONLINE de addItems es un choque de `version` (CAS) —
-        // classifyTablesSyncFailure() lo clasifica como Propagate (no es ninguno de
-        // los códigos de infraestructura transitoria): se propaga, no se deja
-        // encolado. Dejarlo pendiente reintentaría para siempre contra una version
-        // vieja; Task 7 es quien recarga la cuenta y avisa.
+    fun un_409_sin_codigo_de_version_descarta_el_intent_write_ahead() = runTest {
+        // Un 409 que NO es choque de versión (o de un servidor viejo, sin `code`) es un rechazo de negocio: se propaga, no se
+        // deja encolado. El de versión se le pregunta a la cola (hz:ad478f92:D1, abajo).
         coEvery { api.addItems(any(), any(), any()) } returns errorResponse(409)
 
         val result = repo.addItems(venueId, orderId, items, version = 1)
@@ -240,6 +238,67 @@ class TablesRepositoryOfflineTest {
         assertThat(result.isFailure).isTrue()
         coVerify(exactly = 1) { outbox.discardPending(any()) }
     }
+
+    // region — hz:ad478f92:D1: un choque de versión se resuelve preguntándole a la cola, con las mismas llaves
+
+    private fun choqueDeVersion() = Response.error<OrderDetailResponse>(
+        409,
+        """{"message":"Order was modified by another request","code":"VERSION_CONFLICT"}""".toResponseBody("application/json".toMediaTypeOrNull()),
+    )
+
+    @Test
+    fun D1_si_la_ronda_ya_habia_llegado_por_la_cola_es_un_envio_bueno_y_no_se_descarta() = runTest {
+        val intent = slot<String>()
+        coEvery { outbox.enqueue(any(), any(), any(), capture(intent)) } answers { intent.captured }
+        coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
+        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(null)
+        coEvery { api.getOrder(venueId, orderId) } returns successResponse()
+
+        val result = repo.addItems(venueId, orderId, items, version = 1)
+
+        assertThat(result.isSuccess).isTrue()
+        assertThat(TablesRepository.wasQueuedOffline(result.getOrThrow())).isFalse()
+        coVerify(exactly = 1) { outbox.reproducirYResolver(venueId, intent.captured) } // la MISMA ronda, no otra
+        coVerify(exactly = 1) { outbox.enqueue(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { outbox.discardPending(any()) }
+    }
+
+    @Test
+    fun D1_si_la_cola_no_alcanza_a_contestar_la_ronda_se_queda_guardada() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
+        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+
+        val result = repo.addItems(venueId, orderId, items, version = 1)
+
+        assertThat(TablesRepository.wasQueuedOffline(result.getOrThrow())).isTrue()
+        coVerify(exactly = 0) { outbox.discardPending(any()) }
+    }
+
+    @Test
+    fun D1_si_el_servidor_la_rechaza_se_dice_por_que_y_no_queda_en_acciones_rechazadas() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
+        coEvery { outbox.reproducirYResolver(any(), any()) } returns
+            SyncOutbox.DesenlaceDelIntent.Rechazado("BUSINESS_RULE", "\"Cerveza\" está agotado")
+        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+
+        val error = repo.addItems(venueId, orderId, items, version = 1).exceptionOrNull()
+
+        assertThat((error as BackendHttpException).message).isEqualTo("\"Cerveza\" está agotado")
+        assertThat(error.statusCode).isNotEqualTo(409) // no dice «la cuenta cambió»
+        coVerify(exactly = 1) { outbox.dismissRejected(venueId, any()) }
+    }
+
+    @Test
+    fun D1_si_no_se_sabe_pide_revisar_la_cuenta() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
+        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.NoSeSabe("base")
+
+        val error = repo.addItems(venueId, orderId, items, version = 1).exceptionOrNull()
+
+        assertThat(error!!.message).isEqualTo(TablesRepository.RONDA_SIN_CONFIRMAR)
+    }
+
+    // endregion
 
     @Test
     fun un_throwable_desconocido_descarta_el_intent_write_ahead_y_se_propaga() = runTest {

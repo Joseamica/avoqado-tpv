@@ -399,6 +399,8 @@ class SoloEfectivoSinRedTest {
         }
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
         assertThat(pantalla).contains("remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),")
+        // Visto en la PAX: con la tarjeta aprobada y todavía sin registrar, el éxito no trae la cuenta y «Continuar pagando» no hacía nada.
+        assertThat(pantalla).contains("(currentState.orderId ?: orderId)?.let { orderIdValue ->")
         val mesa = java.io.File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/CobroDeMesaEnLaNavegacion.kt").readText()
         assertThat(mesa).contains("quedaPorPagar = { cobrarMesa?.quedaDespuesDeLoEntregado() },")
     }

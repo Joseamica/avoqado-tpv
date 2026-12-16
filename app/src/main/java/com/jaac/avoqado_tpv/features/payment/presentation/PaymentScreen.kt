@@ -1010,7 +1010,8 @@ fun PaymentScreen(
                                         viewModel.resetPayment()
                                         onNavigateBack()
                                     } else {
-                                        currentState.orderId?.let { orderIdValue ->
+                                        // hz:59bd10f3:D2: con la tarjeta aprobada y sin registrar, el éxito todavía no trae la cuenta.
+                                        (currentState.orderId ?: orderId)?.let { orderIdValue ->
                                             viewModel.resetPayment()
                                             onNavigateToOrder(orderIdValue, tableId)
                                         }

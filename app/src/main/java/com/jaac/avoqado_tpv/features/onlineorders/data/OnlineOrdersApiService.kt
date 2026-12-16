@@ -47,7 +47,7 @@ interface OnlineOrdersApiService {
     suspend fun cancelarGuardado(
         @Path("venueId") venueId: String,
         @Path("guardadoId") guardadoId: String,
-        @Body body: Map<String, Boolean> = emptyMap(),
+        @Body body: Map<String, String> = emptyMap(),
     ): Response<CancelarGuardadoEnvelope>
 
     /**
@@ -66,13 +66,25 @@ interface OnlineOrdersApiService {
     suspend fun order(@Path("venueId") venueId: String, @Path("orderId") orderId: String): Response<OrderEnvelope>
 
     @POST("tpv/venues/{venueId}/online-orders/{orderId}/ready")
-    suspend fun ready(@Path("venueId") venueId: String, @Path("orderId") orderId: String): Response<Unit>
+    suspend fun ready(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body body: Map<String, String> = emptyMap(),
+    ): Response<Unit>
 
     @POST("tpv/venues/{venueId}/online-orders/{orderId}/delivered")
-    suspend fun delivered(@Path("venueId") venueId: String, @Path("orderId") orderId: String): Response<Unit>
+    suspend fun delivered(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body body: Map<String, String> = emptyMap(),
+    ): Response<Unit>
 
     @POST("tpv/venues/{venueId}/online-orders/{orderId}/cancel")
-    suspend fun cancel(@Path("venueId") venueId: String, @Path("orderId") orderId: String): Response<Unit>
+    suspend fun cancel(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body body: Map<String, String> = emptyMap(),
+    ): Response<Unit>
 
     /**
      * Exige `x-device-id` (400 `DEVICE_ID_REQUIRED` sin ella). D661 (Ruling 37): [imprimeLaMarca] (`x-online-orders-card-alert: 1`)
@@ -131,6 +143,8 @@ data class GuardadoDto(
 data class YaLlegoBody(
     @SerializedName("totalAceptado") val totalAceptado: String? = null,
     @SerializedName("quitarBeneficios") val quitarBeneficios: List<String>? = null,
+    /** Permisos 4d-2: el token del PIN del gerente, atado a este guardado y a [totalAceptado] y [quitarBeneficios]. */
+    @SerializedName("autorizacion") val autorizacion: String? = null,
 )
 
 data class YaLlegoEnvelope(@SerializedName("data") val data: YaLlegoDto?)
@@ -147,6 +161,8 @@ data class YaLlegoDto(
     @SerializedName("quitar") val quitar: List<String?>?,
     @SerializedName("motivo") val motivo: String?,
     @SerializedName("productos") val productos: List<String?>?,
+    /** Permisos 4d-2: el reenvío con el MISMO PIN ya convirtió este guardado; `estadoFolio` dice cómo está hoy. */
+    @SerializedName("aplicadoAqui") val aplicadoAqui: Boolean? = null,
 )
 
 data class CancelarGuardadoEnvelope(@SerializedName("data") val data: CancelarGuardadoDto?)

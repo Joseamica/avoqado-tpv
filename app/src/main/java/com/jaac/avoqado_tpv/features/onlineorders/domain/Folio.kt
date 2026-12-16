@@ -183,9 +183,14 @@ sealed interface ResultadoYaLlego {
     data object SinRespuesta : ResultadoYaLlego
     data object SinPermiso : ResultadoYaLlego
     data class Rechazo(val mensaje: String) : ResultadoYaLlego
+    /** Permisos 4d-2: el PIN del gerente ya no sirve (vencido, usado, de otro gerente que ya no puede); [texto] es el del SERVIDOR. */
+    data class NoSirveElPin(val texto: String) : ResultadoYaLlego
 }
 
-enum class ResultadoCancelarGuardado { CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO }
+/** [NO_SIRVE_EL_PIN] (Permisos 4d-2): el PIN del gerente ya no sirve; se pide otro. */
+enum class ResultadoCancelarGuardado {
+    CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO, NO_SIRVE_EL_PIN,
+}
 
 /** La sección «Se prepara al llegar» se pinta con la lista o con el conteo, nunca con `showTile` (el SERVIDOR no cuenta guardados ahí). */
 fun hayAlLlegar(e: EstadoDeFolios): Boolean = e.alLlegar.isNotEmpty() || e.counts.alLlegar > 0

@@ -63,13 +63,20 @@ class FoliosRepository @Inject constructor(
      * (ver [TokenAuthenticator]: sólo atiende 401), así que nunca abre el PIN de gerente: es [ResultadoYaLlego.SinPermiso].
      * [totalAceptado] es el texto `ahora` tal como llegó; [quitar] los beneficios de `CAMBIO_DE_TOTAL`.
      */
-    suspend fun yaLlego(venueId: String, guardadoId: String, totalAceptado: String? = null, quitar: List<String>? = null): ResultadoYaLlego =
-        llamar { api.yaLlego(venueId, guardadoId, YaLlegoBody(totalAceptado, quitar)) }.fold(
+    suspend fun yaLlego(
+        venueId: String,
+        guardadoId: String,
+        totalAceptado: String? = null,
+        quitar: List<String>? = null,
+        autorizacion: String? = null,
+    ): ResultadoYaLlego =
+        llamar { api.yaLlego(venueId, guardadoId, YaLlegoBody(totalAceptado, quitar, autorizacion)) }.fold(
             onSuccess = { it?.data?.aResultado() ?: ResultadoYaLlego.SinRespuesta },
             onFailure = { e ->
                 val http = e as? BackendHttpException
                 when {
                     http == null -> ResultadoYaLlego.SinRespuesta
+                    http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoYaLlego.NoSirveElPin(http.message)
                     http.statusCode == 403 -> ResultadoYaLlego.SinPermiso
                     http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoYaLlego.YaNoEsta
                     http.statusCode >= 500 -> ResultadoYaLlego.SinRespuesta
@@ -78,8 +85,8 @@ class FoliosRepository @Inject constructor(
             },
         )
 
-    suspend fun cancelarGuardado(venueId: String, guardadoId: String): ResultadoCancelarGuardado =
-        llamar { api.cancelarGuardado(venueId, guardadoId) }.fold(
+    suspend fun cancelarGuardado(venueId: String, guardadoId: String, autorizacion: String? = null): ResultadoCancelarGuardado =
+        llamar { api.cancelarGuardado(venueId, guardadoId, conAutorizacion(autorizacion)) }.fold(
             onSuccess = {
                 when (it?.data?.outcome) {
                     "CANCELADO" -> ResultadoCancelarGuardado.CANCELADO
@@ -94,6 +101,7 @@ class FoliosRepository @Inject constructor(
                 val http = e as? BackendHttpException
                 when {
                     http == null -> ResultadoCancelarGuardado.SIN_RESPUESTA
+                    http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoCancelarGuardado.NO_SIRVE_EL_PIN
                     http.statusCode == 403 -> ResultadoCancelarGuardado.SIN_PERMISO
                     http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoCancelarGuardado.YA_NO_ESTA
                     http.statusCode >= 500 -> ResultadoCancelarGuardado.SIN_RESPUESTA
@@ -108,9 +116,19 @@ class FoliosRepository @Inject constructor(
      */
     suspend fun aceptar(venueId: String, orderId: String, abrirPagadoEnLinea: Boolean = false): Result<Unit> =
         llamar { api.accept(venueId, orderId, if (abrirPagadoEnLinea) mapOf("abrirPagadoEnLinea" to true) else emptyMap()) }.map { }
-    suspend fun listo(venueId: String, orderId: String): Result<Unit> = llamar { api.ready(venueId, orderId) }.map { }
-    suspend fun entregado(venueId: String, orderId: String): Result<Unit> = llamar { api.delivered(venueId, orderId) }.map { }
-    suspend fun cancelar(venueId: String, orderId: String): Result<Unit> = llamar { api.cancel(venueId, orderId) }.map { }
+    /**
+     * «Listo», «Entregado» y «Cancelar folio». Permisos 4d-2: [autorizacion] es el token del PIN del gerente atado a ESE folio y ESA
+     * acción; sin él, el cuerpo `{}` de siempre. Un PIN que ya no sirve llega como [BackendHttpException] con
+     * [AUTORIZACION_NO_SIRVE] y el texto del SERVIDOR.
+     */
+    suspend fun listo(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
+        llamar { api.ready(venueId, orderId, conAutorizacion(autorizacion)) }.map { }
+    suspend fun entregado(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
+        llamar { api.delivered(venueId, orderId, conAutorizacion(autorizacion)) }.map { }
+    suspend fun cancelar(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
+        llamar { api.cancel(venueId, orderId, conAutorizacion(autorizacion)) }.map { }
+
+    private fun conAutorizacion(token: String?): Map<String, String> = token?.let { mapOf("autorizacion" to it) } ?: emptyMap()
 
     /** D661 (Ruling 14): UN pedido, completo (con renglones y `needsPrint`), por su propio camino. */
     suspend fun leerPedido(venueId: String, orderId: String): Result<Folio> =
@@ -162,6 +180,9 @@ class FoliosRepository @Inject constructor(
         Result.failure(e)
     }
 }
+
+/** El 403 de un PIN de gerente que ya no sirve (Permisos 4d-2): su `message` es el texto que se le dice a la cajera. */
+const val AUTORIZACION_NO_SIRVE = "AUTORIZACION_NO_SIRVE"
 
 /** El reclamo de la comanda. [posibleRepetida] (Ruling 9): se concedió sobre otro que venció sin confirmarse; el papel pudo haber salido. */
 data class ReclamoDeComanda(val reclamado: Boolean, val posibleRepetida: Boolean = false)
@@ -260,20 +281,23 @@ private fun GuardadoDto.aGuardado(): Guardado? {
 private fun YaLlegoDto.aResultado(): ResultadoYaLlego {
     val cuenta = orderId?.takeIf { it.isNotBlank() }
     val numero = folio?.takeIf { it.isNotBlank() }
+    // La cuenta ya existía: lo que diga su estado de HOY (también el reenvío con el mismo PIN, que nunca es «no hay nada por cobrar»).
+    fun segunSuEstado() = when {
+        cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
+        estadoFolio == "POR_PAGAR" -> ResultadoYaLlego.Cobrar(cuenta, numero)
+        estadoFolio == "POR_ENTREGAR" -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = false)
+        estadoFolio == "ENTREGADO" -> ResultadoYaLlego.YaEntregado
+        estadoFolio == "CANCELADO" -> ResultadoYaLlego.SeCancelo
+        else -> ResultadoYaLlego.Desconocido
+    }
     return when (outcome) {
         "OK" -> when {
             cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
+            aplicadoAqui == true -> segunSuEstado()
             pagado == true -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = true)
             else -> ResultadoYaLlego.Cobrar(cuenta, numero)
         }
-        "YA_LLEGO" -> when {
-            cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
-            estadoFolio == "POR_PAGAR" -> ResultadoYaLlego.Cobrar(cuenta, numero)
-            estadoFolio == "POR_ENTREGAR" -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = false)
-            estadoFolio == "ENTREGADO" -> ResultadoYaLlego.YaEntregado
-            estadoFolio == "CANCELADO" -> ResultadoYaLlego.SeCancelo
-            else -> ResultadoYaLlego.Desconocido
-        }
+        "YA_LLEGO" -> segunSuEstado()
         "CANCELADO" -> ResultadoYaLlego.SeCancelo
         "VENCIDO" -> ResultadoYaLlego.Vencido
         "CAMBIO_DE_TOTAL" -> {

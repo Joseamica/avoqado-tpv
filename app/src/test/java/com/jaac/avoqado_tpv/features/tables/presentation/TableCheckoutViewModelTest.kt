@@ -1380,6 +1380,27 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** Codex código r1 #3: lo regalado era lo único que faltaba. No hay ningún cobro en curso: se avisa que la cuenta cambió. */
+    @Test
+    fun D2_si_regalan_lo_unico_que_faltaba_no_dice_que_hay_otro_cobro() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        fun soloPan(regalado: Boolean, falta: String) = Result.success(
+            OrderDetail(
+                id = "orden-1", total = BigDecimal(falta), amountLeft = BigDecimal(falta),
+                items = listOf(OrderDetailItem(id = "pan", productName = "pan", total = BigDecimal("10.00"), isCortesia = regalado)),
+                tarjeta = TarjetaDeLaCuenta(total = BigDecimal(falta), restante = BigDecimal(falta)),
+            ),
+        )
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(soloPan(false, "10.00"), soloPan(true, "0.00"))
+        val viewModel = porProducto("pan")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("10.00"))).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("La cuenta cambió: ahora falta $0.00. Revisa antes de cobrar.")
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun chargeableAmount_nunca_excede_el_restante_sin_importar_el_monto_tecleado() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))

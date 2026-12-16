@@ -980,8 +980,8 @@ class TableCheckoutViewModel @Inject constructor(
             cobrada -> CUENTA_COBRADA_EN_OTRO_APARATO
             cierre -> CUENTA_CAMBIO_ANTES_DE_CERRAR
             // Codex r4 #2: el SERVIDOR aparta lo que otro cobro todavía en curso está cobrando (un QR de cripto, D4): «falta $0.00»
-            // confundía, y si ese cobro se cancela la pantalla no se entera sola.
-            saldo.signum() == 0 -> OTRO_COBRO_EN_CURSO
+            // confundía, y si ese cobro se cancela la pantalla no se entera sola. hz:97eaf58b:D2: si regalaron todo lo que faltaba, no hay tal cobro.
+            saldo.signum() == 0 && !detalle.regaladaCompleta() -> OTRO_COBRO_EN_CURSO
             else -> cuentaCambio(saldo)
         }
     }

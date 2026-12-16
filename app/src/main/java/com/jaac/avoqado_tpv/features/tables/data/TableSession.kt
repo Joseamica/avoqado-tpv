@@ -78,11 +78,14 @@ class TableSession @Inject constructor() {
      */
     data class PartesPorCobrar(
         val faltan: Int,
-        /** Las que faltarían si entra la tarjeta que se entregó; `null` = no hay tarjeta por confirmar. */
-        val faltanSiEntraLaTarjeta: Int? = null,
-        /** Los pagos que la cuenta ya traía al entregar esa tarjeta: uno nuevo en «Partes iguales» es ella. */
-        val pagosAntes: Set<String> = emptySet(),
+        /** Lo cobrado de la cuenta, sin propina, mientras faltan [faltan]. Si el SERVIDOR trae otra cosa, cobró o devolvió alguien más. */
+        val cobrado: BigDecimal,
+        /** El cobro que salió de aquí y todavía no se sabe si entró. */
+        val enCamino: CobroEnCamino? = null,
     )
+
+    /** [personas] = por cuántas paga; `null` = salió en otra forma (monto, artículos, completa): si entra, la división se olvida. */
+    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?)
 
     private val gson = Gson()
 

@@ -157,7 +157,8 @@ class AutorizacionDeGerente @Inject constructor(
     }
 
     private companion object {
-        const val PERMISO_LOCAL = "tpv-orders:comp"
+        // Permisos como Square 4d: la cortesía se mira con el MISMO nombre que su ruta (`tpv-orders:comp` ya no es casilla).
+        const val PERMISO_LOCAL = "orders:comp"
         const val PERMISO_SERVIDOR = "orders:comp"
         const val CACHE_NS = 5 * 60_000_000_000L
         const val ESPERA_MS = 3_000L

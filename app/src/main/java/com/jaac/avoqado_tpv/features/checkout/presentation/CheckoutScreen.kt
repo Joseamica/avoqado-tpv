@@ -133,6 +133,7 @@ fun CheckoutScreen(
     val sinRed by viewModel.sinRed.collectAsState()
     val canCompItems by viewModel.canCompItems.collectAsState()
     val canApplyDiscount by viewModel.canApplyDiscount.collectAsState()
+    val canRedeemCoupons by viewModel.canRedeemCoupons.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -318,6 +319,7 @@ fun CheckoutScreen(
                         sinRed = sinRed,
                         canCompItems = canCompItems,
                         canApplyDiscount = canApplyDiscount,
+                        canRedeemCoupons = canRedeemCoupons,
                     )
                     InputTab.PRODUCTS -> ProductGridView(
                         errorCatalogo = errorCatalogo,

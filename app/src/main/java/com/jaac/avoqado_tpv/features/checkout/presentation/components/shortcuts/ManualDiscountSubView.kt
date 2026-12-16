@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -118,8 +120,11 @@ private fun ManualDiscountFormBody(
             return@Column
         }
 
+        // 4d (QA en la N86): con un descuento puesto, la línea del PIN y el «Descuento: −…» empujaban «Reemplazar descuento» debajo de
+        // la barra de «Cobrar» en una pantalla de 1280. La forma se desplaza para que el botón siempre se alcance.
         Column(
             modifier = Modifier
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),

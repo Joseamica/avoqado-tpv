@@ -6,6 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.TerminalConfig
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
+import com.jaac.avoqado_tpv.features.ordering.domain.KitchenStatus
+import com.jaac.avoqado_tpv.features.ordering.domain.Order
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderItem
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderStatus
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderSyncCoordinator
+import com.jaac.avoqado_tpv.features.ordering.domain.OrderType
+import com.jaac.avoqado_tpv.features.ordering.domain.PaymentStatus
 import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.domain.MOTIVO_SIN_TARJETA
@@ -22,6 +30,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
+import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayPaymentState
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayPaymentViewModel
@@ -48,6 +57,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import java.math.BigDecimal
+import java.time.Instant
 
 /**
  * 💵 D2 «Cobrar sin red» (21-oct-2026): el efectivo no espera al lector ni a las cuentas de pago.
@@ -145,7 +155,11 @@ class SoloEfectivoSinRedTest {
     // Blumon (PAX)
     // ═══════════════════════════════════════════════════════════════════════════
 
-    private fun blumon(): PaymentViewModel = PaymentViewModel(
+    private fun blumon(
+        ordenes: OrderRepository = mockk(relaxed = true),
+        copiaLocal: OrderSyncCoordinator = mockk(relaxed = true),
+        cola: PaymentQueueRepository = mockk(relaxed = true),
+    ): PaymentViewModel = PaymentViewModel(
         preTransUseCase = mockk(relaxed = true),
         startDetectCardUseCase = mockk(relaxed = true),
         stopDetectCardUseCase = mockk(relaxed = true),
@@ -181,13 +195,13 @@ class SoloEfectivoSinRedTest {
             every { getVenueId() } returns "venue-test-001"
             every { getStaffId() } returns "staff-test-001"
         },
-        paymentQueueRepository = mockk(relaxed = true),
+        paymentQueueRepository = cola,
         refundQueueRepository = mockk(relaxed = true),
         printerManager = mockk(relaxed = true),
         socketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() },
         shiftRepository = mockk(relaxed = true) { every { isShiftSystemEnabled() } returns false },
-        orderRepository = mockk(relaxed = true),
-        orderSyncCoordinator = mockk(relaxed = true),
+        orderRepository = ordenes,
+        orderSyncCoordinator = copiaLocal,
         tpvSettingsRepository = mockk(relaxed = true) { every { getCurrentSettings() } returns TpvSettings.DEFAULT },
         verificationUploadManager = mockk(relaxed = true),
         paymentApiService = mockk(relaxed = true),
@@ -308,6 +322,85 @@ class SoloEfectivoSinRedTest {
         } finally {
             viewModel.viewModelScope.cancel()
         }
+    }
+
+    // ── hz:59bd10f3:D2: «Queda por pagar» del recibo
+
+    /** La cuenta de una mesa con [falta] por pagar; la copia de la terminal es de antes del efectivo que se está cobrando. */
+    private fun cuentaConSaldo(falta: String) = Order(
+        id = "orden-1", orderNumber = "ORD-1", venueId = "venue-test-001", tableId = null, tableName = null, covers = 1, waiterId = null,
+        waiterName = null, status = OrderStatus.OPEN, kitchenStatus = KitchenStatus.PENDING, paymentStatus = PaymentStatus.PARTIAL,
+        orderType = OrderType.DINE_IN,
+        items = listOf(
+            OrderItem(
+                id = "renglon-1", orderId = "orden-1", productId = "p1", productName = "Tacos", productSku = null, quantity = 1,
+                unitPrice = BigDecimal("272.00"), totalPrice = BigDecimal("272.00"), notes = null, kitchenStatus = KitchenStatus.PENDING,
+                createdAt = Instant.EPOCH, sentToKitchenAt = null,
+            ),
+        ),
+        subtotal = BigDecimal("272.00"), tax = BigDecimal.ZERO, total = BigDecimal("272.00"), remainingBalance = BigDecimal(falta),
+        notes = null, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH, version = 4,
+    )
+
+    /** El MESERO cobra $25.00 en efectivo de una mesa que debía $272.00. [lectura] = lo que contesta el SERVIDOR al releer la cuenta. */
+    private fun reciboDeUnAbonoEnEfectivo(seRegistra: Boolean, lectura: Result<Order>): PaymentState.Success {
+        val viewModel = blumon(
+            ordenes = mockk(relaxed = true) { coEvery { getOrder(any(), any()) } returns lectura },
+            copiaLocal = mockk(relaxed = true) { coEvery { getLocalOrder("orden-1") } returns cuentaConSaldo("272.00") },
+            cola = mockk(relaxed = true) { coEvery { enqueue(any()) } returns Result.success(Unit) },
+        )
+        try {
+            coEvery { registrarPago(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) } returns
+                if (seRegistra) Result.success(recibo()) else Result.failure(java.io.IOException("sin conexión"))
+            viewModel.setSoloEfectivo(true)
+            viewModel.submitAmountDirectToMerchant("25.00", orderId = "orden-1", orderNumber = "ORD-1", skipLocalOrderValidation = true)
+            esperarMetodoDePago(viewModel)
+            viewModel.processCashPayment("25.00")
+            esperarQue("el recibo del efectivo") { viewModel.state.value is PaymentState.Success || viewModel.state.value is PaymentState.Error }
+            return viewModel.state.value as PaymentState.Success
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D2 sin red el recibo no toma lo que falta de la copia de antes del cobro`() = runTest {
+        val exito = reciboDeUnAbonoEnEfectivo(seRegistra = false, lectura = Result.failure(java.io.IOException("sin conexión")))
+        assertThat(exito.remainingBalance).isNull() // lo dice «Cobrar mesa», que sí sabe lo que se cobró
+        assertThat(exito.orderItems).hasSize(1) // los productos sí salen de la copia
+    }
+
+    @Test
+    fun `D2 el efectivo en cola no usa una lectura del SERVIDOR que quizá no lo trae`() = runTest {
+        val exito = reciboDeUnAbonoEnEfectivo(seRegistra = false, lectura = Result.success(cuentaConSaldo("272.00")))
+        assertThat(exito.remainingBalance).isNull()
+    }
+
+    @Test
+    fun `D2 registrado pero sin poder releer la cuenta tampoco se usa la copia vieja`() = runTest {
+        val exito = reciboDeUnAbonoEnEfectivo(seRegistra = true, lectura = Result.failure(java.io.IOException("sin conexión")))
+        assertThat(exito.remainingBalance).isNull()
+    }
+
+    @Test
+    fun `D2 registrado y con la cuenta releída manda el SERVIDOR`() = runTest {
+        val exito = reciboDeUnAbonoEnEfectivo(seRegistra = true, lectura = Result.success(cuentaConSaldo("247.00")))
+        assertThat(exito.remainingBalance).isEqualToIgnoringScale("247.00")
+    }
+
+    /** La copia de producción no tiene pruebas que corran: su código es el mismo. Y la pantalla completa el dato con «Cobrar mesa». */
+    @Test
+    fun `D2 las dos copias de la PAX y la pantalla siguen la misma regla`() {
+        listOf("sandbox", "production").forEach { variante ->
+            val vm = java.io.File("src/$variante/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readText()
+            assertThat(vm).contains("remainingBalance = backendOrder?.remainingBalance,")
+            val enCola = vm.substringAfter("loadOrderData(orderIdForFlow, copiaLocalSiServidorMudo = true)").substringBefore("}.onFailure")
+            assertThat(enCola).contains("remainingBalance = null,")
+        }
+        val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
+        assertThat(pantalla).contains("remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),")
+        val mesa = java.io.File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/CobroDeMesaEnLaNavegacion.kt").readText()
+        assertThat(mesa).contains("quedaPorPagar = { cobrarMesa?.quedaDespuesDeLoEntregado() },")
     }
 
     @Test

@@ -3832,6 +3832,43 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /**
+     * hz:59bd10f3:D2: sin red, el recibo de la PAX no puede releer la cuenta: lo que falta es lo que «Cobrar mesa» leyó menos lo que
+     * entregó a cobrar (sin la propina). Con «Método de Pago» en «sólo efectivo» el dato sigue ahí; si no salió nada, no hay dato.
+     */
+    @Test
+    fun hz59bd10f3_D2_lo_que_queda_es_lo_leido_menos_lo_entregado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var contesta = true
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (contesta) cuentaD2() else Result.failure(java.io.IOException("sin conexión"))
+        }
+        val viewModel = createViewModel()
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isNull()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("25")
+        viewModel.setTip(BigDecimal("10.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())).isNotNull()
+        viewModel.cobroConTarjetaEntregado()
+
+        contesta = false
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.SinConfirmar(TARJETA_SIN_CONFIRMAR))
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isEqualToIgnoringScale("90.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** La cuenta completa: no queda nada, aunque la copia de la terminal diga que sí. */
+    @Test
+    fun hz59bd10f3_D2_cobrar_todo_no_deja_nada_por_pagar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada()
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isEqualToIgnoringScale("0")
+        viewModel.viewModelScope.cancel()
+    }
+
     /** Y si la respuesta nunca llega, vence: no se queda en «Preparando la tarjeta…» para siempre. */
     @Test
     fun D2b2_una_lectura_que_no_llega_vence() = runTest {

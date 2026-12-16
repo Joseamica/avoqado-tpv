@@ -949,7 +949,8 @@ fun PaymentScreen(
                                 orderNumber = currentState.orderNumber,
                                 orderItems = currentState.orderItems,
                                 tableId = tableId,
-                                remainingBalance = currentState.remainingBalance,
+                                // hz:59bd10f3:D2: lo dice el SERVIDOR; si todavía no contó este cobro, «Cobrar mesa».
+                                remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),
                                 showReceiptOptions = viewModel.showReceiptScreen,
                                 showPrintButton = viewModel.canPrintReceipt,
                                 recordingLostMessage = currentState.recordingLostMessage,  // 🚨 Money-safety alarm banner

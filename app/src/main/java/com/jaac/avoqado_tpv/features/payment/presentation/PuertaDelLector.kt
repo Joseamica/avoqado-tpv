@@ -36,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.math.BigDecimal
 
 /** Lo que dice la cuenta de la mesa justo antes de preparar el lector (`TableCheckoutViewModel.revisarAntesDelLector`). */
 sealed interface RevisionDelLector {
@@ -60,6 +61,8 @@ class CobroDeMesa(
     val regresar: (aviso: String) -> Unit,
     /** Si esta pantalla nunca intentó cobrar, vuelve a «Cobrar mesa» con su propina escrita. `false` = ya lo intentó: se sale como siempre. */
     val salirSinCobrar: () -> Boolean = { false },
+    /** hz:59bd10f3:D2: lo que falta de la cuenta después de este cobro, mientras el SERVIDOR no lo haya contado. `null` = no se sabe. */
+    val quedaPorPagar: () -> BigDecimal? = { null },
 )
 
 internal enum class SaleSola { SALE, ESPERA, NO }

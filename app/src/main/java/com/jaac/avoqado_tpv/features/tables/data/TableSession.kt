@@ -66,9 +66,23 @@ class TableSession @Inject constructor() {
          * nombra la cuenta por ese id (`localOrderId`), no por el real: sin él no se ve el efectivo propio todavía sin subir.
          */
         val localOrderId: String? = null,
+        /** hz:d0449812:D1: las personas que faltan por pagar si el último cobro fue en «Partes iguales»; `null` = ninguna. */
+        val partes: PartesPorCobrar? = null,
     ) {
         val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
     }
+
+    /**
+     * hz:d0449812:D1: una cuenta a media división en «Partes iguales». Antes cada cobro volvía a dividir lo que faltaba entre TODOS:
+     * $300 entre 3 cobraba $100, $66.67, $44.45. Sólo vive en memoria, con la mesa abierta: al salir al plano se empieza de cero.
+     */
+    data class PartesPorCobrar(
+        val faltan: Int,
+        /** Las que faltarían si entra la tarjeta que se entregó; `null` = no hay tarjeta por confirmar. */
+        val faltanSiEntraLaTarjeta: Int? = null,
+        /** Los pagos que la cuenta ya traía al entregar esa tarjeta: uno nuevo en «Partes iguales» es ella. */
+        val pagosAntes: Set<String> = emptySet(),
+    )
 
     private val gson = Gson()
 
@@ -131,6 +145,11 @@ class TableSession @Inject constructor() {
      */
     fun updateTotal(total: BigDecimal) {
         _active.value = _active.value?.copy(total = total)
+    }
+
+    /** hz:d0449812:D1: como [updateTotal], no arranca otra sesión. */
+    fun updatePartes(partes: PartesPorCobrar?) {
+        _active.update { it?.copy(partes = partes) }
     }
 
     fun clear() {

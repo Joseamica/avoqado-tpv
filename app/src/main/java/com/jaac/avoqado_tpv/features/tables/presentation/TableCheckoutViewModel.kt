@@ -182,6 +182,8 @@ data class TableCheckoutState(
     val customAmountInput: String = "",
     val equalParts: Int = 2,
     val equalPartsPayingFor: Int = 1,
+    /** hz:d0449812:D1: [equalParts] son las personas que FALTAN por pagar (ya se cobró o se intentó una parte), no todas las de la mesa. */
+    val faltanPartes: Boolean = false,
     val selectedItemIds: Set<String> = emptySet(),
     val tipAmount: BigDecimal = BigDecimal.ZERO,
 
@@ -510,6 +512,8 @@ class TableCheckoutViewModel @Inject constructor(
                 isOnline = networkMonitor.isConnected(),
             )
         }
+        // hz:d0449812:D1: de vuelta de una tarjeta esta pantalla nace de nuevo: sigue en «Partes iguales» con los que faltan.
+        tableSession.current()?.partes?.let { partes -> _state.update { it.conPartesQueFaltan(partes.faltan) } }
         viewModelScope.launch {
             connectionStateManager.connectionState.collect { conexion ->
                 val volvioAContestar = conexion.contestaElServidor && !_state.value.servidorContesta
@@ -692,6 +696,7 @@ class TableCheckoutViewModel @Inject constructor(
                     val freshRemaining = (saldoDeLaCuenta(detail) - (porConfirmar ?: BigDecimal.ZERO)).max(BigDecimal.ZERO)
                     selloDeLaCuenta = sello
                     marcaDeLaCuenta = marcaDeSaldo
+                    contarLaParteDeLaTarjeta(detail)
                     tableSession.updateTotal(freshRemaining)
                     _state.update {
                         it.copy(
@@ -990,6 +995,7 @@ class TableCheckoutViewModel @Inject constructor(
         // Es la lectura más nueva: una que viajaba antes ya no manda (D86).
         lecturasIniciadas++
         tableSession.updateVersion(detalle.version)
+        contarLaParteDeLaTarjeta(detalle)
         tableSession.updateTotal(saldo)
         // hz:80ad6cb1:D2: sólo se llega sin nada propio sin subir: la lectura ya lo cuenta todo.
         selloDeLaCuenta = sello
@@ -1138,6 +1144,33 @@ class TableCheckoutViewModel @Inject constructor(
         _state.update { it.copy(equalPartsPayingFor = parts.coerceIn(1, it.equalParts)) }
     }
 
+    /** hz:d0449812:D1: las personas que faltan por pagar. Con una sola ya no hay nada que dividir: «Cuenta completa» (también en la Nexgo). */
+    private fun TableCheckoutState.conPartesQueFaltan(faltan: Int): TableCheckoutState = if (faltan >= 2) {
+        copy(splitType = CheckoutSplitType.EQUALPARTS, equalParts = faltan, equalPartsPayingFor = 1, faltanPartes = true)
+    } else {
+        copy(splitType = CheckoutSplitType.FULLPAYMENT, equalParts = 2, equalPartsPayingFor = 1, faltanPartes = false)
+    }
+
+    /** hz:d0449812:D1: entró un cobro. [faltan] = las personas que faltan tras él; `null` = no fue en «Partes iguales»: se olvidan. */
+    private fun entroUnCobro(faltan: Int?) {
+        tableSession.updatePartes(faltan?.takeIf { it >= 2 }?.let { TableSession.PartesPorCobrar(it) })
+        _state.update { if (faltan == null) it.copy(faltanPartes = false) else it.conPartesQueFaltan(faltan) }
+    }
+
+    /**
+     * hz:d0449812:D1: la tarjeta que se entregó por una parte sólo cuenta cuando la cuenta del SERVIDOR ya la trae: rechazada o cancelada no
+     * baja a nadie, y la que sube tarde baja cuando sube. Se reconoce por un pago nuevo en «Partes iguales», no por el saldo: otra caja o un
+     * platillo agregado también lo mueven.
+     */
+    private fun contarLaParteDeLaTarjeta(detalle: OrderDetail) {
+        val partes = tableSession.current()?.partes ?: return
+        val faltan = partes.faltanSiEntraLaTarjeta ?: return
+        val entro = detalle.payments.any {
+            it.splitType == CheckoutSplitType.EQUALPARTS.wireValue && it.status == "COMPLETED" && it.type != "REFUND" && it.id !in partes.pagosAntes
+        }
+        if (entro) entroUnCobro(faltan)
+    }
+
     fun toggleItemSelected(itemId: String) {
         _state.update {
             val selected = it.selectedItemIds
@@ -1241,7 +1274,8 @@ class TableCheckoutViewModel @Inject constructor(
                 fila.withLock { solicitud = revisarLaTarjeta(vId, session, restanteMostrado, epocaAlTocar, alTocar, importeAlTocar) }
             }
             if (termino == null) _state.update { it.copy(avisoDelCobro = TARJETA_SIN_CONFIRMAR) }
-            entrega = solicitud?.let { Entrega(it, importeAlTocar, restanteMostrado, epocaAlTocar) }
+            val pagosAntes = lecturaAlCobrar?.payments.orEmpty().map { it.id }.toSet()
+            entrega = solicitud?.let { Entrega(it, importeAlTocar, restanteMostrado, epocaAlTocar, pagosAntes) }
         } finally {
             if (solicitud == null) _state.update { it.copy(isHandingOffToCard = false) }
             if (solicitud == null && cancelo) cargar(reproducir = false)
@@ -1325,7 +1359,13 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** Lo que salió con la última tarjeta: con eso se revisa otra vez la cuenta justo antes de preparar el lector. */
-    private class Entrega(val solicitud: CardChargeRequest, val importe: BigDecimal, val restante: BigDecimal, val epoca: Long)
+    private class Entrega(
+        val solicitud: CardChargeRequest,
+        val importe: BigDecimal,
+        val restante: BigDecimal,
+        val epoca: Long,
+        val pagosAntes: Set<String>,
+    )
     private var entrega: Entrega? = null
 
     /**
@@ -1391,6 +1431,12 @@ class TableCheckoutViewModel @Inject constructor(
         marcaDeSaldo++
         alFrenteDesdeLaEntrega = false
         propinaDeLaEntrega = _state.value.tipAmount
+        // hz:d0449812:D1: si iba en partes, la mesa recuerda cuántas faltarán si entra ([contarLaParteDeLaTarjeta]).
+        tableSession.updatePartes(
+            entrega?.let { e ->
+                e.solicitud.equalPartsPartySize?.let { TableSession.PartesPorCobrar(it, it - (e.solicitud.equalPartsPayedFor ?: 1), e.pagosAntes) }
+            },
+        )
         _state.update {
             it.copy(isHandingOffToCard = false, tipAmount = BigDecimal.ZERO, saldoPorConfirmar = true, revisandoSaldo = false)
         }
@@ -1502,6 +1548,8 @@ class TableCheckoutViewModel @Inject constructor(
         val remainingBeforeThisPayment = _state.value.remaining
         val tipAtChargeTime = _state.value.tipAmount
         val willSettle = amount >= remainingBeforeThisPayment
+        // hz:d0449812:D1: la división que se tocó, no la que quede en pantalla mientras el cobro viaja.
+        val faltanTrasEsteCobro = _state.value.run { (equalParts - equalPartsPayingFor).takeIf { splitType == CheckoutSplitType.EQUALPARTS } }
         // D49 (Codex r1 #2): la sesión que se cobra; si el cajero sale mientras se relee la cuenta, no se cobra.
         val epocaAlTocar = tableSession.epoch
 
@@ -1575,6 +1623,7 @@ class TableCheckoutViewModel @Inject constructor(
                         )
                     }
                     onPaymentCompleted(amount)
+                    entroUnCobro(faltanTrasEsteCobro)
                     // D86 (Codex r0 #2): reproducir la cola para este cobro pudo confirmar la apertura sin avisar a la sesión. Va
                     // DESPUÉS de descontar el cobro: así la liberación (si saldó) ya tomó su cuenta local y el restante de un
                     // cobro parcial lo vuelve a leer el SERVIDOR.

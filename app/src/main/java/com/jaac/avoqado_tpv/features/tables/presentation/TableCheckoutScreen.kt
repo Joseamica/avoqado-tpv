@@ -602,6 +602,7 @@ private fun TableCheckoutScreenContent(
                                 EqualPartsPicker(
                                     parts = state.equalParts,
                                     payingFor = state.equalPartsPayingFor,
+                                    faltan = state.faltanPartes,
                                     perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
                                     onPartsChanged = onEqualPartsChanged,
                                     onPayingForChanged = onEqualPartsPayingForChanged,
@@ -1010,6 +1011,8 @@ private fun SplitTypeChips(
 private fun EqualPartsPicker(
     parts: Int,
     payingFor: Int,
+    /** hz:d0449812:D1: [parts] son las personas que faltan por pagar, no todas las de la mesa. */
+    faltan: Boolean,
     perPart: BigDecimal,
     onPartsChanged: (Int) -> Unit,
     onPayingForChanged: (Int) -> Unit,
@@ -1021,7 +1024,7 @@ private fun EqualPartsPicker(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Dividir entre", style = MaterialTheme.typography.bodyMedium)
+                Text(if (faltan) "Faltan por pagar" else "Dividir entre", style = MaterialTheme.typography.bodyMedium)
                 Stepper(value = parts, onDecrement = { onPartsChanged(parts - 1) }, onIncrement = { onPartsChanged(parts + 1) })
             }
             Spacer(Modifier.height(Spacing.Space2))

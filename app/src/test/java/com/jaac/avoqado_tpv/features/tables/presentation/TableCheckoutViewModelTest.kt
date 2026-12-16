@@ -4448,4 +4448,201 @@ class TableCheckoutViewModelTest {
     }
 
     // endregion
+
+    // region — hz:d0449812:D1: «Partes iguales» recuerda cuántas personas faltan por pagar
+
+    private fun cuentaEnPartes(falta: String, vararg pagos: OrderDetailPayment) = Result.success(
+        OrderDetail(id = "orden-1", total = BigDecimal("300.00"), amountLeft = BigDecimal(falta), payments = pagos.toList()),
+    )
+
+    private fun pagoEnPartes(id: String, estado: String = "COMPLETED", forma: String = "EQUALPARTS") =
+        OrderDetailPayment(id = id, amount = BigDecimal("100.00"), status = estado, splitType = forma, type = "REGULAR")
+
+    /** Mesa de $300 en «Partes iguales» entre [personas], con la cuenta ya leída. */
+    private fun mesaEnPartes(personas: Int, falta: String = "300.00"): TableCheckoutViewModel {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal(falta)))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes(falta)
+        cobroEnEfectivoOk()
+        return createViewModel().apply {
+            selectSplitType(CheckoutSplitType.EQUALPARTS)
+            setEqualParts(personas)
+        }
+    }
+
+    /** Cobra en efectivo lo que dice el botón; desde ahí el SERVIDOR contesta lo que de verdad falta. */
+    private fun TableCheckoutViewModel.cobraEfectivo(): BigDecimal {
+        val importe = chargeableAmount()
+        val falta = (state.value.remaining - importe).toPlainString()
+        payCash(importe)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes(falta)
+        return importe
+    }
+
+    @Test
+    fun partes_en_efectivo_las_tres_personas_pagan_lo_mismo() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+
+        val cobrado = List(3) { viewModel.cobraEfectivo() }
+
+        assertThat(cobrado).containsExactly(BigDecimal("100.00"), BigDecimal("100.00"), BigDecimal("100.00"))
+        assertThat(viewModel.state.value.tableReleased).isTrue()
+    }
+
+    @Test
+    fun partes_los_centavos_se_reparten_y_suman_exacto() = runTest {
+        val viewModel = mesaEnPartes(personas = 3, falta = "100.00")
+
+        val cobrado = List(3) { viewModel.cobraEfectivo() }
+
+        assertThat(cobrado).containsExactly(BigDecimal("33.34"), BigDecimal("33.33"), BigDecimal("33.33")).inOrder()
+        assertThat(cobrado.reduce(BigDecimal::add)).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_una_persona_paga_dos_y_la_ultima_pasa_a_cuenta_completa() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.setEqualPartsPayingFor(2)
+
+        assertThat(viewModel.cobraEfectivo()).isEqualTo(BigDecimal("200.00"))
+
+        // En la Nexgo la tarjeta sólo cobra «Cuenta completa»: la última persona también puede pagar con ella.
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+        assertThat(tableSession.current()!!.partes).isNull()
+    }
+
+    @Test
+    fun partes_el_efectivo_guardado_sin_red_tambien_baja() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.onConnectivityChanged(online = false)
+        coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true))
+
+        assertThat(viewModel.cobraEfectivo()).isEqualTo(BigDecimal("75.00"))
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("75.00"))
+        assertThat(tableSession.current()!!.partes!!.faltan).isEqualTo(3)
+    }
+
+    @Test
+    fun partes_un_efectivo_rechazado_no_baja_a_nadie() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } returns
+            Result.failure(TablesRepository.PayCashRejectedException("El cobro fue rechazado", "INVALID_PAYLOAD"))
+
+        viewModel.payCash(viewModel.chargeableAmount())
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    /** Sale la tarjeta por una parte y el mesero vuelve por «Continuar pagando»: la pantalla nace de nuevo. */
+    private suspend fun tarjetaDeUnaParteYPantallaNueva(alVolver: Result<OrderDetail>, personas: Int = 3): TableCheckoutViewModel {
+        val vieja = mesaEnPartes(personas)
+        vieja.prepararCobroConTarjeta(vieja.chargeableAmount())!!
+        vieja.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns alVolver
+        vieja.viewModelScope.cancel()
+        return createViewModel()
+    }
+
+    @Test
+    fun partes_tras_una_tarjeta_aprobada_la_pantalla_nueva_sigue_con_los_que_faltan() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("200.00", pagoEnPartes("p1")))
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.state.value.faltanPartes).isTrue()
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_tras_una_tarjeta_rechazada_siguen_faltando_las_tres() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("300.00", pagoEnPartes("p1", estado = "FAILED")))
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_un_abono_de_otra_caja_no_cuenta_como_la_tarjeta_de_esta() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("250.00", pagoEnPartes("otra", forma = "FULLPAYMENT")))
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+    }
+
+    @Test
+    fun partes_la_tarjeta_que_sube_despues_se_cuenta_cuando_la_cuenta_la_trae() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("300.00"))
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("p1"))
+        viewModel.loadCheck()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+
+        // Y una sola vez: releer la misma cuenta no vuelve a bajar.
+        viewModel.loadCheck()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_con_el_atras_del_sistema_la_misma_pantalla_tambien_baja() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("p1"))
+
+        viewModel.alVolverAlFrente()
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_la_tarjeta_de_la_penultima_deja_la_ultima_en_cuenta_completa() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("150.00", pagoEnPartes("p1")), personas = 2)
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("150.00"))
+        assertThat(tableSession.current()!!.partes).isNull()
+    }
+
+    @Test
+    fun partes_un_cobro_de_otra_forma_las_olvida() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.cobraEfectivo()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("50")
+
+        viewModel.cobraEfectivo()
+
+        assertThat(tableSession.current()!!.partes).isNull()
+        assertThat(viewModel.state.value.faltanPartes).isFalse()
+    }
+
+    @Test
+    fun partes_lo_que_el_mesero_ajusta_a_mano_manda_sobre_lo_recordado() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.cobraEfectivo()
+        viewModel.setEqualParts(2)
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("112.50"))
+    }
+
+    @Test
+    fun partes_un_platillo_agregado_a_media_cuenta_lo_reparten_los_que_faltan() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.cobraEfectivo()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("260.00")
+        viewModel.loadCheck()
+
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("130.00"))
+    }
+
+    // endregion
 }

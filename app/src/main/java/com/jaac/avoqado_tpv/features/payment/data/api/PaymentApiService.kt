@@ -221,6 +221,7 @@ interface PaymentApiService {
      *
      * @param venueId ID del venue donde se procesa el reembolso
      * @param request Datos del refund (originalPaymentId, amount, reason, etc.)
+     * @param correlationId El SERVIDOR lo devuelve igual: es la prueba de que contestó él (hz:ac5a6c53:D2)
      * @return Response con RefundResponse o error HTTP
      */
     @POST("tpv/venues/{venueId}/refunds")
@@ -228,6 +229,7 @@ interface PaymentApiService {
         @Path("venueId") venueId: String,
         @Body request: RefundRequest,
         @Header("Idempotency-Key") idempotencyKey: String? = null,
+        @Header("X-Correlation-ID") correlationId: String? = null,
     ): Response<RefundResponse>
 
     /**

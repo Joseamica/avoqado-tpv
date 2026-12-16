@@ -44,7 +44,7 @@ sealed class SyncOutcome {
  * (tarjeta cobrada, sin registro en backend, sin badge que avise, sin reintento
  * automático) hasta que alguien lo note y toque "reintentar" a mano.
  */
-private val PERMANENT_HTTP_CODES = setOf(400, 404, 422)
+internal val PERMANENT_HTTP_CODES = setOf(400, 404, 422)
 
 /**
  * Clasifica un fallo de registro **por código**, nunca por el texto del mensaje.

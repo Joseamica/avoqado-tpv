@@ -49,6 +49,7 @@ internal sealed interface EstadoDelMotor {
 internal sealed interface Trabajo {
     data class Cobro(val folio: AttemptId) : Trabajo
     data object LecturaSeca : Trabajo
+    data class LecturaSecaConChip(val folio: AttemptId) : Trabajo
 }
 
 /** Las órdenes de la pantalla; todas entran por [Laboratorio.orden]. `Guardar` no es `data`: su `toString` no lleva la identidad. */
@@ -57,6 +58,9 @@ internal sealed interface Orden {
     data class Cobrar(val centavos: Long) : Orden
     data object Cancelar : Orden
     data object LecturaSeca : Orden
+
+    /** Sin dinero: ni el motor ni Blumon. [cierre] = lo que se le dice al chip que contestó el banco, tras [esperaDelBancoMs]. */
+    data class LecturaSecaConChip(val cierre: ModoDeCierre, val esperaDelBancoMs: Long) : Orden
     data class Aviso(val texto: String) : Orden
 }
 
@@ -79,6 +83,7 @@ internal data class Situacion(
 internal fun porQueNoCobra(s: Situacion): String? = when {
     s.trabajo is Trabajo.Cobro -> "hay un cobro en curso"
     s.trabajo is Trabajo.LecturaSeca -> "hay una lectura seca en curso"
+    s.trabajo is Trabajo.LecturaSecaConChip -> "hay una lectura seca con chip en curso"
     else -> when (val m = s.motor) {
         EstadoDelMotor.Comprobando -> "comprobando la identidad guardada"
         EstadoDelMotor.SinIdentidad -> "falta la identidad"
@@ -203,7 +208,16 @@ internal class Laboratorio(
             is Orden.Guardar -> guardar(o)
             is Orden.Cobrar -> if (estadoDelMotor == EstadoDelMotor.Armado && trabajo == null) cobrar(o.centavos) else rechazo("Cobrar")
             Orden.Cancelar -> cancelar()
-            Orden.LecturaSeca -> if (trabajo == null) leerEnSeco() else rechazo("Lectura seca")
+            Orden.LecturaSeca ->
+                if (trabajo == null) leerEnSeco(Trabajo.LecturaSeca, "Leyendo… (acerca la tarjeta)", lecturaSeca) else rechazo("Lectura seca")
+            is Orden.LecturaSecaConChip -> if (trabajo == null) {
+                val folio = AttemptId.nuevo()
+                leerEnSeco(Trabajo.LecturaSecaConChip(folio), "Leyendo con chip… (inserta o acerca la tarjeta)") {
+                    leerEnSecoConChip(lector, folio, o.cierre, o.esperaDelBancoMs)
+                }
+            } else {
+                rechazo("Lectura seca con chip")
+            }
         }
     }
 
@@ -280,6 +294,10 @@ internal class Laboratorio(
     }
 
     private fun cancelar() {
+        (trabajo as? Trabajo.LecturaSecaConChip)?.let { seca ->
+            alcance.launch { lector.detener(seca.folio) } // fuera del carril, como el de un cobro
+            return aviso("se pidió cancelar la lectura seca con chip; si ya leyó la tarjeta, termina sola")
+        }
         val i = intento
         if (trabajo !is Trabajo.Cobro || i == null || i.terminado) return aviso("no hay cobro que cancelar")
         if (i.cancelado) return aviso("ya se pidió cancelar")
@@ -292,14 +310,14 @@ internal class Laboratorio(
         }
     }
 
-    /** La lectura seca de L-c, por el carril (Codex r3 #2). */
-    private fun leerEnSeco() {
+    /** Una lectura sin dinero ([leer]: la de L-c o la de chip), por el carril (Codex r3 #2). */
+    private fun leerEnSeco(seca: Trabajo, leyendo: String, leer: suspend () -> String) {
         val n = ++lecturas
-        trabajo = Trabajo.LecturaSeca
-        ultimaLectura = "Lectura n.º $n\nLeyendo… (acerca la tarjeta)"
+        trabajo = seca
+        ultimaLectura = "Lectura n.º $n\n$leyendo"
         publicar()
         alcance.launch {
-            val texto = intentar { lecturaSeca() }.getOrElse { "la lectura seca tronó: ${it.javaClass.simpleName}" }
+            val texto = intentar { leer() }.getOrElse { "la lectura seca tronó: ${it.javaClass.simpleName}" }
             enCarril {
                 ultimaLectura = "Lectura n.º $n\n$texto"
                 trabajo = null

@@ -150,8 +150,29 @@ internal data class Informe(
     val cierre: Cierre,
     /** Los pasos del cierre que fallaron (vacío salvo con `SIN_ACREDITAR`). */
     val fallasDelCierre: List<String>,
-    /** Sólo la clase de un error de la PAX: su mensaje puede traer datos de la tarjeta. */
+    /** Sólo la clase de un error de la PAX: su mensaje puede traer datos de la tarjeta. La del arranque ([LectorPax]) lo dice. */
     val error: String?,
+    /** Null si la reserva no pidió chip. */
+    val tiempos: TiemposDelChip? = null,
+    /** La de [EvidenciaDelChip.aTexto]: null si ningún chip llegó a pedir el banco. */
+    val evidencia: String? = null,
+)
+
+/** Cuánto tardó cada paso de una reserva con chip, también si la venta entró por la antena. Sólo milisegundos y cuentas; null = no se hizo. */
+internal data class TiemposDelChip(
+    /** `reservar` entero, con la espera de que el lector quedara libre. */
+    val reservaMs: Long,
+    val consultaInicialMs: Long? = null,
+    val preparacionMs: Long? = null,
+    /** Las de la ranura desde `LEIDA`, con la pegada a la segunda generación. */
+    val consultas: Int = 0,
+    /** Lo más que pasó entre dos regresos seguidos de esas consultas (el primero cuenta desde que regresó `leerChip`). */
+    val huecoMaximoMs: Long? = null,
+    val cargasMs: Long? = null,
+    /** Del penúltimo regreso con tarjeta al de la consulta pegada, que es cuando empieza `EMVCompleteTrans`: abarca las cargas. */
+    val hastaLaSegundaMs: Long? = null,
+    /** El paso que se hace una vez por proceso; null = esta reserva no lo hizo. */
+    val arranqueMs: Long? = null,
 )
 
 /** Los plazos del lector con chip (bloque 2), en milisegundos. */
@@ -292,6 +313,12 @@ internal class LectorPax(
         var continuacion: Continuation<ResultadoDeLectura>? = null
         val entregado = AtomicBoolean()
 
+        /** Null sin chip. Lo pone `reservar` antes de pasarle el turno al hilo del lector; después sólo lo cambia ese hilo. */
+        var tiempos: TiemposDelChip? = null
+
+        /** La clase de lo que lanzó [arrancar]. */
+        var errorDelArranque: String? = null
+
         /** Quien espera en `reservar` con chip a que [prepararElChip] termine. */
         var lista: CompletableDeferred<Boolean>? = null
 
@@ -353,8 +380,8 @@ internal class LectorPax(
     /** Un vigía desarmado sale de la cola en ese momento: casi todos se desarman enseguida. */
     private val vigias = ScheduledThreadPoolExecutor(1) { Thread(it, "motorlab-vigia").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
 
-    /** Bajo [candado]. Nunca vuelve a `false`: sólo un proceso nuevo. */
-    private var seColgo = false
+    /** Se escribe bajo [candado]. Nunca vuelve a `false`: sólo un proceso nuevo. `Volatile`: la pantalla lo lee sin esperar al candado. */
+    @Volatile private var seColgo = false
     private val ultimo = MutableStateFlow<Informe?>(null)
     private val avisoVigente = MutableStateFlow<AvisoDelLector>(AvisoDelLector.Nada)
     private val folioSinChip = MutableStateFlow<AttemptId?>(null)
@@ -441,6 +468,7 @@ internal class LectorPax(
      * se colgó.
      */
     override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean {
+        val desde = ahoraMs()
         if (!reservar(folio)) return false
         if (!chip || operacion != Operacion.VENTA) return true
         val lista = CompletableDeferred<Boolean>()
@@ -448,9 +476,14 @@ internal class LectorPax(
             turno?.takeIf { it.folio == folio && !seColgo }?.also {
                 it.preparando = true
                 it.lista = lista
+                it.tiempos = TiemposDelChip(reservaMs = 0)
             }
         } ?: return false
-        hilo.execute { lista.complete(prepararElChip(t, importeCentavos)) }
+        hilo.execute {
+            val sigue = prepararElChip(t, importeCentavos)
+            t.tiempos = t.tiempos?.copy(reservaMs = ahoraMs() - desde)
+            lista.complete(sigue)
+        }
         return try {
             lista.await()
         } catch (e: CancellationException) {
@@ -468,8 +501,10 @@ internal class LectorPax(
     private fun prepararElChip(t: Turno, importeCentavos: Long): Boolean {
         fun sigue() = synchronized(candado) { !seColgo && turno === t && !t.detenido && t.folio !in cortados }
         val sePuede = sigue() && arrancar(t) && (!contactoPendiente || cerrarElContacto(t)) && ranuraVacia(t)
+        val t0 = ahoraMs()
         val contacto =
             if (sePuede) runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.prepararContacto(importeCentavos) } } else null
+        if (contacto != null) t.tiempos = t.tiempos?.copy(preparacionMs = ahoraMs() - t0)
         val sigue = synchronized(candado) {
             sigue().also {
                 if (it) {
@@ -490,11 +525,14 @@ internal class LectorPax(
 
     /**
      * El proceso anterior pudo morir con la ranura abierta: la primera reserva con chip la cierra antes de consultarla. `false` = falló:
-     * esa venta va sólo por antena, y la siguiente con chip lo reintenta.
+     * esa venta va sólo por antena y su informe trae la clase del error; la siguiente con chip lo reintenta.
      */
     private fun arrancar(t: Turno): Boolean {
         if (!ranuraCerradaAlArrancar) {
+            val t0 = ahoraMs()
             val arranque = runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.iniciar(); pax.cerrarIcc() } }
+            t.tiempos = t.tiempos?.copy(arranqueMs = ahoraMs() - t0)
+            t.errorDelArranque = arranque.exceptionOrNull()?.let { "${it.javaClass.simpleName} (arranque)" }
             ranuraCerradaAlArrancar = arranque.isSuccess
         }
         return ranuraCerradaAlArrancar
@@ -504,7 +542,9 @@ internal class LectorPax(
     private fun ranuraVacia(t: Turno): Boolean {
         val t0 = ahoraMs()
         val ocupada = runCatching { consultarLaRanura(t) }.getOrNull()
-        if (ocupada == null || ahoraMs() - t0 > relojes.consultaInicialTopeMs) return false
+        val ms = ahoraMs() - t0
+        t.tiempos = t.tiempos?.copy(consultaInicialMs = ms)
+        if (ocupada == null || ms > relojes.consultaInicialTopeMs) return false
         if (ocupada) {
             synchronized(candado) { t.ranuraConTarjeta = true }
             avisarRanuraOcupada(AvisoDelLector.RetiraLaAnterior(t.folio))
@@ -583,7 +623,7 @@ internal class LectorPax(
         }
     }
 
-    override fun colgado(): Boolean = synchronized(candado) { seColgo }
+    override fun colgado(): Boolean = seColgo
 
     override fun sesionDeChip(folio: AttemptId): Boolean = synchronized(candado) { folio in chipDe }
 
@@ -743,8 +783,10 @@ internal class LectorPax(
         /** Null si el chip terminó antes de `LEIDA`. */
         var evidencia: EvidenciaDelChip? = null
 
-        fun informe(folio: AttemptId?) =
-            Informe(folio, causa, codigo, marca, entrada, resultado, cvm, importeDelKernel, tagsPresentes, cierre, fallasDelCierre, error)
+        fun informe(t: Turno?) = Informe(
+            t?.folio, causa, codigo, marca, entrada, resultado, cvm, importeDelKernel, tagsPresentes, cierre, fallasDelCierre,
+            error ?: t?.errorDelArranque, t?.tiempos, evidencia?.aTexto(),
+        )
     }
 
     /**
@@ -803,7 +845,7 @@ internal class LectorPax(
             // Se suelta ANTES de publicar: quien escucha `informes` puede correr aquí mismo, en este hilo y bajo este candado
             // (reentrante), y debe encontrar libre el lector, no a un dueño que ya terminó y cuyo resultado ya se decidió.
             if (turno === t) sinDueno() // el dueño se suelta con su cierre ya resuelto
-            ultimo.value = h.informe(t.folio)
+            ultimo.value = h.informe(t)
             r
         }
         if (t.chip) capturas.value++ // fuera del candado: quien la espera puede correr aquí mismo
@@ -977,9 +1019,11 @@ internal class LectorPax(
         fun sigueAdentro(): Boolean {
             val ocupada = runCatching { consultarLaRanura(t) }.getOrNull()
             val ahora = ahoraMs()
+            val hueco = ahora - ultimoPositivo
+            t.tiempos = t.tiempos?.let { it.copy(consultas = it.consultas + 1, huecoMaximoMs = maxOf(it.huecoMaximoMs ?: 0, hueco)) }
             falta = when {
                 ocupada == false -> RegresoDelChip.Retirada
-                ocupada == null || ahora - ultimoPositivo > relojes.ventanaDeContinuidadMs -> RegresoDelChip.SinAcreditar
+                ocupada == null || hueco > relojes.ventanaDeContinuidadMs -> RegresoDelChip.SinAcreditar
                 else -> null
             }
             ultimoPositivo = ahora
@@ -1005,8 +1049,17 @@ internal class LectorPax(
         var llamada = false
         val regreso = try {
             val rsp = issuerRspDe(respuesta, forma)
+            val t0 = ahoraMs()
             cargas = nativa(t, relojes.tramoDelKernelMs) { pax.cargarRespuesta(rsp) }
-            val c = nativa(t, relojes.tramoDelKernelMs) { pax.segundaGeneracion(rsp) { sigueAdentro().also { llamada = it } } }
+            t.tiempos = t.tiempos?.copy(cargasMs = ahoraMs() - t0)
+            val c = nativa(t, relojes.tramoDelKernelMs) {
+                pax.segundaGeneracion(rsp) {
+                    val antes = ultimoPositivo
+                    llamada = sigueAdentro()
+                    if (llamada) t.tiempos = t.tiempos?.copy(hastaLaSegundaMs = ultimoPositivo - antes)
+                    llamada
+                }
+            }
             if (c == null) falta ?: RegresoDelChip.NoSeLlamo else regresoDe(c)
         } catch (e: Throwable) {
             h.error = e.javaClass.simpleName // sólo la clase, como en [correr]

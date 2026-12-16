@@ -10,6 +10,7 @@ import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.IntentoEntity
@@ -105,6 +106,54 @@ class PantallaTest {
         assertTrue(texto(Entrada.SIN_CONTACTO), "Marca: VISA · Entrada: SIN_CONTACTO · kernel:" in texto(Entrada.SIN_CONTACTO))
         assertTrue(texto(null), "Marca: VISA · kernel:" in texto(null))
         assertFalse(texto(null), "Entrada" in texto(null))
+    }
+
+    /** El informe lo arma el lector de verdad con una tarjeta de mentira; los tiempos, a mano, para el texto exacto. */
+    @Test fun `s3 el informe de chip ensena tiempos, tags presentes y evidencia sin valores`() {
+        val pax = PaxDeMentira().apply {
+            codigoDeContacto = 0
+            ambos = { ranura = { true }; Gano.CHIP }
+        }
+        val lector = LectorPax(pax, object : Red { override fun hayRed() = true })
+        val texto = runBlocking { leerEnSecoConChip(lector, folio, ModoDeCierre.APROBADO_DE_MENTIRA, 0) }
+        val valores = pax.tagsDelChip.values.filter { it.size >= 3 }.map { v -> v.joinToString("") { "%02X".format(it) } } +
+            "5555555555554444" + ARPC_DE_MENTIRA + AUTORIZACION_DE_MENTIRA
+        assertEquals(texto, emptyList<String>(), valores.filter { texto.contains(it, ignoreCase = true) })
+        assertFalse("sin el folio", folio.valor in texto)
+        val tags = texto.lines().single { it.startsWith("Tags que vinieron: ") }.substringAfter(": ").split(" ")
+        assertEquals(pax.tagsDelChip.keys.map { "%X".format(it) }.toSet(), tags.toSet())
+        assertTrue(texto, "\nEvidencia: COMPLETA|OK:TC\nTiempos: reserva " in texto)
+
+        assertEquals(
+            "Tiempos: reserva 344 ms (arranque 300 ms · consulta 4 ms · preparación 40 ms) · desde la lectura: 12 consultas · " +
+                "hueco máximo 110 ms · cargas 5 ms · hasta la segunda generación 9 ms",
+            textoDeLosTiempos(TiemposDelChip(344, 4, 40, 12, 110, 5, 9, 300)),
+        )
+        assertEquals(
+            "Tiempos: reserva 4 ms (arranque — · consulta 4 ms · preparación —) · desde la lectura: 0 consultas · hueco máximo — · " +
+                "cargas — · hasta la segunda generación —",
+            textoDeLosTiempos(TiemposDelChip(4, 4)),
+        )
+    }
+
+    /** Sin folios: sólo el nombre del aviso. El vigía corto se dice sólo si está puesto. */
+    @Test fun `s3b la cabecera dice el aviso, si va solo por antena y si el lector esta colgado`() {
+        val avisos = listOf(
+            AvisoDelLector.Nada to "Nada",
+            AvisoDelLector.PideNip(folio, 2) to "PideNip 2",
+            AvisoDelLector.NoRetiresLaTarjeta(folio) to "NoRetiresLaTarjeta",
+            AvisoDelLector.RetiraLaTarjeta(folio) to "RetiraLaTarjeta",
+            AvisoDelLector.RetiraLaAnterior(folio) to "RetiraLaAnterior",
+        )
+        for ((aviso, texto) in avisos) {
+            assertEquals("Lector · aviso: $texto · sólo antena: no · colgado: no", textoDelLector(aviso, soloAntena = false, colgado = false, vigiaCorto = false))
+        }
+        for ((colgado, dice) in listOf(false to "no", true to "sí")) {
+            assertEquals(
+                "Lector · aviso: Nada · sólo antena: ${if (colgado) "no" else "sí"} · colgado: $dice · vigía corto",
+                textoDelLector(AvisoDelLector.Nada, soloAntena = !colgado, colgado = colgado, vigiaCorto = true),
+            )
+        }
     }
 
     /** El hallazgo de T5 (L-d2): en reposo, la cabeza (y su «red: sí/no») se repinta en cada latido, aunque el carril no publique. */

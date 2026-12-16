@@ -10,10 +10,12 @@ import android.os.SystemClock
 import android.util.Log
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
@@ -31,6 +33,7 @@ import com.pax.neptunelite.api.NeptuneLiteUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import java.io.File
@@ -49,6 +52,9 @@ class AppDelLaboratorio : Application() {
     /** La medición de chip (26-nov): comparte la PAX y el folio del lector con el laboratorio. */
     internal lateinit var medidor: MedidorDeChip
         private set
+    internal lateinit var lector: LectorPax
+        private set
+    private var vigiaCorto = false
     private lateinit var respondedor: RespondedorLocal
     private lateinit var red: RedDelLaboratorio
 
@@ -77,7 +83,9 @@ class AppDelLaboratorio : Application() {
         respondedor = RespondedorLocal(ahora = SystemClock::elapsedRealtime) // el reloj de las notas de los folios
         red = RedDelLaboratorio(this)
         val pax = PaxDeLaTerminal(this)
-        val lector = LectorPax(pax, red)
+        val relojes = relojesDelLaboratorio(noBackupFilesDir)
+        vigiaCorto = relojes != RelojesDelLector()
+        lector = LectorPax(pax, red, relojes)
         medidor = MedidorDeChip(ChipDeLaTerminal(pax), lector, SystemClock::elapsedRealtime)
         val principal = Handler(Looper.getMainLooper())
         laboratorio = Laboratorio(
@@ -108,12 +116,20 @@ class AppDelLaboratorio : Application() {
 
     /**
      * Lo del proceso para la cabeza de la pantalla: con el mudo, «(mudo)» y la retención en ms del mismo reloj de los folios; y
-     * debajo, la serie medida al arrancar.
+     * debajo, la serie medida al arrancar y lo del lector ([textoDelLector]).
      */
     internal fun cabecera(): String =
         "Proceso ${Process.myPid()} · red: ${if (red.hayRed()) "sí" else "no"} · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
-            (if (respondedor.mudo) " (mudo)" else "") + (respondedor.retencion()?.let { " · $it" } ?: "") + "\n" + serie
+            (if (respondedor.mudo) " (mudo)" else "") + (respondedor.retencion()?.let { " · $it" } ?: "") + "\n" + serie + "\n" +
+            textoDelLector(lector.aviso.value, lector.soloAntena.value != null, lector.colgado(), vigiaCorto)
 }
+
+/**
+ * El vigía corto: con el archivo `no_backup/vigia-corto` al arrancar, TODA llamada a la PAX que pase de 300 ms deja el lector colgado.
+ * Para ver en el aparato un lector colgado sin esperar 20 s. Como `compuertas`, sólo vive en `:motorlab`.
+ */
+internal fun relojesDelLaboratorio(carpeta: File): RelojesDelLector =
+    if (File(carpeta, "vigia-corto").exists()) RelojesDelLector(tramoDelKernelMs = 300) else RelojesDelLector()
 
 private const val IMPORTE = 2_550L // $25.50: distinto de $1 y dentro del tope de la tarjeta del laboratorio ($100)
 private const val ESPERA = 30_000L // la misma espera de lectura que el motor
@@ -127,7 +143,53 @@ private suspend fun leerEnSeco(lector: LectorPax): String {
     return describir(resultado, lector.informes.value?.takeIf { it.folio == folio })
 }
 
-/** Sólo lo permitido: el resultado, la causa, lo que dijo el kernel, el 9F02, QUÉ tags vinieron y cómo quedó el lector. */
+/**
+ * La lectura seca con chip (bloque 2, 2a): el camino entero del lector, de la reserva a la segunda generación, sin el motor y sin
+ * mandarle nada a Blumon. [folio] ya es nuevo. Con un chip leído, tras [esperaDelBancoMs] le deja al lector la respuesta inventada de
+ * [cierre], espera su evidencia, la enseña y avisa que ya la guardó. Si el lector se cuelga no hay informe: lo dice el texto.
+ */
+internal suspend fun leerEnSecoConChip(
+    lector: LectorPax,
+    folio: AttemptId,
+    cierre: ModoDeCierre,
+    esperaDelBancoMs: Long,
+    plazoDeLaEvidenciaMs: Long = 20_000,
+): String {
+    if (!lector.siguienteFolio(folio)) return "El lector está ocupado o colgado"
+    try {
+        if (!lector.reservar(folio, Operacion.VENTA, IMPORTE, chip = true)) {
+            return if (lector.colgado()) "Colgado al reservar: $NO_REGRESO" else "Cancelada antes de leer"
+        }
+        val r = lector.leer(Operacion.VENTA, IMPORTE, ESPERA)
+        val conChip = r !is ResultadoDeLectura.Colgada && lector.sesionDeChip(folio)
+        if (conChip && r is ResultadoDeLectura.Leida) {
+            delay(esperaDelBancoMs)
+            lector.dejar(folio, respuestaDeLaSeca(cierre))
+        }
+        // También un chip que no llegó a pedir el banco deja la suya (sin nada adentro): si no se toma, se queda en memoria.
+        val capturada = if (conChip) lector.evidencia(folio, plazoDeLaEvidenciaMs) else null
+        if (capturada != null) lector.evidenciaGuardada(folio)
+        return "Con chip · cierre: ${cierre.texto} · espera del banco: $esperaDelBancoMs ms\n" +
+            describir(r, lector.informes.value?.takeIf { it.folio == folio }) +
+            if (conChip && capturada == null) {
+                "\nSin evidencia en $plazoDeLaEvidenciaMs ms" + if (lector.colgado()) ": se colgó después de leer; $NO_REGRESO" else ""
+            } else {
+                ""
+            }
+    } finally {
+        lector.soltar(folio) // si ya leyó, no hace nada
+    }
+}
+
+private const val NO_REGRESO = "una llamada a la PAX no regresó; cierra y abre la app"
+
+private fun respuestaDeLaSeca(cierre: ModoDeCierre): RespuestaDelBanco = when (cierre) {
+    ModoDeCierre.BANCO_NO_CONTESTO -> RespuestaDelBanco.SinRespuesta
+    ModoDeCierre.APROBADO_DE_MENTIRA -> RespuestaDelBanco.Aprobada(Presente("00"), Presente("000000"), Presente(ARPC_DE_MENTIRA))
+    ModoDeCierre.RECHAZO_DE_MENTIRA -> RespuestaDelBanco.Rechazada(Presente("05"))
+}
+
+/** Sólo lo permitido: el resultado, la causa, lo que dijo el kernel, el 9F02, QUÉ tags vinieron, cómo quedó el lector y, con chip, sus tiempos y su evidencia. */
 internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString {
     appendLine("Lectura seca de \$25.50 (no cobra)")
     appendLine(
@@ -136,7 +198,7 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
             is ResultadoDeLectura.Cortada -> "Cortada (código ${r.codigoKernel})"
             is ResultadoDeLectura.Vencida -> "Vencida"
             is ResultadoDeLectura.Cancelada -> "Cancelada"
-            is ResultadoDeLectura.Colgada -> "Colgada"
+            is ResultadoDeLectura.Colgada -> "Colgada: $NO_REGRESO"
         },
     )
     if (i == null) {
@@ -159,6 +221,8 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
         },
     )
     i.error?.let { appendLine("Error: $it") }
+    i.evidencia?.let { appendLine("Evidencia: $it") }
+    i.tiempos?.let { appendLine(textoDeLosTiempos(it)) }
 }
 
 /**

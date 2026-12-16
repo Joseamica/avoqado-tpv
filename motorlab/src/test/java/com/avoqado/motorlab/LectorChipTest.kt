@@ -1424,6 +1424,7 @@ class LectorChipTest {
         assertEquals(a, lector.soloAntena.value)
         assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
         assertEquals(ARRANQUE.take(1) + ANTENA, pax.pasosConChip())
+        assertEquals("sólo la clase", "IllegalStateException (arranque)", lector.informes.value!!.error)
         pax.alIniciar = {}
         pax.llamadas.clear()
         assertTrue(lector.reservarYa(b))
@@ -1779,6 +1780,43 @@ class LectorChipTest {
             lector.alDia()
             assertEquals(caso, pasos, pax.pasosSinTags().drop(4))
             lector.sigueCercado()
+        }
+    }
+
+    // ───────────── Los tiempos del informe ─────────────
+
+    /** Inyecta el reloj: cada llamada lo adelanta un tanto distinto. Una consulta en el buzón y la pegada a la segunda generación. */
+    @Test fun `el informe de un chip trae sus tiempos y su evidencia`() {
+        pax.alIniciar = { reloj.adelantar(300) }
+        pax.alPrepararContacto = { reloj.adelantar(40) }
+        pax.ranura = { reloj.adelantar(4); false }
+        val consultas = AtomicInteger()
+        pax.ambos = { pax.ranura = { reloj.adelantar(if (consultas.incrementAndGet() == 1) 30 else 7); true }; Gano.CHIP }
+        pax.cargas = { reloj.adelantar(5); Cargas(true, emptyList()) }
+        val lector = lector(arranque = true)
+        assertEquals("COMPLETA|OK:TC", lector.cierraCon(APROBADA))
+        val i = lector.informes.value!!
+        assertEquals(
+            TiemposDelChip(
+                reservaMs = 344, consultaInicialMs = 4, preparacionMs = 40, consultas = 2, huecoMaximoMs = 30, cargasMs = 5,
+                hastaLaSegundaMs = 12, arranqueMs = 300,
+            ),
+            i.tiempos,
+        )
+        assertEquals("COMPLETA|OK:TC", i.evidencia)
+    }
+
+    /** El arranque ya se hizo. Sin pedir chip no hay tiempos; con el chip armado y ganando la antena, sólo los de la reserva. */
+    @Test fun `una antena con el chip armado trae los tiempos de su reserva y sin chip no trae ninguno`() {
+        pax.ambos = { Gano.ANTENA }
+        pax.alPrepararContacto = { reloj.adelantar(40) }
+        for ((chip, tiempos) in listOf(true to TiemposDelChip(reservaMs = 40, consultaInicialMs = 0, preparacionMs = 40), false to null)) {
+            val lector = lector()
+            assertTrue(lector.reservarYa(a, chip))
+            assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+            lector.alDia()
+            assertEquals(tiempos, lector.informes.value!!.tiempos)
+            assertNull(lector.informes.value!!.evidencia)
         }
     }
 

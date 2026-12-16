@@ -54,6 +54,25 @@ internal fun textoDelInforme(i: Informe): String = buildString {
     i.error?.let { append(" · error $it") }
 }
 
+/** Lo del lector para la cabeza de la pantalla, sin folios. [vigiaCorto] = el de prueba ([relojesDelLaboratorio]). */
+internal fun textoDelLector(aviso: AvisoDelLector, soloAntena: Boolean, colgado: Boolean, vigiaCorto: Boolean): String =
+    "Lector · aviso: " + when (aviso) {
+        AvisoDelLector.Nada -> "Nada"
+        is AvisoDelLector.PideNip -> "PideNip ${aviso.n}"
+        is AvisoDelLector.NoRetiresLaTarjeta -> "NoRetiresLaTarjeta"
+        is AvisoDelLector.RetiraLaTarjeta -> "RetiraLaTarjeta"
+        is AvisoDelLector.RetiraLaAnterior -> "RetiraLaAnterior"
+    } + " · sólo antena: ${siONo(soloAntena)} · colgado: ${siONo(colgado)}" + if (vigiaCorto) " · vigía corto" else ""
+
+private fun siONo(b: Boolean) = if (b) "sí" else "no"
+
+internal fun textoDeLosTiempos(t: TiemposDelChip): String {
+    fun ms(n: Long?) = n?.let { "$it ms" } ?: "—"
+    return "Tiempos: reserva ${ms(t.reservaMs)} (arranque ${ms(t.arranqueMs)} · consulta ${ms(t.consultaInicialMs)} · preparación " +
+        "${ms(t.preparacionMs)}) · desde la lectura: ${t.consultas} consultas · hueco máximo ${ms(t.huecoMaximoMs)} · cargas " +
+        "${ms(t.cargasMs)} · hasta la segunda generación ${ms(t.hastaLaSegundaMs)}"
+}
+
 /** Lo que dio leer la libreta para un folio. `Ilegible` = `buscar` lanzó: por confirmar, nunca un desenlace. */
 internal sealed interface LecturaDeFila {
     data object SinLibreta : LecturaDeFila

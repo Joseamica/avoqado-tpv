@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -99,6 +101,8 @@ fun TablesScreen(
     modifier: Modifier = Modifier,
     onNavigateBack: () -> Unit = {},
     onNavigateToTableOrder: () -> Unit = {},
+    /** hz:d9cc7052:D2: «Cobrar» de la ventana de la mesa, directo a «Cobrar mesa». */
+    onNavigateToTableCheckout: () -> Unit = {},
     viewModel: TablesViewModel = hiltViewModel(),
 ) {
     val sizes = rememberResponsiveSizes()
@@ -156,6 +160,12 @@ fun TablesScreen(
         if (selectedTable != null && mesaDeLaHoja == null) selectedTable = null
     }
     mesaDeLaHoja?.let { table ->
+        // hz:d9cc7052:D2: con varias cuentas, cada renglón abre la suya, como hoy.
+        val cuentaPorCobrar = table.openChecks.singleOrNull()?.takeIf(viewModel::sePuedeCobrar)
+        val servidorContesta by viewModel.servidorContesta.collectAsStateWithLifecycle()
+        val importeAlDia by produceState(false, cuentaPorCobrar, uiState, servidorContesta) {
+            value = cuentaPorCobrar != null && viewModel.importeAlDia(cuentaPorCobrar)
+        }
         TableSheet(
             table = table,
             isMySession = table.id == uiState.activeSessionTableId,
@@ -172,6 +182,13 @@ fun TablesScreen(
                 viewModel.viewExistingCheck(table, cuenta) {
                     selectedTable = null
                     onNavigateToTableOrder()
+                }
+            },
+            textoDeCobrar = cuentaPorCobrar?.textoDeCobrar(importeAlDia),
+            onCobrar = { cuenta ->
+                viewModel.viewExistingCheck(table, cuenta) {
+                    selectedTable = null
+                    onNavigateToTableCheckout()
                 }
             },
         )
@@ -615,14 +632,18 @@ private fun TableChip(
             val cuentas = table.openChecks.size
             val caption = when {
                 status == TableDisplayStatus.OCCUPIED && cuentas > 1 -> "$cuentas cuentas"
-                status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.totalDisplay
+                // hz:d9cc7052:D2: con un abono, lo que falta, en dos renglones (no caben en uno).
+                status == TableDisplayStatus.OCCUPIED && primaryCheck != null && primaryCheck.diceRestante ->
+                    "Restante\n${primaryCheck.porCobrarDisplay}"
+                status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.porCobrarDisplay
                 else -> "${table.capacity}p"
             }
             Text(
                 text = caption,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
             )
         }
     }
@@ -781,15 +802,9 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (varias) {
+                if (cuentas.isNotEmpty()) {
                     Text(
-                        text = table.openChecksTotalDisplay,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                } else primaryCheck?.let { order ->
-                    Text(
-                        text = order.totalDisplay,
+                        text = conRestante(table.diceRestante, table.openChecksTotalDisplay),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )

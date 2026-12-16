@@ -1866,6 +1866,9 @@ fun AppNavigation(
                 onNavigateToTableOrder = {
                     navController.navigate(NavRoute.TableOrder.route)
                 },
+                onNavigateToTableCheckout = {
+                    navController.abrirCobroDeLaMesa()
+                },
             )
         }
 

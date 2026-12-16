@@ -15,11 +15,22 @@ import androidx.navigation.NavController
  * Ahora se quitan también la cuenta y el cobro viejos: la pila queda `[…, Tables, TableOrder(nuevo)]`, la cuenta nueva
  * lee el saldo fresco al nacer (su `loadCheck()`) y «atrás» regresa al plano de mesas.
  *
- * Siempre hay una `TableOrder` debajo: «Cobrar» con `entryPoint = "tables"` sólo lo abre `TableCheckout`, y a ésta sólo
- * se llega desde `TableOrder`.
+ * Siempre hay una `TableOrder` debajo: «Cobrar» con `entryPoint = "tables"` sólo lo abre `TableCheckout`, y a ésta se
+ * llega desde `TableOrder` o con [abrirCobroDeLaMesa], que pone una debajo.
  */
 internal fun NavController.volverALaCuentaDeLaMesa() {
     navigate(NavRoute.TableOrder.route) {
         popUpTo(NavRoute.TableOrder.route) { inclusive = true }
     }
+}
+
+/**
+ * hz:d9cc7052:D2: «Cobrar» desde la ventana de la mesa, sin pasar por «Ver cuenta». La cuenta queda DEBAJO, en la misma pila de
+ * siempre (`[…, Tables, TableOrder, TableCheckout]`): de ella dependen [volverALaCuentaDeLaMesa] y quien suelta la sesión de la mesa
+ * al regresar al plano (`TableOrderViewModel.exitToFloor`). Sólo desde el plano: un doble toque no apila dos cobros.
+ */
+internal fun NavController.abrirCobroDeLaMesa() {
+    if (currentDestination?.route != NavRoute.Tables.route) return
+    navigate(NavRoute.TableOrder.route)
+    navigate(NavRoute.TableCheckout.route)
 }

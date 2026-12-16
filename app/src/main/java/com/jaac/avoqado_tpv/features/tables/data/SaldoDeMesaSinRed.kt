@@ -387,6 +387,14 @@ class SaldoDeMesaSinRed @Inject constructor(
         return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
     }
 
+    /**
+     * hz:d9cc7052:D2 (Codex r1 #5): ¿esta terminal tiene algo de la cuenta [orderId] que el plano del SERVIDOR quizá no cuenta (una
+     * ronda o un cobro en la cola, o un cobro de la pantalla de tarjeta)? Entonces la ventana dice «Cobrar» sin importe.
+     */
+    suspend fun tieneAlgoSinSubir(venueId: String, orderId: String): Boolean =
+        pendienteDeSubir(venueId, orderId) != null ||
+            colaDePagos?.deLasCuentas(venueId, idsDe(venueId, orderId, emptyList())).orEmpty().isNotEmpty()
+
     /** hz:80ad6cb1:D2 (paso C): el sello de una lectura de la cuenta que está por salir (ver [efectivoPorConfirmar]). */
     fun sello(): Long = syncOutbox.reloj.sello()
 

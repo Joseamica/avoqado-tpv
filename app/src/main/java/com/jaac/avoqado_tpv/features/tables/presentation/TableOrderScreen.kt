@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -60,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
@@ -108,6 +111,7 @@ fun TableOrderScreen(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val sendTakingLong by viewModel.sendTakingLong.collectAsStateWithLifecycle()
     val pendingLines by viewModel.pendingLines.collectAsStateWithLifecycle()
+    val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
     val queuedLines by viewModel.queuedLines.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -157,6 +161,7 @@ fun TableOrderScreen(
     var showMoveSheet by remember { mutableStateOf(false) }
     var showMergeSheet by remember { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
+    var preguntaAlSalir by remember { mutableStateOf(false) }
     var showAssignSheet by remember { mutableStateOf(false) }
     var showSplitBySeatDialog by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
@@ -239,10 +244,13 @@ fun TableOrderScreen(
     // `exitToFloor()`, dejando la sesión de mesa activa "colgada": el plano
     // seguía marcando esa mesa como "Tu mesa" aunque el mesero ya estuviera
     // parado en otra. Mismo patrón ya usado en `SerializedSaleScreen.kt`.
-    BackHandler(enabled = true) {
+    val salirAlPlano: () -> Unit = {
         viewModel.exitToFloor()
         onNavigateBack()
     }
+    // hz:403fe421:D6: la flecha y el botón físico salían sin preguntar y lo capturado se borraba. Mismo aviso que el POS.
+    val intentarSalir: () -> Unit = { if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano() }
+    BackHandler(enabled = true) { intentarSalir() }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
@@ -284,10 +292,7 @@ fun TableOrderScreen(
         abriendoCuentaAparte = abriendoCuentaAparte,
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
         snackbarHostState = snackbarHostState,
-        onNavigateBack = {
-            viewModel.exitToFloor()
-            onNavigateBack()
-        },
+        onNavigateBack = intentarSalir,
         onAddProducts = onAddProducts,
         onSendRound = viewModel::sendRound,
         onRetryLoad = viewModel::loadCheck,
@@ -382,6 +387,19 @@ fun TableOrderScreen(
         )
     }
 
+    if (preguntaAlSalir) {
+        // Si la ronda terminó de mandarse con la pregunta abierta, ya no hay nada que perder: la pregunta se quita sola.
+        LaunchedEffect(productosSinEnviar) { if (productosSinEnviar == 0) preguntaAlSalir = false }
+        ProductosSinEnviarDialog(
+            cantidad = productosSinEnviar,
+            onVolver = { preguntaAlSalir = false },
+            onDescartar = {
+                preguntaAlSalir = false
+                salirAlPlano()
+            },
+        )
+    }
+
     if (showAssignSheet) {
         AssignWaiterSheet(
             staff = activeStaff,
@@ -421,6 +439,35 @@ fun TableOrderScreen(
             },
         )
     }
+}
+
+/** Lo que dice la pregunta de salir con productos capturados y sin mandar. Mismas palabras que el POS de ANDROID. */
+internal fun textoDeProductosSinEnviar(cantidad: Int): String =
+    if (cantidad == 1) "Tienes 1 producto sin enviar a cocina. Si sales ahora se descarta."
+    else "Tienes $cantidad productos sin enviar a cocina. Si sales ahora se descartan."
+
+@Composable
+private fun ProductosSinEnviarDialog(cantidad: Int, onVolver: () -> Unit, onDescartar: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onVolver,
+        // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("Productos sin enviar") },
+        text = { Text(textoDeProductosSinEnviar(cantidad)) },
+        confirmButton = { TextButton(onClick = onVolver) { Text("Volver a la cuenta") } },
+        dismissButton = {
+            TextButton(
+                onClick = onDescartar,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Descartar y salir") }
+        },
+    )
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 480, name = "Salir con productos sin enviar (hz:403fe421:D6)")
+@Composable
+private fun ProductosSinEnviarDialogPreview() {
+    AvoqadoTheme { ProductosSinEnviarDialog(cantidad = 3, onVolver = {}, onDescartar = {}) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

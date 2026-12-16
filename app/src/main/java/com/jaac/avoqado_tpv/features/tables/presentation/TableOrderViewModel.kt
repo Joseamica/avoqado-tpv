@@ -141,6 +141,14 @@ class TableOrderViewModel @Inject constructor(
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
+    /** Piezas de la ronda que va en camino. Salir no la pierde: ya está en la cola ([TablesRepository.addItems]) y se manda sola. */
+    private val _enCamino = MutableStateFlow(0)
+
+    /** hz:403fe421:D6: cuántos productos se perderían al salir de la mesa; con alguno, la pantalla pregunta antes. */
+    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _enCamino) { lineas, enCamino ->
+        (lineas.sumOf { it.quantity } - enCamino).coerceAtLeast(0)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
     /**
      * 🔴 Hallazgo real (founder, PAX en vivo — reporte "se quedó trabado" /
      * "tardó mucho" en "sincronizando orden"): [sendRound] SÍ tenía candado
@@ -697,6 +705,7 @@ class TableOrderViewModel @Inject constructor(
         val items = pendingCart.toAddItemsRequests()
 
         _isSending.value = true
+        _enCamino.value = lines.sumOf { it.quantity }
         // Puramente de presentación — ver KDoc de [_sendTakingLong]. Vive en
         // su propio job para poder cancelarlo en cuanto el envío termine
         // (éxito, encolado o error): si el envío fue rápido, este job nunca
@@ -762,6 +771,7 @@ class TableOrderViewModel @Inject constructor(
                 // o error — nunca se queda pegada en pantalla.
                 reassuranceJob.cancel()
                 _sendTakingLong.value = false
+                _enCamino.value = 0
             }
         }
     }
@@ -797,6 +807,7 @@ class TableOrderViewModel @Inject constructor(
         if (_compTerminadas.value == cortesias) _error.compareAndSet(mostrado, null)
     }
 
+    /** Tira lo que no se mandó: la pantalla pregunta antes si hay [productosSinEnviar]. */
     fun exitToFloor() {
         pendingCart.clear()
         tableSession.clear()

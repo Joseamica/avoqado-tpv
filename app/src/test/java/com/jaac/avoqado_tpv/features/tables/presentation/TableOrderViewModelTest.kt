@@ -2345,6 +2345,52 @@ class TableOrderViewModelTest {
         runCurrent()
     }
 
+    // region — hz:403fe421:D6: salir de la mesa con productos sin enviar
+
+    private fun mesaConDosCafes(): TableOrderViewModel {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val vm = createViewModel()
+        repeat(2) { pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00")) }
+        return vm
+    }
+
+    @Test
+    fun D6_lo_capturado_sin_mandar_cuenta_por_piezas() = runTest {
+        val vm = mesaConDosCafes()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(2)
+        pendingCart.clear()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0)
+    }
+
+    @Test
+    fun D6_la_ronda_en_camino_no_se_pierde_al_salir_pero_lo_agregado_despues_si() = runTest {
+        val enviando = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } coAnswers { enviando.await() }
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0) // ya está en la cola: salir no la tira
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+
+        enviando.complete(Result.success(OrderDetail(id = "orden-1")))
+        runCurrent()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_si_el_servidor_rechaza_la_ronda_vuelve_a_contar_como_sin_enviar() = runTest {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado"))
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(2)
+    }
+
+    // endregion
+
     @Test
     fun D16_si_sale_de_la_cuenta_mientras_se_lee_la_aparte_no_la_abre() = runTest {
         enLaCuentaCobradaDeM5()

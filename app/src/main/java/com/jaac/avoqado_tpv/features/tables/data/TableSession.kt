@@ -85,7 +85,7 @@ class TableSession @Inject constructor() {
     )
 
     /** [personas] = por cuántas paga; `null` = salió en otra forma (monto, artículos, completa): si entra, la división se olvida. */
-    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?)
+    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?, val tarjeta: Boolean)
 
     private val gson = Gson()
 

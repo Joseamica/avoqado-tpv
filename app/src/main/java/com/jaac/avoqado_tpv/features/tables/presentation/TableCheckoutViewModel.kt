@@ -697,7 +697,7 @@ class TableCheckoutViewModel @Inject constructor(
                     selloDeLaCuenta = sello
                     marcaDeLaCuenta = marcaDeSaldo
                     // Con algo propio sin subir, la lectura todavía no trae todo lo de aquí: las partes esperan a la siguiente.
-                    if (pendiente == null) revisarLasPartes(detail, porConfirmar ?: BigDecimal.ZERO)
+                    if (pendiente == null) revisarLasPartes(detail.cobradoSinPropina() + (porConfirmar ?: BigDecimal.ZERO), detail)
                     tableSession.updateTotal(freshRemaining)
                     _state.update {
                         it.copy(
@@ -803,6 +803,7 @@ class TableCheckoutViewModel @Inject constructor(
             // revisar al cobrar y [onPaymentCompleted] descuenta lo suyo).
             if (_state.value.isProcessingCash || cobrosIniciados != cobrosAlSalir || miCalculo != calculosDeSaldo) return@launch
             val restante = (saldo as? SaldoSinRed.Conocido)?.porPagar ?: BigDecimal.ZERO
+            if (saldo is SaldoSinRed.Conocido) revisarLasPartes(saldo.cobrado)
             tableSession.updateTotal(restante)
             _state.update { it.copy(saldoSinRed = saldo, remaining = restante) }
         }
@@ -898,6 +899,7 @@ class TableCheckoutViewModel @Inject constructor(
                         tableSession.updateTotal(saldo.porPagar)
                         "La cuenta cambió: ahora falta ${moneyEnTexto(saldo.porPagar)}. Revisa antes de cobrar."
                     } else {
+                        _state.update { it.copy(saldoSinRed = saldo) }
                         null
                     }
                 }
@@ -996,7 +998,7 @@ class TableCheckoutViewModel @Inject constructor(
         // Es la lectura más nueva: una que viajaba antes ya no manda (D86).
         lecturasIniciadas++
         tableSession.updateVersion(detalle.version)
-        revisarLasPartes(detalle)
+        revisarLasPartes(detalle.cobradoSinPropina(), detalle)
         tableSession.updateTotal(saldo)
         // hz:80ad6cb1:D2: sólo se llega sin nada propio sin subir: la lectura ya lo cuenta todo.
         selloDeLaCuenta = sello
@@ -1029,20 +1031,21 @@ class TableCheckoutViewModel @Inject constructor(
             chargeableAmount(s.copy(check = detalle, remaining = saldo)).enCentavos() == amount.enCentavos()
     }
 
-    /** hz:d0449812:D1 (Codex r1 #7): `true` (y el aviso) si el botón se dibujó antes del último cambio de «Faltan por pagar» o «Cobrando». */
-    private fun importeDeOtraDivision(amount: BigDecimal): Boolean {
-        val s = _state.value
-        if (s.splitType != CheckoutSplitType.EQUALPARTS || amount.enCentavos() == chargeableAmount(s).enCentavos()) return false
-        _state.update { it.copy(avisoDelCobro = it.avisoDelCobro ?: DIVISION_CAMBIO) }
-        return true
-    }
-
-    /** D49 (Codex r2 #2): `true` (y el aviso) si el saldo con que se dibujó el botón ya no es el de la cuenta. `null` = sin dato. */
-    private fun botonViejo(restanteDeLaPantalla: BigDecimal?): Boolean {
+    /**
+     * D49 (Codex r2 #2): `true` (y el aviso) si el saldo con que se dibujó el botón ya no es el de la cuenta. `null` = sin dato.
+     * hz:d0449812:D1 (Codex r1 #7, r2 #4): o si [amount] es de antes del último cambio en «Cómo dividir el cobro» (la forma, las personas, el
+     * monto): se cobraba lo del botón y se guardaba la división nueva.
+     */
+    private fun botonViejo(restanteDeLaPantalla: BigDecimal?, amount: BigDecimal? = null): Boolean {
         val vigente = _state.value.remaining
-        if (restanteDeLaPantalla == null || restanteDeLaPantalla.enCentavos() == vigente.enCentavos()) return false
+        if (restanteDeLaPantalla == null) return false
+        val aviso = when {
+            restanteDeLaPantalla.enCentavos() != vigente.enCentavos() -> cuentaCambio(vigente)
+            amount != null && amount.enCentavos() != chargeableAmount().enCentavos() -> DIVISION_CAMBIO
+            else -> return false
+        }
         // Codex r3 #2: no reemplaza un aviso que el cajero todavía no ha visto («Esta cuenta se anuló» no pasa a «falta $0.00»).
-        _state.update { it.copy(avisoDelCobro = it.avisoDelCobro ?: it.yaNoSeCobra ?: cuentaCambio(vigente)) }
+        _state.update { it.copy(avisoDelCobro = it.avisoDelCobro ?: it.yaNoSeCobra ?: aviso) }
         return true
     }
 
@@ -1165,9 +1168,9 @@ class TableCheckoutViewModel @Inject constructor(
      * hz:d0449812:D1: sale un cobro de esta cuenta, que lleva [cobrado] sin él. Se anota ANTES de mandarlo, en la mesa y no en la pantalla:
      * si el mesero sale mientras se guarda, o la tarjeta abre otra pantalla, la siguiente sabe qué esperar ([revisarLasPartes]).
      */
-    private fun saleUnCobro(solicitud: CardChargeRequest, cobrado: BigDecimal) {
+    private fun saleUnCobro(solicitud: CardChargeRequest, cobrado: BigDecimal, tarjeta: Boolean) {
         val faltan = solicitud.equalPartsPartySize ?: tableSession.current()?.partes?.faltan ?: return
-        val enCamino = TableSession.CobroEnCamino(solicitud.amount, solicitud.equalPartsPayedFor)
+        val enCamino = TableSession.CobroEnCamino(solicitud.amount, solicitud.equalPartsPayedFor, tarjeta)
         tableSession.updatePartes(TableSession.PartesPorCobrar(faltan, cobrado, enCamino))
     }
 
@@ -1187,17 +1190,21 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /**
-     * Lo recordado contra lo que el SERVIDOR dice que se ha cobrado ([porConfirmar] = el efectivo propio que esa lectura todavía no cuenta).
-     * Igual que antes: el cobro que salió no ha entrado (rechazado, cancelado o sin subir). Más ese cobro: entró. Cualquier otra cosa: cobró
+     * Lo recordado contra lo [cobrado] de la cuenta según el SERVIDOR (más el efectivo propio que esa lectura todavía no cuenta) o, en una
+     * mesa abierta sin red, según la cola. Igual que antes: el cobro que salió no ha entrado (rechazado, cancelado o sin subir). Más ese cobro: entró. Cualquier otra cosa: cobró
      * otro aparato o hubo una devolución (Codex r1 #1 y #2). Se mira lo cobrado y no lo que falta: un platillo agregado lo mueve y no
      * cambia cuántas personas pagan.
      */
-    private fun revisarLasPartes(detalle: OrderDetail, porConfirmar: BigDecimal = BigDecimal.ZERO) {
+    private fun revisarLasPartes(cobrado: BigDecimal, detalle: OrderDetail? = null) {
         val partes = tableSession.current()?.partes ?: return
-        val cobrado = (detalle.cobradoSinPropina() + porConfirmar).enCentavos()
-        when (cobrado) {
-            partes.cobrado.enCentavos() -> Unit
-            partes.enCamino?.let { (partes.cobrado + it.importe).enCentavos() } -> entroElCobro()
+        val enCamino = partes.enCamino
+        // Codex r2 #2: el mismo importe en otra forma no es la tarjeta de aquí, que se canceló: es un abono de otro aparato.
+        val esDeOtro = enCamino?.tarjeta == true && detalle?.payments?.none {
+            it.status == "COMPLETED" && it.splitType == CheckoutSplitType.EQUALPARTS.wireValue && it.amount.enCentavos() == enCamino.importe.enCentavos()
+        } == true
+        when {
+            cobrado.enCentavos() == partes.cobrado.enCentavos() -> Unit
+            enCamino != null && !esDeOtro && cobrado.enCentavos() == (partes.cobrado + enCamino.importe).enCentavos() -> entroElCobro()
             else -> olvidarLasPartes()
         }
     }
@@ -1284,7 +1291,7 @@ class TableCheckoutViewModel @Inject constructor(
          */
         terminalLista: Boolean = true,
     ): CardChargeRequest? {
-        if (!puedeSalirLaTarjeta(restanteDeLaPantalla, _state.value.isHandingOffToCard) || importeDeOtraDivision(amount)) return null
+        if (!puedeSalirLaTarjeta(restanteDeLaPantalla, amount, _state.value.isHandingOffToCard)) return null
         if (!terminalLista) {
             _state.update { it.copy(errorMessage = null, avisoDelCobro = SISTEMA_DE_PAGOS_PREPARANDOSE) }
             return null
@@ -1318,9 +1325,9 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** Lo que deja salir «Tarjeta» al tocarla. [enCurso] = ya hay una tarjeta abriéndose. */
-    private fun puedeSalirLaTarjeta(restanteDeLaPantalla: BigDecimal?, enCurso: Boolean): Boolean {
+    private fun puedeSalirLaTarjeta(restanteDeLaPantalla: BigDecimal?, amount: BigDecimal, enCurso: Boolean): Boolean {
         // D49 (Codex r2 #2): lo mismo que el efectivo: no sale una tarjeta con el importe de un saldo anterior.
-        if (botonViejo(restanteDeLaPantalla)) return false
+        if (botonViejo(restanteDeLaPantalla, amount)) return false
         val s = _state.value
         // D90: se revalida al tocar, no sólo al pintar el botón (un toque que llegó en el cuadro anterior a la gris).
         // D9 (encargo 49276c): tras entregar una tarjeta, no sale otra con el saldo de antes de releer.
@@ -1466,7 +1473,7 @@ class TableCheckoutViewModel @Inject constructor(
         marcaDeSaldo++
         alFrenteDesdeLaEntrega = false
         propinaDeLaEntrega = _state.value.tipAmount
-        entrega?.let { saleUnCobro(it.solicitud, it.cobrado) }
+        entrega?.let { saleUnCobro(it.solicitud, it.cobrado, tarjeta = true) }
         _state.update {
             it.copy(isHandingOffToCard = false, tipAmount = BigDecimal.ZERO, saldoPorConfirmar = true, revisandoSaldo = false)
         }
@@ -1562,7 +1569,7 @@ class TableCheckoutViewModel @Inject constructor(
         if (_state.value.saldoPorConfirmar) return
         // D49 (Codex r2 #2): el botón se dibujó con el saldo de SU pantalla; si una lectura ya lo cambió, no se cobra con el importe
         // viejo, sea mayor o menor (un segundo toque antes de repintar cobraba $25 sobre una cuenta que ya debía $75).
-        if (botonViejo(restanteDeLaPantalla) || importeDeOtraDivision(amount)) return
+        if (botonViejo(restanteDeLaPantalla, amount)) return
         if (soltarLecturas()) releerAlTerminarElCobro = true
         // hz:f0b1dac7:D1 (founder «A», 11-dic): el cierre en $0.00 va en vivo al SERVIDOR, nunca por la cola.
         if (cierreEnCero) {
@@ -1607,8 +1614,10 @@ class TableCheckoutViewModel @Inject constructor(
             }
             saleUnCobro(
                 solicitudAlTocar,
-                cobrado = tableSession.current()?.partes?.cobrado
-                    ?: _state.value.run { (check?.cobradoSinPropina() ?: BigDecimal.ZERO) + efectivoPorConfirmar },
+                tarjeta = false,
+                cobrado = tableSession.current()?.partes?.cobrado ?: _state.value.run {
+                    (saldoSinRed as? SaldoSinRed.Conocido)?.cobrado ?: ((check?.cobradoSinPropina() ?: BigDecimal.ZERO) + efectivoPorConfirmar)
+                },
             )
             repository.payCash(
                 venueId = vId,
@@ -2313,8 +2322,8 @@ internal const val CIERRE_SIN_CONFIRMAR = "No se pudo confirmar la cuenta con el
 internal const val SISTEMA_DE_PAGOS_NO_SE_PREPARO =
     "El sistema de pagos no se pudo preparar: toca «Tarjeta» otra vez en un momento o reinicia la terminal."
 internal const val SISTEMA_DE_PAGOS_PREPARANDOSE = "El sistema de pagos se está preparando: toca «Tarjeta» otra vez en un momento."
-/** hz:d0449812:D1 (Codex r1 #7): se tocó «Efectivo» o «Tarjeta» con el importe de antes de cambiar las personas. */
-internal const val DIVISION_CAMBIO = "Cambió cuántas personas pagan: revisa el importe y toca otra vez."
+/** hz:d0449812:D1: se tocó «Efectivo» o «Tarjeta» con el importe de antes de cambiar cómo se divide. */
+internal const val DIVISION_CAMBIO = "Cambió lo que se va a cobrar: revisa el importe y toca otra vez."
 internal const val SELECCION_CAMBIO = "Cambiaste lo que se va a cobrar mientras se revisaba la cuenta: revisa y toca «Tarjeta» otra vez."
 
 /** hz:80ad6cb1:D2 (dirección B): «Tarjeta» no sale sin confirmar con el SERVIDOR lo que falta. */

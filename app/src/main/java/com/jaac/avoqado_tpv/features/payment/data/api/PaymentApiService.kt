@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.data.api
 
+import com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor
 import com.jaac.avoqado_tpv.features.payment.data.dto.FastPaymentRequest
 import com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest
 import com.jaac.avoqado_tpv.features.payment.data.dto.PaymentResponse
@@ -11,6 +12,7 @@ import com.jaac.avoqado_tpv.features.payment.data.dto.SendWhatsAppReceiptRequest
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.Header
+import retrofit2.http.Headers
 import retrofit2.http.POST
 import retrofit2.http.Path
 
@@ -102,6 +104,7 @@ interface PaymentApiService {
      * @param request Datos del fast payment (amount, tip, card details)
      * @return Response con PaymentResponse o error HTTP
      */
+    @Headers("${PruebaDeOrigenInterceptor.REGISTRA_UN_COBRO}: 1")
     @POST("tpv/venues/{venueId}/fast")
     suspend fun recordFastPayment(
         @Path("venueId") venueId: String,
@@ -161,6 +164,7 @@ interface PaymentApiService {
      * @param request Datos del payment (amount, tip, card details)
      * @return Response con PaymentResponse o error HTTP
      */
+    @Headers("${PruebaDeOrigenInterceptor.REGISTRA_UN_COBRO}: 1")
     @POST("tpv/venues/{venueId}/orders/{orderId}")
     suspend fun recordOrderPayment(
         @Path("venueId") venueId: String,

@@ -1,17 +1,21 @@
 package com.jaac.avoqado_tpv.features.payment.data.api
 
 import com.google.gson.JsonObject
+import com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor
 import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.Headers
 import retrofit2.http.POST
 import retrofit2.http.Path
 
 /** Usa el Retrofit por defecto de ApiService, cuya base ya incluye /api/v1/. */
 interface VentaGuardadaApi {
+    @Headers("${PruebaDeOrigenInterceptor.REGISTRA_UN_COBRO}: 1")
     @POST("mobile/venues/{venueId}/orders")
     suspend fun crearOrden(@Path("venueId") venueId: String, @Body cuerpo: RequestBody): Response<JsonObject>
 
+    @Headers("${PruebaDeOrigenInterceptor.REGISTRA_UN_COBRO}: 1")
     @POST("mobile/venues/{venueId}/orders/{orderId}/pay")
     suspend fun pagar(
         @Path("venueId") venueId: String,

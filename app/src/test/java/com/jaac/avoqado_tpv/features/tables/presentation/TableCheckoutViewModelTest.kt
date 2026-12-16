@@ -4631,6 +4631,39 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun partes_lo_que_corrige_el_mesero_no_se_mueve_cuando_entra_la_tarjeta() = runTest {
+        // Codex r5 #1: la tarjeta de $100 se aprobó y todavía se registra; el mesero ve «Faltan por pagar 3» y lo baja él a 2.
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.alVolverAlFrente()
+        viewModel.setEqualParts(2)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("t1"))
+        val otraVez = createViewModel()
+
+        assertThat(otraVez.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(otraVez.state.value.equalParts).isEqualTo(2)
+        assertThat(otraVez.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_una_tarjeta_que_no_se_intento_no_se_confunde_con_la_de_otra_terminal() = runTest {
+        // Codex r5 #2: $600 entre 6, dos salen a pagar $200 con tarjeta y se arrepienten; otra terminal cobra $200 a una persona.
+        val viewModel = mesaEnPartes(personas = 6, falta = "600.00")
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.cobroConTarjetaNoSeIntento()
+        viewModel.alVolverAlFrente()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(6)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("400.00", pagoEnPartes("otra", importe = "200.00"))
+
+        assertEmpiezaDeCero(createViewModel(), falta = "400.00")
+    }
+
+    @Test
     fun partes_el_efectivo_de_un_boton_viejo_no_cobra_por_producto() = runTest {
         // Codex r3 #3: el botón decía «Efectivo $100» en partes y el mesero ya volvió a «Por producto», que también pide $100.
         val viewModel = mesaEnPartes(personas = 3, falta = "300.00")

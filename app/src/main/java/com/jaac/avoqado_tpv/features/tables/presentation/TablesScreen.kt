@@ -799,8 +799,9 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta.
-                    text = if (table.diceRestante) "${status.label()} · Restante" else status.label(),
+                    // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta. Sólo «Restante», como el plano:
+                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86.
+                    text = if (table.diceRestante) "Restante" else status.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

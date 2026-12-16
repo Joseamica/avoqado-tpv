@@ -798,13 +798,14 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = status.label(),
+                    // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta.
+                    text = if (table.diceRestante) "${status.label()} · Restante" else status.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (cuentas.isNotEmpty()) {
                     Text(
-                        text = conRestante(table.diceRestante, table.openChecksTotalDisplay),
+                        text = table.openChecksTotalDisplay,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )

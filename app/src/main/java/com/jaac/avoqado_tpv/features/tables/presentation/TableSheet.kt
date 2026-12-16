@@ -81,7 +81,8 @@ fun TableSheet(
     isOpening: Boolean = false,
     openError: String? = null,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
+    // Entera desde que abre: a media altura, en la PAX «Ver cuenta» quedaba escondido debajo de «Cobrar».
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val status = table.displayStatus()
 
@@ -339,9 +340,6 @@ private fun RenglonDelSaldo(etiqueta: String, monto: String, destacado: Boolean 
     }
 }
 
-/** «Restante $39.00» si hay un abono; si no, el importe solo, como siempre (hz:d9cc7052:D2). */
-internal fun conRestante(diceRestante: Boolean, importe: String): String = if (diceRestante) "Restante $importe" else importe
-
 /** La mesa con más de una cuenta abierta: un aviso con lo que debe la mesa entera y un renglón tocable por cuenta. */
 @Composable
 private fun MultipleChecksContent(
@@ -360,8 +358,8 @@ private fun MultipleChecksContent(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = conRestante(table.diceRestante, table.openChecksTotalDisplay),
-            style = MaterialTheme.typography.titleLarge,
+            text = if (table.diceRestante) "Restante ${table.openChecksTotalDisplay}" else table.openChecksTotalDisplay,
+            style = if (table.diceRestante) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -418,8 +416,16 @@ private fun CheckRow(cuenta: OpenCheckSummary, onClick: () -> Unit) {
             }
             Spacer(Modifier.width(Spacing.Space2))
             Column(horizontalAlignment = Alignment.End) {
+                // hz:d9cc7052:D2: en su propio renglón; junto al importe recortaba el nombre de quien atiende.
+                if (cuenta.diceRestante) {
+                    Text(
+                        text = "Restante",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = conRestante(cuenta.diceRestante, cuenta.porCobrarDisplay),
+                    text = cuenta.porCobrarDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )

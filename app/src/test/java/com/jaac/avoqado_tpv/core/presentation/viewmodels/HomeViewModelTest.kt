@@ -768,6 +768,15 @@ class HomeViewModelTest {
         assertThat(lines).contains(com.jaac.avoqado_tpv.core.printer.LeyendaIva.TEXTO)
     }
 
+    @Test fun `D3 el recibo remoto en la Nexgo dice el nombre de cada descuento`() = runTest(testDispatcher) {
+        val largo = "Descuento de empleados del corporativo"
+        val lines = remotePublicNexgoT11(receiptT11() + mapOf("serviceChargeAmount" to 1500, "receiptUrl" to "",
+            "discounts" to listOf(mapOf("name" to "Martes 2x1", "amount" to 500), mapOf("name" to largo, "amount" to 1500.0))), "success")
+        assertThat(lines).contains("Martes 2x1|-$5.00 MXN")
+        assertThat(lines.joinToString(" ")).contains("$largo -\$15.00 MXN")
+        assertThat(lines.none { it.startsWith("Descuento|") }).isTrue()
+    }
+
     @Test fun `T11 public Nexgo partial never subtracts whole order discount`() = runTest(testDispatcher) {
         val lines = remotePublicNexgoT11(receiptT11() + mapOf("total" to 5500, "serviceChargeAmount" to 1500, "receiptUrl" to ""), "success")
         assertThat(lines).containsAtLeast("Subtotal|$35.00 MXN", "Cargo|$15.00 MXN", "Propina|$5.00 MXN", "TOTAL|$55.00 MXN")

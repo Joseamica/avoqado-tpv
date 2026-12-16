@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.core.printer.ImpresoraAngelPay
 import com.jaac.avoqado_tpv.core.printer.LeyendaIva
 import com.jaac.avoqado_tpv.core.printer.TextoDelPie
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
+import com.jaac.avoqado_tpv.core.printer.TotalesDelCobro
 import com.jaac.avoqado_tpv.features.payment.domain.processor.UnifiedTransaction
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
@@ -95,6 +96,8 @@ class AngelPayTicketBuilder @Inject constructor() {
         ventaGuardadaSinConexion: Boolean = false,
         // hz:41d22374:D2: los bloques «Texto» del Diseño del ticket (`SecureStorage.textosDelPie`); null = nunca bajaron.
         textosDelPie: List<TextoDelPie>? = null,
+        // hz:eee2741e:D3: los nombres que suman `discountAmount`; null o si no cuadran = «Descuento» como siempre.
+        descuentos: List<com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre>? = null,
     ): PrintTicketRequest {
         val centerBold = PrintStyleRequest(
             alignment = PrintAlignmentRequest.CENTER,
@@ -222,9 +225,18 @@ class AngelPayTicketBuilder @Inject constructor() {
             // Un solo cálculo para PAX/Nexgo: bruto - descuento + cargo + propina = cobrado.
             add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,
                 left = "Subtotal", right = "${formatMoney(papel.subtotal)} MXN", style = normal))
-            if (papel.descuento > BigDecimal.ZERO) {
-                add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,
-                    left = "Descuento", right = "-${formatMoney(papel.descuento)} MXN", style = normal))
+            TotalesDelCobro.descuentosDelPapel(papel, descuentos).forEach { d ->
+                val importe = "-${formatMoney(d.monto)} MXN"
+                // Un nombre que no cabe junto a su importe va arriba, completo y sin cortar palabras, y el importe abajo a la derecha.
+                if (d.nombre.length + 1 + importe.length <= TextosDelPie.ANCHO_NEXGO) {
+                    add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS, left = d.nombre, right = importe, style = normal))
+                } else {
+                    TextosDelPie.partirPorPalabras(d.nombre, TextosDelPie.ANCHO_NEXGO).forEach {
+                        add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = it, style = normal))
+                    }
+                    add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = importe,
+                        style = PrintStyleRequest(alignment = PrintAlignmentRequest.RIGHT)))
+                }
             }
             if (papel.cargo > BigDecimal.ZERO) {
                 add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,

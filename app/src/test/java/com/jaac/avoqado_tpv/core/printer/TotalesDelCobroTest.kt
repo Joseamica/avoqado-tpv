@@ -157,4 +157,40 @@ class TotalesDelCobroTest {
             assertTrue("cargo invalido aceptado: $cargo", failure is IllegalArgumentException || failure is ArithmeticException)
         }
     }
+
+    // hz:eee2741e:D3
+    private fun nombres(vararg n: Pair<String, String>) =
+        n.map { (nombre, monto) -> com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre(nombre, d(monto)) }
+
+    private fun conNombres(vararg n: Pair<String, String>) =
+        TotalesDelCobro.renglonesPax(papel(total = "85.00", descuento = "35.00"), emptyList(), nombres(*n)).drop(1)
+
+    @Test
+    fun `D3 cada descuento sale con su nombre y su importe`() {
+        assertEquals(
+            listOf("Martes 2x1: -$15.00 MXN", "Cortesía: -$20.00 MXN"),
+            conNombres("Martes 2x1" to "15", "Cortesía" to "20").map { it.replace(Regex(" +"), " ") },
+        )
+    }
+
+    @Test
+    fun `D3 un nombre largo sale completo y el importe abajo, dentro del papel`() {
+        val renglones = conNombres("Descuento de empleados del corporativo" to "35")
+        assertEquals("Descuento de empleados del corporativo:", renglones.dropLast(1).joinToString(" "))
+        assertEquals("-$35.00 MXN", renglones.last().trim())
+        assertTrue("$renglones", renglones.all { it.length <= 32 })
+    }
+
+    @Test
+    fun `D3 si los nombres no suman lo que rebaja el papel o no se leen, dice Descuento`() {
+        for (n in listOf(nombres("Martes 2x1" to "15"), nombres("🎉" to "35"), nombres("A" to "45", "B" to "-10"), emptyList(), null)) {
+            val renglones = TotalesDelCobro.renglonesPax(papel(total = "85.00", descuento = "35.00"), emptyList(), n)
+            assertEquals("$n", listOf("Subtotal: $120.00 MXN", "Descuento: -$35.00 MXN"), renglones.map { it.replace(Regex(" +"), " ") })
+        }
+    }
+
+    @Test
+    fun `D3 un cobro parcial sigue sin renglon de descuento aunque vengan nombres`() {
+        assertEquals(1, TotalesDelCobro.renglonesPax(papel(total = "50.00", descuento = "35.00"), emptyList(), nombres("Martes 2x1" to "35")).size)
+    }
 }

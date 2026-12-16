@@ -684,6 +684,8 @@ private fun TableChip(
                 color = colores.letraChica,
                 textAlign = TextAlign.Center,
                 softWrap = false,
+                // El renglón se dibuja completo aunque mida un pixel más que su caja: el último dígito nunca sale mordido.
+                overflow = TextOverflow.Visible,
                 maxLines = 3,
             )
         }

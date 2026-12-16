@@ -126,6 +126,7 @@ class ColoresDeMesaCableadoTest {
         val codigo = funcion(plano, "TableChip")
         assertThat(codigo).contains("softWrap = false")
         assertThat(codigo).contains("fontSize = letraDeLaFicha(textoChico)")
+        assertThat(codigo).contains("overflow = TextOverflow.Visible")
         assertThat(codigo).contains("Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)")
         assertThat(codigo).contains(".padding(if (isMySession) 3.dp else 1.dp)")
     }

@@ -197,16 +197,16 @@ class TableOrderViewModel @Inject constructor(
      * sin cheque cargado todavía) siempre da `false` aquí — [TableOwnership.isLockedForMe]
      * exige `ownerId != null` — nunca bloquea antes de saber quién es el dueño.
      */
-    val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership, tableSession.active) { check, ownership, sesion ->
-        ownership.isLockedForMe(if (check != null) check.servedBy?.id else sesion?.waiterId)
+    val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
+        ownership.isLockedForMe(check?.servedBy?.id)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Piezas de la ronda que va en camino. Salir no la pierde: ya está en la cola ([TablesRepository.addItems]) y se manda sola. */
     private val _enCamino = MutableStateFlow(0)
 
     /** hz:403fe421:D6: cuántos productos se perderían al salir de la mesa; con alguno, la pantalla pregunta antes. Los de otro mesero (solo lectura) no los puede tirar. */
-    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _enCamino, readOnly) { lineas, enCamino, soloLectura ->
-        if (soloLectura) 0 else (lineas.sumOf { it.quantity } - enCamino).coerceAtLeast(0)
+    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _enCamino, _check, readOnly) { lineas, enCamino, _, _ ->
+        if (esDeOtroMesero()) 0 else (lineas.sumOf { it.quantity } - enCamino).coerceAtLeast(0)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     /**
@@ -396,6 +396,7 @@ class TableOrderViewModel @Inject constructor(
         }
         venueId?.let { vId ->
             viewModelScope.launch {
+                pasarLoGuardadoASuCuenta(vId) // sin esperar la calma de la cola: «Pagar» no se ve antes que lo capturado (Codex r4 #3)
                 // Con la foto de ahora: el acuse que llegue entre abrir la cuenta y empezar a observar viene en ella (Codex r3 #3).
                 saldoDeMesaSinRed.cambiosDeLaCola(vId, conLaDeAhora = true).collect { pasarLoGuardadoASuCuenta(vId) }
             }
@@ -711,6 +712,7 @@ class TableOrderViewModel @Inject constructor(
 
         _isSending.value = true
         _enCamino.value = lines.sumOf { it.quantity }
+        lineasEnCamino = lines
         // Puramente de presentación — ver KDoc de [_sendTakingLong]. Vive en
         // su propio job para poder cancelarlo en cuanto el envío termine
         // (éxito, encolado o error): si el envío fue rápido, este job nunca
@@ -782,6 +784,7 @@ class TableOrderViewModel @Inject constructor(
                 reassuranceJob.cancel()
                 _sendTakingLong.value = false
                 _enCamino.value = 0
+                lineasEnCamino = emptyList()
             }
         }
         // Sin red no hay petición que cortar, y su importe se anota justo después de guardarla (D86).
@@ -789,6 +792,7 @@ class TableOrderViewModel @Inject constructor(
     }
 
     private var envio: kotlinx.coroutines.Job? = null
+    private var lineasEnCamino: List<PendingRoundCart.Line> = emptyList()
 
     /**
      * hz:403fe421:D6 (Codex r2 #3): la apertura de una mesa sin red se pudo confirmar por un camino que no avisa a la pantalla (un
@@ -839,8 +843,21 @@ class TableOrderViewModel @Inject constructor(
     fun exitToFloor() {
         // La ronda en camino la termina la cola: si el SERVIDOR la rechaza, queda en «Acciones rechazadas» y no se pierde con la pantalla.
         envio?.cancel()
-        if (!readOnly.value) pendingCart.clear()
+        if (!esDeOtroMesero()) pendingCart.clear()
         tableSession.clear()
+    }
+
+    /**
+     * Lo capturado en la mesa de otro no se tira. Mientras carga la cuenta vale lo que dijo el plano (Codex r3 #2); sólo para esto:
+     * un plano atrasado no debe dejar en solo lectura a quien ya recibió la cuenta (Codex r4 #2).
+     */
+    private fun esDeOtroMesero(): Boolean =
+        readOnly.value || (_check.value == null && repository.ownership.value.isLockedForMe(tableSession.current()?.waiterId))
+
+    override fun onCleared() {
+        // La ronda en camino ya está en la cola. Se quita aquí mismo, no cuando termine de cancelarse el envío: si reabren la mesa antes,
+        // saldría «Por enviar» y se podría mandar otra vez (Codex r4 #4).
+        pendingCart.removeSent(lineasEnCamino)
     }
 
     // ══════════════════════════════════════════════════════════════════

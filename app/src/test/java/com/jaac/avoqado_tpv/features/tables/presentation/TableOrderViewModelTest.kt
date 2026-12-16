@@ -36,6 +36,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -2457,6 +2459,7 @@ class TableOrderViewModelTest {
 
         assertThat(vm.check.value).isNull()
         assertThat(vm.productosSinEnviar.value).isEqualTo(0)
+        assertThat(vm.readOnly.value).isFalse() // el plano pudo quedarse atrás: no bloquea a quien ya recibió la cuenta
         vm.exitToFloor()
 
         assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
@@ -2476,10 +2479,46 @@ class TableOrderViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
 
         val vm = createViewModel()
+
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe") // al abrir, sin esperar a la cola
+    }
+
+    @Test
+    fun D6_el_acuse_que_llega_con_la_cuenta_abierta_trae_lo_guardado() = runTest {
+        pendingCart.ensureOrder("local-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val vm = createViewModel()
+        assertThat(vm.pendingLines.value).isEmpty()
+
+        // Codex r3 #3: el acuse se guarda sin otro cambio en la cola; la primera foto ya lo trae.
+        coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } returns listOf(
+            SyncIntentEntity(
+                id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_ACKED,
+                payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""", resultJson = """{"orderId":"orden-1"}""",
+            ),
+        )
         advanceTimeBy(CALMA_DE_LA_COLA_MS + 1)
         runCurrent()
 
         assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+    }
+
+    @Test
+    fun D6_al_cerrarse_la_pantalla_la_ronda_en_camino_sale_del_carrito_en_ese_momento() = runTest {
+        // Codex r4 #4: la escritura local puede tardar y no se deja cancelar; reabrir la mesa no debe ofrecer «Enviar ronda» otra vez.
+        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } coAnswers {
+            withContext(NonCancellable) { CompletableDeferred<Result<OrderDetail>>().await() }
+        }
+        val pantalla = androidx.lifecycle.ViewModelStore()
+        val vm = mesaConDosCafes().also { pantalla.put("cuenta", it) }
+        vm.sendRound()
+        assertThat(pendingCart.lines.value).isNotEmpty()
+
+        pantalla.clear()
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isFalse()
     }
 
     // endregion

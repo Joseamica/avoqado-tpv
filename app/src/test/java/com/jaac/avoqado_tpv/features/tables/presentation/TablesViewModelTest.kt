@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
@@ -1329,6 +1330,19 @@ class TablesViewModelTest {
 
         assertThat(vm.sePuedeCobrar(conAbono)).isFalse()
         assertThat(vm.sePuedeCobrar(conAbono.copy(id = "otra"))).isTrue()
+    }
+
+    @Test
+    fun D6_un_rechazo_guardado_con_el_plano_ya_en_pantalla_tambien_se_avisa() = runTest {
+        val vm = createViewModel()
+        assertThat(vm.uiState.value.quarantineCount).isEqualTo(0)
+        coEvery { syncOutbox.rejectedIntents(venueId) } returns listOf(
+            SyncOutbox.RejectedIntent(id = "r1", type = SyncIntentTypes.ADD_ITEMS, errorCode = null, message = "Se vende por peso", createdAt = 0L),
+        )
+
+        cambiosDeLaCola.emit(Unit)
+
+        assertThat(vm.uiState.value.quarantineCount).isEqualTo(1)
     }
 
     @Test

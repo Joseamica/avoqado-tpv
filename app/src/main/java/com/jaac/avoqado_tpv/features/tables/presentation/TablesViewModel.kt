@@ -257,6 +257,10 @@ class TablesViewModel @Inject constructor(
         }
         listenToSocketEvents()
         recargarAlVolverElServidor()
+        // Un rechazo que se guarda con el plano ya en pantalla también prende «Acciones rechazadas» (hz:403fe421:D6, Codex r4 #1).
+        deviceInfoManager.getVenueId()?.let { venueId ->
+            viewModelScope.launch { saldoDeMesaSinRed.cambiosDeLaCola(venueId).collect { refreshQuarantineCount(venueId) } }
+        }
     }
 
     /**

@@ -203,6 +203,11 @@ class TotalesDelCobroTest {
         val nota = TotalesDelCobro.renglonesDeNota("1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía)")
         assertEquals("(1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía))", nota.joinToString(" ") { it.trim() })
         assertEquals(true, nota.all { it.length <= TextosDelPie.ANCHO })
+        // Como lo manda el POS nuevo: cada pieza en su renglón; y «—» sigue como lo escribió el negocio.
+        assertEquals(
+            listOf("      (1x Hamburguesa", "      2x Papas — chicas)"),
+            TotalesDelCobro.renglonesDeNota("1x Hamburguesa\n       2x Papas — chicas"),
+        )
         assertEquals(listOf("2     Pizza              $360.00"), TotalesDelCobro.renglonesDelProducto("2", "Pizza", "$360.00"))
     }
 }

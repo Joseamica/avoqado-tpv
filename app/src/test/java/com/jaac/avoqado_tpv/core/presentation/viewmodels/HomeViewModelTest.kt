@@ -782,6 +782,10 @@ class HomeViewModelTest {
         val lines = remotePublicNexgoT11(receiptT11() + mapOf("receiptUrl" to "", "items" to listOf(mapOf("name" to "Paquete Desayuno Familiar",
             "quantity" to 1, "unitPrice" to 12000, "totalPrice" to 12000, "note" to piezas))), "success")
         assertThat(lines.joinToString(" ")).contains("1 x Paquete Desayuno Familiar \$120.00 MXN $piezas")
+        val porRenglon = remotePublicNexgoT11(receiptT11() + mapOf("receiptUrl" to "", "items" to listOf(mapOf("name" to "Té negro — Vainilla de Veracruz",
+            "quantity" to 1, "unitPrice" to 12000, "totalPrice" to 12000, "note" to "1x Pan\n       2x Papas"))), "success")
+        assertThat(porRenglon).containsAtLeast("1x Pan", "2x Papas").inOrder()
+        assertThat(porRenglon.joinToString(" ")).contains("Té negro — Vainilla de Veracruz")
     }
 
     @Test fun `T11 public Nexgo partial never subtracts whole order discount`() = runTest(testDispatcher) {

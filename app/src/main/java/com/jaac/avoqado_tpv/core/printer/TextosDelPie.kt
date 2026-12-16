@@ -87,6 +87,12 @@ object TextosDelPie {
     /** Un texto suelto (p. ej. el régimen fiscal, hz:41d22374:D3), saneado y partido por palabras a [ancho]. */
     fun partirPorPalabras(texto: String, ancho: Int): List<String> = partir(sanear(texto), ancho)
 
+    /**
+     * El nombre o la nota de un producto, por palabras y con SUS letras: aquí «—» no se vuelve «?», porque siempre se han impreso como los
+     * escribió el negocio. Respeta los saltos de línea: el POS manda cada pieza de un paquete en su renglón.
+     */
+    fun partirComoVino(texto: String, ancho: Int): List<String> = texto.trim().lines().flatMap { partir(it, ancho) }
+
     /** Para la PAX, que alinea con espacios en letra de ancho fijo. */
     fun acomodar(renglon: String, alineacion: Alineacion, ancho: Int = ANCHO): String = when (alineacion) {
         Alineacion.IZQUIERDA -> renglon

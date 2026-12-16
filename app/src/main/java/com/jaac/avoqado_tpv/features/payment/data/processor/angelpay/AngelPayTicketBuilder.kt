@@ -218,7 +218,7 @@ class AngelPayTicketBuilder @Inject constructor() {
                     add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = "  ${modifier.name}", style = normal))
                 }
                 item.notes?.takeIf { it.isNotBlank() }?.let { note ->
-                    TextosDelPie.partirPorPalabras(note, TextosDelPie.ANCHO_NEXGO).forEach {
+                    TextosDelPie.partirComoVino(note, TextosDelPie.ANCHO_NEXGO).forEach {
                         add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = it, style = normal))
                     }
                 }
@@ -634,7 +634,7 @@ class AngelPayTicketBuilder @Inject constructor() {
             add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS, left = nombre, right = importe, style = estilo))
             return
         }
-        TextosDelPie.partirPorPalabras(nombre, TextosDelPie.ANCHO_NEXGO).forEach {
+        TextosDelPie.partirComoVino(nombre, TextosDelPie.ANCHO_NEXGO).forEach {
             add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = it, style = estilo))
         }
         add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = importe, style = PrintStyleRequest(alignment = PrintAlignmentRequest.RIGHT)))

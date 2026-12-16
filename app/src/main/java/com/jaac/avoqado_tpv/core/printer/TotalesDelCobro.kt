@@ -32,7 +32,7 @@ object TotalesDelCobro {
      */
     fun descuentosDelPapel(p: Papel, nombres: List<DescuentoConNombre>?): List<DescuentoConNombre> {
         if (p.descuento <= BigDecimal.ZERO) return emptyList()
-        val limpios = nombres.orEmpty().map { it.copy(nombre = TextosDelPie.partirPorPalabras(it.nombre, Int.MAX_VALUE).first()) }
+        val limpios = nombres.orEmpty().map { it.copy(nombre = TextosDelPie.partirComoVino(it.nombre, Int.MAX_VALUE).joinToString(" ")) }
         val sirven = limpios.isNotEmpty() && limpios.all { d -> d.nombre.any(Char::isLetterOrDigit) && d.monto > BigDecimal.ZERO } &&
             limpios.fold(BigDecimal.ZERO) { s, d -> s + d.monto }.compareTo(p.descuento) == 0
         return if (sirven) limpios else listOf(DescuentoConNombre("Descuento", p.descuento))
@@ -45,7 +45,7 @@ object TotalesDelCobro {
             val importe = "-$${formato(d.monto)} MXN"
             // Un nombre que no cabe junto a su importe va arriba, completo, y el importe abajo a la derecha (como el ticket de las apps).
             if (d.nombre.length + 2 + importe.length <= ANCHO) add(renglon("${d.nombre}:", importe))
-            else addAll(TextosDelPie.partirPorPalabras("${d.nombre}:", ANCHO) + importe.padStart(ANCHO))
+            else addAll(TextosDelPie.partirComoVino("${d.nombre}:", ANCHO) + importe.padStart(ANCHO))
         }
         if (p.cargo > BigDecimal.ZERO) add(renglon("Cargo:", "$${formato(p.cargo)} MXN"))
         addAll(leyenda)
@@ -54,12 +54,12 @@ object TotalesDelCobro {
 
     /** «CANT DESCRIPCION IMPORTE» de la PAX. El nombre que no cabe en su columna sigue abajo: dos paquetes parecidos no se confunden. */
     fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> =
-        TextosDelPie.partirPorPalabras(nombre, 16).mapIndexed { i, parte ->
+        TextosDelPie.partirComoVino(nombre, 16).mapIndexed { i, parte ->
             if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(16, ' ') + importe.padStart(10, ' ') else " ".repeat(6) + parte
         }
 
     /** La nota del producto (ahí vienen las piezas de un paquete): por palabras, porque la PAX corta sin avisar lo que pasa del renglón. */
-    fun renglonesDeNota(nota: String): List<String> = TextosDelPie.partirPorPalabras("($nota)", ANCHO - 6).map { " ".repeat(6) + it }
+    fun renglonesDeNota(nota: String): List<String> = TextosDelPie.partirComoVino("(${nota.trim()})", ANCHO - 6).map { " ".repeat(6) + it }
 
     private fun renglon(etiqueta: String, importe: String) = etiqueta.padEnd((ANCHO - importe.length).coerceAtLeast(etiqueta.length + 1), ' ') + importe
 

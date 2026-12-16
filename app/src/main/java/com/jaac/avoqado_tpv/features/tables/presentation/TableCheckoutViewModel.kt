@@ -472,10 +472,18 @@ class TableCheckoutViewModel @Inject constructor(
     private var relectura: kotlinx.coroutines.Job? = null
 
     /**
-     * hz:80ad6cb1:D2 (Codex c-r4 #7): las lecturas que dispara un cambio de la cola (también de otra mesa). «Tarjeta» las cancela al
-     * tocarse: lee la cuenta ella misma, y no se queda los 20 s esperando turno detrás de una que se colgó con la red lenta.
+     * Todas las lecturas de la cuenta de [cargar], en camino o formadas en la [fila]. Los botones de cobrar sólo se prenden cuando ninguna
+     * hace falta, y cada cobro lee la cuenta él mismo: al tocarlos se cancelan ([soltarLecturas]). Así el efectivo no espera para
+     * guardarse detrás de una que se colgó con la red lenta (D49; hz:80ad6cb1:D2 Codex c-r4 #7; hz:d9cc7052:D2 Codex r3 #1, r4 y r5).
      */
-    private val lecturasDeFondo = kotlinx.coroutines.SupervisorJob(viewModelScope.coroutineContext[kotlinx.coroutines.Job])
+    private val lecturas = kotlinx.coroutines.SupervisorJob(viewModelScope.coroutineContext[kotlinx.coroutines.Job])
+
+    /** Lo primero de todo toque que cobra. `true` = había una lectura viva: se vuelve a pedir al terminar. */
+    private fun soltarLecturas(): Boolean {
+        val habia = lecturas.children.any { it.isActive }
+        lecturas.children.forEach { it.cancel() }
+        return habia
+    }
 
     /** D86 (Codex r4): sólo el cálculo más nuevo del saldo sin red se aplica. */
     private var calculosDeSaldo = 0L
@@ -578,12 +586,8 @@ class TableCheckoutViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server — mismo criterio que `TableOrderViewModel.loadCheck`. */
     fun loadCheck() = cargar(reproducir = true)
 
-    /**
-     * D86 (Codex r8 R1): con [reproducir] en `false` sólo lee, sin reproducir la cola (la del aviso de la cola).
-     * hz:d9cc7052:D2 (Codex r4): con [siTodaviaHaceFalta], al tocarle su turno en la [fila] se quita si otra lectura ya desbloqueó la
-     * cuenta: si no, el efectivo se formaba detrás de una que ya no servía (con red mala, hasta 25 s antes de guardarse).
-     */
-    private fun cargar(reproducir: Boolean, siTodaviaHaceFalta: Boolean = false) {
+    /** D86 (Codex r8 R1): con [reproducir] en `false` sólo lee, sin reproducir la cola (la del aviso de la cola). */
+    private fun cargar(reproducir: Boolean) {
         val session = tableSession.current() ?: return
         if (session.isProvisional) {
             // La orden aún no existe en el server — nada que cargar todavía.
@@ -601,25 +605,27 @@ class TableCheckoutViewModel @Inject constructor(
         val confirmaElSaldo = alFrenteDesdeLaEntrega
         // D49 (Codex r2 #3): una lectura de una sesión que el cajero ya dejó no escribe en la que quedó activa.
         val epocaDeLaLectura = tableSession.epoch
-        viewModelScope.launch(if (reproducir) kotlin.coroutines.EmptyCoroutineContext else lecturasDeFondo) {
+        viewModelScope.launch(lecturas) {
             // D9 (encargo 49276c): tras una tarjeta, la lectura que sale con la pantalla ya de vuelta dice «Revisando…» desde
             // que se pide, aunque espere turno en la fila detrás de otra lectura (D86); no «No se pudo confirmar».
             if (confirmaElSaldo) _state.update { it.copy(revisandoSaldo = it.revisandoSaldo || it.saldoPorConfirmar) }
             // D86 (Codex r5): leer la cuenta, calcular el saldo y cobrar van EN FILA, nunca a la vez.
             fila.withLock {
-            if (siTodaviaHaceFalta && _state.value.run { efectivoBloqueadoPor == null && !saldoPorConfirmar }) return@launch
             // D86 (Codex r2 #1): sólo la lectura más nueva, y sólo si ningún cobro empezó mientras viajaba, cambia el saldo.
             val miLectura = ++lecturasIniciadas
             val cobrosAlSalir = cobrosIniciados
             _state.update { it.copy(isLoading = it.check == null && relecturasSeguidas == 0) }
             if (reproducir) {
-                try {
-                    tableSyncCoordinator.replay(vId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.w(e, "⚠️ [TableCheckout] replay() del outbox falló antes de cargar la cuenta")
-                }
+                // Aparte: un cobro cancela la lectura que espera aquí, no la subida que ya va en camino (tiene su propio candado).
+                viewModelScope.launch {
+                    try {
+                        tableSyncCoordinator.replay(vId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "⚠️ [TableCheckout] replay() del outbox falló antes de cargar la cuenta")
+                    }
+                }.join()
             }
 
             // D86 (Codex r0 #1, r1 #3): lo que esta terminal todavía no sube de esta cuenta no está en el saldo que lee el
@@ -818,9 +824,7 @@ class TableCheckoutViewModel @Inject constructor(
             }
             releerAlTerminarElCobro -> {
                 releerAlTerminarElCobro = false
-                // hz:d9cc7052:D2 (Codex r4): de fondo, para que la siguiente parte en efectivo la pueda cancelar. Lo que siga sin subir lo
-                // reproduce la relectura que programa.
-                cargar(reproducir = false)
+                loadCheck()
             }
         }
     }
@@ -854,7 +858,7 @@ class TableCheckoutViewModel @Inject constructor(
             kotlinx.coroutines.delay(RELECTURA_MS)
             relectura = null
             val s = _state.value
-            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) cargar(reproducir = true, siTodaviaHaceFalta = true)
+            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) loadCheck()
         }
     }
 
@@ -1105,7 +1109,7 @@ class TableCheckoutViewModel @Inject constructor(
     /** D86: «Reintentar» de la pantalla: vuelve a leer y rearma las relecturas automáticas. */
     fun reintentar() {
         relecturasSeguidas = 0
-        cargar(reproducir = true, siTodaviaHaceFalta = true)
+        loadCheck()
     }
 
     fun onConnectivityChanged(online: Boolean) {
@@ -1230,8 +1234,7 @@ class TableCheckoutViewModel @Inject constructor(
             val alTocar = buildPaymentPayload(amount)
             val importeAlTocar = chargeableAmount(s)
             // Codex c-r4 #7: si la tarjeta no sale, la lectura que se canceló se vuelve a pedir (su cambio de la cola sigue ahí).
-            cancelo = lecturasDeFondo.children.any { it.isActive }
-            lecturasDeFondo.children.forEach { it.cancel() }
+            cancelo = soltarLecturas()
             // Codex c-plan-b #6: el tope cuenta desde el toque, también la espera de turno detrás de otra lectura de la cuenta.
             val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
                 fila.withLock { solicitud = revisarLaTarjeta(vId, session, restanteMostrado, epocaAlTocar, alTocar, importeAlTocar) }
@@ -1351,7 +1354,7 @@ class TableCheckoutViewModel @Inject constructor(
         val session = tableSession.current()
         val vId = venueId
         if (entregada == null || session == null || vId == null || tableSession.epoch != entregada.epoca) return regresar(SALISTE_DE_LA_CUENTA)
-        lecturasDeFondo.children.forEach { it.cancel() }
+        soltarLecturas()
         var noSale: NoSale? = null
         val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
             fila.withLock {
@@ -1483,6 +1486,7 @@ class TableCheckoutViewModel @Inject constructor(
         // D49 (Codex r2 #2): el botón se dibujó con el saldo de SU pantalla; si una lectura ya lo cambió, no se cobra con el importe
         // viejo, sea mayor o menor (un segundo toque antes de repintar cobraba $25 sobre una cuenta que ya debía $75).
         if (botonViejo(restanteDeLaPantalla)) return
+        if (soltarLecturas()) releerAlTerminarElCobro = true
         // hz:f0b1dac7:D1 (founder «A», 11-dic): el cierre en $0.00 va en vivo al SERVIDOR, nunca por la cola.
         if (cierreEnCero) {
             cerrarEnCeroEnVivo(vId, session, tableSession.epoch, cuentaDeLaPantalla)
@@ -1500,10 +1504,6 @@ class TableCheckoutViewModel @Inject constructor(
         // D49 (Codex r1 #2): la sesión que se cobra; si el cajero sale mientras se relee la cuenta, no se cobra.
         val epocaAlTocar = tableSession.epoch
 
-        // hz:d9cc7052:D2 (Codex r3 #1): el efectivo no espera su turno detrás de una relectura de fondo (con red mala, hasta 25 s antes de
-        // guardarse): se cancela, como con «Tarjeta», y se vuelve a pedir al terminar.
-        if (lecturasDeFondo.children.any { it.isActive }) releerAlTerminarElCobro = true
-        lecturasDeFondo.children.forEach { it.cancel() }
         _state.update { it.copy(isProcessingCash = true, errorMessage = null, avisoDelCobro = null) }
         cobrosIniciados++
         viewModelScope.launch {

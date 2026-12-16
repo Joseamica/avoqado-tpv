@@ -2444,10 +2444,11 @@ class TableCheckoutViewModelTest {
         viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
         viewModel.setCustomAmountInput("40")
         viewModel.payCash(viewModel.chargeableAmount())
-        // Leer y cobrar van en fila (r5): el cobro espera a que termine la lectura en curso.
-        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        // hz:d9cc7052:D2 (Codex r5): el cobro cancela la lectura en curso, no la espera (D49), y se vuelve a leer al terminar.
+        coVerify(exactly = 1) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
 
-        lenta.complete(Unit) // llega la lectura vieja ($100): se tira, cobra, y se vuelve a leer
+        lenta.complete(Unit) // llega la lectura vieja ($100): no vuelve a ofrecer lo cobrado
 
         coVerify(exactly = 1) { repository.payCash(any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
@@ -4373,6 +4374,74 @@ class TableCheckoutViewModelTest {
         viewModel.payCash(BigDecimal("60.00"), restanteDeLaPantalla = BigDecimal("60.00"))
 
         coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("60.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex r5, la regla completa: con los botones prendidos, el toque que cobra cancela CUALQUIER lectura de la cuenta, venga de donde
+     * venga (aviso, reintento, la que sigue a un rechazo). Aquí, una que también sube la cola y nunca contesta.
+     */
+    private fun conUnaLecturaColgada(cuenta: Result<OrderDetail>): TableCheckoutViewModel {
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (++lecturas == 2) nunca.await() else cuenta }
+        val viewModel = createViewModel()
+        viewModel.loadCheck()
+        assertThat(lecturas).isEqualTo(2)
+        return viewModel
+    }
+
+    @Test
+    fun D2b3_r5_el_efectivo_no_espera_detras_de_ninguna_lectura() = runTest {
+        abrirCobrar()
+        cobroEnEfectivoOk()
+        val viewModel = conUnaLecturaColgada(cuentaDe(null))
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r5_la_tarjeta_no_espera_detras_de_ninguna_lectura() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val viewModel = conUnaLecturaColgada(cuentaD2())
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r5_cerrar_en_cero_no_espera_detras_de_ninguna_lectura() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any(), any()) } returns cierreRegistrado()
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val viewModel = conUnaLecturaColgada(regaladaCon("item-1"))
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r5_cancelar_la_lectura_no_corta_la_subida_de_la_cola() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        val sube = CompletableDeferred<Unit>()
+        var termino = false
+        coEvery { tableSyncCoordinator.replay(any()) } coAnswers { sube.await(); termino = true }
+        viewModel.loadCheck()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+
+        sube.complete(Unit)
+        assertThat(termino).isTrue()
         viewModel.viewModelScope.cancel()
     }
 

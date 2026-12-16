@@ -4301,6 +4301,8 @@ class TableCheckoutViewModelTest {
         testScheduler.advanceTimeBy(RELECTURA_MS + 1)
         assertThat(viewModel.state.value.check).isNotNull()
         assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        // Codex r6 #1: los reintentos sólo leen (suben al abrir y al volver el SERVIDOR): la subida de otra mesa retenía el recibo.
+        coVerify(exactly = 2) { tableSyncCoordinator.replay(venueId) }
         viewModel.viewModelScope.cancel()
     }
 

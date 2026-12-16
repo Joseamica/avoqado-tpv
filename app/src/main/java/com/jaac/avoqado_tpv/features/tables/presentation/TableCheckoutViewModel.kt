@@ -858,7 +858,8 @@ class TableCheckoutViewModel @Inject constructor(
             kotlinx.coroutines.delay(RELECTURA_MS)
             relectura = null
             val s = _state.value
-            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) loadCheck()
+            // hz:d9cc7052:D2 (Codex r6 #1): sin nada propio por subir sólo lee; la subida de otra mesa retenía el recibo del efectivo.
+            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) cargar(reproducir = s.pendienteSinSubir != null)
         }
     }
 

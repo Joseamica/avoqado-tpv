@@ -22,12 +22,13 @@ data class EsperaDeMesa(val minutos: Int, val nivel: NivelDeEspera) {
 /** Con qué minutos y con qué hora se pinta el plano. [ajuste] `null` = SERVIDOR viejo: se ve el tiempo, sin naranja ni rojo. */
 data class TiempoEnMesa(
     val ajuste: TableTimeColors? = null,
-    /** Qué hora tenía el SERVIDOR cuando se encendió esta terminal. Con [horaMs] avanza sola: cambiarle la hora al aparato no mueve los colores. */
-    val encendidaEnMs: Long = System.currentTimeMillis() - SystemClock.elapsedRealtime(),
-    /** El turno de la petición que lo trajo: una respuesta pedida antes y que llega después no lo reemplaza. */
+    /** El turno de la petición que trajo [ajuste]: una respuesta pedida antes y que llega después no lo reemplaza. */
     val turno: Long = 0L,
+    /** Qué hora tenía el SERVIDOR cuando se encendió esta terminal: así avanza sola y cambiarle la hora al aparato no mueve los colores. */
+    val encendidaEnMs: Long? = null,
 ) {
-    fun horaMs(): Long = encendidaEnMs + SystemClock.elapsedRealtime()
+    /** La hora del SERVIDOR; la de la terminal sólo si ninguna respuesta la ha traído. */
+    fun horaMs(): Long = encendidaEnMs?.let { it + SystemClock.elapsedRealtime() } ?: System.currentTimeMillis()
 }
 
 /** Lo que lleva la cuenta abierta MÁS VIEJA de la mesa a las [horaMs]. `null` = sin cuenta o sin una hora legible. Límites inclusivos. */

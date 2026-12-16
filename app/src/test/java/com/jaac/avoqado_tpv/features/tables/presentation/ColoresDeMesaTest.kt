@@ -73,6 +73,19 @@ class ColoresDeMesaTest {
     }
 }
 
+class LetraDeLaFichaTest {
+    /** Codex b4 r2 #2: un importe largo se achica; nunca se corta ni empuja el tiempo fuera de la ficha. */
+    @Test
+    fun `la letra se achica con el renglon mas largo`() {
+        assertThat(letraDeLaFicha("$30.00\n12 min").value).isEqualTo(10f)
+        assertThat(letraDeLaFicha("Restante\n$9,999.99\n1 h 35").value).isEqualTo(10f)
+        listOf("$12,000.00", "Restante\n$123,456.78\n1 h 35", "$1,234,567.89").forEach { texto ->
+            val masLargo = texto.lines().maxOf { it.length }
+            assertWithMessage(texto).that(letraDeLaFicha(texto).value * masLargo).isWithin(0.01f).of(90f)
+        }
+    }
+}
+
 /** El cableado, que aquí no se puede ejecutar (`createComposeRule` sólo está en `androidTest`): se lee la fuente. */
 class ColoresDeMesaCableadoTest {
     private val carpeta = "src/main/java/com/jaac/avoqado_tpv/features/tables/presentation"
@@ -112,6 +125,7 @@ class ColoresDeMesaCableadoTest {
         assertThat(funcion(plano, "TableFloorCanvas")).contains("fontScale = minOf(density.fontScale, chipSize / 56.dp)")
         val codigo = funcion(plano, "TableChip")
         assertThat(codigo).contains("softWrap = false")
+        assertThat(codigo).contains("fontSize = letraDeLaFicha(textoChico)")
         assertThat(codigo).contains("Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)")
         assertThat(codigo).contains(".padding(if (isMySession) 3.dp else 1.dp)")
     }

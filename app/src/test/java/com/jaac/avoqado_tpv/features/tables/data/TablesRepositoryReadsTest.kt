@@ -185,6 +185,43 @@ class TablesRepositoryReadsTest {
         assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(apagados)
     }
 
+    /** Codex b4 r2 #1: una respuesta más nueva que NO trae los minutos no descarta a la que sí los trae y viene en camino. */
+    @Test
+    fun D2_una_respuesta_sin_los_minutos_no_descarta_a_la_que_si_los_trae() = runTest {
+        val viejos = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        val apagados = TableTimeColors(enabled = false, orangeMinutes = 30, redMinutes = 60)
+        val laSegunda = CompletableDeferred<Response<TablesResponse>>()
+        coEvery { api.getTables(venueId) } returns conColores(viejos) coAndThen { laSegunda.await() } andThen conColores(null)
+        repo.getTables(venueId)
+
+        val lenta = launch { repo.getTables(venueId) }
+        runCurrent()
+        repo.getTables(venueId)
+        laSegunda.complete(conColores(apagados))
+        lenta.join()
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(apagados)
+    }
+
+    /** Codex b4 r2 #3: la espera de la red sólo atrasa la hora de una respuesta; una que tardó 10 s no regresa una mesa de 45 a 44 minutos. */
+    @Test
+    fun D2_una_respuesta_lenta_no_regresa_el_tiempo() = runTest {
+        mockkStatic(SystemClock::class)
+        try {
+            coEvery { api.getTables(venueId) } returns conColores(null, "Wed, 16 Dec 2026 19:00:00 GMT") andThen
+                conColores(null, "Wed, 16 Dec 2026 19:00:05 GMT")
+            every { SystemClock.elapsedRealtime() } returns 500_000L
+            repo.getTables(venueId)
+
+            every { SystemClock.elapsedRealtime() } returns 515_000L
+            repo.getTables(venueId)
+
+            assertThat(repo.tiempoEnMesa.value.horaMs()).isEqualTo(Instant.parse("2026-12-16T19:00:15Z").toEpochMilli())
+        } finally {
+            unmockkStatic(SystemClock::class)
+        }
+    }
+
     // endregion
 
     // region — getFloorElements

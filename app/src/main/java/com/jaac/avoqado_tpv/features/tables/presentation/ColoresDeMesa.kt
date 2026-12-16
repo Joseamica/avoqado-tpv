@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoColors
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
@@ -43,3 +45,6 @@ internal fun coloresDeMesa(status: TableDisplayStatus, nivel: NivelDeEspera, esq
 @Composable
 internal fun coloresDeMesa(status: TableDisplayStatus, nivel: NivelDeEspera?): ColoresDeMesa =
     coloresDeMesa(status, nivel ?: NivelDeEspera.NORMAL, MaterialTheme.colorScheme, MaterialTheme.avoqadoColors)
+
+/** La letra chica de una ficha del plano: en la más angosta caben 9 letras de 10 sp; un renglón más largo («$12,000.00») se achica, no se corta. */
+internal fun letraDeLaFicha(texto: String): TextUnit = (90f / texto.lines().maxOf { it.length }.coerceAtLeast(9)).sp

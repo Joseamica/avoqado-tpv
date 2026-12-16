@@ -677,9 +677,10 @@ private fun TableChip(
                 status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.porCobrarDisplay
                 else -> "${table.capacity}p"
             }
+            val textoChico = listOfNotNull(importe, espera?.texto).joinToString("\n")
             Text(
-                text = listOfNotNull(importe, espera?.texto).joinToString("\n"),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp),
+                text = textoChico,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = letraDeLaFicha(textoChico), lineHeight = 11.sp),
                 color = colores.letraChica,
                 textAlign = TextAlign.Center,
                 softWrap = false,

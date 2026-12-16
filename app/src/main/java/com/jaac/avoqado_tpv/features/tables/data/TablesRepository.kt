@@ -177,10 +177,16 @@ class TablesRepository @Inject constructor(
         val body = response.body()
         val data = body?.data
         if (response.isSuccessful && data != null) {
+            val ajuste = body.settings?.tableTimeColors
             val encendidaEnMs = response.headers().getDate("Date")?.let { it.time - SystemClock.elapsedRealtime() }
             _tiempoEnMesa.update { ultimo ->
-                if (turno < ultimo.turno) return@update ultimo
-                TiempoEnMesa(body.settings?.tableTimeColors ?: ultimo.ajuste, encendidaEnMs ?: ultimo.encendidaEnMs, turno)
+                val esElMasNuevo = ajuste != null && turno > ultimo.turno
+                TiempoEnMesa(
+                    ajuste = if (esElMasNuevo) ajuste else ultimo.ajuste,
+                    turno = if (esElMasNuevo) turno else ultimo.turno,
+                    // La espera de la red sólo puede atrasar esta hora: la más adelantada es la buena, y una mesa nunca regresa de color.
+                    encendidaEnMs = listOfNotNull(encendidaEnMs, ultimo.encendidaEnMs).maxOrNull(),
+                )
             }
             // Side-effect deliberado: cada refresco del plano es también la
             // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni

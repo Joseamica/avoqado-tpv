@@ -75,7 +75,7 @@ fun SerializedInventoryScreen(
     val labels = viewModel.labels
 
     // Use configured labels or defaults
-    val itemLabel = labels?.item ?: "Artículo"
+    val itemLabel = labels?.item ?: "Producto"
     // Simple pluralization: add 's' for Spanish (SIM → SIMs, Pieza → Piezas)
     val itemLabelPlural = if (itemLabel.endsWith("s")) itemLabel else "${itemLabel}s"
     val barcodeLabel = labels?.barcode ?: "Código"

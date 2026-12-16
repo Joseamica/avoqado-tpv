@@ -79,7 +79,7 @@ fun SerializedSaleScreen(
     val labels = viewModel.labels
 
     // Use configured labels or defaults
-    val itemLabel = labels?.item ?: "Artículo"
+    val itemLabel = labels?.item ?: "Producto"
     val barcodeLabel = labels?.barcode ?: "Código"
 
     // Scanner input state (for physical scanner)

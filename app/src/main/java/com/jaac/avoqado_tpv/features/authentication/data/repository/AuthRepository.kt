@@ -204,7 +204,7 @@ class AuthRepository @Inject constructor(
                 // Fallback messages if backend doesn't provide one
                 val fallbackMessage = when (response.code()) {
                     401 -> "PIN incorrecto. Intenta de nuevo."
-                    404 -> "Usuario no encontrado en este venue."
+                    404 -> "Usuario no encontrado en esta sucursal."
                     429 -> {
                         Timber.w("⚠️ Rate limit exceeded (429) - Backend should have higher limits in DEV")
                         "Demasiados intentos. Por favor espera un momento e intenta nuevamente.\n\n" +

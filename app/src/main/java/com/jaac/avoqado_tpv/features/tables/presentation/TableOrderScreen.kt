@@ -750,7 +750,7 @@ private fun QueuedLineRow(line: PendingRoundCart.Line) {
 @Composable
 private fun SentItemRow(item: OrderDetailItem) {
     LineRowCard(
-        name = item.productName ?: "Artículo",
+        name = item.productName ?: "Producto",
         quantity = item.quantity,
         total = item.total,
         modifiersLabel = etiquetaDeExtrasEnviados(item.modifiers),

@@ -98,7 +98,7 @@ private fun numberOnlyMessage(row: ProofOfSaleQueueEntity): String = when {
     !canDiscardCapture(row) -> "Se subirá solo"
     row.outcome == "SALE_ALREADY_APPROVED" -> "La venta ya estaba aprobada; este número no se guardó"
     row.outcome == "SALE_REJECTED" -> "La venta fue rechazada; este número no se guardó"
-    row.outcome == "NUMBER_DISABLED" -> "El número no se guardó: esta función está apagada para tu organización"
+    row.outcome == "NUMBER_DISABLED" -> "El número no se guardó: esta función está apagada para tu negocio"
     else -> "No se pudo guardar el número: corrígelo de nuevo" // PERMANENT
 }
 

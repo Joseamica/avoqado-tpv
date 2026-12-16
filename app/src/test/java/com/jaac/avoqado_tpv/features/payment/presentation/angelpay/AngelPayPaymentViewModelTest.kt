@@ -3155,7 +3155,7 @@ class AngelPayPaymentViewModelTest {
                     paymentId = any(),
                     transactionId = any(),
                     cardDetails = any(),
-                    errorMessage = "No hay venue activo",
+                    errorMessage = "No hay sucursal activa",
                     receiptUrl = any(),
                     receiptAccessKey = any(),
                  outcomeEvidence = any())

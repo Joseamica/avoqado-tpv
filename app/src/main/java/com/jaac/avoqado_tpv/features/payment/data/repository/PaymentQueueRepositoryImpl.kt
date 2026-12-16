@@ -141,13 +141,13 @@ class PaymentQueueRepositoryImpl @Inject constructor(
                 // en vez del falso "EN COLA".
                 Timber.e(
                     "❌ [Payment Queue] Encolado BLOQUEADO por fila previa (%s) | ref=%s venue=%s",
-                    existing?.syncStatus ?: "de otro venue/pago",
+                    existing?.syncStatus ?: "de otra sucursal o pago",
                     payment.referenceNumber,
                     payment.venueId,
                 )
                 Result.failure(
                     IllegalStateException(
-                        "El pago no pudo encolarse: ya existe una fila ${existing?.syncStatus ?: "de otro venue/pago"} " +
+                        "El pago no pudo encolarse: ya existe una fila ${existing?.syncStatus ?: "de otra sucursal o pago"} " +
                             "con reference ${payment.referenceNumber}",
                     ),
                 )

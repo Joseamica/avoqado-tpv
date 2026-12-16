@@ -315,7 +315,7 @@ class SerializedInventoryViewModel @Inject constructor(
      */
     private fun getItemLabel(): String {
         return modulesRepository.getModuleConfig(ModulesRepository.MODULE_SERIALIZED_INVENTORY)
-            ?.labels?.item ?: "artículo"
+            ?.labels?.item ?: "producto"
     }
 
     /**
@@ -355,7 +355,7 @@ class SerializedInventoryViewModel @Inject constructor(
         }
 
         if (state.scannedSerialNumbers.isEmpty()) {
-            _uiState.update { it.copy(error = "Escanea al menos un artículo") }
+            _uiState.update { it.copy(error = "Escanea al menos un producto") }
             return
         }
 
@@ -401,7 +401,7 @@ class SerializedInventoryViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            error = error.message ?: "Error al registrar artículos"
+                            error = error.message ?: "Error al registrar productos"
                         )
                     }
                 }

@@ -66,7 +66,7 @@ enum class CheckoutSplitType(val wireValue: String, val label: String) {
      * combo con la razón visible. TARJETA sí lo soporta completo (mismo
      * contrato que la ruta legacy).
      */
-    PERPRODUCT("PERPRODUCT", "Por artículo"),
+    PERPRODUCT("PERPRODUCT", "Por producto"),
 }
 
 /**
@@ -537,7 +537,7 @@ class TableCheckoutViewModel @Inject constructor(
             return
         }
         val vId = venueId ?: run {
-            _state.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal") }
+            _state.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal") }
             return
         }
         val marcaDeEntrega = marcaDeSaldo
@@ -1365,7 +1365,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _state.update { it.copy(errorMessage = "No hay venue configurado en esta terminal") }
+            _state.update { it.copy(errorMessage = "No hay sucursal configurada en esta terminal") }
             return
         }
         // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).

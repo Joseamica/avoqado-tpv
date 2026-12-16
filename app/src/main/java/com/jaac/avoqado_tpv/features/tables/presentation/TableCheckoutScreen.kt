@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -985,25 +985,33 @@ private fun SplitTypeChips(
     // chip visible ("Monto personalizado") terminaba en x=640 de 720dp de
     // ancho, sin espacio para uno más. Horizontal scroll propio, igual
     // patrón que un carrusel de categorías.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    val tipos = CheckoutSplitType.entries.filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }
+    val lista = rememberLazyListState()
+    // hz:d0449812:D1 (PAX): la pantalla también elige sola (vuelve en «Partes iguales», acaba en «Cuenta completa»): sin esto, el elegido
+    // quedaba fuera de la vista y parecía que no había ninguno.
+    LaunchedEffect(selected, tipos.size) {
+        val elegido = tipos.indexOf(selected)
+        val visible = lista.layoutInfo.visibleItemsInfo.any {
+            it.index == elegido && it.offset >= 0 && it.offset + it.size <= lista.layoutInfo.viewportEndOffset
+        }
+        if (elegido >= 0 && !visible) lista.animateScrollToItem(elegido)
+    }
+    LazyRow(
+        state = lista,
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
     ) {
-        CheckoutSplitType.entries
-            .filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }
-            .forEach { type ->
-                FilterChip(
-                    selected = selected == type,
-                    onClick = { onSelect(type) },
-                    label = { Text(type.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                )
-            }
+        items(tipos) { type ->
+            FilterChip(
+                selected = selected == type,
+                onClick = { onSelect(type) },
+                label = { Text(type.label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            )
+        }
     }
 }
 

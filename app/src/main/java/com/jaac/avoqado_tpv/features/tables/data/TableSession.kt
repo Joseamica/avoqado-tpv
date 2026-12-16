@@ -66,8 +66,6 @@ class TableSession @Inject constructor() {
          * nombra la cuenta por ese id (`localOrderId`), no por el real: sin él no se ve el efectivo propio todavía sin subir.
          */
         val localOrderId: String? = null,
-        /** Quién la atiende según el plano, para saber si es de otro mesero ANTES de que cargue la cuenta (hz:403fe421:D6, Codex r3 #2). */
-        val waiterId: String? = null,
     ) {
         val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
     }

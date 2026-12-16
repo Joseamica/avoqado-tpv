@@ -627,7 +627,6 @@ class TablesViewModel @Inject constructor(
                 version = order.version,
                 // hz:d9cc7052:D2: lo que falta; «Cobrar mesa» lo pinta mientras relee la cuenta.
                 total = order.porCobrar,
-                waiterId = order.waiterId,
             ),
         )
         onReady()

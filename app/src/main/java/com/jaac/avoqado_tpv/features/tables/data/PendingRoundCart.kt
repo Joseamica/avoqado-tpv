@@ -111,9 +111,9 @@ class PendingRoundCart @Inject constructor() {
         cambiar(orderId) { suyas + it }
     }
 
-    /** Las cuentas, aparte de la que se ve, con productos sin enviar. Una mesa abierta sin red sale con su id local hasta [promote]. */
+    /** Las cuentas abiertas sin red, aparte de la que se ve, que siguen con su id local y tienen productos sin enviar. */
     @Synchronized
-    fun cuentasGuardadas(): Set<String> = borradores.keys - cuenta
+    fun guardadasSinRed(): Set<String> = mesasSinRed.keys.filterTo(mutableSetOf()) { it != cuenta && it in borradores }
 
     /** Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores). */
     fun addSimple(productId: String, name: String, unitPrice: BigDecimal) {

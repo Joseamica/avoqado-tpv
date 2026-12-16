@@ -318,7 +318,6 @@ class TableOrderViewModel @Inject constructor(
                         mode = TableSession.Mode.ORDERING,
                         isProvisional = false,
                         localOrderId = null,
-                        waiterId = leida.servedBy?.id,
                     ),
                 )
                 _cuentaAparte.value = null
@@ -396,7 +395,6 @@ class TableOrderViewModel @Inject constructor(
         }
         venueId?.let { vId ->
             viewModelScope.launch {
-                pasarLoGuardadoASuCuenta(vId) // sin esperar la calma de la cola: «Pagar» no se ve antes que lo capturado (Codex r4 #3)
                 // Con la foto de ahora: el acuse que llegue entre abrir la cuenta y empezar a observar viene en ella (Codex r3 #3).
                 saldoDeMesaSinRed.cambiosDeLaCola(vId, conLaDeAhora = true).collect { pasarLoGuardadoASuCuenta(vId) }
             }
@@ -553,6 +551,8 @@ class TableOrderViewModel @Inject constructor(
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
             val sello = saldoDeMesaSinRed.sello()
             val leida = repository.getOrder(vId, session.orderId)
+            // Antes de enseñar la cuenta y su «Pagar»: lo capturado cuando la mesa todavía no tenía internet (hz:403fe421:D6, Codex r5 #3).
+            pasarLoGuardadoASuCuenta(vId)
             val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarDeLaMesa(vId, session, sello, it) }
             // hz:80ad6cb1:D2 (Codex b-r6 #3, c-r3 #3): con la cola ilegible no se sabe qué efectivo propio le falta a la lectura nueva: cuenta
             // como lectura fallida. Si ya se veía una cuenta, se queda (no se esconde un abono que ya se veía); en la primera entrada sale
@@ -799,7 +799,7 @@ class TableOrderViewModel @Inject constructor(
      * hz:403fe421:D6 (Codex r2 #3): la apertura de una mesa sin red se pudo confirmar por un camino que no avisa a la pantalla (un
      * cobro, «Editar detalles»): lo capturado ahí pasa a su cuenta real. Casi siempre no hay nada guardado y no lee nada.
      */
-    private suspend fun pasarLoGuardadoASuCuenta(venueId: String) = pendingCart.cuentasGuardadas().forEach { id ->
+    private suspend fun pasarLoGuardadoASuCuenta(venueId: String) = pendingCart.guardadasSinRed().forEach { id ->
         try {
             saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { pendingCart.promote(id, it.orderId) }
         } catch (e: CancellationException) {
@@ -849,11 +849,13 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * Lo capturado en la mesa de otro no se tira. Mientras carga la cuenta vale lo que dijo el plano (Codex r3 #2); sólo para esto:
-     * un plano atrasado no debe dejar en solo lectura a quien ya recibió la cuenta (Codex r4 #2).
+     * Lo capturado en la mesa de otro no se tira. Con mesas por mesero, mientras la cuenta no carga no se sabe de quién es (el plano
+     * pudo quedarse atrás): salir no pregunta ni borra, y lo capturado sigue ahí al volver a entrar (Codex r3 #2, r4 #2, r5 #2).
      */
-    private fun esDeOtroMesero(): Boolean =
-        readOnly.value || (_check.value == null && repository.ownership.value.isLockedForMe(tableSession.current()?.waiterId))
+    private fun esDeOtroMesero(): Boolean = readOnly.value || (
+        _check.value == null && tableSession.current()?.isProvisional == false &&
+            repository.ownership.value.run { enforced && !canManageAll }
+        )
 
     override fun onCleared() {
         // La ronda en camino ya está en la cola. Se quita aquí mismo, no cuando termine de cancelarse el envío: si reabren la mesa antes,

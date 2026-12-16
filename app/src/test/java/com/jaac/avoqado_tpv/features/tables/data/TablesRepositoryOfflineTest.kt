@@ -327,7 +327,7 @@ class TablesRepositoryOfflineTest {
         val detalle = repo.addItems(venueId, orderId, items, version = 1).getOrThrow()
 
         assertThat(detalle.version).isEqualTo(9)
-        assertThat(TablesRepository.wasQueuedOffline(detalle)).isTrue()
+        assertThat(TablesRepository.wasQueuedOffline(detalle)).isFalse()
     }
 
     // endregion

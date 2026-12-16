@@ -535,9 +535,8 @@ class TablesRepository @Inject constructor(
         is SyncOutbox.DesenlaceDelIntent.Aceptado ->
             Result.success(
                 getOrder(venueId, orderId).getOrElse {
-                    // Ya está en la cuenta, pero no se pudo leer: se ve «Por sincronizar» hasta la relectura, con la versión del acuse.
-                    val version = runCatching { desenlace.result?.get("version")?.asInt }.getOrNull() ?: 0
-                    optimisticAddItemsResult(orderId, items).copy(version = version)
+                    // Ya está en la cuenta aunque no se pudo leer: es un envío bueno, con la versión del acuse (Codex r5 #5).
+                    OrderDetail(id = orderId, version = runCatching { desenlace.result?.get("version")?.asInt }.getOrNull() ?: 0)
                 },
             )
         SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(optimisticAddItemsResult(orderId, items))

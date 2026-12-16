@@ -2448,10 +2448,10 @@ class TableOrderViewModelTest {
     }
 
     @Test
-    fun D6_mientras_carga_la_cuenta_de_otro_mesero_tampoco_le_tira_lo_capturado() = runTest {
-        // Codex r3 #2: el plano ya dice de quién es; no hay que esperar a que cargue.
+    fun D6_con_mesas_por_mesero_salir_antes_de_que_cargue_la_cuenta_no_tira_lo_capturado() = runTest {
+        // Codex r3 #2 y r5 #2: todavía no se sabe de quién es.
         ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", waiterId = "otro-mesero"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { CompletableDeferred<Result<OrderDetail>>().await() }
         pendingCart.ensureOrder("orden-1")
         pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
@@ -2459,7 +2459,7 @@ class TableOrderViewModelTest {
 
         assertThat(vm.check.value).isNull()
         assertThat(vm.productosSinEnviar.value).isEqualTo(0)
-        assertThat(vm.readOnly.value).isFalse() // el plano pudo quedarse atrás: no bloquea a quien ya recibió la cuenta
+        assertThat(vm.readOnly.value).isFalse()
         vm.exitToFloor()
 
         assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
@@ -2467,7 +2467,7 @@ class TableOrderViewModelTest {
 
     @Test
     fun D6_lo_guardado_de_una_mesa_sin_red_aparece_al_abrir_su_cuenta_real() = runTest {
-        pendingCart.ensureOrder("local-1")
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-1")
         pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } returns listOf(
             SyncIntentEntity(
@@ -2480,12 +2480,37 @@ class TableOrderViewModelTest {
 
         val vm = createViewModel()
 
-        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe") // al abrir, sin esperar a la cola
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+    }
+
+    @Test
+    fun D6_lo_guardado_sin_red_aparece_antes_de_que_se_vea_la_cuenta_con_su_Pagar() = runTest {
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val lectura = CompletableDeferred<List<SyncIntentEntity>>()
+        coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } coAnswers { lectura.await() }
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+
+        val vm = createViewModel()
+        assertThat(vm.check.value).isNull() // sin cuenta no hay «Pagar»
+
+        lectura.complete(
+            listOf(
+                SyncIntentEntity(
+                    id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_ACKED,
+                    payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""", resultJson = """{"orderId":"orden-1"}""",
+                ),
+            ),
+        )
+
+        assertThat(vm.check.value).isNotNull()
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
     }
 
     @Test
     fun D6_el_acuse_que_llega_con_la_cuenta_abierta_trae_lo_guardado() = runTest {
-        pendingCart.ensureOrder("local-1")
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-1")
         pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))

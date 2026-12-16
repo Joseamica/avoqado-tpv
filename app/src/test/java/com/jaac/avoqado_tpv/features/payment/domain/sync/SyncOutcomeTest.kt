@@ -182,6 +182,13 @@ class SyncOutcomeTest {
     }
 
     @Test
+    fun `un rechazo que no dio Avoqado se reintenta y no cuenta como intento (D1 hz 5cb412ad)`() {
+        val ajena = com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException(404)
+        assertThat(classifySyncFailure(ajena)).isInstanceOf(SyncOutcome.Retryable::class.java)
+        assertThat(nadieContesto(ajena)).isTrue()
+    }
+
+    @Test
     fun `nadie contesto no cambia la clasificacion - sigue siendo reintentable`() {
         assertThat(classifySyncFailure(SocketTimeoutException("timeout"))).isInstanceOf(SyncOutcome.Retryable::class.java)
         assertThat(classifySyncFailure(java.net.ConnectException("x"))).isInstanceOf(SyncOutcome.Retryable::class.java)

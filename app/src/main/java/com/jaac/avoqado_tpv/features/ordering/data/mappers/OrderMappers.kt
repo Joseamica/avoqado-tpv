@@ -71,7 +71,8 @@ fun OrderItemDetailDto.toOrderItem(): OrderItem {
         kitchenStatus = kitchenStatus?.toKitchenStatus() ?: KitchenStatus.PENDING,  // ✅ FALLBACK: Backend doesn't have this field
         createdAt = Instant.parse(createdAt),
         sentToKitchenAt = sentToKitchenAt?.let { Instant.parse(it) },
-        externalId = externalId
+        externalId = externalId,
+        esPaquete = creditPackId != null
     )
 }
 

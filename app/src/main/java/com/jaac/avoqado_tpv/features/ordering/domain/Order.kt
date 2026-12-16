@@ -151,7 +151,9 @@ data class OrderItem(
     val createdAt: Instant,
     val sentToKitchenAt: Instant?,
     /** Llave con que la TPV dio de alta el renglón (D23). Sólo viene del SERVIDOR; puede faltar en renglones viejos. */
-    val externalId: String? = null
+    val externalId: String? = null,
+    /** Un paquete de clases: se cobra, pero no se prepara (hz:3a184f5b:D7). */
+    val esPaquete: Boolean = false
 ) {
     /**
      * Convenience property: Display price per unit
@@ -194,6 +196,9 @@ data class OrderItem(
     val isPendingKitchen: Boolean
         get() = sentToKitchenAt == null
 }
+
+/** Lo que va en la comanda: todo menos los paquetes de clases (hz:3a184f5b:D7). */
+fun List<OrderItem>.paraCocina(): List<OrderItem> = filterNot { it.esPaquete }
 
 /**
  * Order status (overall lifecycle)

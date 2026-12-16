@@ -332,6 +332,7 @@ private fun FolioDto.aFolio(): Folio? {
                 extras = i.modifiers.orEmpty().filterNotNull().map { FolioModificador(it.name.orEmpty(), it.quantity ?: 1) },
                 precioUnitario = i.unitPrice.aPesos(),
                 total = i.total.aPesos(),
+                esPaquete = i.creditPackId != null,
             )
         },
         cliente = cliente?.nombre?.takeIf { it.isNotBlank() },

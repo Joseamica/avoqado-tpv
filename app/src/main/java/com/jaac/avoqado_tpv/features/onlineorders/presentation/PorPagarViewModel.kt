@@ -302,6 +302,7 @@ object TextosPorPagar {
     const val ESTADO_SIN_CONFIRMAR = "Sin conexión. Estado sin confirmar."
     fun folioQuedo(folio: String, como: String) = "El folio $folio quedó $como"
     fun motivoCancelarPedido(folio: String) = "Cancelar el pedido $folio"
+    fun yaLlegoACaja(folio: String) = "Este pedido ya llegó a caja como folio $folio: búscalo en la lista"
     fun motivoYaLlego(folio: String, hasta: String, sin: List<String>) =
         "Ya llegó el pedido $folio · hasta $hasta" + if (sin.isEmpty()) "" else " · sin ${sin.joinToString(" / ")}"
     /** Lo que se quita en «Ya llegó» (`quitar` del SERVIDOR), como lo lee el gerente en el diálogo del PIN. */
@@ -491,6 +492,14 @@ class PorPagarViewModel @Inject constructor(
     private val pines = java.util.concurrent.ConcurrentHashMap<String, Pin>()
 
     /**
+     * Codex código r1 #4 (plan r1 #10): el «Cobrar $90.00» CON el PIN de un gerente que salió sin respuesta, por guardado y de quien lo
+     * confirmó. El siguiente «Ya llegó» de ESA persona lo manda igual (mismo total, lo que se quita y su PIN, sin pedirlo otra vez);
+     * cualquier respuesta definitiva lo olvida. Sin PIN no se recuerda: el SERVIDOR vuelve a cotizar y sale el diálogo.
+     */
+    private data class TotalConfirmado(val persona: String?, val total: String, val quitar: List<String>?)
+    private val totalesConfirmados = java.util.concurrent.ConcurrentHashMap<String, TotalConfirmado>()
+
+    /**
      * Permisos 4d-2: ¿hace falta el PIN de un gerente para [llave]? Un PIN en memoria de la misma persona se manda aunque ya tenga el
      * permiso (Codex r3, R1 #7). Si le falta el primero de [requeridos] (o el SERVIDOR se lo negó, [Local.negados]: se pregunta con
      * `forzar`), se pide el PIN atado a la llave; uno sirve para los dos permisos de «Ya llegó». null = no se manda nada: canceló, se
@@ -500,6 +509,7 @@ class PorPagarViewModel @Inject constructor(
         val persona = storage.getStaffId()
         // Cambió quien usa la caja: los PIN de la anterior no le sirven.
         if (pines.values.any { it.persona != persona }) pines.clear()
+        if (totalesConfirmados.values.any { it.persona != persona }) totalesConfirmados.clear()
         pines[llave]?.let { return Envio(it.token) }
         val negados = local.value.negados
         val falta = requeridos.firstOrNull { it in negados } ?: requeridos.firstOrNull { !permisos.hasPermission(it) } ?: return Envio(null)
@@ -686,7 +696,7 @@ class PorPagarViewModel @Inject constructor(
         val pendiente = local.value.cambioDeTotal?.takeIf { it == mostrado } ?: return null
         // Permisos 4d-2: sin el permiso ya no se cierra: el «Ya llegó» con el total nuevo pide el PIN atado a ESE total.
         if (!puedeMandarYaLlego()) return null
-        return mandarYaLlego(pendiente.guardado, abrir, totalAceptado = pendiente.cambio.ahora, quitar = pendiente.cambio.quitar)
+        return mandarYaLlego(pendiente.guardado, abrir, totalAceptadoDelToque = pendiente.cambio.ahora, quitarDelToque = pendiente.cambio.quitar)
     }
 
     fun noCobrarElTotalNuevo() = local.update { it.copy(cambioDeTotal = null) }
@@ -703,9 +713,17 @@ class PorPagarViewModel @Inject constructor(
         g: Guardado,
         abrir: suspend (AperturaDeCobro) -> Boolean,
         llaveTomada: Boolean = false,
-        totalAceptado: String? = null,
-        quitar: List<String>? = null,
+        totalAceptadoDelToque: String? = null,
+        quitarDelToque: List<String>? = null,
     ): AperturaDeCobro? {
+        // Codex código r1 #4: sin total en este toque, el que ESTA persona confirmó y salió sin respuesta.
+        val confirmado = if (totalAceptadoDelToque == null) {
+            totalesConfirmados[g.guardadoId]?.takeIf { it.persona == storage.getStaffId() }
+        } else {
+            null
+        }
+        val totalAceptado = totalAceptadoDelToque ?: confirmado?.total
+        val quitar = if (totalAceptadoDelToque != null) quitarDelToque else confirmado?.quitar
         val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() }
         if (!llaveTomada && (venueId == null || !puedeMandarYaLlego() || llaveDeGuardado(g.guardadoId) in local.value.ocupados ||
                 !ocupar(LLAVE_YA_LLEGO))
@@ -721,6 +739,12 @@ class PorPagarViewModel @Inject constructor(
             val r = folios.yaLlego(venueId, g.guardadoId, totalAceptado, quitar, envio.token)
             // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
             if (r != ResultadoYaLlego.SinRespuesta) pines.remove(llave)
+            // Sólo con el PIN de un gerente (sin PIN, el siguiente «Ya llegó» va sin cuerpo y vuelve a enseñar el total, como siempre).
+            if (r == ResultadoYaLlego.SinRespuesta && totalAceptado != null && envio.token != null) {
+                totalesConfirmados[g.guardadoId] = TotalConfirmado(storage.getStaffId(), totalAceptado, quitar)
+            } else if (r != ResultadoYaLlego.SinRespuesta) {
+                totalesConfirmados.remove(g.guardadoId)
+            }
             return when (r) {
                 ResultadoYaLlego.SinRespuesta -> avisarLlegadaSinConfirmar(g.folio)
                 is ResultadoYaLlego.Cobrar -> cobrarLaCuenta(g, r, abrir)
@@ -757,7 +781,7 @@ class PorPagarViewModel @Inject constructor(
             creadoEn = null, venceEn = null, total = java.math.BigDecimal.ZERO, falta = java.math.BigDecimal.ZERO, estadoDePago = null,
             necesitaImprimir = false, productos = emptyList(),
         )
-        return cobrarFolio(cuenta, abrir, siFalla = sinConfirmar, llaveTomada = true)
+        return cobrarFolio(cuenta, abrir, siFalla = sinConfirmar, llaveTomada = true, puedeCobrar = r.puedeCobrar)
     }
 
     /** Toda salida de «Ya llegó» que no sabe cómo quedó (tocar «Ya llegó» otra vez es seguro: con el PIN, el mismo). */
@@ -790,7 +814,8 @@ class PorPagarViewModel @Inject constructor(
             if (r != ResultadoCancelarGuardado.SIN_RESPUESTA) pines.remove(llaveDelPin)
             // Codex plan r3 (nuevo #2): con el PIN de un gerente, que ya llegó NUNCA se vuelve un cobro: se dice dónde quedó.
             if (r == ResultadoCancelarGuardado.YA_LLEGO && conPin) {
-                avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), TextosPorPagar.folioYaEnPorPagar(g.folio)))
+                // Codex código r1 #3: pudo cobrarse ya en otra caja: nunca «cóbralo desde ahí»; la lista dice dónde quedó.
+                avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(g.folio), TextosPorPagar.yaLlegoACaja(g.folio)))
                 vigia.sondearYa()
                 buscarAlLlegar(local.value.busqueda)
                 return@launch
@@ -814,7 +839,7 @@ class PorPagarViewModel @Inject constructor(
                 ResultadoCancelarGuardado.SIN_RESPUESTA -> TextosPorPagar.NO_SE_PUDO_CONFIRMAR_CANCELACION
                 ResultadoCancelarGuardado.SIN_PERMISO -> TextosPorPagar.SIN_PERMISO_CANCELAR_GUARDADO
                 ResultadoCancelarGuardado.RECHAZO -> TextosPorPagar.NO_SE_PUDO_CANCELAR
-                ResultadoCancelarGuardado.NO_SIRVE_EL_PIN -> TextosPorPagar.PIN_YA_NO_SIRVE
+                is ResultadoCancelarGuardado.NoSirveElPin -> r.texto.takeIf { it.isNotBlank() } ?: TextosPorPagar.PIN_YA_NO_SIRVE
             }
             local.update {
                 when {
@@ -907,6 +932,8 @@ class PorPagarViewModel @Inject constructor(
         folio: Folio,
         abrir: suspend (AperturaDeCobro) -> Boolean,
         siFalla: (() -> AvisoDeFolio)? = null,
+        /** Permisos 4d-2 (Codex código r1 #1): lo que dijo el SERVIDOR al convertir con el PIN de un gerente; null = no lo dijo. */
+        puedeCobrar: Boolean? = null,
         llaveTomada: Boolean = false,
     ): AperturaDeCobro? {
         val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() }
@@ -936,7 +963,9 @@ class PorPagarViewModel @Inject constructor(
             }
             // Permisos 4d-2: «Ya llegó» (también con el PIN de un gerente) abre el cobro sólo a quien tiene `payments:create` propio; sin
             // él la cuenta se queda en «Por pagar» (también si se lo quitaron mientras se releía, Codex r4 #2).
-            if (apertura != null && siFalla != null && !permisos.hasPermission(PERMISO_COBRAR)) {
+            // Codex código r1 #1: la lista del aparato puede tener 5 min; si el SERVIDOR (que la leyó al convertir) dice que no, no se abre.
+            val sinCobrar = puedeCobrar == false || PERMISO_COBRAR in local.value.negados || !permisos.hasPermission(PERMISO_COBRAR)
+            if (apertura != null && siFalla != null && sinCobrar) {
                 return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(folio.folio), TextosPorPagar.LO_COBRA_QUIEN_PUEDE, especifico = true))
             }
             if (apertura == null || abrir(apertura)) return apertura
@@ -1175,9 +1204,17 @@ class PorPagarViewModel @Inject constructor(
 
         fun yaQuedo(f: Folio): Boolean = when (this) {
             CANCELAR -> f.estado.startsWith("CANCELLED")
-            LISTO -> f.estado == ESTADO_LISTO
+            // Codex código r1 #2: READY con marca (devolviéndose) no es «quedó listo».
+            LISTO -> f.estado == ESTADO_LISTO && f.marca == null
             // Devuelto o «No lo recogió» también es COMPLETED, pero no es «entregado».
             ENTREGADO -> f.estado == ESTADO_ENTREGADO && f.marca == null
+        }
+
+        /** Codex código r1 #2: el folio siguió a otro estado (otra caja, el panel o una devolución): ya no hay nada que reintentar. */
+        fun yaCambio(f: Folio, antes: Folio): Boolean = f.marca != null || f.estado.startsWith("CANCELLED") || when (this) {
+            CANCELAR -> f.estado != antes.estado
+            LISTO -> f.estado == ESTADO_ENTREGADO
+            ENTREGADO -> false
         }
     }
 
@@ -1198,7 +1235,7 @@ class PorPagarViewModel @Inject constructor(
                     Accion.ENTREGADO -> folios.entregado(venueId, folio.orderId, envio.token)
                 }
                 if (r.exceptionOrNull()?.let(::respuestaPerdida) == true) {
-                    confirmarConRelectura(venueId, folio, accion, llave)
+                    confirmarConRelectura(venueId, folio, accion, llave, antes)
                     return@launch
                 }
                 pines.remove(llave)
@@ -1241,7 +1278,7 @@ class PorPagarViewModel @Inject constructor(
      * Permisos 4d-2: la respuesta de «Listo», «Entregado» o «Cancelar folio» se perdió (sin red o 5xx): se relee el pedido. Si ya quedó,
      * se dice y se olvida el PIN; si no se sabe, el PIN se queda en memoria y el siguiente toque lo reusa. Nada se reenvía solo.
      */
-    private suspend fun confirmarConRelectura(venueId: String, folio: Folio, accion: Accion, llave: String) {
+    private suspend fun confirmarConRelectura(venueId: String, folio: Folio, accion: Accion, llave: String, antes: Folio) {
         val titulo = TextosPorPagar.tituloFolio(folio.folio)
         avisar(AvisoDeFolio(titulo, TextosPorPagar.ACTUALIZANDO_PEDIDO))
         val aviso = folios.leerPedido(venueId, folio.orderId).fold(
@@ -1249,6 +1286,9 @@ class PorPagarViewModel @Inject constructor(
                 if (accion.yaQuedo(f)) {
                     pines.remove(llave)
                     AvisoDeFolio(titulo, TextosPorPagar.folioQuedo(folio.folio, accion.quedo))
+                } else if (accion.yaCambio(f, antes)) {
+                    pines.remove(llave)
+                    TextosPorPagar.YA_CAMBIO
                 } else {
                     AvisoDeFolio(accion.fallo, "Inténtalo de nuevo.")
                 }

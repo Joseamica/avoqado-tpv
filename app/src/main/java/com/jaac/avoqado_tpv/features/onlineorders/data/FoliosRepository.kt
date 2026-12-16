@@ -101,7 +101,7 @@ class FoliosRepository @Inject constructor(
                 val http = e as? BackendHttpException
                 when {
                     http == null -> ResultadoCancelarGuardado.SIN_RESPUESTA
-                    http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoCancelarGuardado.NO_SIRVE_EL_PIN
+                    http.errorCode == AUTORIZACION_NO_SIRVE -> ResultadoCancelarGuardado.NoSirveElPin(http.message)
                     http.statusCode == 403 -> ResultadoCancelarGuardado.SIN_PERMISO
                     http.statusCode == 404 && http.errorCode == "GUARDADO_NOT_FOUND" -> ResultadoCancelarGuardado.YA_NO_ESTA
                     http.statusCode >= 500 -> ResultadoCancelarGuardado.SIN_RESPUESTA
@@ -122,11 +122,20 @@ class FoliosRepository @Inject constructor(
      * [AUTORIZACION_NO_SIRVE] y el texto del SERVIDOR.
      */
     suspend fun listo(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
-        llamar { api.ready(venueId, orderId, conAutorizacion(autorizacion)) }.map { }
+        llamar { api.ready(venueId, orderId, conAutorizacion(autorizacion)) }.mapCatching { siguioOtroEstado(it?.data) { e -> e == "READY" } }
     suspend fun entregado(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
-        llamar { api.delivered(venueId, orderId, conAutorizacion(autorizacion)) }.map { }
+        llamar { api.delivered(venueId, orderId, conAutorizacion(autorizacion)) }.mapCatching { siguioOtroEstado(it?.data) { e -> e == "COMPLETED" } }
     suspend fun cancelar(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
-        llamar { api.cancel(venueId, orderId, conAutorizacion(autorizacion)) }.map { }
+        llamar { api.cancel(venueId, orderId, conAutorizacion(autorizacion)) }.mapCatching { siguioOtroEstado(it?.data) { e -> e.startsWith("CANCELLED") } }
+
+    /**
+     * Codex código r1 #2: el reenvío con el MISMO PIN que ya lo había hecho (`aplicadoAqui`) trae el estado de HOY; si ya no es el de la
+     * acción (otra caja lo entregó o lo canceló después), no es «hecho»: es [PedidoYaCambio], como el 409 de siempre.
+     */
+    private fun siguioOtroEstado(d: AccionDto?, esElDeLaAccion: (String) -> Boolean) {
+        val estado = d?.status?.takeIf { it.isNotBlank() } ?: return
+        if (d.aplicadoAqui == true && !esElDeLaAccion(estado)) throw PedidoYaCambio(estado, null, "Este folio ya cambió")
+    }
 
     private fun conAutorizacion(token: String?): Map<String, String> = token?.let { mapOf("autorizacion" to it) } ?: emptyMap()
 
@@ -284,7 +293,7 @@ private fun YaLlegoDto.aResultado(): ResultadoYaLlego {
     // La cuenta ya existía: lo que diga su estado de HOY (también el reenvío con el mismo PIN, que nunca es «no hay nada por cobrar»).
     fun segunSuEstado() = when {
         cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
-        estadoFolio == "POR_PAGAR" -> ResultadoYaLlego.Cobrar(cuenta, numero)
+        estadoFolio == "POR_PAGAR" -> ResultadoYaLlego.Cobrar(cuenta, numero, puedeCobrar)
         estadoFolio == "POR_ENTREGAR" -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = false)
         estadoFolio == "ENTREGADO" -> ResultadoYaLlego.YaEntregado
         estadoFolio == "CANCELADO" -> ResultadoYaLlego.SeCancelo
@@ -295,7 +304,7 @@ private fun YaLlegoDto.aResultado(): ResultadoYaLlego {
             cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
             aplicadoAqui == true -> segunSuEstado()
             pagado == true -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = true)
-            else -> ResultadoYaLlego.Cobrar(cuenta, numero)
+            else -> ResultadoYaLlego.Cobrar(cuenta, numero, puedeCobrar)
         }
         "YA_LLEGO" -> segunSuEstado()
         "CANCELADO" -> ResultadoYaLlego.SeCancelo

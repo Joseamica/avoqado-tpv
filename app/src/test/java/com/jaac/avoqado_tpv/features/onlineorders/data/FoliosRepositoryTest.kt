@@ -721,7 +721,8 @@ class FoliosRepositoryTest {
 
     @Test
     fun `listoEntregadoYCancelarMandanLaAutorizacionSoloSiHay`() = runTest {
-        repeat(4) { server.enqueue(MockResponse().setResponseCode(200)) }
+        // Lo que contesta el SERVIDOR (siempre JSON): sin `aplicadoAqui`, cualquier estado es la respuesta de hoy.
+        repeat(4) { server.enqueue(json("""{"success":true,"data":{"status":"READY"}}""")) }
         repo.listo("v1", "co1").getOrThrow()
         assertThat(server.takeRequest().body.readUtf8()).isEqualTo("{}")
         repo.listo("v1", "co1", autorizacion = "tok-1").getOrThrow()
@@ -758,7 +759,39 @@ class FoliosRepositoryTest {
         server.takeRequest()
         assertThat(repo.cancelarGuardado("v1", "g1", autorizacion = "tok-c")).isEqualTo(ResultadoCancelarGuardado.CANCELADO)
         assertThat(server.takeRequest().body.readUtf8()).isEqualTo("""{"autorizacion":"tok-c"}""")
-        assertThat(repo.cancelarGuardado("v1", "g1", autorizacion = "tok-c")).isEqualTo(ResultadoCancelarGuardado.NO_SIRVE_EL_PIN)
+        // Codex código r1 #5: el texto del SERVIDOR llega a la cajera (p. ej. «Pide el PIN a otro»), no uno genérico.
+        assertThat(repo.cancelarGuardado("v1", "g1", autorizacion = "tok-c"))
+            .isEqualTo(ResultadoCancelarGuardado.NoSirveElPin("La autorización ya no sirve para este pedido. Pide el PIN otra vez."))
+    }
+
+    /** Codex código r1 #1: con el PIN de un gerente, el SERVIDOR dice si ESTA sesión puede cobrar; sin el campo, no se sabe (null). */
+    @Test
+    fun `yaLlegoLeePuedeCobrar`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":false,"puedeCobrar":false}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"YA_LLEGO","orderId":"o1","folio":"W4K7","estadoFolio":"POR_PAGAR","puedeCobrar":true}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "t")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false))
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "t")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = null))
+    }
+
+    /**
+     * Codex código r1 #2: el reenvío con el MISMO PIN que ya se había aplicado (`aplicadoAqui`) con el folio en OTRO estado (otra caja
+     * lo entregó o lo canceló después) no es «hecho»: es que ya cambió. Con el estado de la acción, sí.
+     */
+    @Test
+    fun `reenvioAplicadoConElFolioEnOtroEstadoEsYaCambio`() = runTest {
+        server.enqueue(json("""{"success":true,"data":{"status":"COMPLETED","aplicadoAqui":true}}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"READY","aplicadoAqui":true}}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"READY"}}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"COMPLETED","aplicadoAqui":true}}"""))
+
+        val cambio = repo.listo("v1", "co1", autorizacion = "tok").exceptionOrNull() as PedidoYaCambio
+        assertThat(cambio.estado).isEqualTo("COMPLETED")
+        assertThat(repo.listo("v1", "co1", autorizacion = "tok").isSuccess).isTrue()
+        assertThat(repo.listo("v1", "co1").isSuccess).isTrue()
+        assertThat(repo.cancelar("v1", "co1", autorizacion = "tok").exceptionOrNull()).isInstanceOf(PedidoYaCambio::class.java)
     }
 
     /** Codex plan r3 (contrato): el reenvío con el mismo PIN contesta OK + aplicadoAqui con el estado de HOY del folio; manda estadoFolio. */

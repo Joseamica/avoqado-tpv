@@ -70,21 +70,21 @@ interface OnlineOrdersApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body body: Map<String, String> = emptyMap(),
-    ): Response<Unit>
+    ): Response<AccionEnvelope>
 
     @POST("tpv/venues/{venueId}/online-orders/{orderId}/delivered")
     suspend fun delivered(
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body body: Map<String, String> = emptyMap(),
-    ): Response<Unit>
+    ): Response<AccionEnvelope>
 
     @POST("tpv/venues/{venueId}/online-orders/{orderId}/cancel")
     suspend fun cancel(
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body body: Map<String, String> = emptyMap(),
-    ): Response<Unit>
+    ): Response<AccionEnvelope>
 
     /**
      * Exige `x-device-id` (400 `DEVICE_ID_REQUIRED` sin ella). D661 (Ruling 37): [imprimeLaMarca] (`x-online-orders-card-alert: 1`)
@@ -163,7 +163,16 @@ data class YaLlegoDto(
     @SerializedName("productos") val productos: List<String?>?,
     /** Permisos 4d-2: el reenvío con el MISMO PIN ya convirtió este guardado; `estadoFolio` dice cómo está hoy. */
     @SerializedName("aplicadoAqui") val aplicadoAqui: Boolean? = null,
+    /** Codex código r1 #1: con el PIN de un gerente, si ESTA sesión puede cobrar según el SERVIDOR ahora; sin el campo, no se sabe. */
+    @SerializedName("puedeCobrar") val puedeCobrar: Boolean? = null,
 )
+
+/**
+ * Permisos 4d-2 (Codex código r1 #2): «Listo», «Entregado» y «Cancelar folio» contestan el estado de HOY del pedido y, si el MISMO PIN
+ * ya lo había hecho antes (reenvío), `aplicadoAqui`. Un SERVIDOR viejo contesta `{}`: nada de esto.
+ */
+data class AccionEnvelope(@SerializedName("data") val data: AccionDto?)
+data class AccionDto(@SerializedName("status") val status: String?, @SerializedName("aplicadoAqui") val aplicadoAqui: Boolean? = null)
 
 data class CancelarGuardadoEnvelope(@SerializedName("data") val data: CancelarGuardadoDto?)
 data class CancelarGuardadoDto(@SerializedName("outcome") val outcome: String?)

@@ -449,20 +449,122 @@ class PorPagarConPinTest {
         pidioPin("Cancelar el pedido W4K7", "pedido-guardado:cancelar:g1", "orders:cancel-unpaid")
         coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any(), any()) }
         assertThat(abrio).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(TextosPorPagar.folioYaEnPorPagar("W4K7"))
+        // Codex código r1 #3: puede que ya se pagara en otra caja: nunca «cóbralo desde ahí»; dónde quedó lo dice la lista.
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Este pedido ya llegó a caja como folio W4K7: búscalo en la lista")
     }
 
     @Test
     fun `Cancelar pedido con un PIN que no sirve lo dice y lo olvida`() = runTest {
         cargado()
         sinPermiso("orders:cancel-unpaid")
-        coEvery { folios.cancelarGuardado("v1", "g1", "tok") } returns ResultadoCancelarGuardado.NO_SIRVE_EL_PIN
+        val texto = "El gerente que autorizó ya no puede autorizar esto. Pide el PIN a otro."
+        coEvery { folios.cancelarGuardado("v1", "g1", "tok") } returns ResultadoCancelarGuardado.NoSirveElPin(texto)
         val vm = vm()
         vm.cancelarGuardado(g)
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("La autorización ya no sirve. Pide el PIN otra vez.")
+        // Codex código r1 #5: el texto del SERVIDOR, no el genérico.
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(texto)
         vm.cerrarAviso()
         vm.cancelarGuardado(g)
         pidioPin("Cancelar el pedido W4K7", "pedido-guardado:cancelar:g1", "orders:cancel-unpaid", veces = 2)
+    }
+
+
+    /** Codex código r1 #1: la lista del aparato aún dice «Cobrar», pero el SERVIDOR (que la leyó ahora) dice que ya no: no se abre. */
+    @Test
+    fun `Ya llego con PIN no abre el cobro si el servidor dice que la sesion ya no puede cobrar`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false)
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
+        val vm = vm()
+        var abrio = false
+
+        val apertura = vm.yaLlego(g) { abrio = true; true }
+
+        assertThat(apertura).isNull()
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
+    }
+
+    /** Codex código r1 #4: el «Cobrar $90.00» confirmado sin respuesta: el siguiente «Ya llegó» reusa ese total, lo que se quita y su PIN. */
+    @Test
+    fun `Ya llego con el total nuevo sin respuesta el siguiente toque reusa el total y su PIN`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns
+            ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), fichaInactiva = false)
+        coEvery { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS"), "tok") } returnsMany listOf(
+            ResultadoYaLlego.SinRespuesta,
+            ResultadoYaLlego.SeCancelo,
+        )
+        val vm = vm()
+        vm.yaLlego(g)
+        vm.cobrarConElTotalNuevo(vm.ui.value.cambioDeTotal!!)
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(TextosPorPagar.NO_SE_PUDO_CONFIRMAR_LLEGADA)
+        vm.cerrarAviso()
+
+        vm.yaLlego(g)
+
+        coVerify(exactly = 1) { folios.yaLlego("v1", "g1", null, null, any()) }
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS"), "tok") }
+        pidioPin("Ya llegó el pedido W4K7 · hasta $90.00 · sin puntos", "pedido-guardado:ya-llego:g1:t9000:qPUNTOS", "orders:update", veces = 1)
+    }
+
+    /** Codex código r1 #4: lo confirmado es de quien lo confirmó: otra persona en la caja no lo hereda. */
+    @Test
+    fun `el total confirmado no pasa a otra persona`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns
+            ResultadoYaLlego.CambioDeTotal("84.00", "90.00", emptyList(), fichaInactiva = false)
+        coEvery { folios.yaLlego("v1", "g1", "90.00", emptyList(), "tok") } returns ResultadoYaLlego.SinRespuesta
+        val vm = vm()
+        vm.yaLlego(g)
+        vm.cobrarConElTotalNuevo(vm.ui.value.cambioDeTotal!!)
+        vm.cerrarAviso()
+
+        persona = "s2"
+        vm.yaLlego(g)
+
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null, "tok") }
+    }
+
+    /** Codex código r1 #2: la relectura encuentra el folio en READY pero devolviéndose: no «quedó listo», ya cambió. */
+    @Test
+    fun `respuesta perdida de Listo con el folio devolviendose dice que ya cambio`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.listo("v1", "k9p", "tok") } returns perdida
+        coEvery { folios.leerPedido("v1", "k9p") } returns
+            Result.success(sofi.copy(estado = "READY", marca = com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre.DEVOLVIENDO))
+        val vm = vm()
+
+        vm.listo(sofi)
+
+        assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.YA_CAMBIO)
+        vm.cerrarAviso()
+        vm.listo(sofi)
+        // Ya cambió es definitivo: el siguiente toque pide otro PIN.
+        pidioPin("Marcar listo el folio WK9P2", "pedido-en-linea:listo:k9p", "orders:update", veces = 2)
+    }
+
+    /** Codex código r1 #2: la relectura encuentra que otra caja ya lo entregó: tampoco «quedó listo». */
+    @Test
+    fun `respuesta perdida de Listo con el folio ya entregado dice que ya cambio`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.listo("v1", "k9p", "tok") } returns perdida
+        coEvery { folios.leerPedido("v1", "k9p") } returns Result.success(sofi.copy(estado = "COMPLETED"))
+        val vm = vm()
+
+        vm.listo(sofi)
+
+        assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.YA_CAMBIO)
     }
 
     // endregion

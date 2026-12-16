@@ -166,8 +166,11 @@ data class Guardado(
 
 /** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar] y [Entregar] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
 sealed interface ResultadoYaLlego {
-    /** `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta ya existe y se cobra como un folio de «Por pagar». */
-    data class Cobrar(val orderId: String, val folio: String) : ResultadoYaLlego
+    /**
+     * `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta ya existe y se cobra como un folio de «Por pagar». Permisos 4d-2 (Codex código
+     * r1 #1): con el PIN de un gerente, [puedeCobrar] = si ESTA sesión puede cobrar según el SERVIDOR ahora; null = no lo dijo.
+     */
+    data class Cobrar(val orderId: String, val folio: String, val puedeCobrar: Boolean? = null) : ResultadoYaLlego
     /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
     data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
     data object YaEntregado : ResultadoYaLlego
@@ -187,9 +190,17 @@ sealed interface ResultadoYaLlego {
     data class NoSirveElPin(val texto: String) : ResultadoYaLlego
 }
 
-/** [NO_SIRVE_EL_PIN] (Permisos 4d-2): el PIN del gerente ya no sirve; se pide otro. */
-enum class ResultadoCancelarGuardado {
-    CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO, NO_SIRVE_EL_PIN,
+/** [NoSirveElPin] (Permisos 4d-2): el PIN del gerente ya no sirve; se pide otro. [NoSirveElPin.texto] es el del SERVIDOR (Codex código r1 #5). */
+sealed interface ResultadoCancelarGuardado {
+    data object CANCELADO : ResultadoCancelarGuardado
+    data object CANCELADO_POR_CLIENTA : ResultadoCancelarGuardado
+    data object YA_LLEGO : ResultadoCancelarGuardado
+    data object VENCIDO : ResultadoCancelarGuardado
+    data object YA_NO_ESTA : ResultadoCancelarGuardado
+    data object SIN_RESPUESTA : ResultadoCancelarGuardado
+    data object SIN_PERMISO : ResultadoCancelarGuardado
+    data object RECHAZO : ResultadoCancelarGuardado
+    data class NoSirveElPin(val texto: String) : ResultadoCancelarGuardado
 }
 
 /** La sección «Se prepara al llegar» se pinta con la lista o con el conteo, nunca con `showTile` (el SERVIDOR no cuenta guardados ahí). */

@@ -391,11 +391,10 @@ class SaldoDeMesaSinRed @Inject constructor(
      * hz:d9cc7052:D2 (Codex r1 #5): ¿esta terminal tiene algo de la cuenta [orderId] que el plano del SERVIDOR quizá no cuenta (una
      * ronda o un cobro en la cola, o un cobro de la pantalla de tarjeta)? Entonces la ventana dice «Cobrar» sin importe.
      *
-     * Lo que está por subir cuenta aunque nombre OTRA cuenta (Codex código r1 #2): el efectivo de una cuenta ya saldada cae en su cuenta
-     * aparte, y el plano no dice de cuál nació. Dura lo que tarda en subir. Un rechazado sólo cuenta si nombra a [orderId].
+     * También lo de [aparteDe], la cuenta de la que nació (Codex código r1 #2): su efectivo sin red cae en ésta.
      */
-    suspend fun tieneAlgoSinSubir(venueId: String, orderId: String): Boolean =
-        syncOutbox.tienePendientes(venueId) || pendienteDeSubir(venueId, orderId) != null ||
+    suspend fun tieneAlgoSinSubir(venueId: String, orderId: String, aparteDe: String? = null): Boolean =
+        pendienteDeSubir(venueId, orderId, origenes = listOfNotNull(aparteDe)) != null ||
             colaDePagos?.deLasCuentas(venueId, idsDe(venueId, orderId, emptyList())).orEmpty().isNotEmpty()
 
     /** hz:80ad6cb1:D2 (paso C): el sello de una lectura de la cuenta que está por salir (ver [efectivoPorConfirmar]). */

@@ -22,10 +22,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -641,12 +643,12 @@ class TablesViewModel @Inject constructor(
     fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? = table.openChecks.singleOrNull()?.takeIf(::sePuedeCobrar)
 
     /**
-     * «Cobrar» de la ventana. Se decide con el plano VIGENTE (Codex código r1 #1): si otro aparato acaba de separar la cuenta, no elige
-     * una por el mesero; la ventana se repinta con las dos.
+     * «Cobrar» de la ventana, de la [cuenta] que el mesero vio en el botón. Se decide con el plano VIGENTE: si otro aparato la acaba de
+     * separar o de cambiar por otra (Codex código r1 #1, r2 #1), no abre nada; la ventana se repinta con lo que hay.
      */
-    fun cobrarDesdeLaMesa(table: DiningTable, onReady: () -> Unit) {
+    fun cobrarDesdeLaMesa(table: DiningTable, cuenta: OpenCheckSummary, onReady: () -> Unit) {
         val vigente = _uiState.value.tables.firstOrNull { it.id == table.id } ?: return
-        viewExistingCheck(vigente, cuentaPorCobrar(vigente) ?: return, onReady)
+        if (cuentaPorCobrar(vigente)?.id == cuenta.id) viewExistingCheck(vigente, cuenta, onReady)
     }
 
     /**
@@ -657,13 +659,19 @@ class TablesViewModel @Inject constructor(
         val venueId = deviceInfoManager.getVenueId() ?: return false
         if (_uiState.value.isOffline || !servidorContesta.value) return false
         return try {
-            !saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, cuenta.id)
+            !saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, cuenta.id, cuenta.cuentaAparteDe)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w(e, "⚠️ [Tables] No se pudo revisar la cola de esta cuenta")
             false
         }
+    }
+
+    /** [importeAlDia], y otra vez cada que cambia la cola: un acuse puede vaciarla sin cambiar el plano (Codex código r2 #3). */
+    fun importeAlDiaEnVivo(cuenta: OpenCheckSummary): Flow<Boolean> = flow {
+        emit(importeAlDia(cuenta))
+        deviceInfoManager.getVenueId()?.let { saldoDeMesaSinRed.cambiosDeLaCola(it) }?.collect { emit(importeAlDia(cuenta)) }
     }
 
     private companion object {

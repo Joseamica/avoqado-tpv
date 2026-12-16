@@ -579,9 +579,6 @@ class SyncOutbox @Inject constructor(
     suspend fun vivasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.vivasQueMencionan(venueId, cuenta) }
 
-    /** hz:d9cc7052:D2: ¿queda algo de Mesas de esta terminal por subir, de la cuenta que sea? */
-    suspend fun tienePendientes(venueId: String): Boolean = withContext(Dispatchers.IO) { dao.hasPendingForVenue(venueId) }
-
     /** D86: las aperturas ya confirmadas que mencionan [cuenta] (para promover una sesión cuyo ACK llegó por otro camino). */
     suspend fun aperturasConfirmadasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.aperturasConfirmadasQueMencionan(venueId, cuenta) }

@@ -202,7 +202,6 @@ class SaldoDeMesaSinRedTest {
         val outbox = mockk<SyncOutbox>()
         val pagos = mockk<PendingPaymentDao>()
         val saldo = SaldoDeMesaSinRed(outbox, pagos)
-        coEvery { outbox.tienePendientes("v") } returns false
         coEvery { outbox.aperturasConfirmadasConResultado("v", cuenta) } returns emptyList()
         coEvery { outbox.vivasQueMencionan("v", cuenta) } returns emptyList()
         coEvery { pagos.deLasCuentas("v", listOf(cuenta)) } returns emptyList()
@@ -216,8 +215,12 @@ class SaldoDeMesaSinRedTest {
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isTrue()
 
         // Codex código r1 #2: el efectivo en cola nombra la cuenta original, pero el SERVIDOR lo pondrá en la aparte, que es ésta.
+        // r2 #2: lo de otra cuenta que no tiene que ver (p. ej. atorado en otra mesa) no le quita el importe.
         coEvery { pagos.deLasCuentas("v", listOf(cuenta)) } returns emptyList()
-        coEvery { outbox.tienePendientes("v") } returns true
-        assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isTrue()
+        coEvery { outbox.aperturasConfirmadasConResultado("v", "original") } returns emptyList()
+        coEvery { outbox.vivasQueMencionan("v", "original") } returns
+            listOf(fila(SyncIntentTypes.PAY_CASH, """{"orderId":"original","amountCents":999}"""))
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isFalse()
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta, aparteDe = "original")).isTrue()
     }
 }

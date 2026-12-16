@@ -164,7 +164,7 @@ fun TablesScreen(
         val cuentaPorCobrar = viewModel.cuentaPorCobrar(table)
         val servidorContesta by viewModel.servidorContesta.collectAsStateWithLifecycle()
         val importeAlDia by produceState(false, cuentaPorCobrar, uiState, servidorContesta) {
-            value = cuentaPorCobrar != null && viewModel.importeAlDia(cuentaPorCobrar)
+            if (cuentaPorCobrar == null) value = false else viewModel.importeAlDiaEnVivo(cuentaPorCobrar).collect { value = it }
         }
         TableSheet(
             table = table,
@@ -187,7 +187,7 @@ fun TablesScreen(
             },
             textoDeCobrar = cuentaPorCobrar?.textoDeCobrar(importeAlDia),
             onCobrar = {
-                if (selectedTable != null) viewModel.cobrarDesdeLaMesa(table) {
+                if (selectedTable != null && cuentaPorCobrar != null) viewModel.cobrarDesdeLaMesa(table, cuentaPorCobrar) {
                     selectedTable = null
                     onNavigateToTableCheckout()
                 }

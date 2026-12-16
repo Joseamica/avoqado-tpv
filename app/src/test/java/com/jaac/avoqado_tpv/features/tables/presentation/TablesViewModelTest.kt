@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -60,6 +61,7 @@ class TablesViewModelTest {
     private val connectionStateManager = mockk<ConnectionStateManager>()
     private val pendingCart = PendingRoundCart()
     private val saldoDeMesaSinRed = mockk<SaldoDeMesaSinRed>()
+    private val cambiosDeLaCola = MutableSharedFlow<Unit>()
     private val ownership = MutableStateFlow(TablesRepository.TableOwnership())
     /** El latido de la TPV: cada escritura trae si el SERVIDOR contestó (D13). Arranca con uno viejo que sí contestó. */
     private val latido = MutableStateFlow(Latido(escrituras = 5, contesto = true))
@@ -76,7 +78,8 @@ class TablesViewModelTest {
         every { connectionStateManager.latido } returns latido
         ownership.value = TablesRepository.TableOwnership()
         every { repository.ownership } returns ownership
-        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any()) } returns false
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
+        every { saldoDeMesaSinRed.cambiosDeLaCola(any()) } returns cambiosDeLaCola
 
         tableSession = TableSession()
         socketEvents = MutableSharedFlow()
@@ -1340,7 +1343,25 @@ class TablesViewModelTest {
         vm.initialize(ScreenProfile.RegularPortrait)
         var abrio = false
 
-        vm.cobrarDesdeLaMesa(mesaDeLaVentana) { abrio = true }
+        vm.cobrarDesdeLaMesa(mesaDeLaVentana, conAbono) { abrio = true }
+
+        assertThat(abrio).isFalse()
+        assertThat(tableSession.current()).isNull()
+    }
+
+    @Test
+    fun D2_si_la_mesa_ya_tiene_otra_cuenta_cobrar_no_abre_la_que_el_mesero_no_vio() {
+        // Codex código r2 #1: otro aparato movió la cuenta del botón y dejó otra, sola, en la misma mesa.
+        val mesaDeLaVentana = table(id = "m12").copy(openOrders = listOf(conAbono))
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(mesaDeLaVentana.copy(openOrders = listOf(conAbono.copy(id = "orden-13")))),
+        )
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var abrio = false
+
+        vm.cobrarDesdeLaMesa(mesaDeLaVentana, conAbono) { abrio = true }
 
         assertThat(abrio).isFalse()
         assertThat(tableSession.current()).isNull()
@@ -1355,7 +1376,7 @@ class TablesViewModelTest {
         vm.initialize(ScreenProfile.RegularPortrait)
         var abrio = false
 
-        vm.cobrarDesdeLaMesa(mesa) { abrio = true }
+        vm.cobrarDesdeLaMesa(mesa, conAbono) { abrio = true }
 
         assertThat(abrio).isTrue()
         assertThat(tableSession.current()?.orderId).isEqualTo("orden-12")
@@ -1366,15 +1387,37 @@ class TablesViewModelTest {
         val vm = createViewModel()
         assertThat(vm.importeAlDia(conAbono)).isTrue()
 
-        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12") } returns true
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns true
         assertThat(vm.importeAlDia(conAbono)).isFalse()
 
-        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12") } throws IllegalStateException("disco")
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } throws IllegalStateException("disco")
         assertThat(vm.importeAlDia(conAbono)).isFalse()
 
-        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12") } returns false
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns false
         latido.value = Latido(escrituras = 6, contesto = false)
         assertThat(vm.importeAlDia(conAbono)).isFalse()
+    }
+
+    @Test
+    fun D2_al_subir_lo_que_estaba_en_la_cola_el_importe_vuelve_sin_cerrar_la_ventana() = runTest {
+        // Codex código r2 #3: el acuse de algo que ya estaba aplicado no cambia el plano; sólo cambia la cola.
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns true
+        val vm = createViewModel()
+        val vistos = mutableListOf<Boolean>()
+        val mirando = launch(testDispatcher) { vm.importeAlDiaEnVivo(conAbono).collect { vistos += it } }
+
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns false
+        cambiosDeLaCola.emit(Unit)
+
+        assertThat(vistos).containsExactly(false, true).inOrder()
+        mirando.cancel()
+    }
+
+    @Test
+    fun D2_el_importe_revisa_tambien_la_cuenta_de_la_que_nacio() = runTest {
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", "original") } returns true
+
+        assertThat(createViewModel().importeAlDia(conAbono.copy(cuentaAparteDe = "original"))).isFalse()
     }
 
     @Test

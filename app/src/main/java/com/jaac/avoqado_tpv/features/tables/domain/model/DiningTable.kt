@@ -144,6 +144,8 @@ data class OpenCheckSummary(
     val createdAt: String? = null,
     /** hz:d9cc7052:D2: lo que falta según el SERVIDOR. `null` con un SERVIDOR viejo o en una cuenta de otro sistema. */
     val saldo: SaldoDeLaCuenta? = null,
+    /** hz:d9cc7052:D2: la cuenta de la que nació por una ronda tardía: el efectivo sin red de ésa puede caer aquí. `null` = no nació así. */
+    val cuentaAparteDe: String? = null,
 ) {
     val totalDisplay: String get() = pesos(total)
 

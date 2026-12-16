@@ -111,6 +111,18 @@ class ColoresDeMesaCableadoTest {
         assertThat(codigo).contains("espera?.texto")
     }
 
+    /** hz:403fe421:D7: en la N86, «Cuenta ORD-…» no cedía espacio y una cuenta de $1,000 o más salía «$1234.0» / «0». */
+    @Test
+    fun `en la ventana el folio cede el espacio y el importe sale en un renglón`() {
+        val codigo = funcion(ventana, "OccupiedTableContent")
+        val folio = codigo.substring(codigo.indexOf("Column("), codigo.indexOf("if (!order.diceRestante)"))
+        assertThat(folio).contains("Modifier.weight(1f)")
+        // El folio no se recorta: en la ventana es el único lugar donde el mesero lo ve antes de cobrar.
+        assertThat(folio).doesNotContain("maxLines")
+        val importe = codigo.substring(codigo.indexOf("if (!order.diceRestante)")).let { it.substring(0, it.indexOf("order.saldo")) }
+        assertThat(importe).contains("softWrap = false")
+    }
+
     @Test
     fun `el reloj vuelve a leer la hora con un ajuste nuevo y al regresar a la pantalla`() {
         val codigo = funcion(plano, "rememberHoraDelPlano")

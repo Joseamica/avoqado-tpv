@@ -895,7 +895,7 @@ public class MotorDeCobro internal constructor(
                 ksnBase = material?.let { sesion.ksnBaseCanonica }, contadorUsado = contador,
                 marca = combinacion.marca, medio = combinacion.medio, bin = lectura.bin(), ultimos4 = lectura.ultimos4(),
                 paisEmisor = lectura.paisEmisor(), huellaTarjeta = pan?.let(huella::de),
-                huellaLectura = lectura.huellaDeLectura()?.let(huella::de),
+                huellaLectura = lectura.huellaDeLectura()?.let(huella::de), entrada = lectura.entrada,
             )
             // Paso 7 (§4, #4), todavía cortable: si el token vale menos de `ahora() + 60 s`, se renueva con las reglas del paso 2
             // (sólo el token, las mismas llaves; el nuevo vale ≥ 120 s y no está en `tokensMalos`). Después del CAS ya no se renueva.

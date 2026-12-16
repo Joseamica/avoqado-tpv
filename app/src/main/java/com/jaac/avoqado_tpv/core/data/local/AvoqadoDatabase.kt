@@ -220,7 +220,11 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // segunda se renumera a 49 y copia el cuerpo completo de la otra.
     // 🔴 Cruza versión de esquema: instalar encima un APK con base v47 o anterior es un downgrade DESTRUCTIVO
     // (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local. El retroceso exige un APK con v48.
-    version = 48,
+    // ⭐ Version 49 (16-dic-2026, motor propio · chip con NIP): `intentos.entrada` y `intentos.cierreDelChip`. Aditiva y nullable
+    // (MIGRATION_48_49); las filas de la 48 quedan en NULL.
+    // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v49. Instalar encima uno con base v48 o
+    // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
+    version = 49,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -2285,6 +2289,28 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_reporte` ON `intentos` (`reporte`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_huellaLectura` ON `intentos` (`huellaLectura`)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `contadores` (`ksnBaseHex` TEXT NOT NULL, `siguiente` INTEGER NOT NULL, PRIMARY KEY(`ksnBaseHex`))")
+            }
+        }
+
+        /**
+         * v49 (motor propio, chip con NIP): `intentos.entrada` (por dónde entró la tarjeta) e `intentos.cierreDelChip` (cómo cerró el
+         * chip), TEXT nullable. Sólo ADICIÓN, sin backfill: una fila de la 48 queda en NULL. Idempotente por `PRAGMA table_info`.
+         */
+        val MIGRATION_48_49 = object : Migration(48, 49) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun columnaExiste(columna: String): Boolean {
+                    db.query("PRAGMA table_info(intentos)").use { cursor ->
+                        val indiceNombre = cursor.getColumnIndex("name")
+                        while (cursor.moveToNext()) {
+                            if (cursor.getString(indiceNombre) == columna) return true
+                        }
+                    }
+                    return false
+                }
+
+                for (columna in listOf("entrada", "cierreDelChip")) {
+                    if (!columnaExiste(columna)) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `$columna` TEXT")
+                }
             }
         }
 

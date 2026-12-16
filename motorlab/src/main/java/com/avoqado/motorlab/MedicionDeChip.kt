@@ -456,6 +456,11 @@ internal class MedidorDeChip(
         if (!lector.siguienteFolio(m.folio)) {
             return avisar("no se acepta «Medir»: el lector tiene otro dueño (un cobro, una lectura seca o una medición sin cerrar)")
         }
+        // La tarjeta de la lectura anterior puede seguir puesta, con el lector consultando la ranura en su hilo.
+        if (!lector.sinVueltasPendientes()) {
+            lector.soltarFolio(m.folio)
+            return avisar("no se acepta «Medir»: la consulta de la ranura no ha regresado; si se repite, cierra y abre la app")
+        }
         medidas++
         avisoDeLaPantalla = null
         actual = m

@@ -43,6 +43,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -236,6 +237,11 @@ internal class LectorPax(
     private val relojes: RelojesDelLector = RelojesDelLector(),
     private val ahoraMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val paradas: Executor = Executors.newSingleThreadExecutor { Thread(it, "motorlab-paradas").apply { isDaemon = true } },
+    /**
+     * Este proceso ya inició la PAX y cerró la ranura que otro pudo dejar abierta ([arrancar]). Sólo en el hilo del lector. Las pruebas
+     * que no miran el arranque lo dan por hecho.
+     */
+    private var ranuraCerradaAlArrancar: Boolean = false,
 ) : LectorDeTarjeta {
 
     private enum class Fase { APUNTADO, PREPARANDO, SONDEANDO, LEYENDO, PIDE_NIP, LEIDA, CERRANDO, CERRADO, DETENIDA, CIERRE_PENDIENTE }
@@ -342,11 +348,10 @@ internal class LectorPax(
      */
     private var contactoPendiente = false
 
-    /** Este proceso ya inició la PAX y cerró la ranura que otro pudo dejar abierta ([arrancar]). Sólo en el hilo del lector. */
-    private var ranuraCerradaAlArrancar = false
-
     private val hilo = Executors.newSingleThreadScheduledExecutor { Thread(it, "motorlab-lector").apply { isDaemon = true } }
-    private val vigias = Executors.newSingleThreadScheduledExecutor { Thread(it, "motorlab-vigia").apply { isDaemon = true } }
+
+    /** Un vigía desarmado sale de la cola en ese momento: casi todos se desarman enseguida. */
+    private val vigias = ScheduledThreadPoolExecutor(1) { Thread(it, "motorlab-vigia").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
 
     /** Bajo [candado]. Nunca vuelve a `false`: sólo un proceso nuevo. */
     private var seColgo = false
@@ -380,9 +385,18 @@ internal class LectorPax(
     }
 
     /**
+     * Para quien toma el folio y usa la PAX en OTRO hilo (la medición del laboratorio): espera a que el hilo del lector termine lo que
+     * ya tenía formado, que puede ser una consulta de la ranura de la venta anterior. Con el folio tomado ya no empieza otra
+     * ([vigilarLaRanura]). `false` = no terminó en el plazo de una llamada, o el lector se colgó. Bloquea: nunca en la pantalla.
+     */
+    fun sinVueltasPendientes(): Boolean =
+        runCatching { hilo.submit {}.get(relojes.tramoDelKernelMs, TimeUnit.MILLISECONDS) }.isSuccess && !colgado()
+
+    /**
      * El motor terminó ese folio sin llamar a `leer` (no salió antes de pedir la tarjeta), o el intento abortó antes de
      * arrancar el motor: se suelta su reserva, y lo que preparó del contacto se cierra en el hilo del lector, antes de la reserva
-     * siguiente. Sólo un dueño que todavía no empieza a leer, detenido o no; uno que lee se suelta solo al cerrar.
+     * siguiente. Sólo un dueño que todavía no empieza a leer, detenido o no; uno que lee se suelta solo al cerrar. Si su `reservar`
+     * todavía espera la preparación, contesta `false` aquí: puede estar formada detrás de una llamada ajena que no regresa.
      * `false` = no había nada que soltar. Que una vista deje de escuchar el `Flow` NO es razón para llamarlo: el motor puede
      * seguir vivo y llamar a `leer` después.
      */
@@ -391,6 +405,7 @@ internal class LectorPax(
         if (t == null || t.folio != folio || !t.sinLeer()) return false
         if (t.chipArmado && !t.preparando) hilo.execute { cerrarElContacto(t) }
         sinDueno()
+        t.lista?.complete(false)
         true
     }
 
@@ -398,6 +413,7 @@ internal class LectorPax(
      * [b] bajo el candado del lector y sólo si [folio] sigue siendo el dueño: el `stopPolling` de «Cancelar medición» nunca cae
      * en el sondeo de otro folio (el folio no puede cambiar de manos mientras corre). `false` = ya no era el dueño.
      */
+    // ponytail: [b] corre con el candado tomado; si esa llamada se colgara, ningún vigía podría actuar. Sólo la usa el laboratorio.
     fun siEsDueno(folio: AttemptId, b: () -> Unit): Boolean = synchronized(candado) {
         (turno?.folio == folio).also { if (it) b() }
     }
@@ -514,12 +530,13 @@ internal class LectorPax(
 
     /**
      * Una vuelta: quita el aviso al ver la ranura vacía y se apaga; si lanza, sigue. Con una lectura ya pedida no consulta (comparte
-     * hilo con la antena, y la antena nunca espera a la ranura): retoma al cerrarse. Con el lector colgado se apaga sin consultar.
+     * hilo con la antena, y la antena nunca espera a la ranura), ni con otro folio de dueño que el del aviso: la medición del laboratorio
+     * usa la ranura en su propio hilo. Retoma cuando esa venta se cierra o se suelta. Con el lector colgado se apaga sin consultar.
      */
     private fun vigilarLaRanura() {
         val visto = avisoVigente.value
         if (visto.esDeRanura() && !colgado()) {
-            if (synchronized(candado) { turno?.leyo == true }) return
+            if (synchronized(candado) { turno?.let { it.leyo || visto != AvisoDelLector.RetiraLaAnterior(it.folio) } == true }) return
             if (runCatching { consultarLaRanura(null) }.getOrDefault(true)) return
             quitarElAvisoDeRanura(visto)
         }
@@ -749,13 +766,18 @@ internal class LectorPax(
         }
         // Desde aquí ya no se registra otra parada. Las que haya terminan ANTES de cerrar y de soltar al dueño: en vuelo, una le
         // caería al sondeo del folio siguiente. Todas y no sólo la última: dos `detener` a la vez pueden registrarlas en un orden y
-        // encargarlas en el otro. Si una falló, el cierre vuelve a parar. Si una no regresa en su plazo, el lector se colgó.
+        // encargarlas en el otro. Si una falló, el cierre vuelve a parar. Si una no regresa en su plazo, el lector se colgó, y las demás,
+        // formadas detrás de ella, ya no se esperan.
         val encargadas = synchronized(candado) {
             pasar(t, ANTES_DE_LEIDA + Fase.DETENIDA + Fase.LEIDA, Fase.CERRANDO)
             t.encargadas.toList()
         }
         for (parada in encargadas) {
-            runCatching { parada.get(relojes.paradaMs, TimeUnit.MILLISECONDS) }.onFailure { if (it is TimeoutException) colgar(t) }
+            val falla = runCatching { parada.get(relojes.paradaMs, TimeUnit.MILLISECONDS) }.exceptionOrNull()
+            if (falla is TimeoutException) {
+                colgar(t)
+                break
+            }
         }
         if (h.sondeo) {
             cerrar(t, h, conContacto = t.chipArmado)
@@ -1031,7 +1053,7 @@ internal class LectorPax(
             }
             t.avisos++
             t.fase = Fase.PIDE_NIP
-            t.vigia?.let { armar(it, t, relojes.nipMs) }
+            t.vigia?.takeIf { it.vez != null }?.let { armar(it, t, relojes.nipMs) } // uno desarmado ya no tiene quien lo desarme
             avisoVigente.value = AvisoDelLector.PideNip(t.folio, t.avisos)
             return RetCode.EMV_OK
         }

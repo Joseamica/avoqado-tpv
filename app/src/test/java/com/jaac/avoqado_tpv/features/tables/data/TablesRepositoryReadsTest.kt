@@ -1,23 +1,37 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import android.os.SystemClock
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.FloorElementsResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.TableOwnershipSettingsDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import retrofit2.Response
 import java.io.IOException
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 /**
  * `TablesRepository.getTables`/`getFloorElements` (Plan C, Task 6) — las
@@ -84,6 +98,128 @@ class TablesRepositoryReadsTest {
         }
 
         assertThat(propagated).isTrue()
+    }
+
+    // endregion
+
+    // region — hz:d9cc7052:D2 (bloque 4): colores por tiempo
+
+    private fun conColores(colores: TableTimeColors?, fecha: String? = null): Response<TablesResponse> {
+        val cuerpo = TablesResponse(success = true, settings = TableOwnershipSettingsDto(tableTimeColors = colores))
+        return if (fecha == null) Response.success(cuerpo) else Response.success(cuerpo, Headers.headersOf("Date", fecha))
+    }
+
+    @Test
+    fun D2_guarda_los_minutos_que_puso_el_dueno() = runTest {
+        val colores = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        coEvery { api.getTables(venueId) } returns conColores(colores)
+
+        repo.getTables(venueId)
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(colores)
+    }
+
+    @Test
+    fun D2_si_una_respuesta_no_trae_los_minutos_o_no_hay_red_se_quedan_los_ultimos() = runTest {
+        val colores = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        coEvery { api.getTables(venueId) } returns conColores(colores) andThen conColores(null) andThenThrows IOException("sin red")
+
+        repeat(3) { repo.getTables(venueId) }
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(colores)
+    }
+
+    @Test
+    fun D2_un_servidor_viejo_no_pinta_por_tiempo() = runTest {
+        coEvery { api.getTables(venueId) } returns conColores(null)
+
+        repo.getTables(venueId)
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isNull()
+    }
+
+    /** Una terminal con la hora corregida a mano (el horario de verano viejo de la PAX y la N86) no adelanta ni atrasa los colores. */
+    @Test
+    fun D2_la_hora_la_pone_el_servidor_y_no_el_reloj_de_la_terminal() = runTest {
+        val horaDelServidor = Instant.now().plus(1, ChronoUnit.HOURS)
+        val fecha = DateTimeFormatter.RFC_1123_DATE_TIME.format(horaDelServidor.atOffset(ZoneOffset.UTC))
+        coEvery { api.getTables(venueId) } returns conColores(null, fecha)
+
+        repo.getTables(venueId)
+
+        assertThat(repo.tiempoEnMesa.value.horaMs().toDouble()).isWithin(5_000.0).of(horaDelServidor.toEpochMilli().toDouble())
+    }
+
+    /** Codex b4 r1 #1: con el plano abierto, el tiempo avanza con lo que lleva encendida la terminal; corregirle la hora no mueve las mesas. */
+    @Test
+    fun D2_cambiar_la_hora_de_la_terminal_con_el_plano_abierto_no_cambia_el_tiempo() = runTest {
+        mockkStatic(SystemClock::class)
+        try {
+            val fecha = "Wed, 16 Dec 2026 19:00:00 GMT"
+            every { SystemClock.elapsedRealtime() } returns 500_000L
+            coEvery { api.getTables(venueId) } returns conColores(null, fecha)
+            repo.getTables(venueId)
+
+            every { SystemClock.elapsedRealtime() } returns 560_000L
+
+            assertThat(repo.tiempoEnMesa.value.horaMs()).isEqualTo(Instant.parse("2026-12-16T19:01:00Z").toEpochMilli())
+        } finally {
+            unmockkStatic(SystemClock::class)
+        }
+    }
+
+    /** Codex b4 r1 #2: el DUEÑO apaga los colores y una respuesta pedida ANTES llega al final: no los vuelve a prender. */
+    @Test
+    fun D2_una_respuesta_pedida_antes_que_llega_al_final_no_regresa_los_colores_viejos() = runTest {
+        val viejos = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        val apagados = TableTimeColors(enabled = false, orangeMinutes = 30, redMinutes = 60)
+        val laPrimera = CompletableDeferred<Response<TablesResponse>>()
+        coEvery { api.getTables(venueId) } coAnswers { laPrimera.await() } coAndThen { conColores(apagados) }
+
+        val lenta = launch { repo.getTables(venueId) }
+        runCurrent()
+        repo.getTables(venueId)
+        laPrimera.complete(conColores(viejos))
+        lenta.join()
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(apagados)
+    }
+
+    /** Codex b4 r2 #1: una respuesta más nueva que NO trae los minutos no descarta a la que sí los trae y viene en camino. */
+    @Test
+    fun D2_una_respuesta_sin_los_minutos_no_descarta_a_la_que_si_los_trae() = runTest {
+        val viejos = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        val apagados = TableTimeColors(enabled = false, orangeMinutes = 30, redMinutes = 60)
+        val laSegunda = CompletableDeferred<Response<TablesResponse>>()
+        coEvery { api.getTables(venueId) } returns conColores(viejos) coAndThen { laSegunda.await() } andThen conColores(null)
+        repo.getTables(venueId)
+
+        val lenta = launch { repo.getTables(venueId) }
+        runCurrent()
+        repo.getTables(venueId)
+        laSegunda.complete(conColores(apagados))
+        lenta.join()
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(apagados)
+    }
+
+    /** Codex b4 r2 #3: la espera de la red sólo atrasa la hora de una respuesta; una que tardó 10 s no regresa una mesa de 45 a 44 minutos. */
+    @Test
+    fun D2_una_respuesta_lenta_no_regresa_el_tiempo() = runTest {
+        mockkStatic(SystemClock::class)
+        try {
+            coEvery { api.getTables(venueId) } returns conColores(null, "Wed, 16 Dec 2026 19:00:00 GMT") andThen
+                conColores(null, "Wed, 16 Dec 2026 19:00:05 GMT")
+            every { SystemClock.elapsedRealtime() } returns 500_000L
+            repo.getTables(venueId)
+
+            every { SystemClock.elapsedRealtime() } returns 515_000L
+            repo.getTables(venueId)
+
+            assertThat(repo.tiempoEnMesa.value.horaMs()).isEqualTo(Instant.parse("2026-12-16T19:00:15Z").toEpochMilli())
+        } finally {
+            unmockkStatic(SystemClock::class)
+        }
     }
 
     // endregion

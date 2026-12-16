@@ -1578,6 +1578,11 @@ class TableCheckoutViewModel @Inject constructor(
         // D49 (Codex r2 #2): el botón se dibujó con el saldo de SU pantalla; si una lectura ya lo cambió, no se cobra con el importe
         // viejo, sea mayor o menor (un segundo toque antes de repintar cobraba $25 sobre una cuenta que ya debía $75).
         if (botonViejo(restanteDeLaPantalla, amount)) return
+        // hz:d0449812:D1 (Codex r3 #3): en «Por producto» no hay efectivo; este toque es de la forma anterior, que pedía el mismo importe.
+        if (!cierreEnCero && _state.value.splitType == CheckoutSplitType.PERPRODUCT) {
+            _state.update { it.copy(avisoDelCobro = DIVISION_CAMBIO) }
+            return
+        }
         if (soltarLecturas()) releerAlTerminarElCobro = true
         // hz:f0b1dac7:D1 (founder «A», 11-dic): el cierre en $0.00 va en vivo al SERVIDOR, nunca por la cola.
         if (cierreEnCero) {

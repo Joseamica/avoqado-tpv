@@ -4631,6 +4631,18 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun partes_el_efectivo_de_un_boton_viejo_no_cobra_por_producto() = runTest {
+        // Codex r3 #3: el botón decía «Efectivo $100» en partes y el mesero ya volvió a «Por producto», que también pide $100.
+        val viewModel = mesaEnPartes(personas = 3, falta = "300.00")
+        viewModel.setSplitType(CheckoutSplitType.PERPRODUCT)
+
+        viewModel.payCash(BigDecimal("100.00"))
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isNotNull()
+    }
+
+    @Test
     fun partes_corregir_las_personas_mientras_se_revisa_el_efectivo_manda() = runTest {
         // Codex r3 #2: con la red lenta la revisión tarda; el mesero sube de 5 a 6 antes de que salga el cobro de $100.
         val viewModel = mesaEnPartes(personas = 5, falta = "500.00")

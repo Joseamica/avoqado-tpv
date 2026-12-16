@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data.api.dto
 
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 
 /**
  * `GET /tpv/venues/{venueId}/tables` → `tableController.getTables`.
@@ -25,6 +26,8 @@ data class TablesResponse(
 /** `settings` del sobre de `GET /tpv/venues/{venueId}/tables` — switch a nivel venue. */
 data class TableOwnershipSettingsDto(
     val enforceTableOwnership: Boolean = false,
+    /** hz:d9cc7052:D2: colores por tiempo. `null` = SERVIDOR viejo, o no pudo leerlos en esta respuesta. */
+    val tableTimeColors: TableTimeColors? = null,
 )
 
 /**

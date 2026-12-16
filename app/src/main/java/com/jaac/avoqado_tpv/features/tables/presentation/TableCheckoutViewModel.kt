@@ -1148,17 +1148,15 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** hz:d0449812:D1 (Codex r3 #2, r4 #2): con un cobro saliendo no se cambia cuántas personas faltan ni por cuántas se cobra. */
-    private fun TableCheckoutState.cobroSaliendo() = isProcessingCash || isHandingOffToCard
-
     fun setEqualParts(parts: Int) {
-        if (_state.value.cobroSaliendo()) return
+        if (cobroEnCurso()) return
         val p = parts.coerceIn(2, 20)
         tableSession.current()?.partes?.let { tableSession.updatePartes(it.copy(faltan = p)) }
         _state.update { it.copy(equalParts = p, equalPartsPayingFor = it.equalPartsPayingFor.coerceIn(1, p)) }
     }
 
     fun setEqualPartsPayingFor(parts: Int) {
-        if (_state.value.cobroSaliendo()) return
+        if (cobroEnCurso()) return
         _state.update { it.copy(equalPartsPayingFor = parts.coerceIn(1, it.equalParts)) }
     }
 

@@ -52,6 +52,8 @@ internal fun textoDelInforme(i: Informe): String = buildString {
         },
     )
     i.error?.let { append(" · error $it") }
+    i.evidencia?.let { append(" · evidencia $it") }
+    i.tiempos?.let { append(" · " + textoDeLosTiempos(it)) }
 }
 
 /** Lo del lector para la cabeza de la pantalla, sin folios. [vigiaCorto] = el de prueba ([relojesDelLaboratorio]). */

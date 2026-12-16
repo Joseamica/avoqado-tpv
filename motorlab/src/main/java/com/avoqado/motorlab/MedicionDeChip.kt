@@ -453,7 +453,7 @@ internal class MedidorDeChip(
 
     private fun correr(sondeo: ModoDeSondeo, cierre: ModoDeCierre, esperaDelBancoMs: Long) {
         val m = Medicion(medidas + 1, sondeo, cierre, ahora(), tope, esperaDelBancoMs)
-        if (!lector.siguienteFolio(m.folio)) {
+        if (!lector.siguienteFolio(m.folio, enOtroHilo = true)) {
             return avisar("no se acepta «Medir»: el lector tiene otro dueño (un cobro, una lectura seca o una medición sin cerrar)")
         }
         // La tarjeta de la lectura anterior puede seguir puesta, con el lector consultando la ranura en su hilo.

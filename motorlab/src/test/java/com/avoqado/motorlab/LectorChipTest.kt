@@ -195,14 +195,33 @@ class LectorChipTest {
         hasta(lector.aviso, AvisoDelLector.Nada)
     }
 
+    /** Inyecta una consulta que lanza, para que el aviso siga siendo el de A con B ya reservado. B sólo reservó: la vuelta no calla por él. */
+    @Test fun `l9h un dueno que solo reservo no deja pegado el aviso de la venta anterior`() {
+        for (chip in listOf(true, false)) {
+            val lanza = AtomicBoolean()
+            val ocupada = AtomicBoolean(true)
+            pax.ranura = { check(!lanza.get()); ocupada.get() }
+            val lector = lector(vigilanteRapido)
+            assertTrue(lector.reservarYa(a))
+            lector.soltar(a)
+            lanza.set(true)
+            assertTrue(lector.reservarYa(b, chip))
+            assertEquals(AvisoDelLector.RetiraLaAnterior(a), lector.aviso.value)
+            ocupada.set(false)
+            lanza.set(false)
+            hasta(lector.aviso, AvisoDelLector.Nada)
+            assertEquals("B seguía de dueño", Cierre.NO_SE_ABRIO, lector.soltar(b))
+        }
+    }
+
     /** La medición del laboratorio toma el folio y usa la ranura en su propio hilo. Inyecta la ranura ocupada: el aviso es de A, el dueño es B. */
-    @Test fun `l9f con otro folio de dueno el vigilante no consulta la ranura y sigue cuando lo suelta`() {
+    @Test fun `l9f con un dueno que usa la PAX en otro hilo el vigilante no consulta la ranura y sigue cuando lo suelta`() {
         val ocupada = AtomicBoolean(true)
         pax.ranura = ocupada::get
         val lector = lector(vigilanteRapido)
         assertTrue(lector.reservarYa(a))
         lector.soltar(a)
-        assertTrue(lector.siguienteFolio(b))
+        assertTrue(lector.siguienteFolio(b, enOtroHilo = true))
         assertTrue(lector.sinVueltasPendientes())
         val antes = pax.pasosConChip()
         Thread.sleep(25 * vigilanteRapido.consultaDeRanuraMs)
@@ -219,11 +238,11 @@ class LectorChipTest {
         for (regresa in listOf(true, false)) otraVuelta { seCuelga ->
             val consultas = AtomicInteger()
             pax.ranura = { if (consultas.incrementAndGet() > 1) seCuelga(); true }
-            val lector = lector(cortos.copy(consultaDeRanuraMs = 2, tramoDelKernelMs = if (regresa) TOPE else 300))
+            val lector = lector(cortos.copy(consultaDeRanuraMs = 2, tramoDelKernelMs = if (regresa) TOPE else 2_000))
             assertTrue(lector.reservarYa(a))
             lector.soltar(a)
             aguanta(colgada)
-            assertTrue(lector.siguienteFolio(b))
+            assertTrue(lector.siguienteFolio(b, enOtroHilo = true))
             runBlocking {
                 val libre = async(Dispatchers.IO) { lector.sinVueltasPendientes() }
                 assertNull("con la consulta adentro", withTimeoutOrNull(100) { libre.join() })
@@ -1759,6 +1778,34 @@ class LectorChipTest {
             deB.cancel()
         }
         assertFalse(lector.colgado())
+    }
+
+    /**
+     * Como `l26d`, con un despachador directo: quien espera se reanuda dentro de la llamada que suelta. Ahí, otro hilo debe poder tomar el
+     * candado del lector.
+     */
+    @Test fun `l26e quien espera en reservar se reanuda sin el candado tomado`() {
+        val sueltan = listOf<Pair<String, (LectorPax, AttemptId) -> Unit>>(
+            "soltar" to { lector, folio -> lector.soltar(folio) },
+            "soltarFolio" to { lector, folio -> lector.soltarFolio(folio) },
+        )
+        for ((caso, suelta) in sueltan) otraVuelta { seCuelga ->
+            val consultas = AtomicInteger()
+            pax.ranura = { if (consultas.incrementAndGet() > 1) seCuelga(); true }
+            val lector = lector(vigilanteRapido)
+            assertTrue(lector.reservarYa(a))
+            lector.soltar(a)
+            aguanta(colgada)
+            runBlocking {
+                val deB = async(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                    lector.reservar(b, Operacion.VENTA, IMPORTE, true)
+                    thread { lector.sesionDeChip(b) }.also { it.join(2_000) }.isAlive
+                }
+                suelta(lector, b)
+                assertEquals("$caso: el candado seguía tomado", false, withTimeoutOrNull(TOPE) { deB.await() })
+                deB.cancel()
+            }
+        }
     }
 
     /**

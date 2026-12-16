@@ -167,6 +167,7 @@ internal suspend fun leerEnSecoConChip(
             lector.dejar(folio, respuestaDeLaSeca(cierre))
         }
         // También un chip que no llegó a pedir el banco deja la suya (sin nada adentro): si no se toma, se queda en memoria.
+        // ponytail: una evidencia que llega después del plazo sin colgarse se queda en memoria sin confirmar; sólo pasa en el laboratorio.
         val capturada = if (conChip) lector.evidencia(folio, plazoDeLaEvidenciaMs) else null
         if (capturada != null) lector.evidenciaGuardada(folio)
         return "Con chip · cierre: ${cierre.texto} · espera del banco: $esperaDelBancoMs ms\n" +
@@ -195,7 +196,7 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
     appendLine(
         "Resultado: " + when (r) {
             is ResultadoDeLectura.Leida -> "Leída"
-            is ResultadoDeLectura.Cortada -> "Cortada (código ${r.codigoKernel})"
+            is ResultadoDeLectura.Cortada -> "Cortada (código ${r.codigoKernel}" + (r.causa?.let { " · $it" } ?: "") + ")"
             is ResultadoDeLectura.Vencida -> "Vencida"
             is ResultadoDeLectura.Cancelada -> "Cancelada"
             is ResultadoDeLectura.Colgada -> "Colgada: $NO_REGRESO"

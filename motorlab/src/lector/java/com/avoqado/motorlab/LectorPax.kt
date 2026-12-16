@@ -272,6 +272,9 @@ internal class LectorPax(
         var fase = Fase.APUNTADO
         var detenido = false
 
+        /** Su dueño usa la PAX en un hilo que no es el del lector (la medición del laboratorio). */
+        var enOtroHilo = false
+
         /** `leer` ya tomó este turno: sólo su guion lo suelta. */
         var leyo = false
 
@@ -403,18 +406,19 @@ internal class LectorPax(
     /**
      * Apunta el folio de la siguiente `leer` y lo hace DUEÑO del lector. Si otro folio sigue siendo dueño (esperando su `leer`
      * o leyendo), se rechaza (`false`) y nada cambia: el laboratorio cobra uno a la vez (pre-plan §5). Quien cobra lo llama DENTRO
-     * de la corrutina dueña del intento, justo antes de `cobrar`.
+     * de la corrutina dueña del intento, justo antes de `cobrar`. [enOtroHilo] = quien lo pide usará la PAX en su propio hilo: mientras sea
+     * dueño, [vigilarLaRanura] no consulta.
      */
-    fun siguienteFolio(folio: AttemptId): Boolean = synchronized(candado) {
+    fun siguienteFolio(folio: AttemptId, enOtroHilo: Boolean = false): Boolean = synchronized(candado) {
         if (seColgo || turno != null) return false
-        turno = Turno(folio)
+        turno = Turno(folio).also { it.enOtroHilo = enOtroHilo }
         true
     }
 
     /**
-     * Para quien toma el folio y usa la PAX en OTRO hilo (la medición del laboratorio): espera a que el hilo del lector termine lo que
-     * ya tenía formado, que puede ser una consulta de la ranura de la venta anterior. Con el folio tomado ya no empieza otra
-     * ([vigilarLaRanura]). `false` = no terminó en el plazo de una llamada, o el lector se colgó. Bloquea: nunca en la pantalla.
+     * Para quien tomó el folio con `enOtroHilo` (la medición del laboratorio), antes de tocar la PAX: espera a que el hilo del lector
+     * termine lo que ya tenía formado, que puede ser una consulta de la ranura de la venta anterior. Con el folio tomado ya no empieza
+     * otra ([vigilarLaRanura]). `false` = no terminó en el plazo de una llamada, o el lector se colgó. Bloquea: nunca en la pantalla.
      */
     fun sinVueltasPendientes(): Boolean =
         runCatching { hilo.submit {}.get(relojes.tramoDelKernelMs, TimeUnit.MILLISECONDS) }.isSuccess && !colgado()
@@ -427,13 +431,16 @@ internal class LectorPax(
      * `false` = no había nada que soltar. Que una vista deje de escuchar el `Flow` NO es razón para llamarlo: el motor puede
      * seguir vivo y llamar a `leer` después.
      */
-    fun soltarFolio(folio: AttemptId): Boolean = synchronized(candado) {
-        val t = turno
-        if (t == null || t.folio != folio || !t.sinLeer()) return false
-        if (t.chipArmado && !t.preparando) hilo.execute { cerrarElContacto(t) }
-        sinDueno()
-        t.lista?.complete(false)
-        true
+    fun soltarFolio(folio: AttemptId): Boolean {
+        val t = synchronized(candado) {
+            val t = turno
+            if (t == null || t.folio != folio || !t.sinLeer()) return false
+            if (t.chipArmado && !t.preparando) hilo.execute { cerrarElContacto(t) }
+            sinDueno()
+            t
+        }
+        t.lista?.complete(false) // fuera del candado, como [entregar]: quien espera puede reanudarse aquí mismo
+        return true
     }
 
     /**
@@ -570,13 +577,13 @@ internal class LectorPax(
 
     /**
      * Una vuelta: quita el aviso al ver la ranura vacía y se apaga; si lanza, sigue. Con una lectura ya pedida no consulta (comparte
-     * hilo con la antena, y la antena nunca espera a la ranura), ni con otro folio de dueño que el del aviso: la medición del laboratorio
-     * usa la ranura en su propio hilo. Retoma cuando esa venta se cierra o se suelta. Con el lector colgado se apaga sin consultar.
+     * hilo con la antena, y la antena nunca espera a la ranura), ni con un dueño que usa la PAX en otro hilo. Retoma cuando ese dueño
+     * cierra o suelta. Uno que sólo reservó no la detiene. Con el lector colgado se apaga sin consultar.
      */
     private fun vigilarLaRanura() {
         val visto = avisoVigente.value
         if (visto.esDeRanura() && !colgado()) {
-            if (synchronized(candado) { turno?.let { it.leyo || visto != AvisoDelLector.RetiraLaAnterior(it.folio) } == true }) return
+            if (synchronized(candado) { turno?.let { it.leyo || it.enOtroHilo } == true }) return
             if (runCatching { consultarLaRanura(null) }.getOrDefault(true)) return
             quitarElAvisoDeRanura(visto)
         }
@@ -594,12 +601,9 @@ internal class LectorPax(
      * (el motor dejó de esperar su `leer`): `SIN_ACREDITAR`, y el siguiente espera a que se suelte. Ya leyó: el cierre que trajo
      * su `leer`. Idempotente.
      */
-    override fun soltar(folio: AttemptId): CierreDelLector = synchronized(candado) {
-        when {
-            soltarFolio(folio) -> Cierre.NO_SE_ABRIO
-            turno?.folio == folio -> Cierre.SIN_ACREDITAR
-            else -> cierres[folio] ?: Cierre.NO_SE_ABRIO
-        }
+    override fun soltar(folio: AttemptId): CierreDelLector {
+        if (soltarFolio(folio)) return Cierre.NO_SE_ABRIO
+        return synchronized(candado) { if (turno?.folio == folio) Cierre.SIN_ACREDITAR else cierres[folio] ?: Cierre.NO_SE_ABRIO }
     }
 
     /**

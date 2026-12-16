@@ -2,6 +2,7 @@ package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Identidad
@@ -108,6 +109,13 @@ class PantallaTest {
         assertFalse(texto(null), "Entrada" in texto(null))
     }
 
+    /** La causa sólo la trae una lectura por chip. */
+    @Test fun `la lectura seca dice por que se corto el chip`() {
+        fun texto(causa: CausaDelChip?) = describir(ResultadoDeLectura.Cortada(-2, Cierre.ACREDITADO, causa), null).lines()[1]
+        assertEquals("Resultado: Cortada (código -2 · TARJETA_RETIRADA)", texto(CausaDelChip.TARJETA_RETIRADA))
+        assertEquals("Resultado: Cortada (código -2)", texto(null))
+    }
+
     /** El informe lo arma el lector de verdad con una tarjeta de mentira; los tiempos, a mano, para el texto exacto. */
     @Test fun `s3 el informe de chip ensena tiempos, tags presentes y evidencia sin valores`() {
         val pax = PaxDeMentira().apply {
@@ -123,6 +131,9 @@ class PantallaTest {
         val tags = texto.lines().single { it.startsWith("Tags que vinieron: ") }.substringAfter(": ").split(" ")
         assertEquals(pax.tagsDelChip.keys.map { "%X".format(it) }.toSet(), tags.toSet())
         assertTrue(texto, "\nEvidencia: COMPLETA|OK:TC\nTiempos: reserva " in texto)
+        val nota = textoDelInforme(lector.informes.value!!)
+        assertTrue(nota, " · lector cerrado · evidencia COMPLETA|OK:TC · Tiempos: reserva " in nota)
+        assertEquals(nota, emptyList<String>(), valores.filter { nota.contains(it, ignoreCase = true) })
 
         assertEquals(
             "Tiempos: reserva 344 ms (arranque 300 ms · consulta 4 ms · preparación 40 ms) · desde la lectura: 12 consultas · " +

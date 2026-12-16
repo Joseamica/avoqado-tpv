@@ -244,12 +244,16 @@ class LaboratorioTest {
         assertTrue(lector.soltarFolio(otro))
     }
 
-    /** La bandera es el archivo. Cuelga el arranque (la reserva), el kernel (la lectura) y la segunda generación: cada texto dice dónde. */
+    /**
+     * La bandera es el archivo. Cuelga el arranque (la reserva), el kernel (la lectura) y la segunda generación: cada texto dice dónde. Los
+     * 300 ms, sólo en la reserva: los otros dos necesitan una reserva sana, y en una máquina lenta ella misma vencería.
+     */
     @Test fun `s4 con la bandera vigia-corto el lector del laboratorio usa el tramo de 300 ms`() {
         assertEquals(RelojesDelLector(), relojesDelLaboratorio(carpeta.root))
         carpeta.newFile("vigia-corto")
         val relojes = relojesDelLaboratorio(carpeta.root)
         assertEquals(RelojesDelLector(tramoDelKernelMs = 300), relojes)
+        val holgados = RelojesDelLector(tramoDelKernelMs = 2_000)
         val nunca = CountDownLatch(1)
         fun cuelga() { nunca.await() }
         try {
@@ -259,15 +263,15 @@ class LaboratorioTest {
                 Triple("lectura", { lecturaDelChip = { cuelga(); kernel } }, "Resultado: Colgada: $noRegreso"),
             )
             for ((caso, arma, texto) in casos) {
-                conChip(relojes, arma)
+                conChip(if (caso == "reserva") relojes else holgados, arma)
                 val salio = lecturaConChip()
                 assertTrue("$caso: $salio", texto in salio)
                 assertTrue(caso, lector.colgado())
                 assertEquals("Lectura n.º 2\nEl lector está ocupado o colgado", lecturaConChip())
             }
-            conChip(relojes) { segunda = { cuelga(); null } }
-            val salio = espera { leerEnSecoConChip(lector, AttemptId.nuevo(), ModoDeCierre.BANCO_NO_CONTESTO, 0, plazoDeLaEvidenciaMs = 1_500) }
-            assertTrue(salio, "Resultado: Leída" in salio && salio.endsWith("Sin evidencia en 1500 ms: se colgó después de leer; $noRegreso"))
+            conChip(holgados) { segunda = { cuelga(); null } }
+            val salio = espera { leerEnSecoConChip(lector, AttemptId.nuevo(), ModoDeCierre.BANCO_NO_CONTESTO, 0, plazoDeLaEvidenciaMs = 4_000) }
+            assertTrue(salio, "Resultado: Leída" in salio && salio.endsWith("Sin evidencia en 4000 ms: se colgó después de leer; $noRegreso"))
         } finally {
             nunca.countDown()
         }

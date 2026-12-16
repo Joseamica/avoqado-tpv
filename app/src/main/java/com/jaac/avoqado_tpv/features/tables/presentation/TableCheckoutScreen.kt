@@ -1071,7 +1071,7 @@ private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle
         ) {
             Checkbox(checked = selected, onCheckedChange = { onToggle() })
             Text(
-                text = "${item.quantity}× ${item.productName ?: "Artículo"}",
+                text = "${item.quantity}× ${item.productName ?: "Producto"}",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
@@ -1096,7 +1096,7 @@ private fun ProductoRegalado(item: OrderDetailItem) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "${item.quantity}× ${item.productName ?: "Artículo"}",
+            text = "${item.quantity}× ${item.productName ?: "Producto"}",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
             maxLines = 1,

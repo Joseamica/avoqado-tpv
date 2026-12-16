@@ -239,7 +239,7 @@ class ShiftViewModelTest {
         // Then
         val state = viewModel.state.value
         assertThat(state).isInstanceOf(ShiftState.Error::class.java)
-        assertThat((state as ShiftState.Error).message).contains("local")
+        assertThat((state as ShiftState.Error).message).contains("sucursal")
     }
 
     @Test

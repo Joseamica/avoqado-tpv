@@ -328,6 +328,15 @@ class RecordPaymentUseCaseTest {
     }
 
     @Test
+    fun `P1 un rechazo que no dio Avoqado no insiste en vivo - sale al primer envio hacia la cola (D1 hz 5cb412ad)`() = runTest {
+        val ajena = com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException(404)
+        coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returns Result.failure(ajena)
+        val result = useCase(cashContext, CardDetails.CASH, authorization, reference, alreadyQueued = true)
+        assertThat(result.exceptionOrNull()).isSameInstanceAs(ajena)
+        coVerify(exactly = 1) { fastRecorder.recordPayment(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `P1 cinco plazos seguidos quedan como nadie contesto (encargo 29ef3d)`() = runTest {
         val plazo = java.net.SocketTimeoutException("timeout")
         coEvery { fastRecorder.recordPayment(any(), any(), any(), any()) } returns Result.failure(plazo)

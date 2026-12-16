@@ -404,7 +404,7 @@ class ShiftViewModel @Inject constructor(
             if (hasUnacknowledgedCashReconciliationResult() &&
                 (_state.value as? ShiftState.ShiftClosed)?.shift?.financialTotalsKnown != false) return@launch
             if (venueId == null) {
-                _state.value = ShiftState.Error("No se encontró información del local")
+                _state.value = ShiftState.Error("No se encontró información de la sucursal")
                 _isInitialLoading.value = false
                 return@launch
             }
@@ -597,7 +597,7 @@ class ShiftViewModel @Inject constructor(
             val venueId = secureStorage.getVenueId()
             if (venueId == null) {
                 Timber.e("❌ No venueId found")
-                _state.value = ShiftState.Error("No se encontró información del local")
+                _state.value = ShiftState.Error("No se encontró información de la sucursal")
                 return@launch
             }
 

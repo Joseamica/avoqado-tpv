@@ -205,7 +205,7 @@ fun SettingsScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsRow(
-                            label = "Venue",
+                            label = "Sucursal",
                             value = state.venueName ?: "No configurado"
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -118,7 +118,7 @@ fun CouponSubView(
             }
 
             Text(
-                text = "Ingresa el código del cupón. Se validará contra los activos del venue.",
+                text = "Ingresa el código del cupón. Se validará contra los activos de la sucursal.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

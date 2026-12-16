@@ -353,6 +353,24 @@ class PaymentSyncWorkerVentaGuardadaTest {
         coVerify(exactly = 1) { api.pagar("venue-1", orderId, match { it.idempotencyKey == llave }) }
     }
 
+    @Test fun `P1 rechazos que no dio Avoqado no sacan la venta de la fila y sube sola al volver (D1 hz 5cb412ad)`() = runTest {
+        guardar()
+        recienVendida()
+        coEvery { api.crearOrden("venue-1", any()) } throws
+            com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException(404)
+        repeat(PendingPaymentEntity.MAX_RETRY_ATTEMPTS + 2) {
+            worker().doWork()
+            assertThat(fila().syncStatus).isEqualTo("PENDING")
+            assertThat(fila().retryCount).isEqualTo(0)
+        }
+
+        coEvery { api.crearOrden("venue-1", any()) } returns orden()
+        worker().doWork()
+
+        assertThat(fila().syncStatus).isEqualTo("SUCCESS")
+        coVerify(exactly = 1) { api.pagar("venue-1", orderId, match { it.idempotencyKey == llave }) }
+    }
+
     @Test fun `P1 la orden ya creada y el pago sin respuesta tampoco gasta intento`() = runTest {
         guardar()
         recienVendida()

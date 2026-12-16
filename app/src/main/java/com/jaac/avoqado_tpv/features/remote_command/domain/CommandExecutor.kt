@@ -520,11 +520,11 @@ class CommandExecutor @Inject constructor(
                 )
             ))
             if (restarted.status != com.jaac.avoqado_tpv.features.remote_command.data.model.TpvCommandResultStatus.SUCCESS)
-                lockScreenManager.lock("Activación incompleta", "Reinicia la aplicación antes de cobrar en el nuevo venue", "SUPERADMIN")
+                lockScreenManager.lock("Activación incompleta", "Reinicia la aplicación antes de cobrar en la nueva sucursal", "SUPERADMIN")
             return restarted
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            lockScreenManager.lock("Activación incompleta", "Reinicia la aplicación antes de cobrar en el nuevo venue", "SUPERADMIN")
+            lockScreenManager.lock("Activación incompleta", "Reinicia la aplicación antes de cobrar en la nueva sucursal", "SUPERADMIN")
             Timber.e(e, "❌ [$TAG] Failed to save activation data")
             return CommandResult.failed("Failed to save activation data: ${e.message}")
         }

@@ -94,12 +94,12 @@ fun CompOrderSheet(
 
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
                 FilterChip(selected = wholeOrder, onClick = { wholeOrder = true }, label = { Text("Toda la cuenta") })
-                FilterChip(selected = !wholeOrder, onClick = { wholeOrder = false }, label = { Text("Artículos específicos") })
+                FilterChip(selected = !wholeOrder, onClick = { wholeOrder = false }, label = { Text("Productos específicos") })
             }
             if (itemCompDisabled) {
                 Spacer(Modifier.height(Spacing.Space1))
                 Text(
-                    text = "Cortesía de artículos ya enviados necesita conexión.",
+                    text = "Cortesía de productos ya enviados necesita conexión.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -109,7 +109,7 @@ fun CompOrderSheet(
             if (!wholeOrder) {
                 if (compableItems.isEmpty()) {
                     Text(
-                        text = "No hay artículos por dar de cortesía.",
+                        text = "No hay productos por dar de cortesía.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -164,7 +164,7 @@ fun CompOrderSheet(
                 text = if (wholeOrder) {
                     "Dar de cortesía toda la cuenta"
                 } else if (selectedItems.isNotEmpty()) {
-                    "Dar de cortesía ${selectedItems.size} artículo${if (selectedItems.size == 1) "" else "s"}"
+                    "Dar de cortesía ${selectedItems.size} producto${if (selectedItems.size == 1) "" else "s"}"
                 } else {
                     "Dar de cortesía"
                 },
@@ -189,7 +189,7 @@ private fun CompItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -
         ) {
             Checkbox(checked = selected, onCheckedChange = { onToggle() })
             Text(
-                text = "${item.quantity}× ${item.productName ?: "Artículo"}",
+                text = "${item.quantity}× ${item.productName ?: "Producto"}",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,

@@ -52,6 +52,12 @@ class PendingRoundCart @Inject constructor() {
     val total: BigDecimal get() = _lines.value.fold(BigDecimal.ZERO) { acc, line -> acc + line.lineTotal }
 
     /**
+     * hz:d9cc7052:D2 (Codex r1 #1): ¿hay una ronda sin enviar de ESTA cuenta? Salir al PIN por sesión caducada vacía la pila sin pasar
+     * por la limpieza de «Ver cuenta», así que el plano sí puede verse con productos sin enviar.
+     */
+    fun tieneSinEnviar(orderId: String): Boolean = ownerOrderId == orderId && _lines.value.isNotEmpty()
+
+    /**
      * Llamado al entrar a `TableOrderScreen`/`TableMenuScreen` con el
      * `orderId`/`localOrderId` de la sesión activa. Si el carrito quedó de
      * OTRA mesa (el mesero salió sin enviar y abrió una distinta — o cerró

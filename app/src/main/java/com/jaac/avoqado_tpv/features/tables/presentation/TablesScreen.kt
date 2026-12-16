@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -99,6 +101,8 @@ fun TablesScreen(
     modifier: Modifier = Modifier,
     onNavigateBack: () -> Unit = {},
     onNavigateToTableOrder: () -> Unit = {},
+    /** hz:d9cc7052:D2: «Cobrar» de la ventana de la mesa, directo a «Cobrar mesa». */
+    onNavigateToTableCheckout: () -> Unit = {},
     viewModel: TablesViewModel = hiltViewModel(),
 ) {
     val sizes = rememberResponsiveSizes()
@@ -156,6 +160,12 @@ fun TablesScreen(
         if (selectedTable != null && mesaDeLaHoja == null) selectedTable = null
     }
     mesaDeLaHoja?.let { table ->
+        // hz:d9cc7052:D2: con varias cuentas, cada renglón abre la suya, como hoy.
+        val cuentaPorCobrar = viewModel.cuentaPorCobrar(table)
+        val servidorContesta by viewModel.servidorContesta.collectAsStateWithLifecycle()
+        val importeAlDia by produceState(false, cuentaPorCobrar, uiState, servidorContesta) {
+            if (cuentaPorCobrar == null) value = false else viewModel.importeAlDiaEnVivo(cuentaPorCobrar).collect { value = it }
+        }
         TableSheet(
             table = table,
             isMySession = table.id == uiState.activeSessionTableId,
@@ -168,10 +178,18 @@ fun TablesScreen(
                     onNavigateToTableOrder()
                 }
             },
+            // `selectedTable` ya vacía = otro botón de esta ventana abrió primero (Codex código r1 #3): no se reinicia la sesión.
             onViewCheck = { cuenta ->
-                viewModel.viewExistingCheck(table, cuenta) {
+                if (selectedTable != null) viewModel.viewExistingCheck(table, cuenta) {
                     selectedTable = null
                     onNavigateToTableOrder()
+                }
+            },
+            textoDeCobrar = cuentaPorCobrar?.textoDeCobrar(importeAlDia),
+            onCobrar = {
+                if (selectedTable != null && cuentaPorCobrar != null) viewModel.cobrarDesdeLaMesa(table, cuentaPorCobrar) {
+                    selectedTable = null
+                    onNavigateToTableCheckout()
                 }
             },
         )
@@ -615,14 +633,18 @@ private fun TableChip(
             val cuentas = table.openChecks.size
             val caption = when {
                 status == TableDisplayStatus.OCCUPIED && cuentas > 1 -> "$cuentas cuentas"
-                status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.totalDisplay
+                // hz:d9cc7052:D2: con un abono, lo que falta, en dos renglones (no caben en uno).
+                status == TableDisplayStatus.OCCUPIED && primaryCheck != null && primaryCheck.diceRestante ->
+                    "Restante\n${primaryCheck.porCobrarDisplay}"
+                status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.porCobrarDisplay
                 else -> "${table.capacity}p"
             }
             Text(
                 text = caption,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 11.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
             )
         }
     }
@@ -777,19 +799,15 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = status.label(),
+                    // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta. Sólo «Restante», como el plano:
+                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86.
+                    text = if (table.diceRestante) "Restante" else status.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (varias) {
+                if (cuentas.isNotEmpty()) {
                     Text(
                         text = table.openChecksTotalDisplay,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                } else primaryCheck?.let { order ->
-                    Text(
-                        text = order.totalDisplay,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )

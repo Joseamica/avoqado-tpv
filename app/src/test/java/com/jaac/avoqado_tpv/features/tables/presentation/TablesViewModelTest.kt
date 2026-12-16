@@ -8,12 +8,15 @@ import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.Latido
+import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableOrder
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -26,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -55,6 +59,10 @@ class TablesViewModelTest {
     private val socketManager = mockk<SocketManager>()
     private val syncOutbox = mockk<SyncOutbox>()
     private val connectionStateManager = mockk<ConnectionStateManager>()
+    private val pendingCart = PendingRoundCart()
+    private val saldoDeMesaSinRed = mockk<SaldoDeMesaSinRed>()
+    private val cambiosDeLaCola = MutableSharedFlow<Unit>()
+    private val ownership = MutableStateFlow(TablesRepository.TableOwnership())
     /** El latido de la TPV: cada escritura trae si el SERVIDOR contestó (D13). Arranca con uno viejo que sí contestó. */
     private val latido = MutableStateFlow(Latido(escrituras = 5, contesto = true))
     private lateinit var tableSession: TableSession
@@ -68,6 +76,10 @@ class TablesViewModelTest {
         clearMocks(repository, coordinator, deviceInfoManager, socketManager, syncOutbox, connectionStateManager)
         latido.value = Latido(escrituras = 5, contesto = true)
         every { connectionStateManager.latido } returns latido
+        ownership.value = TablesRepository.TableOwnership()
+        every { repository.ownership } returns ownership
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
+        every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
 
         tableSession = TableSession()
         socketEvents = MutableSharedFlow()
@@ -92,6 +104,8 @@ class TablesViewModelTest {
         socketManager = socketManager,
         syncOutbox = syncOutbox,
         connectionStateManager = connectionStateManager,
+        pendingCart = pendingCart,
+        saldoDeMesaSinRed = saldoDeMesaSinRed,
     )
 
     private fun table(
@@ -1265,6 +1279,167 @@ class TablesViewModelTest {
         assertThat(tableSession.current()?.orderId).isEqualTo("b")
         assertThat(tableSession.current()?.version).isEqualTo(3)
         assertThat(tableSession.current()?.total).isEqualTo(BigDecimal("35.00"))
+    }
+
+    // hz:d9cc7052:D2: «Cobrar» desde la ventana de la mesa
+
+    private val conAbono = OpenCheckSummary(
+        id = "orden-12",
+        orderNumber = "ORD-12",
+        total = BigDecimal("199.00"),
+        waiterId = "mesero-1",
+        saldo = SaldoDeLaCuenta(total = BigDecimal("199.00"), pagado = BigDecimal("160.00"), restante = BigDecimal("39.00")),
+    )
+
+    @Test
+    fun D2_la_sesion_arranca_con_lo_que_falta_no_con_el_total() {
+        val vm = createViewModel()
+
+        vm.viewExistingCheck(table(id = "m12").copy(openOrders = listOf(conAbono)), conAbono) {}
+
+        assertThat(tableSession.current()?.total).isEqualTo(BigDecimal("39.00"))
+    }
+
+    @Test
+    fun D2_se_ofrece_cobrar_si_falta_dinero_y_no_si_ya_no_debe_nada() {
+        val vm = createViewModel()
+        val pagada = conAbono.copy(saldo = SaldoDeLaCuenta(BigDecimal("199"), BigDecimal("199"), BigDecimal.ZERO))
+
+        assertThat(vm.sePuedeCobrar(conAbono)).isTrue()
+        assertThat(vm.sePuedeCobrar(pagada)).isFalse()
+        assertThat(vm.sePuedeCobrar(conAbono.copy(saldo = null, total = BigDecimal.ZERO))).isFalse()
+    }
+
+    @Test
+    fun D2_la_mesa_de_otro_solo_se_ofrece_a_quien_puede_cobrarla() {
+        val vm = createViewModel()
+        ownership.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "mesero-2")
+        assertThat(vm.sePuedeCobrar(conAbono)).isFalse()
+
+        ownership.value = ownership.value.copy(canPayAny = true)
+        assertThat(vm.sePuedeCobrar(conAbono)).isTrue()
+    }
+
+    @Test
+    fun D2_con_una_ronda_sin_enviar_de_esa_cuenta_no_se_ofrece_cobrar() {
+        // Codex r1 #1: la sesión caducó con productos en el carrito; el PIN vacía la pila sin pasar por «Ver cuenta».
+        val vm = createViewModel()
+        pendingCart.ensureOrder("orden-12")
+        pendingCart.addSimple(productId = "p1", name = "Agua", unitPrice = BigDecimal("20.00"))
+
+        assertThat(vm.sePuedeCobrar(conAbono)).isFalse()
+        assertThat(vm.sePuedeCobrar(conAbono.copy(id = "otra"))).isTrue()
+    }
+
+    @Test
+    fun D2_si_la_cuenta_se_separo_mientras_tanto_cobrar_no_elige_una_por_el_mesero() {
+        // Codex código r1 #1: el toque salió de la ventana con una cuenta; el plano vigente ya trae dos.
+        val mesaDeLaVentana = table(id = "m12").copy(openOrders = listOf(conAbono))
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(mesaDeLaVentana.copy(openOrders = listOf(conAbono, conAbono.copy(id = "orden-13")))),
+        )
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var abrio = false
+
+        vm.cobrarDesdeLaMesa(mesaDeLaVentana, conAbono) { abrio = true }
+
+        assertThat(abrio).isFalse()
+        assertThat(tableSession.current()).isNull()
+    }
+
+    @Test
+    fun D2_si_la_mesa_ya_tiene_otra_cuenta_cobrar_no_abre_la_que_el_mesero_no_vio() {
+        // Codex código r2 #1: otro aparato movió la cuenta del botón y dejó otra, sola, en la misma mesa.
+        val mesaDeLaVentana = table(id = "m12").copy(openOrders = listOf(conAbono))
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(mesaDeLaVentana.copy(openOrders = listOf(conAbono.copy(id = "orden-13")))),
+        )
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var abrio = false
+
+        vm.cobrarDesdeLaMesa(mesaDeLaVentana, conAbono) { abrio = true }
+
+        assertThat(abrio).isFalse()
+        assertThat(tableSession.current()).isNull()
+    }
+
+    @Test
+    fun D2_cobrar_abre_la_unica_cuenta_de_la_mesa() {
+        val mesa = table(id = "m12").copy(openOrders = listOf(conAbono))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(mesa))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var abrio = false
+
+        vm.cobrarDesdeLaMesa(mesa, conAbono) { abrio = true }
+
+        assertThat(abrio).isTrue()
+        assertThat(tableSession.current()?.orderId).isEqualTo("orden-12")
+    }
+
+    @Test
+    fun D2_el_importe_solo_se_promete_con_el_servidor_contestando_y_sin_nada_propio_por_subir() = runTest {
+        val vm = createViewModel()
+        assertThat(vm.importeAlDia(conAbono)).isTrue()
+
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns true
+        assertThat(vm.importeAlDia(conAbono)).isFalse()
+
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } throws IllegalStateException("disco")
+        assertThat(vm.importeAlDia(conAbono)).isFalse()
+
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns false
+        latido.value = Latido(escrituras = 6, contesto = false)
+        assertThat(vm.importeAlDia(conAbono)).isFalse()
+    }
+
+    @Test
+    fun D2_al_subir_lo_que_estaba_en_la_cola_el_importe_vuelve_sin_cerrar_la_ventana() = runTest {
+        // Codex código r2 #3: el acuse de algo que ya estaba aplicado no cambia el plano; sólo cambia la cola.
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns true
+        val vm = createViewModel()
+        val vistos = mutableListOf<Boolean>()
+        val mirando = launch(testDispatcher) { vm.importeAlDiaEnVivo(conAbono).collect { vistos += it } }
+
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returns false
+        cambiosDeLaCola.emit(Unit)
+
+        assertThat(vistos).containsExactly(false, true).inOrder()
+        mirando.cancel()
+    }
+
+    @Test
+    fun D2_un_acuse_entre_la_primera_consulta_y_la_escucha_no_se_pierde() = runTest {
+        // Codex código r3 #3: la primera foto de la cola ya trae el acuse; si se descarta, el botón se queda en «Cobrar».
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returnsMany listOf(true, false)
+        every { saldoDeMesaSinRed.cambiosDeLaCola(venueId, conLaDeAhora = true) } returns kotlinx.coroutines.flow.flowOf(Unit)
+        val vistos = mutableListOf<Boolean>()
+
+        createViewModel().importeAlDiaEnVivo(conAbono).collect { vistos += it }
+
+        assertThat(vistos).containsExactly(false, true).inOrder()
+    }
+
+    @Test
+    fun D2_el_importe_revisa_tambien_la_cuenta_de_la_que_nacio() = runTest {
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", "original") } returns true
+
+        assertThat(createViewModel().importeAlDia(conAbono.copy(cuentaAparteDe = "original"))).isFalse()
+    }
+
+    @Test
+    fun D2_con_el_ultimo_plano_guardado_no_se_promete_importe() = runTest {
+        val vm = conLaListaViejaSinRed()
+        latido.value = Latido(escrituras = 6, contesto = false)
+        latido.value = Latido(escrituras = 7, contesto = true)
+
+        assertThat(vm.uiState.value.isOffline).isTrue()
+        assertThat(vm.importeAlDia(conAbono)).isFalse()
     }
 
     @Test

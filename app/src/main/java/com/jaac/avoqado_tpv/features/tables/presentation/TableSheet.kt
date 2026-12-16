@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +55,8 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 
 /**
  * Mesa sheet (Plan C, Task 6/7, design spec §6.2 step 4) — comensales →
@@ -72,10 +75,14 @@ fun TableSheet(
     onDismiss: () -> Unit,
     onOpenTable: (covers: Int) -> Unit = {},
     onViewCheck: (OpenCheckSummary?) -> Unit = {},
+    /** hz:d9cc7052:D2: «Cobrar $39.00» o «Cobrar»; `null` = no se ofrece (no falta nada, mesa ajena, ronda sin enviar, varias cuentas). */
+    textoDeCobrar: String? = null,
+    onCobrar: () -> Unit = {},
     isOpening: Boolean = false,
     openError: String? = null,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
+    // Entera desde que abre: a media altura, en la PAX «Ver cuenta» quedaba escondido debajo de «Cobrar».
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val status = table.displayStatus()
 
@@ -125,7 +132,7 @@ fun TableSheet(
             if (table.isAvailable) {
                 AvailableTableContent(table = table, onOpenTable = onOpenTable, isOpening = isOpening, openError = openError)
             } else {
-                OccupiedTableContent(table = table, onViewCheck = onViewCheck)
+                OccupiedTableContent(table = table, onViewCheck = onViewCheck, textoDeCobrar = textoDeCobrar, onCobrar = onCobrar)
             }
 
             Spacer(Modifier.height(Spacing.Space4))
@@ -236,7 +243,12 @@ private fun AvailableTableContent(
 }
 
 @Composable
-private fun OccupiedTableContent(table: DiningTable, onViewCheck: (OpenCheckSummary?) -> Unit) {
+private fun OccupiedTableContent(
+    table: DiningTable,
+    onViewCheck: (OpenCheckSummary?) -> Unit,
+    textoDeCobrar: String?,
+    onCobrar: () -> Unit,
+) {
     // Varias cuentas (D85): la que la terminal abrió sin red queda APARTE junto a la de otro mesero (SERVIDOR
     // D51/D71). Antes la hoja sólo enseñaba la principal y la otra, con consumo y sin pagar, no se podía cobrar desde
     // la TPV. Ahora cada una tiene su renglón y su «Ver cuenta», como el selector de cuentas de ANDROID.
@@ -274,11 +286,20 @@ private fun OccupiedTableContent(table: DiningTable, onViewCheck: (OpenCheckSumm
                     )
                 }
             }
-            Text(
-                text = order.totalDisplay,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
+            if (!order.diceRestante) {
+                Text(
+                    text = order.porCobrarDisplay,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        // hz:d9cc7052:D2: con un abono, los mismos tres renglones de «Ver cuenta» (el Total es la cuenta completa; founder, 19-oct).
+        order.saldo?.takeIf { order.diceRestante }?.let { saldo ->
+            Spacer(Modifier.height(Spacing.Space2))
+            RenglonDelSaldo("Total", pesos(saldo.total))
+            if (saldo.pagado.signum() > 0) RenglonDelSaldo("Ya pagado", "-${pesos(saldo.pagado)}")
+            RenglonDelSaldo("Restante", pesos(saldo.restante), destacado = true)
         }
     } else {
         Text(
@@ -289,12 +310,33 @@ private fun OccupiedTableContent(table: DiningTable, onViewCheck: (OpenCheckSumm
     }
 
     Spacer(Modifier.height(Spacing.Space4))
-    Button(
-        onClick = { onViewCheck(order) },
-        enabled = order != null,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text("Ver cuenta")
+    if (order != null && textoDeCobrar != null) {
+        Button(onClick = onCobrar, modifier = Modifier.fillMaxWidth()) {
+            Text(textoDeCobrar)
+        }
+        Spacer(Modifier.height(Spacing.Space2))
+        OutlinedButton(onClick = { onViewCheck(order) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Ver cuenta")
+        }
+    } else {
+        Button(
+            onClick = { onViewCheck(order) },
+            enabled = order != null,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Ver cuenta")
+        }
+    }
+}
+
+@Composable
+private fun RenglonDelSaldo(etiqueta: String, monto: String, destacado: Boolean = false) {
+    val estilo = if (destacado) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium
+    val color = if (destacado) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val peso = if (destacado) FontWeight.Bold else FontWeight.Normal
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(text = etiqueta, style = estilo, fontWeight = peso, color = color)
+        Text(text = monto, style = estilo, fontWeight = peso, color = color)
     }
 }
 
@@ -316,8 +358,8 @@ private fun MultipleChecksContent(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = table.openChecksTotalDisplay,
-            style = MaterialTheme.typography.titleLarge,
+            text = if (table.diceRestante) "Restante ${table.openChecksTotalDisplay}" else table.openChecksTotalDisplay,
+            style = if (table.diceRestante) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -374,8 +416,16 @@ private fun CheckRow(cuenta: OpenCheckSummary, onClick: () -> Unit) {
             }
             Spacer(Modifier.width(Spacing.Space2))
             Column(horizontalAlignment = Alignment.End) {
+                // hz:d9cc7052:D2: en su propio renglón; junto al importe recortaba el nombre de quien atiende.
+                if (cuenta.diceRestante) {
+                    Text(
+                        text = "Restante",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = cuenta.totalDisplay,
+                    text = cuenta.porCobrarDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -463,6 +513,39 @@ private fun TableSheetOccupiedPreview() {
             ),
             isMySession = true,
             onDismiss = {},
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "Cobrar con un abono (hz:d9cc7052:D2)")
+@Composable
+private fun TableSheetConAbonoPreview() {
+    AvoqadoTheme {
+        TableSheet(
+            table = DiningTable(
+                id = "m12",
+                number = "12",
+                areaName = "Terraza",
+                status = "OCCUPIED",
+                openOrders = listOf(
+                    OpenCheckSummary(
+                        id = "o12",
+                        orderNumber = "000123",
+                        total = java.math.BigDecimal("199.00"),
+                        itemCount = 3,
+                        waiterName = "Luis Pérez",
+                        saldo = SaldoDeLaCuenta(
+                            total = java.math.BigDecimal("199.00"),
+                            pagado = java.math.BigDecimal("160.00"),
+                            restante = java.math.BigDecimal("39.00"),
+                        ),
+                    ),
+                ),
+            ),
+            isMySession = false,
+            onDismiss = {},
+            textoDeCobrar = "Cobrar $39.00",
         )
     }
 }

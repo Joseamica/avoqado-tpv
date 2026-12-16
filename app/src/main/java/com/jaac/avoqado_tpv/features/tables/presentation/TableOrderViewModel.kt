@@ -25,7 +25,6 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
-import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -404,14 +403,8 @@ class TableOrderViewModel @Inject constructor(
             // seguía con el restante viejo mientras «Cobrar» ya decía otro. Sin reproducir la cola (D86 r8). Un aviso por ráfaga.
             var relecturaPorAviso: kotlinx.coroutines.Job? = null
             socketManager.events.collect { event ->
-                val orden = when (event) {
-                    is SocketEvent.OrderUpdated -> event.orderId
-                    is SocketEvent.OrderStatusChanged -> event.orderId
-                    is SocketEvent.PaymentCompleted -> event.orderId
-                    else -> null
-                }
                 val actual = tableSession.current()
-                if (orden == null || actual == null || actual.isProvisional || orden != actual.orderId) return@collect
+                if (actual == null || actual.isProvisional || !event.cambiaLaCuentaDe(actual)) return@collect
                 relecturaPorAviso?.cancel()
                 relecturaPorAviso = launch {
                     delay(RELECTURA_POR_AVISO_MS)
@@ -781,9 +774,6 @@ class TableOrderViewModel @Inject constructor(
          * umbral dos veces y desincronizarse en silencio si cambia.
          */
         const val SEND_ROUND_REASSURANCE_DELAY_MS = 4_000L
-
-        /** D1: espera tras un aviso del SERVIDOR antes de releer (una ronda manda un aviso por renglón). Igual que el plano. */
-        private const val RELECTURA_POR_AVISO_MS = 800L
 
         /** D16: «Abrir cuenta aparte» no pudo leer esa cuenta del SERVIDOR (sin red, o ya no existe). */
         const val NO_SE_ABRIO_LA_CUENTA_APARTE = "No se pudo abrir la cuenta aparte: vuelve a intentarlo o búscala en el plano de mesas."

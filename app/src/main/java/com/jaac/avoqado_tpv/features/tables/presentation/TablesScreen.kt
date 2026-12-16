@@ -815,7 +815,7 @@ private fun TablesEmptyState(modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.height(Spacing.Space2))
             Text(
-                text = "Este venue todavía no tiene mesas configuradas.",
+                text = "Esta sucursal todavía no tiene mesas configuradas.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,

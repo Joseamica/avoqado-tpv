@@ -212,6 +212,16 @@ interface PendingRefundDao {
     suspend fun acknowledge(key: String, by: String?, at: Long): Int
 
     /**
+     * hz:876d904b:D2 · El «Ya lo vi» de la caja nueva («Registros de esta caja»). Sólo suelta un rechazo DEFINITIVO de esta
+     * sucursal que nadie ha visto, y deja quién y cuándo. Lo pendiente o en vuelo no se toca: todavía puede subir solo, y
+     * soltarlo cerraría el corte con dinero sin anotar.
+     */
+    @Query("""UPDATE pending_refunds SET acknowledged = 1, acknowledged_by = :staffId, acknowledged_at = :now
+        WHERE idempotency_key = :key AND venue_id = :venueId AND acknowledged = 0 AND sync_status = 'FAILED' AND permanent = 1
+            AND LENGTH(TRIM(:staffId)) > 0""")
+    suspend fun reconocerRechazado(key: String, venueId: String, staffId: String, now: Long): Int
+
+    /**
      * Lo que este pago original tiene sin resolver (todo lo que no es SUCCESS, reconocido o no).
      *
      * 🔴 Es el candado contra un SEGUNDO reembolso manual (auditoría de Codex F7): mientras el primero

@@ -142,7 +142,7 @@ fun TableMenuScreen(
                     HorizontalDivider()
                     Box(modifier = Modifier.padding(Spacing.Space4)) {
                         AvoqadoButton(
-                            text = if (cartCount > 0) "Listo · $cartCount artículo${if (cartCount == 1) "" else "s"}" else "Listo",
+                            text = if (cartCount > 0) "Listo · $cartCount producto${if (cartCount == 1) "" else "s"}" else "Listo",
                             onClick = onNavigateBack,
                             fullWidth = true,
                         )

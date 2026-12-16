@@ -45,7 +45,7 @@ class FloorElementRepositoryImpl @Inject constructor(
                         "Contacta al administrador."
                     }
                     404 -> {
-                        "Venue no encontrado.\n\n" +
+                        "Sucursal no encontrada.\n\n" +
                         "Verifica la configuración de la terminal."
                     }
                     500, 502, 503 -> {
@@ -143,7 +143,7 @@ class FloorElementRepositoryImpl @Inject constructor(
                         "Contacta al administrador."
                     }
                     404 -> {
-                        "Venue o Área no encontrado.\n\n" +
+                        "Sucursal o área no encontrada.\n\n" +
                         "Verifica la configuración."
                     }
                     500, 502, 503 -> {

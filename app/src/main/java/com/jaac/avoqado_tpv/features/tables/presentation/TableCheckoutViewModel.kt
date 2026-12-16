@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
+import com.jaac.avoqado_tpv.features.payment.presentation.RevisionDelLector
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
@@ -65,7 +66,7 @@ enum class CheckoutSplitType(val wireValue: String, val label: String) {
      * combo con la razón visible. TARJETA sí lo soporta completo (mismo
      * contrato que la ruta legacy).
      */
-    PERPRODUCT("PERPRODUCT", "Por artículo"),
+    PERPRODUCT("PERPRODUCT", "Por producto"),
 }
 
 /**
@@ -536,7 +537,7 @@ class TableCheckoutViewModel @Inject constructor(
             return
         }
         val vId = venueId ?: run {
-            _state.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal") }
+            _state.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal") }
             return
         }
         val marcaDeEntrega = marcaDeSaldo
@@ -1151,9 +1152,10 @@ class TableCheckoutViewModel @Inject constructor(
             lecturasDeFondo.children.forEach { it.cancel() }
             // Codex c-plan-b #6: el tope cuenta desde el toque, también la espera de turno detrás de otra lectura de la cuenta.
             val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
-                fila.withLock { solicitud = revisarLaTarjeta(vId, session, amount, restanteMostrado, epocaAlTocar, alTocar, importeAlTocar) }
+                fila.withLock { solicitud = revisarLaTarjeta(vId, session, restanteMostrado, epocaAlTocar, alTocar, importeAlTocar) }
             }
             if (termino == null) _state.update { it.copy(avisoDelCobro = TARJETA_SIN_CONFIRMAR) }
+            entrega = solicitud?.let { Entrega(it, importeAlTocar, restanteMostrado, epocaAlTocar) }
         } finally {
             if (solicitud == null) _state.update { it.copy(isHandingOffToCard = false) }
             if (solicitud == null && cancelo) cargar(reproducir = false)
@@ -1177,22 +1179,45 @@ class TableCheckoutViewModel @Inject constructor(
     private suspend fun revisarLaTarjeta(
         venueId: String,
         session: TableSession.Active,
-        amount: BigDecimal,
         restanteMostrado: BigDecimal,
         epocaAlTocar: Long,
         alTocar: CardChargeRequest,
         importeAlTocar: BigDecimal,
     ): CardChargeRequest? {
-        motivoParaNoCobrar(venueId, session, restanteMostrado)?.let { motivo ->
-            _state.update { it.copy(errorMessage = motivo) }
-            return null
+        // Codex c-plan-b #5: la cajera cambió la división, los artículos o la propina mientras se revisaba.
+        val noSale = motivoParaNoSacarLaTarjeta(venueId, session, alTocar.amount, restanteMostrado, epocaAlTocar)
+            ?: NoSale(SELECCION_CAMBIO).takeIf {
+                chargeableAmount().enCentavos() != importeAlTocar.enCentavos() || buildPaymentPayload(alTocar.amount) != alTocar
+            }
+            ?: return alTocar
+        _state.update {
+            if (noSale.enLaPantalla) {
+                it.copy(errorMessage = noSale.texto, pendienteSinSubir = if (noSale.porSubir) noSale.texto else it.pendienteSinSubir)
+            } else {
+                it.copy(avisoDelCobro = noSale.texto)
+            }
         }
+        return null
+    }
+
+    /** Por qué una tarjeta no sale. [enLaPantalla] = va en el mensaje de la pantalla, no en el aviso; [porSubir] = además deja los botones en gris. */
+    private class NoSale(val texto: String, val enLaPantalla: Boolean = false, val porSubir: Boolean = false)
+
+    /**
+     * La revisión de la cuenta antes de una tarjeta, la MISMA al tocar «Tarjeta» y justo antes de preparar el lector
+     * ([revisarAntesDelLector]). Sólo dentro de la [fila]. `null` = la cuenta sigue igual.
+     */
+    private suspend fun motivoParaNoSacarLaTarjeta(
+        venueId: String,
+        session: TableSession.Active,
+        amount: BigDecimal,
+        restanteMostrado: BigDecimal,
+        epocaAlTocar: Long,
+    ): NoSale? {
+        motivoParaNoCobrar(venueId, session, restanteMostrado)?.let { return NoSale(it, enLaPantalla = true) }
         lecturaAlCobrar = null
         fotoAlCobrar = null
-        cuentaCambioAntesDeCobrar(venueId, session, amount, restanteMostrado, epocaAlTocar, tarjeta = true)?.let { aviso ->
-            _state.update { it.copy(avisoDelCobro = aviso) }
-            return null
-        }
+        cuentaCambioAntesDeCobrar(venueId, session, amount, restanteMostrado, epocaAlTocar, tarjeta = true)?.let { return NoSale(it) }
         // hz:80ad6cb1:D2 (dirección A, founder 14-dic; Codex c-plan-b #2, c-r4 #2, c-r5 #1 y #6): UNA regla. Todo el dinero propio de la
         // cuenta (efectivo de Mesas y de la pantalla de tarjeta, tarjetas de la cola y de la libreta) que entró, cambió o salió mientras
         // viajaba la lectura, o que sigue subiendo, tiene que venir en ella con su llave. Si no, no sale. Un fallo al leer lo propio sólo
@@ -1200,24 +1225,74 @@ class TableCheckoutViewModel @Inject constructor(
         val leida = lecturaAlCobrar
         val antes = fotoAlCobrar
         val despues = if (leida == null || antes == null) null else fotoDelDinero(venueId, session, origenesDeLaCuenta(leida), selloAlCobrar)
-        if (leida == null || antes == null || despues == null) {
-            _state.update { it.copy(avisoDelCobro = TARJETA_SIN_CONFIRMAR) }
-            return null
-        }
+        // hz:d9cc7052:D2 (Codex plan-r2 #1): leer lo propio también suspende: la mesa pudo cambiar después de leer la cuenta.
+        if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != session.orderId) return NoSale(SALISTE_DE_LA_CUENTA)
+        if (leida == null || antes == null || despues == null) return NoSale(TARJETA_SIN_CONFIRMAR)
         if (laLecturaNoTraeDineroPropio(antes, despues, saldoDeMesaSinRed.salidasDesde(selloAlCobrar), leida.payments)) {
             // El mensaje de la cola si todavía lo hay; si ya subió (la lectura llegó antes que él), el de un cobro por sincronizar.
             val motivo = pendienteDeSubirSeguro(venueId, session, origenesDeLaCuenta(leida)).takeIf { it != SALDO_NO_RECUPERADO }
                 ?: MESA_COBRO_SIN_SINCRONIZAR
-            _state.update { it.copy(pendienteSinSubir = motivo, errorMessage = motivo) }
             programarRelectura()
-            return null
+            return NoSale(motivo, enLaPantalla = true, porSubir = true)
         }
-        // Codex c-plan-b #5: la cajera cambió la división, los artículos o la propina mientras se revisaba.
-        if (chargeableAmount().enCentavos() != importeAlTocar.enCentavos() || buildPaymentPayload(amount) != alTocar) {
-            _state.update { it.copy(avisoDelCobro = SELECCION_CAMBIO) }
-            return null
+        return null
+    }
+
+    /** Lo que salió con la última tarjeta: con eso se revisa otra vez la cuenta justo antes de preparar el lector. */
+    private class Entrega(val solicitud: CardChargeRequest, val importe: BigDecimal, val restante: BigDecimal, val epoca: Long)
+    private var entrega: Entrega? = null
+
+    /**
+     * hz:59bd10f3:D2: lo que falta de la cuenta después del cobro que se entregó (lo leído menos lo entregado, sin propina). El recibo de
+     * la PAX lo enseña cuando el SERVIDOR todavía no contó ese cobro. Lo entregado es el importe que VIAJÓ al cobro (el del botón), no el
+     * que la pantalla calculaba en ese instante. `null` = no se entregó nada.
+     */
+    fun quedaDespuesDeLoEntregado(): BigDecimal? = entrega?.let { (it.restante - it.solicitud.amount).max(BigDecimal.ZERO) }
+
+    /**
+     * hz:d9cc7052:D2 (bloque 2): entre «Tarjeta» y el lector el CLIENTE califica y elige propina, y otra caja pudo cobrar, abonar o cancelar.
+     * Repite la revisión de [prepararCobroConTarjeta] con lo que se entregó (no con la pantalla: la casilla de propina ya se vació). La pide
+     * la puerta del lector (`PuertaDelLector`) en cada intento con tarjeta de esta mesa, también en «Reintentar».
+     *
+     * Si la cuenta ya no es la misma, «Cobrar mesa» se queda con el aviso; la propina que escribió el mesero vuelve a su casilla sólo si la
+     * pantalla de cobro nunca intentó cobrar ([yaSeIntentoCobrar]): tras un intento, pudo haberse cobrado con él. El saldo sigue por
+     * confirmar (Codex plan-r1 #6): se relee al volver al frente, como siempre.
+     */
+    suspend fun revisarAntesDelLector(yaSeIntentoCobrar: Boolean): RevisionDelLector {
+        fun regresar(aviso: String): RevisionDelLector {
+            if (!yaSeIntentoCobrar) cobroConTarjetaNoSeIntento()
+            entrega = null
+            _state.update { it.copy(avisoDelCobro = aviso) }
+            return RevisionDelLector.Regresa(aviso)
         }
-        return alTocar
+        val entregada = entrega
+        val session = tableSession.current()
+        val vId = venueId
+        if (entregada == null || session == null || vId == null || tableSession.epoch != entregada.epoca) return regresar(SALISTE_DE_LA_CUENTA)
+        lecturasDeFondo.children.forEach { it.cancel() }
+        var noSale: NoSale? = null
+        val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
+            fila.withLock {
+                noSale = motivoParaNoSacarLaTarjeta(vId, session, entregada.solicitud.amount, entregada.restante, entregada.epoca)
+                    ?: NoSale(cuentaCambio(_state.value.remaining)).takeIf {
+                        chargeableAmount().enCentavos() != entregada.importe.enCentavos() ||
+                            buildPaymentPayload(entregada.solicitud.amount).copy(tipAmount = entregada.solicitud.tipAmount) != entregada.solicitud
+                    }
+            }
+        }
+        val motivo = if (termino == null) TARJETA_SIN_CONFIRMAR else noSale?.texto ?: return RevisionDelLector.Sigue
+        return if (motivo == TARJETA_SIN_CONFIRMAR) RevisionDelLector.SinConfirmar(motivo) else regresar(motivo)
+    }
+
+    /**
+     * hz:d9cc7052:D2 (visto en la N86 el 14-dic): el mesero salió del cobro sin haberlo intentado (ni tarjeta ni efectivo): la propina que
+     * escribió vuelve a su casilla, una sola vez. Antes se perdía. El saldo sigue por confirmar: se relee al volver al frente.
+     */
+    fun cobroConTarjetaNoSeIntento() {
+        val propina = propinaDeLaEntrega ?: return
+        propinaDeLaEntrega = null
+        entrega = null
+        _state.update { it.copy(tipAmount = if (it.tipAmount.signum() == 0) propina else it.tipAmount) }
     }
 
     /**
@@ -1297,7 +1372,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         val vId = venueId
         if (vId == null) {
-            _state.update { it.copy(errorMessage = "No hay venue configurado en esta terminal") }
+            _state.update { it.copy(errorMessage = "No hay sucursal configurada en esta terminal") }
             return
         }
         // hz:f0b1dac7:D1: $0 sólo cierra una cuenta regalada completa ([TableCheckoutState.cierraEnCero]), y sólo con red (Codex r1 #4/#5).

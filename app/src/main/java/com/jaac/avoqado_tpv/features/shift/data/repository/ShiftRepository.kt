@@ -362,6 +362,30 @@ class ShiftRepository(
         changed
     }
 
+    /**
+     * hz:876d904b:D2 · «Ya lo vi» de un reembolso que el SERVIDOR rechazó para siempre, desde «Registros de esta caja». Es la
+     * misma salida que la caja vieja (`CloseBlockedByRefunds`): sin ella el cierre se quedaba «pendiente» para siempre.
+     * Mismo predicado del cierre que el conteo y la página (sólo una obligación de ESTE cierre). Como el efectivo, la sesión se
+     * vuelve a comprobar DESPUÉS de escribir: si cambió a media transacción (cambio de usuario, «Volver»), se deshace (Codex r1 #3).
+     * El aviso del aparato se publica cuando la transacción ya se confirmó, nunca antes (Codex r1 #4).
+     */
+    suspend fun reconocerReembolsoEnCierreLocal(
+        sessionId: String, idempotencyKey: String, venueId: String, staffId: String, sessionToken: String?,
+        sigueEnElCierre: () -> Boolean,
+    ): Int {
+        fun vigente() = staffId.isNotBlank() && secureStorage.getVenueId() == venueId && secureStorage.getStaffId() == staffId &&
+            secureStorage.getToken() == sessionToken && sigueEnElCierre()
+        val changed = database.withTransaction {
+            check(vigente()) { "La sesión cambió. Vuelve a abrir Caja para revisar el reembolso." }
+            if (database.localShiftSessionDao().perteneceAlCierre(venueId, sessionId, "REFUND", idempotencyKey) != 1) return@withTransaction 0
+            database.pendingRefundDao().reconocerRechazado(idempotencyKey, venueId, staffId, System.currentTimeMillis()).also {
+                check(vigente()) { "La sesión cambió. Vuelve a abrir Caja para revisar el reembolso." }
+            }
+        }
+        if (changed > 0) refundQueueRepository.refrescarConteos()
+        return changed
+    }
+
     private fun canonicalCashCount(value: BigDecimal): String? {
         if (value.signum() < 0 || value > MAX_CASH_COUNT) return null
         return try {

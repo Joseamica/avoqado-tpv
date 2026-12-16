@@ -50,6 +50,8 @@ data class PaymentReceipt(
     val amount: BigDecimal,
     val tipAmount: BigDecimal,
     val autofacturaAvailable: Boolean = false,
+    /** Número de la venta que devolvió el SERVIDOR (para el folio del ticket del Pago rápido). */
+    val orderNumber: String? = null,
     /**
      * Checkpoint 2 (Codex P1-2, 16-sep): el 2xx del REST NO siempre es una venta registrada. Una SEGUNDA CAPTURA o una
      * COLISIÓN de referencia llegan como Payment `PENDING` con `processorData.reconciliation.kind`; un servidor anterior

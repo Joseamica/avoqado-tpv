@@ -82,6 +82,11 @@ data class Payment(
     // True if this transaction is a refund (money returned to customer)
     // Detected by negative totalAmount or explicit flag from backend
     val isRefundTransaction: Boolean = false,
+
+    // Para el «Origen»: PaymentType del cobro y `source`/`type` de su orden. Null con un servidor que no los mande.
+    val paymentType: String? = null,
+    val orderSource: String? = null,
+    val orderType: String? = null,
 ) {
     /**
      * Check if this payment is a refund transaction
@@ -155,14 +160,16 @@ data class Payment(
 
     /**
      * Get display label for payment source
-     * Example: "Mesa 5" or "Pago rápido"
+     * Example: "Mesa 5", "Pago rápido" or "Cobrar". Null = no se sabe: la pantalla no muestra origen.
+     *
+     * «Cobrar» con productos crea una orden TPV + TAKEOUT y la cobra como REGULAR. Un cobro de sólo importes
+     * (venga de «Cobrar» o de «Pago rápido») se registra como FAST y son indistinguibles.
      */
-    fun getSourceLabel(): String {
-        return if (tableName != null) {
-            etiquetaDeMesa(tableName)
-        } else {
-            "Pago rápido"
-        }
+    fun getSourceLabel(): String? = when {
+        tableName != null -> etiquetaDeMesa(tableName)
+        paymentType == "FAST" -> "Pago rápido"
+        paymentType == "REGULAR" && orderSource == "TPV" && orderType == "TAKEOUT" -> "Cobrar"
+        else -> null
     }
 
     /**

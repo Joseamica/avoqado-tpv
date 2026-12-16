@@ -353,7 +353,7 @@ class TablesViewModel @Inject constructor(
         val venueId = deviceInfoManager.getVenueId()
         if (venueId == null) {
             _uiState.update {
-                it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal.")
+                it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal.")
             }
             return null
         }

@@ -235,7 +235,7 @@ fun resolutionHintFor(errorCode: String?, type: String): String = when (errorCod
     "ORDER_NOT_FOUND" -> "La cuenta ya no existe (probablemente ya se cerró). No requiere ninguna acción."
     "ITEMS_NOT_RESOLVED" -> "No se pudieron ubicar todos los productos al dividir la cuenta. Revisa el cheque dividido a mano."
     "INVALID_PAYLOAD" -> "Faltó información para completar la acción. Repítela desde la terminal."
-    "FEATURE_LOCKED" -> "El plan de este local no tiene esta función activa. Contacta a administración."
+    "FEATURE_LOCKED" -> "El plan de esta sucursal no tiene esta función activa. Contacta a administración."
     "OUTCOME_UNKNOWN" -> "El servidor no confirmó si se aplicó. Revisa la cuenta y la caja antes de repetir la acción."
     "UNKNOWN_INTENT_TYPE" -> "Esta versión de la app no reconoce esta acción. Actualiza la terminal."
     else -> if (type == SyncIntentTypes.PAY_CASH) {

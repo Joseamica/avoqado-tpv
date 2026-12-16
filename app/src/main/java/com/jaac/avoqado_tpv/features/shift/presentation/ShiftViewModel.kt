@@ -404,7 +404,7 @@ class ShiftViewModel @Inject constructor(
             if (hasUnacknowledgedCashReconciliationResult() &&
                 (_state.value as? ShiftState.ShiftClosed)?.shift?.financialTotalsKnown != false) return@launch
             if (venueId == null) {
-                _state.value = ShiftState.Error("No se encontró información del local")
+                _state.value = ShiftState.Error("No se encontró información de la sucursal")
                 _isInitialLoading.value = false
                 return@launch
             }
@@ -597,7 +597,7 @@ class ShiftViewModel @Inject constructor(
             val venueId = secureStorage.getVenueId()
             if (venueId == null) {
                 Timber.e("❌ No venueId found")
-                _state.value = ShiftState.Error("No se encontró información del local")
+                _state.value = ShiftState.Error("No se encontró información de la sucursal")
                 return@launch
             }
 
@@ -883,34 +883,47 @@ class ShiftViewModel @Inject constructor(
         _localReview.value = owner
         fun vigente() = _localReview.value === owner && gestosDePantalla.get() == epoch &&
             secureStorage.getVenueId() == venue && secureStorage.getStaffId() == staff && secureStorage.getToken() == token
+        // Codex r4 #2: si la sesión cambió a media lectura (p. ej. se renovó la credencial) y la ventana sigue siendo ésta, no se queda en
+        // «Consultando…»: vuelve con un aviso y «Actualizar / enviar» habilitado.
+        fun soltar() { if (_localReview.value === owner) _localReview.value = owner.copy(busy = false, error = TEXTO_SESION_CAMBIO_EN_LA_LISTA) }
         viewModelScope.launch {
             try {
                 if (!permissionsRepository.hasPermission("shifts:read")) {
-                    if (vigente()) _localReview.value = owner.copy(busy = false, error = TEXTO_SIN_PERMISO_DE_REVISAR)
+                    if (vigente()) _localReview.value = owner.copy(busy = false, error = TEXTO_SIN_PERMISO_DE_REVISAR) else soltar()
                     return@launch
                 }
-                if (!vigente()) return@launch
+                if (!vigente()) { soltar(); return@launch }
                 val page = shiftRepository.obligacionesDelCierreLocal(venue, sessionId, offset)
                 val cash = shiftRepository.efectivoRevisableDelCierre(venue, page)
                 val rechazos = rechazosDeReembolsos(venue, page)
-                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos, busy = false)
+                // Sólo para enseñar el botón: la última lista guardada, sin red (Codex r2 #2: pedirla otra vez esperaba al SERVIDOR).
+                // El toque vuelve a preguntar el permiso.
+                val puedeLiberar = rechazos?.isNotEmpty() == true &&
+                    PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
+                // hz:876d904b:D2 (Codex r1 #6): sin el motivo tampoco sale «Ya lo vi»; se dice, para que no parezca que no hay salida.
+                val aviso = if (rechazos == null) "No se pudo leer el motivo de un reembolso. Toca «Actualizar / enviar»." else null
+                // Codex r3 #2 (y r4 #1): un permiso recién dado llega con «Actualizar / enviar», que vuelve a pedir la lista de permisos
+                // arriba (shifts:read). Preguntarlo aparte en segundo plano ponía en fila dos esperas al SERVIDOR.
+                if (vigente()) _localReview.value = owner.copy(page = page, cashEligible = cash, refundRejections = rechazos.orEmpty(),
+                    puedeLiberarReembolsos = puedeLiberar, busy = false, error = aviso)
+                else soltar()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = owner.copy(busy = false,
-                  error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") }
+                  error = "No se pudo leer la lista. El cierre sigue esperando sus registros.") else soltar() }
         }
     }
 
     /**
-     * hz:876d904b:D1 · Por qué el SERVIDOR rechazó cada reembolso de esta página. Si no se pueden leer, la lista sale igual con el
-     * texto de siempre: el renglón sigue bloqueando el cierre, sólo pierde la razón.
+     * hz:876d904b:D1 · Por qué el SERVIDOR rechazó cada reembolso de esta página. Si no se pueden leer (null), la lista sale igual con
+     * el texto de siempre: el renglón sigue bloqueando el cierre, sólo pierde la razón (y su «Ya lo vi», D2).
      */
-    private suspend fun rechazosDeReembolsos(venue: String, page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage): Map<String, String> {
+    private suspend fun rechazosDeReembolsos(venue: String, page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage): Map<String, String>? {
         val llaves = page.rows.filter { it.owner == "REFUND" }.mapTo(HashSet()) { it.ownerId }
         if (llaves.isEmpty()) return emptyMap()
         val filas = try {
             refundQueueRepository.rejectedByKeys(venue, llaves.toList())
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-          catch (error: Exception) { Timber.w(error, "💸 [Shift] No se pudieron leer los reembolsos para Registros de esta caja"); return emptyMap() }
+          catch (error: Exception) { Timber.w(error, "💸 [Shift] No se pudieron leer los reembolsos para Registros de esta caja"); return null }
         return filas.filter { it.permanent && it.idempotencyKey in llaves }.associate { it.idempotencyKey to textoDelReembolsoEnElCierre(it) }
     }
 
@@ -941,6 +954,46 @@ class ShiftViewModel @Inject constructor(
                 else _localReview.value = current.copy(error = "No se pudo marcar el efectivo como revisado. Actualiza y vuelve a intentar.")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) { if (vigente()) _localReview.value = current.copy(error = "No se pudo guardar la revisión del efectivo.") }
+        }
+    }
+
+    /**
+     * hz:876d904b:D2 · «Ya lo vi — liberar el cierre» en la caja nueva: sólo para un reembolso que el SERVIDOR rechazó para siempre
+     * (los de [LocalCajaReview.refundRejections]) y con el mismo permiso que cerrar la caja, como [acknowledgeRefund] en la vieja.
+     */
+    fun acknowledgeLocalRefund(key: String) {
+        val current = _localReview.value ?: return
+        if (current.busy || !current.puedeLiberarReembolsos || key !in current.refundRejections) return
+        val venue = secureStorage.getVenueId() ?: return
+        val staff = secureStorage.getStaffId() ?: return
+        val token = secureStorage.getToken(); val epoch = gestosDePantalla.get()
+        val owner = current.copy(busy = true, error = null); _localReview.value = owner
+        fun vigente() = _localReview.value === owner && gestosDePantalla.get() == epoch &&
+            secureStorage.getVenueId() == venue && secureStorage.getStaffId() == staff && secureStorage.getToken() == token
+        // Codex r3 #3: si la ventana sigue siendo la nuestra, nunca se queda en «Consultando…» (p. ej. la sesión se renovó a media
+        // escritura y la transacción la rechazó): vuelve con un aviso y la cajera lo toca otra vez.
+        fun dejar(error: String, puede: Boolean = current.puedeLiberarReembolsos) {
+            if (_localReview.value === owner) _localReview.value = current.copy(puedeLiberarReembolsos = puede, error = error)
+        }
+        viewModelScope.launch {
+            try {
+                if (!permissionsRepository.hasPermission("tpv-shifts:close")) {
+                    dejar("No tienes permiso para liberar el cierre de esta caja.", puede = false)
+                    return@launch
+                }
+                if (!vigente()) { dejar("La sesión cambió. Vuelve a tocar «Ya lo vi»."); return@launch }
+                val changed = shiftRepository.reconocerReembolsoEnCierreLocal(current.sessionId, key, venue, staff, token) {
+                    vigente() && PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, "tpv-shifts:close")
+                }
+                if (_localReview.value !== owner) return@launch
+                if (changed == 1) {
+                    Timber.i("💸 [Shift] Reembolso rechazado visto en la caja nueva | key=$key | staff=$staff")
+                    _localReview.value = current
+                    reviewLocalCaja(current.sessionId, current.page?.offset ?: 0)
+                }
+                else dejar("No se pudo marcar el reembolso como visto. Actualiza y vuelve a intentar.")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+              catch (error: Exception) { dejar("No se pudo marcar el reembolso como visto. Vuelve a intentar.") }
         }
     }
 
@@ -1109,6 +1162,7 @@ internal const val TEXTO_SIN_PERMISO_DE_USAR = "Tu puesto no puede cambiar de ca
 internal const val TEXTO_SIN_PERMISO_DE_ABRIR = "Tu puesto no puede abrir la caja. Pide a un cajero, gerente o al dueño que entre y la abra."
 /** D24: lo que dice la pantalla bajo «Abrir caja» cuando el puesto no puede abrirla. */
 internal const val TEXTO_PIN_PARA_ABRIR = "Tu puesto no puede abrir la caja: un cajero, gerente o el dueño pondrá su PIN."
+internal const val TEXTO_SESION_CAMBIO_EN_LA_LISTA = "La sesión cambió mientras se leía la lista. Toca «Actualizar / enviar»."
 internal const val TEXTO_SIN_PERMISO_DE_REVISAR = "Tu puesto no puede revisar la caja. Pide a un cajero, gerente o al dueño que entre y la revise."
 
 // ══════════════════════════════════════════════════════════════════════

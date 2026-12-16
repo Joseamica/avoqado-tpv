@@ -8,10 +8,13 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.features.payment.domain.sync.PERMANENT_HTTP_CODES
 import com.google.gson.JsonParser
 import retrofit2.Response
 import timber.log.Timber
+import java.io.IOException
 import java.math.BigDecimal
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -118,18 +121,21 @@ class RefundRecorder @Inject constructor(
                 processor = processor,
             )
             val idempotencyKey = context.idempotencyKey
+            val correlacion = UUID.randomUUID().toString()
 
             // 3. Call backend API
             val response = apiService.recordRefund(
                 venueId = context.venueId,
                 request = request,
                 idempotencyKey = idempotencyKey,
+                correlationId = correlacion,
             )
 
             // 4. Process response
             // 🔴 Todo HTTP no-2xx sale como `BackendHttpException(código, mensaje amigable)`: el mensaje
             // es lo que ve el cajero; el código es lo que `classifySyncFailure` necesita para decidir si
-            // un reembolso encolado se reintenta (401/408/429/5xx) o es rechazo definitivo (400/404/422).
+            // un reembolso encolado se reintenta (401/408/429/5xx) o es rechazo definitivo (400/404/422,
+            // y sólo si lo contestó Avoqado: ver [motivoDeAvoqado]).
             when {
                 response.isSuccessful && response.body() != null -> {
                     val body = response.body()!!
@@ -151,18 +157,15 @@ class RefundRecorder @Inject constructor(
                     Result.success(receipt)
                 }
 
-                response.code() == 400 -> {
-                    Timber.w("⚠️ Bad Request (400) - Invalid refund data")
-                    // hz:876d904b:D1: el motivo del servidor («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») es lo que
-                    // el cajero necesita leer; el texto fijo queda sólo si no viene.
+                response.code() in PERMANENT_HTTP_CODES -> {
+                    // hz:876d904b:D1 · hz:ac5a6c53:D2: la cajera lee el motivo del SERVIDOR («de este cobro sólo quedan…», «Avoqado ya
+                    // abrió un caso…»). Si no lo contestó Avoqado, el SERVIDOR nunca supo de este reembolso y el dinero ya salió: es el
+                    // camino, no un rechazo. Sale como fallo de red y la cola lo vuelve a mandar con la misma llave.
+                    val motivo = motivoDeAvoqado(response, correlacion)
+                    Timber.w("⚠️ Refund ${response.code()} | originalPayment=${context.originalPaymentId} | correlacion=$correlacion | deAvoqado=${motivo != null}")
                     Result.failure(
-                        BackendHttpException(
-                            response.code(),
-                            motivoDelServidor(response)
-                                // Sin motivo (cuerpo vacío o la página de un proxy) no se adivina uno: «Datos inválidos» hacía creer a la
-                                // cajera que el reembolso estaba mal (Codex r3).
-                                ?: "La respuesta no dijo por qué"
-                        )
+                        if (motivo != null) BackendHttpException(response.code(), motivo)
+                        else IOException("Respuesta ${response.code()} que no es de Avoqado")
                     )
                 }
 
@@ -184,16 +187,6 @@ class RefundRecorder @Inject constructor(
                             response.code(),
                             "No tienes permisos para procesar reembolsos. " +
                             "Solo administradores y gerentes pueden realizar reembolsos."
-                        )
-                    )
-                }
-
-                response.code() == 404 -> {
-                    Timber.w("⚠️ Not Found (404) - Payment ${context.originalPaymentId} not found")
-                    Result.failure(
-                        BackendHttpException(
-                            response.code(),
-                            "Pago no encontrado. El pago original puede haber sido eliminado."
                         )
                     )
                 }
@@ -241,7 +234,7 @@ class RefundRecorder @Inject constructor(
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             // 🔴 Se devuelve TAL CUAL (auditoría de Codex F3, 4-sep-2026): `classifySyncFailure` lo
             // reconoce como fallo de red → Retryable. Envolverlo en una `Exception` pelona —como se
             // hacía— lo volvía inclasificable, igual que los 4xx de arriba: con este recorder la rama
@@ -261,13 +254,19 @@ class RefundRecorder @Inject constructor(
     }
 
     /**
-     * El `message` (texto) del cuerpo JSON de error, o null si no viene: cuerpo vacío, HTML de un proxy, sin `message` o uno que no
-     * es texto (Codex motivo r1 #3). Sólo en el 400: el 409 se reintenta y nadie lo lee (Codex motivo r1 #1).
+     * El `message` de un rechazo que contestó NUESTRO servidor, o null si no se puede afirmar. Pide las dos cosas:
+     * - que regrese el mismo `X-Correlation-ID` que salió con ESTA petición, como `conPruebaDeOrigen` de avoqado-android: el
+     *   SERVIDOR lo devuelve en toda respuesta (`requestLogger.ts`; medido el 15-dic en producción) y el borde de Render o de
+     *   Cloudflare no;
+     * - un cuerpo JSON con `message` de texto, que todo rechazo de la API lleva.
      */
-    private fun motivoDelServidor(response: Response<*>): String? = runCatching {
-        JsonParser.parseString(response.errorBody()?.string().orEmpty()).asJsonObject.get("message")
-            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+    private fun motivoDeAvoqado(response: Response<*>, correlacion: String): String? {
+        if (response.headers()["X-Correlation-ID"] != correlacion) return null
+        return runCatching {
+            JsonParser.parseString(response.errorBody()?.string().orEmpty()).asJsonObject.get("message")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+    }
 
     /**
      * Builds the RefundRequest DTO from domain models.

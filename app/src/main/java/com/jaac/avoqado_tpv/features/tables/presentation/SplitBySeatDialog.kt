@@ -42,8 +42,8 @@ fun SplitBySeatDialog(
         title = { Text("Dividir por puesto") },
         text = {
             Text(
-                text = "Se crea un cheque por cada asiento con artículos enviados; el asiento más bajo se queda en esta cuenta. " +
-                    "Si ningún artículo tiene asiento asignado, el server rechaza la división.",
+                text = "Se crea un cheque por cada asiento con productos enviados; el asiento más bajo se queda en esta cuenta. " +
+                    "Si ningún producto tiene asiento asignado, el server rechaza la división.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

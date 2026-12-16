@@ -214,7 +214,7 @@ class SerializedSaleViewModel @Inject constructor(
                     it.copy(
                         isLoading = false,
                         scanResult = result,
-                        error = "Este artículo ya fue vendido"
+                        error = "Este producto ya fue vendido"
                     )
                 }
             }

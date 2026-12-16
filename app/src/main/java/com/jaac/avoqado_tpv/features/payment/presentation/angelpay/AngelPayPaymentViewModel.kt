@@ -1571,9 +1571,9 @@ class AngelPayPaymentViewModel @Inject constructor(
             // 1. Validate shift
             val venueId = authRepository.getVenueId()
             if (venueId == null) {
-                _state.value = AngelPayPaymentState.Error("Error: No hay venue activo")
+                _state.value = AngelPayPaymentState.Error("Error: No hay sucursal activa")
                 // 📡 POS→TPV: gate pre-cobro — no se movió dinero (no-op salvo socket-sourced).
-                emitSocketResultIfSocketSourced(status = "failed", errorMessage = "No hay venue activo", outcomeEvidence = "PRE_AUTHORIZATION".takeUnless { authorizationWasLaunched })
+                emitSocketResultIfSocketSourced(status = "failed", errorMessage = "No hay sucursal activa", outcomeEvidence = "PRE_AUTHORIZATION".takeUnless { authorizationWasLaunched })
                 return@launch
             }
 
@@ -5668,7 +5668,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             referenceNumber = referenceNumber,
                             venueName = venueName,
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber,
+                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
                             autofacturaAvailable = receipt.autofacturaAvailable,
                         )
                     } else {
@@ -5702,7 +5702,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             venueZipCode = secureStorage.getVenueZipCode(),
                             venueTimeZone = java.util.TimeZone.getTimeZone(venueZone),
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber,
+                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
                             receiptUrl = receipt.receiptUrl,
                             appVersionName = BuildConfig.VERSION_NAME,
                             autofacturaAvailable = receipt.autofacturaAvailable,

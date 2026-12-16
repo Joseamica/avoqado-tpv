@@ -19,6 +19,9 @@ internal class PaxDeMentira : Pax {
     val llamadas: MutableList<String> = Collections.synchronizedList(mutableListOf())
     var codigoDePreparacion = 0
     var alPreparar: () -> Unit = {}
+
+    /** El hilo en el que corre el guion de un chip, desde que el kernel lee. */
+    @Volatile var guion: Thread? = null
     var sondeo: () -> Sondeo = { Sondeo.TARJETA }
     var kernel = Kernel(KernType.KERNTYPE_VIS, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_NO_CVM)
     var alLeer: () -> Unit = {}
@@ -123,6 +126,7 @@ internal class PaxDeMentira : Pax {
 
     override fun leerChip(oyente: IEmvTransProcessListener): Kernel {
         llamadas += "chip:leerChip"
+        guion = Thread.currentThread()
         return lecturaDelChip(oyente)
     }
 

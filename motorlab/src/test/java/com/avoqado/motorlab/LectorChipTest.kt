@@ -1,19 +1,25 @@
 package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
+import com.avoqado.cobropropio.dominio.EvidenciaCapturada
+import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.ResultadoKernel
+import com.pax.jemv.clcommon.ACType
+import com.pax.jemv.clcommon.OnlineResult
 import com.pax.jemv.clcommon.RetCode
 import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -28,6 +34,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -40,8 +47,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 
-/** Bloque 2 (chip con NIP): la reserva con chip, la cancelación y el aviso de la ranura, con una PAX de mentira. Datos SINTÉTICOS. */
+/**
+ * Bloque 2 (chip con NIP): la reserva con chip, la cancelación, el aviso de la ranura y la segunda generación con su evidencia, con una
+ * PAX de mentira. Datos SINTÉTICOS.
+ */
 class LectorChipTest {
 
     private val a = AttemptId.nuevo()
@@ -467,13 +478,15 @@ class LectorChipTest {
             assertEquals(Cvm.PIN, cvm)
             assertEquals("4444", ultimos4())
         }
-        assertEquals("tarjeta adentro, sin cerrar nada", listOf("preparar 2550", "chip:sondearAmbos 30000", "chip:leerChip"), pax.pasosSinTags().drop(2))
+        lector.enElBuzon()
+        val hastaElBuzon = listOf("preparar 2550", "chip:sondearAmbos 30000", "chip:leerChip", "chip:ranura")
+        assertEquals("sin cerrar nada", hastaElBuzon, pax.pasosSinTags().drop(2))
         assertFalse("sigue tomado mientras espera al banco", lector.siguienteFolio(b))
         assertEquals(Cierre.SIN_ACREDITAR, lector.soltar(a))
 
         lector.dejar(a, RespuestaDelBanco.SinRespuesta)
         lector.alDia()
-        assertEquals(CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(5))
+        assertEquals(CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(6))
         with(lector.informes.value!!) {
             assertEquals(Causa.LEIDA, causa)
             assertEquals(Cierre.ACREDITADO, cierre)
@@ -533,6 +546,25 @@ class LectorChipTest {
             assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), lector.cobrarConChip())
             assertEquals(RetCode.EMV_USER_CANCEL, respuesta)
         }
+    }
+
+    /**
+     * Inyecta la falla dentro del oyente: quien escucha el aviso trae un despachador que lanza al publicarse el `PideNip`. El kernel ignora
+     * la cancelación y dice que todo salió bien.
+     */
+    @Test fun `l4c un oyente que falla cancela y no sale ninguna Leida`() {
+        val lector = lector(buzonCorto)
+        val queLanza = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                check(lector.aviso.value !is AvisoDelLector.PideNip)
+                block.run()
+            }
+        }
+        CoroutineScope(queLanza).launch { lector.aviso.collect {} }
+        var respuesta = 0
+        pax.lecturaDelChip = { o -> respuesta = o.pideNip(); PIDE_BANCO }
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), lector.cobrarConChip())
+        assertEquals("la falla sí se inyectó", RetCode.EMV_USER_CANCEL, respuesta)
     }
 
     @Test fun `l5 teclado vencido -8 sale Cortada NIP_NO_TECLEADO`() = corta(RetCode.EMV_TIME_OUT, CausaDelChip.NIP_NO_TECLEADO)
@@ -656,12 +688,13 @@ class LectorChipTest {
     @Test fun `l14 detener tras LEIDA no hace nada`() {
         val lector = lector()
         assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.enElBuzon()
         lector.detener(a)
-        assertEquals("ni una parada ni un cierre", "chip:leerChip", pax.pasosSinTags().last())
+        assertEquals("ni una parada ni un cierre", listOf("chip:leerChip", "chip:ranura"), pax.pasosSinTags().drop(4))
         pax.alCerrarIcc = { lector.detener(a) }
         lector.dejar(a, RespuestaDelBanco.SinRespuesta)
         lector.alDia()
-        assertEquals(CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(5))
+        assertEquals(CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(6))
         assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
         assertEquals(Cierre.ACREDITADO, lector.soltar(a))
     }
@@ -700,11 +733,12 @@ class LectorChipTest {
         val lector = lector()
         assertTrue(lector.reservar(a, Operacion.VENTA, IMPORTE, true))
         assertTrue(lector.leer(Operacion.VENTA, IMPORTE, ESPERA) is ResultadoDeLectura.Leida)
+        lector.enElBuzon()
         val deB = async(start = CoroutineStart.UNDISPATCHED) { lector.reservar(b, Operacion.VENTA, IMPORTE, true) }
         assertTrue(deB.isActive)
         lector.dejar(a, RespuestaDelBanco.SinRespuesta)
         assertTrue(withTimeout(TOPE) { deB.await() })
-        assertEquals(CIERRE_CON_CHIP + "chip:ranura" + CHIP_ARMADO, pax.pasosSinTags().drop(5))
+        assertEquals(CIERRE_CON_CHIP + "chip:ranura" + CHIP_ARMADO, pax.pasosSinTags().drop(6))
         assertEquals(AvisoDelLector.Nada, lector.aviso.value)
     }
 
@@ -819,10 +853,371 @@ class LectorChipTest {
         assertEquals(Causa.VENCIDA, causa)
     }
 
+    /** Inyecta el reloj con un kernel que falla: un milisegundo antes del tope conserva su código, y uno después sale vencida. */
+    @Test fun `l35d antena cuyo kernel falla despues de sus 30 s regresa Vencida y no Cortada`() {
+        pax.kernel = codigo(RetCode.EMV_DENIAL)
+        conElKernelTardando(ESPERA - 1, ESPERA) { r, causa ->
+            assertEquals(ResultadoDeLectura.Cortada(RetCode.EMV_DENIAL, Cierre.ACREDITADO), r)
+            assertEquals(Causa.KERNEL, causa)
+        }
+        conElKernelTardando(ESPERA + 1) { r, causa ->
+            assertEquals(ResultadoDeLectura.Vencida(Cierre.ACREDITADO), r)
+            assertEquals(Causa.VENCIDA, causa)
+        }
+    }
+
+    /** Inyecta el reloj pasado del tope y la orden de detener dentro del kernel, y en otra vuelta dentro del cierre. */
+    @Test fun `l35e una antena vencida que detuvieron sale Cancelada`() {
+        pax.ambos = { Gano.ANTENA }
+        for (kernel in listOf(pax.kernel, codigo(RetCode.EMV_DENIAL))) for (enElCierre in listOf(false, true)) {
+            val lector = lector()
+            pax.kernel = kernel
+            pax.alLeer = { reloj.adelantar(ESPERA + 1); if (!enElCierre) lector.detener(a) }
+            pax.alCerrar = { if (enElCierre) lector.detener(a) }
+            assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), lector.cobrarConChip())
+            assertEquals(Causa.DETENIDA, lector.informes.value!!.causa)
+        }
+    }
+
     /** Inyecta el reloj: al chip no le toca el tope de la antena, porque el cliente puede tardar en teclear. */
     @Test fun `l35c el tope de la antena no corta un chip`() {
         pax.lecturaDelChip = { reloj.adelantar(2 * ESPERA); PIDE_BANCO }
         assertTrue(lector(buzonCorto).cobrarConChip() is ResultadoDeLectura.Leida)
+    }
+
+    // ───────────── El chip: el buzón y la segunda generación ─────────────
+
+    @Test fun `l1c aprobada corre la segunda generacion y captura COMPLETA OK TC`() {
+        tarjetaAdentro()
+        val lector = lector()
+        assertEquals("COMPLETA|OK:TC", lector.cierraCon(APROBADA))
+        assertEquals(listOf("chip:ranura") + SEGUNDA + CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(5))
+        assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
+    }
+
+    @Test fun `l1d sin respuesta corre la segunda generacion y captura SIN_RESPUESTA CODIGO -11`() {
+        tarjetaAdentro()
+        pax.segunda = { completadoDe(RetCode.EMV_DENIAL, ACType.AC_AAC, null) }
+        assertEquals("SIN_RESPUESTA|CODIGO:-11", lector().cierraCon(RespuestaDelBanco.SinRespuesta))
+        assertEquals(1, pax.completadas.size)
+    }
+
+    @Test fun `l1f rechazo llega a la segunda generacion y captura COMPLETA con su regreso`() {
+        for ((ret, texto) in listOf(RetCode.EMV_OK to "COMPLETA|OK:AAC", RetCode.EMV_DENIAL to "COMPLETA|CODIGO:-11")) {
+            tarjetaAdentro()
+            pax.segunda = { completadoDe(ret, ACType.AC_AAC, null) }
+            assertEquals(texto, lector().cierraCon(RECHAZADA))
+        }
+        assertEquals(2, pax.completadas.size)
+    }
+
+    @Test fun `l1g las tres decisiones pasan el mismo IssuerRspData a la carga y a la segunda generacion`() {
+        val decisiones = listOf(
+            APROBADA to OnlineResult.ONLINE_APPROVE,
+            RECHAZADA to OnlineResult.ONLINE_DENIAL,
+            RespuestaDelBanco.SinRespuesta to OnlineResult.ONLINE_FAILED,
+        )
+        for ((respuesta, enLinea) in decisiones) {
+            pax.cargadas.clear()
+            pax.completadas.clear()
+            tarjetaAdentro()
+            lector().cierraCon(respuesta)
+            assertEquals("$respuesta", 1, pax.completadas.size)
+            assertSame("$respuesta", pax.cargadas.single(), pax.completadas.single())
+            assertEquals("$respuesta", enLinea.toInt(), pax.completadas.single().onlineResult.toInt())
+        }
+    }
+
+    /** Inyecta la ranura (adentro, vacía, adentro) y espera una tercera consulta que no debe llegar: con la marca ya no se mira. */
+    @Test fun `l2 ranura vacia una vez tras LEIDA omite la segunda generacion con RETIRADA aunque vuelva a estar puesta`() {
+        val consultas = AtomicInteger()
+        val tercera = CountDownLatch(1)
+        tarjetaAdentro { (consultas.incrementAndGet() != 2).also { if (consultas.get() == 3) tercera.countDown() } }
+        val lector = lector(vigilanteRapido)
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertFalse(tercera.await(200, TimeUnit.MILLISECONDS))
+        assertEquals(2, consultas.get())
+        lector.dejar(a, APROBADA)
+        assertEquals("COMPLETA|RETIRADA", lector.textoDe(a))
+        pax.ranura = { false }
+        assertEquals(0, pax.cargadas.size + pax.completadas.size)
+    }
+
+    /** Inyecta la consulta: lanza una vez y después vuelve a ver la tarjeta. */
+    @Test fun `l2b consulta que lanza tras LEIDA omite con SIN_ACREDITAR`() {
+        val primera = AtomicBoolean(true)
+        tarjetaAdentro { check(!primera.getAndSet(false)); true }
+        assertEquals("COMPLETA|SIN_ACREDITAR", lector().cierraCon(APROBADA))
+        assertEquals(0, pax.cargadas.size + pax.completadas.size)
+    }
+
+    /** Inyecta la consulta que va pegada a `EMVCompleteTrans`, después de las cargas: vacía, o lanza. */
+    @Test fun `l2c consulta pegada sin tarjeta no llama EMVCompleteTrans`() {
+        for (vacia in listOf(true, false)) {
+            val texto = if (vacia) "COMPLETA|RETIRADA" else "COMPLETA|SIN_ACREDITAR"
+            pax.cargadas.clear()
+            tarjetaAdentro()
+            pax.cargas = { pax.ranura = { check(vacia); false }; Cargas(true, emptyList()) }
+            assertEquals(texto, lector().cierraCon(APROBADA))
+            assertEquals(texto, 1, pax.cargadas.size)
+            assertEquals(texto, 0, pax.completadas.size)
+        }
+    }
+
+    @Test fun `l2d carga rechazada se anota CARGA_RECHAZADA`() {
+        for (entrego91 in listOf(true, false)) { // le gana a SIN_ARPC
+            tarjetaAdentro()
+            pax.cargas = { Cargas(entrego91, listOf("8A (código 1)")) }
+            assertEquals("CARGA_RECHAZADA|OK:TC", lector().cierraCon(APROBADA))
+        }
+    }
+
+    @Test fun `l2g COMPLETA sin 91 efectivo se anota SIN_ARPC`() {
+        tarjetaAdentro()
+        pax.cargas = { Cargas(false, emptyList()) }
+        assertEquals("SIN_ARPC|OK:TC", lector().cierraCon(APROBADA))
+    }
+
+    @Test fun `l2h regreso bien con ARQC u otro criptograma se anota CODIGO y nunca OK`() {
+        for (ac in listOf(ACType.AC_ARQC, 99)) {
+            tarjetaAdentro()
+            pax.segunda = { completadoDe(RetCode.EMV_OK, ac, null) }
+            assertEquals("criptograma $ac", "COMPLETA|CODIGO:0", lector().cierraCon(APROBADA))
+        }
+        tarjetaAdentro()
+        pax.segunda = { Completado(codigo(RetCode.EMV_DENIAL), "TC", null, RetCode.EMV_DENIAL) } // un TC que no vale: la llamada falló
+        assertEquals("COMPLETA|CODIGO:-11", lector().cierraCon(APROBADA))
+    }
+
+    /** Ningún código de PAX pasa de 3 cifras; uno que no cupiera queda en el tope y la evidencia se puede guardar. */
+    @Test fun `l2n un codigo nativo de mas de 5 cifras queda en el tope y la evidencia tiene su forma`() {
+        for ((ret, texto) in listOf(Int.MIN_VALUE to "COMPLETA|CODIGO:-99999", Int.MAX_VALUE to "COMPLETA|CODIGO:99999")) {
+            tarjetaAdentro()
+            pax.segunda = { completadoDe(ret, ACType.AC_TC, null) }
+            assertEquals(texto, lector().cierraCon(APROBADA))
+            assertTrue(EvidenciaDelChip.FORMA.matches(texto))
+        }
+    }
+
+    /** Inyecta el reloj: las cargas lo adelantan 600 ms, con la tarjeta adentro antes y después. */
+    @Test fun `l2e cargas de 600 ms con la ranura ocupada antes y despues omiten con SIN_ACREDITAR`() {
+        tarjetaAdentro()
+        pax.cargas = { reloj.adelantar(600); Cargas(true, emptyList()) }
+        assertEquals("COMPLETA|SIN_ACREDITAR", lector().cierraCon(APROBADA))
+        assertEquals(1, pax.cargadas.size)
+        assertEquals(0, pax.completadas.size)
+    }
+
+    /** Inyecta el reloj: las cargas lo adelantan 10 ms. */
+    @Test fun `l2f cargas de 10 ms corren la segunda generacion`() {
+        tarjetaAdentro()
+        pax.cargas = { reloj.adelantar(10); Cargas(true, emptyList()) }
+        assertEquals("COMPLETA|OK:TC", lector().cierraCon(APROBADA))
+        assertEquals(1, pax.completadas.size)
+    }
+
+    /** Inyecta el reloj dentro de la consulta, que cuenta cuando regresa: la de la espera y, en otra vuelta, la pegada a la llamada. */
+    @Test fun `l2i una consulta que tarda 600 ms y da true omite con SIN_ACREDITAR`() {
+        for ((lenta, cargadas) in listOf(1 to 0, 2 to 1)) {
+            val consultas = AtomicInteger()
+            tarjetaAdentro { if (consultas.incrementAndGet() == lenta) reloj.adelantar(600); true }
+            assertEquals("consulta $lenta", "COMPLETA|SIN_ACREDITAR", lector().cierraCon(APROBADA))
+            assertEquals("consulta $lenta", cargadas, pax.cargadas.size)
+            assertEquals("consulta $lenta", 0, pax.completadas.size)
+        }
+    }
+
+    /** Detiene el guion en el buzón con su primera consulta ya hecha (la otra no toca), y ahí adelanta el reloj. */
+    @Test fun `l2j el buzon que llega 600 ms despues del ultimo positivo omite con SIN_ACREDITAR`() {
+        tarjetaAdentro()
+        val lector = lector()
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.enElBuzon()
+        reloj.adelantar(600)
+        lector.dejar(a, APROBADA)
+        assertEquals("COMPLETA|SIN_ACREDITAR", lector.textoDe(a))
+        assertEquals(0, pax.completadas.size)
+    }
+
+    @Test fun `l2k retirada o sin acreditar antes del buzon dejan la forma del sobre sin ninguna carga`() {
+        val casos = listOf<Triple<() -> Boolean, RespuestaDelBanco, String>>(
+            Triple({ false }, APROBADA, "COMPLETA|RETIRADA"),
+            Triple({ error("sin ranura") }, RespuestaDelBanco.SinRespuesta, "SIN_RESPUESTA|SIN_ACREDITAR"),
+        )
+        for ((consulta, respuesta, texto) in casos) {
+            tarjetaAdentro(consulta)
+            assertEquals(texto, lector().cierraCon(respuesta))
+            assertEquals(texto, 0, pax.cargadas.size + pax.completadas.size)
+        }
+    }
+
+    /** Inyecta el reloj al leer un tag, entre el regreso de `leerChip` y la primera consulta. Lo que tardó el kernel (el NIP) no cuenta. */
+    @Test fun `l2l el regreso de leerChip cuenta como el primer positivo`() {
+        pax.lecturaDelChip = { reloj.adelantar(60_000); PIDE_BANCO }
+        for ((ms, texto) in listOf(0L to "COMPLETA|OK:TC", 600L to "COMPLETA|SIN_ACREDITAR")) {
+            tarjetaAdentro()
+            pax.tagsDelChip = object : Map<Int, ByteArray> by MASTERCARD_CON_NIP {
+                override fun get(key: Int): ByteArray? = MASTERCARD_CON_NIP[key].also { if (key == 0x84) reloj.adelantar(ms) }
+            }
+            assertEquals(texto, lector().cierraCon(APROBADA))
+        }
+    }
+
+    /** Inyecta el reloj en las cargas. Los 500 ms justos todavía pasan. */
+    @Test fun `l2m 499 ms de regreso a regreso pasa y 501 no`() {
+        for ((ms, texto) in listOf(499L to "COMPLETA|OK:TC", 500L to "COMPLETA|OK:TC", 501L to "COMPLETA|SIN_ACREDITAR")) {
+            tarjetaAdentro()
+            pax.cargas = { reloj.adelantar(ms); Cargas(true, emptyList()) }
+            assertEquals("$ms ms", texto, lector().cierraCon(APROBADA))
+        }
+    }
+
+    /** Inyecta el reloj: cada consulta lo adelanta 400 ms. En total pasan más de 500, pero nunca entre dos regresos seguidos. */
+    @Test fun `l2o la ventana se cuenta desde el ultimo regreso positivo y no desde el primero`() {
+        tarjetaAdentro { reloj.adelantar(400); true }
+        assertEquals("COMPLETA|OK:TC", lector().cierraCon(APROBADA))
+    }
+
+    /** Inyecta la falla en las cargas, y en la otra vuelta dentro de la segunda generación: de ésa no se puede decir que no se llamó. */
+    @Test fun `l2p una falla antes de la llamada se anota NO_SE_LLAMO y suelta el lector`() {
+        for (enLaLlamada in listOf(false, true)) {
+            val texto = if (enLaLlamada) "COMPLETA|SIN_ACREDITAR" else "COMPLETA|NO_SE_LLAMO"
+            tarjetaAdentro()
+            pax.cargas = { check(enLaLlamada); Cargas(true, emptyList()) }
+            pax.segunda = { error("sin kernel") }
+            val lector = lector()
+            assertEquals(texto, lector.cierraCon(APROBADA))
+            assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
+            assertEquals(Cierre.ACREDITADO, lector.soltar(a))
+            assertTrue(lector.siguienteFolio(b))
+        }
+    }
+
+    /** El buzón vence solo a los 50 ms, con la tarjeta adentro y con la ranura ya vacía. */
+    @Test fun `l16 buzon que no llega en su plazo cierra con OMITIDO_POR_PLAZO sin segunda generacion`() {
+        for (adentro in listOf(true, false)) {
+            tarjetaAdentro { adentro }
+            val lector = lector(sinVigilante.copy(buzonMs = 50))
+            assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+            assertEquals("SIN_RESPUESTA|OMITIDO_POR_PLAZO", lector.textoDe(a))
+            assertEquals(0, pax.cargadas.size + pax.completadas.size)
+        }
+    }
+
+    /** Inyecta la respuesta dentro del kernel, antes de `LEIDA`. */
+    @Test fun `l18 dejar antes de LEIDA queda en el buzon y la segunda generacion lo usa`() {
+        val lector = lector()
+        tarjetaAdentro()
+        pax.lecturaDelChip = { lector.dejar(a, APROBADA); PIDE_BANCO }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertEquals("COMPLETA|OK:TC", lector.textoDe(a))
+        lector.alDia()
+        assertEquals(SEGUNDA + CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(5))
+    }
+
+    /** Inyecta las dos dentro del kernel: las dos llegan antes de que el guion mire el buzón. */
+    @Test fun `l19 dejar dos veces conserva la primera`() {
+        val lector = lector()
+        tarjetaAdentro()
+        pax.lecturaDelChip = { lector.dejar(a, APROBADA); lector.dejar(a, RespuestaDelBanco.SinRespuesta); PIDE_BANCO }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertEquals("COMPLETA|OK:TC", lector.textoDe(a))
+    }
+
+    /** A venció sin respuesta; la suya llega tarde, con el lector libre y con B esperando al banco. */
+    @Test fun `l20 dejar a un folio terminado no hace nada`() {
+        tarjetaAdentro()
+        val lector = lector(sinVigilante.copy(buzonMs = 300))
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertEquals("SIN_RESPUESTA|OMITIDO_POR_PLAZO", lector.textoDe(a))
+        lector.alDia()
+        lector.dejar(a, APROBADA)
+        tarjetaAdentro()
+        assertTrue(lector.cobrarConChip(b) is ResultadoDeLectura.Leida)
+        lector.dejar(a, APROBADA)
+        assertEquals("SIN_RESPUESTA|OMITIDO_POR_PLAZO", lector.textoDe(b))
+        assertEquals("SIN_RESPUESTA|OMITIDO_POR_PLAZO", lector.textoDe(a))
+        assertEquals(0, pax.cargadas.size)
+    }
+
+    // ───────────── El chip: la evidencia ─────────────
+
+    /** Detiene el guion en el buzón: la evidencia todavía no existe, y quien la pidió sigue esperando. */
+    @Test fun `l20b evidencia espera la de su folio y la regresa sin borrarla`() = runBlocking {
+        tarjetaAdentro()
+        val lector = lector()
+        assertTrue(lector.reservar(a, Operacion.VENTA, IMPORTE, true))
+        assertTrue(lector.leer(Operacion.VENTA, IMPORTE, ESPERA) is ResultadoDeLectura.Leida)
+        val espera = async(start = CoroutineStart.UNDISPATCHED) { lector.evidencia(a, TOPE) }
+        assertTrue(espera.isActive)
+        assertNull(lector.evidencia(a, 0))
+        lector.dejar(a, APROBADA)
+        val capturada = espera.await()!!
+        assertEquals(a, capturada.folio)
+        assertEquals("COMPLETA|OK:TC", capturada.evidencia!!.aTexto())
+        assertEquals(Cierre.ACREDITADO, capturada.cierre)
+        assertEquals(capturada, lector.evidencia(a, 0))
+        assertNull("otro folio", lector.evidencia(b, 10))
+    }
+
+    @Test fun `l20c evidenciasSinTomar regresa las capturadas sin borrarlas`() {
+        val lector = conDosEvidencias()
+        repeat(2) { assertEquals(listOf(a, b), lector.evidenciasSinTomar().map { it.folio }) }
+        assertEquals(listOf("COMPLETA|OK:TC", "SIN_RESPUESTA|OK:TC"), lector.evidenciasSinTomar().map { it.evidencia!!.aTexto() })
+    }
+
+    @Test fun `l20d evidenciaGuardada la borra y ya no sale por ninguno de los dos caminos`() {
+        val lector = conDosEvidencias()
+        lector.evidenciaGuardada(a)
+        assertNull(runBlocking { lector.evidencia(a, 0) })
+        assertEquals(listOf(b), lector.evidenciasSinTomar().map { it.folio })
+    }
+
+    @Test fun `l28 un chip que termina antes de LEIDA captura solo su cierre`() {
+        pax.lecturaDelChip = { codigo(RetCode.EMV_TIME_OUT) }
+        for ((alCerrar, cierre) in listOf<Pair<() -> Unit, Cierre>>({} to Cierre.ACREDITADO, { error("sin icc") } to Cierre.SIN_ACREDITAR)) {
+            pax.alCerrarIcc = alCerrar
+            val lector = lector()
+            assertEquals(cierre, lector.cobrarConChip().cierre)
+            assertEquals("ya está cuando `leer` regresa", EvidenciaCapturada(a, null, cierre), runBlocking { lector.evidencia(a, 0) })
+        }
+        pax.alCerrarIcc = {}
+        pax.ambos = { Gano.ANTENA }
+        val lector = lector()
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertEquals("una antena no captura nada", emptyList<EvidenciaCapturada>(), lector.evidenciasSinTomar())
+    }
+
+    // ───────────── El chip: el aviso hasta el cierre ─────────────
+
+    /** Inyecta la ranura: ocupada desde que gana el chip, y vacía cuando la prueba retira la tarjeta. */
+    @Test fun `l22 RetiraLaTarjeta sigue tras el cierre de una Leida y se limpia al vaciarse la ranura`() {
+        val ocupada = AtomicBoolean(true)
+        tarjetaAdentro(ocupada::get)
+        val lector = lector(vigilanteRapido)
+        assertEquals("COMPLETA|OK:TC", lector.cierraCon(APROBADA))
+        hasta(lector.aviso, AvisoDelLector.RetiraLaTarjeta(a))
+        ocupada.set(false)
+        hasta(lector.aviso, AvisoDelLector.Nada)
+    }
+
+    /** El aviso se mira dentro de cada llamada; la tarjeta sale, o no, dentro de la segunda generación. */
+    @Test fun `l22c NoRetiresLaTarjeta se queda mientras espera al banco y durante la segunda generacion y solo alCerrar lo cambia`() {
+        for ((puesta, final) in listOf(true to AvisoDelLector.RetiraLaTarjeta(a), false to AvisoDelLector.Nada)) {
+            tarjetaAdentro()
+            val lector = lector()
+            val vistos = ConcurrentLinkedQueue<AvisoDelLector>()
+            pax.cargas = { vistos += lector.aviso.value; Cargas(true, emptyList()) }
+            pax.segunda = { vistos += lector.aviso.value; pax.ranura = { puesta }; completadoDe(RetCode.EMV_OK, ACType.AC_TC, null) }
+            pax.alCerrarIcc = { vistos += lector.aviso.value }
+            assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+            lector.enElBuzon()
+            vistos += lector.aviso.value
+            lector.dejar(a, APROBADA)
+            lector.alDia()
+            assertEquals(List(4) { AvisoDelLector.NoRetiresLaTarjeta(a) }, vistos.toList())
+            assertEquals(final, lector.aviso.value)
+        }
     }
 
     // ───────────── La ranura que no se puede cerrar ─────────────
@@ -900,7 +1295,55 @@ class LectorChipTest {
         assertEquals(pax.tagsDelChip.keys, lector.informes.value!!.tagsPresentes)
     }
 
+    /** Como la de arriba, con lo que mandó el banco y lo que se cargó mal. */
+    @Test fun `privacidad la evidencia no trae valores`() {
+        pax.cargas = { Cargas(true, listOf("91 (código 1)")) }
+        val valores = pax.tagsDelChip.values.filter { it.size >= 3 }.map { v -> v.joinToString("") { "%02X".format(it) } } +
+            "5555555555554444" + ARPC_DE_MENTIRA + AUTORIZACION_DE_MENTIRA
+        for (respuesta in listOf(APROBADA, RECHAZADA, RespuestaDelBanco.SinRespuesta)) {
+            tarjetaAdentro()
+            val lector = lector()
+            lector.cierraCon(respuesta)
+            val texto = lector.evidenciasSinTomar().single().toString().replace(a.valor, "")
+            assertEquals(emptyList<String>(), valores.filter { texto.contains(it, ignoreCase = true) })
+        }
+    }
+
     // ───────────── Ayudantes ─────────────
+
+    /** La reserva ve la ranura vacía; desde que el chip gana el sondeo, cada consulta contesta [consulta]. */
+    private fun tarjetaAdentro(consulta: () -> Boolean = { true }) {
+        pax.ranura = { false }
+        pax.ambos = { pax.ranura = consulta; Gano.CHIP }
+    }
+
+    /** Espera a que el guion se quede detenido en el buzón: lo bloquea su `CountDownLatch`. */
+    private fun LectorPax.enElBuzon() {
+        val tope = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TOPE)
+        while (pax.guion?.let(LockSupport::getBlocker)?.javaClass?.enclosingClass != CountDownLatch::class.java) {
+            check(System.nanoTime() < tope) { "el guion no espera el buzón" }
+            Thread.yield()
+        }
+    }
+
+    /** La evidencia de [folio] como se guarda, esperándola. */
+    private fun LectorPax.textoDe(folio: AttemptId): String? = runBlocking { evidencia(folio, TOPE) }?.evidencia?.aTexto()
+
+    /** Una venta por chip completa: `Leida`, el buzón con [respuesta], su evidencia y el cierre terminado. */
+    private fun LectorPax.cierraCon(respuesta: RespuestaDelBanco, folio: AttemptId = a): String? {
+        assertTrue(cobrarConChip(folio) is ResultadoDeLectura.Leida)
+        enElBuzon()
+        dejar(folio, respuesta)
+        return textoDe(folio).also { alDia() }
+    }
+
+    /** A aprobada y B sin respuesta, en el mismo lector y sin que nadie las guarde. */
+    private fun conDosEvidencias(): LectorPax = lector().also {
+        tarjetaAdentro()
+        it.cierraCon(APROBADA)
+        tarjetaAdentro()
+        it.cierraCon(RespuestaDelBanco.SinRespuesta, b)
+    }
 
     private fun LectorPax.cobrarConChip(folio: AttemptId = a): ResultadoDeLectura {
         assertTrue(reservarYa(folio))
@@ -1046,6 +1489,12 @@ class LectorChipTest {
         val buzonCorto = sinVigilante.copy(buzonMs = 1)
 
         val PIDE_BANCO = Kernel(null, RetCode.EMV_OK, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_OFFLINE_PIN)
+
+        val APROBADA = RespuestaDelBanco.Aprobada(Presente("00"), Presente(AUTORIZACION_DE_MENTIRA), Presente(ARPC_DE_MENTIRA))
+        val RECHAZADA = RespuestaDelBanco.Rechazada(Presente("05"))
+
+        /** Con la respuesta del banco y la tarjeta adentro: carga, última consulta y segunda generación. */
+        val SEGUNDA = listOf("chip:cargarRespuesta", "chip:ranura", "chip:segundaGeneracion")
 
         /** Los pasos de una venta sin contacto, los de la primera prueba de `LectorPaxTest`. */
         val ANTENA = listOf("preparar 2550", "sondear 30000", "kernel", "pararSondeo", "cerrarPicc")

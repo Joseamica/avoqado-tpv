@@ -1149,8 +1149,9 @@ class TableCheckoutViewModel @Inject constructor(
 
     /** hz:d0449812:D1 (Codex r3 #2, r4 #2): con un cobro saliendo no se cambia cuántas personas faltan ni por cuántas se cobra. */
     fun setEqualParts(parts: Int) {
-        if (cobroEnCurso()) return
         val p = parts.coerceIn(2, 20)
+        // Codex r6: «−» con 2 personas no cambia nada; no es una corrección.
+        if (cobroEnCurso() || p == _state.value.equalParts) return
         // Codex r5 #1: el número que escribe el mesero manda: un cobro que todavía no se ve en la cuenta ya no se lo mueve al entrar.
         tableSession.current()?.partes?.let { tableSession.updatePartes(it.copy(faltan = p, enCamino = it.enCamino?.copy(personas = 0))) }
         _state.update { it.copy(equalParts = p, equalPartsPayingFor = it.equalPartsPayingFor.coerceIn(1, p)) }

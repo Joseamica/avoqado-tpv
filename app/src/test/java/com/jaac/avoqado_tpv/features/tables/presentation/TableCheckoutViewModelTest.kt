@@ -4648,6 +4648,22 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun partes_menos_con_dos_personas_no_cuenta_como_correccion() = runTest {
+        // Codex r6: faltan 2, una tarjeta se registra lento y el mesero toca «−»: el mínimo es 2 y el número no cambia.
+        val viewModel = mesaEnPartes(personas = 2, falta = "200.00")
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.alVolverAlFrente()
+        viewModel.setEqualParts(1)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("100.00", pagoEnPartes("t1"))
+        val otraVez = createViewModel()
+
+        assertThat(otraVez.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(otraVez.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
     fun partes_una_tarjeta_que_no_se_intento_no_se_confunde_con_la_de_otra_terminal() = runTest {
         // Codex r5 #2: $600 entre 6, dos salen a pagar $200 con tarjeta y se arrepienten; otra terminal cobra $200 a una persona.
         val viewModel = mesaEnPartes(personas = 6, falta = "600.00")

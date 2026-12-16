@@ -93,6 +93,20 @@ internal class Apariciones private constructor(
     /** El valor en [ruta] sólo si ésa es la ÚNICA ruta donde aparece su última clave en todo el cuerpo. */
     fun unica(vararg ruta: String): Escalar? = if (soloEn(*ruta)) en(*ruta) else null
 
+    /**
+     * Sólo la FORMA del cuerpo, para el laboratorio: una línea `ruta:tipo:largo` por aparición, separadas por `"; "`. La ruta son las
+     * claves unidas con `.` (`[]` por elemento de lista); el largo sólo va en `texto` y `numero`. Nunca un valor.
+     */
+    fun forma(): String = todas.joinToString("; ") { (r, v) ->
+        r.joinToString(".") { if (it is Segmento.Clave) it.k else "[]" } + when (v) {
+            is Escalar.Texto -> ":texto:${v.v.length}"
+            is Escalar.Numero -> ":numero:${v.crudo.length}"
+            is Escalar.Booleano -> ":booleano"
+            Escalar.Nulo -> ":nulo"
+            Escalar.Compuesto -> ":compuesto"
+        }
+    }
+
     private fun ruta(claves: Array<out String>): List<Segmento> = claves.map(Segmento::Clave)
 
     override fun toString() = "Apariciones(ocultas)"

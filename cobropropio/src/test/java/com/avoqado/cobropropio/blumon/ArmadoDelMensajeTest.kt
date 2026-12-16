@@ -1,14 +1,19 @@
 package com.avoqado.cobropropio.blumon
 
+import com.avoqado.cobropropio.admision.Admision
+import com.avoqado.cobropropio.admision.Perfiles
+import com.avoqado.cobropropio.admision.TablaDeAdmision
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.IMPORTE_MAXIMO_CENTAVOS
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
+import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.google.gson.JsonObject
@@ -205,5 +210,67 @@ class ArmadoDelMensajeTest {
             val v = json(c); val r = json(armado.reverso(c))
             for (campo in listOf("reference", "dukptData", "presentCardData", "posId", "currency")) assertEquals(campo, v.get(campo), r.get(campo))
         }
+    }
+
+    // ── Bloque 2: el mensaje de chip con NIP ──
+
+    /** La Mastercard por chip con los seis tags que la admisión no exige, y un 9F6E que el chip nunca manda. */
+    private val chipCompleta = LecturasDePrueba.mastercardChipVenta(importe).con(tags = mapOf(
+        0x9F33 to "E0B8C8", 0x9A to "261215", 0x9F35 to "22", 0x5F34 to "01", 0x9F09 to "0002", 0x50 to "4D43", 0x9F6E to "20700000",
+    ))
+
+    @Test fun `k1 chip lleva entryMode chip y authentication pin`() {
+        val b = venta(LecturasDePrueba.mastercardChipVenta(importe))
+        assertEquals("chip", b.get("entryMode").asString)
+        assertEquals("pin", b.get("authentication").asString)
+    }
+
+    @Test fun `k2 chip manda los 21 tags en orden con largo decimal y sin 9F6E`() {
+        val esperados = listOf(
+            "9F270280", "9F2616A1B2C3D4E5F60718", "9F3708A1B2C3D4", "9F36040001", "9C0200", "82042000", "9F3306E0B8C8", "9F3406440302",
+            "9A06261215", "5F2A03484", "9F0212000000012345", "9F0312000000000000", "9F350222", "5F340201", "9F101406010A03A00000",
+            "8414A0000000041010", "9F09040002", "9F1A03484", "95100000000000", SERIE_9F1E, "50044D43",
+        )
+        assertEquals(21, esperados.size)
+        assertEquals(esperados.joinToString(""), tags(chipCompleta))
+        // uno que falta se omite, como sin contacto
+        assertEquals((esperados - "9F3306E0B8C8" - "50044D43").joinToString(""), tags(chipCompleta.con(sin = setOf(0x9F33, 0x50))))
+    }
+
+    @Test fun `k3 chip Mastercard lleva DUKPT`() {
+        val l = LecturasDePrueba.mastercardChipVenta(importe)
+        assertTrue(armado.necesitaDukpt(l))
+        val b = venta(l)
+        val card = b.getAsJsonObject("presentCardData")
+        val cifrada = Dukpt.cifrarTrack2(Dukpt.llaveDeTransaccion(ipek, Dukpt.ksnCon(base, 7)), LecturasDePrueba.banda(LecturasDePrueba.PAN_MASTERCARD))
+        assertEquals(cifrada, card.get("track2").asString)
+        assertEquals(Dukpt.crc32(cifrada), card.get("track2Crc32").asString)
+        assertEquals(7, b.getAsJsonObject("dukptData").get("realCounter").asInt)
+        assertThrows(IllegalArgumentException::class.java) { armado.venta(id, importe, l, null) }
+    }
+
+    /** El cuerpo entero, letra por letra, que salía antes de que existiera el chip. */
+    @Test fun `k4 la misma lectura sin contacto arma el mismo cuerpo que hoy`() {
+        val cuerpo = armado.venta(id, importe, chipCompleta.con(entrada = Entrada.SIN_CONTACTO), dukpt())
+        val deHoy = """{"idMembership":"","posId":12345,"amount":123.45,"reference":"0f8fad5bd9cb469fa165b0867728950e","currency":"484","entryMode":"contactless","authentication":"signature",""" +
+            """"presentCardData":{"track2Length":35,"cardholderName":"","emvTags":"9F2702809F2616A1B2C3D4E5F607189F3708A1B2C3D49F360400019C0200820420009F3306E0B8C89F34064403029A062612155F2A034849F02120000000123459F03120000000000009F3502225F3402019F101406010A03A000008414A00000000410109F090400029F1A03484951000000000009F1E20303030303030303030319F6E082070000050044D43",""" +
+            """"bin":"555555","last4":"4444","data":"5555555555554444",""" +
+            """"encryptedData":"96EB1E213357E35CDDA400E5EC6425D219D1204E06C20C3390E6D5492EBE450B","track2":"59ECA95E85437393F3B953FD2E49EA8E7D939C25B1F83D51","track2Crc32":"2BF6B879"},""" +
+            """"dukptData":{"failedCounter":0,"realCounter":7,"serialKey":"FFFF9876543210E00007"}}"""
+        assertEquals(deHoy, Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readUtf8())
+    }
+
+    @Test fun `k5 chip arma 9F1E con la serie de la identidad aunque la lectura no lo traiga`() {
+        assertTrue(tags(LecturasDePrueba.mastercardChipVenta(importe)).contains(SERIE_9F1E))
+        val t = tags(LecturasDePrueba.mastercardChipVenta(importe).con(tags = mapOf(0x9F1E to "4142434445")))
+        assertTrue(t.contains(SERIE_9F1E)); assertFalse(t.contains("4142434445"))
+    }
+
+    @Test fun `k6 el cuerpo final de la lectura que la admision acepta trae 84 y su marca`() {
+        val l = LecturasDePrueba.mastercardChipVenta(importe)
+        val admision = TablaDeAdmision.evaluar(l, Operacion.VENTA, importe, Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP)
+        assertEquals(Marca.MASTERCARD, (admision as Admision.Admitida).combinacion.marca)
+        assertTrue(tags(l).contains("8414A0000000041010"))
+        assertEquals("555555", venta(l).getAsJsonObject("presentCardData").get("bin").asString)
     }
 }

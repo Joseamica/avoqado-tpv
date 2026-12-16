@@ -3,6 +3,7 @@ package com.avoqado.cobropropio.blumon
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
@@ -80,6 +81,7 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
         val pan = requireNotNull(lectura.pan()) { "banda sin forma" }
         val banda = lectura.tags.getValue(0x57)
         val amex = marca == Marca.AMEX
+        val chip = lectura.entrada == Entrada.CHIP
 
         var cifrada: String? = null
         var serialKey: String? = null
@@ -91,7 +93,7 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
         }
 
         val tags = buildString {
-            for (tag in if (amex) TAGS_AMEX else TAGS_VISA_MC) {
+            for (tag in if (chip) TAGS_CHIP else if (amex) TAGS_AMEX else TAGS_VISA_MC) {
                 // Visa y Amex: su kernel no devuelve el 9F03; va en ceros sólo si falta (un 9F03 que vino nunca se pisa).
                 // Tag faltante: Amex lo manda con largo 00, como `GetEmvTagTlvUseCase` de Blumon; Visa y Mastercard lo omiten.
                 // 9F1E nunca viene de la lectura: es la serie física de la identidad.
@@ -112,8 +114,8 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
                 addProperty("amount", BigDecimal.valueOf(importeCentavos, 2))
                 addProperty("reference", id.valor)
                 addProperty("currency", "484")
-                addProperty("entryMode", "contactless")
-                addProperty("authentication", "signature")
+                addProperty("entryMode", if (chip) "chip" else "contactless")
+                addProperty("authentication", if (chip) "pin" else "signature")
                 add(
                     "presentCardData",
                     JsonObject().apply {
@@ -155,6 +157,9 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
             0x9F27, 0x9F26, 0x9F37, 0x9F36, 0x9C, 0x82, 0x9F33, 0x9F34, 0x9A, 0x5F2A, 0x9F02, 0x9F03,
             0x9F35, 0x5F34, 0x9F10, 0x84, 0x9F09, 0x9F1A, 0x95, 0x9F1E, 0x9F6E, 0x50,
         )
+
+        /** Por chip, 21: los de Visa y Mastercard sin el 9F6E, que sólo existe sin contacto. */
+        val TAGS_CHIP = TAGS_VISA_MC - 0x9F6E
 
         /** La lista Amex K4 de Blumon: 9F71 en vez de 9F34, sin 84, y 9F67 en vez de 9F6E. */
         val TAGS_AMEX = listOf(

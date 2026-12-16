@@ -84,8 +84,11 @@ class TableSession @Inject constructor() {
         val enCamino: CobroEnCamino? = null,
     )
 
-    /** [personas] = por cuántas paga; `null` = salió en otra forma (monto, artículos, completa): si entra, la división se olvida. */
-    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?, val tarjeta: Boolean)
+    /**
+     * [personas] = por cuántas paga; `null` = salió en otra forma (monto, artículos, completa): si entra, la división se olvida.
+     * [pagosAntes] = sólo con tarjeta: los pagos que la cuenta ya traía al salir.
+     */
+    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?, val pagosAntes: Set<String>? = null)
 
     private val gson = Gson()
 

@@ -4608,6 +4608,44 @@ class TableCheckoutViewModelTest {
     }
 
     @Test
+    fun partes_una_tarjeta_anterior_igual_no_da_por_buena_la_que_se_cancelo() = runTest {
+        // Codex r3 #1: $500 entre 5; entra una tarjeta de $200 por dos, la segunda igual se cancela y otra caja abona $200 de una persona.
+        val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        val primera = pagoEnPartes("t1", importe = "200.00")
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("300.00", primera)
+        viewModel.alVolverAlFrente()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("100.00", primera, pagoEnPartes("otra", forma = "CUSTOMAMOUNT", importe = "200.00"))
+        viewModel.alVolverAlFrente()
+
+        assertEmpiezaDeCero(viewModel, falta = "100.00")
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+    }
+
+    @Test
+    fun partes_corregir_las_personas_mientras_se_revisa_el_efectivo_manda() = runTest {
+        // Codex r3 #2: con la red lenta la revisión tarda; el mesero sube de 5 a 6 antes de que salga el cobro de $100.
+        val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
+        val revision = CompletableDeferred<Unit>()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { revision.await(); cuentaEnPartes("500.00") }
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("500.00"))
+        viewModel.setEqualParts(6)
+        revision.complete(Unit)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        assertThat(viewModel.state.value.equalParts).isEqualTo(5)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("80.00"))
+    }
+
+    @Test
     fun partes_una_devolucion_a_media_cuenta_empieza_de_cero() = runTest {
         // Codex r1 #2: la persona que recibió su dinero vuelve a deber.
         val viewModel = mesaEnPartes(personas = 3)

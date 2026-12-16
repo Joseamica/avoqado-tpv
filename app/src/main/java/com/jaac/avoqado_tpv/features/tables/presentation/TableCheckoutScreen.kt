@@ -301,6 +301,8 @@ fun TableCheckoutScreen(
     val pantalla = state
     val chargeableAmount = viewModel.chargeableAmount(pantalla)
     val restanteDelBoton = pantalla.remaining
+    // hz:d9cc7052:D2 (3b): la foto con que se abrió «Calcular el cambio»; `null` = cerrada.
+    var fotoDelCambio by remember { mutableStateOf<TableCheckoutState?>(null) }
 
     TableCheckoutScreenContent(
         modifier = modifier,
@@ -356,6 +358,7 @@ fun TableCheckoutScreen(
                 }
             }
         },
+        onCalcularElCambio = { fotoDelCambio = pantalla },
         onAddDiscountClick = {
             showDiscountSheet = true
             viewModel.loadAvailableDiscounts()
@@ -369,6 +372,26 @@ fun TableCheckoutScreen(
         isRemovingServiceCharge = isRemovingServiceCharge,
         onRemoveServiceCharge = { chargeId -> viewModel.removeServiceCharge(chargeId) },
     )
+
+    fotoDelCambio?.let { foto ->
+        if (laHojaDelCambioSigue(foto, pantalla, chargeableAmount)) {
+            CalcularElCambioSheet(
+                importe = chargeableAmount,
+                propina = pantalla.tipAmount,
+                onDismiss = { fotoDelCambio = null },
+                onCobrar = { recibido ->
+                    fotoDelCambio = null
+                    // La MISMA forma de cobrar que «Efectivo»: relee la cuenta y, si cambió, no cobra y lo dice (D49).
+                    viewModel.payCash(chargeableAmount, restanteDeLaPantalla = foto.remaining, cuentaDeLaPantalla = foto.check, recibido = recibido)
+                },
+            )
+        } else {
+            LaunchedEffect(foto) {
+                viewModel.avisarSiCambioLaCuenta(foto.remaining)
+                fotoDelCambio = null
+            }
+        }
+    }
 
     if (showDiscountSheet) {
         DiscountPickerSheet(
@@ -426,6 +449,7 @@ private fun TableCheckoutScreenContent(
     onTipChanged: (BigDecimal) -> Unit,
     onPayCash: () -> Unit,
     onPayCard: () -> Unit,
+    onCalcularElCambio: () -> Unit = {},
     onAddDiscountClick: () -> Unit = {},
     onAddServiceChargeClick: () -> Unit = {},
     isRemovingDiscount: Boolean = false,
@@ -441,12 +465,7 @@ private fun TableCheckoutScreenContent(
             AvoqadoTopBar(
                 title = "Cobrar · ${session.label}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
-                subtitle = when {
-                    state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
-                    // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
-                    state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
-                    else -> "Restante ${moneyDisplay(state.remaining)}"
-                },
+                subtitle = subtituloDelCobro(state),
                 onNavigationClick = onNavigateBack,
             )
         },
@@ -457,6 +476,7 @@ private fun TableCheckoutScreenContent(
                 state = state,
                 onPayCash = onPayCash,
                 onPayCard = onPayCard,
+                onCalcularElCambio = onCalcularElCambio,
                 onRetryLoad = onRetryLoad,
                 onEntendidoAvisoDelCobro = onEntendidoAvisoDelCobro,
                 onEntendidoDescuentoSinConexion = onEntendidoDescuentoSinConexion,
@@ -1125,6 +1145,35 @@ private fun OfflineCardNotice(reason: String?) {
     }
 }
 
+/** Lo que dice arriba «Cobrar mesa». D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto. */
+internal fun subtituloDelCobro(state: TableCheckoutState): String? = when {
+    // hz:d9cc7052:D2 (N86, 16-dic): mientras carga decía «sin conexión» con internet bueno.
+    state.check == null && state.isLoading && !state.isProvisional -> "Cargando…"
+    state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
+    // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
+    state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
+    else -> "Restante ${moneyDisplay(state.remaining)}"
+}
+
+/** hz:d9cc7052:D2 (3b): «Efectivo» se puede tocar (sin contar un cobro en curso): ahí también se ofrece «Calcular el cambio». */
+internal fun efectivoDisponible(state: TableCheckoutState, chargeableAmount: BigDecimal): Boolean =
+    // EFECTIVO + "por artículo" no existe hoy — PAY_CASH no acepta paidProductsId (ver KDoc de TablesRepository.payCash).
+    // Hueco de producto documentado, no un olvido.
+    state.splitType != CheckoutSplitType.PERPRODUCT && chargeableAmount > BigDecimal.ZERO && state.efectivoBloqueadoPor == null
+
+/**
+ * hz:d9cc7052:D2 (3b): la hoja del cambio hace su cuenta con la [foto] de la pantalla con que se abrió. Si otra caja cambia lo que falta,
+ * o el efectivo deja de poderse, se cierra: un cambio calculado con el importe viejo no se entrega.
+ */
+internal fun laHojaDelCambioSigue(foto: TableCheckoutState, ahora: TableCheckoutState, importe: BigDecimal): Boolean =
+    efectivoDisponible(ahora, importe) && foto.remaining.compareTo(ahora.remaining) == 0 && foto.tipAmount.compareTo(ahora.tipAmount) == 0
+
+/** hz:d9cc7052:D2 (3b): lo que el mesero entrega de cambio; `null` = cobró el efectivo exacto (no usó «Calcular el cambio»). */
+internal fun lineaDelCambio(receipt: CashReceiptSummary): String? = receipt.recibido?.let { recibido ->
+    val cambio = recibido - totalEnEfectivo(receipt.amount, receipt.tipAmount)
+    "Recibió ${moneyDisplay(recibido)} · " + if (cambio.signum() > 0) "Cambio ${moneyDisplay(cambio)}" else "Sin cambio"
+}
+
 /** hz:f0b1dac7:D1: el mismo texto que ANDROID (`CobroDeCuentaScreen.TEXTO_CERRAR_EN_CERO`). */
 internal const val TEXTO_CERRAR_EN_CERO = "Cerrar cuenta (\$0.00)"
 
@@ -1144,6 +1193,8 @@ internal fun montoDelBotonEfectivo(
  * cierre no se enseña encima (eran dos avisos a la vez). Reintentar más tarde es seguro: el cierre lleva la misma llave.
  */
 internal fun avisoDelCobroVisible(state: TableCheckoutState): String? = state.avisoDelCobro?.takeUnless {
+    // hz:d9cc7052:D2: «Mesa de X…» ya lo dice la razón de los botones apagados.
+    it == state.mesaDeOtro ||
     state.cierraEnCero && state.cierreEnCeroEsperaPor != null &&
         // Codex r4 #4: tampoco una copia del mismo aviso sin red (si la red se cae entre el toque y la relectura).
         (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA || it == CUENTA_EN_CERO_SIN_RED)
@@ -1165,6 +1216,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
     val aviso = avisoDeLaTarjeta ?: state.efectivoBloqueadoPor?.takeIf { !state.isLoading }
         // hz:f0b1dac7:D1: el cierre en $0.00 espera a la red, como en ANDROID.
         ?: state.cierreEnCeroEsperaPor?.takeIf { state.cierraEnCero }
+        ?: state.yaNoSeCobra?.takeIf { state.avisoDelCobro == null }
     val puedeReintentar = aviso != null && if (avisoDeLaTarjeta != null) {
         !state.revisandoSaldo
     } else {
@@ -1194,6 +1246,7 @@ private fun CheckoutBottomBar(
     state: TableCheckoutState,
     onPayCash: () -> Unit,
     onPayCard: () -> Unit,
+    onCalcularElCambio: () -> Unit = {},
     onRetryLoad: () -> Unit = {},
     onEntendidoAvisoDelCobro: () -> Unit = {},
     onEntendidoDescuentoSinConexion: () -> Unit = {},
@@ -1213,13 +1266,11 @@ private fun CheckoutBottomBar(
     val cobroEnCurso = state.isProcessingCash || state.isHandingOffToCard || state.saldoPorConfirmar
     val cardAvailable = state.cardPaymentEnabled && cardSupportsThisSplit && chargeableAmount > BigDecimal.ZERO
     val cardEnabled = cardAvailable && !cobroEnCurso
-    // EFECTIVO + "por artículo" no existe hoy — PAY_CASH no acepta
-    // paidProductsId (ver KDoc de TablesRepository.payCash). Hueco de
-    // producto documentado, no un olvido.
     val cashSupportsThisSplit = state.splitType != CheckoutSplitType.PERPRODUCT
     // D86: sin cuenta leída ni saldo sin red seguro, el efectivo espera con su razón (nunca cobra con un número que no es el de la cuenta).
     val efectivoBloqueadoPor = state.efectivoBloqueadoPor
-    val cashEnabled = cashSupportsThisSplit && chargeableAmount > BigDecimal.ZERO && !cobroEnCurso && efectivoBloqueadoPor == null
+    val hayEfectivo = efectivoDisponible(state, chargeableAmount)
+    val cashEnabled = hayEfectivo && !cobroEnCurso
 
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         HorizontalDivider()
@@ -1316,6 +1367,12 @@ private fun CheckoutBottomBar(
                     icon = Icons.Default.CreditCard,
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+        // hz:d9cc7052:D2 (3b): opcional; el efectivo exacto sigue en un toque (D49).
+        if (hayEfectivo) {
+            TextButton(onClick = onCalcularElCambio, enabled = cashEnabled, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("¿Le dieron más? Calcular el cambio")
             }
         }
     }
@@ -1453,6 +1510,7 @@ private fun CashReceiptDialog(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
+                lineaDelCambio(receipt)?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                 Spacer(Modifier.height(Spacing.Space2))
                 when {
                     receipt.queued -> Text(

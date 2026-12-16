@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import org.junit.Test
 import java.math.BigDecimal
 
@@ -41,5 +42,48 @@ class CalcularElCambioTest {
         for (texto in listOf("", "50", "81.49", "100.505", "1,000", "-100", ".")) {
             assertThat(recibidoQueAlcanza(total, texto)).isNull()
         }
+    }
+
+    private val cien = pesos("100.00")
+    private val porCobrar = TableCheckoutState(
+        isLoading = false,
+        check = OrderDetail(id = "orden-1", total = cien, amountLeft = cien),
+        remaining = cien,
+    )
+
+    @Test
+    fun se_ofrece_solo_donde_Efectivo_se_puede_tocar() {
+        assertThat(efectivoDisponible(porCobrar, cien)).isTrue()
+        // Con un cobro en curso el enlace se queda en su lugar (apagado): el pie no brinca.
+        assertThat(efectivoDisponible(porCobrar.copy(isProcessingCash = true), cien)).isTrue()
+        assertThat(efectivoDisponible(porCobrar, BigDecimal.ZERO)).isFalse()
+        assertThat(efectivoDisponible(porCobrar.copy(splitType = CheckoutSplitType.PERPRODUCT), cien)).isFalse()
+        assertThat(efectivoDisponible(porCobrar.copy(pendienteSinSubir = "Un cobro…"), cien)).isFalse()
+        assertThat(efectivoDisponible(TableCheckoutState(), cien)).isFalse()
+    }
+
+    @Test
+    fun la_hoja_se_cierra_si_cambia_lo_que_falta_o_el_efectivo_deja_de_poderse() {
+        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(check = porCobrar.check?.copy(version = 9)), cien)).isTrue()
+        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(remaining = pesos("60.00")), pesos("60.00"))).isFalse()
+        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(tipAmount = pesos("5")), cien)).isFalse()
+        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(pendienteSinSubir = "Un cobro…"), cien)).isFalse()
+    }
+
+    @Test
+    fun el_recibo_dice_lo_recibido_y_el_cambio_solo_si_se_calculo() {
+        val recibo = CashReceiptSummary(
+            amount = pesos("71.504"),
+            tipAmount = pesos("10.004"),
+            totalAmount = pesos("81.508"),
+            orderNumber = null,
+            receiptUrl = null,
+            autofacturaAvailable = false,
+            queued = true,
+            isSettlingPayment = true,
+        )
+        assertThat(lineaDelCambio(recibo)).isNull()
+        assertThat(lineaDelCambio(recibo.copy(recibido = pesos("100")))).isEqualTo("Recibió $100.00 · Cambio $18.50")
+        assertThat(lineaDelCambio(recibo.copy(recibido = pesos("81.50")))).isEqualTo("Recibió $81.50 · Sin cambio")
     }
 }

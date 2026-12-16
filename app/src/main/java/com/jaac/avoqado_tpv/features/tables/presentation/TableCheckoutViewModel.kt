@@ -3,6 +3,8 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
+import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
@@ -144,6 +146,8 @@ data class CashReceiptSummary(
     val autofacturaAvailable: Boolean,
     val queued: Boolean,
     val isSettlingPayment: Boolean,
+    /** hz:d9cc7052:D2 (3b): con cuánto pagó el cliente, si el mesero usó «Calcular el cambio». Sólo se enseña: ni viaja ni entra a la caja. */
+    val recibido: BigDecimal? = null,
 )
 
 data class TableCheckoutState(
@@ -236,7 +240,31 @@ data class TableCheckoutState(
     val tableReleased: Boolean = false,
     /** D8 (hz:1d10e3f9:D8): la lista de permisos dice que esta sesión no tiene «Cobrar»: ni efectivo ni tarjeta, con esta razón. */
     val sinPermisoDeCobrar: String? = null,
+    /** hz:d9cc7052:D2: de quién puede ser la mesa según el último plano ([TablesRepository.ownership]). */
+    val propiedad: TablesRepository.TableOwnership = TablesRepository.TableOwnership(),
 ) {
+    /**
+     * hz:d9cc7052:D2 (Codex r1 #5): la cuenta LEÍDA es de otro mesero y esta sesión no la puede cobrar (la misma regla que «Pagar»,
+     * `TableOrderViewModel.readOnlyForPayment`). A «Cobrar mesa» se llega desde el plano, que pudo ser de antes de reasignarla.
+     */
+    val mesaDeOtro: String?
+        get() = check?.takeIf { propiedad.isLockedForPayment(it.servedBy?.id) }?.let { cuenta ->
+            val duena = cuenta.servedBy?.let { "${it.firstName} ${it.lastName}".trim() }.orEmpty().ifEmpty { "otro mesero" }
+            "Mesa de $duena: tu puesto no puede cobrar mesas de otro mesero."
+        }
+
+    /**
+     * hz:d9cc7052:D2: la cuenta leída ya no se cobra. Sólo se enseña: desde que la pantalla se relee sola con el aviso de otro aparato, los
+     * botones se apagaban en $0.00 sin decir por qué.
+     */
+    val yaNoSeCobra: String?
+        get() = when {
+            check == null || tableReleased -> null
+            check.anulada() -> "Esta cuenta se canceló."
+            check.cobrada() -> "Esta cuenta ya está cobrada."
+            else -> null
+        }
+
     /**
      * Tarjeta = ONLINE por física (el procesador no soporta offline) Y la
      * orden debe existir de verdad en el server (mientras la sesión es
@@ -253,6 +281,7 @@ data class TableCheckoutState(
     val cardPaymentDisabledReason: String?
         get() = when {
             sinPermisoDeCobrar != null -> sinPermisoDeCobrar
+            mesaDeOtro != null -> mesaDeOtro
             isProvisional -> "La mesa aún no se sincroniza"
             !isOnline || !letreroConInternet -> "Necesita conexión"
             pendienteSinSubir != null -> pendienteSinSubir
@@ -283,6 +312,7 @@ data class TableCheckoutState(
     val efectivoBloqueadoPor: String?
         get() = when {
             sinPermisoDeCobrar != null -> sinPermisoDeCobrar
+            mesaDeOtro != null -> mesaDeOtro
             isProvisional -> when (val saldo = saldoSinRed) {
                 null -> "Calculando lo que debe la mesa…"
                 is SaldoSinRed.EnGris -> saldo.motivo
@@ -375,6 +405,8 @@ class TableCheckoutViewModel @Inject constructor(
     private val dineroDeTarjeta: DineroDeTarjetaDeLaCuenta,
     /** hz:f0b1dac7:D1 (Codex r4 #3): el cierre en $0.00 en vivo sólo con la caja abierta y confirmada por el SERVIDOR. */
     private val shiftRepository: ShiftRepository,
+    /** hz:d9cc7052:D2: otro aparato cambió ESTA cuenta con «Cobrar mesa» abierta. */
+    private val socketManager: SocketManager,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TableCheckoutState())
@@ -472,7 +504,28 @@ class TableCheckoutViewModel @Inject constructor(
         }
         viewModelScope.launch {
             connectionStateManager.connectionState.collect { conexion ->
+                val volvioAContestar = conexion.contestaElServidor && !_state.value.servidorContesta
                 _state.update { it.copy(letreroConInternet = conexion.hasInternet, servidorContesta = conexion.contestaElServidor) }
+                // hz:d9cc7052:D2 (N86, 16-dic): el Wi‑Fi avisa antes de que el SERVIDOR conteste; si esa única lectura fallaba, la
+                // pantalla se quedaba sin cuenta hasta «Reintentar».
+                if (volvioAContestar) releerAlVolver()
+            }
+        }
+        viewModelScope.launch {
+            repository.ownership.collect { propiedad -> _state.update { it.copy(propiedad = propiedad) } }
+        }
+        viewModelScope.launch {
+            // hz:d9cc7052:D2 (Codex plan r1 #7): otro aparato cambió ESTA cuenta: se relee sola, como «Ver cuenta» (hz:163ad26c:D1). Con una
+            // tarjeta entregada no: se relee al volver al frente ([alVolverAlFrente]).
+            var relecturaPorAviso: kotlinx.coroutines.Job? = null
+            socketManager.events.collect { aviso ->
+                val actual = tableSession.current()
+                if (actual == null || actual.isProvisional || aviso.cuentaQueCambio() != actual.orderId) return@collect
+                relecturaPorAviso?.cancel()
+                relecturaPorAviso = launch {
+                    kotlinx.coroutines.delay(RELECTURA_POR_AVISO_MS)
+                    if (!_state.value.isHandingOffToCard && !_state.value.saldoPorConfirmar) cargar(reproducir = false)
+                }
             }
         }
         viewModelScope.launch {
@@ -484,8 +537,8 @@ class TableCheckoutViewModel @Inject constructor(
                 // de su apertura la deja en gris).
                 if (_state.value.isProvisional) {
                     tableSession.current()?.takeIf { it.isProvisional }?.let { calcularSaldoSinRed(it) }
-                } else if (volvio && (_state.value.check == null || _state.value.pendienteSinSubir != null)) {
-                    reintentar()
+                } else if (volvio) {
+                    releerAlVolver()
                 }
             }
         }
@@ -883,6 +936,12 @@ class TableCheckoutViewModel @Inject constructor(
         if (tarjeta && detalle.tarjeta?.origenesIncompletos == true) return TARJETA_SIN_CONFIRMAR
         val anulada = detalle.anulada()
         val cobrada = !anulada && detalle.cobrada()
+        // hz:d9cc7052:D2 (Codex r1 #5): se la reasignaron a otro mesero con esta pantalla abierta.
+        val deOtro = s.copy(check = detalle).mesaDeOtro
+        if (deOtro != null && !anulada && !cobrada) {
+            pintarLaLecturaDelCobro(detalle, saldoDeLaCuenta(detalle), sello)
+            return deOtro
+        }
         // Sin `amountLeft` el total no dice cuánto queda tras un abono (Codex r1): el efectivo se cobra como siempre; la tarjeta no sale
         // con un saldo que no se pudo confirmar (Codex c-plan-b, compatibilidad).
         if (!cierre && !anulada && !cobrada && detalle.amountLeft == null) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
@@ -951,7 +1010,7 @@ class TableCheckoutViewModel @Inject constructor(
         val vigente = _state.value.remaining
         if (restanteDeLaPantalla == null || restanteDeLaPantalla.enCentavos() == vigente.enCentavos()) return false
         // Codex r3 #2: no reemplaza un aviso que el cajero todavía no ha visto («Esta cuenta se anuló» no pasa a «falta $0.00»).
-        _state.update { it.copy(avisoDelCobro = it.avisoDelCobro ?: cuentaCambio(vigente)) }
+        _state.update { it.copy(avisoDelCobro = it.avisoDelCobro ?: it.yaNoSeCobra ?: cuentaCambio(vigente)) }
         return true
     }
 
@@ -1019,6 +1078,17 @@ class TableCheckoutViewModel @Inject constructor(
     /** D8: lo pone la pantalla al leer la lista de permisos ([rememberMotivoSinPermisoDeCobrar]). */
     fun ponerPermisoDeCobrar(motivo: String?) {
         _state.update { it.copy(sinPermisoDeCobrar = motivo) }
+    }
+
+    /** D86: volvió la red (o el SERVIDOR) sin cuenta leída, o con algo propio sin subir de una mesa del SERVIDOR: se lee sola. */
+    private fun releerAlVolver() {
+        val s = _state.value
+        if (!s.isProvisional && (s.check == null || s.pendienteSinSubir != null)) reintentar()
+    }
+
+    /** hz:d9cc7052:D2 (3b): la hoja del cambio se cerró sola: si fue porque cambió lo que falta, la pantalla lo dice. */
+    fun avisarSiCambioLaCuenta(restanteDeLaPantalla: BigDecimal) {
+        botonViejo(restanteDeLaPantalla)
     }
 
     fun reintentar() {
@@ -1364,7 +1434,13 @@ class TableCheckoutViewModel @Inject constructor(
      * mecanismo write-ahead + replay inmediato. Funciona offline a propósito
      * (regla dura de la Task 8: "cash *can* go offline; card cannot").
      */
-    fun payCash(amount: BigDecimal, restanteDeLaPantalla: BigDecimal? = null, cuentaDeLaPantalla: OrderDetail? = null) {
+    fun payCash(
+        amount: BigDecimal,
+        restanteDeLaPantalla: BigDecimal? = null,
+        cuentaDeLaPantalla: OrderDetail? = null,
+        /** hz:d9cc7052:D2 (3b): con cuánto pagó el cliente; sólo para el recibo en pantalla ([CashReceiptSummary.recibido]). */
+        recibido: BigDecimal? = null,
+    ) {
         val session = tableSession.current()
         if (session == null) {
             _state.update { it.copy(errorMessage = "No hay mesa activa") }
@@ -1477,6 +1553,7 @@ class TableCheckoutViewModel @Inject constructor(
                                 autofacturaAvailable = outcome.autofacturaAvailable,
                                 queued = outcome.queued,
                                 isSettlingPayment = willSettle,
+                                recibido = recibido,
                             ),
                         )
                     }
@@ -2093,6 +2170,17 @@ internal const val MAX_RELECTURAS = 24
 
 /** D49: lo más que el efectivo espera la relectura de la cuenta antes de cobrar con lo último que vio. */
 internal const val RELECTURA_ANTES_DE_COBRAR_MS = 3_000L
+
+/** D1: espera tras un aviso del SERVIDOR antes de releer (una ronda manda un aviso por renglón). Igual que el plano. */
+internal const val RELECTURA_POR_AVISO_MS = 800L
+
+/** La cuenta que el SERVIDOR avisa que cambió en otro aparato; `null` = el aviso es de otra cosa. */
+internal fun SocketEvent.cuentaQueCambio(): String? = when (this) {
+    is SocketEvent.OrderUpdated -> orderId
+    is SocketEvent.OrderStatusChanged -> orderId
+    is SocketEvent.PaymentCompleted -> orderId
+    else -> null
+}
 
 /** hz:f0b1dac7:D1 (Codex r3 #5): el cierre en $0.00 no sale sin la relectura; con red lenta la espera, hasta casi el tope de la red. */
 internal const val RELECTURA_ANTES_DE_CERRAR_MS = 20_000L

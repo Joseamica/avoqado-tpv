@@ -44,7 +44,7 @@ internal fun cuentasSinSubir(
                 },
                 createdAt = Instant.ofEpochMilli(horaMs - haceMs(apertura.createdAt).coerceAtLeast(0L)).toString(),
                 sinSubir = true,
-                importeConocido = saldo != null,
+                importeDesconocido = saldo == null,
             ),
         )
     }

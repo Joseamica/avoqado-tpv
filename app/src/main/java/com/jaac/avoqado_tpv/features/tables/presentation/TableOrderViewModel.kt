@@ -412,6 +412,23 @@ class TableOrderViewModel @Inject constructor(
                 }
             }
         }
+        tableSession.current()?.takeIf { it.isProvisional }?.let { sesion ->
+            // hz:403fe421:D5: al volver a entrar a una mesa abierta sin red, lo ya mandado sigue a la vista; vacía, se pedía dos veces.
+            val vId = venueId ?: return@let
+            viewModelScope.launch {
+                val mandadas = try {
+                    saldoDeMesaSinRed.rondasPorSincronizar(vId, sesion.orderId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "⚠️ [TableOrder] No se pudo leer lo mandado sin red")
+                    return@launch
+                }
+                if (tableSession.current()?.orderId == sesion.orderId) {
+                    _queuedLines.update { (mandadas + it).distinctBy { linea -> linea.lineId } }
+                }
+            }
+        }
         // D86: después de los colectores: si la carga promueve la sesión en el acto (apertura ya confirmada), alguien la ve.
         loadCheck()
     }
@@ -719,6 +736,7 @@ class TableOrderViewModel @Inject constructor(
                         session.orderId,
                         intentId,
                         lines.fold(java.math.BigDecimal.ZERO) { total, line -> total + line.lineTotal },
+                        lines,
                     )
                     recalcularSaldoSinRed()
                     _queuedLines.value = _queuedLines.value + lines

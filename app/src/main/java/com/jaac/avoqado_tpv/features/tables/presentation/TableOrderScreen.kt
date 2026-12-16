@@ -69,6 +69,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
@@ -478,7 +479,9 @@ private fun TableOrderScreenContent(
     // D86: una mesa abierta sin red en ESTA terminal se cobra con su saldo sin red (rondas propias menos efectivo propio).
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
     val regaladaCompleta = !session.isProvisional && check?.regaladaCompleta() == true
-    val motivoSinPagar = if (session.isProvisional && queuedLines.isNotEmpty()) {
+    // hz:403fe421:D5: la app se reinició con la mesa abierta sin red: hay rondas en la cola que aquí ya no se pueden listar.
+    val mandadoSinVer = session.isProvisional && queuedLines.isEmpty() && (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
+    val motivoSinPagar = if (session.isProvisional && (queuedLines.isNotEmpty() || mandadoSinVer)) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
     } else {
         CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
@@ -650,7 +653,7 @@ private fun TableOrderScreenContent(
 
                     if (rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty()) {
                         item(key = "empty") {
-                            EmptyOrderState(onAddProducts = onAddProducts, readOnly = readOnly)
+                            EmptyOrderState(onAddProducts = onAddProducts, readOnly = readOnly, mandadoSinVer = mandadoSinVer)
                         }
                     }
                 }
@@ -670,7 +673,7 @@ private fun SectionHeader(text: String) {
 }
 
 @Composable
-private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean) {
+private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean, mandadoSinVer: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -678,7 +681,12 @@ private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Todavía no hay nada en esta cuenta.",
+            text = if (mandadoSinVer) {
+                "Lo que ya enviaste de esta mesa está guardado en la terminal. Lo verás aquí al volver la conexión."
+            } else {
+                "Todavía no hay nada en esta cuenta."
+            },
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

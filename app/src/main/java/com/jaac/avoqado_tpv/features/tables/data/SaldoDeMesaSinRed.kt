@@ -324,14 +324,20 @@ class SaldoDeMesaSinRed @Inject constructor(
     class Libreta {
         private val porCuenta = ConcurrentHashMap<String, Map<String, BigDecimal>>()
 
-        fun anotarRonda(cuenta: String, intentId: String, valor: BigDecimal) {
+        /** hz:403fe421:D5: lo que llevaba cada ronda, por id del ADD_ITEMS, para enseñarlo al volver a entrar a la mesa. */
+        private val lineasPorRonda = ConcurrentHashMap<String, List<PendingRoundCart.Line>>()
+
+        fun lineasDe(intentId: String): List<PendingRoundCart.Line> = lineasPorRonda[intentId].orEmpty()
+
+        fun anotarRonda(cuenta: String, intentId: String, valor: BigDecimal, lineas: List<PendingRoundCart.Line> = emptyList()) {
+            lineasPorRonda[intentId] = lineas
             porCuenta.compute(cuenta) { _, rondas -> (rondas ?: emptyMap()) + (intentId to valor) }
         }
 
         fun rondasDe(cuenta: String): Map<String, BigDecimal> = porCuenta[cuenta] ?: emptyMap()
 
         fun olvidar(cuenta: String) {
-            porCuenta.remove(cuenta)
+            porCuenta.remove(cuenta)?.keys?.forEach { lineasPorRonda.remove(it) }
         }
     }
 
@@ -355,6 +361,12 @@ class SaldoDeMesaSinRed @Inject constructor(
     /** hz:403fe421:D5: las cuentas abiertas sin red que el plano tiene que enseñar. [horaMs] = la hora con que se pinta el plano. */
     suspend fun cuentasSinSubir(venueId: String, horaMs: Long): List<CuentaSinSubir> =
         cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
+
+    /** hz:403fe421:D5: lo que ya se mandó de la [cuenta] abierta sin red y sigue por subir, para volver a enseñarlo al reabrirla. */
+    suspend fun rondasPorSincronizar(venueId: String, cuenta: String): List<PendingRoundCart.Line> =
+        syncOutbox.porSubir(venueId)
+            .filter { it.type == SyncIntentTypes.ADD_ITEMS && it.payloadJson.contains(cuenta) }
+            .flatMap { libreta.lineasDe(it.id) }
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
         saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta), libreta.rondasDe(cuenta))

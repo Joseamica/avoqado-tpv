@@ -111,6 +111,7 @@ class TableOrderViewModelTest {
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
         every { networkMonitor.networkStateFlow } returns emptyFlow()
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
+        coEvery { syncOutbox.porSubir(any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
@@ -862,6 +863,25 @@ class TableOrderViewModelTest {
         assertThat(viewModel.pendingLines.value).isEmpty()
         assertThat(viewModel.queuedLines.value).hasSize(1)
         assertThat(viewModel.error.value).isNull()
+    }
+
+    @Test
+    fun D5_al_volver_a_entrar_a_la_mesa_abierta_sin_red_sigue_a_la_vista_lo_ya_mandado() = runTest {
+        val cafe = PendingRoundCart.Line(productId = "cafe", name = "Café", unitPrice = BigDecimal("45.00"), quantity = 2)
+        val ajeno = PendingRoundCart.Line(productId = "te", name = "Té", unitPrice = BigDecimal("30.00"), quantity = 1)
+        saldoDeMesaSinRed.libreta.anotarRonda("local-1", "r1", BigDecimal("90.00"), listOf(cafe))
+        saldoDeMesaSinRed.libreta.anotarRonda("local-2", "r2", BigDecimal("30.00"), listOf(ajeno))
+        coEvery { syncOutbox.porSubir(venueId) } returns listOf("r1" to "local-1", "r2" to "local-2").map { (id, cuenta) ->
+            SyncIntentEntity(
+                id = id, venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, status = SyncIntentEntity.STATUS_PENDING,
+                payloadJson = """{"orderId":"$cuenta"}""",
+            )
+        }
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
+
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.queuedLines.value).containsExactly(cafe)
     }
 
     // endregion

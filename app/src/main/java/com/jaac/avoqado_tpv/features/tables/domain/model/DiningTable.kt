@@ -104,7 +104,7 @@ data class DiningTable(
     val openChecksTotal: BigDecimal
         get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
 
-    val openChecksTotalDisplay: String get() = if (openChecks.all { it.importeConocido }) pesos(openChecksTotal) else SIN_SUBIR
+    val openChecksTotalDisplay: String get() = if (openChecks.any { it.importeDesconocido }) SIN_SUBIR else pesos(openChecksTotal)
 
     /** hz:d9cc7052:D2: alguna cuenta de la mesa tiene un abono: el importe que se pinta es lo que falta, no el total. */
     val diceRestante: Boolean get() = openChecks.any { it.diceRestante }
@@ -148,8 +148,11 @@ data class OpenCheckSummary(
     val cuentaAparteDe: String? = null,
     /** hz:403fe421:D5: la abrió ESTA terminal sin red y todavía no sube: [id] es el local. Nunca viene del SERVIDOR. */
     val sinSubir: Boolean = false,
-    /** hz:403fe421:D5: `false` = sin subir y sin saber cuánto lleva (la app se reinició): no se pinta un importe inventado. */
-    val importeConocido: Boolean = true,
+    /**
+     * hz:403fe421:D5: sin subir y sin saber cuánto lleva (la app se reinició): no se pinta un importe inventado. En negativo a
+     * propósito: Gson no usa los valores por default, y lo que viene del SERVIDOR sin este campo queda en `false`.
+     */
+    val importeDesconocido: Boolean = false,
 ) {
     val totalDisplay: String get() = pesos(total)
 
@@ -162,7 +165,7 @@ data class OpenCheckSummary(
      * Informativo: quien cobra es «Cobrar mesa», que relee la cuenta.
      */
     val porCobrar: BigDecimal get() = saldo?.restante ?: total
-    val porCobrarDisplay: String get() = if (importeConocido) pesos(porCobrar) else SIN_SUBIR
+    val porCobrarDisplay: String get() = if (importeDesconocido) SIN_SUBIR else pesos(porCobrar)
 
     /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
     fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"

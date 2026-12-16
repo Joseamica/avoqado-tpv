@@ -108,14 +108,21 @@ jobs:
         run: |
           echo "llave=$( { grep -ohE 'org\.robolectric:robolectric:[0-9.]+' */build.gradle.kts; git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*'; } | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
+      # 🔴 hz:a001a134:D1 (16-dic): el 6-dic el carril Nexgo guardó su caja con la prueba saliendo de la caché de Gradle
+      # (FROM-CACHE): Robolectric no corrió, no bajó Android 27 ni 28 y se guardó sólo lo que trajo la caja vieja (236 MB
+      # contra 612 de Sandbox). Como la llave ya existía, nunca se volvió a guardar: cada corrida de Nexgo bajaba Android 28
+      # de Maven Central y, con un 429, caían ~1,650 pruebas de golpe (5, 6, 15 y 16-dic). Por eso ahora se restaura y se
+      # guarda aparte, y sólo se guarda una caja COMPLETA (abajo). «-v2» descarta la caja incompleta de hoy.
       - name: Piezas de Robolectric guardadas
-        uses: actions/cache@v4
+        id: piezas
+        uses: actions/cache/restore@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          # Una llave por flujo y carril: cada uno baja piezas distintas y el primero que guarda gana (D4, 6-dic).
-          key: robolectric-ci-${{ matrix.variante }}-${{ steps.robolectric.outputs.llave }}
+          # Una llave por flujo y carril (D4, 6-dic). Si falta la suya, sirve la de otro carril del mismo flujo.
+          key: robolectric-ci-v2-${{ matrix.variante }}-${{ steps.robolectric.outputs.llave }}
           restore-keys: |
-            robolectric-ci-${{ matrix.variante }}-
+            robolectric-ci-v2-${{ matrix.variante }}-
+            robolectric-ci-v2-
             robolectric-
 
       # sandbox, NO production: es el que este repo documenta como el estándar
@@ -191,6 +198,24 @@ jobs:
             echo "::error::El módulo motorlab salió en 0 pero NO corrió un solo test. Verde falso."
             exit 1
           fi
+
+      # hz:a001a134:D1: sólo se guarda una caja con un Android por cada SDK que piden las pruebas. Si las pruebas salieron
+      # de la caché de Gradle, Robolectric no bajó nada: la caja queda incompleta y no se guarda (la siguiente lo intenta).
+      - name: ¿Las piezas de Robolectric están completas?
+        id: completas
+        if: steps.piezas.outputs.cache-hit != 'true'
+        run: |
+          piden=$(git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*' | grep -oE '[0-9]+' | sort -u | wc -l)
+          hay=$(find ~/.m2/repository/org/robolectric/android-all-instrumented -name '*.jar' 2>/dev/null | wc -l)
+          echo "SDK que piden las pruebas: $piden · Android guardados: $hay"
+          if [ "$hay" -ge "$piden" ]; then echo "si=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Caja de Robolectric incompleta: no se guarda."; fi
+
+      - name: Guardar piezas de Robolectric
+        if: steps.completas.outputs.si == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.piezas.outputs.cache-primary-key }}
 
       # sandbox: "el 90% del tiempo" según la tabla de Build Variants del propio
       # CLAUDE.md — la compilación más representativa del día a día.

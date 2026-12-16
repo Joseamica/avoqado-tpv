@@ -2655,7 +2655,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.removeDiscount(venueId, "orden-1", "d1") } returns
             Result.failure(TablesRepository.RemoveDiscountRequiresConnectionException())
         val viewModel = createViewModel()
-        viewModel.reintentar() // la lectura 2 queda viajando
+        viewModel.loadCheck() // la lectura 2 queda viajando
 
         viewModel.removeDiscount("d1")
         vieja.complete(cuentaD92("90.00"))
@@ -4300,6 +4300,79 @@ class TableCheckoutViewModelTest {
         testScheduler.advanceTimeBy(RELECTURA_MS + 1)
         assertThat(viewModel.state.value.check).isNotNull()
         assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex r4: la primera lectura falla, la del aviso recupera la cuenta y otra que ya esperaba su turno se cuelga 25 s. */
+    private fun lecturaQueSobraSeCuelga() {
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            when (++lecturas) {
+                1 -> Result.failure(IOException("sin datos"))
+                2 -> { kotlinx.coroutines.delay(1_000); cuentaDe(null) }
+                else -> { kotlinx.coroutines.delay(25_000); cuentaDe(null) }
+            }
+        }
+        cobroEnEfectivoOk()
+    }
+
+    @Test
+    fun D2b3_r4_el_reintento_solo_que_ya_no_hace_falta_no_se_pone_delante_del_efectivo() = runTest {
+        abrirCobrar()
+        lecturaQueSobraSeCuelga()
+        val viewModel = createViewModel()
+        testScheduler.advanceTimeBy(RELECTURA_MS - 1_000)
+        avisosDelSocket.emit(avisoDeOtroAparato()) // lee de 4.8 a 5.8 s; el reintento se forma a los 5 s
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        testScheduler.advanceTimeBy(RELECTURA_ANTES_DE_COBRAR_MS + 1) // lo más que espera el efectivo (D49)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r4_la_lectura_al_volver_el_servidor_que_ya_no_hace_falta_tampoco() = runTest {
+        letrero.updateState(hasInternet = true, hasServer = false)
+        abrirCobrar()
+        lecturaQueSobraSeCuelga()
+        val viewModel = createViewModel()
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(1_000)
+        letrero.updateState(hasInternet = true, hasServer = true) // la del aviso va en camino
+        testScheduler.advanceTimeBy(1_500)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        testScheduler.advanceTimeBy(RELECTURA_ANTES_DE_COBRAR_MS + 1) // lo más que espera el efectivo (D49)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r4_la_relectura_tras_una_parte_en_efectivo_no_frena_la_siguiente() = runTest {
+        // El toque canceló la lectura del aviso y la pide otra vez al terminar: esa también se cuelga.
+        abrirCobrar()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            val n = ++lecturas // 1 abrir · 2 aviso · 3 antes de cobrar $40 · 4 al terminar · 5 antes de cobrar $60
+            if (n == 2 || n == 4) kotlinx.coroutines.delay(25_000)
+            cuentaDe(null, saldo = if (n < 4) "100.00" else "60.00")
+        }
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(1_000)
+
+        viewModel.payCash(BigDecimal("40.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
+        assertWithMessage("la relectura va en camino").that(lecturas).isEqualTo(4)
+        viewModel.payCash(BigDecimal("60.00"), restanteDeLaPantalla = BigDecimal("60.00"))
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("60.00"), any(), any()) }
         viewModel.viewModelScope.cancel()
     }
 

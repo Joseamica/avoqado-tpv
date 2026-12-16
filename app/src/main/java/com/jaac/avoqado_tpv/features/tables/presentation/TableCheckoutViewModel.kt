@@ -578,8 +578,12 @@ class TableCheckoutViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server — mismo criterio que `TableOrderViewModel.loadCheck`. */
     fun loadCheck() = cargar(reproducir = true)
 
-    /** D86 (Codex r8 R1): con [reproducir] en `false` sólo lee, sin reproducir la cola (la del aviso de la cola). */
-    private fun cargar(reproducir: Boolean) {
+    /**
+     * D86 (Codex r8 R1): con [reproducir] en `false` sólo lee, sin reproducir la cola (la del aviso de la cola).
+     * hz:d9cc7052:D2 (Codex r4): con [siTodaviaHaceFalta], al tocarle su turno en la [fila] se quita si otra lectura ya desbloqueó la
+     * cuenta: si no, el efectivo se formaba detrás de una que ya no servía (con red mala, hasta 25 s antes de guardarse).
+     */
+    private fun cargar(reproducir: Boolean, siTodaviaHaceFalta: Boolean = false) {
         val session = tableSession.current() ?: return
         if (session.isProvisional) {
             // La orden aún no existe en el server — nada que cargar todavía.
@@ -603,6 +607,7 @@ class TableCheckoutViewModel @Inject constructor(
             if (confirmaElSaldo) _state.update { it.copy(revisandoSaldo = it.revisandoSaldo || it.saldoPorConfirmar) }
             // D86 (Codex r5): leer la cuenta, calcular el saldo y cobrar van EN FILA, nunca a la vez.
             fila.withLock {
+            if (siTodaviaHaceFalta && _state.value.run { efectivoBloqueadoPor == null && !saldoPorConfirmar }) return@launch
             // D86 (Codex r2 #1): sólo la lectura más nueva, y sólo si ningún cobro empezó mientras viajaba, cambia el saldo.
             val miLectura = ++lecturasIniciadas
             val cobrosAlSalir = cobrosIniciados
@@ -813,7 +818,9 @@ class TableCheckoutViewModel @Inject constructor(
             }
             releerAlTerminarElCobro -> {
                 releerAlTerminarElCobro = false
-                loadCheck()
+                // hz:d9cc7052:D2 (Codex r4): de fondo, para que la siguiente parte en efectivo la pueda cancelar. Lo que siga sin subir lo
+                // reproduce la relectura que programa.
+                cargar(reproducir = false)
             }
         }
     }
@@ -847,7 +854,7 @@ class TableCheckoutViewModel @Inject constructor(
             kotlinx.coroutines.delay(RELECTURA_MS)
             relectura = null
             val s = _state.value
-            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) loadCheck()
+            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) cargar(reproducir = true, siTodaviaHaceFalta = true)
         }
     }
 
@@ -1079,7 +1086,6 @@ class TableCheckoutViewModel @Inject constructor(
         return true
     }
 
-    /** D86: «Reintentar» de la pantalla: vuelve a leer y rearma las relecturas automáticas. */
     /** D8: lo pone la pantalla al leer la lista de permisos ([rememberMotivoSinPermisoDeCobrar]). */
     fun ponerPermisoDeCobrar(motivo: String?) {
         _state.update { it.copy(sinPermisoDeCobrar = motivo) }
@@ -1096,9 +1102,10 @@ class TableCheckoutViewModel @Inject constructor(
         botonViejo(restanteDeLaPantalla)
     }
 
+    /** D86: «Reintentar» de la pantalla: vuelve a leer y rearma las relecturas automáticas. */
     fun reintentar() {
         relecturasSeguidas = 0
-        loadCheck()
+        cargar(reproducir = true, siTodaviaHaceFalta = true)
     }
 
     fun onConnectivityChanged(online: Boolean) {

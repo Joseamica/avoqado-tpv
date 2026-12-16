@@ -190,4 +190,106 @@ class TablaDeAdmisionTest {
             secretos.forEach { assertFalse("$texto deja ver un dato", texto.contains(it)) }
         }
     }
+
+    // ── Bloque 2: chip con NIP fuera de línea, sólo Mastercard y sólo con su perfil en la lista ──
+
+    private val conChip = Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP
+
+    /** La Mastercard por chip del fixture con otro 9F34 y otro 95. */
+    private fun chip(tag9F34: String, tvr: String = "0000000000") =
+        LecturasDePrueba.mastercardChipVenta().con(tags = mapOf(0x9F34 to tag9F34, 0x95 to tvr))
+
+    private fun admiteChip(lectura: Lectura, importe: Long = 100) = assertEquals(
+        Admision.Admitida(Combinacion(Marca.MASTERCARD, Medio.PLASTICO, Entrada.CHIP, venta)),
+        TablaDeAdmision.evaluar(lectura, venta, importe, conChip))
+
+    private fun niegaChip(motivo: MotivoNoAdmitida, lectura: Lectura, operacion: Operacion = venta) =
+        assertEquals(Admision.NoAdmitida(motivo), TablaDeAdmision.evaluar(lectura, operacion, 100, conChip))
+
+    @Test fun `c0 con MEDIDOS la Mastercard por chip con NIP verificado es CHIP_TODAVIA_NO`() =
+        niega(MotivoNoAdmitida.CHIP_TODAVIA_NO, LecturasDePrueba.mastercardChipVenta())
+
+    @Test fun `c1 Visa y Amex por chip siguen CHIP_TODAVIA_NO`() {
+        for ((lectura, aid) in listOf(
+            LecturasDePrueba.visaPlasticoVenta() to "A0000000031010", LecturasDePrueba.amexPlasticoVenta() to "A000000025010801",
+        )) {
+            val porChip = lectura.con(entrada = Entrada.CHIP, cvm = Cvm.PIN, tags = mapOf(0x84 to aid, 0x9F34 to "440302"))
+            niega(MotivoNoAdmitida.CHIP_TODAVIA_NO, porChip)
+            niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO, porChip)
+        }
+    }
+
+    @Test fun `c2 Mastercard por chip con NIP verificado se admite`() {
+        admiteChip(LecturasDePrueba.mastercardChipVenta())
+        admiteChip(LecturasDePrueba.mastercardChipVenta(12_345), 12_345)
+        // métodos 01 (en claro) y 04 (cifrado), con y sin el bit «seguir si falla»
+        for (tag9F34 in listOf("010302", "410302", "040302", "440302")) admiteChip(chip(tag9F34))
+    }
+
+    @Test fun `c3 Enter vacio por chip es NIP_NO_TECLEADO`() {
+        niegaChip(MotivoNoAdmitida.NIP_NO_TECLEADO, chip("1E0300", "0000080000")) // como se midió: el kernel pasó a firma
+        niegaChip(MotivoNoAdmitida.NIP_NO_TECLEADO, chip("440302", "0000080000"))
+        // el veredicto del NIP va antes que los largos
+        niegaChip(MotivoNoAdmitida.NIP_NO_TECLEADO, chip("1E0300", "0000080000").con(sin = setOf(0x9F26)))
+    }
+
+    @Test fun `c4 NIP fallido es NIP_FALLIDO`() {
+        niegaChip(MotivoNoAdmitida.NIP_FALLIDO, chip("440301"))
+        for (tvr in listOf("0000800000", "0000200000", "0000100000")) niegaChip(MotivoNoAdmitida.NIP_FALLIDO, chip("440302", tvr))
+    }
+
+    @Test fun `c5 NIP mas firma metodo 03 o 05 es NIP_NO_PERMITIDO`() {
+        for (tag9F34 in listOf("030302", "430302", "050302", "450302")) niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, chip(tag9F34))
+    }
+
+    @Test fun `c6 NIP en linea metodo 02 es NIP_NO_PERMITIDO`() {
+        for (tag9F34 in listOf("020300", "420302")) niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, chip(tag9F34))
+    }
+
+    @Test fun `c7 firma o sin CVM por chip es NIP_NO_PERMITIDO aunque el 95 este limpio`() {
+        for (tag9F34 in listOf("1E0300", "1E0302", "1F0002", "3F0002", "1F0000")) for (cvm in Cvm.entries)
+            niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, chip(tag9F34).con(cvm = cvm))
+    }
+
+    @Test fun `c8 una cancelacion por chip es CHIP_TODAVIA_NO`() {
+        niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO, LecturasDePrueba.mastercardChipVenta().con(tags = mapOf(0x9C to "20")), cancelacion)
+        niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO,
+            LecturasDePrueba.mastercardPlasticoCancelacion().con(entrada = Entrada.CHIP, tags = mapOf(0x84 to "A0000000041010")), cancelacion)
+    }
+
+    @Test fun `c9 sin contacto con cvm PIN sigue siendo PIDE_NIP`() {
+        niegaChip(MotivoNoAdmitida.PIDE_NIP, LecturasDePrueba.mastercardPlasticoVenta().con(cvm = Cvm.PIN))
+        // ni con todo lo demás de una lectura de chip buena
+        niegaChip(MotivoNoAdmitida.PIDE_NIP, LecturasDePrueba.mastercardChipVenta().con(entrada = Entrada.SIN_CONTACTO))
+    }
+
+    @Test fun `c10 Mastercard por chip con 4F y sin 84 es CHIP_TODAVIA_NO`() = niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO,
+        LecturasDePrueba.mastercardChipVenta().con(tags = mapOf(0x4F to "A0000000041010"), sin = setOf(0x84)))
+
+    @Test fun `c11 la lectura de chip no necesita 9F1E`() {
+        // ni los que el mensaje omite si faltan
+        admiteChip(LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x9F1E, 0x9F33, 0x9A, 0x9F35, 0x5F34, 0x9F09, 0x50)))
+    }
+
+    @Test fun `c12 Mastercard por chip sin 9F03 es LECTURA_INCOMPLETA`() =
+        niegaChip(MotivoNoAdmitida.LECTURA_INCOMPLETA, LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x9F03)))
+
+    @Test fun `c13 Mastercard por chip sin 57 es LECTURA_INCOMPLETA`() =
+        niegaChip(MotivoNoAdmitida.LECTURA_INCOMPLETA, LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x57)))
+
+    @Test fun `c14 NIP fuera de linea sin resultado 02 o sin 9F34 o 95 es NIP_NO_PERMITIDO`() {
+        for (tag9F34 in listOf("440300", "010300", "440303")) niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, chip(tag9F34))
+        for (falta in listOf(0x9F34, 0x95))
+            niegaChip(MotivoNoAdmitida.NIP_NO_PERMITIDO, LecturasDePrueba.mastercardChipVenta().con(sin = setOf(falta)))
+    }
+
+    @Test fun `c15 por chip tambien valen las reglas comunes y el perfil completo`() {
+        val buena = LecturasDePrueba.mastercardChipVenta()
+        niegaChip(MotivoNoAdmitida.CRIPTOGRAMA, buena.con(tags = mapOf(0x9F27 to "40")))
+        niegaChip(MotivoNoAdmitida.IMPORTE_NO_COINCIDE, buena.con(tags = mapOf(0x9F02 to "000000000101")))
+        niegaChip(MotivoNoAdmitida.MARCA_Y_BIN_NO_COINCIDEN, buena.con(kernel = Marca.VISA))
+        niegaChip(MotivoNoAdmitida.PERFIL_NO_MEDIDO, buena.con(kernel = null))
+        niegaChip(MotivoNoAdmitida.PERFIL_NO_MEDIDO, buena.con(cvm = Cvm.SIN_CVM))
+        niegaChip(MotivoNoAdmitida.PERFIL_NO_MEDIDO, buena.con(codigoKernel = -1))
+    }
 }

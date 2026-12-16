@@ -271,7 +271,7 @@ private fun OccupiedTableContent(
         ) {
             Column {
                 Text(
-                    text = "Cuenta ${order.orderNumber}".trim(),
+                    text = if (order.sinSubir) order.name.orEmpty() else "Cuenta ${order.orderNumber}".trim(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

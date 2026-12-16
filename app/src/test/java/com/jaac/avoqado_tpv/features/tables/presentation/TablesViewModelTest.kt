@@ -37,6 +37,10 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import com.jaac.avoqado_tpv.features.tables.data.AperturaConfirmada
+import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
+import java.io.IOException
 import java.math.BigDecimal
 
 /**
@@ -80,6 +84,9 @@ class TablesViewModelTest {
         every { repository.ownership } returns ownership
         coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
         every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(any(), any()) } returns emptyList()
+        coEvery { saldoDeMesaSinRed.aperturaConfirmada(any(), any()) } returns null
+        every { repository.tiempoEnMesa } returns MutableStateFlow(TiempoEnMesa())
 
         tableSession = TableSession()
         socketEvents = MutableSharedFlow()
@@ -1615,6 +1622,52 @@ class TablesViewModelTest {
         vm.refresh()
 
         assertThat(vm.uiState.value.quarantineCount).isEqualTo(1) // se conserva, no se resetea a 0
+    }
+
+    // endregion
+
+    // region — hz:403fe421:D5: la mesa abierta sin red
+
+    private val sinSubir = CuentaSinSubir("t1", OpenCheckSummary(id = "local-1", name = "Abierta sin internet", total = BigDecimal("85.00"), sinSubir = true))
+
+    @Test
+    fun D5_sin_red_la_mesa_que_abrio_esta_terminal_se_ve_ocupada_y_reabre_la_misma_cuenta() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        assertThat(vm.uiState.value.tables.single().isAvailable).isTrue()
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        vm.refresh()
+
+        val mesa = vm.uiState.value.tables.single()
+        assertThat(mesa.displayStatus()).isEqualTo(TableDisplayStatus.OCCUPIED)
+        assertThat(vm.cuentaPorCobrar(mesa)).isNull() // se cobra desde «Ver cuenta», que sabe de la cola
+        var entro = false
+        vm.viewExistingCheck(mesa) { entro = true }
+        assertThat(entro).isTrue()
+        assertThat(tableSession.current()!!.orderId).isEqualTo("local-1")
+        assertThat(tableSession.current()!!.isProvisional).isTrue()
+    }
+
+    @Test
+    fun D5_al_subir_la_mesa_no_se_ve_libre_ni_un_momento() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        coEvery { saldoDeMesaSinRed.aperturaConfirmada(venueId, "local-1") } returns AperturaConfirmada("orden-1", "ORD-1", 2)
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("todavía lenta"))
+        cambiosDeLaCola.emit(Unit)
+
+        assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("orden-1")
+        vm.viewExistingCheck(vm.uiState.value.tables.single()) {}
+        assertThat(tableSession.current()!!.isProvisional).isFalse()
     }
 
     // endregion

@@ -352,6 +352,10 @@ class SaldoDeMesaSinRed @Inject constructor(
             colaDePagos?.observarCambios(venueId)?.drop(if (conLaDeAhora) 0 else 1)?.map { } ?: emptyFlow(),
         ).debounce(CALMA_DE_LA_COLA_MS)
 
+    /** hz:403fe421:D5: las cuentas abiertas sin red que el plano tiene que enseñar. [horaMs] = la hora con que se pinta el plano. */
+    suspend fun cuentasSinSubir(venueId: String, horaMs: Long): List<CuentaSinSubir> =
+        cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
+
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
         saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta), libreta.rondasDe(cuenta))
 

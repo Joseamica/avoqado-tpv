@@ -104,7 +104,7 @@ data class DiningTable(
     val openChecksTotal: BigDecimal
         get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
 
-    val openChecksTotalDisplay: String get() = pesos(openChecksTotal)
+    val openChecksTotalDisplay: String get() = if (openChecks.all { it.importeConocido }) pesos(openChecksTotal) else SIN_SUBIR
 
     /** hz:d9cc7052:D2: alguna cuenta de la mesa tiene un abono: el importe que se pinta es lo que falta, no el total. */
     val diceRestante: Boolean get() = openChecks.any { it.diceRestante }
@@ -146,6 +146,10 @@ data class OpenCheckSummary(
     val saldo: SaldoDeLaCuenta? = null,
     /** hz:d9cc7052:D2: la cuenta de la que nació por una ronda tardía: el efectivo sin red de ésa puede caer aquí. `null` = no nació así. */
     val cuentaAparteDe: String? = null,
+    /** hz:403fe421:D5: la abrió ESTA terminal sin red y todavía no sube: [id] es el local. Nunca viene del SERVIDOR. */
+    val sinSubir: Boolean = false,
+    /** hz:403fe421:D5: `false` = sin subir y sin saber cuánto lleva (la app se reinició): no se pinta un importe inventado. */
+    val importeConocido: Boolean = true,
 ) {
     val totalDisplay: String get() = pesos(total)
 
@@ -158,7 +162,7 @@ data class OpenCheckSummary(
      * Informativo: quien cobra es «Cobrar mesa», que relee la cuenta.
      */
     val porCobrar: BigDecimal get() = saldo?.restante ?: total
-    val porCobrarDisplay: String get() = pesos(porCobrar)
+    val porCobrarDisplay: String get() = if (importeConocido) pesos(porCobrar) else SIN_SUBIR
 
     /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
     fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"
@@ -170,5 +174,7 @@ data class SaldoDeLaCuenta(
     val pagado: BigDecimal = BigDecimal.ZERO,
     val restante: BigDecimal = BigDecimal.ZERO,
 )
+
+internal const val SIN_SUBIR = "Sin subir"
 
 internal fun pesos(monto: BigDecimal): String = "$${monto.setScale(2, RoundingMode.HALF_UP).toPlainString()}"

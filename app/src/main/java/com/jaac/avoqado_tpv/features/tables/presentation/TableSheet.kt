@@ -77,7 +77,7 @@ fun TableSheet(
     onViewCheck: (OpenCheckSummary?) -> Unit = {},
     /** hz:d9cc7052:D2: «Cobrar $39.00» o «Cobrar»; `null` = no se ofrece (no falta nada, mesa ajena, ronda sin enviar, varias cuentas). */
     textoDeCobrar: String? = null,
-    onCobrar: (OpenCheckSummary) -> Unit = {},
+    onCobrar: () -> Unit = {},
     isOpening: Boolean = false,
     openError: String? = null,
     modifier: Modifier = Modifier,
@@ -247,7 +247,7 @@ private fun OccupiedTableContent(
     table: DiningTable,
     onViewCheck: (OpenCheckSummary?) -> Unit,
     textoDeCobrar: String?,
-    onCobrar: (OpenCheckSummary) -> Unit,
+    onCobrar: () -> Unit,
 ) {
     // Varias cuentas (D85): la que la terminal abrió sin red queda APARTE junto a la de otro mesero (SERVIDOR
     // D51/D71). Antes la hoja sólo enseñaba la principal y la otra, con consumo y sin pagar, no se podía cobrar desde
@@ -311,7 +311,7 @@ private fun OccupiedTableContent(
 
     Spacer(Modifier.height(Spacing.Space4))
     if (order != null && textoDeCobrar != null) {
-        Button(onClick = { onCobrar(order) }, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onCobrar, modifier = Modifier.fillMaxWidth()) {
             Text(textoDeCobrar)
         }
         Spacer(Modifier.height(Spacing.Space2))

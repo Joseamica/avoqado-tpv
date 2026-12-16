@@ -637,6 +637,18 @@ class TablesViewModel @Inject constructor(
             !tablesRepository.ownership.value.isLockedForPayment(cuenta.waiterId) &&
             !pendingCart.tieneSinEnviar(cuenta.id)
 
+    /** La cuenta que la ventana de [table] ofrece cobrar; `null` = ninguna. Con varias, cada renglón abre la suya, como siempre. */
+    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? = table.openChecks.singleOrNull()?.takeIf(::sePuedeCobrar)
+
+    /**
+     * «Cobrar» de la ventana. Se decide con el plano VIGENTE (Codex código r1 #1): si otro aparato acaba de separar la cuenta, no elige
+     * una por el mesero; la ventana se repinta con las dos.
+     */
+    fun cobrarDesdeLaMesa(table: DiningTable, onReady: () -> Unit) {
+        val vigente = _uiState.value.tables.firstOrNull { it.id == table.id } ?: return
+        viewExistingCheck(vigente, cuentaPorCobrar(vigente) ?: return, onReady)
+    }
+
     /**
      * ¿El importe de [cuenta] que trae el plano se puede poner en el botón? No con el último plano guardado, sin respuesta del SERVIDOR
      * ni con algo propio sin subir (Codex r1 #5). Quien cobra es «Cobrar mesa», que relee la cuenta: esto sólo decide el texto.

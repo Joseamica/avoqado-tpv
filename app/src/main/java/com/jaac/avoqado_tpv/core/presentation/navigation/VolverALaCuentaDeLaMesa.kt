@@ -34,3 +34,8 @@ internal fun NavController.abrirCobroDeLaMesa() {
     navigate(NavRoute.TableOrder.route)
     navigate(NavRoute.TableCheckout.route)
 }
+
+/** «Ver cuenta» desde el plano. Sólo desde ahí: si «Cobrar» de la misma ventana ya abrió, no se pone encima (Codex código r1 #3). */
+internal fun NavController.abrirCuentaDeLaMesa() {
+    if (currentDestination?.route == NavRoute.Tables.route) navigate(NavRoute.TableOrder.route)
+}

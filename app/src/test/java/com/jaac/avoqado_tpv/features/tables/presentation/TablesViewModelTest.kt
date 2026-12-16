@@ -1329,6 +1329,39 @@ class TablesViewModelTest {
     }
 
     @Test
+    fun D2_si_la_cuenta_se_separo_mientras_tanto_cobrar_no_elige_una_por_el_mesero() {
+        // Codex código r1 #1: el toque salió de la ventana con una cuenta; el plano vigente ya trae dos.
+        val mesaDeLaVentana = table(id = "m12").copy(openOrders = listOf(conAbono))
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(mesaDeLaVentana.copy(openOrders = listOf(conAbono, conAbono.copy(id = "orden-13")))),
+        )
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var abrio = false
+
+        vm.cobrarDesdeLaMesa(mesaDeLaVentana) { abrio = true }
+
+        assertThat(abrio).isFalse()
+        assertThat(tableSession.current()).isNull()
+    }
+
+    @Test
+    fun D2_cobrar_abre_la_unica_cuenta_de_la_mesa() {
+        val mesa = table(id = "m12").copy(openOrders = listOf(conAbono))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(mesa))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.RegularPortrait)
+        var abrio = false
+
+        vm.cobrarDesdeLaMesa(mesa) { abrio = true }
+
+        assertThat(abrio).isTrue()
+        assertThat(tableSession.current()?.orderId).isEqualTo("orden-12")
+    }
+
+    @Test
     fun D2_el_importe_solo_se_promete_con_el_servidor_contestando_y_sin_nada_propio_por_subir() = runTest {
         val vm = createViewModel()
         assertThat(vm.importeAlDia(conAbono)).isTrue()

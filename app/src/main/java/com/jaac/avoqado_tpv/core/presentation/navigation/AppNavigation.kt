@@ -1864,7 +1864,7 @@ fun AppNavigation(
                     navController.safePopBackStack()
                 },
                 onNavigateToTableOrder = {
-                    navController.navigate(NavRoute.TableOrder.route)
+                    navController.abrirCuentaDeLaMesa()
                 },
                 onNavigateToTableCheckout = {
                     navController.abrirCobroDeLaMesa()

@@ -112,6 +112,17 @@ class VolverALaCuentaDeLaMesaTest {
     }
 
     @Test
+    fun `D2 Cobrar y Ver cuenta casi a la vez abren solo lo primero`() {
+        // Codex código r1 #3: la ventana tiene dos botones; el segundo toque no pone «Ver cuenta» encima de «Cobrar mesa».
+        val nav = controladorEnElPlano()
+
+        nav.abrirCobroDeLaMesa()
+        nav.abrirCuentaDeLaMesa()
+
+        assertEquals(NavRoute.TableCheckout.route, nav.currentDestination?.route)
+    }
+
+    @Test
     fun `D2 tras continuar pagando desde el atajo tampoco queda un cobro viejo`() {
         val nav = controladorEnElPlano()
         nav.abrirCobroDeLaMesa()

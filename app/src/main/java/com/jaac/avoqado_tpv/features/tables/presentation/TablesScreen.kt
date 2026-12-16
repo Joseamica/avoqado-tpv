@@ -161,7 +161,7 @@ fun TablesScreen(
     }
     mesaDeLaHoja?.let { table ->
         // hz:d9cc7052:D2: con varias cuentas, cada renglón abre la suya, como hoy.
-        val cuentaPorCobrar = table.openChecks.singleOrNull()?.takeIf(viewModel::sePuedeCobrar)
+        val cuentaPorCobrar = viewModel.cuentaPorCobrar(table)
         val servidorContesta by viewModel.servidorContesta.collectAsStateWithLifecycle()
         val importeAlDia by produceState(false, cuentaPorCobrar, uiState, servidorContesta) {
             value = cuentaPorCobrar != null && viewModel.importeAlDia(cuentaPorCobrar)
@@ -178,15 +178,16 @@ fun TablesScreen(
                     onNavigateToTableOrder()
                 }
             },
+            // `selectedTable` ya vacía = otro botón de esta ventana abrió primero (Codex código r1 #3): no se reinicia la sesión.
             onViewCheck = { cuenta ->
-                viewModel.viewExistingCheck(table, cuenta) {
+                if (selectedTable != null) viewModel.viewExistingCheck(table, cuenta) {
                     selectedTable = null
                     onNavigateToTableOrder()
                 }
             },
             textoDeCobrar = cuentaPorCobrar?.textoDeCobrar(importeAlDia),
-            onCobrar = { cuenta ->
-                viewModel.viewExistingCheck(table, cuenta) {
+            onCobrar = {
+                if (selectedTable != null) viewModel.cobrarDesdeLaMesa(table) {
                     selectedTable = null
                     onNavigateToTableCheckout()
                 }

@@ -13,6 +13,8 @@ import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.ResultadoKernel
 import com.pax.jemv.clcommon.KernType
 import com.pax.jemv.clcommon.RetCode
+import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
+import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +28,10 @@ import kotlin.coroutines.resume
 /**
  * Lo que el adaptador le pide a la PAX (bloque 4-L · L-c). La de verdad es [PaxDeLaTerminal]; las pruebas JVM usan una de
  * mentira, porque `AppManager`, `ClssProcess` y `DeviceManager` cargan librerías nativas. Todo corre en el hilo del lector,
- * salvo [pararSondeo].
+ * salvo [pararSondeo] y [cancelarNip].
+ *
+ * El contacto (chip con NIP, bloque 2) trae cuerpo por omisión y ninguno arma el chip: [prepararContacto] falla, y lo que sólo
+ * corre con el chip armado truena con «sin chip». [PaxDeLaTerminal] los sobreescribe todos.
  */
 internal interface Pax {
     /** `AppManager.init` (la primera vez), `EmvTransParam` de VENTA con este importe y `ClssProcess.preTransProcess`. 0 = bien. */
@@ -46,6 +51,39 @@ internal interface Pax {
 
     /** El último paso del cierre: el lector sin contacto interno. */
     fun cerrarPicc()
+
+    /** `AppManager.init`, la primera vez. */
+    fun iniciar() {}
+
+    /** `icc.detect(0)`. Si lanza, NO es «vacía»: quien llama lo trata como sin acreditar. */
+    fun ranuraOcupada(): Boolean = false
+
+    /** `EmvProcess.preTransProcess` de VENTA con este importe y la lista de AID de contacto. 0 = bien. */
+    fun prepararContacto(importeCentavos: Long): Int = -1
+
+    /** `icc.close(0)`. */
+    fun cerrarIcc() {}
+
+    /** `getPed(EPedType.INTERNAL).cancelInput()`: despierta al teclado del NIP desde otro hilo. */
+    fun cancelarNip() {}
+
+    /** `polling(ICC_PICC, esperaMs)`: un solo sondeo de la ranura y la antena. */
+    fun sondearAmbos(esperaMs: Long): Gano = error("sin chip")
+
+    /** `setIDevice`, el oyente y `startTransProcess(false)`: hasta la primera generación (pedir en línea). */
+    fun leerChip(oyente: IEmvTransProcessListener): Kernel = error("sin chip")
+
+    /** `EmvProcess.getTlv`: sus bytes, o null si no lo devolvió. */
+    fun tagDelChip(tag: Int): ByteArray? = error("sin chip")
+
+    /** Carga 8A, 89 y 91 (éste según [ReglaDel91]) en el kernel. NO llama `EMVCompleteTrans`. */
+    fun cargarRespuesta(rsp: IssuerRspData): Cargas = error("sin chip")
+
+    /**
+     * `EMVCompleteTrans` con la MISMA [rsp] que se cargó. [antesDeLlamar] corre JUSTO antes: si da false, no se llama y regresa
+     * null. El [Completado] va sin lo de las cargas (`entrego91` null, sin fallidas): eso lo dijo [cargarRespuesta].
+     */
+    fun segundaGeneracion(rsp: IssuerRspData, antesDeLlamar: () -> Boolean): Completado? = error("sin chip")
 }
 
 internal enum class Sondeo { TARJETA, VENCIO, PARADO, OTRO }

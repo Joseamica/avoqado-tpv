@@ -9393,15 +9393,15 @@ class PaymentViewModel @Inject constructor(
                     // 🔴 Fix round 1: the entire enqueue-and-handle sequence now lives in
                     // handleOfflineQueueOutcome, wrapped in NonCancellable — see its kdoc for
                     // why (a cancel racing enqueue() could otherwise skip the alarm/telemetry).
-                    viewModelScope.launch {
-                        handleOfflineQueueOutcome(
-                            queuedPayment = queuedPayment,
-                            context = context,
-                            recordError = error,
-                            referenceNumber = referenceNumber,
-                            orderIdForFlow = orderIdForFlow
-                        )
-                    }
+                    // hz:59bd10f3:D2 (Codex r1 #2): aquí mismo y no en un `viewModelScope.launch`: si el mesero ya salió del recibo
+                    // («Continuar pagando», «Inicio»), ese scope está cancelado, el launch no arranca y el cobro se quedaba sin cola.
+                    handleOfflineQueueOutcome(
+                        queuedPayment = queuedPayment,
+                        context = context,
+                        recordError = error,
+                        referenceNumber = referenceNumber,
+                        orderIdForFlow = orderIdForFlow
+                    )
                 }
 
             } catch (e: CancellationException) {

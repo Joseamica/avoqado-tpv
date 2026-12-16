@@ -396,6 +396,8 @@ class SoloEfectivoSinRedTest {
             assertThat(vm).contains("remainingBalance = backendOrder?.remainingBalance,")
             val enCola = vm.substringAfter("loadOrderData(orderIdForFlow, copiaLocalSiServidorMudo = true)").substringBefore("}.onFailure")
             assertThat(enCola).contains("remainingBalance = null,")
+            // Codex r1 #2: el encolado de la tarjeta no se lanza desde la pantalla, que puede haberse cerrado (D2 en PaymentViewModelTest).
+            assertThat(Regex("""viewModelScope\.launch \{\s*handleOfflineQueueOutcome\(""").containsMatchIn(vm)).isFalse()
         }
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
         assertThat(pantalla).contains("remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),")

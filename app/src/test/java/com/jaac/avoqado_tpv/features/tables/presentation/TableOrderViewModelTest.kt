@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.soltarMain
 import com.jaac.avoqado_tpv.core.util.NetworkType
 import com.jaac.avoqado_tpv.core.util.NetworkInfo
@@ -36,6 +37,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2387,6 +2389,19 @@ class TableOrderViewModelTest {
 
         vm.sendRound()
         assertThat(vm.productosSinEnviar.value).isEqualTo(2)
+    }
+
+    @Test
+    fun D6_si_la_pantalla_se_cierra_a_medio_envio_la_ronda_no_vuelve_a_salir_por_enviar() = runTest {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } coAnswers { CompletableDeferred<Result<OrderDetail>>().await() }
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+        pendingCart.addSimple(productId = "te", name = "Té", unitPrice = BigDecimal("30.00"))
+
+        vm.viewModelScope.cancel() // «Inicio» del recibo de un cobro del POS quita la mesa de la pila
+
+        // Los 2 cafés ya están en la cola; el té no se había mandado y se queda.
+        assertThat(pendingCart.lines.value.map { it.productId }).containsExactly("te")
     }
 
     // endregion

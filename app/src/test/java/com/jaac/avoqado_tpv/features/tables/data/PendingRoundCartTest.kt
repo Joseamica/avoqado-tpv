@@ -164,7 +164,7 @@ class PendingRoundCartTest {
     }
 
     @Test
-    fun ensureOrder_con_OTRA_orden_limpia_el_carrito() {
+    fun ensureOrder_con_OTRA_orden_arranca_vacio_y_al_volver_recupera_lo_suyo() {
         // El mesero salió de la mesa 3 sin enviar y abrió la mesa 7 — sin
         // esto, los productos de la 3 aparecerían en la cuenta de la 7.
         cart.ensureOrder("order-3")
@@ -173,6 +173,39 @@ class PendingRoundCartTest {
         cart.ensureOrder("order-7")
 
         assertThat(cart.lines.value).isEmpty()
+
+        // hz:403fe421:D6: lo de la 3 no se tira en silencio; la 3 sigue diciendo que tiene algo sin enviar y lo recupera al abrirla.
+        cart.addSimple(productId = "p2", name = "Té", unitPrice = BigDecimal("30.00"))
+        assertThat(cart.tieneSinEnviar("order-3")).isTrue()
+        cart.ensureOrder("order-3")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1")
+        assertThat(cart.tieneSinEnviar("order-7")).isTrue()
+    }
+
+    @Test
+    fun D6_descartar_una_cuenta_no_toca_lo_de_las_otras() {
+        cart.ensureOrder("order-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("order-7")
+        cart.addSimple(productId = "p2", name = "Té", unitPrice = BigDecimal("30.00"))
+
+        cart.clear()
+
+        assertThat(cart.tieneSinEnviar("order-7")).isFalse()
+        assertThat(cart.tieneSinEnviar("order-3")).isTrue()
+    }
+
+    @Test
+    fun D6_lo_guardado_de_una_mesa_abierta_sin_red_pasa_a_su_cuenta_real() {
+        cart.ensureOrder("local-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("order-7")
+
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.tieneSinEnviar("local-3")).isFalse()
+        cart.ensureOrder("real-3")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1")
     }
 
     // endregion

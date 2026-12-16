@@ -766,6 +766,11 @@ class TableOrderViewModel @Inject constructor(
                         }
                     },
                 )
+            } catch (e: CancellationException) {
+                // La pantalla se cerró a medio envío: la ronda ya está en la cola y se manda sola. Si se quedara en el carrito, al
+                // volver a la cuenta saldría «Por enviar» y se mandaría dos veces (hz:403fe421:D6).
+                pendingCart.removeSent(lines)
+                throw e
             } finally {
                 // SIEMPRE se apaga junto con el fin del envío — éxito, encolado
                 // o error — nunca se queda pegada en pantalla.

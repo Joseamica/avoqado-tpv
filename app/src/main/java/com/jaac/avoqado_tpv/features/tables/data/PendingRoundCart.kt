@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.math.BigDecimal
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,6 +46,9 @@ class PendingRoundCart @Inject constructor() {
     /** La mesa/orden dueña del carrito actual — ver [ensureOrder]. `@Volatile`: [promote] llega desde la cola de sincronización. */
     @Volatile private var ownerOrderId: String? = null
 
+    /** Rondas sin enviar de las OTRAS cuentas, por su id (hz:403fe421:D6): abrir otra mesa las guarda, no las tira. Sólo en memoria. */
+    private val deOtrasCuentas = ConcurrentHashMap<String, List<Line>>()
+
     private val _lines = MutableStateFlow<List<Line>>(emptyList())
     val lines: StateFlow<List<Line>> = _lines.asStateFlow()
 
@@ -55,20 +59,24 @@ class PendingRoundCart @Inject constructor() {
      * hz:d9cc7052:D2 (Codex r1 #1): ¿hay una ronda sin enviar de ESTA cuenta? Salir al PIN por sesión caducada vacía la pila sin pasar
      * por la limpieza de «Ver cuenta», así que el plano sí puede verse con productos sin enviar.
      */
-    fun tieneSinEnviar(orderId: String): Boolean = ownerOrderId == orderId && _lines.value.isNotEmpty()
+    fun tieneSinEnviar(orderId: String): Boolean =
+        if (ownerOrderId == orderId) _lines.value.isNotEmpty() else deOtrasCuentas.containsKey(orderId)
 
     /**
      * Llamado al entrar a `TableOrderScreen`/`TableMenuScreen` con el
      * `orderId`/`localOrderId` de la sesión activa. Si el carrito quedó de
-     * OTRA mesa (el mesero salió sin enviar y abrió una distinta — o cerró
-     * sesión y otro mesero entró), se limpia solo. Sin esto, items de la mesa
-     * 3 podrían aparecer en la cuenta de la mesa 7.
+     * OTRA mesa, se guarda con SU cuenta y ésta arranca con lo suyo. Sin esto,
+     * items de la mesa 3 podrían aparecer en la cuenta de la mesa 7.
+     *
+     * hz:403fe421:D6 (Codex r1 #5): antes se tiraba. Se llega aquí sin pasar por la pregunta de salir cuando la mesa se quitó de la
+     * pila sola: el «Inicio» del recibo de un cobro que mandó el POS, o el PIN por sesión caducada.
      */
     fun ensureOrder(orderId: String) {
-        if (ownerOrderId != orderId) {
-            ownerOrderId = orderId
-            _lines.value = emptyList()
-        }
+        val anterior = ownerOrderId
+        if (anterior == orderId) return
+        if (anterior != null && _lines.value.isNotEmpty()) deOtrasCuentas[anterior] = _lines.value
+        ownerOrderId = orderId
+        _lines.value = deOtrasCuentas.remove(orderId).orEmpty()
     }
 
     /**
@@ -77,6 +85,7 @@ class PendingRoundCart @Inject constructor() {
      */
     fun promote(localOrderId: String, orderId: String) {
         if (ownerOrderId == localOrderId) ownerOrderId = orderId
+        deOtrasCuentas.remove(localOrderId)?.let { deOtrasCuentas[orderId] = it }
     }
 
     /** Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores). */
@@ -121,7 +130,7 @@ class PendingRoundCart @Inject constructor() {
         _lines.value = _lines.value.filterNot { it.lineId == lineId }
     }
 
-    /** Salir de la mesa o cancelar la cuenta: se tira todo lo que no se mandó. */
+    /** Salir de la mesa o cancelar la cuenta: se tira lo que no se mandó de ESTA cuenta. */
     fun clear() {
         _lines.value = emptyList()
     }

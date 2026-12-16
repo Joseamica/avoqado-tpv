@@ -14,6 +14,23 @@ import java.io.File
 class RueditaDelBotonSeVeTest {
     private val base = "src/main/java/com/jaac/avoqado_tpv/"
 
+    /** hz:7bbb5c5d:D1. La misma falla en botones que no son de cobrar. Se busca desde el `if` de «trabajando» de cada botón. */
+    @Test
+    fun `la ruedita de activar, validar, enviar, retirar y aceptar usa el color del contenido apagado`() {
+        val casos = listOf(
+            "features/activation/presentation/ActivationScreen.kt" to "onActivate(activationCode)",
+            "features/referrals/presentation/ReferralCaptureSection.kt" to "if (isValidating) {",
+            "features/support/presentation/SupportScreen.kt" to "enabled = message.isNotBlank() && !isLoading",
+            "features/cash_out/presentation/MyCommissionsScreen.kt" to "if (uiState.isWithdrawing) {",
+            "features/sim_custody/presentation/MisSimsScreen.kt" to "if (isAccepting) {",
+        )
+        for ((ruta, marca) in casos) {
+            val ruedita = File(base + ruta).readText().substringAfter(marca, missingDelimiterValue = "")
+                .substringAfter("CircularProgressIndicator(", missingDelimiterValue = "").substringBefore("} else {")
+            assertWithMessage(ruta).that(ruedita).contains("color = LocalContentColor.current")
+        }
+    }
+
     @Test
     fun `la ruedita de los botones de cobrar usa el color del contenido apagado`() {
         val casos = listOf(

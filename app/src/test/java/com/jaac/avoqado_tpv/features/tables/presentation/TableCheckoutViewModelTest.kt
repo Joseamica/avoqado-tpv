@@ -4634,7 +4634,7 @@ class TableCheckoutViewModelTest {
     fun partes_el_efectivo_de_un_boton_viejo_no_cobra_por_producto() = runTest {
         // Codex r3 #3: el botón decía «Efectivo $100» en partes y el mesero ya volvió a «Por producto», que también pide $100.
         val viewModel = mesaEnPartes(personas = 3, falta = "300.00")
-        viewModel.setSplitType(CheckoutSplitType.PERPRODUCT)
+        viewModel.selectSplitType(CheckoutSplitType.PERPRODUCT)
 
         viewModel.payCash(BigDecimal("100.00"))
 

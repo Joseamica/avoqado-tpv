@@ -491,18 +491,17 @@ internal class MedidorDeChip(
         publicar()
         cancelesVivos.incrementAndGet()
         thread(isDaemon = true, name = "motorlab-cancelar") {
+            var sondeo = "no se llamó: el lector ya no era de esta medición"
             try {
                 val nip = intento { chip.cancelarNip() }
                 synchronized(m) { m.cancelInput = "$nip a los ${m.ms(ahora())} ms" }
                 publicar()
-                var sondeo = "no se llamó: el lector ya no era de esta medición"
                 // Justo antes y bajo el candado del lector: si la medición ya lo soltó, este stopPolling no cae en el sondeo de otro.
                 lector.siEsDueno(m.folio) { sondeo = intento { chip.pararSondeo() } + " a los ${m.ms(ahora())} ms" }
-                synchronized(m) { m.stopPolling = sondeo }
             } finally {
-                cancelesVivos.decrementAndGet() // antes de publicar: cuando la pantalla dice que regresó, «Medir» ya se acepta
-                if (avisoDeLaPantalla == CANCELAR_SIN_REGRESAR) avisoDeLaPantalla = null // ya regresó: el aviso ya no es cierto
+                cancelesVivos.decrementAndGet() // antes de escribir que regresó: cuando la pantalla lo dice, «Medir» ya se acepta
             }
+            synchronized(m) { m.stopPolling = sondeo }
             publicar()
         }
     }
@@ -730,8 +729,9 @@ internal class MedidorDeChip(
     }
 
     @Synchronized private fun publicar() {
-        val m = actual
-        _texto.value = listOfNotNull(avisoDeLaPantalla?.let { "Aviso: $it" }, m?.let { textoDeLaMedicion(it, ahora()) } ?: "Medir chip: sin tocar")
-            .joinToString("\n")
+        val medicion = actual?.let { textoDeLaMedicion(it, ahora()) } ?: "Medir chip: sin tocar"
+        // Después del texto: si éste ya dice que el Cancelar regresó, aquí ya no queda ninguno vivo y su aviso no sale.
+        val aviso = avisoDeLaPantalla?.takeIf { it != CANCELAR_SIN_REGRESAR || cancelesVivos.get() > 0 }
+        _texto.value = listOfNotNull(aviso?.let { "Aviso: $it" }, medicion).joinToString("\n")
     }
 }

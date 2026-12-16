@@ -76,8 +76,10 @@ class EnvioDeRondas @Inject constructor(
 
     /** La cuenta todavía no existe en el SERVIDOR (se abrió sin red): la ronda sólo puede ir por la cola. */
     private suspend fun encolar(venueId: String, sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino): Desenlace {
+        val payload = tableSession.buildAddItemsPayload(ronda.items, sesion)
+        payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, describir(sesion, ronda))
         val intentId = try {
-            syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, tableSession.buildAddItemsPayload(ronda.items, sesion))
+            syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -96,7 +98,7 @@ class EnvioDeRondas @Inject constructor(
 
     private suspend fun mandar(venueId: String, sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino): Desenlace {
         val intentId = UUID.randomUUID().toString()
-        val resultado = repository.addItems(venueId, sesion.orderId, ronda.items, sesion.version, intentId)
+        val resultado = repository.addItems(venueId, sesion.orderId, ronda.items, sesion.version, intentId, describir(sesion, ronda))
         val detalle = resultado.getOrElse { error ->
             if (error is RondaNoGuardadaException) return devolver(ronda, error)
             // El rechazo ya está guardado en «Acciones rechazadas». Sólo sale de ahí si el mesero lo tiene enfrente, en «Por enviar».
@@ -124,6 +126,12 @@ class EnvioDeRondas @Inject constructor(
         pendingCart.devolver(ronda)
         return Desenlace.Devuelta(error)
     }
+
+    /** «Mesa 5 · 2 × Café, 1 × Té»: con esto se reconoce en «Acciones rechazadas» aunque el mesero ya esté en otra mesa. */
+    private fun describir(sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino) = listOfNotNull(
+        sesion.tableNumber?.let { "Mesa $it" },
+        ronda.lineas.joinToString { "${it.quantity} × ${it.name}" },
+    ).joinToString(" · ")
 
     private fun seVe(ronda: PendingRoundCart.RondaEnCamino) = tableSession.current()?.orderId == ronda.cuenta
 }

@@ -147,6 +147,14 @@ class QuarantineViewModelTest {
     }
 
     @Test
+    fun D6_una_ronda_rechazada_dice_que_hay_que_volver_a_capturarla() {
+        listOf(null, "ORDER_NOT_FOUND", "BUSINESS_RULE").forEach { codigo ->
+            assertThat(resolutionHintFor(codigo, SyncIntentTypes.ADD_ITEMS)).contains("vuelve a capturarlos")
+        }
+        assertThat(resolutionHintFor("ORDER_NOT_FOUND", SyncIntentTypes.CLEAR_TABLE)).contains("ya se cerró")
+    }
+
+    @Test
     fun nab0e38e_un_Liberar_mesa_rechazado_por_saldo_dice_que_la_mesa_se_libera_sola_si_ya_se_cobro() {
         val hint = resolutionHintFor(errorCode = "BUSINESS_RULE", type = SyncIntentTypes.CLEAR_TABLE)
         assertThat(hint).contains("se libera sola")

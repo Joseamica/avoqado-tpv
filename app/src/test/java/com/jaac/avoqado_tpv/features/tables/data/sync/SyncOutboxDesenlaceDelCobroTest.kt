@@ -116,6 +116,21 @@ class SyncOutboxDesenlaceDelCobroTest {
         assertThat(fila(otra).message).isEqualTo("Café está agotado")
     }
 
+    /** hz:403fe421:D6: «Enviar ronda» rechazada se reconoce por su mesa y productos, y ese texto no viaja al SERVIDOR. */
+    @Test
+    fun `la descripcion de una ronda se queda en la terminal y sale con su rechazo`() = runTest {
+        servidor { request -> request.intents.map { rechaza(it.id) } }
+        outbox.enqueue(VENUE, SyncIntentTypes.ADD_ITEMS, JsonObject().apply {
+            addProperty("orderId", "orden-1")
+            addProperty(SyncOutbox.DESCRIPCION_LOCAL, "Mesa 5 · 2 × Café")
+        })
+        encola(SyncIntentTypes.CLEAR_TABLE)
+        outbox.replayNow(VENUE)
+
+        assertThat(enviados.flatMap { it.intents }.first().payload.keySet()).containsExactly("orderId")
+        assertThat(outbox.rejectedIntents(VENUE).map { it.descripcion }).containsExactly("Mesa 5 · 2 × Café", null)
+    }
+
     // region — otro reproductor ya mandó el cobro y GUARDÓ la respuesta (el caso que se reprodujo en la PAX)
 
     @Test

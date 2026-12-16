@@ -575,11 +575,13 @@ class SyncOutbox @Inject constructor(
         val errorCode: String?,
         val message: String?,
         val createdAt: Long,
+        /** Qué era, para quien lo lee («Mesa 5 · 2 × Café»): ver [DESCRIPCION_LOCAL]. */
+        val descripcion: String? = null,
     )
 
     suspend fun rejectedIntents(venueId: String): List<RejectedIntent> =
         dao.rejectedForVenue(venueId).map {
-            RejectedIntent(id = it.id, type = it.type, errorCode = it.errorCode, message = it.message, createdAt = it.createdAt)
+            RejectedIntent(id = it.id, type = it.type, errorCode = it.errorCode, message = it.message, createdAt = it.createdAt, descripcion = it.descripcion())
         }
 
     /**
@@ -619,18 +621,27 @@ class SyncOutbox @Inject constructor(
         id = id,
         seq = seq,
         type = type,
-        payload = gson.fromJson(payloadJson, JsonObject::class.java),
+        payload = gson.fromJson(payloadJson, JsonObject::class.java).apply { remove(DESCRIPCION_LOCAL) },
         createdAtLocal = createdAt,
     )
 
-    private companion object {
-        const val BATCH_SIZE = 50
+    private fun SyncIntentEntity.descripcion(): String? = try {
+        gson.fromJson(payloadJson, JsonObject::class.java)?.get(DESCRIPCION_LOCAL)?.asString
+    } catch (e: RuntimeException) {
+        null // un payload ilegible no debe esconder los demás rechazos
+    }
+
+    companion object {
+        private const val BATCH_SIZE = 50
+
+        /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
+        const val DESCRIPCION_LOCAL = "descripcionLocal"
 
         /**
          * NO vive en [SyncIntentEntity] porque `RETRY` nunca se persiste — no es
          * un valor válido de la columna `status`, solo un status transitorio del
          * wire (`SyncIntentAck.status`).
          */
-        const val STATUS_RETRY = "RETRY"
+        private const val STATUS_RETRY = "RETRY"
     }
 }

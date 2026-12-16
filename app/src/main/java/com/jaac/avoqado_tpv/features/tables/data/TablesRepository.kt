@@ -465,11 +465,13 @@ class TablesRepository @Inject constructor(
         items: List<AddOrderItemRequest>,
         version: Int,
         intentId: String = UUID.randomUUID().toString(),
+        descripcion: String? = null,
     ): Result<OrderDetail> {
         val itemsWithKey = items.mapIndexed { index, item ->
             item.copy(externalId = item.externalId ?: "sync:$intentId:$index")
         }
         val payload = gson.toJsonTree(AddItemsIntentPayload(orderId = orderId, items = itemsWithKey)).asJsonObject
+        descripcion?.let { payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, it) }
 
         // Write-ahead: el intent existe ANTES de que exista ningún intento
         // online — ver KDoc arriba para el bug exacto que esto cierra.

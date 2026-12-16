@@ -53,10 +53,12 @@ object TotalesDelCobro {
     }
 
     /** «CANT DESCRIPCION IMPORTE» de la PAX. El nombre que no cabe en su columna sigue abajo: dos paquetes parecidos no se confunden. */
-    fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> =
-        TextosDelPie.partirComoVino(nombre, 16).mapIndexed { i, parte ->
-            if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(16, ' ') + importe.padStart(10, ' ') else " ".repeat(6) + parte
+    fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> {
+        val columna = minOf(16, ANCHO - 7 - importe.length) // un importe de siete cifras le quita letras al nombre, nunca se corta
+        return TextosDelPie.partirComoVino(nombre, columna).mapIndexed { i, parte ->
+            if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(columna, ' ') + importe.padStart(ANCHO - 6 - columna, ' ') else " ".repeat(6) + parte
         }
+    }
 
     /** La nota del producto (ahí vienen las piezas de un paquete): por palabras, porque la PAX corta sin avisar lo que pasa del renglón. */
     fun renglonesDeNota(nota: String): List<String> = TextosDelPie.partirComoVino("(${nota.trim()})", ANCHO - 6).map { " ".repeat(6) + it }

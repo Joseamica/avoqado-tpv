@@ -1864,14 +1864,14 @@ class LectorChipTest {
             "arranque" to { alIniciar = { error("sin PAX") } },
             "consulta" to { ranura = { error("sin ranura") } },
             "contacto" to { alPrepararContacto = { error("sin contacto") } },
-            "cierre del contacto" to { alCerrarIcc = { error("sin cierre") } },
+            "cierre del contacto" to { ambos = { Gano.VENCIO }; alCerrarIcc = { error("sin cierre") } },
             "preparar" to { alPreparar = { error("sin kernel") } },
             "kernel de la antena" to { ambos = { Gano.ANTENA }; alLeer = { error("sin kernel") } },
             "kernel del chip" to { lecturaDelChip = { error("sin kernel") } },
         )
         for ((caso, falla) in fallas) otraVuelta {
             pax.falla()
-            val lector = lector(arranque = true)
+            val lector = lector(arranque = caso != "cierre del contacto") // con arranque, ese cierre ya falla al arrancar
             assertTrue(caso, lector.reservarYa(a))
             lector.leerYa()
             lector.alDia()
@@ -1891,7 +1891,7 @@ class LectorChipTest {
             val segunda = pax.segunda
             pax.segunda = { rsp -> if (cuelga) seCuelga(); segunda(rsp) }
             tarjetaAdentro()
-            val lector = lector(if (cuelga) cortos else sinVigilante)
+            val lector = lector(if (cuelga) holgados else sinVigilante)
             assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
             lector.enElBuzon()
             lector.dejar(a, APROBADA)

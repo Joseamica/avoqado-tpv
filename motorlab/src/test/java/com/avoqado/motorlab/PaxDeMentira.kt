@@ -73,6 +73,7 @@ internal class PaxDeMentira : Pax {
     var alPrepararContacto: () -> Unit = {}
     var alPararSondeo: () -> Unit = {}
     var alCancelarNip: () -> Unit = {}
+    var alCerrarIcc: () -> Unit = {}
     var ambos: () -> Gano = { Gano.CHIP }
 
     /** Un chip que pide el NIP fuera de línea una vez y termina pidiendo el banco. */
@@ -107,6 +108,7 @@ internal class PaxDeMentira : Pax {
 
     override fun cerrarIcc() {
         llamadas += "chip:cerrarIcc"
+        alCerrarIcc()
     }
 
     override fun cancelarNip() {

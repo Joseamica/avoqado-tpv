@@ -671,7 +671,8 @@ class TablesViewModel @Inject constructor(
     /** [importeAlDia], y otra vez cada que cambia la cola: un acuse puede vaciarla sin cambiar el plano (Codex código r2 #3). */
     fun importeAlDiaEnVivo(cuenta: OpenCheckSummary): Flow<Boolean> = flow {
         emit(importeAlDia(cuenta))
-        deviceInfoManager.getVenueId()?.let { saldoDeMesaSinRed.cambiosDeLaCola(it) }?.collect { emit(importeAlDia(cuenta)) }
+        val venueId = deviceInfoManager.getVenueId() ?: return@flow
+        saldoDeMesaSinRed.cambiosDeLaCola(venueId, conLaDeAhora = true).collect { emit(importeAlDia(cuenta)) }
     }
 
     private companion object {

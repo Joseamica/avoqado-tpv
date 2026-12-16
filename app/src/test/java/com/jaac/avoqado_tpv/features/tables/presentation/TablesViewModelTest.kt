@@ -79,7 +79,7 @@ class TablesViewModelTest {
         ownership.value = TablesRepository.TableOwnership()
         every { repository.ownership } returns ownership
         coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
-        every { saldoDeMesaSinRed.cambiosDeLaCola(any()) } returns cambiosDeLaCola
+        every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
 
         tableSession = TableSession()
         socketEvents = MutableSharedFlow()
@@ -1411,6 +1411,18 @@ class TablesViewModelTest {
 
         assertThat(vistos).containsExactly(false, true).inOrder()
         mirando.cancel()
+    }
+
+    @Test
+    fun D2_un_acuse_entre_la_primera_consulta_y_la_escucha_no_se_pierde() = runTest {
+        // Codex código r3 #3: la primera foto de la cola ya trae el acuse; si se descarta, el botón se queda en «Cobrar».
+        coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, "orden-12", null) } returnsMany listOf(true, false)
+        every { saldoDeMesaSinRed.cambiosDeLaCola(venueId, conLaDeAhora = true) } returns kotlinx.coroutines.flow.flowOf(Unit)
+        val vistos = mutableListOf<Boolean>()
+
+        createViewModel().importeAlDiaEnVivo(conAbono).collect { vistos += it }
+
+        assertThat(vistos).containsExactly(false, true).inOrder()
     }
 
     @Test

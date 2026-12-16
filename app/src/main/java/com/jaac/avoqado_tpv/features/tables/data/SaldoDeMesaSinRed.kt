@@ -340,13 +340,16 @@ class SaldoDeMesaSinRed @Inject constructor(
     /**
      * D86 (Codex r7 H2–H4): avisa cuando la cola de [venueId] cambió (sin el valor inicial), con medio segundo de calma
      * para que un replay de muchas filas sea un solo aviso. Las pantallas lo usan para recalcular solas.
+     *
+     * [conLaDeAhora]: avisa también de la primera foto de la cola. Quien ya la consultó ANTES de escuchar la necesita: lo que cambió
+     * en medio viene en esa foto (hz:d9cc7052:D2, Codex código r3 #3).
      */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
-    fun cambiosDeLaCola(venueId: String): kotlinx.coroutines.flow.Flow<Unit> =
+    fun cambiosDeLaCola(venueId: String, conLaDeAhora: Boolean = false): kotlinx.coroutines.flow.Flow<Unit> =
         merge(
-            syncOutbox.observarCambios(venueId).drop(1).map { },
+            syncOutbox.observarCambios(venueId).drop(if (conLaDeAhora) 0 else 1).map { },
             // hz:80ad6cb1:D2 (Codex c-r3 #2): también la cola de pagos de la pantalla de tarjeta (su efectivo sale en el renglón).
-            colaDePagos?.observarCambios(venueId)?.drop(1)?.map { } ?: emptyFlow(),
+            colaDePagos?.observarCambios(venueId)?.drop(if (conLaDeAhora) 0 else 1)?.map { } ?: emptyFlow(),
         ).debounce(CALMA_DE_LA_COLA_MS)
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =

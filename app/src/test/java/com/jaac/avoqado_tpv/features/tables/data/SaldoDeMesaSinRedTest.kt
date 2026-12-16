@@ -6,7 +6,10 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.math.BigDecimal
@@ -222,5 +225,16 @@ class SaldoDeMesaSinRedTest {
             listOf(fila(SyncIntentTypes.PAY_CASH, """{"orderId":"original","amountCents":999}"""))
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isFalse()
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta, aparteDe = "original")).isTrue()
+    }
+
+    /** hz:d9cc7052:D2 (Codex código r3 #3): quien ya consultó la cola antes de escucharla necesita también la primera foto. */
+    @Test
+    fun los_cambios_de_la_cola_traen_la_primera_foto_solo_si_se_pide() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        every { outbox.observarCambios("v") } returns flowOf(0)
+        val saldo = SaldoDeMesaSinRed(outbox)
+
+        assertThat(saldo.cambiosDeLaCola("v").toList()).isEmpty()
+        assertThat(saldo.cambiosDeLaCola("v", conLaDeAhora = true).toList()).hasSize(1)
     }
 }

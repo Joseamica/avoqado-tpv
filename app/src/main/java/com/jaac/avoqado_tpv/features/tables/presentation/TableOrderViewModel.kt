@@ -403,9 +403,8 @@ class TableOrderViewModel @Inject constructor(
             // seguía con el restante viejo mientras «Cobrar» ya decía otro. Sin reproducir la cola (D86 r8). Un aviso por ráfaga.
             var relecturaPorAviso: kotlinx.coroutines.Job? = null
             socketManager.events.collect { event ->
-                val orden = event.cuentaQueCambio()
                 val actual = tableSession.current()
-                if (orden == null || actual == null || actual.isProvisional || orden != actual.orderId) return@collect
+                if (actual == null || actual.isProvisional || !event.cambiaLaCuentaDe(actual)) return@collect
                 relecturaPorAviso?.cancel()
                 relecturaPorAviso = launch {
                     delay(RELECTURA_POR_AVISO_MS)

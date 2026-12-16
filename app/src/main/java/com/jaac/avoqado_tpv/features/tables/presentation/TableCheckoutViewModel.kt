@@ -520,7 +520,7 @@ class TableCheckoutViewModel @Inject constructor(
             var relecturaPorAviso: kotlinx.coroutines.Job? = null
             socketManager.events.collect { aviso ->
                 val actual = tableSession.current()
-                if (actual == null || actual.isProvisional || aviso.cuentaQueCambio() != actual.orderId) return@collect
+                if (actual == null || actual.isProvisional || !aviso.cambiaLaCuentaDe(actual)) return@collect
                 relecturaPorAviso?.cancel()
                 relecturaPorAviso = launch {
                     kotlinx.coroutines.delay(RELECTURA_POR_AVISO_MS)
@@ -606,7 +606,7 @@ class TableCheckoutViewModel @Inject constructor(
             // D86 (Codex r2 #1): sólo la lectura más nueva, y sólo si ningún cobro empezó mientras viajaba, cambia el saldo.
             val miLectura = ++lecturasIniciadas
             val cobrosAlSalir = cobrosIniciados
-            _state.update { it.copy(isLoading = it.check == null) }
+            _state.update { it.copy(isLoading = it.check == null && relecturasSeguidas == 0) }
             if (reproducir) {
                 try {
                     tableSyncCoordinator.replay(vId)
@@ -741,14 +741,18 @@ class TableCheckoutViewModel @Inject constructor(
                             current.copy(
                                 isLoading = false,
                                 revisandoSaldo = revisando,
-                                errorMessage = "No se pudo cargar la cuenta",
+                                // Los reintentos solos no repiten el aviso: el pie ya lo dice.
+                                errorMessage = if (relecturasSeguidas == 0) "No se pudo cargar la cuenta" else current.errorMessage,
                                 pendienteSinSubir = pendienteAntes ?: current.pendienteSinSubir,
                             )
                         }
                     }
                     restanteAplicado?.let(tableSession::updateTotal)
                     // D86 (Codex r2 #3): una cuenta bloqueada por algo propio sin subir se sigue releyendo aunque una lectura falle.
-                    if (miLectura == lecturasIniciadas && _state.value.pendienteSinSubir != null) programarRelectura()
+                    // hz:d9cc7052:D2 (Codex r3 #5): y sin cuenta leída, mientras el SERVIDOR conteste; si no, la despierta [releerAlVolver].
+                    val s = _state.value
+                    val sinCuenta = s.check == null && s.isOnline && s.servidorContesta
+                    if (miLectura == lecturasIniciadas && (s.pendienteSinSubir != null || sinCuenta)) programarRelectura()
                 },
             )
         }
@@ -842,7 +846,8 @@ class TableCheckoutViewModel @Inject constructor(
         relectura = viewModelScope.launch {
             kotlinx.coroutines.delay(RELECTURA_MS)
             relectura = null
-            if (_state.value.pendienteSinSubir != null && !_state.value.isProcessingCash) loadCheck()
+            val s = _state.value
+            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) loadCheck()
         }
     }
 
@@ -1488,6 +1493,10 @@ class TableCheckoutViewModel @Inject constructor(
         // D49 (Codex r1 #2): la sesión que se cobra; si el cajero sale mientras se relee la cuenta, no se cobra.
         val epocaAlTocar = tableSession.epoch
 
+        // hz:d9cc7052:D2 (Codex r3 #1): el efectivo no espera su turno detrás de una relectura de fondo (con red mala, hasta 25 s antes de
+        // guardarse): se cancela, como con «Tarjeta», y se vuelve a pedir al terminar.
+        if (lecturasDeFondo.children.any { it.isActive }) releerAlTerminarElCobro = true
+        lecturasDeFondo.children.forEach { it.cancel() }
         _state.update { it.copy(isProcessingCash = true, errorMessage = null, avisoDelCobro = null) }
         cobrosIniciados++
         viewModelScope.launch {
@@ -2174,12 +2183,13 @@ internal const val RELECTURA_ANTES_DE_COBRAR_MS = 3_000L
 /** D1: espera tras un aviso del SERVIDOR antes de releer (una ronda manda un aviso por renglón). Igual que el plano. */
 internal const val RELECTURA_POR_AVISO_MS = 800L
 
-/** La cuenta que el SERVIDOR avisa que cambió en otro aparato; `null` = el aviso es de otra cosa. */
-internal fun SocketEvent.cuentaQueCambio(): String? = when (this) {
-    is SocketEvent.OrderUpdated -> orderId
-    is SocketEvent.OrderStatusChanged -> orderId
-    is SocketEvent.PaymentCompleted -> orderId
-    else -> null
+/** ¿El SERVIDOR avisa que otro aparato cambió la cuenta de [sesion]? Reasignar la mesa sólo avisa de la MESA (hz:d9cc7052:D2, Codex r3 #2). */
+internal fun SocketEvent.cambiaLaCuentaDe(sesion: TableSession.Active): Boolean = when (this) {
+    is SocketEvent.OrderUpdated -> orderId == sesion.orderId
+    is SocketEvent.OrderStatusChanged -> orderId == sesion.orderId
+    is SocketEvent.PaymentCompleted -> orderId == sesion.orderId
+    is SocketEvent.TableStatusChange -> tableId == sesion.tableId
+    else -> false
 }
 
 /** hz:f0b1dac7:D1 (Codex r3 #5): el cierre en $0.00 no sale sin la relectura; con red lenta la espera, hasta casi el tope de la red. */

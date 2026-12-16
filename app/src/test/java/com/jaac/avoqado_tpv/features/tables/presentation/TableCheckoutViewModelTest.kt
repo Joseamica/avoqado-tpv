@@ -4234,5 +4234,74 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    @Test
+    fun D2b3_r3_una_relectura_colgada_no_hace_esperar_al_efectivo() = runTest {
+        // Codex r3 #1: otra caja cambia la cuenta, la relectura se cuelga y el efectivo esperaba su turno detrás de ella (hasta 25 s).
+        abrirCobrar()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 2) kotlinx.coroutines.delay(25_000)
+            cuentaDe(null)
+        }
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(1_000)
+        assertThat(lecturas).isEqualTo(2)
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        assertThat(viewModel.state.value.cashReceipt).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r3_si_el_gerente_le_regresa_la_mesa_los_botones_vuelven_solos() = runTest {
+        // Codex r3 #2: reasignar sólo avisa que cambió la MESA, no la cuenta.
+        propiedad.value = soloLoMio
+        abrirCobrar()
+        val yo = OrderStaffSummary(id = "yo", firstName = "Beto")
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaDe(meseraAna), cuentaDe(yo))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+
+        fun cambioLaMesa(mesa: String) =
+            SocketEvent.TableStatusChange(type = "", userId = "", role = "", tableId = mesa, venueId = venueId, timestamp = "")
+        avisosDelSocket.emit(cambioLaMesa("mesa-2"))
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+
+        avisosDelSocket.emit(cambioLaMesa("mesa-1"))
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r3_sin_cuenta_leida_sigue_intentando_sola_y_avisa_una_sola_vez() = runTest {
+        // Codex r3 #5: el latido ya contestaba, pero la primera lectura todavía falló: nadie volvía a intentar.
+        letrero.updateState(hasInternet = true, hasServer = false)
+        abrirCobrar()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (++lecturas < 4) Result.failure(IOException("sin datos")) else cuentaDe(null) }
+        val viewModel = createViewModel()
+        testScheduler.advanceTimeBy(60_000)
+        assertWithMessage("con el SERVIDOR caído no insiste: espera al latido").that(lecturas).isEqualTo(1)
+
+        letrero.updateState(hasInternet = true, hasServer = true)
+        assertThat(lecturas).isEqualTo(2)
+        viewModel.consumeError()
+        testScheduler.advanceTimeBy(RELECTURA_MS + 1)
+        assertThat(lecturas).isEqualTo(3)
+        assertWithMessage("el aviso no se repite en cada intento").that(viewModel.state.value.error).isNull()
+        assertWithMessage("ni parpadea «Cargando…»").that(viewModel.state.value.isLoading).isFalse()
+
+        testScheduler.advanceTimeBy(RELECTURA_MS + 1)
+        assertThat(viewModel.state.value.check).isNotNull()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
     // endregion
 }

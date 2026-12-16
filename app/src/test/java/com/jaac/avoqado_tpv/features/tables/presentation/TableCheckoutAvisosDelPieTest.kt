@@ -160,7 +160,8 @@ class TableCheckoutAvisosDelPieTest {
         val pie = avisosDelPie(deOtro, cardSupportsThisSplit = true)
 
         assertThat(pie.aviso).isEqualTo(motivo)
-        assertThat(pie.puedeReintentar).isFalse()
+        // Codex r3 #2: se la pueden regresar; sin «Reintentar» había que salir y volver a entrar.
+        assertThat(pie.puedeReintentar).isTrue()
         assertThat(pie.razonDeLaTarjeta).isNull()
         assertThat(avisoDelCobroVisible(deOtro.copy(avisoDelCobro = motivo))).isNull()
         assertThat(avisoDelCobroVisible(deOtro.copy(avisoDelCobro = "Otro aviso"))).isEqualTo("Otro aviso")

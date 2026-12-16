@@ -47,11 +47,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
-import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
@@ -73,6 +73,8 @@ fun TableSheet(
     table: DiningTable,
     isMySession: Boolean,
     onDismiss: () -> Unit,
+    /** hz:d9cc7052:D2: lo que lleva abierta y su color; `null` = sin cuenta. */
+    espera: EsperaDeMesa? = null,
     onOpenTable: (covers: Int) -> Unit = {},
     onViewCheck: (OpenCheckSummary?) -> Unit = {},
     /** hz:d9cc7052:D2: «Cobrar $39.00» o «Cobrar»; `null` = no se ofrece (no falta nada, mesa ajena, ronda sin enviar, varias cuentas). */
@@ -104,10 +106,10 @@ fun TableSheet(
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.padding(start = Spacing.Space2))
-                StatusDot(status = status)
+                StatusDot(status, espera?.nivel)
                 Spacer(Modifier.padding(start = Spacing.Space1))
                 Text(
-                    text = status.label(),
+                    text = listOfNotNull(status.label(), espera?.texto).joinToString(" · "),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -442,26 +444,17 @@ private fun CheckRow(cuenta: OpenCheckSummary, onClick: () -> Unit) {
 
 /**
  * Indicador de color — SIEMPRE redundante a un texto (nunca la única forma de
- * comunicar el estado, WCAG 1.4.1). Trae un borde sutil para que se distinga
- * incluso en tonos claros (p. ej. RESERVED en tema claro contra un fondo
- * también claro).
+ * comunicar el estado, WCAG 1.4.1). Libre va hueco, como en el plano.
  */
 @Composable
-fun StatusDot(status: TableDisplayStatus, size: Dp = 12.dp) {
+internal fun StatusDot(status: TableDisplayStatus, nivel: NivelDeEspera?) {
+    val color = coloresDeMesa(status, nivel).borde
     Box(
         modifier = Modifier
-            .size(size)
-            .background(status.color(), CircleShape)
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), CircleShape),
+            .size(12.dp)
+            .background(if (status == TableDisplayStatus.FREE) Color.Transparent else color, CircleShape)
+            .border(1.5.dp, color, CircleShape),
     )
-}
-
-@Composable
-fun TableDisplayStatus.color(): Color = when (this) {
-    TableDisplayStatus.FREE -> MaterialTheme.avoqadoColors.tableAvailable
-    TableDisplayStatus.OCCUPIED -> MaterialTheme.avoqadoColors.tableOccupied
-    TableDisplayStatus.RESERVED -> MaterialTheme.avoqadoColors.tableReserved
-    TableDisplayStatus.NEEDS_ATTENTION -> MaterialTheme.avoqadoColors.statusWarning
 }
 
 fun TableDisplayStatus.label(): String = when (this) {

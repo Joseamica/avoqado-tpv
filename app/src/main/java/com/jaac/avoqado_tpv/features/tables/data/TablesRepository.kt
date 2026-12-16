@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import android.os.SystemClock
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -28,6 +29,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TablesSyncOutcome
 import com.jaac.avoqado_tpv.features.tables.data.sync.classifyTablesSyncFailure
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
@@ -44,12 +46,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import retrofit2.Response
 import timber.log.Timber
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -153,6 +157,12 @@ class TablesRepository @Inject constructor(
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
+    private val turnosDelPlano = AtomicLong()
+    private val _tiempoEnMesa = MutableStateFlow(TiempoEnMesa())
+
+    /** hz:d9cc7052:D2: con qué minutos y con qué hora se pinta el plano. Lo pone cada [getTables]; sin red se queda el último. */
+    val tiempoEnMesa: StateFlow<TiempoEnMesa> = _tiempoEnMesa.asStateFlow()
+
     /**
      * `GET tpv/venues/{venueId}/tables` — el plano en vivo (Plan C, Task 6).
      * Lectura pura: a diferencia de [addItems], una falla aquí NUNCA se
@@ -163,10 +173,22 @@ class TablesRepository @Inject constructor(
      * no aquí — este método solo reporta qué pasó.
      */
     suspend fun getTables(venueId: String): Result<List<DiningTable>> = try {
+        val turno = turnosDelPlano.incrementAndGet()
         val response = api.getTables(venueId)
         val body = response.body()
         val data = body?.data
         if (response.isSuccessful && data != null) {
+            val ajuste = body.settings?.tableTimeColors
+            val encendidaEnMs = response.headers().getDate("Date")?.let { it.time - SystemClock.elapsedRealtime() }
+            _tiempoEnMesa.update { ultimo ->
+                val esElMasNuevo = ajuste != null && turno > ultimo.turno
+                TiempoEnMesa(
+                    ajuste = if (esElMasNuevo) ajuste else ultimo.ajuste,
+                    turno = if (esElMasNuevo) turno else ultimo.turno,
+                    // La espera de la red sólo puede atrasar esta hora: la más adelantada es la buena, y una mesa nunca regresa de color.
+                    encendidaEnMs = listOfNotNull(encendidaEnMs, ultimo.encendidaEnMs).maxOrNull(),
+                )
+            }
             // Side-effect deliberado: cada refresco del plano es también la
             // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni
             // [addItems] traen `settings`/`viewer`, así que si no se captura

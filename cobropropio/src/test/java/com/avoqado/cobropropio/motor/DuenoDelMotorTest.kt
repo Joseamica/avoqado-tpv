@@ -437,6 +437,11 @@ internal class LectorDelDueno : LectorDeTarjeta {
     /** Lo pone el mundo: anota cada `dejar` en su `orden`. */
     var alDejar: () -> Unit = {}
 
+    /** Los folios de cada `evidenciaGuardada`, en orden; y lo que corre en ese momento, y al pedir una evidencia. */
+    val guardadas = mutableListOf<AttemptId>()
+    var alGuardarEvidencia: (AttemptId) -> Unit = {}
+    var alPedirEvidencia: () -> Unit = {}
+
     override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean {
         reservasConChip += chip
         return reservar(folio)
@@ -456,6 +461,7 @@ internal class LectorDelDueno : LectorDeTarjeta {
     override fun colgado(): Boolean = estaColgado
 
     override suspend fun evidencia(folio: AttemptId, esperaMs: Long): EvidenciaCapturada? {
+        alPedirEvidencia()
         if (folio !in evidencias) delay(esperaMs) // como el de verdad: sin evidencia, la espera se gasta entera
         return evidencias[folio]
     }
@@ -464,6 +470,8 @@ internal class LectorDelDueno : LectorDeTarjeta {
 
     override fun evidenciaGuardada(folio: AttemptId) {
         evidencias.remove(folio)
+        guardadas += folio
+        alGuardarEvidencia(folio)
     }
 
     override suspend fun reservar(folio: AttemptId): Boolean {

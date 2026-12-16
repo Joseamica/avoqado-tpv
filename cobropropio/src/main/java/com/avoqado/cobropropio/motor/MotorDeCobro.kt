@@ -23,6 +23,7 @@ import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
+import com.avoqado.cobropropio.dominio.EvidenciaCapturada
 import com.avoqado.cobropropio.dominio.Entrada as EntradaDeLaTarjeta
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
@@ -602,9 +603,13 @@ public class MotorDeCobro internal constructor(
                         // hace nada si ya hubo final (sin respuesta, un parcial, un guardado que falló). La primera que se dejó manda.
                         runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }
                         cerrarSinFinal(r)
+                        // Punto seguro (a): la cajera ya tiene su resultado. Lo que no llegue a tiempo se queda en el lector para (b), en [correr].
+                        runCatching {
+                            if (lector.sesionDeChip(r.id)) lector.evidencia(r.id, ESPERA_DE_LA_EVIDENCIA)?.let { escribirEvidencia(it) }
+                        }
                     }
-                    retirar(r)
                 } finally {
+                    retirar(r)
                     soltar(mio) // §4, paso 13: lo que sigue (el reporte, el aviso de +30) ya corre aparte en `fondo`
                 }
             }
@@ -641,6 +646,8 @@ public class MotorDeCobro internal constructor(
         // todavía no anotó su fila (anotar es una escritura, que espera a que esta transacción termine).
         antesDeRecuperar()
         val cerrados = enLibreta { libreta.recuperarAlArrancar(::idsVivos) }
+        // Sólo la primera vuelta es dueña: las demás corren con ventas vivas y no tocan la evidencia de nadie.
+        if (synchronized(candadoDelDueno) { dueno == Dueno.Recuperando }) escribirEvidenciasSinTomar()
         soltar(Dueno.Recuperando) // C3: Room ya cerró las filas sin final; las ventas entran aunque la entrega siga colgada
         // Con `fondo` ya terminado (el motor murió) no hay venta que esperar: se entrega aquí mismo, como antes de C3.
         val entregados = (if (fondo.isActive) enFondo { cola.entregarPendientes() } else cola.entregarPendientes()).keys
@@ -756,6 +763,7 @@ public class MotorDeCobro internal constructor(
 
     private suspend fun correr(r: Registro) {
         try {
+            escribirEvidenciasSinTomar() // punto seguro (b): con el dueño y antes de que ESTE folio tenga fila
             val anotada = anotarLaFila(r) ?: return
             if (!red.hayRed()) return noSalio(r, MotivoNoSalio.SIN_RED).let {}
             // §4: el folio ya tiene el dueño; un corte que llegó antes de anotar se ve aquí (ver [cortar]). Lo que sigue al final
@@ -988,7 +996,7 @@ public class MotorDeCobro internal constructor(
     /**
      * DP5, en la misma escritura: si la lectura ya guardó su cierre, ése manda; si este folio sale antes de leer, [cierre]
      * (nunca abrió la antena, o lo que dijo `soltar` de su reserva). Si ganó el chip, el cierre queda `null`: la ranura sigue abierta
-     * hasta que la tarjeta reciba su respuesta, y lo escribe su evidencia (T15).
+     * hasta que la tarjeta reciba su respuesta, y lo escribe su evidencia ([escribirEvidencia]).
      */
     private suspend fun noSalio(
         r: Registro, motivo: MotivoNoSalio, admision: MotivoNoAdmitida? = null, cierre: CierreDelLector = CierreDelLector.NO_SE_ABRIO,
@@ -1250,6 +1258,22 @@ public class MotorDeCobro internal constructor(
         this == Arbitraje.Vigente || (this as? Arbitraje.YaResuelta)?.fila?.estado == estado
 
     /**
+     * Bloque 2: lo que dejó el chip, a la fila de SU folio y sin cambiarle el estado (R6). El lector la olvida sólo después del commit: si el
+     * guardado falla, la conserva para el siguiente punto seguro, y repetirlo no pisa nada. Nunca lanza.
+     */
+    private suspend fun escribirEvidencia(e: EvidenciaCapturada) = withContext(NonCancellable) {
+        intentar {
+            enLibreta { libreta.guardarCierreDelChip(e.folio, e.evidencia, e.cierre) }
+            lector.evidenciaGuardada(e.folio)
+        }
+    }
+
+    /** Las que llegaron después de los 2 s de su corrida, o que no se pudieron guardar. Sólo con el dueño y sin una venta a medias. */
+    private suspend fun escribirEvidenciasSinTomar() {
+        intentar { for (e in lector.evidenciasSinTomar()) escribirEvidencia(e) }
+    }
+
+    /**
      * T9: la cancelación ya salió. Un solo reloj (`peorCasoCajera`) y nada se tira ([conBuzon]); a los `peorCasoCajera` termina
      * la transmisión en vivo, con `PorConfirmar` desde la memoria si el motor todavía no decidió un final ([soltarALaCajera],
      * que sin reverso no toca la fila); la pantalla la decide quien usa el motor. El desenlace va a la fila por CAS desde
@@ -1355,11 +1379,13 @@ public class MotorDeCobro internal constructor(
         /** Paso 2: un token sin `expires_in` vale 23 h. */
         private const val VIGENCIA_SIN_EXPIRES_IN = 23 * 3_600_000L
         private const val LEYENDA_GENERICA = "RECHAZADA"
+        /** Cuánto espera una corrida la evidencia de su chip, con el resultado ya publicado, antes de soltar el turno. */
+        private const val ESPERA_DE_LA_EVIDENCIA = 2_000L
 
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */
         fun desdeLaFila(f: IntentoEntity): EventoDeCobro = when (f.estado) {
             EstadoDelIntento.APROBADO -> EventoDeCobro.Aprobado(
-                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor,
+                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor, f.entrada,
             )
             EstadoDelIntento.RECHAZADO -> EventoDeCobro.Rechazado(f.codigo ?: Clasificador.DESCONOCIDO, f.leyenda ?: LEYENDA_GENERICA)
             EstadoDelIntento.NO_SALIO -> NoSalioAlBanco(f.motivoNoSalio ?: MotivoNoSalio.INTERRUMPIDO, null)

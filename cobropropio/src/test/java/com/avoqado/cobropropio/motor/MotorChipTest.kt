@@ -1,22 +1,30 @@
 package com.avoqado.cobropropio.motor
 
+import android.database.sqlite.SQLiteException
 import com.avoqado.cobropropio.admision.MotivoNoAdmitida
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector.ACREDITADO
 import com.avoqado.cobropropio.dominio.CierreDelLector.SIN_ACREDITAR
+import com.avoqado.cobropropio.dominio.EntregaAlChip
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.EventoDeCobro.PideTarjeta
+import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
+import com.avoqado.cobropropio.dominio.EvidenciaCapturada
+import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
+import com.avoqado.cobropropio.dominio.RegresoDelChip
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco.SinRespuesta
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.TipoDeCriptograma
+import com.avoqado.cobropropio.dominio.entrega
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
@@ -329,6 +337,292 @@ class MotorChipTest {
         assertEquals(EstadoDelIntento.NO_SALIO, fila(s).estado)
         assertEquals(SinRespuesta, requireNotNull(alEscribir).first())
         assertTrue("$orden", orden.indexOf("dejar") in 0 until orden.indexOf("room+"))
+    }
+
+    // ───────────── La evidencia del chip: sólo en puntos seguros, y sin perderla ─────────────
+
+    private fun evidencia(folio: AttemptId, regreso: RegresoDelChip = RegresoDelChip.Retirada, entrega: EntregaAlChip = EntregaAlChip.COMPLETA) =
+        EvidenciaCapturada(folio, EvidenciaDelChip(entrega, regreso), ACREDITADO)
+
+    /**
+     * Como el lector de verdad: la PRIMERA respuesta de un folio corre su segunda generación y, cuando [segundaGeneracion] termina (1 s),
+     * deja [regreso] con la ranura cerrada. Sin llamar a esto, el chip nunca da evidencia.
+     */
+    private fun MundoDelDueno.elChipContesta(regreso: RegresoDelChip, segundaGeneracion: suspend () -> Unit = { delay(1_000) }) {
+        val contestados = mutableSetOf<AttemptId>()
+        lector.alDejar = {
+            orden += "dejar"
+            val (folio, respuesta) = lector.dejados.last()
+            if (contestados.add(folio)) prueba.launch {
+                segundaGeneracion()
+                lector.evidencias[folio] = evidencia(folio, regreso, respuesta.entrega())
+            }
+        }
+    }
+
+    private fun MundoDelDueno.bancoAprueba() {
+        blumon.venta = { http(200, APROBADA_CON_CHIP.replace("@REF@", it)) }
+    }
+
+    /** Una venta por chip cuya evidencia no llegó a tiempo: termina sin ella. */
+    private suspend fun MundoDelDueno.vendidaSinEvidencia(): SolicitudDeVenta {
+        val s = solicitud()
+        assertTrue(cobrar(s).last() is Aprobado)
+        prueba.advanceUntilIdle()
+        assertNull(fila(s).cierreDelChip)
+        assertEquals(Ocupacion.LIBRE, motor.ocupacion.value)
+        return s
+    }
+
+    @Test fun `a2 aprobado con la tarjeta retirada sigue APROBADO con COMPLETA RETIRADA`() =
+        conEvidencia(RegresoDelChip.Retirada, EstadoDelIntento.APROBADO, "COMPLETA|RETIRADA")
+
+    @Test fun `a2b aprobado con -11 sigue APROBADO y guarda CODIGO -11`() =
+        conEvidencia(RegresoDelChip.Codigo(-11), EstadoDelIntento.APROBADO, "COMPLETA|CODIGO:-11")
+
+    @Test fun `a3b rechazo deja su evidencia de segunda generacion`() =
+        conEvidencia(RegresoDelChip.Ok(TipoDeCriptograma.AAC), EstadoDelIntento.RECHAZADO, "COMPLETA|OK:AAC") { blumon.venta = { http(200, RECHAZADA) } }
+
+    private fun conEvidencia(regreso: RegresoDelChip, estado: EstadoDelIntento, texto: String, arma: MundoDelDueno.() -> Unit = {}) = prueba {
+        porChip()
+        elChipContesta(regreso)
+        bancoAprueba()
+        arma()
+        val s = solicitud()
+        cobrar(s)
+        prueba.advanceUntilIdle()
+        assertEquals(estado, fila(s).estado)
+        assertEquals(texto, fila(s).cierreDelChip)
+        assertEquals("el cierre real de la ranura", ACREDITADO, fila(s).lectorCierre)
+        assertEquals("nada del chip pide un reverso", 0, blumon.reversos)
+    }
+
+    @Test fun `a1b la evidencia que llega en 2 s se escribe antes de soltar el turno y se marca guardada`() = prueba {
+        porChip()
+        elChipContesta(RegresoDelChip.Ok(TipoDeCriptograma.TC))
+        bancoAprueba()
+        val s = solicitud()
+        var alMarcarla: Triple<String?, Ocupacion, Boolean>? = null
+        lector.alGuardarEvidencia = { alMarcarla = Triple(libreta.buscar(it)?.cierreDelChip, motor.ocupacion.value, motor.intentos.containsKey(it)) }
+        assertTrue(cobrar(s).last() is Aprobado)
+        assertEquals("la cajera ve el resultado al terminar la lectura (1 s), sin esperar a la tarjeta", 1_000L, prueba.currentTime)
+        assertTrue(lector.guardadas.isEmpty())
+        prueba.advanceUntilIdle()
+        assertEquals(listOf(s.id), lector.guardadas)
+        assertEquals("ya confirmada en la base, y con el turno todavía tomado", Triple("COMPLETA|OK:TC", Ocupacion.COBRANDO, true), alMarcarla)
+        assertEquals(Ocupacion.LIBRE, motor.ocupacion.value)
+        assertFalse(motor.intentos.containsKey(s.id))
+    }
+
+    @Test fun `a4b parcial manda el reverso con la segunda generacion detenida`() = segundaGeneracionDetenida(http(200, PARCIAL))
+
+    @Test fun `a4c respuesta perdida manda el reverso con la segunda generacion detenida`() = segundaGeneracionDetenida(SIN_RESPUESTA)
+
+    /** La compuerta detiene la segunda generación hasta que la prueba la abre, con el reverso y la venta ya terminados. */
+    private fun segundaGeneracionDetenida(respuesta: Respuesta) = prueba {
+        porChip()
+        val compuerta = CompletableDeferred<Unit>()
+        elChipContesta(RegresoDelChip.Codigo(-11)) { compuerta.await() }
+        blumon.venta = { respuesta }
+        val reversosAlPedirla = mutableListOf<Int>()
+        lector.alPedirEvidencia = { reversosAlPedirla += blumon.reversos }
+        val s = solicitud()
+        assertEquals(EventoDeCobro.NoSeCobro, cobrar(s).last())
+        prueba.advanceUntilIdle()
+        assertEquals(1, blumon.reversos)
+        assertEquals("el motor sólo pregunta por la tarjeta con el reverso ya hecho", listOf(1), reversosAlPedirla)
+        assertEquals("y no la espera más de 2 s", Ocupacion.LIBRE, motor.ocupacion.value)
+        assertNull(fila(s).cierreDelChip)
+        compuerta.complete(Unit)
+        prueba.advanceUntilIdle()
+        assertTrue("se queda en el lector para el siguiente punto seguro", s.id in lector.evidencias)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, fila(s).estado)
+    }
+
+    @Test fun `a16 con chip noSalio no escribe NO_SE_ABRIO y la evidencia escribe el cierre de la ranura`() = prueba {
+        porChip { it.con(tags = mapOf(0x9F34 to "440301", 0x95 to "0000800000")) }
+        elChipContesta(RegresoDelChip.NoSeLlamo)
+        val s = solicitud()
+        assertTrue(cobrar(s).last() is NoSalioAlBanco)
+        assertNull("la ranura sigue abierta", fila(s).lectorCierre)
+        prueba.advanceUntilIdle()
+        assertEquals(ACREDITADO, fila(s).lectorCierre)
+        assertEquals("SIN_RESPUESTA|NO_SE_LLAMO", fila(s).cierreDelChip)
+        assertEquals(EstadoDelIntento.NO_SALIO, fila(s).estado)
+
+        // El chip terminó antes de la `Leida`: no hay segunda generación que contar, sólo cómo quedó la ranura.
+        lector.alDejar = {}
+        val c = solicitud()
+        lector.lectura = {
+            lector.evidencias[c.id] = EvidenciaCapturada(c.id, null, ACREDITADO)
+            ResultadoDeLectura.Cortada(-1, SIN_ACREDITAR, CausaDelChip.TARJETA_RETIRADA)
+        }
+        cobrar(c)
+        prueba.advanceUntilIdle()
+        assertEquals(ACREDITADO, fila(c).lectorCierre)
+        assertNull(fila(c).cierreDelChip)
+    }
+
+    /** La evidencia de A llega entre dos ventas; la de B, dentro de la transacción de `marcarEnviado` de C. */
+    @Test fun `a17 la evidencia de A se escribe antes del anotar de B y nunca durante B`() = prueba {
+        porChip()
+        val operaciones = mutableListOf<String>()
+        val a = vendidaSinEvidencia()
+        lector.evidencias[a.id] = evidencia(a.id)
+        alCommit = { operaciones += it }
+        val b = vendidaSinEvidencia()
+        assertEquals("$operaciones", listOf("guardarCierreDelChip", "anotar"), operaciones.take(2))
+        assertEquals("$operaciones", 1, operaciones.count { it == "guardarCierreDelChip" })
+        assertEquals("COMPLETA|RETIRADA", fila(a).cierreDelChip)
+        assertEquals(listOf(a.id), lector.guardadas)
+
+        operaciones.clear()
+        alCommit = { operaciones += it; if (it == "marcarEnviado") lector.evidencias[b.id] = evidencia(b.id) }
+        vendidaSinEvidencia()
+        assertTrue("$operaciones", "marcarEnviado" in operaciones)
+        assertFalse("$operaciones", "guardarCierreDelChip" in operaciones)
+        assertTrue("la de B espera al siguiente punto seguro", b.id in lector.evidencias)
+    }
+
+    @Test fun `a17b la primera vuelta de recuperar, duena, escribe la evidencia que tenga el lector y las siguientes no`() = runTest {
+        val archivo = File(carpeta.root, "${UUID.randomUUID()}.db")
+        val p1 = MundoDelDueno(this, archivo, "p1", chipAbierto = true).also { abiertas += it.db }
+        p1.motor.recuperar()
+        val a = with(p1) { porChip(); vendidaSinEvidencia() }
+        p1.cerrar()
+        p1.db.close()
+        with(MundoDelDueno(this, archivo, "p2", chipAbierto = true).also { abiertas += it.db }) {
+            lector.evidencias[a.id] = evidencia(a.id)
+            var alMarcarla: Ocupacion? = null
+            lector.alGuardarEvidencia = { alMarcarla = motor.ocupacion.value }
+            motor.recuperar()
+            assertEquals(listOf(a.id), lector.guardadas)
+            assertEquals("antes de abrirle el paso a una venta", Ocupacion.PREPARANDO_TERMINAL, alMarcarla)
+            assertEquals("COMPLETA|RETIRADA", fila(a).cierreDelChip)
+            lector.evidencias[a.id] = evidencia(a.id)
+            motor.recuperar()
+            assertEquals(listOf(a.id), lector.guardadas)
+            cerrar()
+        }
+    }
+
+    /** `recuperar` corre a media espera de la respuesta de B (15 s), con la evidencia de A recién llegada. */
+    @Test fun `a25 una vuelta de recuperar durante B ENVIADO con la respuesta perdida no escribe evidencias y el reverso de B sale`() = prueba {
+        porChip()
+        val a = vendidaSinEvidencia()
+        blumon.venta = { delay(15_000); SIN_RESPUESTA }
+        val b = solicitud()
+        val enCurso = prueba.async { cobrar(b) }
+        prueba.advanceTimeBy(5_000)
+        assertEquals(EstadoDelIntento.ENVIADO, fila(b).estado)
+        lector.evidencias[a.id] = evidencia(a.id)
+        motor.recuperar()
+        assertTrue(lector.guardadas.isEmpty())
+        assertEquals(EstadoDelIntento.ENVIADO, fila(b).estado)
+        assertEquals(EventoDeCobro.NoSeCobro, enCurso.await().last())
+        assertEquals(1, blumon.reversos)
+        prueba.advanceUntilIdle()
+        assertTrue(lector.guardadas.isEmpty())
+        assertNull(fila(a).cierreDelChip)
+    }
+
+    /** El primer commit de `guardarCierreDelChip` lanza; los demás pasan. */
+    @Test fun `a26 si falla el primer guardado de la evidencia de A la siguiente corrida la escribe una vez antes del anotar de B`() = prueba {
+        porChip()
+        elChipContesta(RegresoDelChip.Retirada)
+        bancoAprueba()
+        val operaciones = mutableListOf<String>()
+        var guardados = 0
+        alCommit = { operaciones += it; if (it == "guardarCierreDelChip" && guardados++ == 0) throw IllegalStateException("no se guardó") }
+        val a = solicitud()
+        cobrar(a)
+        prueba.advanceUntilIdle()
+        assertEquals(1, guardados)
+        assertTrue("sin commit no se marca", lector.guardadas.isEmpty())
+        assertNull(fila(a).cierreDelChip)
+        assertEquals(EstadoDelIntento.APROBADO, fila(a).estado)
+        operaciones.clear()
+        val b = solicitud()
+        cobrar(b)
+        prueba.advanceUntilIdle()
+        assertEquals("$operaciones", listOf("guardarCierreDelChip", "anotar"), operaciones.take(2))
+        assertEquals("la de A y la de B, una vez cada una", listOf(a.id, b.id), lector.guardadas)
+        assertEquals("COMPLETA|RETIRADA", fila(a).cierreDelChip)
+        assertEquals("COMPLETA|RETIRADA", fila(b).cierreDelChip)
+    }
+
+    /** Dos cortes con el chip ya leído: se cancela `fondo` y «Cancelar» de la cajera. La tarjeta tarda 1 s más en soltar la ranura. */
+    @Test fun `a15b una corrida cortada tras LEIDA escribe su evidencia, sale de intentos y suelta el turno`() {
+        val cortes = listOf<Pair<String, suspend MundoDelDueno.(SolicitudDeVenta) -> Unit>>(
+            "fondo cancelado" to { trabajo.cancel() },
+            "Cancelar" to { assertEquals(ResultadoDelCorte.CORTADO, motor.cortar(it)) },
+        )
+        for ((caso, corta) in cortes) prueba {
+            porChip()
+            elChipContesta(RegresoDelChip.NoSeLlamo)
+            motor.antesDelPuntoSinRetorno = { awaitCancellation() }
+            val s = solicitud()
+            val enCurso = prueba.async { cobrar(s) }
+            prueba.advanceTimeBy(2_000)
+            corta(s)
+            assertTrue(caso, enCurso.await().last() is NoSalioAlBanco)
+            prueba.advanceUntilIdle()
+            assertEquals(caso, EstadoDelIntento.NO_SALIO, fila(s).estado)
+            assertEquals(caso, "SIN_RESPUESTA|NO_SE_LLAMO", fila(s).cierreDelChip)
+            assertEquals(caso, listOf(s.id), lector.guardadas)
+            assertFalse(caso, motor.intentos.containsKey(s.id))
+            assertEquals(caso, Ocupacion.LIBRE, motor.ocupacion.value)
+        }
+    }
+
+    /** El lector lanza justo cuando el motor le pide la evidencia. */
+    @Test fun `a15c si el lector lanza al pedirle la evidencia el folio sale de intentos y suelta el turno`() = prueba {
+        porChip()
+        lector.alPedirEvidencia = { throw IllegalStateException("la PAX tronó") }
+        val s = vendidaSinEvidencia()
+        assertFalse(motor.intentos.containsKey(s.id))
+        assertEquals(EstadoDelIntento.APROBADO, fila(s).estado)
+        vendidaSinEvidencia() // y la siguiente entra
+    }
+
+    /** La aprobación llegó, pero la base está ocupada [durante] ms: se guarda después de los 30 s de la cajera y el final sale tarde. */
+    private fun MundoDelDueno.baseOcupadaAlAprobar(durante: Long) {
+        val hasta = prueba.currentTime + durante
+        alCommit = { if (it == "guardarAprobacion" && prueba.currentTime < hasta) throw SQLiteException("ocupada") }
+    }
+
+    /** El buzón se inyecta vencido a los 20 s, con la aprobación leída y todavía sin guardar. */
+    @Test fun `a22 tras vencer el buzon un aprobado tardio conserva su estado y la evidencia dice OMITIDO_POR_PLAZO`() = prueba {
+        porChip()
+        bancoAprueba()
+        baseOcupadaAlAprobar(35_000)
+        val s = solicitud()
+        prueba.launch { delay(20_000); lector.evidencias[s.id] = evidencia(s.id, RegresoDelChip.OmitidoPorPlazo, EntregaAlChip.SIN_RESPUESTA) }
+        assertEquals(PorConfirmar(10_000), cobrar(s).last())
+        prueba.advanceUntilIdle()
+        assertEquals(EstadoDelIntento.APROBADO, fila(s).estado)
+        assertEquals("SIN_RESPUESTA|OMITIDO_POR_PLAZO", fila(s).cierreDelChip)
+        assertEquals(0, blumon.reversos)
+    }
+
+    @Test fun `p9c el Aprobado en vivo y el tardio traen la entrada de la fila`() = prueba {
+        val tardias = mutableListOf<Pair<AttemptId, EventoDeCobro>>()
+        val oyente = prueba.launch(start = CoroutineStart.UNDISPATCHED) { motor.resolucionesTardias.collect { tardias += it } }
+        val sinContacto = cobrar(solicitud()).last() as Aprobado
+        assertEquals(Entrada.SIN_CONTACTO, sinContacto.entrada)
+        prueba.advanceUntilIdle()
+        porChip()
+        bancoAprueba()
+        val enVivo = cobrar(solicitud()).last() as Aprobado
+        assertEquals(Entrada.CHIP, enVivo.entrada)
+        assertTrue("$enVivo", "entrada=CHIP" in "$enVivo")
+        prueba.advanceUntilIdle()
+        baseOcupadaAlAprobar(35_000)
+        val s = solicitud()
+        assertTrue(cobrar(s).last() is PorConfirmar)
+        prueba.advanceUntilIdle()
+        assertEquals(Entrada.CHIP, (tardias.last { it.first == s.id }.second as Aprobado).entrada)
+        oyente.cancel()
     }
 
     // ───────────── El límite del folio ─────────────

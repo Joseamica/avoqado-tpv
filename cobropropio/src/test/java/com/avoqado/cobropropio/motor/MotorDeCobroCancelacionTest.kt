@@ -298,7 +298,7 @@ class MotorDeCobroCancelacionTest {
         /** El «sí» sin bloque `error` (R14-1) y el «no» del piloto. */
         const val PREFLIGHT_SI = """{"status":true,"dataResponse":{"simulation":false}}"""
         const val PREFLIGHT_NO = """{"status":false,"error":{"code":"TX_024"}}"""
-        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484")
+        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484", Entrada.SIN_CONTACTO)
         val SILENCIO: suspend () -> Respuesta = { delay(600_000); http(200, CANCELADA) }
         const val CAJERA = 30_000L
         /** Un folio con el formato viejo (36): Room lo lee, la validación de hoy no lo pasa. */

@@ -48,6 +48,12 @@ class PendingRoundCart @Inject constructor() {
      */
     private val borradores = mutableMapOf<String, List<Line>>()
 
+    /** Las rondas que ya se mandaron y todavía no se sabe cómo terminaron ([EnvioDeRondas]); a lo más una por cuenta. */
+    private val rondasEnCamino = mutableListOf<RondaEnCamino>()
+
+    /** Lo que ya se mandó de cada cuenta y la cola todavía no sube, para que siga a la vista al volver a entrar. */
+    private val enLaCola = mutableMapOf<String, List<Line>>()
+
     /** La mesa de cada cuenta que sigue con su id local (abierta sin red), para reconocerla en el plano cuando ya trae el real. */
     private val mesasSinRed = mutableMapOf<String, String>()
 
@@ -59,6 +65,21 @@ class PendingRoundCart @Inject constructor() {
     /** Lo capturado sin enviar de la cuenta que se está viendo. */
     val lines: StateFlow<List<Line>> = _lines.asStateFlow()
 
+    private val _enCamino = MutableStateFlow<List<Line>>(emptyList())
+
+    /** La ronda en camino de la cuenta que se está viendo: ya no se edita ni se manda otra vez. */
+    val enCamino: StateFlow<List<Line>> = _enCamino.asStateFlow()
+
+    private val _porEnviar = MutableStateFlow<List<Line>>(emptyList())
+
+    /** Lo que la cuenta enseña en «Por enviar»: lo que va en camino y lo capturado. */
+    val porEnviar: StateFlow<List<Line>> = _porEnviar.asStateFlow()
+
+    private val _porSincronizar = MutableStateFlow<List<Line>>(emptyList())
+
+    /** Lo mandado sin red de la cuenta que se está viendo, hasta que una lectura de la cuenta ya lo trae. */
+    val porSincronizar: StateFlow<List<Line>> = _porSincronizar.asStateFlow()
+
     val itemCount: Int get() = _lines.value.sumOf { it.quantity }
     val total: BigDecimal get() = _lines.value.fold(BigDecimal.ZERO) { acc, line -> acc + line.lineTotal }
 
@@ -66,19 +87,28 @@ class PendingRoundCart @Inject constructor() {
     private fun cambiar(id: String = cuenta, cambio: (List<Line>) -> List<Line>) {
         val quedan = cambio(borradores[id].orEmpty())
         if (quedan.isEmpty()) borradores.remove(id) else borradores[id] = quedan
-        _lines.value = borradores[cuenta].orEmpty()
+        pintar()
     }
 
+    private fun pintar() {
+        _enCamino.value = rondasEnCamino.filter { it.cuenta == cuenta }.flatMap { it.lineas }
+        _lines.value = borradores[cuenta].orEmpty()
+        _porEnviar.value = _enCamino.value + _lines.value
+        _porSincronizar.value = enLaCola[cuenta].orEmpty()
+    }
+
+    private fun tieneAlgo(id: String) = id in borradores || rondasEnCamino.any { it.cuenta == id }
+
     /**
-     * hz:d9cc7052:D2 (Codex r1 #1): ¿hay una ronda sin enviar de ESTA cuenta? Salir al PIN por sesión caducada vacía la pila sin pasar
+     * hz:d9cc7052:D2 (Codex r1 #1): ¿hay una ronda sin enviar, o en camino, de ESTA cuenta? Salir al PIN por sesión caducada vacía la pila sin pasar
      * por la limpieza de «Ver cuenta», así que el plano sí puede verse con productos sin enviar.
      */
     @Synchronized
-    fun tieneSinEnviar(orderId: String): Boolean = orderId in borradores
+    fun tieneSinEnviar(orderId: String): Boolean = tieneAlgo(orderId)
 
     /** hz:403fe421:D6 (Codex r3 #5): ¿en la mesa [tableId] quedó algo sin enviar de una cuenta abierta sin red, aún con su id local? */
     @Synchronized
-    fun tieneSinEnviarSinRed(tableId: String): Boolean = mesasSinRed.any { (id, mesa) -> mesa == tableId && id in borradores }
+    fun tieneSinEnviarSinRed(tableId: String): Boolean = mesasSinRed.any { (id, mesa) -> mesa == tableId && tieneAlgo(id) }
 
     /**
      * Llamado al entrar a `TableOrderScreen`/`TableMenuScreen` con la cuenta de la sesión activa: de aquí en adelante se ve y se
@@ -93,7 +123,7 @@ class PendingRoundCart @Inject constructor() {
         if (cuenta == orderId) return
         borradores.remove(SIN_CUENTA)
         cuenta = orderId
-        _lines.value = borradores[orderId].orEmpty()
+        pintar()
     }
 
     fun ensureOrder(sesion: TableSession.Active) = ensureOrder(sesion.orderId, sesion.tableId.takeIf { sesion.isProvisional })
@@ -106,14 +136,16 @@ class PendingRoundCart @Inject constructor() {
     fun promote(localOrderId: String, orderId: String) {
         if (localOrderId == orderId) return
         mesasSinRed.remove(localOrderId)
+        rondasEnCamino.filter { it.cuenta == localOrderId }.forEach { it.cuenta = orderId }
+        enLaCola.remove(localOrderId)?.let { enLaCola[orderId] = it + enLaCola[orderId].orEmpty() }
         val suyas = borradores.remove(localOrderId).orEmpty()
         if (cuenta == localOrderId) cuenta = orderId
         cambiar(orderId) { suyas + it }
     }
 
-    /** Las cuentas abiertas sin red, aparte de la que se ve, que siguen con su id local y tienen productos sin enviar. */
+    /** Las cuentas abiertas sin red, aparte de la que se ve, que siguen con su id local y tienen productos sin enviar o sin subir. */
     @Synchronized
-    fun guardadasSinRed(): Set<String> = mesasSinRed.keys.filterTo(mutableSetOf()) { it != cuenta && it in borradores }
+    fun guardadasSinRed(): Set<String> = mesasSinRed.keys.filterTo(mutableSetOf()) { it != cuenta && (tieneAlgo(it) || it in enLaCola) }
 
     /** Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores). */
     fun addSimple(productId: String, name: String, unitPrice: BigDecimal) {
@@ -165,36 +197,57 @@ class PendingRoundCart @Inject constructor() {
         cambiar { emptyList() }
     }
 
-    /**
-     * Tras un `sendRound()` exitoso (online u offline-encolado): quita SÓLO lo que viajó, tal como estaba al enviar. Lo que el
-     * mesero agregó mientras tanto se queda para la siguiente ronda, incluido el café de más que `addSimple` sumó a la línea
-     * en vuelo (por eso se resta la cantidad, no se borra la línea). Ese resto lleva un `lineId` NUEVO: si después también se
-     * encola, «Por sincronizar» no puede tener dos renglones con la misma llave (la LazyColumn truena).
-     *
-     * Las busca por su llave en TODAS las cuentas (hz:403fe421:D6, Codex r3 #4): el envío puede terminar cuando ya se ve otra mesa, o
-     * con la cuenta ya en su id real, y lo que viajó no puede volver a salir «Por enviar».
-     */
-    @Synchronized
-    fun removeSent(sent: List<Line>) {
-        val enviadas = sent.associate { it.lineId to it.quantity }
-        borradores.keys.toList().forEach { id ->
-            cambiar(id) { lineas ->
-                lineas.mapNotNull { line ->
-                    val enviada = enviadas[line.lineId] ?: return@mapNotNull line
-                    (line.quantity - enviada).takeIf { it > 0 }?.let { line.copy(lineId = UUID.randomUUID().toString(), quantity = it) }
-                }
-            }
+    /** Una ronda que ya se tocó «Enviar»: sus productos no son del borrador ni de la pantalla, sino del envío. */
+    class RondaEnCamino(cuenta: String, val lineas: List<Line>) {
+        /** Cambia sola si la cuenta estrena su id real a medio envío ([promote]). */
+        var cuenta = cuenta
+            internal set
+
+        /** El shape que `TablesRepository.addItems` espera para `ADD_ITEMS`. */
+        val items: List<AddOrderItemRequest> = lineas.map { line ->
+            AddOrderItemRequest(
+                productId = line.productId,
+                quantity = line.quantity,
+                notes = line.notes,
+                modifierIds = line.modifiers.map { it.id }.ifEmpty { null },
+            )
         }
     }
 
-    /** Traduce el carrito al shape que `TablesRepository.addItems` espera para `ADD_ITEMS`. */
-    fun toAddItemsRequests(): List<AddOrderItemRequest> = _lines.value.map { line ->
-        AddOrderItemRequest(
-            productId = line.productId,
-            quantity = line.quantity,
-            notes = line.notes,
-            modifierIds = line.modifiers.map { it.id }.ifEmpty { null },
-        )
+    /**
+     * Saca del borrador de [id] todo lo capturado para mandarlo: lo que el mesero agregue mientras tanto es otra ronda. `null` si no hay
+     * nada o si la anterior sigue en camino (salir y volver a entrar no deja mandar lo mismo dos veces).
+     */
+    @Synchronized
+    fun apartar(id: String): RondaEnCamino? {
+        if (rondasEnCamino.any { it.cuenta == id }) return null
+        val lineas = borradores[id] ?: return null
+        val ronda = RondaEnCamino(id, lineas)
+        rondasEnCamino += ronda
+        cambiar(id) { emptyList() }
+        return ronda
+    }
+
+    /** La ronda ya no es asunto del mesero: está en la cuenta, en «Acciones rechazadas» o, si va [porSincronizar], en la cola. */
+    @Synchronized
+    fun terminar(ronda: RondaEnCamino, porSincronizar: Boolean) {
+        rondasEnCamino -= ronda
+        if (porSincronizar) enLaCola[ronda.cuenta] = enLaCola[ronda.cuenta].orEmpty() + ronda.lineas
+        pintar()
+    }
+
+    /** No entró: sus productos vuelven a «Por enviar» de SU cuenta, aunque ya se vea otra. */
+    @Synchronized
+    fun devolver(ronda: RondaEnCamino) {
+        rondasEnCamino -= ronda
+        cambiar(ronda.cuenta) { ronda.lineas + it }
+    }
+
+    /** La cuenta que se ve ya trae todo lo que esta terminal le mandó. */
+    @Synchronized
+    fun yaSeSincronizo() {
+        enLaCola.remove(cuenta)
+        pintar()
     }
 
     private companion object {

@@ -202,8 +202,4 @@ interface SyncIntentDao {
      */
     @Query("UPDATE sync_intents SET status = 'DISCARDED' WHERE id = :id AND status = 'PENDING'")
     suspend fun discardPending(id: String): Int
-
-    /** hz:403fe421:D6: una ronda sacada de la cola cuyo rechazo nadie alcanzó a ver pasa a «Acciones rechazadas». */
-    @Query("UPDATE sync_intents SET status = 'REJECTED', message = :message WHERE id = :id AND status IN ('DISCARDED', 'DISMISSED')")
-    suspend fun rechazarDescartada(id: String, message: String?): Int
 }

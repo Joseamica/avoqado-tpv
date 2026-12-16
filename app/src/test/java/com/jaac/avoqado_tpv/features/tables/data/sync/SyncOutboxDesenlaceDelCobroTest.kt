@@ -25,6 +25,8 @@ import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -89,6 +91,30 @@ class SyncOutboxDesenlaceDelCobroTest {
 
     private suspend fun encola(type: String = SyncIntentTypes.PAY_CASH): String = outbox.enqueue(VENUE, type, JsonObject())
     private suspend fun fila(id: String): SyncIntentEntity = db.syncIntentDao().allForVenue(VENUE).first { it.id == id }
+
+    /** hz:403fe421:D6: el camino directo rechazó la ronda mientras la cola la estaba mandando; manda lo que contestó la cola. */
+    @Test
+    fun `rechazar espera a la pasada en curso y no pisa una ronda que si entro`() = runTest {
+        val ronda = encola(SyncIntentTypes.ADD_ITEMS)
+        val enviando = CompletableDeferred<Unit>()
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            enviando.complete(Unit)
+            contesta.await()
+            Response.success(SyncIntentsResponse(data = listOf(acepta(ronda))))
+        }
+        val cola = launch { outbox.replayNow(VENUE) }
+        enviando.await()
+        val rechazo = async { outbox.rechazar(VENUE, ronda, "PAID", "La cuenta ya se cobró") }
+        contesta.complete(Unit)
+
+        assertThat(rechazo.await()).isEqualTo(SyncIntentEntity.STATUS_ACKED)
+        cola.join()
+
+        val otra = encola(SyncIntentTypes.ADD_ITEMS)
+        assertThat(outbox.rechazar(VENUE, otra, "AGOTADO", "Café está agotado")).isEqualTo(SyncIntentEntity.STATUS_REJECTED)
+        assertThat(fila(otra).message).isEqualTo("Café está agotado")
+    }
 
     // region — otro reproductor ya mandó el cobro y GUARDÓ la respuesta (el caso que se reprodujo en la PAX)
 

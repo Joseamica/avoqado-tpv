@@ -214,17 +214,49 @@ class PendingRoundCartTest {
         // Codex r3 #4: el envío de la 3 termina con la 7 en pantalla. Si volviera a salir «Por enviar», se mandaría dos veces.
         cart.ensureOrder("local-3")
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
-        val enviadas = cart.lines.value
+        val ronda = checkNotNull(cart.apartar("local-3"))
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00")) // uno más, ya con el envío en camino
         cart.ensureOrder("order-7")
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
         cart.promote("local-3", "real-3")
 
-        cart.removeSent(enviadas)
+        assertThat(cart.enCamino.value).isEmpty() // es de la 3, no de la 7
+        cart.terminar(ronda, porSincronizar = false)
 
         assertThat(cart.lines.value.single().quantity).isEqualTo(1) // lo de la 7, intacto
         cart.ensureOrder("real-3")
         assertThat(cart.lines.value.single().quantity).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_con_una_ronda_en_camino_no_se_aparta_otra_de_la_misma_cuenta() {
+        cart.ensureOrder("order-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        val ronda = checkNotNull(cart.apartar("order-3"))
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+
+        assertThat(cart.apartar("order-3")).isNull()
+        assertThat(cart.porEnviar.value.map { it.quantity }).containsExactly(1, 1)
+        assertThat(cart.porEnviar.value.map { it.lineId }.distinct()).hasSize(2) // la lista truena con llaves repetidas
+        cart.clear() // salir tira lo capturado, no lo que ya va en camino
+        assertThat(cart.porEnviar.value).isEqualTo(ronda.lineas)
+    }
+
+    @Test
+    fun D6_devuelta_regresa_a_SU_cuenta_aunque_haya_estrenado_su_id_real_y_se_vea_otra() {
+        cart.ensureOrder("local-3", mesaSinRed = "mesa-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        val ronda = checkNotNull(cart.apartar("local-3"))
+        cart.ensureOrder("order-7")
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isTrue()
+        cart.promote("local-3", "real-3")
+
+        cart.devolver(ronda)
+
+        assertThat(cart.lines.value).isEmpty()
+        cart.ensureOrder("real-3")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1")
+        assertThat(cart.enCamino.value).isEmpty()
     }
 
     @Test
@@ -257,10 +289,11 @@ class PendingRoundCartTest {
 
     // endregion
 
-    // region — toAddItemsRequests: shape que espera TablesRepository.addItems
+    // region — RondaEnCamino.items: shape que espera TablesRepository.addItems
 
     @Test
-    fun toAddItemsRequests_mapea_productId_cantidad_y_modificadores() {
+    fun ronda_mapea_productId_cantidad_y_modificadores() {
+        cart.ensureOrder("order-1")
         cart.addWithModifiers(
             productId = "p1",
             name = "Agua",
@@ -270,7 +303,7 @@ class PendingRoundCartTest {
             notes = "sin hielo",
         )
 
-        val requests = cart.toAddItemsRequests()
+        val requests = cart.apartar("order-1")!!.items
 
         assertThat(requests).hasSize(1)
         val request = requests.single()
@@ -281,10 +314,11 @@ class PendingRoundCartTest {
     }
 
     @Test
-    fun toAddItemsRequests_sin_modificadores_manda_modifierIds_null() {
+    fun ronda_sin_modificadores_manda_modifierIds_null() {
+        cart.ensureOrder("order-1")
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
 
-        val request = cart.toAddItemsRequests().single()
+        val request = cart.apartar("order-1")!!.items.single()
 
         assertThat(request.modifierIds).isNull()
     }

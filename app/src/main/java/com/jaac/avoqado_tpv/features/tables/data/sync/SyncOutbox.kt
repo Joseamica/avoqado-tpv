@@ -167,11 +167,14 @@ class SyncOutbox @Inject constructor(
         }
     }
 
-    /** Lo que [discardPending] descartó porque el SERVIDOR lo rechazó, pero cuya pantalla se cerró antes de enseñarlo. */
-    suspend fun rechazarDescartada(id: String, message: String?) {
-        withContext(NonCancellable + Dispatchers.IO) {
-            dao.rechazarDescartada(id, message)
-        }
+    /**
+     * hz:403fe421:D6: el SERVIDOR rechazó por el camino directo lo que [enqueue] guardó antes: queda REJECTED, a la vista. Espera a la
+     * pasada en curso de la cola, que pudo mandarlo al mismo tiempo. Devuelve cómo quedó la fila: ACKED si ahí sí entró, PENDING si no se
+     * pudo guardar el rechazo (la cola lo vuelve a preguntar con la misma llave).
+     */
+    suspend fun rechazar(venueId: String, id: String, errorCode: String?, message: String?): String? = replayMutex.withLock {
+        applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
+        dao.leer(venueId, id)?.status
     }
 
     /**

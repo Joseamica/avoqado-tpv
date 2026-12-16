@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddItemsRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
+import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -66,17 +67,40 @@ class TablesRepositoryOfflineTest {
     private val orderId = "order-1"
     private val items = listOf(AddOrderItemRequest(productId = "prod-1", quantity = 2))
 
-    /** Codex r3 #1 de hz:403fe421:D6: la pantalla se cerró mientras se guardaba el descarte de una ronda rechazada. */
     @Test
-    fun D6_un_rechazo_que_nadie_alcanzo_a_ver_queda_en_acciones_rechazadas() = runTest {
+    fun D6_si_la_terminal_no_pudo_guardar_la_ronda_no_la_manda_y_lo_dice() = runTest {
+        coEvery { outbox.enqueue(any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
+
+        val error = repo.addItems(venueId, orderId, items, version = 1).exceptionOrNull()
+
+        assertThat(error).isInstanceOf(RondaNoGuardadaException::class.java)
+        coVerify(exactly = 0) { api.addItems(any(), any(), any()) }
+    }
+
+    @Test
+    fun D6_si_la_cola_la_entrego_mientras_el_camino_directo_la_rechazaba_es_un_envio_bueno() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns errorResponse(400)
-        coEvery { outbox.discardPending(any()) } throws CancellationException("se cerró la mesa")
-        coEvery { outbox.rechazarDescartada(any(), any()) } returns Unit
+        coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_ACKED
 
-        val salio = runCatching { repo.addItems(venueId, orderId, items, version = 1) }
+        val detalle = repo.addItems(venueId, orderId, items, version = 1).getOrThrow()
 
-        assertThat(salio.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
-        coVerify(exactly = 1) { outbox.rechazarDescartada(any(), any()) }
+        assertThat(TablesRepository.wasQueuedOffline(detalle)).isFalse()
+    }
+
+    @Test
+    fun D6_si_no_se_pudo_guardar_el_rechazo_la_vuelve_a_preguntar_la_cola() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns errorResponse(400)
+        coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_PENDING
+
+        assertThat(TablesRepository.wasQueuedOffline(repo.addItems(venueId, orderId, items, version = 1).getOrThrow())).isTrue()
+    }
+
+    @Test
+    fun D6_si_llego_pero_no_se_pudo_sacar_de_la_cola_sigue_siendo_un_envio_bueno() = runTest {
+        coEvery { api.addItems(any(), any(), any()) } returns successResponse()
+        coEvery { outbox.discardPending(any()) } throws IllegalStateException("disco lleno")
+
+        assertThat(repo.addItems(venueId, orderId, items, version = 1).isSuccess).isTrue()
     }
 
     @Before
@@ -84,7 +108,7 @@ class TablesRepositoryOfflineTest {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         coEvery { outbox.discardPending(any()) } returns Unit
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
         repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
     }
 
@@ -165,7 +189,7 @@ class TablesRepositoryOfflineTest {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
             coEvery { outbox.discardPending(any()) } returns Unit
-            coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+            coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
             coEvery { api.addItems(any(), any(), any()) } returns errorResponse(code)
 
             val result = repo.addItems(venueId, orderId, items, version = 1)
@@ -181,7 +205,7 @@ class TablesRepositoryOfflineTest {
     // region — RECHAZO del server (o fallo desconocido): el intent write-ahead se DESCARTA, error normal
 
     @Test
-    fun un_500_del_server_descarta_el_intent_write_ahead_y_se_propaga() = runTest {
+    fun un_500_del_server_deja_el_intent_write_ahead_RECHAZADO_y_se_propaga() = runTest {
         // 🔴 El defecto real: reusar el clasificador de Pagos trataba 500 como
         // Retryable → se encolaba como "éxito offline" silencioso. Un 500 puede ser
         // un bug real del server; el mesero viendo el error y reintentando a mano es
@@ -192,11 +216,11 @@ class TablesRepositoryOfflineTest {
 
         assertThat(result.isFailure).isTrue()
         coVerify(exactly = 1) { outbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, any(), any()) } // write-ahead
-        coVerify(exactly = 1) { outbox.discardPending(any()) } // nada que reproducir
+        coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
     }
 
     @Test
-    fun codigos_401_y_403_descartan_el_intent_write_ahead_y_se_propagan() = runTest {
+    fun codigos_401_y_403_dejan_el_intent_write_ahead_RECHAZADO_y_se_propagan() = runTest {
         // 🔴 El defecto real: el clasificador de Pagos trata 401/403 como Retryable
         // A PROPÓSITO (ahí casi siempre es la sesión, no el pago). En Mesas NO hay
         // nada irreversible que proteger, así que el usuario debe ver el rechazo de
@@ -205,18 +229,18 @@ class TablesRepositoryOfflineTest {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
             coEvery { outbox.discardPending(any()) } returns Unit
-            coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+            coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
             coEvery { api.addItems(any(), any(), any()) } returns errorResponse(code)
 
             val result = repo.addItems(venueId, orderId, items, version = 1)
 
             assertThat(result.isFailure).isTrue()
-            coVerify(exactly = 1) { outbox.discardPending(any()) }
+            coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
         }
     }
 
     @Test
-    fun si_el_server_RECHAZA_descarta_el_intent_write_ahead_y_es_un_error_normal() = runTest {
+    fun si_el_server_RECHAZA_deja_el_intent_write_ahead_RECHAZADO_y_es_un_error_normal() = runTest {
         // "El server dijo que no" != "no hay red". Dejar encolado un rechazo de
         // negocio lo haría reintentarse para siempre contra una regla que no va a cambiar.
         coEvery { api.addItems(any(), any(), any()) } returns errorResponse(400)
@@ -224,28 +248,28 @@ class TablesRepositoryOfflineTest {
         val result = repo.addItems(venueId, orderId, items, version = 1)
 
         assertThat(result.isFailure).isTrue()
-        coVerify(exactly = 1) { outbox.discardPending(any()) }
+        coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
     }
 
     @Test
-    fun otros_4xx_de_negocio_descartan_el_intent_write_ahead() = runTest {
+    fun otros_4xx_de_negocio_dejan_el_intent_write_ahead_RECHAZADO() = runTest {
         // 404/405/422: rechazo de negocio, ninguno "no hay red".
         for (code in listOf(404, 405, 422)) {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
             coEvery { outbox.discardPending(any()) } returns Unit
-            coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+            coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
             coEvery { api.addItems(any(), any(), any()) } returns errorResponse(code)
 
             val result = repo.addItems(venueId, orderId, items, version = 1)
 
             assertThat(result.isFailure).isTrue()
-            coVerify(exactly = 1) { outbox.discardPending(any()) }
+            coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
         }
     }
 
     @Test
-    fun un_409_sin_codigo_de_version_descarta_el_intent_write_ahead() = runTest {
+    fun un_409_sin_codigo_de_version_deja_el_intent_write_ahead_RECHAZADO() = runTest {
         // Un 409 que NO es choque de versión (o de un servidor viejo, sin `code`) es un rechazo de negocio: se propaga, no se
         // deja encolado. El de versión se le pregunta a la cola (hz:ad478f92:D1, abajo).
         coEvery { api.addItems(any(), any(), any()) } returns errorResponse(409)
@@ -253,7 +277,7 @@ class TablesRepositoryOfflineTest {
         val result = repo.addItems(venueId, orderId, items, version = 1)
 
         assertThat(result.isFailure).isTrue()
-        coVerify(exactly = 1) { outbox.discardPending(any()) }
+        coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
     }
 
     // region — hz:ad478f92:D1: un choque de versión se resuelve preguntándole a la cola, con las mismas llaves
@@ -292,17 +316,17 @@ class TablesRepositoryOfflineTest {
     }
 
     @Test
-    fun D1_si_el_servidor_la_rechaza_se_dice_por_que_y_no_queda_en_acciones_rechazadas() = runTest {
+    fun D1_si_el_servidor_la_rechaza_se_dice_por_que_y_se_queda_en_acciones_rechazadas() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
         coEvery { outbox.reproducirYResolver(any(), any()) } returns
             SyncOutbox.DesenlaceDelIntent.Rechazado("BUSINESS_RULE", "\"Cerveza\" está agotado")
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
 
         val error = repo.addItems(venueId, orderId, items, version = 1).exceptionOrNull()
 
         assertThat((error as BackendHttpException).message).isEqualTo("\"Cerveza\" está agotado")
         assertThat(error.statusCode).isNotEqualTo(409) // no dice «la cuenta cambió»
-        coVerify(exactly = 1) { outbox.dismissRejected(venueId, any()) }
+        coVerify(exactly = 0) { outbox.dismissRejected(any(), any()) } // lo saca de ahí quien lo enseña (EnvioDeRondas)
     }
 
     @Test
@@ -333,7 +357,7 @@ class TablesRepositoryOfflineTest {
     // endregion
 
     @Test
-    fun un_throwable_desconocido_descarta_el_intent_write_ahead_y_se_propaga() = runTest {
+    fun un_throwable_desconocido_deja_el_intent_write_ahead_RECHAZADO_y_se_propaga() = runTest {
         // 🔴 EL CASO PRINCIPAL del defecto original: un bug de programación propio
         // (aquí simulado con NPE) NUNCA debe disfrazarse de "guardado offline". El
         // clasificador de Pagos (Plan A) caía a Retryable en su `else` — cualquier
@@ -344,7 +368,7 @@ class TablesRepositoryOfflineTest {
         val result = repo.addItems(venueId, orderId, items, version = 1)
 
         assertThat(result.isFailure).isTrue()
-        coVerify(exactly = 1) { outbox.discardPending(any()) }
+        coVerify(exactly = 1) { outbox.rechazar(venueId, any(), any(), any()) }
     }
 
     // endregion

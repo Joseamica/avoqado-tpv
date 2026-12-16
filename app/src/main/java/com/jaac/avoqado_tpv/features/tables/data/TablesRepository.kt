@@ -25,6 +25,7 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenedOrder
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductCatalogDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
+import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TablesSyncOutcome
@@ -433,7 +434,7 @@ class TablesRepository @Inject constructor(
      *   `version` no: ese lo resuelve [resolverRondaConLaCola]), 500 (podría
      *   ser un bug real del server),
      *   o un throwable desconocido (podría ser un bug propio): el intent
-     *   write-ahead se descarta (nada que reproducir) y el error se propaga
+     *   write-ahead queda RECHAZADO (nada que reproducir) y el error se propaga
      *   TAL CUAL — encolarlo reintentaría para siempre contra algo que no va
      *   a cambiar solo, o peor, disfrazaría un bug de "guardado offline"; la
      *   pantalla (Task 7) es quien debe recargar la cuenta y avisar.
@@ -463,8 +464,8 @@ class TablesRepository @Inject constructor(
         orderId: String,
         items: List<AddOrderItemRequest>,
         version: Int,
+        intentId: String = UUID.randomUUID().toString(),
     ): Result<OrderDetail> {
-        val intentId = UUID.randomUUID().toString()
         val itemsWithKey = items.mapIndexed { index, item ->
             item.copy(externalId = item.externalId ?: "sync:$intentId:$index")
         }
@@ -472,13 +473,25 @@ class TablesRepository @Inject constructor(
 
         // Write-ahead: el intent existe ANTES de que exista ningún intento
         // online — ver KDoc arriba para el bug exacto que esto cierra.
-        syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, id = intentId)
+        try {
+            syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, id = intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Result.failure(RondaNoGuardadaException(e)) // no salió de la terminal (hz:403fe421:D6, Codex r5 #1)
+        }
 
         val onlineResult = callAddItems(venueId, orderId, itemsWithKey, version)
         if (onlineResult.isSuccess) {
             // El intento online SÍ llegó — el intent write-ahead era solo la
             // red de seguridad, se descarta para que el outbox no lo reproduzca.
-            syncOutbox.discardPending(intentId)
+            try {
+                syncOutbox.discardPending(intentId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "⚠️ [Tables] La ronda %s ya llegó pero sigue en la cola: el SERVIDOR la reconoce por su llave", intentId)
+            }
             return onlineResult
         }
 
@@ -496,27 +509,14 @@ class TablesRepository @Inject constructor(
             }
 
             else -> {
-                // El server rechazó (o el fallo es desconocido) — nada que
-                // reproducir: se descarta el intent write-ahead y se propaga
-                // el error tal cual, NUNCA se deja pendiente.
-                devolverRondaRechazada(venueId, intentId, fallo?.message)
-                onlineResult
+                // El server rechazó (o el fallo es desconocido): queda en «Acciones rechazadas» y de ahí la saca [EnvioDeRondas] si el
+                // mesero la tiene enfrente. Si la cola la entregó mientras tanto, sí entró: devolverla la mandaría doble.
+                when (syncOutbox.rechazar(venueId, intentId, (fallo as? BackendHttpException)?.errorCode, fallo?.message)) {
+                    SyncIntentEntity.STATUS_ACKED -> Result.success(OrderDetail(id = orderId))
+                    SyncIntentEntity.STATUS_PENDING -> Result.success(optimisticAddItemsResult(orderId, itemsWithKey))
+                    else -> onlineResult
+                }
             }
-        }
-    }
-
-    /**
-     * El SERVIDOR no aceptó la ronda y el mesero lo ve en la cuenta («Por enviar»): no se queda también en la cola ni en «Acciones
-     * rechazadas», aunque la cola haya guardado el rechazo antes. Si la pantalla se cerró justo aquí, nadie lo va a ver: entonces sí
-     * queda en «Acciones rechazadas» en vez de desaparecer (hz:403fe421:D6, Codex r3 #1 y r4 #5).
-     */
-    private suspend fun devolverRondaRechazada(venueId: String, intentId: String, motivo: String?) {
-        try {
-            syncOutbox.discardPending(intentId)
-            syncOutbox.dismissRejected(venueId, intentId)
-        } catch (e: CancellationException) {
-            syncOutbox.rechazarDescartada(intentId, motivo)
-            throw e
         }
     }
 
@@ -540,12 +540,9 @@ class TablesRepository @Inject constructor(
                 },
             )
         SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(optimisticAddItemsResult(orderId, items))
-        is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
-            devolverRondaRechazada(venueId, intentId, desenlace.message)
-            Result.failure(
-                BackendHttpException(400, desenlace.message?.takeIf { it.isNotBlank() } ?: "El servidor no aceptó la ronda", errorCode = desenlace.errorCode),
-            )
-        }
+        is SyncOutbox.DesenlaceDelIntent.Rechazado -> Result.failure(
+            BackendHttpException(400, desenlace.message?.takeIf { it.isNotBlank() } ?: "El servidor no aceptó la ronda", errorCode = desenlace.errorCode),
+        )
         is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
             // La ronda se escribió en la cola antes de mandarla y ahí sigue: la manda la cola, con las mismas llaves. Devolverla a
             // «Por enviar» dejaba mandarla otra vez con llaves nuevas (Codex r1 #1).

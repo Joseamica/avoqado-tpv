@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.domain.usecase
 
 import androidx.annotation.VisibleForTesting
+import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.features.payment.domain.model.withShiftBelonging
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
@@ -450,11 +451,13 @@ class RecordPaymentUseCase @Inject constructor(
      * - 409 (el backend ya tiene el pago) ahora también para el retry — pero a
      *   diferencia de 400/404/422, no es un error de negocio: es la señal de que
      *   reintentar ya no tiene caso.
+     * - [RespuestaAjenaException] (rechazó algo que no es Avoqado) tampoco se insiste aquí, pero SÍ en la cola: insistir
+     *   retrasaba el aviso de «cobrado» al POS (Codex r1, hz:5cb412ad:D1).
      *
      * @param error El error a analizar (debe llegar intacto — ver BackendHttpException.kt)
      * @return true si vale la pena reintentar
      */
     @VisibleForTesting
     internal fun isRetryable(error: Throwable?): Boolean =
-        classifySyncFailure(error) is SyncOutcome.Retryable
+        classifySyncFailure(error) is SyncOutcome.Retryable && error !is RespuestaAjenaException
 }

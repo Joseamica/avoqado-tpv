@@ -31,7 +31,7 @@ object PruebaDeOrigenInterceptor : Interceptor {
         val respuesta = chain.proceed(peticion.newBuilder().removeHeader(REGISTRA_UN_COBRO).header(MARCA, marca).build())
         if (respuesta.code !in PERMANENT_HTTP_CODES || esDeAvoqado(respuesta, marca)) return respuesta
         respuesta.close()
-        throw IOException("Respuesta ${respuesta.code} que no es de Avoqado")
+        throw RespuestaAjenaException(respuesta.code)
     }
 
     /** `peekBody` deja el cuerpo sin leer para quien registra el cobro: ahí vienen el motivo y `ORDER_NOT_FOUND`. */
@@ -41,3 +41,9 @@ object PruebaDeOrigenInterceptor : Interceptor {
                 .let { it.isString && it.asString.isNotBlank() }
         }.getOrDefault(false)
 }
+
+/**
+ * Un rechazo que no dio Avoqado. No dice nada del cobro: la cola no le cuenta el intento
+ * ([com.jaac.avoqado_tpv.features.payment.domain.sync.nadieContesto]) y el cobro en vivo no insiste, se guarda y sigue.
+ */
+class RespuestaAjenaException(codigo: Int) : IOException("Respuesta $codigo que no es de Avoqado")

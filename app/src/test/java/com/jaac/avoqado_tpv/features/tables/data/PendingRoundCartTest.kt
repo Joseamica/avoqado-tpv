@@ -196,6 +196,19 @@ class PendingRoundCartTest {
     }
 
     @Test
+    fun D6_si_la_cuenta_real_ya_estaba_abierta_al_confirmarse_lo_guardado_aparece_ahi() {
+        cart.ensureOrder("local-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("real-3") // «Ver cuenta» desde el plano, antes del ack de la apertura
+        cart.addSimple(productId = "p2", name = "Té", unitPrice = BigDecimal("30.00"))
+
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1", "p2").inOrder()
+        assertThat(cart.cuentasGuardadas()).isEmpty()
+    }
+
+    @Test
     fun D6_lo_guardado_de_una_mesa_abierta_sin_red_pasa_a_su_cuenta_real() {
         cart.ensureOrder("local-3")
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))

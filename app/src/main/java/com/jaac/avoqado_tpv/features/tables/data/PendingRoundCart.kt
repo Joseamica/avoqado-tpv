@@ -85,8 +85,14 @@ class PendingRoundCart @Inject constructor() {
      */
     fun promote(localOrderId: String, orderId: String) {
         if (ownerOrderId == localOrderId) ownerOrderId = orderId
-        deOtrasCuentas.remove(localOrderId)?.let { deOtrasCuentas[orderId] = it }
+        val guardadas = deOtrasCuentas.remove(localOrderId) ?: return
+        // La cuenta real pudo abrirse desde el plano antes del ack: lo suyo aparece ahí mismo, no hasta la siguiente visita.
+        if (ownerOrderId == orderId) _lines.value = guardadas + _lines.value
+        else deOtrasCuentas[orderId] = guardadas + deOtrasCuentas[orderId].orEmpty()
     }
+
+    /** Las cuentas, aparte de la activa, con productos sin enviar. Una mesa abierta sin red sale con su id local hasta [promote]. */
+    fun cuentasGuardadas(): Set<String> = deOtrasCuentas.keys.toSet()
 
     /** Tap simple en el grid, sin modificadores — agrupa con una línea igual existente (mismo producto, sin modificadores). */
     fun addSimple(productId: String, name: String, unitPrice: BigDecimal) {

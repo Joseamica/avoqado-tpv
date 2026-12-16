@@ -2404,6 +2404,65 @@ class TableOrderViewModelTest {
         assertThat(pendingCart.lines.value.map { it.productId }).containsExactly("te")
     }
 
+    @Test
+    fun D6_salir_con_la_ronda_en_camino_corta_el_envio_y_la_deja_en_la_cola() = runTest {
+        // Si el rechazo llegara con la mesa cerrándose, `addItems` sacaría la ronda de la cola y nadie lo vería (Codex r2 #1).
+        var cortado = false
+        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } coAnswers {
+            try {
+                CompletableDeferred<Result<OrderDetail>>().await()
+            } finally {
+                cortado = true
+            }
+        }
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+
+        vm.exitToFloor()
+        runCurrent()
+
+        assertThat(cortado).isTrue()
+        assertThat(pendingCart.lines.value).isEmpty()
+        assertThat(vm.error.value).isNull()
+    }
+
+    @Test
+    fun D6_quien_solo_consulta_la_mesa_de_otro_no_le_tira_lo_capturado() = runTest {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(
+            OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "otro-mesero", firstName = "Fátima", lastName = "Flores")),
+        )
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+        assertThat(vm.readOnly.value).isTrue()
+
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0) // no le pregunta por algo que no es suyo
+        vm.exitToFloor()
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
+    }
+
+    @Test
+    fun D6_lo_guardado_de_una_mesa_sin_red_aparece_al_abrir_su_cuenta_real() = runTest {
+        pendingCart.ensureOrder("local-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } returns listOf(
+            SyncIntentEntity(
+                id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_ACKED,
+                payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""", resultJson = """{"orderId":"orden-1"}""",
+            ),
+        )
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+
+        val vm = createViewModel()
+        runCurrent()
+
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+    }
+
     // endregion
 
     @Test

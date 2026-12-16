@@ -141,14 +141,6 @@ class TableOrderViewModel @Inject constructor(
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
-    /** Piezas de la ronda que va en camino. Salir no la pierde: ya está en la cola ([TablesRepository.addItems]) y se manda sola. */
-    private val _enCamino = MutableStateFlow(0)
-
-    /** hz:403fe421:D6: cuántos productos se perderían al salir de la mesa; con alguno, la pantalla pregunta antes. */
-    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _enCamino) { lineas, enCamino ->
-        (lineas.sumOf { it.quantity } - enCamino).coerceAtLeast(0)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
-
     /**
      * 🔴 Hallazgo real (founder, PAX en vivo — reporte "se quedó trabado" /
      * "tardó mucho" en "sincronizando orden"): [sendRound] SÍ tenía candado
@@ -208,6 +200,14 @@ class TableOrderViewModel @Inject constructor(
     val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
         ownership.isLockedForMe(check?.servedBy?.id)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** Piezas de la ronda que va en camino. Salir no la pierde: ya está en la cola ([TablesRepository.addItems]) y se manda sola. */
+    private val _enCamino = MutableStateFlow(0)
+
+    /** hz:403fe421:D6: cuántos productos se perderían al salir de la mesa; con alguno, la pantalla pregunta antes. Los de otro mesero (solo lectura) no los puede tirar. */
+    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _enCamino, readOnly) { lineas, enCamino, soloLectura ->
+        if (soloLectura) 0 else (lineas.sumOf { it.quantity } - enCamino).coerceAtLeast(0)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     /**
      * ¿Ni siquiera puedo COBRARLA?
@@ -394,12 +394,14 @@ class TableOrderViewModel @Inject constructor(
             }
         }
         venueId?.let { vId ->
+            viewModelScope.launch { pasarLoGuardadoASuCuenta(vId) } // la cola sólo avisa cuando cambia, no al abrir la cuenta
             viewModelScope.launch {
                 // D86 (Codex r7 H2–H4): cada cambio de la cola (un ACK, un rechazo, una ronda que sube, también del trabajador)
                 // vuelve a calcular: el saldo sin red de una mesa provisional, o la cuenta si algo propio estaba sin subir.
                 // r8 H2: sin condiciones (una lectura vieja pudo apagar las banderas antes de que llegara el aviso), y r8 R1:
                 // sin reproducir la cola (si no, la escritura del replay vuelve a avisar sin fin).
                 saldoDeMesaSinRed.cambiosDeLaCola(vId).collect {
+                    pasarLoGuardadoASuCuenta(vId)
                     val actual = tableSession.current() ?: return@collect
                     if (actual.isProvisional) recalcularSaldoSinRed() else cargar(reproducir = false)
                 }
@@ -714,7 +716,7 @@ class TableOrderViewModel @Inject constructor(
             delay(SEND_ROUND_REASSURANCE_DELAY_MS)
             _sendTakingLong.value = true
         }
-        viewModelScope.launch {
+        val trabajo = viewModelScope.launch {
             try {
                 if (session.isProvisional) {
                     // La orden de esta mesa AÚN no existe en el server (se abrió
@@ -779,6 +781,24 @@ class TableOrderViewModel @Inject constructor(
                 _enCamino.value = 0
             }
         }
+        // Sin red no hay petición que cortar, y su importe se anota justo después de guardarla (D86).
+        envio = trabajo.takeUnless { session.isProvisional }
+    }
+
+    private var envio: kotlinx.coroutines.Job? = null
+
+    /**
+     * hz:403fe421:D6 (Codex r2 #3): la apertura de una mesa sin red se pudo confirmar por un camino que no avisa a la pantalla (un
+     * cobro, «Editar detalles»): lo capturado ahí pasa a su cuenta real. Casi siempre no hay nada guardado y no lee nada.
+     */
+    private suspend fun pasarLoGuardadoASuCuenta(venueId: String) = pendingCart.cuentasGuardadas().forEach { id ->
+        try {
+            saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { pendingCart.promote(id, it.orderId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [TableOrder] No se pudo leer la apertura de %s", id)
+        }
     }
 
     companion object {
@@ -814,7 +834,9 @@ class TableOrderViewModel @Inject constructor(
 
     /** Tira lo que no se mandó: la pantalla pregunta antes si hay [productosSinEnviar]. */
     fun exitToFloor() {
-        pendingCart.clear()
+        // La ronda en camino la termina la cola: si el SERVIDOR la rechaza, queda en «Acciones rechazadas» y no se pierde con la pantalla.
+        envio?.cancel()
+        if (!readOnly.value) pendingCart.clear()
         tableSession.clear()
     }
 

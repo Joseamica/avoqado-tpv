@@ -95,10 +95,11 @@ internal class Apariciones private constructor(
 
     /**
      * Sólo la FORMA del cuerpo, para el laboratorio: una línea `ruta:tipo:largo` por aparición, separadas por `"; "`. La ruta son las
-     * claves unidas con `.` (`[]` por elemento de lista); el largo sólo va en `texto` y `numero`. Nunca un valor.
+     * claves unidas con `.` (`[]` por elemento de lista); el largo sólo va en `texto` y `numero`. Nunca un valor: una clave que no
+     * parece un nombre (o trae 6 dígitos seguidos) podría ser un dato, y sale como `clave(<largo>)`.
      */
     fun forma(): String = todas.joinToString("; ") { (r, v) ->
-        r.joinToString(".") { if (it is Segmento.Clave) it.k else "[]" } + when (v) {
+        r.joinToString(".") { if (it is Segmento.Clave) nombre(it.k) else "[]" } + when (v) {
             is Escalar.Texto -> ":texto:${v.v.length}"
             is Escalar.Numero -> ":numero:${v.crudo.length}"
             is Escalar.Booleano -> ":booleano"
@@ -107,6 +108,8 @@ internal class Apariciones private constructor(
         }
     }
 
+    private fun nombre(k: String) = if (NOMBRE.matches(k) && !RACHA.containsMatchIn(k)) k else "clave(${k.length})"
+
     private fun ruta(claves: Array<out String>): List<Segmento> = claves.map(Segmento::Clave)
 
     override fun toString() = "Apariciones(ocultas)"
@@ -114,6 +117,8 @@ internal class Apariciones private constructor(
     companion object {
         private const val PROFUNDIDAD_MAXIMA = 32
         private const val VALORES_MAXIMOS = 4_096
+        private val NOMBRE = Regex("^[A-Za-z_][A-Za-z0-9_]{0,39}$")
+        private val RACHA = Regex("[0-9]{6,}")
 
         /** `null` = no es UN objeto JSON estricto, o se pasa de los topes. Nunca lanza. */
         fun leer(cuerpo: String): Apariciones? = try {

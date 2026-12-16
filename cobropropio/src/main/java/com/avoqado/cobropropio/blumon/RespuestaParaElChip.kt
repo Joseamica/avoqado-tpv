@@ -1,43 +1,68 @@
 package com.avoqado.cobropropio.blumon
 
 import com.avoqado.cobropropio.dominio.CampoDelBanco
+import com.avoqado.cobropropio.dominio.EntregaAlChip
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco
+import com.avoqado.cobropropio.dominio.entrega
 import com.avoqado.cobropropio.red.Apariciones
 import com.avoqado.cobropropio.red.Escalar
 import com.avoqado.cobropropio.red.Respuesta
 
 /**
- * Bloque 2: lo que la segunda generación del chip necesita del sobre de Blumon. Lee la MISMA respuesta que ya juzgó el `Clasificador`
- * y nunca cambia su desenlace; lo que falta o viene mal sólo cambia lo que se le entrega a la tarjeta. Nunca lanza ni registra valores.
+ * Bloque 2: lo que la segunda generación del chip necesita de lo que contestó Blumon. Se usa DESPUÉS del `Clasificador` y nunca cambia
+ * su desenlace; lo que falta o viene mal sólo cambia lo que se le entrega a la tarjeta. Nunca lanza ni registra valores.
  */
 internal object RespuestaParaElChip {
 
-    // 🔎 POR CONFIRMAR EN LA PAX (T18) y se ajusta en T19: las llaves del sobre de Blumon con el código EMV y el ARPC, y su
-    // codificación. Único lugar donde viven.
+    // Vistas en sobres reales de chip (`docs/AUDIT_AMEX_CHIP_FAILURE_SECOND_GENERATE.md`); T18 las confirma para este motor.
+    // Único lugar donde viven.
     val RUTA_CODIGO_EMV: Array<String> = arrayOf("dataResponse", "emvResponseCode")
     val RUTA_ARPC: Array<String> = arrayOf("dataResponse", "arpc")
 
-    /** [autorizacion] es la que ya sacó el `Clasificador`; `null` = no vino. */
+    private const val APROBADO = "00"
+
+    /** Producción manda los dos caracteres ASCII en hexadecimal: `00` llega como `3030`. */
+    private const val APROBADO_EN_HEX = "3030"
+
+    /** La negativa genérica: lo que se le dice a la tarjeta si el rechazo no trae un código de dos caracteres (`TX_…`). */
+    private const val NEGATIVA_GENERICA = "05"
+
+    /**
+     * Sólo para una respuesta que el `Clasificador` ya dio por aprobada; [autorizacion] es la que él sacó (`null` = no vino). Un sobre
+     * ambiguo (claves repetidas) o sin cuerpo no llega aquí aprobado; si llegara, código y ARPC son `Falta`: no se inventa nada.
+     */
     fun aprobada(respuesta: Respuesta, autorizacion: String?): RespuestaDelBanco.Aprobada {
-        val sobre = apariciones(respuesta)
+        val sobre = apariciones(respuesta)?.takeIf { !it.ambigua }
         return RespuestaDelBanco.Aprobada(
-            codigoEmv = campo(sobre, RUTA_CODIGO_EMV),
+            codigoEmv = sobre?.let(::codigoDelAprobado) ?: CampoDelBanco.Falta,
             autorizacion = autorizacion?.let(CampoDelBanco::Presente) ?: CampoDelBanco.Falta,
-            arpc = campo(sobre, RUTA_ARPC),
+            arpc = sobre?.let(::arpc) ?: CampoDelBanco.Falta,
         )
     }
 
-    fun rechazada(respuesta: Respuesta): RespuestaDelBanco.Rechazada =
-        RespuestaDelBanco.Rechazada(campo(apariciones(respuesta), RUTA_CODIGO_EMV))
+    /** [codigo] es el de `DesenlaceDeVenta.Rechazada`: un rechazo definitivo no trae `dataResponse`. Siempre da `COMPLETA`. */
+    fun rechazada(codigo: String): RespuestaDelBanco.Rechazada =
+        RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(codigo)).takeIf { it.entrega() == EntregaAlChip.COMPLETA }
+            ?: RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(NEGATIVA_GENERICA))
 
     /** La forma del sobre para el laboratorio: rutas, tipos y largos, nunca un valor. `null` = no trae un cuerpo que se pueda leer. */
     fun forma(respuesta: Respuesta): String? = apariciones(respuesta)?.forma()
 
     private fun apariciones(respuesta: Respuesta): Apariciones? = (respuesta as? Respuesta.Http)?.apariciones()
 
-    /** Un sobre ambiguo (claves repetidas) no dice nada: `Falta`. Lo que está con otro tipo, también `null`, es `Invalido`. */
-    private fun campo(sobre: Apariciones?, ruta: Array<String>): CampoDelBanco = when (val v = sobre?.takeIf { !it.ambigua }?.en(*ruta)) {
-        null -> CampoDelBanco.Falta
+    /**
+     * N31: el sandbox lo manda `null` o no lo manda; el `Clasificador` ya acreditó el aprobado, así que es `00` (como hace hoy la app).
+     * Presente y distinto de `00` contradice al aprobado: `Invalido`.
+     */
+    private fun codigoDelAprobado(sobre: Apariciones): CampoDelBanco {
+        val v = sobre.en(*RUTA_CODIGO_EMV)
+        val es00 = v == null || v == Escalar.Nulo || (v is Escalar.Texto && (v.v == APROBADO || v.v == APROBADO_EN_HEX))
+        return if (es00) CampoDelBanco.Presente(APROBADO) else CampoDelBanco.Invalido
+    }
+
+    /** `null` de JSON es que no vino, igual que en el `Clasificador`; otro tipo que no es texto es `Invalido`. */
+    private fun arpc(sobre: Apariciones): CampoDelBanco = when (val v = sobre.en(*RUTA_ARPC)) {
+        null, Escalar.Nulo -> CampoDelBanco.Falta
         is Escalar.Texto -> CampoDelBanco.Presente(v.v)
         else -> CampoDelBanco.Invalido
     }

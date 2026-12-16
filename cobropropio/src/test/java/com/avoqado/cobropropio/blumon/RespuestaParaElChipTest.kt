@@ -1,10 +1,12 @@
 package com.avoqado.cobropropio.blumon
 
+import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CampoDelBanco
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Falta
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Invalido
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.EntregaAlChip
+import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.entrega
 import com.avoqado.cobropropio.red.Respuesta
 import org.junit.Assert.assertEquals
@@ -14,13 +16,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Bloque 2: lo que el chip toma del sobre ya clasificado. Valores inventados; las rutas son provisionales hasta medirlas en la PAX. */
+/** Bloque 2: lo que el chip toma del sobre ya clasificado. Valores inventados, con la forma de los sobres reales. */
 class RespuestaParaElChipTest {
 
     private val arpc = "AABBCCDDEEFF0011"
     private val autorizacion = "ABC123"
 
     private fun http(cuerpo: String) = Respuesta.Http(200, cuerpo, cuerpoVaciado = true)
+    private val intento = AttemptId("0f8fad5bd9cb469fa165b0867728950e")
+    private val esperado = Clasificador.Esperado(intento, 100, "4111111111111111")
+
+    /** Un aprobado de verdad: primero lo juzga el `Clasificador`, y su autorización es la que se entrega. [extra] va en `dataResponse`. */
+    private fun aprobadaPorElClasificador(extra: String): RespuestaDelBanco.Aprobada {
+        val r = http(
+            """{"status":true,"id":"12345","dataResponse":{"authorization":"$autorizacion","batch":"${intento.valor}","simulation":false$extra}}""",
+        )
+        val d = Clasificador.venta(r, esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeVenta.Aprobada
+        return RespuestaParaElChip.aprobada(r, d.autorizacion)
+    }
+
     private fun sobre(datos: String) = http("""{"status":true,"dataResponse":{$datos}}""")
 
     @Test fun `r1 aprobada con codigo y arpc da COMPLETA`() {
@@ -35,10 +49,34 @@ class RespuestaParaElChipTest {
         assertEquals(EntregaAlChip.COMPLETA, sinAutorizacion.entrega())
     }
 
-    @Test fun `r2 sin arpc da SIN_ARPC`() {
-        val r = RespuestaParaElChip.aprobada(sobre(""""emvResponseCode":"00""""), autorizacion)
-        assertEquals(Falta, r.arpc)
-        assertEquals(EntregaAlChip.SIN_ARPC, r.entrega())
+    @Test fun `r1b el codigo de produccion viene en hexadecimal de ASCII y da COMPLETA`() {
+        val r = aprobadaPorElClasificador(""","arpc":"$arpc","emvResponseCode":"3030"""")
+        assertEquals(Presente("00"), r.codigoEmv)
+        assertEquals(EntregaAlChip.COMPLETA, r.entrega())
+    }
+
+    @Test fun `r1c el codigo que falta o viene null en un aprobado es 00`() {
+        for (codigo in listOf("", ""","emvResponseCode":null""")) {
+            val r = aprobadaPorElClasificador(""","arpc":"$arpc"$codigo""")
+            assertEquals(codigo, Presente("00"), r.codigoEmv)
+            assertEquals(codigo, EntregaAlChip.COMPLETA, r.entrega())
+        }
+    }
+
+    @Test fun `r1d un aprobado con un codigo que no es 00 se contradice y da DATO_INVALIDO`() {
+        for (codigo in listOf("3035", "05", "Z7", "", "0", "000", "303", "30303", "ZZZZ", " 00", "APROBADA")) {
+            val r = aprobadaPorElClasificador(""","arpc":"$arpc","emvResponseCode":"$codigo"""")
+            assertEquals(codigo, Invalido, r.codigoEmv)
+            assertEquals(codigo, EntregaAlChip.DATO_INVALIDO, r.entrega())
+        }
+    }
+
+    @Test fun `r2 sin arpc o con arpc null da SIN_ARPC`() {
+        for (sinArpc in listOf("", ""","arpc":null""")) {
+            val r = aprobadaPorElClasificador(""","emvResponseCode":"3030"$sinArpc""")
+            assertEquals(sinArpc, Falta, r.arpc)
+            assertEquals(sinArpc, EntregaAlChip.SIN_ARPC, r.entrega())
+        }
         // el mismo nombre en otra ruta no cuenta
         val enOtraRuta = http("""{"arpc":"$arpc","dataResponse":{"emvResponseCode":"00","otro":{"arpc":"$arpc"}}}""")
         assertEquals(Falta, RespuestaParaElChip.aprobada(enOtraRuta, autorizacion).arpc)
@@ -53,29 +91,43 @@ class RespuestaParaElChipTest {
     }
 
     @Test fun `r3b codigo o arpc presentes con tipo no texto son Invalido y no Falta`() {
-        for (otroTipo in listOf("0", "true", "null", "{}", "[]", """["00"]""")) {
+        for (otroTipo in listOf("0", "true", "{}", "[]", """["00"]""")) {
             val codigo = sobre(""""emvResponseCode":$otroTipo,"arpc":"$arpc"""")
             assertEquals(otroTipo, Invalido, RespuestaParaElChip.aprobada(codigo, autorizacion).codigoEmv)
-            assertEquals(otroTipo, Invalido, RespuestaParaElChip.rechazada(codigo).codigoEmv)
             val r = RespuestaParaElChip.aprobada(sobre(""""emvResponseCode":"00","arpc":$otroTipo"""), autorizacion)
             assertEquals(otroTipo, Invalido, r.arpc)
             assertEquals(otroTipo, EntregaAlChip.DATO_INVALIDO, r.entrega())
         }
     }
 
-    @Test fun `r4 rechazada lleva su codigo EMV`() {
-        val r = RespuestaParaElChip.rechazada(sobre(""""emvResponseCode":"51""""))
-        assertEquals(Presente("51"), r.codigoEmv)
-        assertEquals(EntregaAlChip.COMPLETA, r.entrega())
-        assertEquals(Falta, RespuestaParaElChip.rechazada(sobre("")).codigoEmv)
+    /** Un rechazo definitivo no trae `dataResponse` (error puro): el código sale de lo que ya sacó el `Clasificador`. */
+    @Test fun `r4 un rechazo definitivo siempre da COMPLETA con el codigo del Clasificador`() {
+        for ((crudo, codigo) in listOf("51" to "51", "51.0" to "51", "5.0" to "05", "N0" to "N0")) {
+            val d = Clasificador.venta(error(crudo), esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeVenta.Rechazada
+            val r = RespuestaParaElChip.rechazada(d.codigo)
+            assertEquals(crudo, Presente(codigo), r.codigoEmv)
+            assertEquals(crudo, EntregaAlChip.COMPLETA, r.entrega())
+        }
     }
+
+    /** La venta nunca sale `Rechazada` con un `TX_…` (no está en sus negativas): el único que llega del `Clasificador` es el de la cancelación. */
+    @Test fun `r4b un codigo que no es de dos caracteres es 05 la negativa generica`() {
+        assertEquals(DesenlaceDeVenta.NoSe, Clasificador.venta(error("TX_024"), esperado, CatalogoDeRechazos.BLUMON))
+        val d = Clasificador.cancelacion(error("TX_024"), esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeCancelacion.Rechazada
+        for (codigo in listOf(d.codigo, "TX_051", "", "5", "n0", "051", "5１", "51\n")) {
+            val r = RespuestaParaElChip.rechazada(codigo)
+            assertEquals(codigo, Presente("05"), r.codigoEmv)
+            assertEquals(codigo, EntregaAlChip.COMPLETA, r.entrega())
+        }
+    }
+
+    private fun error(codigo: String) = http("""{"status":false,"error":{"code":"$codigo"}}""")
 
     @Test fun `r5 sobre ambiguo o sin cuerpo no inventa nada`() {
         val ambiguo = sobre(""""emvResponseCode":"00","arpc":"$arpc","arpc":"$arpc"""")
         for (r in listOf(ambiguo, http(""), http("no es json"), http("[]"), Respuesta.SinRespuesta("TIEMPO", true), Respuesta.NoEnviada)) {
             val aprobada = RespuestaParaElChip.aprobada(r, null)
             assertEquals(listOf<CampoDelBanco>(Falta, Falta, Falta), listOf(aprobada.codigoEmv, aprobada.autorizacion, aprobada.arpc))
-            assertEquals(Falta, RespuestaParaElChip.rechazada(r).codigoEmv)
             if (r !== ambiguo) assertNull(RespuestaParaElChip.forma(r))
         }
     }
@@ -97,12 +149,22 @@ class RespuestaParaElChipTest {
         for (valor in listOf(arpc, "987", "VALORUNO", "VALORDOS2", "true")) assertFalse(valor, forma.contains(valor))
     }
 
+    /** Una clave que no parece un nombre (pudo venir un dato en su lugar) sale sólo con su largo. */
+    @Test fun `r9b una clave que no parece nombre sale como su largo`() {
+        val larga = "a".repeat(41)
+        val cuerpo = """{"4111111111111111":"x","a:b":1,"pan_411111":true,"lote12345":null,"$larga":"y","_ok":{"ñandú":"z"}}"""
+        assertEquals(
+            "clave(16):texto:1; clave(3):numero:1; clave(10):booleano; lote12345:nulo; clave(41):texto:1; _ok:compuesto; _ok.clave(5):texto:1",
+            RespuestaParaElChip.forma(http(cuerpo)),
+        )
+    }
+
     @Test fun `privacidad lo que regresa no trae valores en su toString`() {
-        val r = sobre(""""emvResponseCode":"Z7","arpc":"$arpc"""")
-        val textos = listOf(RespuestaParaElChip.aprobada(r, autorizacion).toString(), RespuestaParaElChip.rechazada(r).toString())
+        val r = sobre(""""emvResponseCode":"3030","arpc":"$arpc"""")
+        val textos = listOf(RespuestaParaElChip.aprobada(r, autorizacion).toString(), RespuestaParaElChip.rechazada("Z7").toString())
         for (texto in textos) {
             assertTrue(texto, texto.contains("Presente(<oculto>)"))
-            for (valor in listOf("Z7", arpc, autorizacion)) assertFalse(texto.contains(valor))
+            for (valor in listOf("Z7", "3030", arpc, autorizacion)) assertFalse(texto.contains(valor))
         }
     }
 }

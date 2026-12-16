@@ -264,16 +264,18 @@ class LectorChipTest {
         assertNull(lector.soloAntena.value)
     }
 
-    /** Inyecta el reloj: la consulta lo adelanta. Con 500 ms justos todavía vale. */
-    @Test fun `l10 consulta de mas de 500 ms se descarta al regresar y sondea solo la antena sin aviso`() {
+    /** Inyecta el reloj: la consulta lo adelanta. Una lenta no abre el chip, pero si vio una tarjeta lo dice. Con 500 ms justos todavía vale. */
+    @Test fun `l10 consulta de mas de 500 ms sondea solo la antena y solo avisa si habia tarjeta`() {
         for (ocupada in listOf(false, true)) {
             pax.llamadas.clear()
             pax.ranura = { reloj.adelantar(600); ocupada }
             val lector = lector()
             assertTrue(lector.reservarYa(a))
-            assertEquals(AvisoDelLector.Nada, lector.aviso.value)
+            assertEquals("ocupada $ocupada", if (ocupada) AvisoDelLector.RetiraLaAnterior(a) else AvisoDelLector.Nada, lector.aviso.value)
             assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
-            assertEquals("ocupada $ocupada", listOf("chip:ranura") + ANTENA, pax.pasosConChip())
+            lector.alDia()
+            val alFinal = if (ocupada) listOf("chip:ranura") else emptyList() // la del cierre, como en `l9`
+            assertEquals("ocupada $ocupada", listOf("chip:ranura") + ANTENA + alFinal, pax.pasosConChip())
             assertNull("se suelta al terminar de leer", lector.soloAntena.value)
         }
         pax.llamadas.clear()
@@ -1830,6 +1832,87 @@ class LectorChipTest {
         }
     }
 
+    // ───────────── Lo que nadie previó ─────────────
+
+    /** Inyecta el reloj: lanza al regresar `prepararContacto`, fuera de lo que la preparación atiende. La venta siguiente tampoco espera. */
+    @Test fun `l39 una excepcion inesperada en la reserva contesta false y deja el lector colgado a la vista`() {
+        val lanza = AtomicBoolean()
+        pax.alPrepararContacto = { lanza.set(true) }
+        val lector = lector(ahora = { check(!lanza.get()); reloj.ahora() })
+        assertEquals(false, lector.reservarOSigue(a))
+        lanza.set(false)
+        lector.sigueCercado()
+    }
+
+    /** Inyecta el reloj: lanza cuando el guion ya atiende el error del kernel, o sea, fuera de su `try`. */
+    @Test fun `l39b una excepcion inesperada en el guion termina leer con Colgada y deja el lector colgado a la vista`() {
+        pax.ambos = { Gano.ANTENA }
+        for (chip in listOf(true, false)) {
+            val lanza = AtomicBoolean()
+            pax.alLeer = { lanza.set(true); error("sin kernel") }
+            val lector = lector(ahora = { check(!lanza.get()); reloj.ahora() })
+            assertTrue(lector.reservarYa(a, chip))
+            assertEquals("chip $chip", COLGADA, lector.leerOSigue())
+            lanza.set(false)
+            lector.sigueCercado()
+        }
+    }
+
+    /** Inyecta una falla en cada paso que el lector ya atiende: ninguna lo cuelga, y la venta siguiente se reserva. */
+    @Test fun `l39c las fallas que ya se atienden no cuelgan el lector`() {
+        val fallas = listOf<Pair<String, PaxDeMentira.() -> Unit>>(
+            "arranque" to { alIniciar = { error("sin PAX") } },
+            "consulta" to { ranura = { error("sin ranura") } },
+            "contacto" to { alPrepararContacto = { error("sin contacto") } },
+            "cierre del contacto" to { alCerrarIcc = { error("sin cierre") } },
+            "preparar" to { alPreparar = { error("sin kernel") } },
+            "kernel de la antena" to { ambos = { Gano.ANTENA }; alLeer = { error("sin kernel") } },
+            "kernel del chip" to { lecturaDelChip = { error("sin kernel") } },
+        )
+        for ((caso, falla) in fallas) otraVuelta {
+            pax.falla()
+            val lector = lector(arranque = true)
+            assertTrue(caso, lector.reservarYa(a))
+            lector.leerYa()
+            lector.alDia()
+            assertFalse(caso, lector.colgado())
+            assertEquals(caso, true, lector.reservarOSigue(b))
+        }
+    }
+
+    /**
+     * El kernel es uno por proceso y se queda con el último oyente, que trae a su turno. En la otra vuelta cuelga la segunda generación y la
+     * deja regresar tarde: ese turno nunca se suelta, y la respuesta que llega entonces tampoco se queda.
+     */
+    @Test fun `l40 al terminar el guion no quedan en memoria la respuesta del banco ni quien esperaba la lectura`() {
+        for (cuelga in listOf(false, true)) otraVuelta { seCuelga ->
+            var oyente: IEmvTransProcessListener? = null
+            pax.lecturaDelChip = { o -> oyente = o; PIDE_BANCO }
+            val segunda = pax.segunda
+            pax.segunda = { rsp -> if (cuelga) seCuelga(); segunda(rsp) }
+            tarjetaAdentro()
+            val lector = lector(if (cuelga) cortos else sinVigilante)
+            assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+            lector.enElBuzon()
+            lector.dejar(a, APROBADA)
+            if (cuelga) {
+                assertTrue(lector.quedoColgado())
+                regresaTarde.countDown()
+            } else {
+                assertEquals("COMPLETA|OK:TC", lector.textoDe(a))
+            }
+            lector.alDia()
+            assertEquals("cuelga $cuelga: la respuesta llegó a la tarjeta", 1, pax.completadas.size)
+            val turno = campo(oyente!!, "t")!!
+            repeat(2) { vez ->
+                assertNull("cuelga $cuelga, vez $vez: el buzón", (campo(turno, "buzon") as AtomicReference<*>).get())
+                assertNull("cuelga $cuelga, vez $vez: la continuación", campo(turno, "continuacion"))
+                lector.dejar(a, APROBADA) // tarde: no hace nada
+            }
+            if (!cuelga) assertEquals("COMPLETA|OK:TC", lector.textoDe(a))
+        }
+    }
+
     // ───────────── Los tiempos del informe ─────────────
 
     /** Inyecta el reloj: cada llamada lo adelanta un tanto distinto. Una consulta en el buzón y la pegada a la segunda generación. */
@@ -2097,6 +2180,9 @@ class LectorChipTest {
         assertEquals(listOf("preparar 2550", "sondear 30000") + List(ordenes + 1) { "pararSondeo" } + "cerrarPicc", pax.pasos())
         assertTrue(lector.siguienteFolio(b))
     }
+
+    /** Un campo privado de [de], que ni las pruebas ven. */
+    private fun campo(de: Any, nombre: String): Any? = de.javaClass.getDeclaredField(nombre).apply { isAccessible = true }.get(de)
 
     /** Pone un aviso que en la app sólo pone el guion de otro folio: el lector no deja escribirlo desde fuera. */
     private fun LectorPax.ponerAviso(aviso: AvisoDelLector) {

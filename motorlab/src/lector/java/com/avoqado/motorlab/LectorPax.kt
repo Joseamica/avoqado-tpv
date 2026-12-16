@@ -190,7 +190,7 @@ internal data class RelojesDelLector(
     val buzonMs: Long = 120_000,
     /** La pausa entre dos consultas de la ranura. */
     val consultaDeRanuraMs: Long = 100,
-    /** Lo más que puede tardar la consulta de la reserva para que valga. */
+    /** Lo más que puede tardar la consulta de la reserva para que su «vacía» abra el chip. */
     val consultaInicialTopeMs: Long = 500,
     /** Lo más que puede pasar, de regreso a regreso, entre dos veces que se vio la tarjeta adentro para darla por la misma sesión. */
     val ventanaDeContinuidadMs: Long = 500,
@@ -312,7 +312,7 @@ internal class LectorPax(
         val buzon = AtomicReference<RespuestaDelBanco?>(null)
         val llegoBuzon = CountDownLatch(1)
 
-        /** Quien espera en `leer`: se reanuda una sola vez ([entregar]). La pone `leer` antes de pasarle el turno al hilo del lector. */
+        /** Quien espera en `leer`: se reanuda una vez y se olvida ([entregar]). La pone `leer` antes de pasarle el turno al hilo del lector. */
         var continuacion: Continuation<ResultadoDeLectura>? = null
         val entregado = AtomicBoolean()
 
@@ -487,9 +487,13 @@ internal class LectorPax(
             }
         } ?: return false
         hilo.execute {
-            val sigue = prepararElChip(t, importeCentavos)
-            t.tiempos = t.tiempos?.copy(reservaMs = ahoraMs() - desde)
-            lista.complete(sigue)
+            try {
+                val sigue = prepararElChip(t, importeCentavos)
+                t.tiempos = t.tiempos?.copy(reservaMs = ahoraMs() - desde)
+                lista.complete(sigue)
+            } catch (e: Throwable) {
+                colgar(t) // lo que nadie previó: contesta `false` y cerca el lector a la vista; ni ésta ni la siguiente se quedan esperando
+            }
         }
         return try {
             lista.await()
@@ -503,7 +507,7 @@ internal class LectorPax(
      * En el hilo del lector, en una sola tarea: [arrancar] la primera vez, reintenta el cierre del contacto que quedó pendiente (si uno de
      * los dos falla, esta venta va sólo por antena y la ranura ni se consulta), consulta la ranura, prepara el contacto y, si la venta ya
      * no sigue (la detuvieron o la soltaron mientras tanto), cierra lo que preparó y suelta el turno. La reserva siguiente va en este mismo
-     * hilo, así que no empieza hasta que ésta cerró. Nunca lanza. `false` = la venta ya no sigue.
+     * hilo, así que no empieza hasta que ésta cerró. Ninguna falla de la PAX sale de aquí. `false` = la venta ya no sigue.
      */
     private fun prepararElChip(t: Turno, importeCentavos: Long): Boolean {
         fun sigue() = synchronized(candado) { !seColgo && turno === t && !t.detenido && t.folio !in cortados }
@@ -545,20 +549,23 @@ internal class LectorPax(
         return ranuraCerradaAlArrancar
     }
 
-    /** La única consulta de la reserva. Si lanza o tarda de más no se sabe: no está vacía, y tampoco se avisa nada. */
+    /**
+     * La única consulta de la reserva. Con tarjeta se avisa, por más que haya tardado. Si lanza, o si dice «vacía» y tardó de más, no se
+     * sabe: no abre el chip, y tampoco se avisa nada.
+     */
     private fun ranuraVacia(t: Turno): Boolean {
         val t0 = ahoraMs()
         val ocupada = runCatching { consultarLaRanura(t) }.getOrNull()
         val ms = ahoraMs() - t0
         t.tiempos = t.tiempos?.copy(consultaInicialMs = ms)
-        if (ocupada == null || ms > relojes.consultaInicialTopeMs) return false
-        if (ocupada) {
+        if (ocupada == true) {
             synchronized(candado) { t.ranuraConTarjeta = true }
             avisarRanuraOcupada(AvisoDelLector.RetiraLaAnterior(t.folio))
-        } else {
-            quitarElAvisoDeRanura(avisoVigente.value)
+            return false
         }
-        return !ocupada
+        if (ocupada == null || ms > relojes.consultaInicialTopeMs) return false
+        quitarElAvisoDeRanura(avisoVigente.value)
+        return true
     }
 
     private fun consultarLaRanura(t: Turno?): Boolean = nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() }
@@ -623,7 +630,7 @@ internal class LectorPax(
     override fun dejar(folio: AttemptId, respuesta: RespuestaDelBanco) {
         synchronized(candado) {
             val t = turno?.takeIf { it.folio == folio && it.fase != Fase.CERRADO } ?: return
-            if (t.buzon.compareAndSet(null, respuesta)) t.llegoBuzon.countDown()
+            if (t.llegoBuzon.count > 0 && t.buzon.compareAndSet(null, respuesta)) t.llegoBuzon.countDown()
         }
     }
 
@@ -671,9 +678,9 @@ internal class LectorPax(
     }
 
     /**
-     * Algo de la PAX no regresó en su plazo. Sella al turno de esa llamada y al dueño, que puede ser otro (el folio se soltó, o ya cerró y
-     * se consultaba su ranura): quien espera en su `reservar` recibe `false`, y en su `leer`, `Colgada`, salvo que ya se haya entregado. La
-     * evidencia queda sin capturar. No llama a la PAX.
+     * Algo de la PAX no regresó en su plazo, o el hilo del lector lanzó algo que nadie previó. Sella al turno de esa llamada y al dueño,
+     * que puede ser otro (el folio se soltó, o ya cerró y se consultaba su ranura): quien espera en su `reservar` recibe `false`, y en su
+     * `leer`, `Colgada`, salvo que ya se haya entregado. La evidencia queda sin capturar. No llama a la PAX.
      */
     private fun colgar(t: Turno?, vencido: () -> Boolean = { true }) {
         val sellados = synchronized(candado) {
@@ -751,16 +758,33 @@ internal class LectorPax(
             if (sigue) {
                 // El motor deja de esperar (su reloj de lectura o el fin de su `fondo`): igual que detener ese folio.
                 c.invokeOnCancellation { detener(t.folio) }
-                hilo.execute { correr(t, operacion, importeCentavos, espera) }
+                hilo.execute {
+                    try {
+                        correr(t, operacion, importeCentavos, espera)
+                    } catch (e: Throwable) {
+                        colgar(t) // la última guarda, para lo que nadie previó: `leer` sale `Colgada` en vez de esperar para siempre
+                    } finally {
+                        vaciarElBuzon(t)
+                    }
+                }
             } else { // se colgó entre tomar el turno y aquí: [colgar] no vio a quién contestarle
                 c.resume(ResultadoDeLectura.Colgada(Cierre.SIN_ACREDITAR))
             }
         }
     }
 
-    /** Reanuda a quien espera en `leer`, una sola vez. Nunca bajo [candado]: con un despachador directo, aquí mismo corre el motor. */
+    /**
+     * Reanuda a quien espera en `leer`, una sola vez, y lo olvida. Nunca bajo [candado]: con un despachador directo, aquí mismo corre el
+     * motor.
+     */
     private fun entregar(t: Turno, r: ResultadoDeLectura) {
-        if (t.entregado.compareAndSet(false, true)) t.continuacion?.resume(r)
+        if (t.entregado.compareAndSet(false, true)) t.continuacion.also { t.continuacion = null }?.resume(r)
+    }
+
+    /** El kernel se queda con el último oyente, que trae a [t]: la respuesta del banco no vive más que su guion, y [dejar] ya no guarda. */
+    private fun vaciarElBuzon(t: Turno) = synchronized(candado) {
+        t.llegoBuzon.countDown()
+        t.buzon.set(null)
     }
 
     /** Lo que se va sabiendo de un intento; sólo en el hilo del lector. Nunca guarda valores de tags. */
@@ -794,9 +818,9 @@ internal class LectorPax(
     }
 
     /**
-     * En el hilo del lector. Nunca lanza: pase lo que pase, el lector se cierra, el dueño se suelta, el informe sale y `leer` regresa
-     * (la `Leida` de un chip ya se entregó en [leerElChip]; aquí sólo se cierra). Con el lector colgado sólo cierra lo que pueda: ni
-     * entrega, ni captura, ni informa, ni suelta al dueño.
+     * En el hilo del lector. Ninguna falla de la PAX sale de aquí: pase lo que pase, el lector se cierra, el dueño se suelta, el informe
+     * sale y `leer` regresa (la `Leida` de un chip ya se entregó en [leerElChip]; aquí sólo se cierra). Con el lector colgado sólo cierra
+     * lo que pueda: ni entrega, ni captura, ni informa, ni suelta al dueño.
      */
     private fun correr(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long) {
         val h = Hoja()

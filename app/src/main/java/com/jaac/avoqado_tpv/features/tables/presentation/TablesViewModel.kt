@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
@@ -202,6 +203,9 @@ class TablesViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(TablesUiState())
     val uiState: StateFlow<TablesUiState> = _uiState.asStateFlow()
+
+    /** hz:d9cc7052:D2: los minutos del naranja y el rojo, y la hora con que se cuentan. */
+    val tiempoEnMesa: StateFlow<TiempoEnMesa> get() = tablesRepository.tiempoEnMesa
 
     private var socketReloadJob: Job? = null
 

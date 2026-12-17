@@ -1190,7 +1190,12 @@ class TablesRepository @Inject constructor(
             null
         } ?: return null
         return when (fila.status) {
-            SyncIntentEntity.STATUS_ACKED -> SyncIntentAck(id = intentId, status = "ACKED")
+            // Con su resultado guardado (la versión de la cuenta, Codex r2): sin él, «Cuenta movida» conservaba la versión vieja.
+            SyncIntentEntity.STATUS_ACKED -> SyncIntentAck(
+                id = intentId,
+                status = "ACKED",
+                result = fila.resultJson?.let { runCatching { com.google.gson.JsonParser.parseString(it).asJsonObject }.getOrNull() },
+            )
             SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED ->
                 SyncIntentAck(id = intentId, status = "REJECTED", errorCode = fila.errorCode, message = fila.message)
             else -> null

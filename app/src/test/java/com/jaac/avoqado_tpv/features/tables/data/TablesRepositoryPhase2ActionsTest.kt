@@ -264,6 +264,24 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.exceptionOrNull()?.message).contains("paid order")
     }
 
+    /** hz:cf2c4372:D6 (Codex r2): faltaba el ACKED explícito de la cancelación provisional. */
+    @Test
+    fun cancelOrder_sesion_provisional_ack_ACKED_regresa_queued_false() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers {
+            val onAck = secondArg<suspend (SyncIntentEntity, SyncIntentAck) -> Unit>()
+            onAck(
+                SyncIntentEntity(id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.CANCEL_ORDER, payloadJson = "{}"),
+                SyncIntentAck(id = idSlot.captured, status = "ACKED"),
+            )
+        }
+
+        val result = repo.cancelOrder(venueId, "local-uuid-123", isProvisional = true, reason = null)
+
+        assertThat(result.getOrThrow().queued).isFalse()
+    }
+
     @Test
     fun cancelOrder_sesion_provisional_sin_ack_se_ve_como_encolado_NUNCA_error() = runTest {
         coEvery { outbox.replayNow(venueId, any()) } returns Unit

@@ -565,13 +565,14 @@ class TablesRepositoryPhase1ActionsTest {
         coEvery { outbox.leer(venueId, any()) } answers {
             SyncIntentEntity(
                 id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = "{}",
-                status = SyncIntentEntity.STATUS_ACKED,
+                status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"o","version":8}""",
             )
         }
 
         val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
 
         assertThat(result.getOrThrow().queued).isFalse()
+        assertThat(result.getOrThrow().version).isEqualTo(8)
     }
 
     @Test

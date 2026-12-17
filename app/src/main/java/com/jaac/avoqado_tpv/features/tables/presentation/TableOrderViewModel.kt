@@ -260,9 +260,9 @@ class TableOrderViewModel @Inject constructor(
      * D86: el saldo de una cuenta que ESTA terminal abrió sin red (`null` si la sesión no es provisional). Es el único número
      * con el que «Pagar» de una mesa provisional se pinta; en gris trae su razón. Ver [SaldoDeMesaSinRed].
      */
-    /** hz:403fe421:D6 (Codex r11 #3): la última lectura encontró algo de esta cuenta que sigue en la cola. */
-    private val _faltaSubir = MutableStateFlow(false)
-    val faltaSubir: StateFlow<Boolean> = _faltaSubir.asStateFlow()
+    /** hz:403fe421:D6: ver [SaldoDeMesaSinRed.rondaSinSubir], en la última lectura de la cuenta. */
+    private val _rondaSinSubir = MutableStateFlow(false)
+    val rondaSinSubir: StateFlow<Boolean> = _rondaSinSubir.asStateFlow()
 
     private val _saldoSinRed = MutableStateFlow<SaldoSinRed?>(null)
     val saldoSinRed: StateFlow<SaldoSinRed?> = _saldoSinRed.asStateFlow()
@@ -618,9 +618,8 @@ class TableOrderViewModel @Inject constructor(
                     // D1 (Codex D88-D90 r7): algo propio que nació Y subió mientras esta lectura viajaba no está en ella y no lo ve
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
                     // incluido: «Por sincronizar» se queda y se relee sola.
-                    val sinSubir = pendienteAntes ?: pendienteDeLaMesa(vId, session)
-                    _faltaSubir.value = sinSubir != null
-                    val pendiente = sinSubir
+                    _rondaSinSubir.value = hayRondaSinSubir(vId, session)
+                    val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
                     // Por cuenta y por ronda: en las lecturas de arriba la pantalla pudo pasar a otra cuenta (Codex r6 #6 y #7).
@@ -715,6 +714,15 @@ class TableOrderViewModel @Inject constructor(
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [TableOrder] No se pudo revisar la cola de esta cuenta")
         com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
+    }
+
+    private suspend fun hayRondaSinSubir(venueId: String, session: TableSession.Active): Boolean = try {
+        saldoDeMesaSinRed.rondaSinSubir(venueId, session.orderId, listOfNotNull(session.localOrderId))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableOrder] No se pudo revisar si falta subir una ronda")
+        false
     }
 
     private suspend fun rondasQueYaSubieron(venueId: String, session: TableSession.Active): Set<String> {

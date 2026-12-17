@@ -2596,9 +2596,31 @@ class TableOrderViewModelTest {
 
     @Test
     fun D6_tras_reiniciar_la_cuenta_dice_que_falta_subir_una_ronda() = runTest {
-        // Codex r11 #3
-        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns rondaSinSubir("orden-1")
-        assertThat(mesaConDosCafes().faltaSubir.value).isTrue()
+        // Codex r11 #3 y r12 #3: también con un abono en la cola; un abono solo tiene su propio renglón.
+        val ronda = rondaSinSubir("orden-1")
+        val abono = ronda.map { it.copy(id = "abono", type = SyncIntentTypes.PAY_CASH) }
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns abono + ronda
+        val vm = mesaConDosCafes()
+        assertThat(vm.rondaSinSubir.value).isTrue()
+
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns abono
+        vm.loadCheck()
+        assertThat(vm.rondaSinSubir.value).isFalse()
+    }
+
+    @Test
+    fun D6_si_la_apertura_se_confirma_al_revisar_la_cola_el_abono_de_esa_mesa_tambien_espera() = runTest {
+        // Codex r12 #1: el abono va a nombre de la apertura local; su folio se conoce justo después de leer la cola.
+        coEvery { syncOutbox.porSubir(venueId) } coAnswers {
+            coEvery { syncOutbox.aperturasConfirmadasConResultado(venueId, "orden-1") } returns listOf(
+                rondaSinSubir("local-1").single().copy(type = SyncIntentTypes.OPEN_TABLE, resultJson = """{"orderId":"orden-1"}"""),
+            )
+            rondaSinSubir("local-1").map { it.copy(type = SyncIntentTypes.PAY_CASH) }
+        }
+        coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))
+        mesaConDosCafes().cancelOrder("se fueron")
+
+        coVerify(exactly = 1) { repository.cancelOrder(venueId, "orden-1", false, "se fueron", detrasDeLaCola = true) }
     }
 
     @Test

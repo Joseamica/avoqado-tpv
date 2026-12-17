@@ -426,11 +426,18 @@ class SaldoDeMesaSinRed @Inject constructor(
      * debe frenar a ésta (r10 #1, r11 #2).
      */
     suspend fun faltaSubirAlgo(venueId: String, cuentas: List<String>): Boolean {
+        // Primero la cola y luego los ids: si la apertura se confirma en medio, todavía sale en la cola (Codex r12 #1).
+        val porSubir = syncOutbox.porSubir(venueId)
         val ids = cuentas.flatMap { idsDe(venueId, it, emptyList()) }
-        return syncOutbox.porSubir(venueId).any { fila ->
+        return porSubir.any { fila ->
             fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || ids.any { it in fila.payloadJson }
         }
     }
+
+    /** ¿Hay una ronda de la cuenta [orderId] en la cola? Tras reiniciar la app ya no se puede listar, pero se dice (Codex r11 #3, r12 #3). */
+    suspend fun rondaSinSubir(venueId: String, orderId: String, otrosIds: List<String>): Boolean =
+        vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
+            .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

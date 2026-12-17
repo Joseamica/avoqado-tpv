@@ -116,6 +116,10 @@ interface SyncIntentDao {
     @Query("SELECT MAX(seq) FROM sync_intents WHERE venue_id = :venueId")
     suspend fun ultimaSecuencia(venueId: String): Long?
 
+    /** hz:403fe421:D5: cuántas aperturas se han confirmado. Sólo sube: las filas confirmadas no se borran. */
+    @Query("SELECT COUNT(*) FROM sync_intents WHERE venue_id = :venueId AND type = 'OPEN_TABLE' AND status = 'ACKED'")
+    suspend fun aperturasConfirmadas(venueId: String): Int
+
     /** D86: aperturas (OPEN_TABLE) ya confirmadas cuyo payload menciona [texto] — el id local de una cuenta abierta sin red. */
     @Query(
         "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'OPEN_TABLE' AND status = 'ACKED' " +

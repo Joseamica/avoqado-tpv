@@ -114,6 +114,7 @@ fun TableOrderScreen(
     val pendingLines by viewModel.pendingLines.collectAsStateWithLifecycle()
     val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
     val queuedLines by viewModel.queuedLines.collectAsStateWithLifecycle()
+    val faltaSubir by viewModel.faltaSubir.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val readOnly by viewModel.readOnly.collectAsStateWithLifecycle()
@@ -291,6 +292,7 @@ fun TableOrderScreen(
         lockOwnerName = lockOwnerName,
         saldoSinRed = saldoSinRed,
         efectivoPorConfirmar = efectivoPorConfirmar,
+        faltaSubir = faltaSubir,
         cuentaAparte = cuentaAparte,
         abriendoCuentaAparte = abriendoCuentaAparte,
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
@@ -496,6 +498,8 @@ private fun TableOrderScreenContent(
     lockOwnerName: String?,
     /** D86: saldo de una mesa que esta terminal abrió sin red (`null` si no es provisional). */
     saldoSinRed: SaldoSinRed? = null,
+    /** Ver [TableOrderViewModel.faltaSubir]. */
+    faltaSubir: Boolean = false,
     /** hz:80ad6cb1:D2 (paso B): ver [TableOrderViewModel.efectivoPorConfirmar]. */
     efectivoPorConfirmar: BigDecimal = BigDecimal.ZERO,
     /** D16: la ronda de esta terminal que cayó en una cuenta aparte de la mesa (`null` si no hay). */
@@ -529,8 +533,13 @@ private fun TableOrderScreenContent(
     // D86: una mesa abierta sin red en ESTA terminal se cobra con su saldo sin red (rondas propias menos efectivo propio).
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
     val regaladaCompleta = !session.isProvisional && check?.regaladaCompleta() == true
-    // hz:403fe421:D5: la app se reinició con la mesa abierta sin red: hay rondas en la cola que aquí ya no se pueden listar.
-    val mandadoSinVer = session.isProvisional && queuedLines.isEmpty() && (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
+    // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.
+    // En una cuenta que ya existe, el efectivo sin subir tiene su propio renglón (Codex r11 #3).
+    val mandadoSinVer = queuedLines.isEmpty() && !isSending && if (session.isProvisional) {
+        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
+    } else {
+        faltaSubir && efectivoPorConfirmar.signum() == 0
+    }
     val motivoSinPagar = if (session.isProvisional && (queuedLines.isNotEmpty() || mandadoSinVer)) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
     } else {
@@ -677,6 +686,12 @@ private fun TableOrderScreenContent(
                         }
                     }
 
+                    if (mandadoSinVer && (rounds.isNotEmpty() || pendingLines.isNotEmpty())) {
+                        item(key = "mandado-sin-ver") {
+                            Text(MANDADO_SIN_VER, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
                     if (rounds.isNotEmpty()) {
                         rounds.forEachIndexed { index, round ->
                             item(key = "round-header-${round.sentAt}-$index") {
@@ -723,6 +738,8 @@ private fun SectionHeader(text: String) {
     )
 }
 
+private const val MANDADO_SIN_VER = "Lo que ya enviaste de esta mesa está guardado en la terminal. Lo verás aquí al volver la conexión."
+
 @Composable
 private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean, mandadoSinVer: Boolean = false) {
     Column(
@@ -733,7 +750,7 @@ private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean, mandad
     ) {
         Text(
             text = if (mandadoSinVer) {
-                "Lo que ya enviaste de esta mesa está guardado en la terminal. Lo verás aquí al volver la conexión."
+                MANDADO_SIN_VER
             } else {
                 "Todavía no hay nada en esta cuenta."
             },

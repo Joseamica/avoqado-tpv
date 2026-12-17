@@ -260,6 +260,10 @@ class TableOrderViewModel @Inject constructor(
      * D86: el saldo de una cuenta que ESTA terminal abrió sin red (`null` si la sesión no es provisional). Es el único número
      * con el que «Pagar» de una mesa provisional se pinta; en gris trae su razón. Ver [SaldoDeMesaSinRed].
      */
+    /** hz:403fe421:D6 (Codex r11 #3): la última lectura encontró algo de esta cuenta que sigue en la cola. */
+    private val _faltaSubir = MutableStateFlow(false)
+    val faltaSubir: StateFlow<Boolean> = _faltaSubir.asStateFlow()
+
     private val _saldoSinRed = MutableStateFlow<SaldoSinRed?>(null)
     val saldoSinRed: StateFlow<SaldoSinRed?> = _saldoSinRed.asStateFlow()
 
@@ -614,7 +618,9 @@ class TableOrderViewModel @Inject constructor(
                     // D1 (Codex D88-D90 r7): algo propio que nació Y subió mientras esta lectura viajaba no está en ella y no lo ve
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
                     // incluido: «Por sincronizar» se queda y se relee sola.
-                    val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
+                    val sinSubir = pendienteAntes ?: pendienteDeLaMesa(vId, session)
+                    _faltaSubir.value = sinSubir != null
+                    val pendiente = sinSubir
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
                     // Por cuenta y por ronda: en las lecturas de arriba la pantalla pudo pasar a otra cuenta (Codex r6 #6 y #7).
@@ -1229,12 +1235,12 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * ¿Cancelar o fusionar va detrás de lo que esta terminal no ha subido? Primero intenta subirlo. Por la ruta directa le ganaba a la
-     * ronda o al abono y los dejaba fuera (hz:403fe421:D6, Codex r7 #6). No se fija de qué cuenta es: con la apertura sin confirmar o la cuenta
-     * movida de mesa no hay cómo saberlo (Codex r9 #1), y con todo arriba, que es lo normal, va directo.
+     * ronda o al abono y los dejaba fuera (hz:403fe421:D6, Codex r7 #6). Qué cuenta: [SaldoDeMesaSinRed.faltaSubirAlgo]. Con todo arriba,
+     * que es lo normal, va directo.
      */
-    private suspend fun vaDetrasDeLaCola(venueId: String): Boolean {
+    private suspend fun vaDetrasDeLaCola(venueId: String, vararg cuentas: String): Boolean {
         suspend fun falta() = try {
-            saldoDeMesaSinRed.faltaSubirAlgo(venueId)
+            saldoDeMesaSinRed.faltaSubirAlgo(venueId, cuentas.asList())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1270,7 +1276,7 @@ class TableOrderViewModel @Inject constructor(
 
         _isMerging.value = true
         viewModelScope.launch {
-            val detras = vaDetrasDeLaCola(vId)
+            val detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
             repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isMerging.value = false
@@ -1318,7 +1324,7 @@ class TableOrderViewModel @Inject constructor(
 
         _isCancelling.value = true
         viewModelScope.launch {
-            val detras = !session.isProvisional && vaDetrasDeLaCola(vId)
+            val detras = !session.isProvisional && vaDetrasDeLaCola(vId, session.orderId)
             repository.cancelOrder(vId, session.orderId, session.isProvisional, reason, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isCancelling.value = false

@@ -268,10 +268,7 @@ class TablesViewModel @Inject constructor(
                     refreshQuarantineCount(venueId)
                     val antes = _uiState.value.tables.sinSubir()
                     pintarCuentasSinSubir(venueId)
-                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) {
-                        planoPintado = cargasDelPlano + 1 // un plano pedido antes de que subiera ya no sirve: la dejaría «Libre» (Codex r10 #2)
-                        loadTables(silent = true)
-                    }
+                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) loadTables(silent = true)
                 }
             }
         }
@@ -287,23 +284,28 @@ class TablesViewModel @Inject constructor(
 
     /** hz:403fe421:D5: pone al día, sobre el plano que se ve, las cuentas que esta terminal abrió sin red. */
     private suspend fun pintarCuentasSinSubir(venueId: String) = pintando.withLock {
-        val mesas = conLaCola(venueId, _uiState.value.tables)
-        _uiState.update { it.copy(tables = mesas) }
-    }
-
-    /** [mesas] con lo que dice la cola AHORA: las que siguen sin subir, y las que ya subieron con su id real. */
-    private suspend fun conLaCola(venueId: String, mesas: List<DiningTable>): List<DiningTable> {
-        val cuentas = cuentasSinSubir(venueId) ?: return mesas
-        val yaNoEstan = mesas.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
+        val cuentas = cuentasSinSubir(venueId) ?: return@withLock
+        val yaNoEstan = _uiState.value.tables.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
+        // Las que ya subieron se quedan con su id real hasta que llegue un plano que las traiga.
         val confirmadas = try {
             yaNoEstan.mapNotNull { id -> saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { id to it } }.toMap()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para el plano")
-            return mesas
+            return@withLock
         }
-        return mesas.conCuentasSinSubir(cuentas, confirmadas)
+        _uiState.update { it.copy(tables = it.tables.conCuentasSinSubir(cuentas, confirmadas)) }
+    }
+
+    /** Ver [SaldoDeMesaSinRed.aperturasSubidas]. `null` = no se pudo leer. */
+    private suspend fun aperturasSubidas(venueId: String): Int? = try {
+        saldoDeMesaSinRed.aperturasSubidas(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo contar las aperturas que ya subieron")
+        null
     }
 
     /** `null` = la cola no se pudo leer: se queda lo que ya se veía. */
@@ -457,8 +459,7 @@ class TablesViewModel @Inject constructor(
             // solo al abrir la pantalla.
             refreshQuarantineCount(venueId)
 
-            // Antes de pedir el plano: si una sube mientras viaja la respuesta, la mesa nunca se ve libre.
-            val sinSubir = cuentasSinSubir(venueId)
+            val subidasAlPedir = aperturasSubidas(venueId)
             val miCarga = ++cargasDelPlano // sin suspensión entre este número y la petición: siguen el mismo orden
             val fallosAlPedir = fallosPintados
             // hz:518a5782:D8 (PAX, 8-dic): la decoración del plano se pide a la vez que la lista, no después. Con el SERVIDOR colgado
@@ -473,9 +474,14 @@ class TablesViewModel @Inject constructor(
             tablesResult.fold(
                 onSuccess = { delServidor -> pintando.withLock {
                     if (miCarga < planoPintado) return@launch // otra más nueva pintó mientras se esperaba el turno
-                    // La cola pudo cambiar mientras viajaba (otra apertura, un acuse, un rechazo): se cruza antes de pintar, no después
-                    // (hz:403fe421:D5, Codex r1 #1 y #2, r9 #2).
-                    val tables = conLaCola(venueId, delServidor.conCuentasSinSubir(sinSubir ?: _uiState.value.tables.cuentasSinSubir()))
+                    // Se cruza con la cola de AHORA antes de pintar. Y si una mesa subió después de pedir este plano, aquí faltaría y en la
+                    // cola ya no está: la dejaría «Libre», así que se pide otro (hz:403fe421:D5, Codex r1 #1, r9 #2, r10 #2, r11 #1).
+                    // Primero la cola y luego la cuenta: la que suba en medio todavía sale en la cola.
+                    val tables = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: _uiState.value.tables.cuentasSinSubir())
+                    if (aperturasSubidas(venueId) != subidasAlPedir) {
+                        loadTables(silent = true)
+                        return@launch
+                    }
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un

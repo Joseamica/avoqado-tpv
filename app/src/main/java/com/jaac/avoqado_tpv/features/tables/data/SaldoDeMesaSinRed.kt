@@ -360,6 +360,9 @@ class SaldoDeMesaSinRed @Inject constructor(
             cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
         }
 
+    /** hz:403fe421:D5: cuántas mesas abiertas sin red ya subieron. Si cambió mientras viajaba un plano, ese plano se pidió antes. */
+    suspend fun aperturasSubidas(venueId: String): Int = syncOutbox.aperturasConfirmadas(venueId)
+
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
         saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta), libreta.rondasDe(cuenta))
 
@@ -417,8 +420,17 @@ class SaldoDeMesaSinRed @Inject constructor(
         }
     }
 
-    /** ¿Esta terminal tiene algo sin subir, de la mesa que sea? Un abono cuenta igual que una ronda (Codex r10 #1). */
-    suspend fun faltaSubirAlgo(venueId: String): Boolean = syncOutbox.porSubir(venueId).isNotEmpty()
+    /**
+     * ¿Cancelar o fusionar [cuentas] le ganaría a algo sin subir? Las rondas y aperturas cuentan sean de la mesa que sean: sin el acuse
+     * no se sabe de qué cuenta son (Codex r9 #1). Lo demás (un abono), sólo si es de ellas: el de otra mesa, detenido por su caja, no
+     * debe frenar a ésta (r10 #1, r11 #2).
+     */
+    suspend fun faltaSubirAlgo(venueId: String, cuentas: List<String>): Boolean {
+        val ids = cuentas.flatMap { idsDe(venueId, it, emptyList()) }
+        return syncOutbox.porSubir(venueId).any { fila ->
+            fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || ids.any { it in fila.payloadJson }
+        }
+    }
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

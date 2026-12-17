@@ -63,12 +63,13 @@ class MoverMesaConTopeRoomTest {
         val movida = repo.moveOrder(VENUE, "O1", isProvisional = false, targetTableId = "mesa-9").getOrThrow()
 
         assertThat(movida.queued).isTrue()
+        assertThat(llaves).hasSize(1) // el tope cortó un envío que sí salió, no uno que nunca llegó a la red
         val pendiente = db.syncIntentDao().pendingBatchForVenue(VENUE, 50).single()
 
         colgado = false
         outbox.replayNow(VENUE) // si el candado de la cola siguiera tomado por el envío cortado, esto no regresaría
 
-        assertThat(llaves.toSet()).containsExactly(pendiente.id)
+        assertThat(llaves).containsExactly(pendiente.id, pendiente.id)
         val confirmada = db.syncIntentDao().leer(VENUE, pendiente.id)
         assertThat(confirmada?.status).isEqualTo(SyncIntentEntity.STATUS_ACKED)
         assertThat(confirmada?.resultJson).contains("8")

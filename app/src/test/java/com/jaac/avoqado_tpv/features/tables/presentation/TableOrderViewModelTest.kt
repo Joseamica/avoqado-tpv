@@ -1113,6 +1113,23 @@ class TableOrderViewModelTest {
         assertThat(viewModel.error.value).isNull()
     }
 
+    /** hz:cf2c4372:D6 (Codex r3): el acuse leído tarde de la cola trae la versión 8; si otra caja ya la dejó en 9, se queda 9. */
+    @Test
+    fun moveOrder_con_un_acuse_de_version_vieja_no_regresa_la_version_de_la_sesion() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", orderId = "orden-1", version = 3))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } coAnswers {
+            tableSession.updateVersion(9) // mientras esperaba, otra caja cambió la cuenta
+            Result.success(TablesRepository.MoveOutcome(queued = false, targetTableId = "mesa-9", version = 8))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.moveOrder(DiningTable(id = "mesa-9", number = "9", status = "AVAILABLE"))
+
+        assertThat(tableSession.current()!!.version).isEqualTo(9)
+        assertThat(tableSession.current()!!.tableId).isEqualTo("mesa-9")
+    }
+
     @Test
     fun mover_la_mesa_mientras_llega_el_id_real_no_regresa_la_cuenta_al_id_local_ni_vacia_el_carrito() = runTest {
         // Codex r2: moveOrder escribía encima la copia de la sesión de ANTES de esperar al servidor. Si el ack de

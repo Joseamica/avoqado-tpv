@@ -218,6 +218,8 @@ data class ItemDto(
     // R76: precio por renglón en PESOS, opcional (un SERVIDOR viejo no lo manda). Llega crudo: un valor raro no tumba la lista.
     @SerializedName("unitPrice") val unitPrice: JsonElement? = null,
     @SerializedName("total") val total: JsonElement? = null,
+    /** Sólo en un paquete de clases (opcional: un SERVIDOR viejo no lo manda). */
+    @SerializedName("creditPackId") val creditPackId: String? = null,
 )
 
 data class ModifierDto(@SerializedName("name") val name: String?, @SerializedName("quantity") val quantity: Int?)

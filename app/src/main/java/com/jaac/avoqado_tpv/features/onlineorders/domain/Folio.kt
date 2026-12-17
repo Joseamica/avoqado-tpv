@@ -21,6 +21,8 @@ data class FolioProducto(
     /** R76: precio por pieza y total del renglón en pesos; null si el SERVIDOR no los manda. */
     val precioUnitario: BigDecimal? = null,
     val total: BigDecimal? = null,
+    /** Un paquete de clases: se cobra y se ve en el folio, pero la cocina no lo prepara (hz:3a184f5b:D7). */
+    val esPaquete: Boolean = false,
 ) : java.io.Serializable {
     /** Lo que se pinta a la derecha del renglón: su total, o la pieza por la cantidad; null si no hay precio. */
     val precioDelRenglon: BigDecimal?

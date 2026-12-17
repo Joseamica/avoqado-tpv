@@ -24,7 +24,7 @@ enum class ResultadoDeComanda {
     /** Salió el papel (y se pidió confirmarla). */
     IMPRESA,
 
-    /** Otra caja ganó el reclamo, o no se pudo reclamar (sin red, error): aquí no se imprime. */
+    /** Otra caja ganó el reclamo, no se pudo reclamar (sin red, error) o no hay nada que preparar (D7): aquí no se imprime. */
     OTRA_CAJA,
 
     /** Aquí no salió: sin impresora o la impresora falló. */
@@ -79,6 +79,9 @@ class ComandaDeApoyo internal constructor(
         edadMaximaDelReclamo: Long? = null,
     ): ResultadoDeComanda = withContext(NonCancellable + hilo) {
         if (!impresora.isPrinterAvailable()) return@withContext ResultadoDeComanda.NO_SALIO
+        // hz:3a184f5b:D7: un folio de puros paquetes de clases no tiene comanda; ni se reclama.
+        val renglones = folio.renglonesDeCocina()
+        if (renglones.isEmpty()) return@withContext ResultadoDeComanda.OTRA_CAJA
         // Ruling 50: la edad se cuenta desde ANTES de pedir el reclamo (el SERVIDOR lo concede después): nunca se queda corta.
         val pedidoEn = monotonico()
         val sigueVigente: (() -> Boolean)? = edadMaximaDelReclamo?.let { maxima -> { monotonico() - pedidoEn < maxima } }
@@ -87,7 +90,7 @@ class ComandaDeApoyo internal constructor(
         val papel = try {
             impresora.printKitchenTicket(
                 orderNumber = folio.orderNumber,
-                orderItems = folio.renglonesDeCocina(),
+                orderItems = renglones,
                 cliente = folio.nombre,
                 notaDelPedido = folio.nota,
                 esComandaDeFolio = true,
@@ -117,8 +120,11 @@ class ComandaDeApoyo internal constructor(
     }
 }
 
-/** La impresora sólo sabe de renglones de cuenta: sin precios (la cocina no los necesita) y con las extras como modificadores. */
-private fun ComandaDeFolio.renglonesDeCocina(): List<OrderItem> = renglones.mapIndexed { i, r ->
+/**
+ * La impresora sólo sabe de renglones de cuenta: sin precios (la cocina no los necesita) y con las extras como modificadores.
+ * Un paquete de clases no se prepara: no va (hz:3a184f5b:D7).
+ */
+private fun ComandaDeFolio.renglonesDeCocina(): List<OrderItem> = renglones.filterNot { it.esPaquete }.mapIndexed { i, r ->
     OrderItem(
         id = "$orderId-$i",
         orderId = orderId,

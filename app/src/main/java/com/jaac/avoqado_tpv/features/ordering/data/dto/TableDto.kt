@@ -71,7 +71,8 @@ data class OrderItemDetailDto(
     @SerializedName("kitchenStatus") val kitchenStatus: String? = null,  // ✅ NULLABLE: Backend doesn't have this field in OrderItem schema
     @SerializedName("createdAt") val createdAt: String,
     @SerializedName("sentToKitchenAt") val sentToKitchenAt: String?,
-    @SerializedName("externalId") val externalId: String? = null  // D23: llave con que la TPV dio de alta el renglón
+    @SerializedName("externalId") val externalId: String? = null,  // D23: llave con que la TPV dio de alta el renglón
+    @SerializedName("creditPackId") val creditPackId: String? = null  // hz:3a184f5b:D7: con valor, es un paquete de clases
 )
 
 /**

@@ -235,6 +235,27 @@ class FoliosRepositoryTest {
         }
     }
 
+    /** hz:3a184f5b:D7: el renglón de un paquete de clases se reconoce por `creditPackId`; sin él (o null), es un producto. */
+    @Test
+    fun `el paquete de clases se reconoce por su creditPackId`() = runTest {
+        server.enqueue(
+            json(
+                """
+                {"success":true,"data":{"showTile":true,"counts":{"toPay":1,"toDeliver":0},"toDeliver":[],
+                  "toPay":[{"orderId":"cord1","orderNumber":"W7K3P","total":134,"remaining":134,"items":[
+                    {"name":"5 clases","quantity":1,"creditPackId":"pack-1"},
+                    {"name":"Latte","quantity":1,"creditPackId":null},
+                    {"name":"Galleta","quantity":1}
+                  ]}]}}
+                """.trimIndent(),
+            ),
+        )
+
+        val renglones = repo.listar("v1", puedeCobrar = false).getOrThrow().porPagar.single().productos
+
+        assertThat(renglones.map { it.esPaquete }).containsExactly(true, false, false).inOrder()
+    }
+
     @Test
     fun `aceptar manda un cuerpo vacio y cancelar usa la cuenta`() = runTest {
         server.enqueue(json("""{"success":true,"data":{}}"""))

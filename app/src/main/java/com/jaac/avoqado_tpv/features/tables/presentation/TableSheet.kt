@@ -271,12 +271,12 @@ private fun OccupiedTableContent(
             // hz:403fe421:D7: el folio cede el espacio; sin esto, $1,234.00 salía «$1234.0» y abajo «0» en la N86.
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Cuenta ${order.orderNumber}".trim(),
+                    text = if (order.sinSubir) order.name.orEmpty() else "Cuenta ${order.orderNumber}".trim(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "${order.itemCount} producto${if (order.itemCount == 1) "" else "s"}",
+                    text = order.productosDisplay,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -410,7 +410,7 @@ private fun CheckRow(cuenta: OpenCheckSummary, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${cuenta.itemCount} producto${if (cuenta.itemCount == 1) "" else "s"}" +
+                    text = cuenta.productosDisplay +
                         (cuenta.waiterName?.takeIf { it.isNotBlank() }?.let { " · Atiende: $it" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -237,4 +237,27 @@ class SaldoDeMesaSinRedTest {
         assertThat(saldo.cambiosDeLaCola("v").toList()).isEmpty()
         assertThat(saldo.cambiosDeLaCola("v", conLaDeAhora = true).toList()).hasSize(1)
     }
+
+    @Test
+    fun el_acuse_de_la_apertura_que_llega_entre_dos_lecturas_no_esconde_la_ronda() = runTest {
+        // Codex r14 #1 (hz:403fe421:D6): vale para el aviso de «Ver cuenta» y para «Pagar».
+        val apertura = apertura()
+        val ronda = ronda("r1")
+        suspend fun conAcuseEnMedio(pregunta: suspend (SaldoDeMesaSinRed) -> Boolean): Boolean {
+            var confirmada = false
+            val cola = mockk<SyncOutbox>(relaxed = true)
+            coEvery { cola.vivasQueMencionan(any(), any()) } returns emptyList()
+            coEvery { cola.vivasQueMencionan("v", cuenta) } returns listOf(ronda)
+            coEvery { cola.vivasQueMencionan("v", "localOrderId") } answers {
+                (if (confirmada) listOf(ronda) else listOf(apertura, ronda)).also { confirmada = true }
+            }
+            coEvery { cola.aperturasConfirmadasConResultado("v", "orden-1") } answers {
+                val acuse = apertura.copy(status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"orden-1"}""")
+                (if (confirmada) listOf(acuse) else emptyList()).also { confirmada = true }
+            }
+            return pregunta(SaldoDeMesaSinRed(cola))
+        }
+        assertThat(conAcuseEnMedio { it.rondaSinSubir("v", "orden-1", emptyList(), "m1", null) }).isTrue()
+        assertThat(conAcuseEnMedio { it.pendienteDeSubir("v", "orden-1", mesa = "m1") != null }).isTrue()
+    }
 }

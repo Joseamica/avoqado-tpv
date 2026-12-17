@@ -14,9 +14,14 @@ import com.jaac.avoqado_tpv.features.tables.data.conCuentasSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
+import com.jaac.avoqado_tpv.features.tables.data.Traslado
+import com.jaac.avoqado_tpv.features.tables.data.conAbiertasConRed
+import com.jaac.avoqado_tpv.features.tables.data.conTraslados
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
@@ -96,11 +101,19 @@ fun tableDisplayStatus(rawStatus: String): TableDisplayStatus = when (rawStatus)
  * siguen cayendo en [TableDisplayStatus.NEEDS_ATTENTION] como antes).
  */
 fun DiningTable.displayStatus(): TableDisplayStatus = when {
-    hasOpenCheck -> TableDisplayStatus.OCCUPIED
+    hasOpenCheck || enTraslado -> TableDisplayStatus.OCCUPIED
     isReserved -> TableDisplayStatus.RESERVED
     else -> tableDisplayStatus(status).let { raw ->
         if (raw == TableDisplayStatus.OCCUPIED) TableDisplayStatus.FREE else raw
     }
+}
+
+/**
+ * hz:ad478f92:D3: lo que dice una mesa de la que esta terminal sacó una cuenta sin que el SERVIDOR lo confirme: «Moviéndose a Mesa 2…»,
+ * o «Actualizando mesas…» si ya subió o se rechazó y falta el plano. `null` = no tiene.
+ */
+fun DiningTable.avisoDeTraslado(): String? = saliendo?.firstOrNull()?.let {
+    if (it.actualizando) "Actualizando mesas…" else "Moviéndose a ${etiquetaDeMesa(it.destinoNumero)}…"
 }
 
 /** Agrupación de mesas por área, para la lista y el filtro. */
@@ -268,7 +281,11 @@ class TablesViewModel @Inject constructor(
                     refreshQuarantineCount(venueId)
                     val antes = _uiState.value.tables.sinSubir()
                     pintarCuentasSinSubir(venueId)
-                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) loadTables(silent = true)
+                    // Una mesa que ya no está en la cola subió o se rechazó: el plano del SERVIDOR vuelve a mandar. (Un traslado pide
+                    // su plano solo: [pintarConTraslados].)
+                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) {
+                        loadTables(silent = true)
+                    }
                 }
             }
         }
@@ -282,10 +299,47 @@ class TablesViewModel @Inject constructor(
     /** De uno en uno: lo que se leyó de la cola se pinta antes de que otro vuelva a leerla. */
     private val pintando = Mutex()
 
-    /** hz:403fe421:D5: pone al día, sobre el plano que se ve, las cuentas que esta terminal abrió sin red. */
+    /** hz:ad478f92:D3: el plano que se ve, SIN los traslados (SERVIDOR + lo abierto sin red). Lo que se ve = esto con [pintarConTraslados]. */
+    private var sinTraslados: List<DiningTable> = emptyList()
+
+    /** hz:ad478f92:D3: los traslados de la cola que se pintaron la última vez. */
+    private var trasladosPintados: List<Traslado> = emptyList()
+
+    /**
+     * hz:ad478f92:D3 (Codex Astra): traslados que ya salieron de la cola (subieron o se rechazaron) → [cargasDelPlano] cuando se vio.
+     * Salir de la cola no dice que la mesa de origen esté libre: se siguen pintando («Actualizando…») hasta que pinte un plano pedido
+     * DESPUÉS. Si esa lectura falla, se quedan, y el latido vuelve a pedir.
+     */
+    private var enEspera: Map<String, Pair<Traslado, Long>> = emptyMap()
+
+    /**
+     * hz:ad478f92:D3 (recorrido en la PAX, 17-dic): cuentas que esta terminal abrió CON red (cuenta → mesa, la cuenta y [cargasDelPlano] al
+     * abrirla). Si al volver al plano no hay red, se ve el último guardado, de antes: sin esto la mesa salía libre y moverla sin red no
+     * protegía la mesa de donde salió. Se quedan hasta que pinte un plano pedido DESPUÉS ([conAbiertasConRed]).
+     */
+    private var abiertasConRed: Map<String, Triple<String, OpenCheckSummary, Long>> = emptyMap()
+
+    /** hz:ad478f92:D3: [base] con los traslados de la cola ([cola]; `null` = no se pudo leer: los de antes) y los que esperan plano. */
+    private fun pintarConTraslados(planoBase: List<DiningTable>, cola: List<Traslado>?): List<DiningTable> {
+        val base = planoBase.conAbiertasConRed(abiertasConRed.values.map { (mesa, cuenta, _) -> mesa to cuenta })
+        val pendientes = cola ?: trasladosPintados
+        val ahora = pendientes.associateBy { it.clave }
+        // Salió un movimiento de la cola (subió o se rechazó), aunque a esa cuenta le quede otro: sus mesas esperan plano (Codex B r1 H1).
+        val salieron = trasladosPintados.filter { antes -> ahora[antes.clave]?.hacia?.take(antes.hacia.size) != antes.hacia }
+        enEspera = enEspera + salieron.associate { t ->
+            t.clave to (t.copy(hacia = enEspera[t.clave]?.first?.hacia.orEmpty() + t.hacia, actualizando = true) to cargasDelPlano)
+        }
+        trasladosPintados = pendientes
+        sinTraslados = base
+        // Lo note el aviso de la cola o una carga del plano, se pide el plano que diga cómo quedó.
+        if (salieron.isNotEmpty()) loadTables(silent = true)
+        return base.conTraslados(enEspera.values.map { it.first } + pendientes)
+    }
+
+    /** hz:403fe421:D5: pone al día, sobre el último plano (sin traslados, hz:ad478f92:D3), las cuentas que esta terminal abrió sin red. */
     private suspend fun pintarCuentasSinSubir(venueId: String) = pintando.withLock {
         val cuentas = cuentasSinSubir(venueId) ?: return@withLock
-        val yaNoEstan = _uiState.value.tables.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
+        val yaNoEstan = sinTraslados.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
         // Las que ya subieron se quedan con su id real hasta que llegue un plano que las traiga.
         val confirmadas = try {
             yaNoEstan.mapNotNull { id -> saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { id to it } }.toMap()
@@ -295,7 +349,18 @@ class TablesViewModel @Inject constructor(
             Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para el plano")
             return@withLock
         }
-        _uiState.update { it.copy(tables = it.tables.conCuentasSinSubir(cuentas, confirmadas)) }
+        val tables = pintarConTraslados(sinTraslados.conCuentasSinSubir(cuentas, confirmadas), trasladosSinSubir(venueId))
+        _uiState.update { it.copy(tables = tables) }
+    }
+
+    /** hz:ad478f92:D3: ver [SaldoDeMesaSinRed.trasladosSinSubir]. `null` = la cola no se pudo leer. */
+    private suspend fun trasladosSinSubir(venueId: String): List<Traslado>? = try {
+        saldoDeMesaSinRed.trasladosSinSubir(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudieron leer los movimientos de mesa sin subir")
+        null
     }
 
     /** Ver [SaldoDeMesaSinRed.aperturasSubidas]. `null` = no se pudo leer. */
@@ -477,12 +542,17 @@ class TablesViewModel @Inject constructor(
                     // Se cruza con la cola de AHORA antes de pintar. Y si una mesa subió después de pedir este plano, aquí faltaría y en la
                     // cola ya no está: la dejaría «Libre», así que se pide otro (hz:403fe421:D5, Codex r1 #1, r9 #2, r10 #2, r11 #1).
                     // Primero la cola y luego la cuenta: la que suba en medio todavía sale en la cola.
-                    val tables = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: _uiState.value.tables.cuentasSinSubir())
+                    val traslados = trasladosSinSubir(venueId)
+                    val base = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: sinTraslados.cuentasSinSubir())
                     if (aperturasSubidas(venueId) != subidasAlPedir) {
                         loadTables(silent = true)
                         return@launch
                     }
                     planoPintado = miCarga
+                    // hz:ad478f92:D3: los traslados que salieron de la cola antes de pedir este plano ya vienen en él.
+                    enEspera = enEspera.filterValues { (_, cuando) -> cuando >= miCarga }
+                    abiertasConRed = abiertasConRed.filterValues { (_, _, cuando) -> cuando >= miCarga }
+                    val tables = pintarConTraslados(base, traslados)
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
                     // cruce nuevo en cada ronda (Codex r1–r5). Si las paredes fallan se conserva el dibujo de antes.
@@ -613,6 +683,13 @@ class TablesViewModel @Inject constructor(
             _openTableError.value = null
             tablesRepository.openTable(venueId, table.id, covers).fold(
                 onSuccess = { outcome ->
+                    if (!outcome.isProvisional) {
+                        // hz:ad478f92:D3: el plano que se ve es de antes de abrirla; si al volver no hay red, que no salga libre. Desde
+                        // ya, sin esperar otro plano, y aunque el mesero ya esté en otra cuenta: ésta ya existe (Codex B r1 H3).
+                        val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
+                        abiertasConRed = abiertasConRed + (outcome.orderId to Triple(table.id, cuenta, cargasDelPlano))
+                        pintando.withLock { _uiState.update { it.copy(tables = pintarConTraslados(sinTraslados, null)) } }
+                    }
                     if (tableSession.epoch != epocaAlTocar) {
                         _isOpeningTable.value = false
                         return@fold
@@ -702,6 +779,12 @@ class TablesViewModel @Inject constructor(
             ),
         )
         onReady()
+    }
+
+    /** hz:ad478f92:D3: desde la mesa de donde salió, la MISMA cuenta en la mesa a donde se movió (Codex Astra: un solo folio). */
+    fun verCuentaTrasladada(saliendo: CuentaSaliendo, onReady: () -> Unit) {
+        val destino = _uiState.value.tables.firstOrNull { it.id == saliendo.destinoId } ?: return
+        viewExistingCheck(destino, saliendo.cuenta, onReady)
     }
 
     // hz:d9cc7052:D2 — «Cobrar $X» desde la ventana de la mesa

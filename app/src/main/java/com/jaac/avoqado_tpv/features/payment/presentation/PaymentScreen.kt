@@ -98,6 +98,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 // 👤 Customer search imports (for email receipt dialog)
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
+import com.jaac.avoqado_tpv.features.ordering.domain.paraCocina
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -963,7 +964,8 @@ fun PaymentScreen(
                                 flowOrigin = effectiveOrigin,
                                 newOrderLabel = newOrderLabel,
                                 // 🧾 R78: la comanda de un folio la imprime el apoyo automático (P4); aquí saldría una segunda.
-                                mostrarComanda = folio == null,
+                                // hz:3a184f5b:D7: el cobro que manda el POS llega sin folio; de puros paquetes no hay comanda.
+                                mostrarComanda = folio == null && !currentState.orderItems?.paraCocina().isNullOrEmpty(),
                                 // 🥝 KIOSK MODE PARAMS
                                 isKioskPayment = showKioskMode,
                                 kioskCountdownSeconds = 12,
@@ -981,7 +983,7 @@ fun PaymentScreen(
                                         viewModel.printKitchenTicket(
                                             orderNumber = OrderNumberFormatter.display(currentState.orderNumber ?: orderNumber),
                                             tableName = null,
-                                            orderItems = items
+                                            orderItems = items.paraCocina()
                                         )
                                     }
                                 },

@@ -1732,5 +1732,29 @@ class TablesViewModelTest {
         assertThat(cuenta.porCobrarDisplay).isEqualTo("$140.00")
     }
 
+    @Test
+    fun D5_un_plano_pedido_antes_de_que_se_abriera_y_subiera_la_mesa_no_la_deja_libre() = runTest {
+        // Codex r10 #2
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        val viejo = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { viejo.await() }
+        vm.refresh()
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        cambiosDeLaCola.emit(Unit)
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        coEvery { saldoDeMesaSinRed.aperturaConfirmada(venueId, "local-1") } returns AperturaConfirmada("orden-1", "ORD-1", 2)
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("lenta"))
+        cambiosDeLaCola.emit(Unit)
+        viejo.complete(Result.success(listOf(table())))
+
+        assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("orden-1")
+        assertThat(vm.uiState.value.isRefreshing).isFalse()
+    }
+
     // endregion
 }

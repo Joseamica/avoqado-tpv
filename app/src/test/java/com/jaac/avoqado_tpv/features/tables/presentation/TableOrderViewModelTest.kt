@@ -2575,6 +2575,16 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun D6_con_un_abono_sin_subir_cancelar_tambien_espera() = runTest {
+        // Codex r10 #1
+        coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("orden-1").map { it.copy(type = SyncIntentTypes.PAY_CASH) }
+        coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))
+        mesaConDosCafes().cancelOrder("se fueron")
+
+        coVerify(exactly = 1) { repository.cancelOrder(venueId, "orden-1", false, "se fueron", detrasDeLaCola = true) }
+    }
+
+    @Test
     fun D6_si_la_ronda_alcanza_a_subir_cancelar_va_directo() = runTest {
         val vm = mesaConDosCafes()
         coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("orden-1")

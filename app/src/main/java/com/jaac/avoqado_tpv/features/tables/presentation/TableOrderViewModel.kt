@@ -1229,12 +1229,12 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * ¿Cancelar o fusionar va detrás de lo que esta terminal no ha subido? Primero intenta subirlo. Por la ruta directa le ganaba a la
-     * ronda y la dejaba fuera (hz:403fe421:D6, Codex r7 #6). No se fija de qué cuenta es: con la apertura sin confirmar o la cuenta
+     * ronda o al abono y los dejaba fuera (hz:403fe421:D6, Codex r7 #6). No se fija de qué cuenta es: con la apertura sin confirmar o la cuenta
      * movida de mesa no hay cómo saberlo (Codex r9 #1), y con todo arriba, que es lo normal, va directo.
      */
     private suspend fun vaDetrasDeLaCola(venueId: String): Boolean {
         suspend fun falta() = try {
-            saldoDeMesaSinRed.faltaSubirAlgunaRonda(venueId)
+            saldoDeMesaSinRed.faltaSubirAlgo(venueId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

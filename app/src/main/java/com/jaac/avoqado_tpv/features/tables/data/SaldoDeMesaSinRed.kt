@@ -417,9 +417,8 @@ class SaldoDeMesaSinRed @Inject constructor(
         }
     }
 
-    /** ¿Esta terminal tiene alguna ronda o apertura sin subir, de la mesa que sea? */
-    suspend fun faltaSubirAlgunaRonda(venueId: String): Boolean =
-        syncOutbox.porSubir(venueId).any { it.type == SyncIntentTypes.ADD_ITEMS || it.type == SyncIntentTypes.OPEN_TABLE }
+    /** ¿Esta terminal tiene algo sin subir, de la mesa que sea? Un abono cuenta igual que una ronda (Codex r10 #1). */
+    suspend fun faltaSubirAlgo(venueId: String): Boolean = syncOutbox.porSubir(venueId).isNotEmpty()
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

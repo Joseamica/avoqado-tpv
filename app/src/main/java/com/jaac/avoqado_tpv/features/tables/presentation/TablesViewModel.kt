@@ -268,7 +268,10 @@ class TablesViewModel @Inject constructor(
                     refreshQuarantineCount(venueId)
                     val antes = _uiState.value.tables.sinSubir()
                     pintarCuentasSinSubir(venueId)
-                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) loadTables(silent = true)
+                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) {
+                        planoPintado = cargasDelPlano + 1 // un plano pedido antes de que subiera ya no sirve: la dejaría «Libre» (Codex r10 #2)
+                        loadTables(silent = true)
+                    }
                 }
             }
         }

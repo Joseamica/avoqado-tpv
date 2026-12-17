@@ -37,6 +37,11 @@ data class DiningTable(
      * lee `currentOrder` no se rompe si esto llega vacío.
      */
     val openOrders: List<OpenCheckSummary> = emptyList(),
+    /**
+     * hz:cf2c4372:D5: lugar de barra (`Table.isTabSlot`, lo manda el plano del SERVIDOR). Nunca es destino de «Mover mesa»: el SERVIDOR lo
+     * rechaza (TAB_SLOT_NOT_ALLOWED). `Boolean` primitivo: Gson deja `false` si un SERVIDOR viejo no lo manda.
+     */
+    val isTabSlot: Boolean = false,
 ) {
     /**
      * ¿Hay dinero vivo en esta mesa? Se mira la CUENTA, no el campo `status`

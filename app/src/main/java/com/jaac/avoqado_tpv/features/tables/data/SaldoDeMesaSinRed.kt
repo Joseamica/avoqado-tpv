@@ -378,26 +378,32 @@ class SaldoDeMesaSinRed @Inject constructor(
         return buildMap { for (local in locales) aperturaConfirmada(venueId, local)?.let { put(local, it.orderId) } }
     }
 
-    /**
-     * hz:ad478f92:D3: lo que esta terminal tiene sin subir (las mesas abiertas sin red y los traslados), para ponerlo encima de las mesas
-     * recién leídas del SERVIDOR y elegir mesa en «Mover mesa» con la misma regla que el plano. Se lee ANTES de pedir las mesas (Codex B r1
-     * H4): lo que sube mientras viajan ya viene en ellas; leído después, un movimiento que subía en medio dejaba su destino «libre». Si la
-     * cola no se puede leer, las mesas tal cual.
-     */
-    suspend fun conLaCola(venueId: String): (List<DiningTable>) -> List<DiningTable> = try {
-        // Una sola lectura: las aperturas y los traslados salen de la misma foto de la cola. Sin brincar de hilo: la cola es corta
-        // y esto corre una vez, al abrir el selector.
-        val filas = syncOutbox.porSubir(venueId)
-        val cuentas = cuentasSinSubir(filas, libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
-        val traslados = trasladosSinSubir(filas, idsReales(venueId, filas))
-        val encima: (List<DiningTable>) -> List<DiningTable> = { mesas -> mesas.conCuentasSinSubir(cuentas).conTraslados(traslados) }
-        encima
+    /** hz:ad478f92:D3: la cola de ahora, para [conLaCola]; se lee ANTES de pedir las mesas. `null` = no se pudo leer. */
+    suspend fun fotoDeLaCola(venueId: String): List<SyncIntentEntity>? = try {
+        syncOutbox.porSubir(venueId)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para elegir mesa")
-        val tal: (List<DiningTable>) -> List<DiningTable> = { it }
-        tal
+        null
+    }
+
+    /**
+     * hz:ad478f92:D3: [mesas] (recién leídas del SERVIDOR) con lo que esta terminal tiene sin subir encima (las mesas abiertas sin red y los
+     * traslados), para elegir mesa en «Mover mesa» con la misma regla que el plano. Se junta [antes] (la cola leída ANTES de pedir las
+     * mesas) con la de ahora: lo que subió mientras viajaban sigue en la de antes (Codex B r1 H4) y lo que entró, en la de ahora (B r2 #4);
+     * de más, sólo aparta mesas. `null` si la cola no se puede leer: no se sabe qué abrió esta terminal sin red (B r2 #5).
+     */
+    suspend fun conLaCola(venueId: String, mesas: List<DiningTable>, antes: List<SyncIntentEntity>): List<DiningTable>? = try {
+        // Sin brincar de hilo: la cola es corta y esto corre una vez, al abrir el selector.
+        val filas = (antes + syncOutbox.porSubir(venueId)).distinctBy { it.id }.sortedBy { it.seq }
+        val cuentas = cuentasSinSubir(filas, libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
+        mesas.conCuentasSinSubir(cuentas).conTraslados(trasladosSinSubir(filas, idsReales(venueId, filas)))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para elegir mesa")
+        null
     }
 
     /**

@@ -179,6 +179,19 @@ class CuentasSinSubirTest {
     }
 
     @Test
+    fun la_misma_cuenta_con_un_traslado_por_su_id_local_y_otro_por_el_real_se_ve_una_vez_codex_b_r2_1() {
+        // Subieron la apertura y el primer movimiento (espera plano, todavía con su id local); el segundo ya va con el id real.
+        val movido = plano.conTraslados(
+            listOf(Traslado("orden-1", listOf("m2"), actualizando = true, local = "local-1"), Traslado("orden-1", listOf("m4"))),
+        )
+
+        assertThat(movido.flatMap { it.openOrders }.count { it.id == "orden-1" }).isEqualTo(1)
+        assertThat(movido[3].primaryCheck?.id).isEqualTo("orden-1")
+        assertThat(movido[1].saliendo!!.single().destinoId).isEqualTo("m4")
+        assertThat(movido[1].isAvailable).isFalse()
+    }
+
+    @Test
     fun ya_subio_o_se_rechazo_dice_actualizando() {
         val movido = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2"), actualizando = true)))
         assertThat(movido[0].saliendo!!.single().actualizando).isTrue()

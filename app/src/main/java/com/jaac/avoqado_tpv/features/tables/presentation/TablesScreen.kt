@@ -676,8 +676,8 @@ private fun TableChip(
             val primaryCheck = table.primaryCheck
             val cuentas = table.openChecks.size
             val importe = when {
-                // hz:ad478f92:D3: la cuenta salió de aquí sin confirmar: dice a dónde se fue.
-                cuentas == 0 && table.enTraslado -> table.avisoDeTraslado()?.replaceFirst(" ", "\n")
+                // hz:ad478f92:D3: una cuenta salió de aquí sin confirmar: dice a dónde se fue, también si queda otra (Codex B r2 #7).
+                table.enTraslado -> table.avisoDeTraslado()?.replaceFirst(" ", "\n")
                 status == TableDisplayStatus.OCCUPIED && cuentas > 1 -> "$cuentas cuentas"
                 // hz:d9cc7052:D2: con un abono, lo que falta, en dos renglones (no caben en uno).
                 status == TableDisplayStatus.OCCUPIED && primaryCheck != null && primaryCheck.diceRestante ->
@@ -854,7 +854,7 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
                 Text(
                     // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta. Sólo «Restante», como el plano:
                     // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86.
-                    text = if (table.diceRestante) "Restante" else if (cuentas.isEmpty() && table.enTraslado) table.avisoDeTraslado().orEmpty() else status.label(),
+                    text = if (table.diceRestante) "Restante" else if (table.enTraslado) table.avisoDeTraslado().orEmpty() else status.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = colores.letraChica,
                 )

@@ -122,26 +122,28 @@ internal fun trasladosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String
 internal fun List<DiningTable>.conTraslados(traslados: List<Traslado>): List<DiningTable> {
     val mesas = associateBy { it.id }
     val donde = flatMap { mesa -> mesa.openOrders.map { it.id to (mesa.id to it) } }.toMap()
-    // Una por cuenta (Codex B r1 H1): [traslados] va de lo más viejo (lo que espera plano) a lo que sigue en la cola; manda el último destino.
-    val porCuenta = traslados.groupBy { it.clave }.values.map { ts ->
-        ts.last().copy(hacia = ts.flatMap { it.hacia }, actualizando = ts.all { it.actualizando }, local = ts.firstNotNullOfOrNull { it.local })
-    }
-    // cuenta → (lo que se mueve, a dónde, qué mesas esperan). La cuenta se busca también por su id local: si su apertura subió entre
-    // dos lecturas de la cola, el plano la trae con el local y el traslado ya con el real (Codex B r1 H2).
-    val van = porCuenta.mapNotNull { t ->
-        val (origen, cuenta) = donde[t.cuenta] ?: t.local?.let { donde[it] } ?: return@mapNotNull null
-        val destino = t.hacia.lastOrNull()?.takeIf { it in mesas } ?: return@mapNotNull null
-        val esperan = (listOf(origen) + t.hacia.dropLast(1)).filter { it != destino && it in mesas }.distinct()
+    // Una por cuenta, la que se encontró en el plano: la cuenta se busca también por su id local (si su apertura subió entre dos
+    // lecturas de la cola, el plano la trae con el local y el traslado ya con el real, Codex B r1 H2), y lo que espera plano y lo que
+    // sigue en la cola se juntan aunque uno venga por el id local y otro por el real (B r2 #1). [traslados] va de lo más viejo (lo que
+    // espera plano) a lo que sigue en la cola: manda el último destino (B r1 H1).
+    val porCuenta = traslados.mapNotNull { t -> (donde[t.cuenta] ?: t.local?.let { donde[it] })?.let { it to t } }
+        .groupBy({ it.first }, { it.second })
+    // cuenta → (si espera plano, la cuenta, a dónde) y qué mesas esperan
+    val van = porCuenta.mapNotNull { (encontrada, ts) ->
+        val (origen, cuenta) = encontrada
+        val hacia = ts.flatMap { it.hacia }
+        val destino = hacia.lastOrNull()?.takeIf { it in mesas } ?: return@mapNotNull null
+        val esperan = (listOf(origen) + hacia.dropLast(1)).filter { it != destino && it in mesas }.distinct()
         if (destino == origen && esperan.isEmpty()) return@mapNotNull null
-        Triple(t, cuenta, destino) to esperan
+        Triple(ts.all { it.actualizando }, cuenta, destino) to esperan
     }
     if (van.isEmpty()) return this
     val ids = van.map { (mueve, _) -> mueve.second.id }.toSet()
     return map { mesa ->
         val llegan = van.filter { (mueve, _) -> mueve.third == mesa.id }.map { (mueve, _) -> mueve.second }
         val salen = van.filter { (_, esperan) -> mesa.id in esperan }.map { (mueve, _) ->
-            val (t, cuenta, destino) = mueve
-            CuentaSaliendo(cuenta, destinoId = destino, destinoNumero = mesas.getValue(destino).number, actualizando = t.actualizando)
+            val (actualizando, cuenta, destino) = mueve
+            CuentaSaliendo(cuenta, destinoId = destino, destinoNumero = mesas.getValue(destino).number, actualizando = actualizando)
         }
         val quedan = mesa.openOrders.filter { it.id !in ids }
         if (llegan.isEmpty() && salen.isEmpty() && quedan.size == mesa.openOrders.size) return@map mesa

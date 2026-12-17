@@ -1412,6 +1412,39 @@ class TableOrderViewModelTest {
         assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-4")
     }
 
+    /** Codex B r2 #4: al revés de H4, una apertura sin red de esta terminal entra a la cola mientras viaja la lista. */
+    @Test
+    fun mover_mesa_no_ofrece_una_mesa_que_esta_terminal_abrio_sin_red_mientras_viajaba_la_lista_hz_ad478f92_D3() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-5", orderId = "orden-5"))
+        coEvery { repository.getOrder(venueId, "orden-5") } returns Result.success(OrderDetail(id = "orden-5"))
+        coEvery { repository.getTables(venueId) } coAnswers {
+            coEvery { syncOutbox.porSubir(venueId) } returns listOf(
+                SyncIntentEntity(id = "a", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-2","localOrderId":"local-2"}"""),
+            )
+            Result.success(listOf(DiningTable(id = "mesa-2", number = "2"), DiningTable(id = "mesa-4", number = "4")))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.loadAvailableTargetTables()
+
+        assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-4")
+    }
+
+    /** Codex B r2 #5: si la cola no se puede leer no se sabe qué abrió esta terminal sin red: no se ofrecen mesas. */
+    @Test
+    fun mover_mesa_con_la_cola_ilegible_no_ofrece_mesas_hz_ad478f92_D3() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-5", orderId = "orden-5"))
+        coEvery { repository.getOrder(venueId, "orden-5") } returns Result.success(OrderDetail(id = "orden-5"))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(DiningTable(id = "mesa-2", number = "2")))
+        val viewModel = createViewModel()
+        coEvery { syncOutbox.porSubir(venueId) } throws IllegalStateException("disco")
+
+        viewModel.loadAvailableTargetTables()
+
+        assertThat(viewModel.availableTargetTables.value).isEmpty()
+        assertThat(viewModel.targetTablesUnavailable.value).isTrue()
+    }
+
     /**
      * 🔴 El defecto reportado en hardware: sin red, [MoveTableSheet] pintaba
      * "No hay mesas libres en este momento" — un hecho plausible pero FALSO

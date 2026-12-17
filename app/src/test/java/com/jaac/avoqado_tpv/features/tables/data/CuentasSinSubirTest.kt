@@ -160,6 +160,29 @@ class CuentasSinSubirTest {
     }
 
     @Test
+    fun abierta_con_red_sale_en_un_plano_guardado_de_antes_y_moverla_sin_red_protege_su_mesa_hz_ad478f92_D3() {
+        // El plano se guardó con la 1 libre; después esta terminal la abrió CON red y, ya sin red, movió la cuenta a la 2.
+        val plano = listOf(DiningTable(id = "m1", number = "1"), DiningTable(id = "m2", number = "2"))
+        val abierta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1", importeDesconocido = true)
+
+        val (m1, m2) = plano.conAbiertasConRed(listOf("m1" to abierta)).conTraslados(listOf(Traslado("orden-1", listOf("m2"))))
+
+        assertThat(m2.primaryCheck?.id).isEqualTo("orden-1")
+        assertThat(m1.isAvailable).isFalse()
+        assertThat(m1.saliendo).containsExactly(CuentaSaliendo(abierta, destinoId = "m2", destinoNumero = "2"))
+    }
+
+    @Test
+    fun abierta_con_red_que_el_plano_ya_trae_se_queda_donde_dice_el_plano_y_no_inventa_mesas() {
+        val cuenta = OpenCheckSummary(id = "orden-1", total = BigDecimal("30.00"))
+        // Otro aparato ya la movió a la 3 y este plano lo dice: manda el plano.
+        val plano = listOf(DiningTable(id = "m1", number = "1"), DiningTable(id = "m3", number = "3", openOrders = listOf(cuenta)))
+
+        assertThat(plano.conAbiertasConRed(listOf("m1" to OpenCheckSummary(id = "orden-1")))).isEqualTo(plano)
+        assertThat(plano.conAbiertasConRed(listOf("m9" to OpenCheckSummary(id = "orden-2")))).isEqualTo(plano)
+    }
+
+    @Test
     fun a_una_mesa_que_no_esta_o_de_una_cuenta_que_ya_no_esta_no_inventa_nada() {
         // La mesa destino no está en este plano: la cuenta se queda donde el SERVIDOR la tiene.
         assertThat(plano.conTraslados(listOf(Traslado("orden-1", listOf("m9"))))).isEqualTo(plano)

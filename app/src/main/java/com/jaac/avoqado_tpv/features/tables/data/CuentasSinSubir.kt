@@ -80,6 +80,19 @@ internal fun List<DiningTable>.conCuentasSinSubir(
 }
 
 /**
+ * hz:ad478f92:D3 (recorrido en la PAX, 17-dic): el plano con las cuentas que esta terminal abrió CON red después de pedirlo ([abiertas]:
+ * mesa → cuenta). Sin red, lo que se ve es el último plano guardado, de antes de abrirlas: la mesa salía libre (se le podía abrir otra
+ * cuenta) y un movimiento sin red de esa cuenta no sabía de qué mesa salió. Una cuenta que el plano ya trae en alguna mesa se deja donde
+ * él dice, y no se inventa una mesa que el plano no trae.
+ */
+internal fun List<DiningTable>.conAbiertasConRed(abiertas: List<Pair<String, OpenCheckSummary>>): List<DiningTable> {
+    val yaEstan = flatMap { it.openOrders }.map { it.id }.toSet()
+    val porMesa = abiertas.filter { (_, cuenta) -> cuenta.id !in yaEstan }.groupBy({ it.first }, { it.second })
+    if (porMesa.isEmpty()) return this
+    return map { mesa -> porMesa[mesa.id]?.let { mesa.copy(openOrders = (mesa.openOrders + it).distinctBy { c -> c.id }) } ?: mesa }
+}
+
+/**
  * hz:ad478f92:D3: una cuenta que esta terminal movió de mesa y el SERVIDOR no ha confirmado. [hacia] = las mesas a las que se movió,
  * en orden: la última es donde se ve. [actualizando] = ya subió o se rechazó, y falta el plano que lo diga.
  */

@@ -1839,6 +1839,38 @@ class TablesViewModelTest {
         }
     }
 
+    /** El recorrido de la PAX del 17-dic: el plano guardado era de antes de abrir la 1, y la 1 salía libre. */
+    @Test
+    fun D3_abierta_con_red_movida_sin_red_y_el_plano_no_carga_la_mesa_vieja_espera() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(), table(id = "t2", number = "2")))
+        coEvery { repository.openTable(venueId, "t1", 2) } returns
+            Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-1", orderNumber = "ORD-1", version = 1, isProvisional = false))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        vm.openTableAndOrder(vm.uiState.value.tables[0], covers = 2) {}
+
+        // Ya sin red: la cuenta se movió a la 2 y el plano no carga al volver.
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t2")))
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.isAvailable).isFalse()
+            assertThat(m1.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 2…")
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+
+        // Un plano pedido después manda.
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns emptyList()
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(), table(id = "t2", number = "2").copy(openOrders = listOf(OpenCheckSummary(id = "orden-1")))))
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.isAvailable).isTrue()
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+    }
+
     @Test
     fun D3_desde_la_mesa_vieja_se_llega_a_la_misma_cuenta_en_la_nueva() = runTest {
         val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1", version = 4)

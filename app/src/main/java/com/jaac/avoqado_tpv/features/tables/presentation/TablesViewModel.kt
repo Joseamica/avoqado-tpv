@@ -15,6 +15,7 @@ import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.Traslado
+import com.jaac.avoqado_tpv.features.tables.data.conAbiertasConRed
 import com.jaac.avoqado_tpv.features.tables.data.conTraslados
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
@@ -311,8 +312,16 @@ class TablesViewModel @Inject constructor(
      */
     private var enEspera: Map<String, Pair<Traslado, Long>> = emptyMap()
 
+    /**
+     * hz:ad478f92:D3 (recorrido en la PAX, 17-dic): cuentas que esta terminal abrió CON red (cuenta → mesa, la cuenta y [cargasDelPlano] al
+     * abrirla). Si al volver al plano no hay red, se ve el último guardado, de antes: sin esto la mesa salía libre y moverla sin red no
+     * protegía la mesa de donde salió. Se quedan hasta que pinte un plano pedido DESPUÉS ([conAbiertasConRed]).
+     */
+    private var abiertasConRed: Map<String, Triple<String, OpenCheckSummary, Long>> = emptyMap()
+
     /** hz:ad478f92:D3: [base] con los traslados de la cola ([cola]; `null` = no se pudo leer: los de antes) y los que esperan plano. */
-    private fun pintarConTraslados(base: List<DiningTable>, cola: List<Traslado>?): List<DiningTable> {
+    private fun pintarConTraslados(planoBase: List<DiningTable>, cola: List<Traslado>?): List<DiningTable> {
+        val base = planoBase.conAbiertasConRed(abiertasConRed.values.map { (mesa, cuenta, _) -> mesa to cuenta })
         val pendientes = cola ?: trasladosPintados
         val ids = pendientes.map { it.cuenta }.toSet()
         val salieron = trasladosPintados.filter { it.cuenta !in ids }
@@ -539,6 +548,7 @@ class TablesViewModel @Inject constructor(
                     planoPintado = miCarga
                     // hz:ad478f92:D3: los traslados que salieron de la cola antes de pedir este plano ya vienen en él.
                     enEspera = enEspera.filterValues { (_, cuando) -> cuando >= miCarga }
+                    abiertasConRed = abiertasConRed.filterValues { (_, _, cuando) -> cuando >= miCarga }
                     val tables = pintarConTraslados(base, traslados)
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
@@ -692,6 +702,9 @@ class TablesViewModel @Inject constructor(
                                 version = outcome.version,
                             ),
                         )
+                        // hz:ad478f92:D3: el plano que se ve es de antes de abrirla; si al volver no hay red, que no salga libre.
+                        val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
+                        abiertasConRed = abiertasConRed + (outcome.orderId to Triple(table.id, cuenta, cargasDelPlano))
                     }
                     _isOpeningTable.value = false
                     onReady()

@@ -968,9 +968,14 @@ class PorPagarViewModel @Inject constructor(
             // él la cuenta se queda en «Por pagar» (también si se lo quitaron mientras se releía, Codex r4 #2).
             // Codex código r1 #1 y r2 #2: si el SERVIDOR (que leyó los permisos al convertir) contestó `puedeCobrar`, manda él; sin el campo
             // (SERVIDOR viejo), la lista del aparato y lo que el SERVIDOR ya negó. Sólo en este cobro: «Cobrar» directo no consulta (r2 #4).
-            // Codex código r2 #1 y r3 #1-2: el SERVIDOR acaba de leer los permisos de ESTA sesión; la lista guardada (hasta 5 min) se tira
-            // para que «Forma de pago» lea la de hoy, en los dos sentidos. Lo que quede mientras baja es la regla D8 de siempre.
-            if (puedeCobrar != null) PermissionsRepository.invalidarListaTrasRechazo(storage, venueId, storage.getStaffId())
+            // Codex código r2 #1 y r3 #1-2: si el SERVIDOR (que acaba de leer los permisos de ESTA sesión) dice otra cosa que la lista
+            // guardada (hasta 5 min), se baja la de hoy ANTES de seguir, para que «Forma de pago» la use. Nunca se deja sin lista: tirarla
+            // dejaba a «Caja» sin ella y, con red lenta, el cobro decía «Debes abrir la caja antes de cobrar» (recorrido en la N86, 16-dic).
+            // Si no se puede bajar y dijo que no, la guardada se tira (regla D8: el SERVIDOR registra igual una tarjeta y avisa al dueño).
+            if (puedeCobrar != null && permisos.ultimaListaGuardada()?.contains(PERMISO_COBRAR) != puedeCobrar) {
+                val bajo = permisos.getPermissions(forceRefresh = true).isSuccess
+                if (!bajo && puedeCobrar == false) PermissionsRepository.invalidarListaTrasRechazo(storage, venueId, storage.getStaffId())
+            }
             if (apertura != null && siFalla != null && !(puedeCobrar ?: puedeCobrarSegunElAparato())) {
                 return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(folio.folio), TextosPorPagar.LO_COBRA_QUIEN_PUEDE, especifico = true))
             }

@@ -477,6 +477,8 @@ class PorPagarConPinTest {
         cargado()
         sinPermiso("orders:update")
         coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false)
+        every { permisos.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permisos.getPermissions(true) } returns Result.success(emptySet())
         coEvery { folios.listar("v1", false) } returns Result.success(
             PaginaDeFolios(
                 horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
@@ -494,8 +496,10 @@ class PorPagarConPinTest {
             assertThat(apertura).isNull()
             assertThat(abrio).isFalse()
             assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
-            // Codex código r2 #1: la lista vieja de ESTA sesión se tira, para que «Cobrar» del folio ya no ofrezca la tarjeta.
-            verify { PermissionsRepository.invalidarListaTrasRechazo(storage, "v1", "s1") }
+            // Codex código r2 #1 y recorrido (red lenta): la lista guardada dice que sí: se baja la de hoy antes de seguir; no se tira
+            // (sin lista, «Caja» y el cobro fallaban con «Debes abrir la caja antes de cobrar»).
+            coVerify(exactly = 1) { permisos.getPermissions(forceRefresh = true) }
+            verify(exactly = 0) { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) }
         } finally {
             unmockkObject(PermissionsRepository.Companion)
         }
@@ -507,6 +511,8 @@ class PorPagarConPinTest {
         cargado()
         coEvery { folios.yaLlego("v1", "g1", null, null, null) } returns ResultadoYaLlego.SinPermiso
         coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
+        every { permisos.ultimaListaGuardada() } returns emptySet()
+        coEvery { permisos.getPermissions(true) } returns Result.success(setOf("payments:create"))
         coEvery { folios.listar("v1", false) } returns Result.success(
             PaginaDeFolios(
                 horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
@@ -525,7 +531,59 @@ class PorPagarConPinTest {
 
             assertThat(apertura!!.orderId).isEqualTo("o1")
             assertThat(abrio).isTrue()
-            // Codex código r3 #2: también con «sí»: «Forma de pago» no debe seguir con la lista vieja que dice que no.
+            // Codex código r3 #2: también con «sí»: «Forma de pago» no debe seguir con la lista vieja que dice que no: se baja la de hoy.
+            coVerify(exactly = 1) { permisos.getPermissions(forceRefresh = true) }
+            verify(exactly = 0) { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) }
+        } finally {
+            unmockkObject(PermissionsRepository.Companion)
+        }
+    }
+
+    /** Recorrido (red lenta): si la lista guardada ya dice lo mismo que el SERVIDOR, no se baja ni se tira nada; el cobro abre igual. */
+    @Test
+    fun `Ya llego con PIN y la lista que ya coincide no baja ni tira la lista`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
+        every { permisos.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
+        mockkObject(PermissionsRepository.Companion)
+        every { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) } returns Unit
+        try {
+            val apertura = vm().yaLlego(g) { true }
+
+            assertThat(apertura!!.orderId).isEqualTo("o1")
+            coVerify(exactly = 0) { permisos.getPermissions(true) }
+            verify(exactly = 0) { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) }
+        } finally {
+            unmockkObject(PermissionsRepository.Companion)
+        }
+    }
+
+    /** Recorrido: el SERVIDOR dijo que no y la lista de hoy no se pudo bajar: la guardada (que dice que sí) se tira (regla D8). */
+    @Test
+    fun `Ya llego con PIN que dice que no y sin poder bajar la lista la tira`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false)
+        every { permisos.ultimaListaGuardada() } returns setOf("payments:create")
+        coEvery { permisos.getPermissions(true) } returns Result.failure(IOException("sin red"))
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
+        mockkObject(PermissionsRepository.Companion)
+        every { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) } returns Unit
+        try {
+            assertThat(vm().yaLlego(g) { true }).isNull()
+
             verify(exactly = 1) { PermissionsRepository.invalidarListaTrasRechazo(storage, "v1", "s1") }
         } finally {
             unmockkObject(PermissionsRepository.Companion)

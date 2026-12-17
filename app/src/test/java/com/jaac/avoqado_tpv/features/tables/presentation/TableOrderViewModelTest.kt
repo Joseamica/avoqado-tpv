@@ -15,7 +15,10 @@ import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizac
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
+import com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS
+import com.jaac.avoqado_tpv.features.tables.data.EnvioDeRondas
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.RondaNoGuardadaException
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -33,9 +36,11 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +93,7 @@ class TableOrderViewModelTest {
     private lateinit var tableSession: TableSession
     private lateinit var pendingCart: PendingRoundCart
     private lateinit var saldoDeMesaSinRed: SaldoDeMesaSinRed
+    private lateinit var envioDeRondas: EnvioDeRondas
     private val cambiosDeLaCola = MutableStateFlow(0)
     private lateinit var ownershipFlow: MutableStateFlow<TablesRepository.TableOwnership>
 
@@ -119,7 +125,9 @@ class TableOrderViewModelTest {
         every { syncOutbox.reloj } returns reloj
         every { socketManager.events } returns avisosDelSocket
         coEvery { syncOutbox.ultimaSecuencia(any()) } coAnswers { secuenciaDeLaCola }
+        coEvery { syncOutbox.dismissRejected(any(), any()) } returns true
         saldoDeMesaSinRed = SaldoDeMesaSinRed(syncOutbox)
+        envioDeRondas = EnvioDeRondas(pendingCart, tableSession, repository, syncOutbox, saldoDeMesaSinRed)
     }
 
     @After
@@ -138,9 +146,10 @@ class TableOrderViewModelTest {
         networkMonitor = networkMonitor,
         autorizacionDeGerente = autorizacion,
         saldoDeMesaSinRed = saldoDeMesaSinRed,
+        envioDeRondas = envioDeRondas,
         socketManager = socketManager,
         connectionStateManager = conexion,
-    )
+    ).apply { alVolverAlFrente() } // la pantalla al frente
 
     // region — D1 (hz:163ad26c:D1): la pantalla de la mesa se entera de lo que OTRO aparato le hace a la cuenta
 
@@ -586,7 +595,7 @@ class TableOrderViewModelTest {
                 else -> Result.success(OrderDetail(id = "orden-1", total = BigDecimal("140.00")))
             }
         }
-        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } returns
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
             Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "pending-0", productId = "prod-1", quantity = 1))))
         val vm = createViewModel()
 
@@ -669,7 +678,7 @@ class TableOrderViewModelTest {
         // (P1 write-ahead) y regresa éxito con el OrderDetail OPTIMISTA — este
         // es el contrato documentado que TableOrderViewModel usa para
         // distinguir "se envió online" de "se encoló": TablesRepository.wasQueuedOffline().
-        coEvery { repository.addItems(venueId, "orden-1", any(), 3) } returns Result.success(
+        coEvery { repository.addItems(venueId, "orden-1", any(), 3, any(), any()) } returns Result.success(
             OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "pending-0", productId = "prod-1", quantity = 1))),
         )
 
@@ -680,7 +689,7 @@ class TableOrderViewModelTest {
         assertThat(viewModel.queuedLines.value.first().productId).isEqualTo("prod-1")
         assertThat(viewModel.error.value).isNull() // NO es un error
         assertThat(viewModel.notice.value).contains("Sin conexión")
-        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), 3) }
+        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), 3, any(), any()) }
     }
 
     // endregion
@@ -694,7 +703,7 @@ class TableOrderViewModelTest {
         val viewModel = createViewModel()
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
         val servidor = CompletableDeferred<Unit>()
-        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } coAnswers {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } coAnswers {
             servidor.await()
             Result.success(OrderDetail(id = "orden-1", version = 4))
         }
@@ -707,7 +716,7 @@ class TableOrderViewModelTest {
         // Se quita SÓLO lo que se mandó (1 café); el segundo café y el agua esperan la siguiente ronda.
         assertThat(viewModel.pendingLines.value.map { it.productId to it.quantity })
             .containsExactly("prod-1" to 1, "prod-2" to 1)
-        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", match { it.size == 1 && it.first().quantity == 1 }, any()) }
+        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", match { it.size == 1 && it.first().quantity == 1 }, any(), any(), any()) }
     }
 
     @Test
@@ -720,7 +729,7 @@ class TableOrderViewModelTest {
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
         val servidor = CompletableDeferred<Unit>()
         val encolada = OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "pending-0", productId = "prod-1", quantity = 1)))
-        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } coAnswers { servidor.await(); Result.success(encolada) }
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } coAnswers { servidor.await(); Result.success(encolada) }
 
         viewModel.sendRound()
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
@@ -763,7 +772,7 @@ class TableOrderViewModelTest {
         val viewModel = createViewModel()
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
 
-        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } returns
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
             Result.failure(BackendHttpException(statusCode = 409, message = "version conflict"))
 
         viewModel.sendRound()
@@ -858,35 +867,12 @@ class TableOrderViewModelTest {
 
         viewModel.sendRound()
 
-        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, any(), any()) }
         assertThat(viewModel.pendingLines.value).isEmpty()
         assertThat(viewModel.queuedLines.value).hasSize(1)
         assertThat(viewModel.error.value).isNull()
     }
-
-    @Test
-    fun D5_al_volver_a_entrar_a_la_mesa_abierta_sin_red_sigue_a_la_vista_lo_ya_mandado() = runTest {
-        val cafe = PendingRoundCart.Line(productId = "cafe", name = "Café", unitPrice = BigDecimal("45.00"), quantity = 2)
-        val ajeno = PendingRoundCart.Line(productId = "te", name = "Té", unitPrice = BigDecimal("30.00"), quantity = 1)
-        saldoDeMesaSinRed.libreta.anotarRonda("local-1", "r1", BigDecimal("90.00"), listOf(cafe))
-        saldoDeMesaSinRed.libreta.anotarRonda("local-2", "r2", BigDecimal("30.00"), listOf(ajeno))
-        coEvery { syncOutbox.porSubir(venueId) } returns listOf("r1" to "local-1", "r2" to "local-2").map { (id, cuenta) ->
-            SyncIntentEntity(
-                id = id, venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, status = SyncIntentEntity.STATUS_PENDING,
-                payloadJson = """{"orderId":"$cuenta"}""",
-            )
-        }
-        tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
-
-        val viewModel = createViewModel()
-
-        assertThat(viewModel.queuedLines.value).containsExactly(cafe)
-    }
-
-    // endregion
-
-    // region — propiedad de mesa: bloquea a quien no es dueño
 
     @Test
     fun ownership_bloquea_a_quien_no_es_dueno_readOnly_true() = runTest {
@@ -914,7 +900,7 @@ class TableOrderViewModelTest {
 
         viewModel.sendRound()
 
-        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).isNotNull()
         assertThat(viewModel.error.value).contains("Fátima Flores")
         // El carrito no se toca — sigue ahí si el gerente resuelve la mesa y reintenta.
@@ -963,7 +949,7 @@ class TableOrderViewModelTest {
 
         viewModel.sendRound()
 
-        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).contains("Fátima Flores")
     }
 
@@ -1009,7 +995,7 @@ class TableOrderViewModelTest {
 
         viewModel.sendRound()
 
-        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.error.value).isNotNull()
     }
 
@@ -1204,7 +1190,7 @@ class TableOrderViewModelTest {
 
         viewModel.mergeOrders(source)
 
-        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
         assertThat(viewModel.error.value).contains("Mesa 7")
     }
 
@@ -1222,7 +1208,7 @@ class TableOrderViewModelTest {
 
         viewModel.mergeOrders(source)
 
-        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any()) }
+        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
         assertThat(viewModel.error.value).contains("otro mesero")
     }
 
@@ -1702,7 +1688,7 @@ class TableOrderViewModelTest {
         // de reafirmación. classifyTablesSyncFailure ni siquiera entra en
         // juego aquí: esto es puramente "¿el mesero puede distinguir
         // 'sigue trabajando' de 'se congeló'?", no una falla de red.
-        coEvery { repository.addItems(venueId, "orden-1", any(), 3) } coAnswers {
+        coEvery { repository.addItems(venueId, "orden-1", any(), 3, any(), any()) } coAnswers {
             delay(20_000)
             Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "i1", productId = "prod-1", quantity = 1))))
         }
@@ -1738,7 +1724,7 @@ class TableOrderViewModelTest {
         val viewModel = createViewModel()
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
 
-        coEvery { repository.addItems(venueId, "orden-1", any(), 3) } returns Result.success(
+        coEvery { repository.addItems(venueId, "orden-1", any(), 3, any(), any()) } returns Result.success(
             OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "i1", productId = "prod-1", quantity = 1))),
         )
 
@@ -1758,7 +1744,7 @@ class TableOrderViewModelTest {
 
         // Servidor lento — es justo la ventana donde un mesero impaciente
         // vuelve a tocar el botón mientras el primer tap sigue en vuelo.
-        coEvery { repository.addItems(venueId, "orden-1", any(), 3) } coAnswers {
+        coEvery { repository.addItems(venueId, "orden-1", any(), 3, any(), any()) } coAnswers {
             delay(5_000)
             Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "i1", productId = "prod-1", quantity = 1))))
         }
@@ -1770,7 +1756,7 @@ class TableOrderViewModelTest {
         advanceTimeBy(5_100)
         runCurrent()
 
-        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), 3) }
+        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), 3, any(), any()) }
         assertThat(viewModel.isSending.value).isFalse()
     }
 
@@ -2115,6 +2101,7 @@ class TableOrderViewModelTest {
             SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[]}"""),
         )
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        pendingCart.promote("local-1", "orden-1") // las dos, como TableSyncCoordinator.onAck
         tableSession.promoteProvisional("local-1", "orden-1", "ORD-1", 2)
 
         assertThat(viewModel.queuedLines.value).hasSize(1)
@@ -2132,7 +2119,7 @@ class TableOrderViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
         val viewModel = createViewModel()
         // La ronda se encola sin red y aparece «Por sincronizar».
-        coEvery { repository.addItems(venueId, "orden-1", any(), any()) } returns
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
             Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "pending-0", productId = "prod-1", quantity = 1))))
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("100.00"))
         viewModel.sendRound()
@@ -2338,7 +2325,7 @@ class TableOrderViewModelTest {
 
         vm.abrirCuentaAparte()
         vm.sendRound()
-        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { syncOutbox.enqueue(any(), any(), any(), any()) }
 
         tarde.complete(Result.success(cuentaAparteLeida()))
@@ -2352,7 +2339,7 @@ class TableOrderViewModelTest {
         enLaCuentaCobradaDeM5()
         coEvery { syncOutbox.confirmadasConCuentaAparte(venueId, any()) } returns listOf(ackDeRondaEnCuentaAparte())
         val enviando = CompletableDeferred<Result<OrderDetail>>()
-        coEvery { repository.addItems(venueId, "O1", any(), any()) } coAnswers { enviando.await() }
+        coEvery { repository.addItems(venueId, "O1", any(), any(), any(), any()) } coAnswers { enviando.await() }
         val vm = createViewModel()
         pendingCart.addSimple(productId = "agua", name = "Agua", unitPrice = BigDecimal("20.00"))
 
@@ -2364,6 +2351,469 @@ class TableOrderViewModelTest {
         enviando.complete(Result.failure(java.io.IOException("sin red")))
         runCurrent()
     }
+
+    // region — hz:403fe421:D6: salir de la mesa con productos sin enviar
+
+    private fun mesaConDosCafes(): TableOrderViewModel {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val vm = createViewModel()
+        repeat(2) { pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00")) }
+        return vm
+    }
+
+    @Test
+    fun D6_lo_capturado_sin_mandar_cuenta_por_piezas() = runTest {
+        val vm = mesaConDosCafes()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(2)
+        pendingCart.clear()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0)
+    }
+
+    @Test
+    fun D6_la_ronda_en_camino_no_se_pierde_al_salir_pero_lo_agregado_despues_si() = runTest {
+        val enviando = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } coAnswers { enviando.await() }
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0) // ya está en la cola: salir no la tira
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+
+        enviando.complete(Result.success(OrderDetail(id = "orden-1")))
+        runCurrent()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_si_el_servidor_rechaza_la_ronda_vuelve_a_contar_como_sin_enviar() = runTest {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado"))
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(2)
+    }
+
+    /** La ronda queda en camino hasta que la prueba contesta por el SERVIDOR. */
+    private fun servidorQueTarda() = CompletableDeferred<Result<OrderDetail>>().also { respuesta ->
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } coAnswers { respuesta.await() }
+    }
+
+    /** El «atrás» de la mesa: la pantalla se destruye. */
+    private fun TableOrderViewModel.saleAlPlano() {
+        exitToFloor()
+        androidx.lifecycle.ViewModelStore().apply { put("cuenta", this@saleAlPlano) }.clear()
+    }
+
+    private fun vuelveAEntrar(): TableOrderViewModel {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        return createViewModel()
+    }
+
+    @Test
+    fun D6_salir_no_corta_el_envio_y_la_ronda_aceptada_no_vuelve_a_salir_por_enviar() = runTest {
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+
+        vm.saleAlPlano()
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue() // el plano no ofrece «Cobrar» sin ella
+        servidor.complete(Result.success(OrderDetail(id = "orden-1", version = 8)))
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isFalse()
+        val otra = vuelveAEntrar()
+        assertThat(otra.pendingLines.value).isEmpty()
+        coVerify(exactly = 1) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { syncOutbox.dismissRejected(any(), any()) }
+    }
+
+    @Test
+    fun D6_al_volver_a_entrar_con_la_ronda_en_camino_se_ve_enviando_y_no_se_manda_otra_vez() = runTest {
+        val servidor = servidorQueTarda()
+        mesaConDosCafes().apply { sendRound() }.saleAlPlano()
+
+        val vm = vuelveAEntrar()
+        assertThat(vm.isSending.value).isTrue()
+        assertThat(vm.pendingLines.value.single().quantity).isEqualTo(2)
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0) // salir otra vez no pregunta
+        pendingCart.addSimple(productId = "te", name = "Té", unitPrice = BigDecimal("30.00"))
+        vm.sendRound()
+        coVerify(exactly = 1) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+
+        servidor.complete(Result.success(OrderDetail(id = "orden-1", version = 8)))
+
+        assertThat(vm.isSending.value).isFalse()
+        assertThat(vm.notice.value).isEqualTo("Ronda enviada a cocina")
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("te")
+        assertThat(tableSession.current()?.version).isEqualTo(8)
+    }
+
+    @Test
+    fun D6_rechazada_cuando_ya_salio_queda_en_acciones_rechazadas_y_no_por_enviar() = runTest {
+        val servidor = servidorQueTarda()
+        mesaConDosCafes().apply { sendRound() }.saleAlPlano()
+
+        servidor.complete(Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado")))
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isFalse()
+        coVerify(exactly = 0) { syncOutbox.dismissRejected(any(), any()) } // se queda a la vista
+    }
+
+    @Test
+    fun D6_rechazada_despues_de_la_salida_al_PIN_queda_en_acciones_rechazadas() = runTest {
+        // Codex r6 #3: la sesión caducada quita la pantalla sin cerrar la mesa.
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+        androidx.lifecycle.ViewModelStore().apply { put("cuenta", vm) }.clear()
+
+        servidor.complete(Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado")))
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isFalse()
+        coVerify(exactly = 0) { syncOutbox.dismissRejected(any(), any()) }
+    }
+
+    @Test
+    fun D6_con_la_ronda_en_camino_no_se_cancela_la_cuenta() = runTest {
+        // Codex r6 #5
+        servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+
+        vm.cancelOrder("se fueron")
+
+        assertThat(vm.error.value).contains("Espera a que termine de enviarse")
+        coVerify(exactly = 0) { repository.cancelOrder(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun D6_con_la_apertura_sin_confirmar_de_esa_mesa_la_cuenta_no_se_da_por_completa() = runTest {
+        // Codex r6 #2: el plano ya trae la cuenta real, pero esta terminal no sabe que es la que abrió sin red.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val apertura = SyncIntentEntity(
+            id = "a1", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE,
+            payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""",
+            createdAt = java.time.Instant.parse("2026-12-16T22:03:45.949Z").toEpochMilli(),
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "localOrderId") } returns listOf(apertura)
+
+        // Sin nada colgando de ella no le falta nada a nadie: no frena la otra cuenta de la mesa (Codex r7 #3).
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-1", mesa = "mesa-1")).isNull()
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "localOrderId") } returns listOf(
+            apertura,
+            SyncIntentEntity(
+                id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1"}""",
+            ),
+        )
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-1", mesa = "mesa-1")).isNotNull()
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-2", mesa = "mesa-2")).isNull()
+        // La movieron de mesa antes de que llegara el acuse: se reconoce por la hora en que la abrió esta terminal (Codex r7 #2).
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-1", mesa = "mesa-2", abiertaEn = "2026-12-16T22:03:45.949Z")).isNotNull()
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-2", mesa = "mesa-2", abiertaEn = "2026-12-16T22:03:45.950Z")).isNull()
+    }
+
+    @Test
+    fun D6_rechazada_con_la_cuenta_enfrente_vuelve_a_por_enviar_y_sale_de_acciones_rechazadas() = runTest {
+        val llave = slot<String>()
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), capture(llave), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado"))
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+
+        assertThat(vm.error.value).isEqualTo("Producto agotado")
+        assertThat(vm.pendingLines.value.single().quantity).isEqualTo(2)
+        coVerify(exactly = 1) { syncOutbox.dismissRejected(venueId, llave.captured) }
+    }
+
+    @Test
+    fun D6_rechazada_con_la_cuenta_tapada_por_otra_pantalla_queda_solo_en_acciones_rechazadas_y_lo_dice() = runTest {
+        // Codex r7 #4: el recibo de un cobro que mandó el POS queda encima de la cuenta.
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+        vm.alDejarElFrente()
+
+        servidor.complete(Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado")))
+
+        assertThat(vm.pendingLines.value).isEmpty()
+        assertThat(vm.error.value).contains("Acciones rechazadas")
+        coVerify(exactly = 0) { syncOutbox.dismissRejected(any(), any()) }
+    }
+
+    @Test
+    fun D6_rechazada_mientras_agrega_productos_vuelve_a_por_enviar() = runTest {
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+        vm.alIrAlMenu()
+        vm.alDejarElFrente()
+
+        servidor.complete(Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado")))
+
+        assertThat(vm.pendingLines.value.single().quantity).isEqualTo(2)
+    }
+
+    @Test
+    fun D6_si_no_se_pudo_sacar_de_acciones_rechazadas_no_regresa_tambien_a_por_enviar() = runTest {
+        // Codex r7 #5: en un solo lugar.
+        coEvery { syncOutbox.dismissRejected(any(), any()) } throws IllegalStateException("disco lleno")
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado"))
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+
+        assertThat(vm.pendingLines.value).isEmpty()
+        assertThat(vm.error.value).contains("Acciones rechazadas")
+    }
+
+    private fun rondaSinSubir(cuenta: String, estado: String = SyncIntentEntity.STATUS_PENDING) = listOf(
+        SyncIntentEntity(
+            id = "intent-id", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, status = estado,
+            payloadJson = """{"orderId":"$cuenta","localOrderId":"$cuenta"}""",
+        ),
+    )
+
+    @Test
+    fun D6_con_una_ronda_sin_subir_cancelar_va_detras_de_ella_en_la_cola() = runTest {
+        // Codex r7 #6
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns rondaSinSubir("orden-1")
+        coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))
+        mesaConDosCafes().cancelOrder("se fueron")
+
+        coVerify(exactly = 1) { repository.cancelOrder(venueId, "orden-1", false, "se fueron", detrasDeLaCola = true) }
+    }
+
+    @Test
+    fun D6_si_la_ronda_alcanza_a_subir_cancelar_va_directo() = runTest {
+        val vm = mesaConDosCafes()
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns rondaSinSubir("orden-1")
+        coEvery { tableSyncCoordinator.replay(any()) } coAnswers {
+            coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns emptyList()
+        }
+        coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = false))
+        vm.cancelOrder("se fueron")
+
+        coVerify(exactly = 1) { repository.cancelOrder(venueId, "orden-1", false, "se fueron", detrasDeLaCola = false) }
+    }
+
+    @Test
+    fun D6_fusionar_una_mesa_con_su_ronda_sin_subir_va_detras_de_ella_en_la_cola() = runTest {
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-2") } returns rondaSinSubir("orden-2")
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns
+            Result.success(TablesRepository.MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
+        val origen = DiningTable(id = "mesa-2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-2")))
+        mesaConDosCafes().mergeOrders(origen)
+
+        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", detrasDeLaCola = true) }
+    }
+
+    @Test
+    fun D6_si_rechazan_la_apertura_sin_red_su_ronda_deja_de_decir_por_sincronizar() = runTest {
+        // Codex r7 #7
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
+        val vm = createViewModel()
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns rondaSinSubir("local-1")
+        vm.sendRound()
+        assertThat(vm.queuedLines.value.map { it.productId }).containsExactly("cafe")
+
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns rondaSinSubir("local-1", SyncIntentEntity.STATUS_REJECTED)
+        vm.recalcularSaldoSinRed()
+
+        assertThat(vm.queuedLines.value).isEmpty()
+        assertThat(vm.error.value).contains("Acciones rechazadas")
+    }
+
+    @Test
+    fun D6_sobre_lo_capturado_por_otro_no_se_agrega_hasta_saber_de_quien_es_la_mesa() = runTest {
+        // Codex r7 #1
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cuenta = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta.await() }
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+        assertThat(vm.esperaSaberDeQuienEs.value).isTrue()
+
+        cuenta.complete(Result.success(OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "yo", firstName = "Ana", lastName = "Ruiz"))))
+
+        assertThat(vm.esperaSaberDeQuienEs.value).isFalse()
+        assertThat(vm.readOnly.value).isFalse()
+    }
+
+    @Test
+    fun D6_si_la_terminal_no_pudo_guardar_la_ronda_vuelve_a_su_cuenta_aunque_ya_haya_salido() = runTest {
+        // Codex r5 #1: no salió de la terminal ni está en la cola.
+        val servidor = servidorQueTarda()
+        mesaConDosCafes().apply { sendRound() }.saleAlPlano()
+
+        servidor.complete(Result.failure(RondaNoGuardadaException(IllegalStateException("disco lleno"))))
+
+        assertThat(vuelveAEntrar().pendingLines.value.single().quantity).isEqualTo(2)
+    }
+
+    @Test
+    fun D6_un_error_inesperado_no_deja_la_mesa_enviando_para_siempre() = runTest {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } throws IllegalStateException("bug")
+        val vm = mesaConDosCafes()
+
+        vm.sendRound()
+
+        assertThat(vm.isSending.value).isFalse()
+        assertThat(vm.queuedLines.value.single().quantity).isEqualTo(2)
+    }
+
+    @Test
+    fun D6_lo_mandado_sin_red_sigue_a_la_vista_al_volver_a_entrar() = runTest {
+        // Si la cuenta saliera vacía, el mesero lo capturaría otra vez y saldría doble al volver la red.
+        val servidor = servidorQueTarda()
+        mesaConDosCafes().apply { sendRound() }.saleAlPlano()
+        servidor.complete(
+            Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "pending-0", productId = "cafe", quantity = 2)))),
+        )
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.failure(java.io.IOException("sin red"))
+
+        val vm = vuelveAEntrar()
+
+        assertThat(vm.queuedLines.value.single().quantity).isEqualTo(2)
+        assertThat(vm.pendingLines.value).isEmpty()
+    }
+
+    @Test
+    fun D6_la_ronda_de_una_mesa_no_avisa_ni_mueve_la_version_de_otra() = runTest {
+        val servidor = servidorQueTarda()
+        mesaConDosCafes().apply { sendRound() }.saleAlPlano()
+        tableSession.start(TableSession.Active(tableId = "mesa-2", orderId = "orden-2", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-2") } returns Result.success(OrderDetail(id = "orden-2", version = 1))
+        val vm = createViewModel()
+
+        servidor.complete(Result.success(OrderDetail(id = "orden-1", version = 8)))
+
+        assertThat(vm.notice.value).isNull()
+        assertThat(tableSession.current()?.version).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_quien_solo_consulta_la_mesa_de_otro_no_le_tira_lo_capturado() = runTest {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(
+            OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "otro-mesero", firstName = "Fátima", lastName = "Flores")),
+        )
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+        assertThat(vm.readOnly.value).isTrue()
+
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0) // no le pregunta por algo que no es suyo
+        vm.exitToFloor()
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
+    }
+
+    @Test
+    fun D6_con_mesas_por_mesero_salir_antes_de_que_cargue_la_cuenta_no_tira_lo_capturado() = runTest {
+        // Codex r3 #2 y r5 #2: todavía no se sabe de quién es.
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { CompletableDeferred<Result<OrderDetail>>().await() }
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+
+        assertThat(vm.check.value).isNull()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0)
+        assertThat(vm.readOnly.value).isFalse()
+        vm.exitToFloor()
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
+    }
+
+    @Test
+    fun D6_lo_guardado_de_una_mesa_sin_red_aparece_al_abrir_su_cuenta_real() = runTest {
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } returns listOf(
+            SyncIntentEntity(
+                id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_ACKED,
+                payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""", resultJson = """{"orderId":"orden-1"}""",
+            ),
+        )
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+
+        val vm = createViewModel()
+
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+    }
+
+    @Test
+    fun D6_lo_guardado_sin_red_aparece_antes_de_que_se_vea_la_cuenta_con_su_Pagar() = runTest {
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val lectura = CompletableDeferred<List<SyncIntentEntity>>()
+        coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } coAnswers { lectura.await() }
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+
+        val vm = createViewModel()
+        assertThat(vm.check.value).isNull() // sin cuenta no hay «Pagar»
+
+        lectura.complete(
+            listOf(
+                SyncIntentEntity(
+                    id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_ACKED,
+                    payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""", resultJson = """{"orderId":"orden-1"}""",
+                ),
+            ),
+        )
+
+        assertThat(vm.check.value).isNotNull()
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+    }
+
+    @Test
+    fun D6_el_acuse_que_llega_con_la_cuenta_abierta_trae_lo_guardado() = runTest {
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val vm = createViewModel()
+        assertThat(vm.pendingLines.value).isEmpty()
+
+        // Codex r3 #3: el acuse se guarda sin otro cambio en la cola; la primera foto ya lo trae.
+        coEvery { syncOutbox.aperturasConfirmadasQueMencionan(venueId, "local-1") } returns listOf(
+            SyncIntentEntity(
+                id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_ACKED,
+                payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""", resultJson = """{"orderId":"orden-1"}""",
+            ),
+        )
+        advanceTimeBy(CALMA_DE_LA_COLA_MS + 1)
+        runCurrent()
+
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+    }
+
+    @Test
+    fun D6_en_la_mesa_abierta_sin_red_un_disco_que_falla_devuelve_la_ronda() = runTest {
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
+        coEvery { syncOutbox.enqueue(any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
+        val vm = createViewModel()
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+
+        vm.sendRound()
+
+        assertThat(vm.pendingLines.value.map { it.productId }).containsExactly("cafe")
+        assertThat(vm.queuedLines.value).isEmpty()
+        assertThat(vm.error.value).contains("No se pudo guardar la ronda")
+    }
+
+    // endregion
 
     @Test
     fun D16_si_sale_de_la_cuenta_mientras_se_lee_la_aparte_no_la_abre() = runTest {

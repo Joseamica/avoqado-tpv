@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
@@ -1336,6 +1337,32 @@ class TablesViewModelTest {
 
         assertThat(vm.sePuedeCobrar(conAbono)).isFalse()
         assertThat(vm.sePuedeCobrar(conAbono.copy(id = "otra"))).isTrue()
+    }
+
+    @Test
+    fun D6_un_rechazo_guardado_con_el_plano_ya_en_pantalla_tambien_se_avisa() = runTest {
+        val vm = createViewModel()
+        assertThat(vm.uiState.value.quarantineCount).isEqualTo(0)
+        coEvery { syncOutbox.rejectedIntents(venueId) } returns listOf(
+            SyncOutbox.RejectedIntent(id = "r1", type = SyncIntentTypes.ADD_ITEMS, errorCode = null, message = "Se vende por peso", createdAt = 0L),
+        )
+
+        cambiosDeLaCola.emit(Unit)
+
+        assertThat(vm.uiState.value.quarantineCount).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_con_algo_sin_enviar_de_la_mesa_abierta_sin_red_tampoco_se_ofrece_cobrar() {
+        // Codex r3 #5: el plano ya trae la cuenta real, pero lo capturado sigue con el id local hasta que llega su acuse.
+        val vm = createViewModel()
+        val mesa = table(id = "m12").copy(openOrders = listOf(conAbono))
+        assertThat(vm.cuentaPorCobrar(mesa)).isNotNull()
+        pendingCart.ensureOrder(TableSession.Active(tableId = "m12", orderId = "local-12", isProvisional = true))
+        pendingCart.addSimple(productId = "p1", name = "Agua", unitPrice = BigDecimal("20.00"))
+
+        assertThat(vm.cuentaPorCobrar(mesa)).isNull()
+        assertThat(vm.cuentaPorCobrar(mesa.copy(id = "m13"))).isNotNull()
     }
 
     @Test

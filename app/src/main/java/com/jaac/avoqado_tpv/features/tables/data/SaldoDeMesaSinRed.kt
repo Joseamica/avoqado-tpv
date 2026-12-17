@@ -324,20 +324,14 @@ class SaldoDeMesaSinRed @Inject constructor(
     class Libreta {
         private val porCuenta = ConcurrentHashMap<String, Map<String, BigDecimal>>()
 
-        /** hz:403fe421:D5: lo que llevaba cada ronda, por id del ADD_ITEMS, para enseñarlo al volver a entrar a la mesa. */
-        private val lineasPorRonda = ConcurrentHashMap<String, List<PendingRoundCart.Line>>()
-
-        fun lineasDe(intentId: String): List<PendingRoundCart.Line> = lineasPorRonda[intentId].orEmpty()
-
-        fun anotarRonda(cuenta: String, intentId: String, valor: BigDecimal, lineas: List<PendingRoundCart.Line> = emptyList()) {
-            lineasPorRonda[intentId] = lineas
+        fun anotarRonda(cuenta: String, intentId: String, valor: BigDecimal) {
             porCuenta.compute(cuenta) { _, rondas -> (rondas ?: emptyMap()) + (intentId to valor) }
         }
 
         fun rondasDe(cuenta: String): Map<String, BigDecimal> = porCuenta[cuenta] ?: emptyMap()
 
         fun olvidar(cuenta: String) {
-            porCuenta.remove(cuenta)?.keys?.forEach { lineasPorRonda.remove(it) }
+            porCuenta.remove(cuenta)
         }
     }
 
@@ -361,12 +355,6 @@ class SaldoDeMesaSinRed @Inject constructor(
     /** hz:403fe421:D5: las cuentas abiertas sin red que el plano tiene que enseñar. [horaMs] = la hora con que se pinta el plano. */
     suspend fun cuentasSinSubir(venueId: String, horaMs: Long): List<CuentaSinSubir> =
         cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
-
-    /** hz:403fe421:D5: lo que ya se mandó de la [cuenta] abierta sin red y sigue por subir, para volver a enseñarlo al reabrirla. */
-    suspend fun rondasPorSincronizar(venueId: String, cuenta: String): List<PendingRoundCart.Line> =
-        syncOutbox.porSubir(venueId)
-            .filter { it.type == SyncIntentTypes.ADD_ITEMS && it.payloadJson.contains(cuenta) }
-            .flatMap { libreta.lineasDe(it.id) }
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
         saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta), libreta.rondasDe(cuenta))
@@ -395,16 +383,39 @@ class SaldoDeMesaSinRed @Inject constructor(
     fun origenesDelServidor(tarjeta: TarjetaDeLaCuenta?): List<String> =
         tarjeta?.origenes?.takeIf { it.isNotEmpty() && tarjeta.aparatoDeOrigen == syncOutbox.deviceId }.orEmpty()
 
-    /** [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). */
+    /**
+     * [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). [mesa] y
+     * [abiertaEn] (la hora local de la apertura, [OrderDetail.clientCreatedAt]): si esta terminal la abrió sin red y su apertura sigue
+     * sin confirmarse aquí, lo mandado a la apertura puede faltarle. Es ésa si nació a esa misma hora, aunque la hayan movido; en la misma
+     * mesa puede serlo, porque el SERVIDOR adopta la que ya estaba (hz:403fe421:D6, Codex r6 #2, r7 #2 y #3).
+     */
     suspend fun pendienteDeSubir(
         venueId: String,
         orderId: String,
         otrosIds: List<String> = emptyList(),
         origenes: List<String> = emptyList(),
+        mesa: String? = null,
+        abiertaEn: String? = null,
     ): String? {
         val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
         return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
+            ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { mesa != null && faltaConfirmarSuApertura(venueId, mesa, abiertaEn) }
     }
+
+    private suspend fun faltaConfirmarSuApertura(venueId: String, mesa: String, abiertaEn: String?): Boolean {
+        val naceEn = abiertaEn?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+        val sinRed = syncOutbox.vivasQueMencionan(venueId, "localOrderId").filter { it.status == SyncIntentEntity.STATUS_PENDING }
+            .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
+        return sinRed.any { (apertura, datos) ->
+            apertura.type == SyncIntentTypes.OPEN_TABLE && (apertura.createdAt == naceEn || nombra(datos, mesa)) &&
+                // Una apertura de la que no cuelga nada no le quita nada a nadie.
+                datos.texto("localOrderId")?.let { local -> sinRed.any { (fila, suyo) -> fila.id != apertura.id && nombra(suyo, local) } } == true
+        }
+    }
+
+    /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
+    suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =
+        vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).associate { it.id to it.status }
 
     /**
      * hz:d9cc7052:D2 (Codex r1 #5): ¿esta terminal tiene algo de la cuenta [orderId] que el plano del SERVIDOR quizá no cuenta (una

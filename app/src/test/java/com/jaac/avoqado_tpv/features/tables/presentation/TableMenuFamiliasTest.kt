@@ -171,7 +171,7 @@ class TableMenuFamiliasTest {
         assertThat(pendingCart.lines.value.map { it.unitPrice }).containsExactly(BigDecimal("249.00"), BigDecimal("199.00")).inOrder()
         assertThat(pendingCart.lines.value.map { it.name }).containsExactly("Playera M", "Playera S").inOrder()
         // Lo que se manda al servidor es lo mismo: el id de cada variante.
-        assertThat(pendingCart.toAddItemsRequests().map { it.productId }).containsExactly("p-m", "p-s").inOrder()
+        assertThat(pendingCart.lines.value.map { it.productId }).containsExactly("p-m", "p-s").inOrder()
         // La misma talla otra vez suma a SU renglón (agrupa por productId), sin tocar el de la otra.
         vm.elegirEnLaHoja("p-m")
         assertThat(pendingCart.lines.value.map { it.productId to it.quantity }).containsExactly("p-m" to 2, "p-s" to 1).inOrder()
@@ -194,7 +194,7 @@ class TableMenuFamiliasTest {
         assertThat(conExtras.unitPrice).isEqualTo(BigDecimal("249.00"))
         assertThat(conExtras.effectiveUnitPrice).isEqualTo(BigDecimal("264.00"))
         assertThat(conExtras.quantity).isEqualTo(2)
-        assertThat(pendingCart.toAddItemsRequests().last().modifierIds).containsExactly("m-1")
+        assertThat(pendingCart.lines.value.last().modifiers.map { it.id }).containsExactly("m-1")
     }
 
     @Test fun `la variante se resuelve contra el catalogo vigente`() = runTest {

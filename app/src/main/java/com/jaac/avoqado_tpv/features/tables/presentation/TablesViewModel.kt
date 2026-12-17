@@ -262,6 +262,8 @@ class TablesViewModel @Inject constructor(
         deviceInfoManager.getVenueId()?.let { venueId ->
             viewModelScope.launch {
                 saldoDeMesaSinRed.cambiosDeLaCola(venueId).collect {
+                    // Un rechazo que se guarda con el plano ya en pantalla también prende «Acciones rechazadas» (hz:403fe421:D6).
+                    refreshQuarantineCount(venueId)
                     val antes = _uiState.value.tables.sinSubir()
                     pintarCuentasSinSubir(venueId)
                     if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) loadTables(silent = true)
@@ -692,7 +694,8 @@ class TablesViewModel @Inject constructor(
             !pendingCart.tieneSinEnviar(cuenta.id)
 
     /** La cuenta que la ventana de [table] ofrece cobrar; `null` = ninguna. Con varias, cada renglón abre la suya, como siempre. */
-    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? = table.openChecks.singleOrNull()?.takeIf(::sePuedeCobrar)
+    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? =
+        table.openChecks.singleOrNull()?.takeIf { sePuedeCobrar(it) && !pendingCart.tieneSinEnviarSinRed(table.id) }
 
     /**
      * «Cobrar» de la ventana, de la [cuenta] que el mesero vio en el botón. Se decide con el plano VIGENTE: si otro aparato la acaba de

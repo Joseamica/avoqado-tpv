@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -60,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
@@ -109,10 +112,12 @@ fun TableOrderScreen(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val sendTakingLong by viewModel.sendTakingLong.collectAsStateWithLifecycle()
     val pendingLines by viewModel.pendingLines.collectAsStateWithLifecycle()
+    val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
     val queuedLines by viewModel.queuedLines.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val readOnly by viewModel.readOnly.collectAsStateWithLifecycle()
+    val esperaSaberDeQuienEs by viewModel.esperaSaberDeQuienEs.collectAsStateWithLifecycle()
     val readOnlyForPayment by viewModel.readOnlyForPayment.collectAsStateWithLifecycle()
     val lockOwnerName by viewModel.lockOwnerName.collectAsStateWithLifecycle()
     val saldoSinRed by viewModel.saldoSinRed.collectAsStateWithLifecycle()
@@ -122,7 +127,7 @@ fun TableOrderScreen(
     // hz:80ad6cb1:D2: al regresar de «Cobrar» (y sólo de ahí), la cuenta se relee: el descuento puesto ahí sale aquí y en «Pagar».
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         viewModel.alVolverAlFrente()
-        onPauseOrDispose { }
+        onPauseOrDispose { viewModel.alDejarElFrente() }
     }
 
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER.
@@ -158,6 +163,7 @@ fun TableOrderScreen(
     var showMoveSheet by remember { mutableStateOf(false) }
     var showMergeSheet by remember { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
+    var preguntaAlSalir by remember { mutableStateOf(false) }
     var showAssignSheet by remember { mutableStateOf(false) }
     var showSplitBySeatDialog by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
@@ -240,10 +246,13 @@ fun TableOrderScreen(
     // `exitToFloor()`, dejando la sesión de mesa activa "colgada": el plano
     // seguía marcando esa mesa como "Tu mesa" aunque el mesero ya estuviera
     // parado en otra. Mismo patrón ya usado en `SerializedSaleScreen.kt`.
-    BackHandler(enabled = true) {
+    val salirAlPlano: () -> Unit = {
         viewModel.exitToFloor()
         onNavigateBack()
     }
+    // hz:403fe421:D6: la flecha y el botón físico salían sin preguntar y lo capturado se borraba. Mismo aviso que el POS.
+    val intentarSalir: () -> Unit = { if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano() }
+    BackHandler(enabled = true) { intentarSalir() }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
@@ -277,6 +286,7 @@ fun TableOrderScreen(
         pendingLines = pendingLines,
         queuedLines = queuedLines,
         readOnly = readOnly,
+        esperaSaberDeQuienEs = esperaSaberDeQuienEs,
         readOnlyForPayment = readOnlyForPayment,
         lockOwnerName = lockOwnerName,
         saldoSinRed = saldoSinRed,
@@ -285,11 +295,11 @@ fun TableOrderScreen(
         abriendoCuentaAparte = abriendoCuentaAparte,
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
         snackbarHostState = snackbarHostState,
-        onNavigateBack = {
-            viewModel.exitToFloor()
-            onNavigateBack()
+        onNavigateBack = intentarSalir,
+        onAddProducts = {
+            viewModel.alIrAlMenu()
+            onAddProducts()
         },
-        onAddProducts = onAddProducts,
         onSendRound = viewModel::sendRound,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
@@ -383,6 +393,19 @@ fun TableOrderScreen(
         )
     }
 
+    if (preguntaAlSalir) {
+        // Si la ronda terminó de mandarse con la pregunta abierta, ya no hay nada que perder: la pregunta se quita sola.
+        LaunchedEffect(productosSinEnviar) { if (productosSinEnviar == 0) preguntaAlSalir = false }
+        ProductosSinEnviarDialog(
+            cantidad = productosSinEnviar,
+            onVolver = { preguntaAlSalir = false },
+            onDescartar = {
+                preguntaAlSalir = false
+                salirAlPlano()
+            },
+        )
+    }
+
     if (showAssignSheet) {
         AssignWaiterSheet(
             staff = activeStaff,
@@ -424,6 +447,35 @@ fun TableOrderScreen(
     }
 }
 
+/** Lo que dice la pregunta de salir con productos capturados y sin mandar. Mismas palabras que el POS de ANDROID. */
+internal fun textoDeProductosSinEnviar(cantidad: Int): String =
+    if (cantidad == 1) "Tienes 1 producto sin enviar a cocina. Si sales ahora se descarta."
+    else "Tienes $cantidad productos sin enviar a cocina. Si sales ahora se descartan."
+
+@Composable
+private fun ProductosSinEnviarDialog(cantidad: Int, onVolver: () -> Unit, onDescartar: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onVolver,
+        // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("Productos sin enviar") },
+        text = { Text(textoDeProductosSinEnviar(cantidad)) },
+        confirmButton = { TextButton(onClick = onVolver) { Text("Volver a la cuenta") } },
+        dismissButton = {
+            TextButton(
+                onClick = onDescartar,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Descartar y salir") }
+        },
+    )
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 480, name = "Salir con productos sin enviar (hz:403fe421:D6)")
+@Composable
+private fun ProductosSinEnviarDialogPreview() {
+    AvoqadoTheme { ProductosSinEnviarDialog(cantidad = 3, onVolver = {}, onDescartar = {}) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TableOrderScreenContent(
@@ -455,6 +507,7 @@ private fun TableOrderScreenContent(
     onAbrirCuentaAparte: () -> Unit = {},
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
+    esperaSaberDeQuienEs: Boolean = false,
     onAddProducts: () -> Unit,
     onSendRound: () -> Unit,
     onRetryLoad: () -> Unit,
@@ -506,8 +559,8 @@ private fun TableOrderScreenContent(
     // — se puede fusionar sobre una cuenta recién abierta y vacía. Cancelar y
     // reasignar sí funcionan sobre una sesión provisional (mismo criterio que
     // mover mesa: viajan siempre por intent, con localOrderId si hace falta).
-    val mergeEnabled = !readOnly && !session.isProvisional
-    val cancelEnabled = !readOnly
+    val mergeEnabled = !readOnly && !session.isProvisional && !isSending
+    val cancelEnabled = !readOnly && !isSending
     val assignEnabled = !readOnly
     // Dividir por puesto necesita artículos YA enviados CON asiento asignado
     // — ver KDoc de [splitBySeatEnabled] para el porqué (paridad Android
@@ -561,6 +614,7 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 readOnly = readOnly,
+                puedeAgregar = !readOnly && !esperaSaberDeQuienEs,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -980,6 +1034,7 @@ private fun TableOrderBottomBar(
     isSending: Boolean,
     sendTakingLong: Boolean,
     readOnly: Boolean,
+    puedeAgregar: Boolean,
     canCheckout: Boolean,
     checkTotal: BigDecimal?,
     /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí (en gris, con su razón). */
@@ -1020,7 +1075,7 @@ private fun TableOrderBottomBar(
         ) {
             FilledIconButton(
                 onClick = onAddProducts,
-                enabled = !readOnly,
+                enabled = puedeAgregar,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

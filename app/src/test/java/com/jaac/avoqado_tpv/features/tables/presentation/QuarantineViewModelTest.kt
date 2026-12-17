@@ -147,6 +147,14 @@ class QuarantineViewModelTest {
     }
 
     @Test
+    fun D6_una_ronda_rechazada_dice_que_hay_que_volver_a_capturarla() {
+        listOf(null, "ORDER_NOT_FOUND", "BUSINESS_RULE").forEach { codigo ->
+            assertThat(resolutionHintFor(codigo, SyncIntentTypes.ADD_ITEMS)).contains("vuelve a capturarlos")
+        }
+        assertThat(resolutionHintFor("ORDER_NOT_FOUND", SyncIntentTypes.CLEAR_TABLE)).contains("ya se cerró")
+    }
+
+    @Test
     fun nab0e38e_un_Liberar_mesa_rechazado_por_saldo_dice_que_la_mesa_se_libera_sola_si_ya_se_cobro() {
         val hint = resolutionHintFor(errorCode = "BUSINESS_RULE", type = SyncIntentTypes.CLEAR_TABLE)
         assertThat(hint).contains("se libera sola")
@@ -191,7 +199,7 @@ class QuarantineViewModelTest {
     @Test
     fun un_rechazo_no_desaparece_hasta_que_el_mesero_lo_descarta() = runTest {
         coEvery { outbox.rejectedIntents(any()) } returns listOf(rejected("ADD_ITEMS"))
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.dismissRejected(any(), any()) } returns true
         val viewModel = createViewModel()
 
         viewModel.load("venue-a")
@@ -251,7 +259,7 @@ class QuarantineViewModelTest {
         // (como pasaría de verdad tras el DELETE) — dismiss() debe recargar,
         // no confiar en un borrado optimista local.
         coEvery { outbox.rejectedIntents("venue-a") } returns listOf(rejected("ADD_ITEMS"))
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.dismissRejected(any(), any()) } returns true
         val viewModel = createViewModel()
         viewModel.load("venue-a")
         assertThat(viewModel.state.value.items).hasSize(1)
@@ -331,7 +339,7 @@ class QuarantineViewModelTest {
     fun un_MANAGER_con_permiso_SI_puede_descartar_un_rechazo() = runTest {
         coEvery { permissionsRepository.hasPermission("payments:refund") } returns true
         coEvery { outbox.rejectedIntents(any()) } returns listOf(rejected("PAY_CASH"))
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.dismissRejected(any(), any()) } returns true
         val viewModel = createViewModel()
         viewModel.load("venue-a")
 

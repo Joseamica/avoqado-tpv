@@ -9236,6 +9236,8 @@ class PaymentViewModel @Inject constructor(
                         orderNumber = OrderNumberFormatter.display(currentState.orderNumber ?: currentState.receipt?.orderNumber),  // 🆕 Order number (FOLIO)
                         orderItems = itemsForPrint,  // 🆕 Order items (for itemized receipt)
                         discountAmount = discountForPrint,  // 🆕 Discount for receipt printing
+                        descuentos = currentState.receipt?.descuentos, // hz:eee2741e:D3: con su nombre
+                        serviceChargeAmount = currentState.receipt?.cargo?.toPlainString(),
                         isRefund = currentState.isRefund,  // 💸 Pass refund flag for receipt header
                         isPortabilidad = if (_isSerializedInventoryActive.value) _isPortabilidad.value else null,  // 📱 Sale type for serialized inventory
                         serialNumber = _serialNumber,  // 📱 ICCID/serial for receipt

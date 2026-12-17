@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.printer
 
+import com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -11,6 +12,8 @@ import java.math.RoundingMode
  * subtotal es lo cobrado y no hay renglón de descuento: nunca se prorratea ni se adivina, y nunca sale un renglón de $0.00.
  */
 object TotalesDelCobro {
+    private const val ANCHO = TextosDelPie.ANCHO
+
     data class Papel(val subtotal: BigDecimal, val descuento: BigDecimal, val propina: BigDecimal, val total: BigDecimal, val cargo: BigDecimal = BigDecimal.ZERO)
 
     /** [total] es lo cobrado CON propina (como el `amount` de `PrinterManager.printReceipt`). */
@@ -23,16 +26,44 @@ object TotalesDelCobro {
         return if (cubreLaCuenta) Papel(bruto, descuento, propina, total, cargo) else Papel(cobrado, BigDecimal.ZERO, propina, total, cargo)
     }
 
+    /**
+     * hz:eee2741e:D3: el descuento del papel con su nombre, uno por renglón. Los nombres los manda el SERVIDOR y sólo salen si se leen y
+     * suman EXACTO lo que el papel rebaja; si no (cobro parcial, sin recibo, SERVIDOR viejo), un «Descuento» como siempre.
+     */
+    fun descuentosDelPapel(p: Papel, nombres: List<DescuentoConNombre>?): List<DescuentoConNombre> {
+        if (p.descuento <= BigDecimal.ZERO) return emptyList()
+        val limpios = nombres.orEmpty().map { it.copy(nombre = TextosDelPie.partirComoVino(it.nombre, Int.MAX_VALUE).joinToString(" ")) }
+        val sirven = limpios.isNotEmpty() && limpios.all { d -> d.nombre.any(Char::isLetterOrDigit) && d.monto > BigDecimal.ZERO } &&
+            limpios.fold(BigDecimal.ZERO) { s, d -> s + d.monto }.compareTo(p.descuento) == 0
+        return if (sirven) limpios else listOf(DescuentoConNombre("Descuento", p.descuento))
+    }
+
     /** Lo que imprime la PAX antes del divisor y el TOTAL, en el orden de las apps: Subtotal → Descuento → Cargo → leyenda → Propina. */
-    fun renglonesPax(p: Papel, leyenda: List<String>): List<String> = buildList {
+    fun renglonesPax(p: Papel, leyenda: List<String>, descuentos: List<DescuentoConNombre>? = null): List<String> = buildList {
         add(renglon("Subtotal:", "$${formato(p.subtotal)} MXN"))
-        if (p.descuento > BigDecimal.ZERO) add(renglon("Descuento:", "-$${formato(p.descuento)} MXN"))
+        descuentosDelPapel(p, descuentos).forEach { d ->
+            val importe = "-$${formato(d.monto)} MXN"
+            // Un nombre que no cabe junto a su importe va arriba, completo, y el importe abajo a la derecha (como el ticket de las apps).
+            if (d.nombre.length + 2 + importe.length <= ANCHO) add(renglon("${d.nombre}:", importe))
+            else addAll(TextosDelPie.partirComoVino("${d.nombre}:", ANCHO) + importe.padStart(ANCHO))
+        }
         if (p.cargo > BigDecimal.ZERO) add(renglon("Cargo:", "$${formato(p.cargo)} MXN"))
         addAll(leyenda)
         if (p.propina > BigDecimal.ZERO) add(renglon("Propina:", "$${formato(p.propina)} MXN"))
     }
 
-    private fun renglon(etiqueta: String, importe: String) = etiqueta.padEnd((32 - importe.length).coerceAtLeast(etiqueta.length + 1), ' ') + importe
+    /** «CANT DESCRIPCION IMPORTE» de la PAX. El nombre que no cabe en su columna sigue abajo: dos paquetes parecidos no se confunden. */
+    fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> {
+        val columna = minOf(16, ANCHO - 7 - importe.length) // un importe de siete cifras le quita letras al nombre, nunca se corta
+        return TextosDelPie.partirComoVino(nombre, columna).mapIndexed { i, parte ->
+            if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(columna, ' ') + importe.padStart(ANCHO - 6 - columna, ' ') else " ".repeat(6) + parte
+        }
+    }
+
+    /** La nota del producto (ahí vienen las piezas de un paquete): por palabras, porque la PAX corta sin avisar lo que pasa del renglón. */
+    fun renglonesDeNota(nota: String): List<String> = TextosDelPie.partirComoVino("(${nota.trim()})", ANCHO - 6).map { " ".repeat(6) + it }
+
+    private fun renglon(etiqueta: String, importe: String) = etiqueta.padEnd((ANCHO - importe.length).coerceAtLeast(etiqueta.length + 1), ' ') + importe
 
     private fun formato(v: BigDecimal) = v.setScale(2, RoundingMode.HALF_UP).toPlainString()
 }

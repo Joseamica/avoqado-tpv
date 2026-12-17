@@ -17,7 +17,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,8 +46,10 @@ class MoverMesaConTopeRoomTest {
     fun cerrar() = db.close()
 
     @Test
-    fun el_tope_deja_la_fila_en_espera_y_el_siguiente_envio_la_confirma_con_la_misma_llave() = runTest {
-        val llaves = mutableListOf<String>()
+    // Reloj real a propósito: con runTest, mientras Room trabaja en sus hilos el reloj virtual salta los 10 s y el tope corta
+    // antes de que el envío salga (pasaba en la Mac y fallaba en el CI). Cuesta ~10 s de pared.
+    fun el_tope_deja_la_fila_en_espera_y_el_siguiente_envio_la_confirma_con_la_misma_llave() = runBlocking {
+        val llaves = java.util.Collections.synchronizedList(mutableListOf<String>())
         var colgado = true
         coEvery { api.syncIntents(VENUE, any()) } coAnswers {
             val id = secondArg<com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest>().intents.single().id

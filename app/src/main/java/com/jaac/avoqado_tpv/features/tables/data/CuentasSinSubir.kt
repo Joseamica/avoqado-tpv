@@ -112,6 +112,10 @@ internal fun movimientosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<Stri
         cuenta to destino
     }.toMap()
 
+/** hz:ad478f92:D3 (Codex r1 #1): ¿la cola ([filas], PENDING) tiene un movimiento que saca una cuenta de [tableId]? */
+internal fun salioDeLaMesaSinSubir(filas: List<SyncIntentEntity>, tableId: String): Boolean =
+    filas.any { it.type == SyncIntentTypes.MOVE_ORDER && leer(it.payloadJson)?.texto("fromTableId") == tableId }
+
 private fun leer(json: String): JsonObject? = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
 
 private fun JsonObject.texto(clave: String): String? = get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString

@@ -290,6 +290,11 @@ class TablesRepository @Inject constructor(
      *   o throwable desconocido: se propaga tal cual, nunca se abre offline.
      */
     suspend fun openTable(venueId: String, tableId: String, covers: Int): Result<TableOpenOutcome> {
+        // hz:ad478f92:D3 (Codex r1 #1): una cuenta de esta mesa se movió y el movimiento no ha subido. Abrirla en línea, o por la cola
+        // sin marca, podía caer en esa cuenta (si el movimiento se rechaza o todavía no llega): va por la cola, DETRÁS del movimiento,
+        // como visita nueva, que el SERVIDOR nunca mete en otra cuenta de la mesa (D8, igual que ANDROID).
+        if (salioUnaCuentaDeLaMesa(venueId, tableId)) return Result.success(abrirPorLaCola(venueId, tableId, covers, visitaNueva = true))
+
         val onlineResult = try {
             api.openTable(venueId, tableId, OpenTableRequest(covers)).toOpenedOrderResult()
         } catch (e: CancellationException) {
@@ -309,20 +314,33 @@ class TablesRepository @Inject constructor(
         }
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
-            is TablesSyncOutcome.Retryable -> {
-                val localOrderId = UUID.randomUUID().toString()
-                val payload = JsonObject().apply {
-                    addProperty("tableId", tableId)
-                    addProperty("covers", covers)
-                    addProperty("localOrderId", localOrderId)
-                }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
-                Timber.i("📤 [Tables] Sin conexión — OPEN_TABLE encolado (venue=%s, table=%s)", venueId, tableId)
-                Result.success(TableOpenOutcome(orderId = localOrderId, orderNumber = null, version = 1, isProvisional = true))
-            }
+            is TablesSyncOutcome.Retryable -> Result.success(abrirPorLaCola(venueId, tableId, covers, visitaNueva = false))
 
             else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("openTable sin causa"))
         }
+    }
+
+    private suspend fun abrirPorLaCola(venueId: String, tableId: String, covers: Int, visitaNueva: Boolean): TableOpenOutcome {
+        val localOrderId = UUID.randomUUID().toString()
+        val payload = JsonObject().apply {
+            addProperty("tableId", tableId)
+            addProperty("covers", covers)
+            addProperty("localOrderId", localOrderId)
+            if (visitaNueva) addProperty("visitaNueva", true)
+        }
+        syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
+        Timber.i("📤 [Tables] OPEN_TABLE encolado (venue=%s, table=%s, visitaNueva=%s)", venueId, tableId, visitaNueva)
+        return TableOpenOutcome(orderId = localOrderId, orderNumber = null, version = 1, isProvisional = true)
+    }
+
+    /** hz:ad478f92:D3: ver [salioDeLaMesaSinSubir]. Si la cola no se puede leer, se abre como siempre. */
+    private suspend fun salioUnaCuentaDeLaMesa(venueId: String, tableId: String): Boolean = try {
+        salioDeLaMesaSinSubir(syncOutbox.porSubir(venueId), tableId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola antes de abrir la mesa %s", tableId)
+        false
     }
 
     private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse>.toOpenedOrderResult(): Result<OpenedOrder> {
@@ -1147,11 +1165,19 @@ class TablesRepository @Inject constructor(
      * `sync/intents` (no solo la de `PAY_CASH`) hace que reproducir el mismo
      * intent nunca mueva la cuenta dos veces.
      */
-    suspend fun moveOrder(venueId: String, orderId: String, isProvisional: Boolean, targetTableId: String): Result<MoveOutcome> {
+    suspend fun moveOrder(
+        venueId: String,
+        orderId: String,
+        isProvisional: Boolean,
+        targetTableId: String,
+        fromTableId: String? = null,
+    ): Result<MoveOutcome> {
         val intentId = UUID.randomUUID().toString()
         val payload = JsonObject().apply {
             if (isProvisional) addProperty("localOrderId", orderId) else addProperty("orderId", orderId)
             addProperty("targetTableId", targetTableId)
+            // hz:ad478f92:D3: de qué mesa sale, sólo para esta terminal ([openTable]); el SERVIDOR no lo lee.
+            fromTableId?.let { addProperty("fromTableId", it) }
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, payload, id = intentId)
 
@@ -1162,10 +1188,31 @@ class TablesRepository @Inject constructor(
 
         val ack = capturedAck
         return when {
-            ack == null -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+            ack == null -> resueltoPorOtroReenvio(venueId, intentId, targetTableId)
+                ?: Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
             ack.isAcked -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = ack.result?.intOrNull("version")))
             ack.isRejected -> Result.failure(MoveOrderRejectedException(ack.message ?: "No se pudo mover la mesa", ack.errorCode))
             else -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+        }
+    }
+
+    /**
+     * hz:ad478f92:D3 (Codex r1 #4): sin respuesta propia no siempre es «pendiente»: el trabajador u otra recarga pudo procesar la fila
+     * antes que este reenvío. Si ya está resuelta, se dice lo que pasó en vez de «se sincronizará solo». Si no se puede leer, como antes.
+     */
+    private suspend fun resueltoPorOtroReenvio(venueId: String, intentId: String, targetTableId: String): Result<MoveOutcome>? {
+        val fila = try {
+            syncOutbox.leer(venueId, intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return when (fila?.status) {
+            SyncIntentEntity.STATUS_ACKED -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = null))
+            SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED ->
+                Result.failure(MoveOrderRejectedException(fila.message ?: "No se pudo mover la mesa", fila.errorCode))
+            else -> null
         }
     }
 

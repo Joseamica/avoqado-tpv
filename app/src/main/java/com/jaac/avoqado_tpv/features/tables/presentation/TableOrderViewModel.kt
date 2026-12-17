@@ -1107,7 +1107,7 @@ class TableOrderViewModel @Inject constructor(
 
         _isMoving.value = true
         viewModelScope.launch {
-            repository.moveOrder(vId, session.orderId, session.isProvisional, target.id).fold(
+            repository.moveOrder(vId, session.orderId, session.isProvisional, target.id, fromTableId = session.tableId).fold(
                 onSuccess = { outcome ->
                     _isMoving.value = false
                     // Sobre la sesión VIGENTE, no sobre la copia de antes de esperar: si el ack de OPEN_TABLE la promovió

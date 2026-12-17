@@ -131,4 +131,17 @@ class CuentasSinSubirTest {
         // La cuenta ya no está abierta (otra caja la cobró): no aparece en ningún lado.
         assertThat(plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-5" to "m1"))).isEqualTo(plano)
     }
+
+    @Test
+    fun salio_de_la_mesa_sin_subir_sólo_por_un_MOVE_ORDER_pendiente_que_sale_de_ESA_mesa_hz_ad478f92_D3() {
+        fun fila(tipo: String, json: String) = SyncIntentEntity(id = json.hashCode().toString(), venueId = "v", seq = 1, type = tipo, payloadJson = json)
+        val sale = fila(SyncIntentTypes.MOVE_ORDER, """{"orderId":"A","targetTableId":"m2","fromTableId":"m1"}""")
+        val vieja = fila(SyncIntentTypes.MOVE_ORDER, """{"orderId":"A","targetTableId":"m2"}""") // de una versión sin fromTableId
+        val otra = fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","localOrderId":"L"}""")
+
+        assertThat(salioDeLaMesaSinSubir(listOf(sale), "m1")).isTrue()
+        assertThat(salioDeLaMesaSinSubir(listOf(sale), "m2")).isFalse()
+        assertThat(salioDeLaMesaSinSubir(listOf(vieja, otra), "m1")).isFalse()
+        assertThat(salioDeLaMesaSinSubir(listOf(fila(SyncIntentTypes.MOVE_ORDER, "no es json")), "m1")).isFalse()
+    }
 }

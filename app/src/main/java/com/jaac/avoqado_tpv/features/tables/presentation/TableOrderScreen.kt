@@ -1429,7 +1429,7 @@ private fun TableOrderScreenCuentaApartePreview() {
             readOnly = false,
             readOnlyForPayment = false,
             lockOwnerName = null,
-            cuentaAparte = AvisoDeCuentaAparte(orderId = "O2", texto = textoDeCuentaAparte("Mesa M5", BigDecimal("89.00"))),
+            cuentaAparte = AvisoDeCuentaAparte(orderId = "O2", texto = textoDeCuentaAparte(BigDecimal("89.00"))),
             snackbarHostState = remember { SnackbarHostState() },
             onNavigateBack = {},
             onAddProducts = {},

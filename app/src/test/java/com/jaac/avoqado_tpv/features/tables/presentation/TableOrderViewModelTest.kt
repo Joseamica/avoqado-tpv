@@ -1379,6 +1379,23 @@ class TableOrderViewModelTest {
         assertThat(viewModel.targetTablesUnavailable.value).isFalse()
     }
 
+    /** hz:cf2c4372:D5: un lugar de barra nunca es destino de «Mover mesa» (el SERVIDOR lo rechaza: TAB_SLOT_NOT_ALLOWED, «usa Unir»). */
+    @Test
+    fun loadAvailableTargetTables_no_ofrece_lugares_de_barra() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(
+            DiningTable(id = "mesa-9", number = "9", status = "AVAILABLE"),
+            DiningTable(id = "barra-10", number = "Barra 10", status = "AVAILABLE", isTabSlot = true),
+            DiningTable(id = "mesa-8", number = "8", status = "AVAILABLE", isTabSlot = false),
+        ))
+        val viewModel = createViewModel()
+
+        viewModel.loadAvailableTargetTables()
+
+        assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-9", "mesa-8")
+    }
+
     @Test
     fun mover_mesa_no_ofrece_la_mesa_de_donde_salio_una_cuenta_sin_confirmar_ni_la_abierta_sin_red_hz_ad478f92_D3() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-5", orderId = "orden-5"))
@@ -2267,7 +2284,8 @@ class TableOrderViewModelTest {
         testDispatcher.scheduler.runCurrent()
     }
 
-    private val avisoDeM5 = "Tu ronda no se perdió: como esta cuenta ya estaba cobrada, quedó en una cuenta aparte de la Mesa M5 por $89.00."
+    /** hz:cf2c4372:D3: no dice el porqué (pudieron juntarla o separarla, no sólo cobrarla) ni una mesa que no conoce (la de ahora no es la de la cuenta aparte). */
+    private val avisoDeM5 = "Tu ronda no se perdió: quedó en otra cuenta por $89.00."
 
     @Test
     fun D16_al_entrar_a_la_cuenta_cobrada_avisa_que_la_ronda_quedo_en_la_cuenta_aparte() = runTest {
@@ -2320,7 +2338,7 @@ class TableOrderViewModelTest {
         val vm = createViewModel()
 
         assertThat(vm.cuentaAparte.value?.texto)
-            .isEqualTo("Tu ronda no se perdió: como esta cuenta ya estaba cobrada, quedó en una cuenta aparte de la Mesa M5.")
+            .isEqualTo("Tu ronda no se perdió: quedó en otra cuenta.")
     }
 
     @Test

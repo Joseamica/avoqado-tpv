@@ -976,7 +976,10 @@ class PorPagarViewModel @Inject constructor(
             if (puedeCobrar != null && permisos.ultimaListaGuardada()?.contains(PERMISO_COBRAR) != puedeCobrar) {
                 withTimeoutOrNull(TOPE_LISTA_DE_PERMISOS_MS) { permisos.getPermissions(forceRefresh = true) }
             }
-            if (apertura != null && siFalla != null && !(puedeCobrar ?: puedeCobrarSegunElAparato())) {
+            // Codex código r6: con «sí», el cobro abre sólo si la lista guardada también dice «Cobrar»: la guarda de «Caja» la lee al
+            // vincular la caja y, vieja, diría «Debes abrir la caja». Si no, se queda en «Por pagar», como cualquier folio con esa lista.
+            val cobra = puedeCobrar?.let { it && permisos.ultimaListaGuardada()?.contains(PERMISO_COBRAR) == true }
+            if (apertura != null && siFalla != null && !(cobra ?: puedeCobrarSegunElAparato())) {
                 return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(folio.folio), TextosPorPagar.LO_COBRA_QUIEN_PUEDE, especifico = true))
             }
             if (apertura == null || abrir(apertura)) return apertura

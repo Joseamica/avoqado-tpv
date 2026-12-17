@@ -513,8 +513,9 @@ class PorPagarConPinTest {
         cargado()
         coEvery { folios.yaLlego("v1", "g1", null, null, null) } returns ResultadoYaLlego.SinPermiso
         coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
-        every { permisos.ultimaListaGuardada() } returns emptySet()
-        coEvery { permisos.getPermissions(true) } returns Result.success(setOf("payments:create"))
+        var lista = emptySet<String>()
+        every { permisos.ultimaListaGuardada() } answers { lista }
+        coEvery { permisos.getPermissions(true) } answers { lista = setOf("payments:create"); Result.success(lista) }
         coEvery { folios.listar("v1", false) } returns Result.success(
             PaginaDeFolios(
                 horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
@@ -595,9 +596,12 @@ class PorPagarConPinTest {
         }
     }
 
-    /** Codex código r5 #2: si la descarga de la lista se cuelga, «Abriendo…» no espera más que su tope y el cobro abre igual. */
+    /**
+     * Codex código r5 #2 y r6: si la descarga de la lista se cuelga, «Abriendo…» no espera más que su tope; con la lista guardada que
+     * todavía no dice «Cobrar», el cobro no abre (la guarda de «Caja» la lee y diría «Debes abrir la caja»): se queda en «Por pagar».
+     */
     @Test
-    fun `Ya llego con PIN y la descarga de permisos colgada abre el cobro al tope`() = runTest {
+    fun `Ya llego con PIN y la descarga de permisos colgada deja el folio en Por pagar al tope`() = runTest {
         cargado()
         sinPermiso("orders:update")
         coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
@@ -614,14 +618,40 @@ class PorPagarConPinTest {
         try {
             var abrio = false
 
-            val apertura = withTimeout(10_000) { vm().yaLlego(g) { abrio = true; true } }
+            val vm = vm()
+            val apertura = withTimeout(10_000) { vm.yaLlego(g) { abrio = true; true } }
 
-            assertThat(apertura!!.orderId).isEqualTo("o1")
-            assertThat(abrio).isTrue()
+            assertThat(apertura).isNull()
+            assertThat(abrio).isFalse()
+            assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
             verify(exactly = 0) { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) }
         } finally {
             unmockkObject(PermissionsRepository.Companion)
         }
+    }
+
+    /** Codex código r5 #1 y r6: sin red la descarga devuelve la lista vieja como éxito; si no dice «Cobrar», el cobro no abre. */
+    @Test
+    fun `Ya llego con PIN que dice que si y la lista vieja sin cobrar deja el folio en Por pagar`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
+        every { permisos.ultimaListaGuardada() } returns setOf("orders:read")
+        coEvery { permisos.getPermissions(true) } returns Result.success(setOf("orders:read"))
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
+        var abrio = false
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
+
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
+        coVerify(exactly = 1) { permisos.getPermissions(forceRefresh = true) }
     }
 
     /** Codex código r2 #4: «Cobrar» de un folio normal no consulta los permisos (la pantalla de pago decide); sólo «Ya llegó». */

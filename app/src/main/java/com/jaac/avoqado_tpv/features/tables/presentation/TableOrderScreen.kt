@@ -244,10 +244,7 @@ fun TableOrderScreen(
             // hz:1fe59a0f:D1: «Cancelar cuenta» limpia la sesión y salta al plano antes de que el Snackbar alcance a salir; el aviso
             // («Sin conexión — cancelación guardada; se sincronizará sola») se dice con un Toast, que sigue en el plano. Mismo
             // recurso que «Cobrar mesa» al saltar al plano (CobroDeMesaEnLaNavegacion).
-            if (viewModel.cancelled.value) {
-                viewModel.notice.value?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-                viewModel.consumeNotice()
-            }
+            if (viewModel.cancelled.value) viewModel.avisoAlSalir?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
             onNavigateBack()
         }
         return

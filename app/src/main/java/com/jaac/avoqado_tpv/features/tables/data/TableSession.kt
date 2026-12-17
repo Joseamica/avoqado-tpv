@@ -168,10 +168,10 @@ class TableSession @Inject constructor() {
      * refrescar la versión, no sube la [epoch]: no es otra cuenta y no debe tumbar un cobro en vuelo. Sólo si la sesión sigue
      * siendo esa cuenta en [deMesa]; `true` si la cambió.
      */
-    fun cambiarDeMesa(orderId: String, deMesa: String, aMesa: String, tableNumber: String?): Boolean {
+    fun cambiarDeMesa(orderId: String, deMesa: String, aMesa: String, tableNumber: String?, areaName: String?): Boolean {
         val session = _active.value ?: return false
         if (session.orderId != orderId || session.tableId != deMesa) return false
-        return _active.compareAndSet(session, session.copy(tableId = aMesa, tableNumber = tableNumber, areaName = null))
+        return _active.compareAndSet(session, session.copy(tableId = aMesa, tableNumber = tableNumber, areaName = areaName))
     }
 
     /**

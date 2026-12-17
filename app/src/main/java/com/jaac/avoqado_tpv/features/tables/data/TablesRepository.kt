@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Response
 import timber.log.Timber
 import java.io.IOException
@@ -1155,18 +1156,28 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
             ack.isAcked -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = ack.result?.intOrNull("version")))
             ack.isRejected -> Result.failure(MoveOrderRejectedException(ack.message ?: "No se pudo mover la mesa", ack.errorCode))
             else -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
         }
+    }
+
+    /**
+     * Sube la cola y devuelve el acuse de [intentId], esperando a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. Con el SERVIDOR colgado
+     * (WiFi bien, nadie contesta) la espera duraba todo el plazo del envío, ~26 s con la hoja en gris (hz:cf2c4372:D6). Al vencer,
+     * `null` = en la cola: la fila ya se guardó antes, el SERVIDOR no aplica dos veces la misma llave y la cola la vuelve a mandar.
+     */
+    private suspend fun acuseConTope(venueId: String, intentId: String): SyncIntentAck? {
+        var capturedAck: SyncIntentAck? = null
+        withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) {
+            syncOutbox.replayNow(venueId) { intent, ack ->
+                if (intent.id == intentId) capturedAck = ack
+            }
+        }
+        return capturedAck
     }
 
     /** Rechazo de NEGOCIO de un `MOVE_ORDER` (ack `REJECTED`) — viaja dentro de un 200 de `sync/intents`, no es HTTP. */
@@ -1400,12 +1411,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(CancelOutcome(queued = true))
             ack.isAcked -> Result.success(CancelOutcome(queued = false))
@@ -1445,12 +1451,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.ASSIGN_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(AssignOutcome(queued = true, version = null))
             ack.isAcked -> Result.success(AssignOutcome(queued = false, version = ack.result?.intOrNull("version")))
@@ -1763,12 +1764,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.UPDATE_DETAILS, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(UpdateDetailsOutcome(queued = true))
             ack.isAcked -> Result.success(UpdateDetailsOutcome(queued = false))

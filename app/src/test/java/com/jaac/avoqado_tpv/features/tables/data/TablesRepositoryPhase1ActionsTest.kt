@@ -544,6 +544,18 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
     }
 
+    /** hz:cf2c4372:D6: con el SERVIDOR colgado la hoja se quedaba en gris ~26 s, esperando todo el envío de la cola. */
+    @Test
+    fun moveOrder_con_el_servidor_colgado_suelta_al_mesero_en_10_s_y_queda_en_la_cola() = runTest {
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+
+        val inicio = testScheduler.currentTime
+        val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
+
+        assertThat(testScheduler.currentTime - inicio).isEqualTo(SyncOutbox.ESPERA_DE_LA_COLA_MS)
+        assertThat(result.getOrThrow().queued).isTrue()
+    }
+
     @Test
     fun moveOrder_ack_REJECTED_propaga_MoveOrderRejectedException() = runTest {
         val idSlot = slot<String>()

@@ -264,7 +264,7 @@ fun ActivationScreen(
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(24.dp),
-                        color = MaterialTheme.colorScheme.onPrimary
+                        color = LocalContentColor.current
                     )
                 } else {
                     Text(
@@ -279,7 +279,7 @@ fun ActivationScreen(
 
             // Help Text
             Text(
-                text = "¿No tiene un código? Solicítelo desde el dashboard de administración.",
+                text = "¿No tienes un código? Solicítalo desde el dashboard de administración.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

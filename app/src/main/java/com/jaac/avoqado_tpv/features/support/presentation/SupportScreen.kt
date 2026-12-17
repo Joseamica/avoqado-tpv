@@ -989,7 +989,7 @@ private fun FeedbackDialog(
                         if (isLoading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = LocalContentColor.current,
                                 strokeWidth = 2.dp
                             )
                         } else {

@@ -66,7 +66,7 @@ class TableMenuViewModel @Inject constructor(
     val uiState: StateFlow<TableMenuUiState> = _uiState.asStateFlow()
 
     init {
-        tableSession.current()?.let { pendingCart.ensureOrder(it.orderId) }
+        tableSession.current()?.let { pendingCart.ensureOrder(it) }
         load()
     }
 

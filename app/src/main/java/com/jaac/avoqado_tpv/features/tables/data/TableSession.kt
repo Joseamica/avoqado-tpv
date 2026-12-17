@@ -196,8 +196,10 @@ class TableSession @Inject constructor() {
      *   mesa abierta es un bug del caller (Task 7), no un estado válido a
      *   tolerar en silencio.
      */
-    fun buildAddItemsPayload(items: List<AddOrderItemRequest>): JsonObject {
-        val session = checkNotNull(current()) { "buildAddItemsPayload() sin sesión de mesa activa" }
+    fun buildAddItemsPayload(
+        items: List<AddOrderItemRequest>,
+        session: Active = checkNotNull(current()) { "buildAddItemsPayload() sin sesión de mesa activa" },
+    ): JsonObject {
         return JsonObject().apply {
             if (session.isProvisional) {
                 addProperty("localOrderId", session.orderId)

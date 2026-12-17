@@ -64,6 +64,21 @@ class TablesRepositoryPhase2ActionsTest {
     // mergeOrders — online-first, ruta dedicada `orders/{orderId}/merge`
     // ══════════════════════════════════════════════════════════════════
 
+    /** hz:403fe421:D6 (Codex r7 #6): con una ronda de esa cuenta sin subir, la ruta directa le ganaría y la ronda se quedaría fuera. */
+    @Test
+    fun D6_cancelar_o_fusionar_detras_de_la_cola_nunca_va_por_la_ruta_directa() = runTest {
+        val cancelada = repo.cancelOrder(venueId, orderId, isProvisional = false, reason = null, detrasDeLaCola = true).getOrThrow()
+        val fusionada = repo.mergeOrders(venueId, orderId, "order-2", detrasDeLaCola = true).getOrThrow()
+
+        assertThat(cancelada.queued).isTrue()
+        assertThat(fusionada.queued).isTrue()
+        coVerify(exactly = 1) { outbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, any(), any()) }
+        coVerify(exactly = 1) { outbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, any(), any()) }
+        coVerify(exactly = 0) { outbox.discardPending(any()) }
+        coVerify(exactly = 0) { api.cancelOrder(any(), any(), any()) }
+        coVerify(exactly = 0) { api.mergeOrders(any(), any(), any()) }
+    }
+
     @Test
     fun mergeOrders_online_exitoso_no_encola_nada() = runTest {
         coEvery { api.mergeOrders(venueId, orderId, MergeOrdersRequest("order-2")) } returns Response.success(

@@ -404,11 +404,12 @@ class SaldoDeMesaSinRed @Inject constructor(
         mesa: String? = null,
         abiertaEn: String? = null,
     ): String? {
+        val sinAcuse = mesa != null && faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
         val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
-        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
-            ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { mesa != null && faltaConfirmarSuApertura(venueId, mesa, abiertaEn) }
+        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { sinAcuse }
     }
 
+    /** Se pregunta ANTES de buscar los ids: si el acuse llega en medio, los ids ya traen el local; al revés no la ve nadie (Codex r14 #1). */
     private suspend fun faltaConfirmarSuApertura(venueId: String, mesa: String, abiertaEn: String?): Boolean {
         val naceEn = abiertaEn?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
         val sinRed = syncOutbox.vivasQueMencionan(venueId, "localOrderId").filter { it.status == SyncIntentEntity.STATUS_PENDING }
@@ -439,9 +440,9 @@ class SaldoDeMesaSinRed @Inject constructor(
      * Si la apertura de [mesa] sigue sin acuse, la ronda va a su nombre (r13): ver [pendienteDeSubir].
      */
     suspend fun rondaSinSubir(venueId: String, orderId: String, otrosIds: List<String>, mesa: String, abiertaEn: String?): Boolean =
-        vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
-            .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING } ||
-            faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
+        faltaConfirmarSuApertura(venueId, mesa, abiertaEn) ||
+            vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
+                .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

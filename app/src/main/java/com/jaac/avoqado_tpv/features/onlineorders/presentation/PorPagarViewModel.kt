@@ -492,11 +492,11 @@ class PorPagarViewModel @Inject constructor(
     private val pines = java.util.concurrent.ConcurrentHashMap<String, Pin>()
 
     /**
-     * Codex código r1 #4 (plan r1 #10): el «Cobrar $90.00» CON el PIN de un gerente que salió sin respuesta, por guardado y de quien lo
-     * confirmó. El siguiente «Ya llegó» de ESA persona lo manda igual (mismo total, lo que se quita y su PIN, sin pedirlo otra vez);
-     * cualquier respuesta definitiva lo olvida. Sin PIN no se recuerda: el SERVIDOR vuelve a cotizar y sale el diálogo.
+     * Codex código r1 #4 y r2 #3: el «Cobrar $90.00» CON el PIN de un gerente que salió sin respuesta, por guardado y de quien lo
+     * confirmó. El siguiente «Ya llegó» de ESA persona vuelve a abrir ESE diálogo (lo que la caja ve es lo que se manda) y, al confirmarlo,
+     * su PIN sigue guardado. «No cobrar» o cualquier respuesta definitiva lo olvidan. Sin PIN no se recuerda: el SERVIDOR vuelve a cotizar.
      */
-    private data class TotalConfirmado(val persona: String?, val total: String, val quitar: List<String>?)
+    private data class TotalConfirmado(val persona: String?, val cambio: ResultadoYaLlego.CambioDeTotal)
     private val totalesConfirmados = java.util.concurrent.ConcurrentHashMap<String, TotalConfirmado>()
 
     /**
@@ -684,7 +684,13 @@ class PorPagarViewModel @Inject constructor(
      * [abrir] regresa (lector listo) o sale un aviso. El POST usa el tope de 25 s del cliente HTTP; sólo la relectura lleva
      * [TOPE_RELECTURA_MS].
      */
-    suspend fun yaLlego(g: Guardado, abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? = mandarYaLlego(g, abrir)
+    suspend fun yaLlego(g: Guardado, abrir: suspend (AperturaDeCobro) -> Boolean = { true }): AperturaDeCobro? {
+        totalesConfirmados[g.guardadoId]?.takeIf { it.persona == storage.getStaffId() }?.let { c ->
+            local.update { it.copy(cambioDeTotal = CambioPendiente(g, c.cambio)) }
+            return null
+        }
+        return mandarYaLlego(g, abrir)
+    }
 
     /**
      * «Cobrar $90.00»: el MISMO «Ya llegó» con el total que vio la caja (el texto `ahora` tal cual) y lo que se quita. [mostrado] es lo
@@ -696,10 +702,13 @@ class PorPagarViewModel @Inject constructor(
         val pendiente = local.value.cambioDeTotal?.takeIf { it == mostrado } ?: return null
         // Permisos 4d-2: sin el permiso ya no se cierra: el «Ya llegó» con el total nuevo pide el PIN atado a ESE total.
         if (!puedeMandarYaLlego()) return null
-        return mandarYaLlego(pendiente.guardado, abrir, totalAceptadoDelToque = pendiente.cambio.ahora, quitarDelToque = pendiente.cambio.quitar)
+        return mandarYaLlego(pendiente.guardado, abrir, cambio = pendiente.cambio)
     }
 
-    fun noCobrarElTotalNuevo() = local.update { it.copy(cambioDeTotal = null) }
+    fun noCobrarElTotalNuevo() = local.update { l ->
+        l.cambioDeTotal?.let { totalesConfirmados.remove(it.guardado.guardadoId) }
+        l.copy(cambioDeTotal = null)
+    }
 
     private fun puedeMandarYaLlego() = !vigia.estado.value.sinConexion && LLAVE_YA_LLEGO !in local.value.ocupados
 
@@ -713,17 +722,11 @@ class PorPagarViewModel @Inject constructor(
         g: Guardado,
         abrir: suspend (AperturaDeCobro) -> Boolean,
         llaveTomada: Boolean = false,
-        totalAceptadoDelToque: String? = null,
-        quitarDelToque: List<String>? = null,
+        /** El total que confirmó la caja en el diálogo («Cobrar $90.00»); sin él, «Ya llegó» va sin cuerpo. */
+        cambio: ResultadoYaLlego.CambioDeTotal? = null,
     ): AperturaDeCobro? {
-        // Codex código r1 #4: sin total en este toque, el que ESTA persona confirmó y salió sin respuesta.
-        val confirmado = if (totalAceptadoDelToque == null) {
-            totalesConfirmados[g.guardadoId]?.takeIf { it.persona == storage.getStaffId() }
-        } else {
-            null
-        }
-        val totalAceptado = totalAceptadoDelToque ?: confirmado?.total
-        val quitar = if (totalAceptadoDelToque != null) quitarDelToque else confirmado?.quitar
+        val totalAceptado = cambio?.ahora
+        val quitar = cambio?.quitar
         val venueId = storage.getVenueId()?.takeIf { it.isNotBlank() }
         if (!llaveTomada && (venueId == null || !puedeMandarYaLlego() || llaveDeGuardado(g.guardadoId) in local.value.ocupados ||
                 !ocupar(LLAVE_YA_LLEGO))
@@ -740,8 +743,8 @@ class PorPagarViewModel @Inject constructor(
             // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
             if (r != ResultadoYaLlego.SinRespuesta) pines.remove(llave)
             // Sólo con el PIN de un gerente (sin PIN, el siguiente «Ya llegó» va sin cuerpo y vuelve a enseñar el total, como siempre).
-            if (r == ResultadoYaLlego.SinRespuesta && totalAceptado != null && envio.token != null) {
-                totalesConfirmados[g.guardadoId] = TotalConfirmado(storage.getStaffId(), totalAceptado, quitar)
+            if (r == ResultadoYaLlego.SinRespuesta && cambio != null && envio.token != null) {
+                totalesConfirmados[g.guardadoId] = TotalConfirmado(storage.getStaffId(), cambio)
             } else if (r != ResultadoYaLlego.SinRespuesta) {
                 totalesConfirmados.remove(g.guardadoId)
             }
@@ -963,9 +966,11 @@ class PorPagarViewModel @Inject constructor(
             }
             // Permisos 4d-2: «Ya llegó» (también con el PIN de un gerente) abre el cobro sólo a quien tiene `payments:create` propio; sin
             // él la cuenta se queda en «Por pagar» (también si se lo quitaron mientras se releía, Codex r4 #2).
-            // Codex código r1 #1: la lista del aparato puede tener 5 min; si el SERVIDOR (que la leyó al convertir) dice que no, no se abre.
-            val sinCobrar = puedeCobrar == false || PERMISO_COBRAR in local.value.negados || !permisos.hasPermission(PERMISO_COBRAR)
-            if (apertura != null && siFalla != null && sinCobrar) {
+            // Codex código r1 #1 y r2 #2: si el SERVIDOR (que leyó los permisos al convertir) contestó `puedeCobrar`, manda él; sin el campo
+            // (SERVIDOR viejo), la lista del aparato y lo que el SERVIDOR ya negó. Sólo en este cobro: «Cobrar» directo no consulta (r2 #4).
+            if (apertura != null && siFalla != null && !(puedeCobrar ?: puedeCobrarSegunElAparato())) {
+                // Codex código r2 #1: la lista de ESTA sesión es vieja; se tira para que la pantalla de pago la vuelva a leer.
+                if (puedeCobrar == false) PermissionsRepository.invalidarListaTrasRechazo(storage, venueId, storage.getStaffId())
                 return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(folio.folio), TextosPorPagar.LO_COBRA_QUIEN_PUEDE, especifico = true))
             }
             if (apertura == null || abrir(apertura)) return apertura
@@ -1412,6 +1417,8 @@ class PorPagarViewModel @Inject constructor(
     }
 
     /** «Ya llegó» sin PIN: la persona tiene `orders:update` y `payments:create` (como «Cobrar» de un folio) y el SERVIDOR no los negó. */
+    private suspend fun puedeCobrarSegunElAparato() = PERMISO_COBRAR !in local.value.negados && permisos.hasPermission(PERMISO_COBRAR)
+
     private suspend fun puedeYaLlegoSinPin() = PERMISOS_YA_LLEGO.all { it !in local.value.negados && permisos.hasPermission(it) }
 
     private companion object {

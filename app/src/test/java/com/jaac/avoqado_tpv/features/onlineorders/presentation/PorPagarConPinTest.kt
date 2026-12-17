@@ -29,6 +29,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -481,17 +483,67 @@ class PorPagarConPinTest {
                 porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
             ),
         )
+        mockkObject(PermissionsRepository.Companion)
+        every { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) } returns Unit
+        try {
+            val vm = vm()
+            var abrio = false
+
+            val apertura = vm.yaLlego(g) { abrio = true; true }
+
+            assertThat(apertura).isNull()
+            assertThat(abrio).isFalse()
+            assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
+            // Codex código r2 #1: la lista vieja de ESTA sesión se tira, para que «Cobrar» del folio ya no ofrezca la tarjeta.
+            verify { PermissionsRepository.invalidarListaTrasRechazo(storage, "v1", "s1") }
+        } finally {
+            unmockkObject(PermissionsRepository.Companion)
+        }
+    }
+
+    /** Codex código r2 #2: el primer rechazo marcó los dos permisos; con el PIN, el SERVIDOR dice que sí puede cobrar: manda él. */
+    @Test
+    fun `Ya llego con PIN abre el cobro si el servidor dice que si puede cobrar aunque el rechazo negara los dos`() = runTest {
+        cargado()
+        coEvery { folios.yaLlego("v1", "g1", null, null, null) } returns ResultadoYaLlego.SinPermiso
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
         val vm = vm()
+        vm.yaLlego(g)
+        vm.cerrarAviso()
         var abrio = false
 
         val apertura = vm.yaLlego(g) { abrio = true; true }
 
-        assertThat(apertura).isNull()
-        assertThat(abrio).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
+        assertThat(apertura!!.orderId).isEqualTo("o1")
+        assertThat(abrio).isTrue()
     }
 
-    /** Codex código r1 #4: el «Cobrar $90.00» confirmado sin respuesta: el siguiente «Ya llegó» reusa ese total, lo que se quita y su PIN. */
+    /** Codex código r2 #4: «Cobrar» de un folio normal no consulta los permisos (la pantalla de pago decide); sólo «Ya llegó». */
+    @Test
+    fun `Cobrar de un folio no consulta los permisos antes de abrir`() = runTest {
+        cargado()
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(ana), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
+        val vm = vm()
+
+        assertThat(vm.cobrar(ana)!!.orderId).isEqualTo("a")
+        coVerify(exactly = 0) { permisos.hasPermission("payments:create") }
+    }
+
+    /**
+     * Codex código r1 #4 y r2 #3: el «Cobrar $90.00» confirmado con PIN y sin respuesta: el siguiente «Ya llegó» vuelve a enseñar ESE
+     * diálogo (lo que la caja ve es lo que se manda) y, al confirmarlo, reusa su PIN.
+     */
     @Test
     fun `Ya llego con el total nuevo sin respuesta el siguiente toque reusa el total y su PIN`() = runTest {
         cargado()
@@ -509,6 +561,9 @@ class PorPagarConPinTest {
         vm.cerrarAviso()
 
         vm.yaLlego(g)
+        coVerify(exactly = 1) { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS"), "tok") }
+        assertThat(vm.ui.value.cambioDeTotal!!.cambio.ahora).isEqualTo("90.00")
+        vm.cobrarConElTotalNuevo(vm.ui.value.cambioDeTotal!!)
 
         coVerify(exactly = 1) { folios.yaLlego("v1", "g1", null, null, any()) }
         coVerify(exactly = 2) { folios.yaLlego("v1", "g1", "90.00", listOf("PUNTOS"), "tok") }

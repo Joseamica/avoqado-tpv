@@ -1228,21 +1228,22 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * ¿Esta terminal tiene algo sin subir de la cuenta [orderId] de [mesa]? Primero intenta subirlo; si no se pudo, lo que se le haga a la cuenta va
-     * en la cola, detrás de ello: por la ruta directa le ganaba y la ronda se quedaba fuera (hz:403fe421:D6, Codex r7 #6).
+     * ¿Cancelar o fusionar va detrás de lo que esta terminal no ha subido? Primero intenta subirlo. Por la ruta directa le ganaba a la
+     * ronda y la dejaba fuera (hz:403fe421:D6, Codex r7 #6). No se fija de qué cuenta es: con la apertura sin confirmar o la cuenta
+     * movida de mesa no hay cómo saberlo (Codex r9 #1), y con todo arriba, que es lo normal, va directo.
      */
-    private suspend fun quedaAlgoSinSubir(venueId: String, orderId: String, mesa: String, abiertaEn: String? = null): Boolean {
-        suspend fun queda() = try {
-            saldoDeMesaSinRed.faltaSubirAlgo(venueId, orderId, mesa, abiertaEn)
+    private suspend fun vaDetrasDeLaCola(venueId: String): Boolean {
+        suspend fun falta() = try {
+            saldoDeMesaSinRed.faltaSubirAlgunaRonda(venueId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Timber.w(e, "⚠️ [TableOrder] No se pudo leer la cola antes de cambiar la cuenta")
             true
         }
-        if (!queda()) return false
+        if (!falta()) return false
         kotlinx.coroutines.withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) { tableSyncCoordinator.replay(venueId) }
-        return queda()
+        return falta()
     }
 
     /** Cerrar una cuenta con su ronda en camino dejaba como «no entró» una que sí llegó (hz:403fe421:D6, Codex r6 #5). */
@@ -1269,13 +1270,12 @@ class TableOrderViewModel @Inject constructor(
 
         _isMerging.value = true
         viewModelScope.launch {
-            val detras = quedaAlgoSinSubir(vId, session.orderId, session.tableId, _check.value?.clientCreatedAt) ||
-                quedaAlgoSinSubir(vId, sourceOrderId, source.id)
+            val detras = vaDetrasDeLaCola(vId)
             repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isMerging.value = false
                     _notice.value = if (detras) {
-                        "Fusión guardada: se hará en cuanto suba lo que falta de esas mesas"
+                        "Fusión guardada: se hará en cuanto suba lo que falta"
                     } else if (outcome.queued) {
                         "Sin conexión — fusión guardada; se sincronizará sola"
                     } else {
@@ -1318,13 +1318,12 @@ class TableOrderViewModel @Inject constructor(
 
         _isCancelling.value = true
         viewModelScope.launch {
-            val detras = !session.isProvisional &&
-                quedaAlgoSinSubir(vId, session.orderId, session.tableId, _check.value?.clientCreatedAt)
+            val detras = !session.isProvisional && vaDetrasDeLaCola(vId)
             repository.cancelOrder(vId, session.orderId, session.isProvisional, reason, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isCancelling.value = false
                     _notice.value = if (detras) {
-                        "Cancelación guardada: se hará en cuanto suba lo que falta de esta mesa"
+                        "Cancelación guardada: se hará en cuanto suba lo que falta"
                     } else if (outcome.queued) {
                         "Sin conexión — cancelación guardada; se sincronizará sola"
                     } else {

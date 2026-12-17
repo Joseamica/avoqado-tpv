@@ -63,12 +63,14 @@ internal fun List<DiningTable>.conCuentasSinSubir(
     confirmadas: Map<String, AperturaConfirmada> = emptyMap(),
 ): List<DiningTable> {
     val porMesa = cuentas.groupBy({ it.tableId }, { it.cuenta })
+    // Si el plano ya la trae, manda dónde la puso: la pudieron mover de mesa (Codex r9 #3).
+    val yaEstan = flatMap { it.openOrders }.filter { !it.sinSubir }.map { it.id }.toSet()
     return map { mesa ->
         val suyas = porMesa[mesa.id].orEmpty()
         if (suyas.isEmpty() && mesa.openOrders.none { it.sinSubir }) return@map mesa
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
-            confirmadas[cuenta.id]?.let {
+            confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
                 cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = null, sinSubir = false, importeDesconocido = true)
             }
         }

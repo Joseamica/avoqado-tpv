@@ -417,9 +417,9 @@ class SaldoDeMesaSinRed @Inject constructor(
         }
     }
 
-    /** ¿Falta subir algo de [orderId], también si va a nombre de su apertura sin red todavía sin confirmar? Ver [pendienteDeSubir]. */
-    suspend fun faltaSubirAlgo(venueId: String, orderId: String, mesa: String, abiertaEn: String? = null): Boolean =
-        SyncIntentEntity.STATUS_PENDING in estadosEnLaCola(venueId, orderId).values || faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
+    /** ¿Esta terminal tiene alguna ronda o apertura sin subir, de la mesa que sea? */
+    suspend fun faltaSubirAlgunaRonda(venueId: String): Boolean =
+        syncOutbox.porSubir(venueId).any { it.type == SyncIntentTypes.ADD_ITEMS || it.type == SyncIntentTypes.OPEN_TABLE }
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

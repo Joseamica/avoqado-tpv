@@ -2567,7 +2567,7 @@ class TableOrderViewModelTest {
     @Test
     fun D6_con_una_ronda_sin_subir_cancelar_va_detras_de_ella_en_la_cola() = runTest {
         // Codex r7 #6
-        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns rondaSinSubir("orden-1")
+        coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("orden-1")
         coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))
         mesaConDosCafes().cancelOrder("se fueron")
 
@@ -2577,9 +2577,9 @@ class TableOrderViewModelTest {
     @Test
     fun D6_si_la_ronda_alcanza_a_subir_cancelar_va_directo() = runTest {
         val vm = mesaConDosCafes()
-        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns rondaSinSubir("orden-1")
+        coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("orden-1")
         coEvery { tableSyncCoordinator.replay(any()) } coAnswers {
-            coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns emptyList()
+            coEvery { syncOutbox.porSubir(venueId) } returns emptyList()
         }
         coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = false))
         vm.cancelOrder("se fueron")
@@ -2589,32 +2589,13 @@ class TableOrderViewModelTest {
 
     @Test
     fun D6_fusionar_una_mesa_con_su_ronda_sin_subir_va_detras_de_ella_en_la_cola() = runTest {
-        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-2") } returns rondaSinSubir("orden-2")
+        coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("local-2") // a nombre de su apertura: no se sabe de qué cuenta es (Codex r9 #1)
         coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns
             Result.success(TablesRepository.MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
         val origen = DiningTable(id = "mesa-2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-2")))
         mesaConDosCafes().mergeOrders(origen)
 
         coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", detrasDeLaCola = true) }
-    }
-
-    @Test
-    fun D6_fusionar_una_mesa_cuya_apertura_sin_red_falta_confirmar_va_detras_de_su_ronda() = runTest {
-        // Codex r8 #5: el plano ya enseña la cuenta real y la ronda sigue a nombre de la apertura.
-        val sinRed = listOf(
-            SyncIntentEntity(
-                id = "apertura", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_PENDING,
-                payloadJson = """{"localOrderId":"local-2","tableId":"mesa-2"}""",
-            ),
-        ) + rondaSinSubir("local-2")
-        coEvery { syncOutbox.vivasQueMencionan(venueId, "localOrderId") } returns sinRed
-        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns
-            Result.success(TablesRepository.MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
-        val vm = mesaConDosCafes()
-        vm.mergeOrders(DiningTable(id = "mesa-2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-2"))))
-
-        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", detrasDeLaCola = true) }
-        assertThat(vm.notice.value).doesNotContain("Sin conexión")
     }
 
     @Test

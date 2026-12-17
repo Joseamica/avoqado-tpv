@@ -75,5 +75,10 @@ class CuentasSinSubirTest {
         assertThat(confirmada.last().sinSubir).isFalse()
         assertThat(confirmada.last().porCobrarDisplay).isEqualTo("Actualizando…") // pudo caer en una cuenta con más consumo
         assertThat(plano.conCuentasSinSubir(emptyList()).single().openOrders).containsExactly(ajena)
+
+        // Codex r9 #3: el plano ya la trae en la mesa a donde la movieron.
+        val movida = plano + DiningTable(id = "m2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-1")))
+        assertThat(movida.conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 3))).map { m -> m.openOrders.map { it.id } })
+            .containsExactly(listOf("orden-9"), listOf("orden-1")).inOrder()
     }
 }

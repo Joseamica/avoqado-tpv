@@ -2238,11 +2238,14 @@ class TableOrderViewModelTest {
         val vm = createViewModel()
         // Lo que tenía sin mandar en la cuenta cobrada no se pierde: se va a la cuenta aparte.
         pendingCart.addSimple(productId = "agua", name = "Agua", unitPrice = BigDecimal("20.00"))
+        tableSession.updatePartes(TableSession.PartesPorCobrar(faltan = 2, cobrado = BigDecimal("25.00")))
 
         vm.abrirCuentaAparte()
 
         val sesion = tableSession.current()!!
         assertThat(sesion.orderId).isEqualTo("O2")
+        // hz:d0449812:D1: las personas que faltaban eran de la otra cuenta.
+        assertThat(sesion.partes).isNull()
         assertThat(sesion.tableId).isEqualTo("mesa-5")
         assertThat(sesion.label).isEqualTo("Mesa M5 · Barra")
         assertThat(sesion.orderNumber).isEqualTo("ORD-2")

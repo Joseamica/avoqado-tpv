@@ -341,6 +341,7 @@ class TableOrderViewModel @Inject constructor(
                         mode = TableSession.Mode.ORDERING,
                         isProvisional = false,
                         localOrderId = null,
+                        partes = null,
                     ),
                 )
                 _cuentaAparte.value = null

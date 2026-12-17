@@ -513,15 +513,23 @@ class PorPagarConPinTest {
                 porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
             ),
         )
-        val vm = vm()
-        vm.yaLlego(g)
-        vm.cerrarAviso()
-        var abrio = false
+        mockkObject(PermissionsRepository.Companion)
+        every { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) } returns Unit
+        try {
+            val vm = vm()
+            vm.yaLlego(g)
+            vm.cerrarAviso()
+            var abrio = false
 
-        val apertura = vm.yaLlego(g) { abrio = true; true }
+            val apertura = vm.yaLlego(g) { abrio = true; true }
 
-        assertThat(apertura!!.orderId).isEqualTo("o1")
-        assertThat(abrio).isTrue()
+            assertThat(apertura!!.orderId).isEqualTo("o1")
+            assertThat(abrio).isTrue()
+            // Codex código r3 #2: también con «sí»: «Forma de pago» no debe seguir con la lista vieja que dice que no.
+            verify(exactly = 1) { PermissionsRepository.invalidarListaTrasRechazo(storage, "v1", "s1") }
+        } finally {
+            unmockkObject(PermissionsRepository.Companion)
+        }
     }
 
     /** Codex código r2 #4: «Cobrar» de un folio normal no consulta los permisos (la pantalla de pago decide); sólo «Ya llegó». */

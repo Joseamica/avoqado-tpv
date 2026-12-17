@@ -968,9 +968,10 @@ class PorPagarViewModel @Inject constructor(
             // él la cuenta se queda en «Por pagar» (también si se lo quitaron mientras se releía, Codex r4 #2).
             // Codex código r1 #1 y r2 #2: si el SERVIDOR (que leyó los permisos al convertir) contestó `puedeCobrar`, manda él; sin el campo
             // (SERVIDOR viejo), la lista del aparato y lo que el SERVIDOR ya negó. Sólo en este cobro: «Cobrar» directo no consulta (r2 #4).
+            // Codex código r2 #1 y r3 #1-2: el SERVIDOR acaba de leer los permisos de ESTA sesión; la lista guardada (hasta 5 min) se tira
+            // para que «Forma de pago» lea la de hoy, en los dos sentidos. Lo que quede mientras baja es la regla D8 de siempre.
+            if (puedeCobrar != null) PermissionsRepository.invalidarListaTrasRechazo(storage, venueId, storage.getStaffId())
             if (apertura != null && siFalla != null && !(puedeCobrar ?: puedeCobrarSegunElAparato())) {
-                // Codex código r2 #1: la lista de ESTA sesión es vieja; se tira para que la pantalla de pago la vuelva a leer.
-                if (puedeCobrar == false) PermissionsRepository.invalidarListaTrasRechazo(storage, venueId, storage.getStaffId())
                 return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(folio.folio), TextosPorPagar.LO_COBRA_QUIEN_PUEDE, especifico = true))
             }
             if (apertura == null || abrir(apertura)) return apertura

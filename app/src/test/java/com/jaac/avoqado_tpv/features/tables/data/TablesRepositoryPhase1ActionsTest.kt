@@ -576,6 +576,25 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(payloadSlot.captured.has("orderId")).isFalse()
     }
 
+    @Test
+    fun moveOrder_sin_ack_propio_pero_otro_reenvio_ya_lo_rechazo_no_dice_se_sincronizara_solo_hz_ad478f92_D3() = runTest {
+        // Codex r1 #4: el trabajador (u otra recarga) procesó la fila antes que este reenvío y guardó el rechazo.
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } returns Unit
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_REJECTED, errorCode = "BUSINESS_RULE", message = "La mesa 9 ya tiene una cuenta abierta",
+            )
+        }
+
+        val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.MoveOrderRejectedException::class.java)
+        assertThat(result.exceptionOrNull()?.message).contains("ya tiene una cuenta")
+    }
+
     private fun jsonOf(vararg pairs: Pair<String, Any>): JsonObject =
         JsonObject().apply {
             pairs.forEach { (k, v) ->

@@ -201,6 +201,12 @@ fun TablesScreen(
                     onNavigateToTableOrder()
                 }
             },
+            onVerCuentaTrasladada = { saliendo ->
+                if (selectedTable != null) viewModel.verCuentaTrasladada(saliendo) {
+                    selectedTable = null
+                    onNavigateToTableOrder()
+                }
+            },
             textoDeCobrar = cuentaPorCobrar?.textoDeCobrar(importeAlDia),
             onCobrar = {
                 if (selectedTable != null && cuentaPorCobrar != null) viewModel.cobrarDesdeLaMesa(table, cuentaPorCobrar) {
@@ -670,6 +676,8 @@ private fun TableChip(
             val primaryCheck = table.primaryCheck
             val cuentas = table.openChecks.size
             val importe = when {
+                // hz:ad478f92:D3: una cuenta salió de aquí sin confirmar: dice a dónde se fue, también si queda otra (Codex B r2 #7).
+                table.enTraslado -> table.avisoDeTraslado()?.replaceFirst(" ", "\n")
                 status == TableDisplayStatus.OCCUPIED && cuentas > 1 -> "$cuentas cuentas"
                 // hz:d9cc7052:D2: con un abono, lo que falta, en dos renglones (no caben en uno).
                 status == TableDisplayStatus.OCCUPIED && primaryCheck != null && primaryCheck.diceRestante ->
@@ -767,7 +775,8 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
     val primaryCheck = table.primaryCheck
     val cuentas = table.openChecks
     val varias = cuentas.size > 1
-    val productos = cuentas.sumOf { it.itemCount }
+    // hz:ad478f92:D3: una cuenta que el plano todavía no trae (recién subida o abierta después del plano guardado) no dice cuántos lleva.
+    val productos = if (cuentas.any { it.productosDisplay.isEmpty() }) null else cuentas.sumOf { it.itemCount }
 
     Card(
         onClick = onClick,
@@ -823,15 +832,15 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
                     )
                     if (varias) {
                         Text(
-                            text = " · ${cuentas.size} cuentas · $productos producto${if (productos == 1) "" else "s"}",
+                            text = " · ${cuentas.size} cuentas" + (productos?.let { " · $it producto${if (it == 1) "" else "s"}" } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = colores.letraChica,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    } else primaryCheck?.let { order ->
+                    } else primaryCheck?.productosDisplay?.takeIf { it.isNotEmpty() }?.let { productosDeLaCuenta ->
                         Text(
-                            text = " · ${order.itemCount} producto${if (order.itemCount == 1) "" else "s"}",
+                            text = " · $productosDeLaCuenta",
                             style = MaterialTheme.typography.bodySmall,
                             color = colores.letraChica,
                             maxLines = 1,
@@ -844,8 +853,9 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta. Sólo «Restante», como el plano:
-                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86.
-                    text = if (table.diceRestante) "Restante" else status.label(),
+                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86. Una cuenta que salió sin
+                    // confirmar gana, como en el cuadrito (hz:ad478f92:D3, Codex B r3 #2).
+                    text = if (table.enTraslado) table.avisoDeTraslado().orEmpty() else if (table.diceRestante) "Restante" else status.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = colores.letraChica,
                 )

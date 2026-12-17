@@ -67,6 +67,7 @@ data class OrderItemDetailDto(
     @SerializedName("total") val totalPrice: Double,  // ✅ Backend uses "total" not "totalPrice"
     @SerializedName("modifiers") val modifiers: List<ProductModifierDto>? = null,
     @SerializedName("notes") val notes: String?,
+    @SerializedName("isCortesia") val isCortesia: Boolean = false,  // hz:ee23ca90:D2: el SERVIDOR ya lo manda; sin él, falso
     @SerializedName("kitchenStatus") val kitchenStatus: String? = null,  // ✅ NULLABLE: Backend doesn't have this field in OrderItem schema
     @SerializedName("createdAt") val createdAt: String,
     @SerializedName("sentToKitchenAt") val sentToKitchenAt: String?,

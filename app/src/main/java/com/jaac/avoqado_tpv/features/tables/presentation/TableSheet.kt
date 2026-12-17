@@ -276,7 +276,7 @@ private fun OccupiedTableContent(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "${order.itemCount} producto${if (order.itemCount == 1) "" else "s"}",
+                    text = order.productosDisplay,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -410,7 +410,7 @@ private fun CheckRow(cuenta: OpenCheckSummary, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${cuenta.itemCount} producto${if (cuenta.itemCount == 1) "" else "s"}" +
+                    text = cuenta.productosDisplay +
                         (cuenta.waiterName?.takeIf { it.isNotBlank() }?.let { " · Atiende: $it" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

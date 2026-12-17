@@ -1697,5 +1697,40 @@ class TablesViewModelTest {
         assertThat(tableSession.current()!!.isProvisional).isFalse()
     }
 
+    @Test
+    fun D5_una_lectura_del_plano_pedida_antes_de_abrir_la_mesa_no_la_deja_libre() = runTest {
+        // Codex r1 #1
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { plano.await() }
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        plano.complete(Result.success(listOf(table())))
+
+        assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("local-1")
+    }
+
+    @Test
+    fun D5_si_subio_mientras_se_leia_el_plano_sale_una_sola_vez() = runTest {
+        // Codex r1 #2
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { plano.await() }
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        coEvery { saldoDeMesaSinRed.aperturaConfirmada(venueId, "local-1") } returns AperturaConfirmada("orden-1", "ORD-1", 2)
+        plano.complete(Result.success(listOf(table().copy(openOrders = listOf(OpenCheckSummary(id = "orden-1", total = BigDecimal("140.00")))))))
+
+        val cuenta = vm.uiState.value.tables.single().openOrders.single()
+        assertThat(cuenta.id).isEqualTo("orden-1")
+        assertThat(cuenta.porCobrarDisplay).isEqualTo("$140.00")
+    }
+
     // endregion
 }

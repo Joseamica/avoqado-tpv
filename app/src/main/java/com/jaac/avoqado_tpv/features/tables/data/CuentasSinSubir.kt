@@ -27,7 +27,10 @@ internal fun cuentasSinSubir(
     return leidas.filter { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }.mapNotNull { (apertura, datos) ->
         val id = datos.texto("localOrderId") ?: return@mapNotNull null
         val suyas = leidas.filter { (_, p) -> p.texto("localOrderId") == id }
-        if (suyas.any { (fila, _) -> fila.type == SyncIntentTypes.CANCEL_ORDER || fila.type == SyncIntentTypes.CLEAR_TABLE }) return@mapNotNull null
+        val tipos = suyas.map { (fila, _) -> fila.type }.toSet()
+        // Con un abono el SERVIDOR rechaza la cancelación: la mesa sigue ocupada (Codex r1 #4).
+        val cancelada = SyncIntentTypes.CANCEL_ORDER in tipos && SyncIntentTypes.PAY_CASH !in tipos
+        if (cancelada || SyncIntentTypes.CLEAR_TABLE in tipos) return@mapNotNull null
         val mesa = suyas.lastOrNull { (fila, _) -> fila.type == SyncIntentTypes.MOVE_ORDER }?.second?.texto("targetTableId")
             ?: datos.texto("tableId") ?: return@mapNotNull null
         val saldo = saldoDeCuentaProvisional(id, filas, rondasDe(id)) as? SaldoSinRed.Conocido
@@ -52,7 +55,8 @@ internal fun cuentasSinSubir(
 
 /**
  * El plano con las [cuentas] de la cola encima. Una que ya se pintaba y ya no está en la cola: si el SERVIDOR la confirmó
- * ([confirmadas], por id local) se queda con su id real hasta que llegue el plano nuevo; si no (se canceló, se rechazó), se quita.
+ * ([confirmadas], por id local) se queda con su id real, y sin importe porque pudo caer en una cuenta con más consumo (Codex r1 #3),
+ * hasta que llegue el plano nuevo; si no (se canceló, se rechazó), se quita.
  */
 internal fun List<DiningTable>.conCuentasSinSubir(
     cuentas: List<CuentaSinSubir>,
@@ -65,7 +69,7 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = null, sinSubir = false)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = null, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })

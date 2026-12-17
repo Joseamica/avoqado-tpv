@@ -56,6 +56,8 @@ class CuentasSinSubirTest {
         val valor = mapOf(ronda.id to BigDecimal("85.00"))
 
         assertThat(leer(listOf(abrir, fila(SyncIntentTypes.CANCEL_ORDER, """{"localOrderId":"local-1"}""")))).isEmpty()
+        val cancelar = fila(SyncIntentTypes.CANCEL_ORDER, """{"localOrderId":"local-1"}""")
+        assertThat(leer(listOf(abrir, ronda, parcial, cancelar), valor)).hasSize(1) // con un abono no se puede cancelar
         assertThat(leer(listOf(abrir, fila(SyncIntentTypes.CLEAR_TABLE, """{"tableId":"m1","localOrderId":"local-1"}""")))).isEmpty()
         assertThat(leer(listOf(abrir, ronda, pago), valor)).isEmpty()
         assertThat(leer(listOf(abrir, ronda, parcial), valor).single().cuenta.porCobrarDisplay).isEqualTo("$35.00")
@@ -71,6 +73,7 @@ class CuentasSinSubirTest {
         val confirmada = plano.conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 3))).single().openOrders
         assertThat(confirmada.map { it.id }).containsExactly("orden-9", "orden-1").inOrder()
         assertThat(confirmada.last().sinSubir).isFalse()
+        assertThat(confirmada.last().porCobrarDisplay).isEqualTo("Actualizando…") // pudo caer en una cuenta con más consumo
         assertThat(plano.conCuentasSinSubir(emptyList()).single().openOrders).containsExactly(ajena)
     }
 }

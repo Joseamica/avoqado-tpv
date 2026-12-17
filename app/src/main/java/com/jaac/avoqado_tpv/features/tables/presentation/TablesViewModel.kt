@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -272,11 +274,17 @@ class TablesViewModel @Inject constructor(
         }
     }
 
-    private fun List<DiningTable>.sinSubir(): Set<String> = flatMap { it.openOrders }.filter { it.sinSubir }.map { it.id }.toSet()
+    private fun List<DiningTable>.cuentasSinSubir() =
+        flatMap { mesa -> mesa.openOrders.filter { it.sinSubir }.map { CuentaSinSubir(mesa.id, it) } }
+
+    private fun List<DiningTable>.sinSubir(): Set<String> = cuentasSinSubir().map { it.cuenta.id }.toSet()
+
+    /** De una en una: una lectura vieja de la cola no pisa a una nueva. */
+    private val pintando = Mutex()
 
     /** hz:403fe421:D5: pone al día, sobre el plano que se ve, las cuentas que esta terminal abrió sin red. */
-    private suspend fun pintarCuentasSinSubir(venueId: String) {
-        val cuentas = cuentasSinSubir(venueId) ?: return
+    private suspend fun pintarCuentasSinSubir(venueId: String) = pintando.withLock {
+        val cuentas = cuentasSinSubir(venueId) ?: return@withLock
         val yaNoEstan = _uiState.value.tables.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
         val confirmadas = try {
             yaNoEstan.mapNotNull { id -> saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { id to it } }.toMap()
@@ -284,7 +292,7 @@ class TablesViewModel @Inject constructor(
             throw e
         } catch (e: Exception) {
             Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para el plano")
-            return
+            return@withLock
         }
         _uiState.update { it.copy(tables = it.tables.conCuentasSinSubir(cuentas, confirmadas)) }
     }
@@ -456,7 +464,7 @@ class TablesViewModel @Inject constructor(
             tablesResult.fold(
                 onSuccess = { delServidor ->
                     planoPintado = miCarga
-                    val tables = delServidor.conCuentasSinSubir(sinSubir.orEmpty())
+                    val tables = delServidor.conCuentasSinSubir(sinSubir ?: _uiState.value.tables.cuentasSinSubir())
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
                     // cruce nuevo en cada ronda (Codex r1–r5). Si las paredes fallan se conserva el dibujo de antes.
@@ -495,6 +503,8 @@ class TablesViewModel @Inject constructor(
                     // Las paredes sin respuesta prenden el naranja como un fallo de la lista: sólo lo quita una carga pedida
                     // DESPUÉS (Codex, unión D7 + D8: una pedida antes traía las paredes de antes del cambio del DUEÑO).
                     if (sinParedes) fallosPintados++
+                    // La cola pudo cambiar mientras viajaba: otra apertura, un acuse o un rechazo (Codex r1 #1 y #2).
+                    pintarCuentasSinSubir(venueId)
                     if (volvioDelAviso) quitarPlanAlDiaEnUnRato()
                 },
                 onFailure = { error ->

@@ -223,7 +223,7 @@ class TableOrderViewModel @Inject constructor(
         pendingCart.lines.value.isNotEmpty()
     } == true
 
-    /** Con mesas por mesero, no se agrega sobre lo capturado por otro mientras se sabe de quién es la mesa (hz:403fe421:D6, Codex r7 #1). */
+    /** Con mesas por mesero, no se agrega ni se envía lo capturado por otro mientras se sabe de quién es la mesa (hz:403fe421:D6, Codex r7 #1). */
     val esperaSaberDeQuienEs: StateFlow<Boolean> = combine(_check, _isLoadingCheck) { _, cargando ->
         habiaBorrador && cargando && esDeOtroMesero()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -491,24 +491,13 @@ class TableOrderViewModel @Inject constructor(
     /** Ver [EnvioDeRondas.cuentaALaVista]. */
     private val cuentaALaVista: () -> String? = { if (esDeOtroMesero()) null else tableSession.current()?.orderId }
 
-    private var fueAlMenu = false
-
-    /** «Agregar productos» es la misma cuenta: lo que no entre mientras está ahí también vuelve a «Por enviar». */
-    fun alIrAlMenu() {
-        fueAlMenu = true
-    }
-
     /** Otra pantalla la tapó, o se salió. Sólo se quita la suya: al volver a entrar, la nueva pudo registrarse antes. */
     fun alDejarElFrente() {
-        if (!fueAlMenu) quitarDeLaVista()
-    }
-
-    private fun quitarDeLaVista() {
         if (envioDeRondas.cuentaALaVista === cuentaALaVista) envioDeRondas.cuentaALaVista = { null }
     }
 
     override fun onCleared() {
-        quitarDeLaVista()
+        alDejarElFrente()
         super.onCleared()
     }
 
@@ -526,7 +515,6 @@ class TableOrderViewModel @Inject constructor(
      * abría carreras con el aviso y la relectura de D86 (Codex r6, `docs/audit/2026-12-12-d2-mesas-tpv/direccion.md`).
      */
     fun alVolverAlFrente() {
-        fueAlMenu = false
         envioDeRondas.cuentaALaVista = cuentaALaVista
         if (!fueACobrar) return
         fueACobrar = false
@@ -764,7 +752,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "Mesa de ${lockOwnerName.value ?: "otro mesero"} — solo lectura"
             return
         }
-        if (pendingCart.enCamino.value.isNotEmpty() || _abriendoCuentaAparte.value) return // D16 (Codex r4): no mientras se abre la cuenta aparte
+        if (pendingCart.enCamino.value.isNotEmpty() || _abriendoCuentaAparte.value || esperaSaberDeQuienEs.value) return // D16 (Codex r4): no mientras se abre la cuenta aparte
         if (pendingCart.lines.value.isEmpty()) {
             _error.value = "Agrega productos para enviar"
             return
@@ -1240,12 +1228,12 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * ¿Esta terminal tiene algo sin subir de alguna de [cuentas]? Primero intenta subirlo; si no se pudo, lo que se le haga a la cuenta va
+     * ¿Esta terminal tiene algo sin subir de la cuenta [orderId] de [mesa]? Primero intenta subirlo; si no se pudo, lo que se le haga a la cuenta va
      * en la cola, detrás de ello: por la ruta directa le ganaba y la ronda se quedaba fuera (hz:403fe421:D6, Codex r7 #6).
      */
-    private suspend fun quedaAlgoSinSubir(venueId: String, vararg cuentas: String): Boolean {
+    private suspend fun quedaAlgoSinSubir(venueId: String, orderId: String, mesa: String, abiertaEn: String? = null): Boolean {
         suspend fun queda() = try {
-            cuentas.any { SyncIntentEntity.STATUS_PENDING in saldoDeMesaSinRed.estadosEnLaCola(venueId, it).values }
+            saldoDeMesaSinRed.faltaSubirAlgo(venueId, orderId, mesa, abiertaEn)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1281,12 +1269,14 @@ class TableOrderViewModel @Inject constructor(
 
         _isMerging.value = true
         viewModelScope.launch {
-            repository.mergeOrders(
-                vId, session.orderId, sourceOrderId, detrasDeLaCola = quedaAlgoSinSubir(vId, session.orderId, sourceOrderId),
-            ).fold(
+            val detras = quedaAlgoSinSubir(vId, session.orderId, session.tableId, _check.value?.clientCreatedAt) ||
+                quedaAlgoSinSubir(vId, sourceOrderId, source.id)
+            repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isMerging.value = false
-                    _notice.value = if (outcome.queued) {
+                    _notice.value = if (detras) {
+                        "Fusión guardada: se hará en cuanto suba lo que falta de esas mesas"
+                    } else if (outcome.queued) {
                         "Sin conexión — fusión guardada; se sincronizará sola"
                     } else {
                         "Cuenta de ${etiquetaDeMesa(source.number)} fusionada" + (outcome.mergedOrderNumber?.let { " ($it)" } ?: "")
@@ -1328,13 +1318,14 @@ class TableOrderViewModel @Inject constructor(
 
         _isCancelling.value = true
         viewModelScope.launch {
-            repository.cancelOrder(
-                vId, session.orderId, session.isProvisional, reason,
-                detrasDeLaCola = !session.isProvisional && quedaAlgoSinSubir(vId, session.orderId),
-            ).fold(
+            val detras = !session.isProvisional &&
+                quedaAlgoSinSubir(vId, session.orderId, session.tableId, _check.value?.clientCreatedAt)
+            repository.cancelOrder(vId, session.orderId, session.isProvisional, reason, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isCancelling.value = false
-                    _notice.value = if (outcome.queued) {
+                    _notice.value = if (detras) {
+                        "Cancelación guardada: se hará en cuanto suba lo que falta de esta mesa"
+                    } else if (outcome.queued) {
                         "Sin conexión — cancelación guardada; se sincronizará sola"
                     } else {
                         "Cuenta cancelada"

@@ -2533,7 +2533,7 @@ class TableOrderViewModelTest {
 
     @Test
     fun D6_rechazada_con_la_cuenta_tapada_por_otra_pantalla_queda_solo_en_acciones_rechazadas_y_lo_dice() = runTest {
-        // Codex r7 #4: el recibo de un cobro que mandó el POS queda encima de la cuenta.
+        // Codex r7 #4: el recibo de un cobro que mandó el POS, o el menú, queda encima de la cuenta.
         val servidor = servidorQueTarda()
         val vm = mesaConDosCafes()
         vm.sendRound()
@@ -2544,19 +2544,6 @@ class TableOrderViewModelTest {
         assertThat(vm.pendingLines.value).isEmpty()
         assertThat(vm.error.value).contains("Acciones rechazadas")
         coVerify(exactly = 0) { syncOutbox.dismissRejected(any(), any()) }
-    }
-
-    @Test
-    fun D6_rechazada_mientras_agrega_productos_vuelve_a_por_enviar() = runTest {
-        val servidor = servidorQueTarda()
-        val vm = mesaConDosCafes()
-        vm.sendRound()
-        vm.alIrAlMenu()
-        vm.alDejarElFrente()
-
-        servidor.complete(Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado")))
-
-        assertThat(vm.pendingLines.value.single().quantity).isEqualTo(2)
     }
 
     @Test
@@ -2615,6 +2602,25 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun D6_fusionar_una_mesa_cuya_apertura_sin_red_falta_confirmar_va_detras_de_su_ronda() = runTest {
+        // Codex r8 #5: el plano ya enseña la cuenta real y la ronda sigue a nombre de la apertura.
+        val sinRed = listOf(
+            SyncIntentEntity(
+                id = "apertura", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, status = SyncIntentEntity.STATUS_PENDING,
+                payloadJson = """{"localOrderId":"local-2","tableId":"mesa-2"}""",
+            ),
+        ) + rondaSinSubir("local-2")
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "localOrderId") } returns sinRed
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns
+            Result.success(TablesRepository.MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
+        val vm = mesaConDosCafes()
+        vm.mergeOrders(DiningTable(id = "mesa-2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-2"))))
+
+        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", detrasDeLaCola = true) }
+        assertThat(vm.notice.value).doesNotContain("Sin conexión")
+    }
+
+    @Test
     fun D6_si_rechazan_la_apertura_sin_red_su_ronda_deja_de_decir_por_sincronizar() = runTest {
         // Codex r7 #7
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
@@ -2642,6 +2648,8 @@ class TableOrderViewModelTest {
         pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
         val vm = createViewModel()
         assertThat(vm.esperaSaberDeQuienEs.value).isTrue()
+        vm.sendRound() // Codex r8 #1
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
 
         cuenta.complete(Result.success(OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "yo", firstName = "Ana", lastName = "Ruiz"))))
 

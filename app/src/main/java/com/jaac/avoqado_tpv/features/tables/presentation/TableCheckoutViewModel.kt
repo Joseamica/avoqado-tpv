@@ -697,6 +697,7 @@ class TableCheckoutViewModel @Inject constructor(
                         it.copy(
                             isLoading = false,
                             check = detail,
+                            selectedItemIds = it.selectedItemIds intersect renglonesPorCobrar(detail),
                             remaining = freshRemaining,
                             errorMessage = null,
                             pendienteSinSubir = pendiente,
@@ -979,8 +980,8 @@ class TableCheckoutViewModel @Inject constructor(
             cobrada -> CUENTA_COBRADA_EN_OTRO_APARATO
             cierre -> CUENTA_CAMBIO_ANTES_DE_CERRAR
             // Codex r4 #2: el SERVIDOR aparta lo que otro cobro todavía en curso está cobrando (un QR de cripto, D4): «falta $0.00»
-            // confundía, y si ese cobro se cancela la pantalla no se entera sola.
-            saldo.signum() == 0 -> OTRO_COBRO_EN_CURSO
+            // confundía, y si ese cobro se cancela la pantalla no se entera sola. hz:97eaf58b:D2: si regalaron todo lo que faltaba, no hay tal cobro.
+            saldo.signum() == 0 && !detalle.regaladaCompleta() -> OTRO_COBRO_EN_CURSO
             else -> cuentaCambio(saldo)
         }
     }
@@ -994,22 +995,26 @@ class TableCheckoutViewModel @Inject constructor(
         // hz:80ad6cb1:D2: sólo se llega sin nada propio sin subir: la lectura ya lo cuenta todo.
         selloDeLaCuenta = sello
         marcaDeLaCuenta = marcaDeSaldo
-        val vivos = articulosSinPagar(detalle)
+        val vivos = renglonesPorCobrar(detalle)
         _state.update {
             it.copy(
                 check = detalle,
                 remaining = saldo,
                 efectivoPorConfirmar = BigDecimal.ZERO,
                 // Codex c-plan-b #4: lo elegido que ya no está en la cuenta (otro aparato lo quitó o lo cobró) deja de estar elegido.
-                selectedItemIds = it.selectedItemIds.filter(vivos::contains).toSet(),
+                selectedItemIds = it.selectedItemIds intersect vivos,
             )
         }
     }
 
     private fun cuentaCambio(saldo: BigDecimal) = "La cuenta cambió: ahora falta ${moneyEnTexto(saldo)}. Revisa antes de cobrar."
 
-    /** Los renglones de [detalle] que todavía se pueden elegir en «Por artículo». */
-    private fun articulosSinPagar(detalle: OrderDetail): Set<String> = detalle.items.map { it.id }.toSet() - detalle.paidItemIds.toSet()
+    /**
+     * Los renglones de [detalle] que todavía se pueden elegir en «Por producto»: ni pagados ni de cortesía. hz:97eaf58b:D2: el SERVIDOR deja
+     * el renglón regalado con su precio en `total` (lo descuenta de la cuenta), así que sumarlo se lo cobraba al cliente.
+     */
+    private fun renglonesPorCobrar(detalle: OrderDetail): Set<String> =
+        detalle.items.filterNot { it.isCortesia }.map { it.id }.toSet() - detalle.paidItemIds.toSet()
 
     /**
      * hz:80ad6cb1:D2 (Codex c-plan-b #4): en «Por artículo», lo elegido sigue en la cuenta recién leída, sin pagar, y suma lo mismo. Con el
@@ -1017,7 +1022,7 @@ class TableCheckoutViewModel @Inject constructor(
      */
     private fun laSeleccionSigue(s: TableCheckoutState, detalle: OrderDetail, saldo: BigDecimal, amount: BigDecimal): Boolean {
         if (s.splitType != CheckoutSplitType.PERPRODUCT) return true
-        val vivos = articulosSinPagar(detalle)
+        val vivos = renglonesPorCobrar(detalle)
         return s.selectedItemIds.isNotEmpty() && s.selectedItemIds.all(vivos::contains) &&
             chargeableAmount(s.copy(check = detalle, remaining = saldo)).enCentavos() == amount.enCentavos()
     }
@@ -1143,6 +1148,7 @@ class TableCheckoutViewModel @Inject constructor(
     fun toggleItemSelected(itemId: String) {
         _state.update {
             val selected = it.selectedItemIds
+            if (it.check?.let(::renglonesPorCobrar)?.contains(itemId) != true) return@update it
             it.copy(selectedItemIds = if (itemId in selected) selected - itemId else selected + itemId)
         }
     }

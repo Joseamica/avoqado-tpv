@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.core.printer.ImpresoraAngelPay
 import com.jaac.avoqado_tpv.core.printer.LeyendaIva
 import com.jaac.avoqado_tpv.core.printer.TextoDelPie
 import com.jaac.avoqado_tpv.core.printer.TextosDelPie
+import com.jaac.avoqado_tpv.core.printer.TotalesDelCobro
 import com.jaac.avoqado_tpv.features.payment.domain.processor.UnifiedTransaction
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
@@ -95,6 +96,8 @@ class AngelPayTicketBuilder @Inject constructor() {
         ventaGuardadaSinConexion: Boolean = false,
         // hz:41d22374:D2: los bloques «Texto» del Diseño del ticket (`SecureStorage.textosDelPie`); null = nunca bajaron.
         textosDelPie: List<TextoDelPie>? = null,
+        // hz:eee2741e:D3: los nombres que suman `discountAmount`; null o si no cuadran = «Descuento» como siempre.
+        descuentos: List<com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre>? = null,
     ): PrintTicketRequest {
         val centerBold = PrintStyleRequest(
             alignment = PrintAlignmentRequest.CENTER,
@@ -210,22 +213,20 @@ class AngelPayTicketBuilder @Inject constructor() {
 
             // Sólo el remoto aporta artículos; los callers locales conservan los defaults.
             orderItems.orEmpty().forEach { item ->
-                add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,
-                    left = "${item.quantity} x ${item.productName}", right = "${formatMoney(item.totalPrice)} MXN", style = normal))
+                dosColumnas("${item.quantity} x ${item.productName}", "${formatMoney(item.totalPrice)} MXN", normal)
                 item.modifiers.forEach { modifier ->
                     add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = "  ${modifier.name}", style = normal))
                 }
                 item.notes?.takeIf { it.isNotBlank() }?.let { note ->
-                    add(PrintTicketItemRequest(type = PrintTicketItemType.PARAGRAPH, text = note, style = normal))
+                    TextosDelPie.partirComoVino(note, TextosDelPie.ANCHO_NEXGO).forEach {
+                        add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = it, style = normal))
+                    }
                 }
             }
             // Un solo cálculo para PAX/Nexgo: bruto - descuento + cargo + propina = cobrado.
             add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,
                 left = "Subtotal", right = "${formatMoney(papel.subtotal)} MXN", style = normal))
-            if (papel.descuento > BigDecimal.ZERO) {
-                add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,
-                    left = "Descuento", right = "-${formatMoney(papel.descuento)} MXN", style = normal))
-            }
+            TotalesDelCobro.descuentosDelPapel(papel, descuentos).forEach { d -> dosColumnas(d.nombre, "-${formatMoney(d.monto)} MXN", normal) }
             if (papel.cargo > BigDecimal.ZERO) {
                 add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS,
                     left = "Cargo", right = "${formatMoney(papel.cargo)} MXN", style = normal))
@@ -625,5 +626,17 @@ class AngelPayTicketBuilder @Inject constructor() {
     } catch (e: Exception) {
         Timber.w(e, "🔶 [AngelPayTicketBuilder] PNG/base64 encoding failed")
         null
+    }
+
+    /** Un nombre que no cabe junto a su importe va arriba, completo y sin cortar palabras, y el importe abajo a la derecha. */
+    private fun MutableList<PrintTicketItemRequest>.dosColumnas(nombre: String, importe: String, estilo: PrintStyleRequest) {
+        if (nombre.length + 1 + importe.length <= TextosDelPie.ANCHO_NEXGO) {
+            add(PrintTicketItemRequest(type = PrintTicketItemType.TWO_COLUMNS, left = nombre, right = importe, style = estilo))
+            return
+        }
+        TextosDelPie.partirComoVino(nombre, TextosDelPie.ANCHO_NEXGO).forEach {
+            add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = it, style = estilo))
+        }
+        add(PrintTicketItemRequest(type = PrintTicketItemType.TEXT, text = importe, style = PrintStyleRequest(alignment = PrintAlignmentRequest.RIGHT)))
     }
 }

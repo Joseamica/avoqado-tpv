@@ -144,6 +144,8 @@ class OrderPaymentRecorder @Inject constructor(
                         amount = body.data.amount,
                         tipAmount = body.data.tipAmount,
                         autofacturaAvailable = digitalReceipt?.autofacturaAvailable ?: false,
+                        descuentos = digitalReceipt?.descuentosConNombre(),
+                        cargo = digitalReceipt?.serviceCharge,
                         serverStatus = body.data.status,
                         reconciliationKind = body.data.reconciliationKind,
                         winnerPaymentId = body.data.winnerPaymentId,

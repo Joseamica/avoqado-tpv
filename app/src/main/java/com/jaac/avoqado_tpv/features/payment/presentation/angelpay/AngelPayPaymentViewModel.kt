@@ -5708,6 +5708,8 @@ class AngelPayPaymentViewModel @Inject constructor(
                             autofacturaAvailable = receipt.autofacturaAvailable,
                             orderItems = cuenta?.items,
                             discountAmount = cuenta?.discountAmount ?: BigDecimal.ZERO,
+                            descuentos = receipt.descuentos, // hz:eee2741e:D3: con su nombre
+                            serviceChargeAmount = receipt.cargo ?: BigDecimal.ZERO,
                             isCash = state?.isCash == true,
                             textosDelPie = secureStorage.textosDelPie(negocioDelCobro), // hz:41d22374:D2, como los fiscales
                         )

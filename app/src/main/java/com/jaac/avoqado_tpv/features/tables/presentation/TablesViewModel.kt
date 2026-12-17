@@ -267,8 +267,12 @@ class TablesViewModel @Inject constructor(
                     // Un rechazo que se guarda con el plano ya en pantalla también prende «Acciones rechazadas» (hz:403fe421:D6).
                     refreshQuarantineCount(venueId)
                     val antes = _uiState.value.tables.sinSubir()
+                    val movidasAntes = movidasPintadas.keys
                     pintarCuentasSinSubir(venueId)
-                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) loadTables(silent = true)
+                    // Una mesa o un movimiento que ya no está en la cola subió o se rechazó: el plano del SERVIDOR vuelve a mandar.
+                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty() || (movidasAntes - movidasPintadas.keys).isNotEmpty()) {
+                        loadTables(silent = true)
+                    }
                 }
             }
         }
@@ -281,6 +285,9 @@ class TablesViewModel @Inject constructor(
 
     /** De uno en uno: lo que se leyó de la cola se pinta antes de que otro vuelva a leerla. */
     private val pintando = Mutex()
+
+    /** hz:ad478f92:D3: los movimientos de mesa sin subir que ya se pintaron (cuenta → mesa destino). */
+    private var movidasPintadas: Map<String, String> = emptyMap()
 
     /** hz:403fe421:D5: pone al día, sobre el plano que se ve, las cuentas que esta terminal abrió sin red. */
     private suspend fun pintarCuentasSinSubir(venueId: String) = pintando.withLock {
@@ -295,7 +302,19 @@ class TablesViewModel @Inject constructor(
             Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para el plano")
             return@withLock
         }
-        _uiState.update { it.copy(tables = it.tables.conCuentasSinSubir(cuentas, confirmadas)) }
+        val movidas = movidasSinSubir(venueId) ?: movidasPintadas
+        movidasPintadas = movidas
+        _uiState.update { it.copy(tables = it.tables.conCuentasSinSubir(cuentas, confirmadas, movidas)) }
+    }
+
+    /** hz:ad478f92:D3: ver [SaldoDeMesaSinRed.movimientosSinSubir]. `null` = la cola no se pudo leer. */
+    private suspend fun movidasSinSubir(venueId: String): Map<String, String>? = try {
+        saldoDeMesaSinRed.movimientosSinSubir(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudieron leer los movimientos de mesa sin subir")
+        null
     }
 
     /** Ver [SaldoDeMesaSinRed.aperturasSubidas]. `null` = no se pudo leer. */
@@ -477,12 +496,14 @@ class TablesViewModel @Inject constructor(
                     // Se cruza con la cola de AHORA antes de pintar. Y si una mesa subió después de pedir este plano, aquí faltaría y en la
                     // cola ya no está: la dejaría «Libre», así que se pide otro (hz:403fe421:D5, Codex r1 #1, r9 #2, r10 #2, r11 #1).
                     // Primero la cola y luego la cuenta: la que suba en medio todavía sale en la cola.
-                    val tables = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: _uiState.value.tables.cuentasSinSubir())
+                    val movidas = movidasSinSubir(venueId) ?: movidasPintadas
+                    val tables = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: _uiState.value.tables.cuentasSinSubir(), movidas = movidas)
                     if (aperturasSubidas(venueId) != subidasAlPedir) {
                         loadTables(silent = true)
                         return@launch
                     }
                     planoPintado = miCarga
+                    movidasPintadas = movidas
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
                     // cruce nuevo en cada ronda (Codex r1–r5). Si las paredes fallan se conserva el dibujo de antes.

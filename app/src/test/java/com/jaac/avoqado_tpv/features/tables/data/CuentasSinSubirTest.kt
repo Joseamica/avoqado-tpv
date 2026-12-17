@@ -5,6 +5,9 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableOrder
+import com.jaac.avoqado_tpv.features.tables.presentation.TableDisplayStatus
+import com.jaac.avoqado_tpv.features.tables.presentation.displayStatus
 import org.junit.Test
 import java.math.BigDecimal
 
@@ -80,5 +83,52 @@ class CuentasSinSubirTest {
         val movida = plano + DiningTable(id = "m2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-1")))
         assertThat(movida.conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 3))).map { m -> m.openOrders.map { it.id } })
             .containsExactly(listOf("orden-9"), listOf("orden-1")).inOrder()
+    }
+
+    // ─── hz:ad478f92:D3: mover sin red una cuenta que YA tiene folio del SERVIDOR ───
+
+    private fun mover(json: String) = fila(SyncIntentTypes.MOVE_ORDER, json)
+
+    @Test
+    fun movida_sin_red_con_folio_el_ultimo_movimiento_manda() {
+        val filas = listOf(
+            mover("""{"orderId":"orden-1","targetTableId":"m2"}"""),
+            mover("""{"orderId":"orden-1","targetTableId":"m3"}"""),
+            mover("""{"orderId":"orden-2","targetTableId":"m4"}"""),
+            mover("""{"localOrderId":"local-1","targetTableId":"m5"}"""), // ésa la pinta [cuentasSinSubir]
+        )
+        assertThat(movimientosSinSubir(filas)).containsExactly("orden-1", "m3", "orden-2", "m4")
+        // La que se abrió sin red y ya subió: su id real viene de la apertura confirmada.
+        assertThat(movimientosSinSubir(filas, idReal = mapOf("local-1" to "orden-9"))).containsEntry("orden-9", "m5")
+    }
+
+    @Test
+    fun movida_sin_red_con_folio_se_ve_en_la_mesa_nueva_y_la_vieja_libre() {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
+        val otra = OpenCheckSummary(id = "orden-7")
+        val plano = listOf(
+            DiningTable(id = "m1", number = "1", status = "OCCUPIED", currentOrder = TableOrder(id = "orden-1", orderNumber = "ORD-1"), openOrders = listOf(cuenta)),
+            DiningTable(id = "m2", number = "2"),
+            DiningTable(id = "m3", number = "3", openOrders = listOf(otra)),
+        )
+
+        val movido = plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-1" to "m2"))
+        val (m1, m2, m3) = movido
+        assertThat(m1.hasOpenCheck).isFalse()
+        assertThat(m1.displayStatus()).isEqualTo(TableDisplayStatus.FREE)
+        assertThat(m2.openOrders).containsExactly(cuenta)
+        assertThat(m2.primaryCheck?.id).isEqualTo("orden-1")
+        assertThat(m3).isEqualTo(plano[2])
+        // Repetirlo sobre lo ya pintado no cambia nada.
+        assertThat(movido.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-1" to "m2"))).isEqualTo(movido)
+    }
+
+    @Test
+    fun movida_sin_red_a_una_mesa_que_no_esta_o_de_una_cuenta_que_ya_no_esta_no_inventa_nada() {
+        val plano = listOf(DiningTable(id = "m1", number = "1", openOrders = listOf(OpenCheckSummary(id = "orden-1"))))
+        // La mesa destino no está en este plano: la cuenta se queda donde el SERVIDOR la tiene.
+        assertThat(plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-1" to "m9"))).isEqualTo(plano)
+        // La cuenta ya no está abierta (otra caja la cobró): no aparece en ningún lado.
+        assertThat(plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-5" to "m1"))).isEqualTo(plano)
     }
 }

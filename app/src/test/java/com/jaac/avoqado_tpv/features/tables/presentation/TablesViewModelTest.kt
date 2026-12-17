@@ -87,6 +87,7 @@ class TablesViewModelTest {
         every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
         coEvery { saldoDeMesaSinRed.cuentasSinSubir(any(), any()) } returns emptyList()
         coEvery { saldoDeMesaSinRed.aperturasSubidas(any()) } returns 0
+        coEvery { saldoDeMesaSinRed.movimientosSinSubir(any()) } returns emptyMap()
         coEvery { saldoDeMesaSinRed.aperturaConfirmada(any(), any()) } returns null
         every { repository.tiempoEnMesa } returns MutableStateFlow(TiempoEnMesa())
 
@@ -1755,6 +1756,40 @@ class TablesViewModelTest {
 
         assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("orden-1")
         assertThat(vm.uiState.value.isRefreshing).isFalse()
+    }
+
+    // endregion
+
+    // region — hz:ad478f92:D3: mover sin red una cuenta que ya tiene folio
+
+    @Test
+    fun D3_sin_red_la_cuenta_movida_se_ve_en_la_mesa_nueva_y_si_se_rechaza_regresa() = runTest {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1", total = BigDecimal("140.00"))
+        val delServidor = listOf(table().copy(status = "OCCUPIED", openOrders = listOf(cuenta)), table(id = "t2", number = "2"))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(delServidor)
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        // El MESERO la mueve de la 1 a la 2 sin internet: el movimiento queda en la cola.
+        coEvery { saldoDeMesaSinRed.movimientosSinSubir(venueId) } returns mapOf("orden-1" to "t2")
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        cambiosDeLaCola.emit(Unit)
+        val (m1, m2) = vm.uiState.value.tables
+        assertThat(m1.displayStatus()).isEqualTo(TableDisplayStatus.FREE)
+        assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+
+        // Un plano que llega mientras sigue sin subir también la enseña en la 2.
+        coEvery { repository.getTables(venueId) } returns Result.success(delServidor)
+        vm.refresh()
+        assertThat(vm.uiState.value.tables[1].primaryCheck!!.id).isEqualTo("orden-1")
+        assertThat(vm.uiState.value.tables[0].hasOpenCheck).isFalse()
+
+        // El SERVIDOR lo rechaza (la 2 ya estaba ocupada): sale de la cola y el plano vuelve a pedirse.
+        coEvery { saldoDeMesaSinRed.movimientosSinSubir(venueId) } returns emptyMap()
+        cambiosDeLaCola.emit(Unit)
+        assertThat(vm.uiState.value.tables[0].primaryCheck!!.id).isEqualTo("orden-1")
+        assertThat(vm.uiState.value.tables[1].hasOpenCheck).isFalse()
     }
 
     // endregion

@@ -61,6 +61,7 @@ internal fun cuentasSinSubir(
 internal fun List<DiningTable>.conCuentasSinSubir(
     cuentas: List<CuentaSinSubir>,
     confirmadas: Map<String, AperturaConfirmada> = emptyMap(),
+    movidas: Map<String, String> = emptyMap(),
 ): List<DiningTable> {
     val porMesa = cuentas.groupBy({ it.tableId }, { it.cuenta })
     // Si el plano ya la trae, manda dónde la puso: la pudieron mover de mesa (Codex r9 #3).
@@ -75,8 +76,41 @@ internal fun List<DiningTable>.conCuentasSinSubir(
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })
+    }.conMovidasSinSubir(movidas)
+}
+
+/**
+ * hz:ad478f92:D3: las cuentas con folio que esta terminal movió sin red y no han subido ([movidas]: cuenta → mesa destino) se pintan
+ * ya en la mesa destino, y la de origen queda libre si no le queda otra. Sólo una cuenta que el plano trae y a una mesa que el plano
+ * trae: no se inventa ninguna. Al subir (o rechazarse) el movimiento, el plano del SERVIDOR vuelve a mandar.
+ */
+private fun List<DiningTable>.conMovidasSinSubir(movidas: Map<String, String>): List<DiningTable> {
+    if (movidas.isEmpty()) return this
+    val mesas = map { it.id }.toSet()
+    val van = flatMap { mesa ->
+        mesa.openOrders.filter { !it.sinSubir && movidas[it.id].let { destino -> destino != null && destino != mesa.id && destino in mesas } }
+    }.associateBy { it.id }
+    if (van.isEmpty()) return this
+    return map { mesa ->
+        val quedan = mesa.openOrders.filter { it.id !in van }
+        val llegan = van.values.filter { movidas[it.id] == mesa.id }
+        if (quedan.size == mesa.openOrders.size && llegan.isEmpty()) return@map mesa
+        mesa.copy(openOrders = quedan + llegan, currentOrder = mesa.currentOrder?.takeIf { it.id !in van })
     }
 }
+
+/**
+ * hz:ad478f92:D3: a qué mesa va cada cuenta con folio del SERVIDOR que esta terminal movió sin red ([filas] = la cola PENDING, en
+ * orden): cuenta → mesa destino, y el último movimiento manda. Las que se abrieron sin red las mueve [cuentasSinSubir]; si su
+ * apertura ya subió, su id real viene en [idReal] (id local → id del SERVIDOR).
+ */
+internal fun movimientosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String, String> = emptyMap()): Map<String, String> =
+    filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }.mapNotNull { fila ->
+        val datos = leer(fila.payloadJson) ?: return@mapNotNull null
+        val cuenta = datos.texto("orderId") ?: datos.texto("localOrderId")?.let(idReal::get) ?: return@mapNotNull null
+        val destino = datos.texto("targetTableId") ?: return@mapNotNull null
+        cuenta to destino
+    }.toMap()
 
 private fun leer(json: String): JsonObject? = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
 

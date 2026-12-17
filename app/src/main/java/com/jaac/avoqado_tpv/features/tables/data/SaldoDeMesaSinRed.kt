@@ -360,7 +360,23 @@ class SaldoDeMesaSinRed @Inject constructor(
             cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
         }
 
-    /** hz:403fe421:D5: cuántas mesas abiertas sin red ya subieron. Si cambió mientras viajaba un plano, ese plano se pidió antes. */
+    /**
+     * hz:ad478f92:D3: las cuentas con folio que esta terminal movió de mesa sin red y no han subido (cuenta → mesa destino). Una que
+     * se abrió sin red y cuya apertura ya subió se busca por su id real. Ver [movimientosSinSubir].
+     */
+    suspend fun movimientosSinSubir(venueId: String): Map<String, String> {
+        val filas = syncOutbox.porSubir(venueId)
+        val locales = filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }
+            .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString }
+            .distinct()
+        val idReal = buildMap { for (local in locales) aperturaConfirmada(venueId, local)?.let { put(local, it.orderId) } }
+        return withContext(Dispatchers.Default) { movimientosSinSubir(filas, idReal) }
+    }
+
+    /**
+     * hz:403fe421:D5: cuántas mesas abiertas sin red ya subieron (y, desde hz:ad478f92:D3, cuántos movimientos de mesa). Si cambió
+     * mientras viajaba un plano, ese plano se pidió antes.
+     */
     suspend fun aperturasSubidas(venueId: String): Int = syncOutbox.aperturasConfirmadas(venueId)
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =

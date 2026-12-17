@@ -37,6 +37,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
+import com.jaac.avoqado_tpv.features.tables.data.Traslado
 import org.junit.Test
 import com.jaac.avoqado_tpv.features.tables.data.AperturaConfirmada
 import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
@@ -87,6 +88,7 @@ class TablesViewModelTest {
         every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
         coEvery { saldoDeMesaSinRed.cuentasSinSubir(any(), any()) } returns emptyList()
         coEvery { saldoDeMesaSinRed.aperturasSubidas(any()) } returns 0
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(any()) } returns emptyList()
         coEvery { saldoDeMesaSinRed.aperturaConfirmada(any(), any()) } returns null
         every { repository.tiempoEnMesa } returns MutableStateFlow(TiempoEnMesa())
 
@@ -1755,6 +1757,188 @@ class TablesViewModelTest {
 
         assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("orden-1")
         assertThat(vm.uiState.value.isRefreshing).isFalse()
+    }
+
+    // endregion
+
+    // region — hz:ad478f92:D3: mover sin red una cuenta que ya tiene folio (B: la mesa de origen espera al SERVIDOR)
+
+    @Test
+    fun D3_sin_red_la_cuenta_se_ve_en_la_nueva_y_la_vieja_espera_hasta_un_plano_pedido_despues_del_rechazo() = runTest {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1", total = BigDecimal("140.00"))
+        val delServidor = listOf(table().copy(status = "OCCUPIED", openOrders = listOf(cuenta)), table(id = "t2", number = "2"))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(delServidor)
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        // El MESERO la mueve de la 1 a la 2 sin internet: el movimiento queda en la cola.
+        val traslado = Traslado("orden-1", listOf("t2"))
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(traslado)
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        cambiosDeLaCola.emit(Unit)
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+            // La 1 no se ofrece para abrir otra cuenta: si el movimiento se rechaza, la cuenta sigue ahí.
+            assertThat(m1.isAvailable).isFalse()
+            assertThat(m1.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 2…")
+        }
+
+        // Un plano que llega mientras sigue sin subir pinta lo mismo, calculado desde el plano (no encima de lo ya movido).
+        coEvery { repository.getTables(venueId) } returns Result.success(delServidor)
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+            assertThat(m1.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 2…")
+        }
+
+        // El SERVIDOR lo rechaza (la 2 se ocupó en otra caja) y el plano tarda: salir de la cola NO libera la 1.
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { plano.await() }
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns emptyList()
+        cambiosDeLaCola.emit(Unit)
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.isAvailable).isFalse()
+            assertThat(m1.avisoDeTraslado()).isEqualTo("Actualizando mesas…")
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+
+        // Llega el plano pedido después del rechazo: las dos mesas se actualizan juntas.
+        val otraCaja = OpenCheckSummary(id = "orden-8")
+        plano.complete(Result.success(listOf(delServidor[0], table(id = "t2", number = "2").copy(openOrders = listOf(otraCaja)))))
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.primaryCheck!!.id).isEqualTo("orden-1")
+            assertThat(m1.enTraslado).isFalse()
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-8")
+        }
+    }
+
+    @Test
+    fun D3_si_el_plano_falla_despues_de_subir_la_mesa_vieja_sigue_esperando() = runTest {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
+        val delServidor = listOf(table().copy(status = "OCCUPIED", openOrders = listOf(cuenta)), table(id = "t2", number = "2"))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(delServidor)
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t2")))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        // Subió, pero la lectura del plano falla: nada de suponer que la 1 quedó libre.
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns emptyList()
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        cambiosDeLaCola.emit(Unit)
+        assertThat(vm.uiState.value.tables[0].isAvailable).isFalse()
+        assertThat(vm.uiState.value.tables[0].avisoDeTraslado()).isEqualTo("Actualizando mesas…")
+
+        // Ya con red, el plano dice dónde quedó.
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(), table(id = "t2", number = "2").copy(openOrders = listOf(cuenta))))
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.isAvailable).isTrue()
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+    }
+
+    /** El recorrido de la PAX del 17-dic: el plano guardado era de antes de abrir la 1, y la 1 salía libre. */
+    @Test
+    fun D3_abierta_con_red_movida_sin_red_y_el_plano_no_carga_la_mesa_vieja_espera() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(), table(id = "t2", number = "2")))
+        coEvery { repository.openTable(venueId, "t1", 2) } returns
+            Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-1", orderNumber = "ORD-1", version = 1, isProvisional = false))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        vm.openTableAndOrder(vm.uiState.value.tables[0], covers = 2) {}
+
+        // Ya sin red: la cuenta se movió a la 2 y el plano no carga al volver.
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t2")))
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.isAvailable).isFalse()
+            assertThat(m1.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 2…")
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+
+        // Un plano pedido después manda.
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns emptyList()
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(), table(id = "t2", number = "2").copy(openOrders = listOf(OpenCheckSummary(id = "orden-1")))))
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2) ->
+            assertThat(m1.isAvailable).isTrue()
+            assertThat(m2.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+    }
+
+    /** Codex B r1 H1: de la 1 a la 2 y luego a la 3; sube el primero y el segundo sigue en la cola. En el SERVIDOR la cuenta está en la 2. */
+    @Test
+    fun D3_sube_el_primero_de_dos_movimientos_y_la_intermedia_sigue_esperando() = runTest {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(table().copy(status = "OCCUPIED", openOrders = listOf(cuenta)), table(id = "t2", number = "2"), table(id = "t3", number = "3")),
+        )
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t2", "t3")))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t3")))
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        cambiosDeLaCola.emit(Unit)
+        vm.uiState.value.tables.let { (m1, m2, m3) ->
+            assertThat(m1.isAvailable).isFalse()
+            assertThat(m2.isAvailable).isFalse()
+            assertThat(m2.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 3…")
+            assertThat(m3.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+
+        // Un plano pedido después dice dónde quedó (la 2) y la 1 se libera; la 2 sigue esperando el segundo.
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(table(), table(id = "t2", number = "2").copy(openOrders = listOf(cuenta)), table(id = "t3", number = "3")),
+        )
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2, m3) ->
+            assertThat(m1.isAvailable).isTrue()
+            assertThat(m2.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 3…")
+            assertThat(m3.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+    }
+
+    /** Codex B r1 H3: la mesa que se acaba de abrir con red se ve ocupada al momento, también si el mesero ya entró a otra cuenta. */
+    @Test
+    fun D3_abierta_con_red_se_ve_ocupada_al_momento_aunque_el_mesero_ya_este_en_otra_cuenta() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(), table(id = "t2", number = "2")))
+        val respuesta = CompletableDeferred<Result<TablesRepository.TableOpenOutcome>>()
+        coEvery { repository.openTable(venueId, "t1", 2) } coAnswers { respuesta.await() }
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        vm.openTableAndOrder(vm.uiState.value.tables[0], covers = 2) {}
+        tableSession.start(TableSession.Active(tableId = "t2", orderId = "orden-7"))
+        respuesta.complete(Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-1", orderNumber = "ORD-1", version = 1, isProvisional = false)))
+
+        assertThat(vm.uiState.value.tables[0].isAvailable).isFalse()
+        assertThat(vm.uiState.value.tables[0].primaryCheck!!.id).isEqualTo("orden-1")
+    }
+
+    @Test
+    fun D3_desde_la_mesa_vieja_se_llega_a_la_misma_cuenta_en_la_nueva() = runTest {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1", version = 4)
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table().copy(status = "OCCUPIED", openOrders = listOf(cuenta)), table(id = "t2", number = "2")))
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t2")))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        var abrio = false
+        vm.verCuentaTrasladada(vm.uiState.value.tables[0].saliendo!!.single()) { abrio = true }
+
+        assertThat(abrio).isTrue()
+        assertThat(tableSession.current()!!.tableId).isEqualTo("t2")
+        assertThat(tableSession.current()!!.orderId).isEqualTo("orden-1")
     }
 
     // endregion

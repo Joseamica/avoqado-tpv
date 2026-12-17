@@ -1075,21 +1075,23 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoadingTargetTables.value = true
             _targetTablesUnavailable.value = false
-            repository.getTables(vId).fold(
-                onSuccess = { tables ->
-                    _availableTargetTables.value = tables.filter { it.isAvailable && it.id != currentTableId }
-                    _isLoadingTargetTables.value = false
-                },
-                onFailure = { e ->
-                    _isLoadingTargetTables.value = false
-                    if (e is CancellationException) throw e
-                    // Ver KDoc de [targetTablesUnavailable]: nunca se deja una
-                    // lista vieja en pantalla — "libre" caduca rápido.
-                    _availableTargetTables.value = emptyList()
-                    _targetTablesUnavailable.value = true
-                    _error.value = "No se pudo cargar la lista de mesas"
-                },
-            )
+            // hz:ad478f92:D3: con lo que esta terminal tiene sin subir, igual que el plano: no ofrece la mesa de donde salió una cuenta
+            // que el SERVIDOR no ha confirmado, ni la que se abrió sin red. La cola se lee también ANTES de pedir las mesas (Codex B r1 H4).
+            val antes = saldoDeMesaSinRed.fotoDeLaCola(vId)
+            val tables = repository.getTables(vId).getOrElse { e ->
+                if (e is CancellationException) throw e
+                null
+            }?.let { delServidor -> antes?.let { saldoDeMesaSinRed.conLaCola(vId, delServidor, it) } }
+            _isLoadingTargetTables.value = false
+            if (tables != null) {
+                _availableTargetTables.value = tables.filter { it.isAvailable && it.id != currentTableId }
+            } else {
+                // Ver KDoc de [targetTablesUnavailable]: nunca se deja una lista vieja en pantalla — "libre" caduca rápido. Tampoco
+                // si la cola no se pudo leer: no se sabe qué abrió esta terminal sin red (Codex B r2 #5).
+                _availableTargetTables.value = emptyList()
+                _targetTablesUnavailable.value = true
+                _error.value = "No se pudo cargar la lista de mesas"
+            }
         }
     }
 

@@ -1162,10 +1162,31 @@ class TablesRepository @Inject constructor(
 
         val ack = capturedAck
         return when {
-            ack == null -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+            ack == null -> resueltoPorOtroReenvio(venueId, intentId, targetTableId)
+                ?: Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
             ack.isAcked -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = ack.result?.intOrNull("version")))
             ack.isRejected -> Result.failure(MoveOrderRejectedException(ack.message ?: "No se pudo mover la mesa", ack.errorCode))
             else -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+        }
+    }
+
+    /**
+     * hz:ad478f92:D3 (Codex r1 #4): sin respuesta propia no siempre es «pendiente»: el trabajador u otra recarga pudo procesar la fila
+     * antes que este reenvío. Si ya está resuelta, se dice lo que pasó en vez de «se sincronizará solo». Si no se puede leer, como antes.
+     */
+    private suspend fun resueltoPorOtroReenvio(venueId: String, intentId: String, targetTableId: String): Result<MoveOutcome>? {
+        val fila = try {
+            syncOutbox.leer(venueId, intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return when (fila?.status) {
+            SyncIntentEntity.STATUS_ACKED -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = null))
+            SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED ->
+                Result.failure(MoveOrderRejectedException(fila.message ?: "No se pudo mover la mesa", fila.errorCode))
+            else -> null
         }
     }
 

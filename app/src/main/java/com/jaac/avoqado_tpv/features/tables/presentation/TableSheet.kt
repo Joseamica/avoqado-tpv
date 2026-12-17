@@ -53,6 +53,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
@@ -77,6 +78,8 @@ fun TableSheet(
     espera: EsperaDeMesa? = null,
     onOpenTable: (covers: Int) -> Unit = {},
     onViewCheck: (OpenCheckSummary?) -> Unit = {},
+    /** hz:ad478f92:D3: «Ver cuenta en Mesa 2» de una cuenta que salió de esta mesa sin confirmar. */
+    onVerCuentaTrasladada: (CuentaSaliendo) -> Unit = {},
     /** hz:d9cc7052:D2: «Cobrar $39.00» o «Cobrar»; `null` = no se ofrece (no falta nada, mesa ajena, ronda sin enviar, varias cuentas). */
     textoDeCobrar: String? = null,
     onCobrar: () -> Unit = {},
@@ -134,7 +137,11 @@ fun TableSheet(
             if (table.isAvailable) {
                 AvailableTableContent(table = table, onOpenTable = onOpenTable, isOpening = isOpening, openError = openError)
             } else {
-                OccupiedTableContent(table = table, onViewCheck = onViewCheck, textoDeCobrar = textoDeCobrar, onCobrar = onCobrar)
+                // hz:ad478f92:D3: la cuenta que salió sin confirmar: no se abre otra aquí, se llega a la misma en su mesa nueva.
+                table.saliendo.orEmpty().forEach { CuentaTrasladada(it, onVer = { onVerCuentaTrasladada(it) }) }
+                if (table.openChecks.isNotEmpty() || !table.enTraslado) {
+                    OccupiedTableContent(table = table, onViewCheck = onViewCheck, textoDeCobrar = textoDeCobrar, onCobrar = onCobrar)
+                }
             }
 
             Spacer(Modifier.height(Spacing.Space4))
@@ -334,6 +341,29 @@ private fun OccupiedTableContent(
 }
 
 @Composable
+private fun CuentaTrasladada(saliendo: CuentaSaliendo, onVer: () -> Unit) {
+    val destino = etiquetaDeMesa(saliendo.destinoNumero)
+    Text(
+        text = saliendo.cuenta.name?.takeIf { it.isNotBlank() } ?: "Cuenta ${saliendo.cuenta.orderNumber}".trim(),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+        text = if (saliendo.actualizando) "Actualizando mesas…" else "Se movió a $destino sin internet. Se confirma al volver la conexión.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(Spacing.Space3))
+    // Ya subió o se rechazó: hasta que llegue el plano no se sabe en cuál de las dos está (Codex B r1 H5).
+    if (!saliendo.actualizando) {
+        Button(onClick = onVer, modifier = Modifier.fillMaxWidth()) {
+            Text("Ver cuenta en $destino")
+        }
+    }
+    Spacer(Modifier.height(Spacing.Space4))
+}
+
+@Composable
 private fun RenglonDelSaldo(etiqueta: String, monto: String, destacado: Boolean = false) {
     val estilo = if (destacado) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium
     val color = if (destacado) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
@@ -480,6 +510,24 @@ private fun TableSheetAvailablePreview() {
     AvoqadoTheme {
         TableSheet(
             table = DiningTable(id = "1", number = "5", capacity = 4, areaName = "Terraza", status = "AVAILABLE"),
+            isMySession = false,
+            onDismiss = {},
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "Cuenta movida sin internet — PAX A910S")
+@Composable
+private fun TableSheetTrasladoPreview() {
+    AvoqadoTheme {
+        TableSheet(
+            table = DiningTable(
+                id = "1",
+                number = "1",
+                status = "OCCUPIED",
+                saliendo = listOf(CuentaSaliendo(OpenCheckSummary(id = "o1", orderNumber = "A-104"), destinoId = "2", destinoNumero = "2")),
+            ),
             isMySession = false,
             onDismiss = {},
         )

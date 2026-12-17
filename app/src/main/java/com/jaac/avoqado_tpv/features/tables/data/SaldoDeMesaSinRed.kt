@@ -9,9 +9,11 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
+import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
 import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
@@ -23,6 +25,7 @@ import java.math.RoundingMode
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import timber.log.Timber
 import kotlinx.coroutines.withContext
 
 /** D86: la mesa tiene en la cola algo que no es abrir, pedir o cobrar (mover, cancelar, descuento…) o un rechazo. */
@@ -360,7 +363,53 @@ class SaldoDeMesaSinRed @Inject constructor(
             cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
         }
 
-    /** hz:403fe421:D5: cuántas mesas abiertas sin red ya subieron. Si cambió mientras viajaba un plano, ese plano se pidió antes. */
+    /** hz:ad478f92:D3: ver [trasladosSinSubir]. Una cuenta que se abrió sin red y cuya apertura ya subió va por su id real. */
+    suspend fun trasladosSinSubir(venueId: String): List<Traslado> {
+        val filas = syncOutbox.porSubir(venueId)
+        val idReal = idsReales(venueId, filas)
+        return withContext(Dispatchers.Default) { trasladosSinSubir(filas, idReal) }
+    }
+
+    /** localOrderId → id real, de las cuentas abiertas sin red que algún MOVE_ORDER de [filas] mueve y cuya apertura ya subió. */
+    private suspend fun idsReales(venueId: String, filas: List<SyncIntentEntity>): Map<String, String> {
+        val locales = filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }
+            .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString }
+            .distinct()
+        return buildMap { for (local in locales) aperturaConfirmada(venueId, local)?.let { put(local, it.orderId) } }
+    }
+
+    /** hz:ad478f92:D3: la cola de ahora, para [conLaCola]; se lee ANTES de pedir las mesas. `null` = no se pudo leer. */
+    suspend fun fotoDeLaCola(venueId: String): List<SyncIntentEntity>? = try {
+        syncOutbox.porSubir(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para elegir mesa")
+        null
+    }
+
+    /**
+     * hz:ad478f92:D3: [mesas] (recién leídas del SERVIDOR) con lo que esta terminal tiene sin subir encima (las mesas abiertas sin red y los
+     * traslados), para elegir mesa en «Mover mesa» con la misma regla que el plano. Se junta [antes] (la cola leída ANTES de pedir las
+     * mesas) con la de ahora: lo que subió mientras viajaban sigue en la de antes (Codex B r1 H4) y lo que entró, en la de ahora (B r2 #4);
+     * de más, sólo aparta mesas. `null` si la cola no se puede leer: no se sabe qué abrió esta terminal sin red (B r2 #5).
+     */
+    suspend fun conLaCola(venueId: String, mesas: List<DiningTable>, antes: List<SyncIntentEntity>): List<DiningTable>? = try {
+        // Sin brincar de hilo: la cola es corta y esto corre una vez, al abrir el selector.
+        val filas = (antes + syncOutbox.porSubir(venueId)).distinctBy { it.id }.sortedBy { it.seq }
+        val cuentas = cuentasSinSubir(filas, libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
+        mesas.conCuentasSinSubir(cuentas).conTraslados(trasladosSinSubir(filas, idsReales(venueId, filas)))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para elegir mesa")
+        null
+    }
+
+    /**
+     * hz:403fe421:D5: cuántas mesas abiertas sin red ya subieron (y, desde hz:ad478f92:D3, cuántos movimientos de mesa). Si cambió
+     * mientras viajaba un plano, ese plano se pidió antes.
+     */
     suspend fun aperturasSubidas(venueId: String): Int = syncOutbox.aperturasConfirmadas(venueId)
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =

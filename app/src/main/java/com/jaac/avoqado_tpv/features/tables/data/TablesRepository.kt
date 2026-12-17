@@ -1214,14 +1214,10 @@ class TablesRepository @Inject constructor(
      * UUID local). Por eso, a diferencia de [moveOrder]/[cancelOrder]/[assignOrder],
      * este método nunca necesita `isProvisional` ni `localOrderId`.
      *
-     * Sin write-ahead — mismo razonamiento que [splitOrder]: la ruta online no
-     * acepta ninguna llave de idempotencia. Si la respuesta se pierde
-     * (DROP_RESPONSE) y el replay offline reproduce el intent encolado, el
-     * server revalida AMBAS cuentas DENTRO de la transacción
-     * (`orderMobileService.mergeOrders`, verificado 2026-08-03) — la de
-     * origen ya quedó `CANCELLED` por el primer intento, así que el segundo
-     * se rechaza ("La cuenta origen ya está cerrada", permanente →
-     * cuarentena). Confuso, pero NUNCA fusiona dos veces ni duplica dinero.
+     * hz:b7db38c8:D1, la misma llave: el POST lleva la llave del toque y, si
+     * falla por red, la cola usa ESE id. Si la unión sí entró y se perdió la
+     * respuesta, el SERVIDOR ve su recibo y el reenvío se confirma, sin volver
+     * a unir y sin la falsa «operación por revisar» (igual que [applyServiceCharge]).
      *
      * El server también rechaza (permanente) si el origen tiene descuentos o
      * cargos por servicio MANUALES sin quitar primero, o si cualquiera de las
@@ -1237,8 +1233,10 @@ class TablesRepository @Inject constructor(
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
         }
+        val toque = UUID.randomUUID().toString()
+        val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
-            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId)).toMergeOrdersResult()
+            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave)).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1266,7 +1264,7 @@ class TablesRepository @Inject constructor(
                     addProperty("orderId", targetOrderId)
                     addProperty("sourceOrderId", sourceOrderId)
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload)
+                syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
                 Result.success(MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
             }

@@ -775,7 +775,8 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
     val primaryCheck = table.primaryCheck
     val cuentas = table.openChecks
     val varias = cuentas.size > 1
-    val productos = cuentas.sumOf { it.itemCount }
+    // hz:ad478f92:D3: una cuenta que el plano todavía no trae (recién subida o abierta después del plano guardado) no dice cuántos lleva.
+    val productos = if (cuentas.any { it.productosDisplay.isEmpty() }) null else cuentas.sumOf { it.itemCount }
 
     Card(
         onClick = onClick,
@@ -831,15 +832,15 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
                     )
                     if (varias) {
                         Text(
-                            text = " · ${cuentas.size} cuentas · $productos producto${if (productos == 1) "" else "s"}",
+                            text = " · ${cuentas.size} cuentas" + (productos?.let { " · $it producto${if (it == 1) "" else "s"}" } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = colores.letraChica,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    } else primaryCheck?.let { order ->
+                    } else primaryCheck?.productosDisplay?.takeIf { it.isNotEmpty() }?.let { productosDeLaCuenta ->
                         Text(
-                            text = " · ${order.itemCount} producto${if (order.itemCount == 1) "" else "s"}",
+                            text = " · $productosDeLaCuenta",
                             style = MaterialTheme.typography.bodySmall,
                             color = colores.letraChica,
                             maxLines = 1,

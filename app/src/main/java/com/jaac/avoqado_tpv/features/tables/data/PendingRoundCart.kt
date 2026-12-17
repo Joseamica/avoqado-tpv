@@ -52,7 +52,10 @@ class PendingRoundCart @Inject constructor() {
     private val rondasEnCamino = mutableListOf<RondaEnCamino>()
 
     /** Lo que ya se mandó de cada cuenta y la cola todavía no sube, para que siga a la vista al volver a entrar. */
-    private val enLaCola = mutableMapOf<String, List<Line>>()
+    private val enLaCola = mutableMapOf<String, List<EnCola>>()
+
+    /** Una ronda en la cola, con su id ahí: cada una se quita sola cuando sube, aunque otra de la misma cuenta siga esperando. */
+    private data class EnCola(val intentId: String, val lineas: List<Line>)
 
     /** La mesa de cada cuenta que sigue con su id local (abierta sin red), para reconocerla en el plano cuando ya trae el real. */
     private val mesasSinRed = mutableMapOf<String, String>()
@@ -94,8 +97,12 @@ class PendingRoundCart @Inject constructor() {
         _enCamino.value = rondasEnCamino.filter { it.cuenta == cuenta }.flatMap { it.lineas }
         _lines.value = borradores[cuenta].orEmpty()
         _porEnviar.value = _enCamino.value + _lines.value
-        _porSincronizar.value = enLaCola[cuenta].orEmpty()
+        _porSincronizar.value = enLaCola[cuenta].orEmpty().flatMap { it.lineas }
     }
+
+    /** ¿Va una ronda de la cuenta [id] en camino? Mientras no termine, esa cuenta no se cancela ni se fusiona. */
+    @Synchronized
+    fun vaEnCamino(id: String): Boolean = rondasEnCamino.any { it.cuenta == id }
 
     private fun tieneAlgo(id: String) = id in borradores || rondasEnCamino.any { it.cuenta == id }
 
@@ -228,11 +235,11 @@ class PendingRoundCart @Inject constructor() {
         return ronda
     }
 
-    /** La ronda ya no es asunto del mesero: está en la cuenta, en «Acciones rechazadas» o, si va [porSincronizar], en la cola. */
+    /** La ronda ya no es asunto del mesero: está en la cuenta, en «Acciones rechazadas» o, con [enLaColaComo], en la cola con ese id. */
     @Synchronized
-    fun terminar(ronda: RondaEnCamino, porSincronizar: Boolean) {
+    fun terminar(ronda: RondaEnCamino, enLaColaComo: String? = null) {
         rondasEnCamino -= ronda
-        if (porSincronizar) enLaCola[ronda.cuenta] = enLaCola[ronda.cuenta].orEmpty() + ronda.lineas
+        if (enLaColaComo != null) enLaCola[ronda.cuenta] = enLaCola[ronda.cuenta].orEmpty() + EnCola(enLaColaComo, ronda.lineas)
         pintar()
     }
 
@@ -243,10 +250,15 @@ class PendingRoundCart @Inject constructor() {
         cambiar(ronda.cuenta) { ronda.lineas + it }
     }
 
-    /** La cuenta que se ve ya trae todo lo que esta terminal le mandó. */
+    /** Los ids de las rondas de la cuenta [id] que se enseñan «Por sincronizar». */
     @Synchronized
-    fun yaSeSincronizo() {
-        enLaCola.remove(cuenta)
+    fun idsPorSincronizar(id: String): Set<String> = enLaCola[id].orEmpty().mapTo(mutableSetOf()) { it.intentId }
+
+    /** Estas rondas de la cuenta [id] ya salieron de la cola y la lectura que se pinta es de después: ya vienen en ella. */
+    @Synchronized
+    fun yaSubieron(id: String, intentIds: Set<String>) {
+        val quedan = enLaCola[id].orEmpty().filterNot { it.intentId in intentIds }
+        if (quedan.isEmpty()) enLaCola.remove(id) else enLaCola[id] = quedan
         pintar()
     }
 

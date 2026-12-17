@@ -379,16 +379,30 @@ class SaldoDeMesaSinRed @Inject constructor(
     fun origenesDelServidor(tarjeta: TarjetaDeLaCuenta?): List<String> =
         tarjeta?.origenes?.takeIf { it.isNotEmpty() && tarjeta.aparatoDeOrigen == syncOutbox.deviceId }.orEmpty()
 
-    /** [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). */
+    /**
+     * [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). [mesa]: si esta
+     * terminal la abrió sin red y su apertura sigue sin confirmarse aquí, no se sabe si la cuenta que se ve es ésa: lo mandado a la
+     * apertura puede faltarle (hz:403fe421:D6, Codex r6 #2).
+     */
     suspend fun pendienteDeSubir(
         venueId: String,
         orderId: String,
         otrosIds: List<String> = emptyList(),
         origenes: List<String> = emptyList(),
+        mesa: String? = null,
     ): String? {
         val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
-        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
+        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf {
+            mesa != null && syncOutbox.vivasQueMencionan(venueId, mesa).any { fila ->
+                fila.type == SyncIntentTypes.OPEN_TABLE && fila.status == SyncIntentEntity.STATUS_PENDING &&
+                    parsear(fila.payloadJson)?.let { nombra(it, mesa) } == true
+            }
+        }
     }
+
+    /** Los ids de lo que sigue en la cola, sin respuesta, de la cuenta [orderId]. */
+    suspend fun idsSinSubir(venueId: String, orderId: String, otrosIds: List<String>): Set<String> =
+        vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).filter { it.status == SyncIntentEntity.STATUS_PENDING }.mapTo(mutableSetOf()) { it.id }
 
     /**
      * hz:d9cc7052:D2 (Codex r1 #5): ¿esta terminal tiene algo de la cuenta [orderId] que el plano del SERVIDOR quizá no cuenta (una

@@ -1073,7 +1073,7 @@ class TableCheckoutViewModel @Inject constructor(
         session: TableSession.Active,
         origenes: List<String> = origenesDeLaCuenta(),
     ): String? = try {
-        saldoDeMesaSinRed.pendienteDeSubir(venueId, session.orderId, listOfNotNull(session.localOrderId), origenes)
+        saldoDeMesaSinRed.pendienteDeSubir(venueId, session.orderId, listOfNotNull(session.localOrderId), origenes, session.tableId)
             // D9 (Codex r1 de la unión): una tarjeta de esta cuenta aprobada que el SERVIDOR todavía no tiene (la PAX enseña
             // «Aprobado» antes de registrarla) tampoco está en la cuenta leída: ni efectivo ni otra tarjeta hasta que suba.
             ?: dineroDeTarjeta.motivo(venueId, session.orderId)

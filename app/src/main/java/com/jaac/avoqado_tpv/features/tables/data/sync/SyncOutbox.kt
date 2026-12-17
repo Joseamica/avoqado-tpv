@@ -16,6 +16,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.UUID
 import javax.inject.Inject
@@ -170,12 +171,16 @@ class SyncOutbox @Inject constructor(
     /**
      * hz:403fe421:D6: el SERVIDOR rechazó por el camino directo lo que [enqueue] guardó antes: queda REJECTED, a la vista. Espera a la
      * pasada en curso de la cola, que pudo mandarlo al mismo tiempo. Devuelve cómo quedó la fila: ACKED si ahí sí entró, PENDING si no se
-     * pudo guardar el rechazo (la cola lo vuelve a preguntar con la misma llave).
+     * pudo guardar el rechazo (la cola lo vuelve a preguntar con la misma llave) o si la cola lleva [ESPERA_DE_LA_COLA_MS] subiendo lo de otras
+     * mesas: el mesero no espera a que acabe (Codex r6 #8).
      */
-    suspend fun rechazar(venueId: String, id: String, errorCode: String?, message: String?): String? = replayMutex.withLock {
-        applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
-        dao.leer(venueId, id)?.status
-    }
+    suspend fun rechazar(venueId: String, id: String, errorCode: String?, message: String?): String? =
+        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) {
+            replayMutex.withLock {
+                applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
+                dao.leer(venueId, id)?.status
+            }
+        } ?: SyncIntentEntity.STATUS_PENDING
 
     /**
      * Aplica el ack del server a un intent.
@@ -633,6 +638,7 @@ class SyncOutbox @Inject constructor(
 
     companion object {
         private const val BATCH_SIZE = 50
+        private const val ESPERA_DE_LA_COLA_MS = 10_000L
 
         /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
         const val DESCRIPCION_LOCAL = "descripcionLocal"

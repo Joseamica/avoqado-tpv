@@ -550,8 +550,8 @@ private fun TableOrderScreenContent(
     // — se puede fusionar sobre una cuenta recién abierta y vacía. Cancelar y
     // reasignar sí funcionan sobre una sesión provisional (mismo criterio que
     // mover mesa: viajan siempre por intent, con localOrderId si hace falta).
-    val mergeEnabled = !readOnly && !session.isProvisional
-    val cancelEnabled = !readOnly
+    val mergeEnabled = !readOnly && !session.isProvisional && !isSending
+    val cancelEnabled = !readOnly && !isSending
     val assignEnabled = !readOnly
     // Dividir por puesto necesita artículos YA enviados CON asiento asignado
     // — ver KDoc de [splitBySeatEnabled] para el porqué (paridad Android

@@ -58,15 +58,16 @@ class EnvioDeRondas @Inject constructor(
     /** Manda todo lo capturado de [sesion]. `false` si no había nada o ya va una ronda suya en camino. */
     fun enviar(venueId: String, sesion: TableSession.Active): Boolean {
         val ronda = pendingCart.apartar(sesion.orderId) ?: return false
+        val intentId = UUID.randomUUID().toString()
         alcance.launch {
             val desenlace = try {
-                if (sesion.isProvisional) encolar(venueId, sesion, ronda) else mandar(venueId, sesion, ronda)
+                if (sesion.isProvisional) encolar(venueId, sesion, ronda, intentId) else mandar(venueId, sesion, ronda, intentId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Sólo lo que falla antes de guardarla la devuelve ([RondaNoGuardadaException]); después, la cola ya la tiene.
                 Timber.e(e, "❌ [Tables] El envío de la ronda terminó con un error inesperado")
-                pendingCart.terminar(ronda, porSincronizar = true)
+                pendingCart.terminar(ronda, enLaColaComo = intentId)
                 Desenlace.Encolada
             }
             _terminos.tryEmit(Termino(ronda.cuenta, desenlace))
@@ -75,11 +76,16 @@ class EnvioDeRondas @Inject constructor(
     }
 
     /** La cuenta todavía no existe en el SERVIDOR (se abrió sin red): la ronda sólo puede ir por la cola. */
-    private suspend fun encolar(venueId: String, sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino): Desenlace {
+    private suspend fun encolar(
+        venueId: String,
+        sesion: TableSession.Active,
+        ronda: PendingRoundCart.RondaEnCamino,
+        intentId: String,
+    ): Desenlace {
         val payload = tableSession.buildAddItemsPayload(ronda.items, sesion)
         payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, describir(sesion, ronda))
-        val intentId = try {
-            syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload)
+        val enCola = try {
+            syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, intentId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -89,21 +95,25 @@ class EnvioDeRondas @Inject constructor(
         // abierta sin red sepa cuánto cobrar (ver SaldoDeMesaSinRed).
         saldoDeMesaSinRed.libreta.anotarRonda(
             sesion.orderId,
-            intentId,
+            enCola,
             ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal },
         )
-        pendingCart.terminar(ronda, porSincronizar = true)
+        pendingCart.terminar(ronda, enLaColaComo = enCola)
         return Desenlace.Encolada
     }
 
-    private suspend fun mandar(venueId: String, sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino): Desenlace {
-        val intentId = UUID.randomUUID().toString()
+    private suspend fun mandar(
+        venueId: String,
+        sesion: TableSession.Active,
+        ronda: PendingRoundCart.RondaEnCamino,
+        intentId: String,
+    ): Desenlace {
         val resultado = repository.addItems(venueId, sesion.orderId, ronda.items, sesion.version, intentId, describir(sesion, ronda))
         val detalle = resultado.getOrElse { error ->
             if (error is RondaNoGuardadaException) return devolver(ronda, error)
             // El rechazo ya está guardado en «Acciones rechazadas». Sólo sale de ahí si el mesero lo tiene enfrente, en «Por enviar».
             if (!seVe(ronda)) {
-                pendingCart.terminar(ronda, porSincronizar = false)
+                pendingCart.terminar(ronda)
                 return Desenlace.Rechazada
             }
             val devuelta = devolver(ronda, error)
@@ -118,7 +128,7 @@ class EnvioDeRondas @Inject constructor(
         }
         if (seVe(ronda)) tableSession.updateVersion(detalle.version)
         val encolada = TablesRepository.wasQueuedOffline(detalle)
-        pendingCart.terminar(ronda, porSincronizar = encolada)
+        pendingCart.terminar(ronda, enLaColaComo = intentId.takeIf { encolada })
         return if (encolada) Desenlace.Encolada else Desenlace.Enviada
     }
 
@@ -133,7 +143,9 @@ class EnvioDeRondas @Inject constructor(
         ronda.lineas.joinToString { "${it.quantity} × ${it.name}" },
     ).joinToString(" · ")
 
-    private fun seVe(ronda: PendingRoundCart.RondaEnCamino) = tableSession.current()?.orderId == ronda.cuenta
+    /** La sesión de mesa sobrevive a la salida al PIN por sesión caducada: hace falta además una pantalla de la cuenta abierta (Codex r6 #3). */
+    private fun seVe(ronda: PendingRoundCart.RondaEnCamino) =
+        _terminos.subscriptionCount.value > 0 && tableSession.current()?.orderId == ronda.cuenta
 }
 
 /** La terminal no pudo guardar la ronda en su cola: no salió de aquí y hay que volver a tocar «Enviar ronda». */

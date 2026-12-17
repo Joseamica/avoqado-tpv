@@ -94,7 +94,7 @@ class SyncOutboxDesenlaceDelCobroTest {
 
     /** hz:403fe421:D6: el camino directo rechazó la ronda mientras la cola la estaba mandando; manda lo que contestó la cola. */
     @Test
-    fun `rechazar espera a la pasada en curso y no pisa una ronda que si entro`() = runTest {
+    fun `rechazar espera a la pasada en curso y no pisa una ronda que si entro`() = kotlinx.coroutines.runBlocking<Unit> {
         val ronda = encola(SyncIntentTypes.ADD_ITEMS)
         val enviando = CompletableDeferred<Unit>()
         val contesta = CompletableDeferred<Unit>()
@@ -114,6 +114,26 @@ class SyncOutboxDesenlaceDelCobroTest {
         val otra = encola(SyncIntentTypes.ADD_ITEMS)
         assertThat(outbox.rechazar(VENUE, otra, "AGOTADO", "Café está agotado")).isEqualTo(SyncIntentEntity.STATUS_REJECTED)
         assertThat(fila(otra).message).isEqualTo("Café está agotado")
+    }
+
+    /** hz:403fe421:D6 (Codex r6 #8): con el reloj de la prueba, los 10 s pasan al instante. */
+    @Test
+    fun `rechazar no deja al mesero esperando a que la cola suba lo de otras mesas`() = runTest {
+        val ronda = encola(SyncIntentTypes.ADD_ITEMS)
+        val enviando = CompletableDeferred<Unit>()
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            enviando.complete(Unit)
+            contesta.await()
+            Response.success(SyncIntentsResponse(data = listOf(rechaza(ronda))))
+        }
+        val cola = launch { outbox.replayNow(VENUE) }
+        enviando.await()
+
+        assertThat(outbox.rechazar(VENUE, ronda, "PAID", "La cuenta ya se cobró")).isEqualTo(SyncIntentEntity.STATUS_PENDING)
+        contesta.complete(Unit)
+        cola.join()
+        assertThat(fila(ronda).status).isEqualTo(SyncIntentEntity.STATUS_REJECTED) // la cola dejó el rechazo a la vista
     }
 
     /** hz:403fe421:D6: «Enviar ronda» rechazada se reconoce por su mesa y productos, y ese texto no viaja al SERVIDOR. */

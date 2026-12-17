@@ -221,7 +221,7 @@ class PendingRoundCartTest {
         cart.promote("local-3", "real-3")
 
         assertThat(cart.enCamino.value).isEmpty() // es de la 3, no de la 7
-        cart.terminar(ronda, porSincronizar = false)
+        cart.terminar(ronda)
 
         assertThat(cart.lines.value.single().quantity).isEqualTo(1) // lo de la 7, intacto
         cart.ensureOrder("real-3")
@@ -339,4 +339,23 @@ class PendingRoundCartTest {
     }
 
     // endregion
+
+    @Test
+    fun cada_ronda_por_sincronizar_se_quita_sola_y_solo_de_su_cuenta() {
+        // Codex r6 #6 y #7
+        fun mandaSinRed(cuenta: String, producto: String, id: String) {
+            cart.ensureOrder(cuenta)
+            cart.addSimple(productId = producto, name = producto, unitPrice = BigDecimal.TEN)
+            cart.terminar(cart.apartar(cuenta)!!, enLaColaComo = id)
+        }
+        mandaSinRed("A", "café", "r1")
+        mandaSinRed("A", "té", "r2")
+        mandaSinRed("B", "pan", "r3")
+
+        cart.yaSubieron("A", setOf("r1")) // se está viendo B
+
+        assertThat(cart.porSincronizar.value.map { it.name }).containsExactly("pan")
+        cart.ensureOrder("A")
+        assertThat(cart.porSincronizar.value.map { it.name }).containsExactly("té")
+    }
 }

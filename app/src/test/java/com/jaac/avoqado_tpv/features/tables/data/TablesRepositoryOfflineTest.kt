@@ -96,6 +96,26 @@ class TablesRepositoryOfflineTest {
     }
 
     @Test
+    fun D6_con_la_sesion_caducada_la_ronda_se_queda_en_la_cola() = runTest {
+        // Codex r6 #3: el 401 manda al PIN; la ronda no se rechazó, sube sola después.
+        coEvery { api.addItems(any(), any(), any()) } returns errorResponse(401)
+
+        assertThat(TablesRepository.wasQueuedOffline(repo.addItems(venueId, orderId, items, version = 1).getOrThrow())).isTrue()
+        coVerify(exactly = 0) { outbox.rechazar(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun D6_si_la_cola_ya_la_entrego_cuando_la_peticion_directa_pierde_la_red_no_dice_por_sincronizar() = runTest {
+        // Codex r6 #6
+        coEvery { api.addItems(any(), any(), any()) } throws java.io.IOException("sin red")
+        coEvery { outbox.leer(venueId, any()) } returns SyncIntentEntity(
+            id = "i", venueId = venueId, seq = 1, type = SyncIntentTypes.ADD_ITEMS, payloadJson = "{}", status = SyncIntentEntity.STATUS_ACKED,
+        )
+
+        assertThat(TablesRepository.wasQueuedOffline(repo.addItems(venueId, orderId, items, version = 1).getOrThrow())).isFalse()
+    }
+
+    @Test
     fun D6_si_llego_pero_no_se_pudo_sacar_de_la_cola_sigue_siendo_un_envio_bueno() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns successResponse()
         coEvery { outbox.discardPending(any()) } throws IllegalStateException("disco lleno")
@@ -107,6 +127,7 @@ class TablesRepositoryOfflineTest {
     fun setUp() {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+        coEvery { outbox.leer(any(), any()) } returns null
         coEvery { outbox.discardPending(any()) } returns Unit
         coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
         repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
@@ -220,12 +241,10 @@ class TablesRepositoryOfflineTest {
     }
 
     @Test
-    fun codigos_401_y_403_dejan_el_intent_write_ahead_RECHAZADO_y_se_propagan() = runTest {
-        // 🔴 El defecto real: el clasificador de Pagos trata 401/403 como Retryable
-        // A PROPÓSITO (ahí casi siempre es la sesión, no el pago). En Mesas NO hay
-        // nada irreversible que proteger, así que el usuario debe ver el rechazo de
-        // auth/permiso, no que se disfrace de "guardado offline".
-        for (code in listOf(401, 403)) {
+    fun un_403_deja_el_intent_write_ahead_RECHAZADO_y_se_propaga() = runTest {
+        // 🔴 El defecto real: el clasificador de Pagos trata 403 como Retryable A PROPÓSITO. En Mesas NO hay nada irreversible que
+        // proteger: el usuario debe ver el rechazo de permiso, no que se disfrace de "guardado offline".
+        for (code in listOf(403)) {
             clearMocks(api, outbox)
             coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
             coEvery { outbox.discardPending(any()) } returns Unit

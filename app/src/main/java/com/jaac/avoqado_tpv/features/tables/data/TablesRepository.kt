@@ -429,7 +429,7 @@ class TablesRepository @Inject constructor(
      *   intent YA está escrito — no hay nada más que hacer aquí, se deja
      *   PENDING y se regresa éxito con un `OrderDetail` OPTIMISTA — el mesero
      *   sigue viendo su ronda como enviada, el outbox drena solo.
-     * - 401/403 (sesión/permiso — el usuario debe verlo), cualquier otro
+     * - 403 (permiso — el usuario debe verlo; el 401 es la sesión y se queda en la cola), cualquier otro
      *   4xx (rechazo de negocio, incluye 400/404/422 permanentes; el 409 de
      *   `version` no: ese lo resuelve [resolverRondaConLaCola]), 500 (podría
      *   ser un bug real del server),
@@ -502,25 +502,41 @@ class TablesRepository @Inject constructor(
             return resolverRondaConLaCola(venueId, orderId, intentId, itemsWithKey)
         }
 
-        return when (classifyTablesSyncFailure(fallo)) {
-            is TablesSyncOutcome.Retryable -> {
-                // El intent ya está escrito — nada más que hacer, el próximo
-                // replay lo reproduce solo.
-                Timber.i("📤 [Tables] Sin conexión — ADD_ITEMS sigue encolado (venue=%s)", venueId)
-                Result.success(optimisticAddItemsResult(orderId, itemsWithKey))
-            }
-
-            else -> {
-                // El server rechazó (o el fallo es desconocido): queda en «Acciones rechazadas» y de ahí la saca [EnvioDeRondas] si el
-                // mesero la tiene enfrente. Si la cola la entregó mientras tanto, sí entró: devolverla la mandaría doble.
-                when (syncOutbox.rechazar(venueId, intentId, (fallo as? BackendHttpException)?.errorCode, fallo?.message)) {
-                    SyncIntentEntity.STATUS_ACKED -> Result.success(OrderDetail(id = orderId))
-                    SyncIntentEntity.STATUS_PENDING -> Result.success(optimisticAddItemsResult(orderId, itemsWithKey))
-                    else -> onlineResult
-                }
-            }
+        // 401: la sesión caducó, no es un «no» a la ronda. Se queda en la cola y sube sola después del PIN (Codex r6 #3).
+        val caducoLaSesion = fallo is BackendHttpException && fallo.statusCode == 401
+        if (!caducoLaSesion && classifyTablesSyncFailure(fallo) !is TablesSyncOutcome.Retryable) {
+            return rondaRechazada(venueId, orderId, intentId, itemsWithKey, fallo ?: IllegalStateException("addItems sin causa"))
         }
+        // El intent ya está escrito: el próximo replay lo reproduce solo. Si la cola ya la entregó mientras esta petición fallaba, está en
+        // la cuenta y no «Por sincronizar» (Codex r6 #6).
+        val yaEntro = try {
+            syncOutbox.leer(venueId, intentId)?.status == SyncIntentEntity.STATUS_ACKED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+        Timber.i("📤 [Tables] ADD_ITEMS sin respuesta útil (venue=%s): %s", venueId, if (yaEntro) "ya lo entregó la cola" else "sigue encolado")
+        return Result.success(if (yaEntro) OrderDetail(id = orderId) else optimisticAddItemsResult(orderId, itemsWithKey))
     }
+
+    /**
+     * El SERVIDOR no aceptó la ronda (o el fallo es desconocido): queda en «Acciones rechazadas» y de ahí la saca [EnvioDeRondas] si el
+     * mesero la tiene enfrente. Manda cómo quedó la fila: si la cola la entregó mientras tanto, sí entró (devolverla la mandaría doble); si
+     * el rechazo no se pudo guardar, la cola vuelve a preguntar con la misma llave.
+     */
+    private suspend fun rondaRechazada(
+        venueId: String,
+        orderId: String,
+        intentId: String,
+        items: List<AddOrderItemRequest>,
+        error: Throwable,
+    ): Result<OrderDetail> =
+        when (syncOutbox.rechazar(venueId, intentId, (error as? BackendHttpException)?.errorCode, error.message)) {
+            SyncIntentEntity.STATUS_ACKED -> Result.success(OrderDetail(id = orderId))
+            SyncIntentEntity.STATUS_PENDING -> Result.success(optimisticAddItemsResult(orderId, items))
+            else -> Result.failure(error)
+        }
 
     /**
      * hz:ad478f92:D1: un choque de versión no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
@@ -542,7 +558,9 @@ class TablesRepository @Inject constructor(
                 },
             )
         SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(optimisticAddItemsResult(orderId, items))
-        is SyncOutbox.DesenlaceDelIntent.Rechazado -> Result.failure(
+        // La respuesta de la cola pudo no quedar guardada: [rondaRechazada] decide con la fila (Codex r6 #4).
+        is SyncOutbox.DesenlaceDelIntent.Rechazado -> rondaRechazada(
+            venueId, orderId, intentId, items,
             BackendHttpException(400, desenlace.message?.takeIf { it.isNotBlank() } ?: "El servidor no aceptó la ronda", errorCode = desenlace.errorCode),
         )
         is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {

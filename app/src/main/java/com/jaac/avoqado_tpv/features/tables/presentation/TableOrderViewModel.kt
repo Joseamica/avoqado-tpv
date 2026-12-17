@@ -556,6 +556,8 @@ class TableOrderViewModel @Inject constructor(
             // ANTES de leer (así la lectura ya trae todo lo propio) ni lo tiene después. Si no, se conserva y se relee sola.
             val colaAntes = ultimaDeLaCola(vId)
             val pendienteAntes = pendienteDeLaMesa(vId, session)
+            // Lo que ya salió de la cola ANTES de leer viene en esta lectura.
+            val subieron = rondasQueYaSubieron(vId, session)
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
             val sello = saldoDeMesaSinRed.sello()
             val leida = repository.getOrder(vId, session.orderId)
@@ -587,10 +589,9 @@ class TableOrderViewModel @Inject constructor(
                     val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
+                    // Por cuenta y por ronda: en las lecturas de arriba la pantalla pudo pasar a otra cuenta (Codex r6 #6 y #7).
+                    pendingCart.yaSubieron(session.orderId, subieron)
                     if (pendiente == null) {
-                        // El replay pudo haber confirmado rondas que estaban en
-                        // "Por sincronizar" — el cheque fresco ya las incluye.
-                        pendingCart.yaSeSincronizo()
                         relecturaDeLaMesa?.cancel()
                         relecturasDeLaMesa = 0
                     } else {
@@ -673,12 +674,24 @@ class TableOrderViewModel @Inject constructor(
         // hz:80ad6cb1:D2 (Codex c-plan-b #1): con las cuentas de las que nació ésta, según la cuenta que se ve.
         saldoDeMesaSinRed.pendienteDeSubir(
             venueId, session.orderId, listOfNotNull(session.localOrderId), saldoDeMesaSinRed.origenesDelServidor(_check.value?.tarjeta),
+            session.tableId,
         )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [TableOrder] No se pudo revisar la cola de esta cuenta")
         com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
+    }
+
+    private suspend fun rondasQueYaSubieron(venueId: String, session: TableSession.Active): Set<String> {
+        val alaVista = pendingCart.idsPorSincronizar(session.orderId).ifEmpty { return emptySet() }
+        return try {
+            alaVista - saldoDeMesaSinRed.idsSinSubir(venueId, session.orderId, listOfNotNull(session.localOrderId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptySet() // sin poder leer la cola, se quedan «Por sincronizar»
+        }
     }
 
     private fun programarRelecturaDeLaMesa() {
@@ -1176,6 +1189,11 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** Cerrar una cuenta con su ronda en camino dejaba como «no entró» una que sí llegó (hz:403fe421:D6, Codex r6 #5). */
+    private fun rondaEnCamino(orderId: String): Boolean = pendingCart.vaEnCamino(orderId).also {
+        if (it) _error.value = "Espera a que termine de enviarse la ronda e intenta otra vez"
+    }
+
     /**
      * "Fusionar cuentas" — la cuenta de ESTA mesa absorbe la de [source].
      * Solo alcanzable con el cheque cargado ([check] real, ver KDoc de
@@ -1191,7 +1209,7 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val vId = venueId ?: run { _error.value = "No hay sucursal configurada en esta terminal"; return }
-        if (_isMerging.value) return
+        if (_isMerging.value || rondaEnCamino(session.orderId) || rondaEnCamino(sourceOrderId)) return
 
         _isMerging.value = true
         viewModelScope.launch {
@@ -1236,7 +1254,7 @@ class TableOrderViewModel @Inject constructor(
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
         val vId = venueId ?: run { _error.value = "No hay sucursal configurada en esta terminal"; return }
-        if (_isCancelling.value) return
+        if (_isCancelling.value || rondaEnCamino(session.orderId)) return
 
         _isCancelling.value = true
         viewModelScope.launch {

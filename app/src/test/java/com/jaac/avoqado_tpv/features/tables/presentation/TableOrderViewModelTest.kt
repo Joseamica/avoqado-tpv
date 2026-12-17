@@ -2465,6 +2465,48 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun D6_rechazada_despues_de_la_salida_al_PIN_queda_en_acciones_rechazadas() = runTest {
+        // Codex r6 #3: la sesión caducada quita la pantalla sin cerrar la mesa.
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+        androidx.lifecycle.ViewModelStore().apply { put("cuenta", vm) }.clear()
+
+        servidor.complete(Result.failure(BackendHttpException(statusCode = 400, message = "Producto agotado")))
+
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isFalse()
+        coVerify(exactly = 0) { syncOutbox.dismissRejected(any(), any()) }
+    }
+
+    @Test
+    fun D6_con_la_ronda_en_camino_no_se_cancela_la_cuenta() = runTest {
+        // Codex r6 #5
+        servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+
+        vm.cancelOrder("se fueron")
+
+        assertThat(vm.error.value).contains("Espera a que termine de enviarse")
+        coVerify(exactly = 0) { repository.cancelOrder(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun D6_con_la_apertura_sin_confirmar_de_esa_mesa_la_cuenta_no_se_da_por_completa() = runTest {
+        // Codex r6 #2: el plano ya trae la cuenta real, pero esta terminal no sabe que es la que abrió sin red.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "mesa-1") } returns listOf(
+            SyncIntentEntity(
+                id = "a1", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE,
+                payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""",
+            ),
+        )
+
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-1", mesa = "mesa-1")).isNotNull()
+        assertThat(saldoDeMesaSinRed.pendienteDeSubir(venueId, "orden-2", mesa = "mesa-2")).isNull()
+    }
+
+    @Test
     fun D6_rechazada_con_la_cuenta_enfrente_vuelve_a_por_enviar_y_sale_de_acciones_rechazadas() = runTest {
         val llave = slot<String>()
         coEvery { repository.addItems(venueId, "orden-1", any(), any(), capture(llave), any()) } returns

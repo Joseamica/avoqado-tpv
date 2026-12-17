@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,9 +44,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,13 +65,18 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoPullToRefresh
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
@@ -78,9 +86,13 @@ import com.jaac.avoqado_tpv.core.presentation.components.rememberResponsiveSizes
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
+import com.jaac.avoqado_tpv.features.tables.domain.espera
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import kotlinx.coroutines.delay
 
 /**
  * Mesas — plano en vivo (Plan C, Task 6). Toggle canvas ⇄ lista EN la misma
@@ -99,6 +111,8 @@ fun TablesScreen(
     modifier: Modifier = Modifier,
     onNavigateBack: () -> Unit = {},
     onNavigateToTableOrder: () -> Unit = {},
+    /** hz:d9cc7052:D2: «Cobrar» de la ventana de la mesa, directo a «Cobrar mesa». */
+    onNavigateToTableCheckout: () -> Unit = {},
     viewModel: TablesViewModel = hiltViewModel(),
 ) {
     val sizes = rememberResponsiveSizes()
@@ -106,6 +120,10 @@ fun TablesScreen(
     val viewMode by viewModel.viewMode.collectAsStateWithLifecycle()
     val isOpeningTable by viewModel.isOpeningTable.collectAsStateWithLifecycle()
     val openTableError by viewModel.openTableError.collectAsStateWithLifecycle()
+    // hz:d9cc7052:D2: una sola hora para el plano, la lista y la ventana.
+    val tiempo by viewModel.tiempoEnMesa.collectAsStateWithLifecycle()
+    val hora = rememberHoraDelPlano(tiempo)
+    val esperaDe = { mesa: DiningTable -> mesa.espera(tiempo.ajuste, hora) }
 
     LaunchedEffect(sizes.screenProfile) {
         viewModel.initialize(sizes.screenProfile)
@@ -127,6 +145,7 @@ fun TablesScreen(
             viewModel.clearOpenTableError()
             selectedTable = it
         },
+        esperaDe = esperaDe,
         onQuarantineClick = { showQuarantineSheet = true },
     )
 
@@ -156,10 +175,17 @@ fun TablesScreen(
         if (selectedTable != null && mesaDeLaHoja == null) selectedTable = null
     }
     mesaDeLaHoja?.let { table ->
+        // hz:d9cc7052:D2: con varias cuentas, cada renglón abre la suya, como hoy.
+        val cuentaPorCobrar = viewModel.cuentaPorCobrar(table)
+        val servidorContesta by viewModel.servidorContesta.collectAsStateWithLifecycle()
+        val importeAlDia by produceState(false, cuentaPorCobrar, uiState, servidorContesta) {
+            if (cuentaPorCobrar == null) value = false else viewModel.importeAlDiaEnVivo(cuentaPorCobrar).collect { value = it }
+        }
         TableSheet(
             table = table,
             isMySession = table.id == uiState.activeSessionTableId,
             onDismiss = { selectedTable = null },
+            espera = esperaDe(table),
             isOpening = isOpeningTable,
             openError = openTableError,
             onOpenTable = { covers ->
@@ -168,14 +194,40 @@ fun TablesScreen(
                     onNavigateToTableOrder()
                 }
             },
+            // `selectedTable` ya vacía = otro botón de esta ventana abrió primero (Codex código r1 #3): no se reinicia la sesión.
             onViewCheck = { cuenta ->
-                viewModel.viewExistingCheck(table, cuenta) {
+                if (selectedTable != null) viewModel.viewExistingCheck(table, cuenta) {
                     selectedTable = null
                     onNavigateToTableOrder()
                 }
             },
+            textoDeCobrar = cuentaPorCobrar?.textoDeCobrar(importeAlDia),
+            onCobrar = {
+                if (selectedTable != null && cuentaPorCobrar != null) viewModel.cobrarDesdeLaMesa(table, cuentaPorCobrar) {
+                    selectedTable = null
+                    onNavigateToTableCheckout()
+                }
+            },
         )
     }
+}
+
+/**
+ * hz:d9cc7052:D2: la hora (del SERVIDOR) con que se cuenta lo que lleva cada mesa. Avanza sola cada 30 s, también sin red. Se vuelve a leer
+ * en el momento con un [tiempo] nuevo (el DUEÑO cambió los minutos) y al regresar a la pantalla o despertar la terminal.
+ */
+@Composable
+private fun rememberHoraDelPlano(tiempo: TiempoEnMesa): Long {
+    val dueno = LocalLifecycleOwner.current
+    val hora by produceState(tiempo.horaMs(), tiempo, dueno) {
+        dueno.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = tiempo.horaMs()
+                delay(30_000)
+            }
+        }
+    }
+    return hora
 }
 
 @Composable
@@ -190,6 +242,7 @@ private fun TablesScreenContent(
     onRetry: () -> Unit,
     onTableClick: (DiningTable) -> Unit,
     onQuarantineClick: () -> Unit = {},
+    esperaDe: (DiningTable) -> EsperaDeMesa? = { null },
 ) {
     Scaffold(
         modifier = modifier,
@@ -254,6 +307,7 @@ private fun TablesScreenContent(
                         floorElements = uiState.floorElements,
                         activeSessionTableId = uiState.activeSessionTableId,
                         chipSize = sizes.tableChipSize(),
+                        esperaDe = esperaDe,
                         onTableClick = onTableClick,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -271,6 +325,7 @@ private fun TablesScreenContent(
                         areas = uiState.areas,
                         selectedAreaId = uiState.selectedAreaId,
                         activeSessionTableId = uiState.activeSessionTableId,
+                        esperaDe = esperaDe,
                         onTableClick = onTableClick,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -454,6 +509,7 @@ private fun TableFloorCanvas(
     floorElements: List<FloorElement>,
     activeSessionTableId: String?,
     chipSize: Dp,
+    esperaDe: (DiningTable) -> EsperaDeMesa?,
     onTableClick: (DiningTable) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -482,12 +538,16 @@ private fun TableFloorCanvas(
                 Box(
                     modifier = Modifier.offset(x = offsetXDp, y = offsetYDp),
                 ) {
-                    TableChip(
-                        table = table,
-                        size = chipSize,
-                        isMySession = table.id == activeSessionTableId,
-                        onClick = { onTableClick(table) },
-                    )
+                    // La ficha no crece con la letra del aparato: la letra llega hasta donde cabe, o el tiempo (el último renglón) quedaría fuera.
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = minOf(density.fontScale, chipSize / 56.dp))) {
+                        TableChip(
+                            table = table,
+                            size = chipSize,
+                            isMySession = table.id == activeSessionTableId,
+                            espera = esperaDe(table),
+                            onClick = { onTableClick(table) },
+                        )
+                    }
                 }
             }
         }
@@ -567,45 +627,41 @@ private fun TableChip(
     table: DiningTable,
     size: Dp,
     isMySession: Boolean,
+    espera: EsperaDeMesa?,
     onClick: () -> Unit,
 ) {
     val status = table.displayStatus()
+    val colores = coloresDeMesa(status, espera?.nivel)
     val shape = if (table.shape == "ROUND") CircleShape else RoundedCornerShape(10.dp)
 
     Box(
         modifier = Modifier
             .size(size)
             // Halo de "tu mesa": aro extra en `primary`, independiente del
-            // color de estado — para que se distinga incluso si el status es
-            // el mismo verde de "libre" no aplica (una mesa con sesión activa
-            // siempre está OCCUPIED, pero el halo la hace inconfundible de un
-            // vistazo entre el resto de mesas ocupadas).
+            // color de estado: una mesa con sesión activa siempre está OCCUPIED,
+            // pero el halo la hace inconfundible de un vistazo entre el resto
+            // de mesas ocupadas.
             .then(
                 if (isMySession) {
-                    Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape)
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
                 } else {
                     Modifier
                 },
             )
-            .padding(if (isMySession) 3.dp else 0.dp)
+            // 1 dp libre: dos mesas pegadas del mismo color no se ven como una sola, ni el halo se pierde en una mesa clara.
+            .padding(if (isMySession) 3.dp else 1.dp)
             .clip(shape)
-            // Relleno NEUTRAL + tinte translúcido del color de estado — nunca
-            // un fill sólido saturado con texto encima: varios de nuestros
-            // colores semánticos (verde, ámbar) no llegan a 3:1 con texto
-            // blanco. El número de mesa se pinta siempre en `onSurface`,
-            // contraste garantizado por el theme sin importar el estado.
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .background(status.color().copy(alpha = 0.22f))
-            .border(2.5.dp, status.color(), shape)
+            .background(colores.relleno)
+            .border(2.5.dp, colores.borde, shape)
             .pointerInput(table.id) { detectTapGestures(onTap = { onClick() }) },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = table.number,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(lineHeight = 16.sp),
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = colores.letra,
                 maxLines = 1,
             )
             // primaryCheck, NO currentOrder directo — ver KDoc de DiningTable.primaryCheck. Con más de una cuenta
@@ -613,16 +669,24 @@ private fun TableChip(
             // escondía la otra.
             val primaryCheck = table.primaryCheck
             val cuentas = table.openChecks.size
-            val caption = when {
+            val importe = when {
                 status == TableDisplayStatus.OCCUPIED && cuentas > 1 -> "$cuentas cuentas"
-                status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.totalDisplay
+                // hz:d9cc7052:D2: con un abono, lo que falta, en dos renglones (no caben en uno).
+                status == TableDisplayStatus.OCCUPIED && primaryCheck != null && primaryCheck.diceRestante ->
+                    "Restante\n${primaryCheck.porCobrarDisplay}"
+                status == TableDisplayStatus.OCCUPIED && primaryCheck != null -> primaryCheck.porCobrarDisplay
                 else -> "${table.capacity}p"
             }
+            val textoChico = listOfNotNull(importe, espera?.texto).joinToString("\n")
             Text(
-                text = caption,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                text = textoChico,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = letraDeLaFicha(textoChico), lineHeight = 11.sp, letterSpacing = 0.sp),
+                color = colores.letraChica,
+                textAlign = TextAlign.Center,
+                softWrap = false,
+                // El renglón se dibuja completo aunque mida un pixel más que su caja: el último dígito nunca sale mordido.
+                overflow = TextOverflow.Visible,
+                maxLines = 3,
             )
         }
     }
@@ -638,6 +702,7 @@ private fun TableListView(
     areas: List<AreaSummary>,
     selectedAreaId: String?,
     activeSessionTableId: String?,
+    esperaDe: (DiningTable) -> EsperaDeMesa?,
     onTableClick: (DiningTable) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -675,6 +740,7 @@ private fun TableListView(
                 TableListRow(
                     table = table,
                     isMySession = table.id == activeSessionTableId,
+                    espera = esperaDe(table),
                     onClick = { onTableClick(table) },
                 )
             }
@@ -693,8 +759,9 @@ private fun TableListView(
 }
 
 @Composable
-private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -> Unit) {
+private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: EsperaDeMesa?, onClick: () -> Unit) {
     val status = table.displayStatus()
+    val colores = coloresDeMesa(status, espera?.nivel)
     // primaryCheck, NO currentOrder directo — ver KDoc de DiningTable.primaryCheck. Con varias cuentas (D85), la
     // fila dice cuántas y suma lo que debe la mesa entera.
     val primaryCheck = table.primaryCheck
@@ -705,7 +772,8 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = colores.relleno, contentColor = colores.letra),
+        border = BorderStroke(1.dp, colores.borde),
     ) {
         Row(
             modifier = Modifier
@@ -713,18 +781,15 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
                 .padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StatusDot(status = status, size = 14.dp)
-            Spacer(Modifier.padding(start = Spacing.Space3))
-
             Icon(
                 imageVector = Icons.Default.TableRestaurant,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = colores.letraChica,
                 modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.padding(start = Spacing.Space2))
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = Spacing.Space2)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = etiquetaDeMesa(table.number),
@@ -738,7 +803,7 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
                         Text(
                             text = "· Tu mesa",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -746,20 +811,21 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
                     Icon(
                         imageVector = Icons.Default.Groups,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = colores.letraChica,
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(Modifier.padding(start = 2.dp))
                     Text(
-                        text = "${table.capacity}",
+                        // El tiempo va antes que los productos: si no cabe todo, lo que se corta son los productos.
+                        text = listOfNotNull("${table.capacity}", espera?.texto).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colores.letraChica,
                     )
                     if (varias) {
                         Text(
                             text = " · ${cuentas.size} cuentas · $productos producto${if (productos == 1) "" else "s"}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colores.letraChica,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -767,7 +833,7 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
                         Text(
                             text = " · ${order.itemCount} producto${if (order.itemCount == 1) "" else "s"}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colores.letraChica,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -777,19 +843,15 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, onClick: () -
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = status.label(),
+                    // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta. Sólo «Restante», como el plano:
+                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86.
+                    text = if (table.diceRestante) "Restante" else status.label(),
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colores.letraChica,
                 )
-                if (varias) {
+                if (cuentas.isNotEmpty()) {
                     Text(
                         text = table.openChecksTotalDisplay,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                } else primaryCheck?.let { order ->
-                    Text(
-                        text = order.totalDisplay,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )

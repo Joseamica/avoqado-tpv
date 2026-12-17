@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import com.google.common.truth.Truth.assertThat
+import com.google.gson.Gson
 import org.junit.Test
 import java.math.BigDecimal
 
@@ -187,6 +188,78 @@ class DiningTableTest {
     fun totalDisplay_formatea_a_dos_decimales_con_signo_de_pesos() {
         val c = check(id = "x", total = BigDecimal("144"))
         assertThat(c.totalDisplay).isEqualTo("$144.00")
+    }
+
+    // endregion
+
+    // region — hz:d9cc7052:D2: con un abono, el plano, la lista y la ventana dicen lo que FALTA
+
+    private fun conSaldo(id: String, total: String, pagado: String, restante: String) = check(id = id, total = BigDecimal(total))
+        .copy(saldo = SaldoDeLaCuenta(total = BigDecimal(total), pagado = BigDecimal(pagado), restante = BigDecimal(restante)))
+
+    @Test
+    fun D2_con_un_abono_la_cuenta_dice_lo_que_falta() {
+        val c = conSaldo("x", total = "199.00", pagado = "160.00", restante = "39.00")
+
+        assertThat(c.diceRestante).isTrue()
+        assertThat(c.porCobrarDisplay).isEqualTo("$39.00")
+        assertThat(c.porCobrar).isEqualTo(BigDecimal("39.00"))
+    }
+
+    @Test
+    fun D2_sin_abono_o_con_un_servidor_viejo_dice_el_total_de_siempre() {
+        val sinAbono = conSaldo("x", total = "199.00", pagado = "0", restante = "199")
+        val servidorViejo = check(id = "y", total = BigDecimal("199"))
+
+        listOf(sinAbono, servidorViejo).forEach { c ->
+            assertThat(c.diceRestante).isFalse()
+            assertThat(c.porCobrarDisplay).isEqualTo("$199.00")
+            assertThat(c.porCobrar.compareTo(BigDecimal("199"))).isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun D2_manda_el_saldo_de_ver_cuenta_aunque_el_total_guardado_diga_otra_cosa() {
+        // Visto con datos de prueba: total guardado $120.00 y «Ver cuenta» en $136.55. Sin esto la ventana diría «$120.00» junto a «Cobrar $136.55».
+        val c = conSaldo("x", total = "136.55", pagado = "0", restante = "136.55").copy(total = BigDecimal("120.00"))
+
+        assertThat(c.porCobrarDisplay).isEqualTo("$136.55")
+        assertThat(c.textoDeCobrar(importeAlDia = true)).isEqualTo("Cobrar $136.55")
+        assertThat(c.diceRestante).isFalse()
+    }
+
+    @Test
+    fun D2_varias_cuentas_suman_lo_que_falta_de_cada_una() {
+        val mesa = DiningTable(
+            id = "m8",
+            number = "M8",
+            openOrders = listOf(conSaldo("a", "199.00", "160.00", "39.00"), check(id = "b", total = BigDecimal("20.00"))),
+        )
+
+        assertThat(mesa.openChecksTotalDisplay).isEqualTo("$59.00")
+        assertThat(mesa.diceRestante).isTrue()
+    }
+
+    @Test
+    fun D2_el_json_del_servidor_con_saldo_null_y_sin_saldo_se_lee() {
+        fun leer(saldo: String) = Gson().fromJson(
+            "{\"id\":\"m1\",\"number\":\"1\",\"openOrders\":[{\"id\":\"o1\",\"total\":199$saldo}]}",
+            DiningTable::class.java,
+        ).openOrders.single()
+
+        assertThat(leer(",\"saldo\":{\"total\":199,\"pagado\":160,\"restante\":39}").porCobrarDisplay).isEqualTo("$39.00")
+        assertThat(leer(",\"saldo\":null").porCobrarDisplay).isEqualTo("$199.00")
+        assertThat(leer("").porCobrarDisplay).isEqualTo("$199.00")
+    }
+
+    @Test
+    fun D2_el_texto_de_cobrar_lleva_importe_solo_si_se_puede_prometer() {
+        val conAbono = conSaldo("x", "199.00", "160.00", "39.00")
+        val servidorViejo = check(id = "y", total = BigDecimal("199.00"))
+
+        assertThat(conAbono.textoDeCobrar(importeAlDia = true)).isEqualTo("Cobrar $39.00")
+        assertThat(conAbono.textoDeCobrar(importeAlDia = false)).isEqualTo("Cobrar")
+        assertThat(servidorViejo.textoDeCobrar(importeAlDia = true)).isEqualTo("Cobrar")
     }
 
     // endregion

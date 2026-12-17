@@ -90,6 +90,22 @@ class TableSessionTest {
         assertThat(active.isProvisional).isFalse()
     }
 
+    /** hz:d0449812:D1: la primera persona pagó en efectivo sin red; al volver el internet la mesa no olvida que faltan dos. */
+    @Test
+    fun al_confirmarse_la_mesa_abierta_sin_red_conserva_las_personas_que_faltan_y_al_cerrarla_se_olvidan() {
+        session.open(tableId = "mesa-1", localOrderId = "local-uuid-A")
+        val epoca = session.epoch
+        session.updatePartes(TableSession.PartesPorCobrar(faltan = 2, cobrado = BigDecimal("100.00")))
+        assertThat(session.epoch).isEqualTo(epoca)
+
+        session.promoteProvisional(localOrderId = "local-uuid-A", orderId = "orden-real", orderNumber = null, version = 1)
+        assertThat(session.current()!!.partes!!.faltan).isEqualTo(2)
+
+        session.clear()
+        session.updatePartes(TableSession.PartesPorCobrar(faltan = 2, cobrado = BigDecimal("100.00")))
+        assertThat(session.current()).isNull()
+    }
+
     @Test
     fun promoteProvisional_con_localOrderId_que_no_coincide_es_no_op() {
         // La sesión activa es OTRA mesa (se cerró/reabrió mientras el intent

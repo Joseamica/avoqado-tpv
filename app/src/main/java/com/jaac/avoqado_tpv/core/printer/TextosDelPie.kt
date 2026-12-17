@@ -87,6 +87,14 @@ object TextosDelPie {
     /** Un texto suelto (p. ej. el régimen fiscal, hz:41d22374:D3), saneado y partido por palabras a [ancho]. */
     fun partirPorPalabras(texto: String, ancho: Int): List<String> = partir(sanear(texto), ancho)
 
+    /**
+     * El nombre o la nota de un producto, por palabras y con SUS letras: aquí «—» no se vuelve «?», porque siempre se han impreso como los
+     * escribió el negocio. Respeta los saltos de línea: el POS manda cada pieza de un paquete en su renglón. Nunca da un renglón vacío:
+     * el SDK de la Nexgo lo rechaza y no imprime nada del ticket.
+     */
+    fun partirComoVino(texto: String, ancho: Int): List<String> =
+        texto.lines().filter { it.isNotBlank() }.flatMap { partir(it, ancho) }.ifEmpty { listOf(" ") }
+
     /** Para la PAX, que alinea con espacios en letra de ancho fijo. */
     fun acomodar(renglon: String, alineacion: Alineacion, ancho: Int = ANCHO): String = when (alineacion) {
         Alineacion.IZQUIERDA -> renglon
@@ -108,8 +116,9 @@ object TextosDelPie {
             var resto = palabra
             while (resto.length > ancho) {
                 if (actual.isNotEmpty()) { renglones += actual; actual = "" }
-                renglones += resto.take(ancho)
-                resto = resto.drop(ancho)
+                val corte = if (resto[ancho - 1].isHighSurrogate()) ancho - 1 else ancho // un emoji son dos: no se parte a la mitad
+                renglones += resto.take(corte)
+                resto = resto.drop(corte)
             }
             actual = when {
                 actual.isEmpty() -> resto

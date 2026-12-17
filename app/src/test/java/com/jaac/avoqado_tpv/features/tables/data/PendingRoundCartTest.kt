@@ -210,4 +210,19 @@ class PendingRoundCartTest {
     }
 
     // endregion
+
+    // region — hz:d9cc7052:D2: «Cobrar» desde la ventana no salta una ronda sin enviar
+
+    @Test
+    fun D2_solo_dice_que_hay_algo_sin_enviar_en_la_cuenta_duena_del_carrito() {
+        cart.ensureOrder("cuenta-A")
+        assertThat(cart.tieneSinEnviar("cuenta-A")).isFalse()
+
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+
+        assertThat(cart.tieneSinEnviar("cuenta-A")).isTrue()
+        assertThat(cart.tieneSinEnviar("cuenta-B")).isFalse()
+    }
+
+    // endregion
 }

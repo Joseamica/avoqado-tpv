@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -301,6 +302,8 @@ fun TableCheckoutScreen(
     val pantalla = state
     val chargeableAmount = viewModel.chargeableAmount(pantalla)
     val restanteDelBoton = pantalla.remaining
+    // hz:d9cc7052:D2 (3b): la foto con que se abrió «Calcular el cambio»; `null` = cerrada.
+    var fotoDelCambio by remember { mutableStateOf<TableCheckoutState?>(null) }
 
     TableCheckoutScreenContent(
         modifier = modifier,
@@ -356,6 +359,7 @@ fun TableCheckoutScreen(
                 }
             }
         },
+        onCalcularElCambio = { fotoDelCambio = pantalla },
         onAddDiscountClick = {
             showDiscountSheet = true
             viewModel.loadAvailableDiscounts()
@@ -369,6 +373,26 @@ fun TableCheckoutScreen(
         isRemovingServiceCharge = isRemovingServiceCharge,
         onRemoveServiceCharge = { chargeId -> viewModel.removeServiceCharge(chargeId) },
     )
+
+    fotoDelCambio?.let { foto ->
+        if (laHojaDelCambioSigue(foto, pantalla, chargeableAmount)) {
+            CalcularElCambioSheet(
+                importe = chargeableAmount,
+                propina = pantalla.tipAmount,
+                onDismiss = { fotoDelCambio = null },
+                onCobrar = { recibido ->
+                    fotoDelCambio = null
+                    // La MISMA forma de cobrar que «Efectivo»: relee la cuenta y, si cambió, no cobra y lo dice (D49).
+                    viewModel.payCash(chargeableAmount, restanteDeLaPantalla = foto.remaining, cuentaDeLaPantalla = foto.check, recibido = recibido)
+                },
+            )
+        } else {
+            LaunchedEffect(foto) {
+                viewModel.avisarSiCambioLaCuenta(foto.remaining)
+                fotoDelCambio = null
+            }
+        }
+    }
 
     if (showDiscountSheet) {
         DiscountPickerSheet(
@@ -426,6 +450,7 @@ private fun TableCheckoutScreenContent(
     onTipChanged: (BigDecimal) -> Unit,
     onPayCash: () -> Unit,
     onPayCard: () -> Unit,
+    onCalcularElCambio: () -> Unit = {},
     onAddDiscountClick: () -> Unit = {},
     onAddServiceChargeClick: () -> Unit = {},
     isRemovingDiscount: Boolean = false,
@@ -441,12 +466,7 @@ private fun TableCheckoutScreenContent(
             AvoqadoTopBar(
                 title = "Cobrar · ${session.label}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
-                subtitle = when {
-                    state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
-                    // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
-                    state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
-                    else -> "Restante ${moneyDisplay(state.remaining)}"
-                },
+                subtitle = subtituloDelCobro(state),
                 onNavigationClick = onNavigateBack,
             )
         },
@@ -457,6 +477,7 @@ private fun TableCheckoutScreenContent(
                 state = state,
                 onPayCash = onPayCash,
                 onPayCard = onPayCard,
+                onCalcularElCambio = onCalcularElCambio,
                 onRetryLoad = onRetryLoad,
                 onEntendidoAvisoDelCobro = onEntendidoAvisoDelCobro,
                 onEntendidoDescuentoSinConexion = onEntendidoDescuentoSinConexion,
@@ -582,7 +603,9 @@ private fun TableCheckoutScreenContent(
                                 EqualPartsPicker(
                                     parts = state.equalParts,
                                     payingFor = state.equalPartsPayingFor,
+                                    faltan = state.faltanPartes,
                                     perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
+                                    enabled = !state.isProcessingCash && !state.isHandingOffToCard,
                                     onPartsChanged = onEqualPartsChanged,
                                     onPayingForChanged = onEqualPartsPayingForChanged,
                                 )
@@ -964,25 +987,33 @@ private fun SplitTypeChips(
     // chip visible ("Monto personalizado") terminaba en x=640 de 720dp de
     // ancho, sin espacio para uno más. Horizontal scroll propio, igual
     // patrón que un carrusel de categorías.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    val tipos = CheckoutSplitType.entries.filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }
+    val lista = rememberLazyListState()
+    // hz:d0449812:D1 (PAX): la pantalla también elige sola (vuelve en «Partes iguales», acaba en «Cuenta completa»): sin esto, el elegido
+    // quedaba fuera de la vista y parecía que no había ninguno.
+    LaunchedEffect(selected, tipos.size) {
+        val elegido = tipos.indexOf(selected)
+        val visible = lista.layoutInfo.visibleItemsInfo.any {
+            it.index == elegido && it.offset >= 0 && it.offset + it.size <= lista.layoutInfo.viewportEndOffset
+        }
+        if (elegido >= 0 && !visible) lista.animateScrollToItem(elegido)
+    }
+    LazyRow(
+        state = lista,
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
     ) {
-        CheckoutSplitType.entries
-            .filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }
-            .forEach { type ->
-                FilterChip(
-                    selected = selected == type,
-                    onClick = { onSelect(type) },
-                    label = { Text(type.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                )
-            }
+        items(tipos) { type ->
+            FilterChip(
+                selected = selected == type,
+                onClick = { onSelect(type) },
+                label = { Text(type.label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            )
+        }
     }
 }
 
@@ -990,7 +1021,11 @@ private fun SplitTypeChips(
 private fun EqualPartsPicker(
     parts: Int,
     payingFor: Int,
+    /** hz:d0449812:D1: [parts] son las personas que faltan por pagar, no todas las de la mesa. */
+    faltan: Boolean,
     perPart: BigDecimal,
+    /** Con un cobro saliendo, las personas no se cambian. */
+    enabled: Boolean,
     onPartsChanged: (Int) -> Unit,
     onPayingForChanged: (Int) -> Unit,
 ) {
@@ -1001,8 +1036,13 @@ private fun EqualPartsPicker(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Dividir entre", style = MaterialTheme.typography.bodyMedium)
-                Stepper(value = parts, onDecrement = { onPartsChanged(parts - 1) }, onIncrement = { onPartsChanged(parts + 1) })
+                Text(if (faltan) "Faltan por pagar" else "Dividir entre", style = MaterialTheme.typography.bodyMedium)
+                Stepper(
+                    value = parts,
+                    enabled = enabled,
+                    onDecrement = { onPartsChanged(parts - 1) },
+                    onIncrement = { onPartsChanged(parts + 1) },
+                )
             }
             Spacer(Modifier.height(Spacing.Space2))
             Row(
@@ -1013,6 +1053,7 @@ private fun EqualPartsPicker(
                 Text("Cobrando", style = MaterialTheme.typography.bodyMedium)
                 Stepper(
                     value = payingFor,
+                    enabled = enabled,
                     onDecrement = { onPayingForChanged(payingFor - 1) },
                     onIncrement = { onPayingForChanged(payingFor + 1) },
                 )
@@ -1028,10 +1069,11 @@ private fun EqualPartsPicker(
 }
 
 @Composable
-private fun Stepper(value: Int, onDecrement: () -> Unit, onIncrement: () -> Unit) {
+private fun Stepper(value: Int, enabled: Boolean, onDecrement: () -> Unit, onIncrement: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.Space3)) {
         FilledIconButton(
             onClick = onDecrement,
+            enabled = enabled,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1047,6 +1089,7 @@ private fun Stepper(value: Int, onDecrement: () -> Unit, onIncrement: () -> Unit
         )
         FilledIconButton(
             onClick = onIncrement,
+            enabled = enabled,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1058,7 +1101,7 @@ private fun Stepper(value: Int, onDecrement: () -> Unit, onIncrement: () -> Unit
 }
 
 @Composable
-private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -> Unit) {
+internal fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1069,16 +1112,25 @@ private fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle
                 .padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            // hz:97eaf58b:D2: lo regalado se ve (el cliente lo busca en su cuenta), en $0.00 y sin casilla: nadie lo paga.
+            if (item.isCortesia) Spacer(Modifier.size(48.dp)) else Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "${item.quantity}× ${item.productName ?: "Producto"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.isCortesia) {
+                    Text("Cortesía", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.avoqadoColors.statusInfo)
+                }
+            }
             Text(
-                text = "${item.quantity}× ${item.productName ?: "Producto"}",
+                text = moneyDisplay(if (item.isCortesia) BigDecimal.ZERO else item.total),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.Medium,
             )
-            Text(text = moneyDisplay(item.total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Icon(
+            if (item.isCortesia) Spacer(Modifier.width(Spacing.Space2 + 20.dp)) else Icon(
                 imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
                 contentDescription = null,
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
@@ -1125,6 +1177,35 @@ private fun OfflineCardNotice(reason: String?) {
     }
 }
 
+/** Lo que dice arriba «Cobrar mesa». D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto. */
+internal fun subtituloDelCobro(state: TableCheckoutState): String? = when {
+    // hz:d9cc7052:D2 (N86, 16-dic): mientras carga decía «sin conexión» con internet bueno.
+    state.check == null && state.isLoading && !state.isProvisional -> "Cargando…"
+    state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
+    // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
+    state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
+    else -> "Restante ${moneyDisplay(state.remaining)}"
+}
+
+/** hz:d9cc7052:D2 (3b): «Efectivo» se puede tocar (sin contar un cobro en curso): ahí también se ofrece «Calcular el cambio». */
+internal fun efectivoDisponible(state: TableCheckoutState, chargeableAmount: BigDecimal): Boolean =
+    // EFECTIVO + "por artículo" no existe hoy — PAY_CASH no acepta paidProductsId (ver KDoc de TablesRepository.payCash).
+    // Hueco de producto documentado, no un olvido.
+    state.splitType != CheckoutSplitType.PERPRODUCT && chargeableAmount > BigDecimal.ZERO && state.efectivoBloqueadoPor == null
+
+/**
+ * hz:d9cc7052:D2 (3b): la hoja del cambio hace su cuenta con la [foto] de la pantalla con que se abrió. Si otra caja cambia lo que falta,
+ * o el efectivo deja de poderse, se cierra: un cambio calculado con el importe viejo no se entrega.
+ */
+internal fun laHojaDelCambioSigue(foto: TableCheckoutState, ahora: TableCheckoutState, importe: BigDecimal): Boolean =
+    efectivoDisponible(ahora, importe) && foto.remaining.compareTo(ahora.remaining) == 0 && foto.tipAmount.compareTo(ahora.tipAmount) == 0
+
+/** hz:d9cc7052:D2 (3b): lo que el mesero entrega de cambio; `null` = cobró el efectivo exacto (no usó «Calcular el cambio»). */
+internal fun lineaDelCambio(receipt: CashReceiptSummary): String? = receipt.recibido?.let { recibido ->
+    val cambio = recibido - totalEnEfectivo(receipt.amount, receipt.tipAmount)
+    "Recibió ${moneyDisplay(recibido)} · " + if (cambio.signum() > 0) "Cambio ${moneyDisplay(cambio)}" else "Sin cambio"
+}
+
 /** hz:f0b1dac7:D1: el mismo texto que ANDROID (`CobroDeCuentaScreen.TEXTO_CERRAR_EN_CERO`). */
 internal const val TEXTO_CERRAR_EN_CERO = "Cerrar cuenta (\$0.00)"
 
@@ -1144,6 +1225,8 @@ internal fun montoDelBotonEfectivo(
  * cierre no se enseña encima (eran dos avisos a la vez). Reintentar más tarde es seguro: el cierre lleva la misma llave.
  */
 internal fun avisoDelCobroVisible(state: TableCheckoutState): String? = state.avisoDelCobro?.takeUnless {
+    // hz:d9cc7052:D2: «Mesa de X…» ya lo dice la razón de los botones apagados.
+    it == state.mesaDeOtro ||
     state.cierraEnCero && state.cierreEnCeroEsperaPor != null &&
         // Codex r4 #4: tampoco una copia del mismo aviso sin red (si la red se cae entre el toque y la relectura).
         (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA || it == CUENTA_EN_CERO_SIN_RED)
@@ -1165,12 +1248,15 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
     val aviso = avisoDeLaTarjeta ?: state.efectivoBloqueadoPor?.takeIf { !state.isLoading }
         // hz:f0b1dac7:D1: el cierre en $0.00 espera a la red, como en ANDROID.
         ?: state.cierreEnCeroEsperaPor?.takeIf { state.cierraEnCero }
+        ?: state.yaNoSeCobra?.takeIf { state.avisoDelCobro == null }
     val puedeReintentar = aviso != null && if (avisoDeLaTarjeta != null) {
         !state.revisandoSaldo
     } else {
         // D86: con algo propio sin subir (o sin cuenta), se puede volver a leer a mano. D19 (Codex r2 #4): también una mesa
         // abierta sin red aquí cuyo saldo no se pudo leer de la cola (antes quedaba en gris sin salida).
         state.pendienteSinSubir != null || (state.check == null && !state.isProvisional) ||
+            // hz:d9cc7052:D2 (Codex r3 #2): se la pueden regresar.
+            aviso == state.mesaDeOtro ||
             (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
     }
     val razonDeLaTarjeta = when {
@@ -1194,6 +1280,7 @@ private fun CheckoutBottomBar(
     state: TableCheckoutState,
     onPayCash: () -> Unit,
     onPayCard: () -> Unit,
+    onCalcularElCambio: () -> Unit = {},
     onRetryLoad: () -> Unit = {},
     onEntendidoAvisoDelCobro: () -> Unit = {},
     onEntendidoDescuentoSinConexion: () -> Unit = {},
@@ -1213,13 +1300,11 @@ private fun CheckoutBottomBar(
     val cobroEnCurso = state.isProcessingCash || state.isHandingOffToCard || state.saldoPorConfirmar
     val cardAvailable = state.cardPaymentEnabled && cardSupportsThisSplit && chargeableAmount > BigDecimal.ZERO
     val cardEnabled = cardAvailable && !cobroEnCurso
-    // EFECTIVO + "por artículo" no existe hoy — PAY_CASH no acepta
-    // paidProductsId (ver KDoc de TablesRepository.payCash). Hueco de
-    // producto documentado, no un olvido.
     val cashSupportsThisSplit = state.splitType != CheckoutSplitType.PERPRODUCT
     // D86: sin cuenta leída ni saldo sin red seguro, el efectivo espera con su razón (nunca cobra con un número que no es el de la cuenta).
     val efectivoBloqueadoPor = state.efectivoBloqueadoPor
-    val cashEnabled = cashSupportsThisSplit && chargeableAmount > BigDecimal.ZERO && !cobroEnCurso && efectivoBloqueadoPor == null
+    val hayEfectivo = efectivoDisponible(state, chargeableAmount)
+    val cashEnabled = hayEfectivo && !cobroEnCurso
 
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         HorizontalDivider()
@@ -1318,6 +1403,12 @@ private fun CheckoutBottomBar(
                 )
             }
         }
+        // hz:d9cc7052:D2 (3b): opcional; el efectivo exacto sigue en un toque (D49).
+        if (hayEfectivo) {
+            TextButton(onClick = onCalcularElCambio, enabled = cashEnabled, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("¿Le dieron más? Calcular el cambio")
+            }
+        }
     }
 }
 
@@ -1368,7 +1459,7 @@ private fun CheckoutChargeButton(
         if (loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = LocalContentColor.current,
                 strokeWidth = 2.dp,
             )
         } else {
@@ -1453,6 +1544,7 @@ private fun CashReceiptDialog(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
+                lineaDelCambio(receipt)?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                 Spacer(Modifier.height(Spacing.Space2))
                 when {
                     receipt.queued -> Text(

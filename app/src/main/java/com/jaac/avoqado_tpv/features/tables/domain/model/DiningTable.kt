@@ -100,12 +100,14 @@ data class DiningTable(
             return listOf(principal) + openOrders.filter { it.id != principal.id }
         }
 
-    /** Lo que debe la mesa entera: la suma de [openChecks] (pesos, `BigDecimal`). */
+    /** Lo que debe la mesa entera: la suma de [openChecks] (pesos, `BigDecimal`), de cada una lo que le falta. */
     val openChecksTotal: BigDecimal
-        get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.total }
+        get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
 
-    val openChecksTotalDisplay: String
-        get() = "$${openChecksTotal.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+    val openChecksTotalDisplay: String get() = pesos(openChecksTotal)
+
+    /** hz:d9cc7052:D2: alguna cuenta de la mesa tiene un abono: el importe que se pinta es lo que falta, no el total. */
+    val diceRestante: Boolean get() = openChecks.any { it.diceRestante }
 
     /**
      * La CUENTA manda, no `status` — `status` solo sigue mandando para
@@ -140,6 +142,33 @@ data class OpenCheckSummary(
     val waiterId: String? = null,
     val waiterName: String? = null,
     val createdAt: String? = null,
+    /** hz:d9cc7052:D2: lo que falta según el SERVIDOR. `null` con un SERVIDOR viejo o en una cuenta de otro sistema. */
+    val saldo: SaldoDeLaCuenta? = null,
+    /** hz:d9cc7052:D2: la cuenta de la que nació por una ronda tardía: el efectivo sin red de ésa puede caer aquí. `null` = no nació así. */
+    val cuentaAparteDe: String? = null,
 ) {
-    val totalDisplay: String get() = "$${total.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+    val totalDisplay: String get() = pesos(total)
+
+    /** ¿Falta algo distinto del Total? Misma regla que «Restante» en «Cobrar mesa» (`muestraRestante`). */
+    val diceRestante: Boolean get() = saldo != null && saldo.restante.compareTo(saldo.total) != 0
+
+    /**
+     * Lo que falta por cobrar, que es lo que pintan el plano, la lista y la ventana. Sale del saldo del SERVIDOR (el de «Ver cuenta») y
+     * no de [total]: la columna `Order.total` puede no ser el Total de la cuenta, y el botón y el importe dirían números distintos.
+     * Informativo: quien cobra es «Cobrar mesa», que relee la cuenta.
+     */
+    val porCobrar: BigDecimal get() = saldo?.restante ?: total
+    val porCobrarDisplay: String get() = pesos(porCobrar)
+
+    /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
+    fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"
 }
+
+/** hz:d9cc7052:D2: espejo de `openOrders[].saldo` del SERVIDOR; los mismos números que la tarjeta de «Ver cuenta». Pesos. */
+data class SaldoDeLaCuenta(
+    val total: BigDecimal = BigDecimal.ZERO,
+    val pagado: BigDecimal = BigDecimal.ZERO,
+    val restante: BigDecimal = BigDecimal.ZERO,
+)
+
+internal fun pesos(monto: BigDecimal): String = "$${monto.setScale(2, RoundingMode.HALF_UP).toPlainString()}"

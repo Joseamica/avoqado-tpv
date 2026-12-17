@@ -8,10 +8,13 @@ import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
@@ -20,9 +23,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -183,6 +191,8 @@ class TablesViewModel @Inject constructor(
     private val syncOutbox: SyncOutbox,
     /** El latido de la TPV, el mismo que quita el aviso rojo de «Sin conexión» (D13): ver [recargarAlVolverElServidor]. */
     private val connectionStateManager: ConnectionStateManager,
+    private val pendingCart: PendingRoundCart,
+    private val saldoDeMesaSinRed: SaldoDeMesaSinRed,
 ) : ViewModel() {
 
     private val _viewMode = MutableStateFlow(TableViewMode.LIST)
@@ -193,6 +203,9 @@ class TablesViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(TablesUiState())
     val uiState: StateFlow<TablesUiState> = _uiState.asStateFlow()
+
+    /** hz:d9cc7052:D2: los minutos del naranja y el rojo, y la hora con que se cuentan. */
+    val tiempoEnMesa: StateFlow<TiempoEnMesa> get() = tablesRepository.tiempoEnMesa
 
     private var socketReloadJob: Job? = null
 
@@ -608,10 +621,62 @@ class TablesViewModel @Inject constructor(
                 orderId = order.id,
                 orderNumber = order.orderNumber,
                 version = order.version,
-                total = order.total,
+                // hz:d9cc7052:D2: lo que falta; «Cobrar mesa» lo pinta mientras relee la cuenta.
+                total = order.porCobrar,
             ),
         )
         onReady()
+    }
+
+    // hz:d9cc7052:D2 — «Cobrar $X» desde la ventana de la mesa
+
+    /** El último latido dice que el SERVIDOR contesta. La ventana lo observa para dejar de prometer un importe al caerse la red. */
+    val servidorContesta: StateFlow<Boolean> = connectionStateManager.latido.map { it.contesto }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, connectionStateManager.latido.value.contesto)
+
+    /**
+     * ¿La ventana ofrece «Cobrar» de [cuenta]? Lo mismo que «Pagar» de «Ver cuenta»: falta dinero, la mesa es mía o puedo cobrar la de
+     * otro, y no hay una ronda sin enviar (Codex r1 #1). Si no, sólo «Ver cuenta», que ya lo explica.
+     */
+    fun sePuedeCobrar(cuenta: OpenCheckSummary): Boolean =
+        cuenta.porCobrar.signum() > 0 &&
+            !tablesRepository.ownership.value.isLockedForPayment(cuenta.waiterId) &&
+            !pendingCart.tieneSinEnviar(cuenta.id)
+
+    /** La cuenta que la ventana de [table] ofrece cobrar; `null` = ninguna. Con varias, cada renglón abre la suya, como siempre. */
+    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? = table.openChecks.singleOrNull()?.takeIf(::sePuedeCobrar)
+
+    /**
+     * «Cobrar» de la ventana, de la [cuenta] que el mesero vio en el botón. Se decide con el plano VIGENTE: si otro aparato la acaba de
+     * separar o de cambiar por otra (Codex código r1 #1, r2 #1), no abre nada; la ventana se repinta con lo que hay.
+     */
+    fun cobrarDesdeLaMesa(table: DiningTable, cuenta: OpenCheckSummary, onReady: () -> Unit) {
+        val vigente = _uiState.value.tables.firstOrNull { it.id == table.id } ?: return
+        if (cuentaPorCobrar(vigente)?.id == cuenta.id) viewExistingCheck(vigente, cuenta, onReady)
+    }
+
+    /**
+     * ¿El importe de [cuenta] que trae el plano se puede poner en el botón? No con el último plano guardado, sin respuesta del SERVIDOR
+     * ni con algo propio sin subir (Codex r1 #5). Quien cobra es «Cobrar mesa», que relee la cuenta: esto sólo decide el texto.
+     */
+    suspend fun importeAlDia(cuenta: OpenCheckSummary): Boolean {
+        val venueId = deviceInfoManager.getVenueId() ?: return false
+        if (_uiState.value.isOffline || !servidorContesta.value) return false
+        return try {
+            !saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, cuenta.id, cuenta.cuentaAparteDe)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [Tables] No se pudo revisar la cola de esta cuenta")
+            false
+        }
+    }
+
+    /** [importeAlDia], y otra vez cada que cambia la cola: un acuse puede vaciarla sin cambiar el plano (Codex código r2 #3). */
+    fun importeAlDiaEnVivo(cuenta: OpenCheckSummary): Flow<Boolean> = flow {
+        emit(importeAlDia(cuenta))
+        val venueId = deviceInfoManager.getVenueId() ?: return@flow
+        saldoDeMesaSinRed.cambiosDeLaCola(venueId, conLaDeAhora = true).collect { emit(importeAlDia(cuenta)) }
     }
 
     private companion object {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -119,7 +120,7 @@ private fun MyCommissionsContent(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 if (uiState.isWithdrawing) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
                 } else {
                     Text("Retirar", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }

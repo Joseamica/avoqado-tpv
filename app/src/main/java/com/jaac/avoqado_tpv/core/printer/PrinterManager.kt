@@ -268,6 +268,8 @@ class PrinterManager @Inject constructor(
         ventaGuardadaSinConexion: Boolean = false,
         // hz:41d22374:D2: los del MISMO negocio que la razón social (D50); null = «Gracias por su compra» como siempre.
         textosDelPie: List<TextoDelPie>? = null,
+        // hz:eee2741e:D3: los nombres que suman `discountAmount`; null o si no cuadran = «Descuento» como siempre.
+        descuentos: List<com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre>? = null,
     ): Result<Unit> {
         return synchronized(candado) { try {
             val totalValue = amount.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
@@ -360,10 +362,8 @@ class PrinterManager @Inject constructor(
                 // Print each item
                 orderItems.forEach { item ->
                     // Format: "2     Pizza Margherita   $360.00"
-                    val qty = item.quantity.toString().padEnd(6, ' ')
-                    val desc = item.productName.take(16).padEnd(16, ' ')
-                    val price = item.formattedTotalPrice.padStart(10, ' ')
-                    printerInstance.printStr("$qty$desc$price\n", null)
+                    TotalesDelCobro.renglonesDelProducto(item.quantity.toString(), item.productName, item.formattedTotalPrice)
+                        .forEach { printerInstance.printStr("$it\n", null) }
 
                     // Modifiers (if any) - indented
                     if (item.modifiers.isNotEmpty()) {
@@ -376,7 +376,7 @@ class PrinterManager @Inject constructor(
 
                     // Notes (if any) - indented
                     if (!item.notes.isNullOrBlank()) {
-                        printerInstance.printStr("      (${item.notes})\n", null)
+                        TotalesDelCobro.renglonesDeNota(item.notes).forEach { printerInstance.printStr("$it\n", null) }
                     }
                 }
 
@@ -397,7 +397,7 @@ class PrinterManager @Inject constructor(
                 // IVA por producto, plan 7a (A7-R6): Subtotal BRUTO → Descuento (sólo si > 0) → leyenda del IVA → Propina →
                 // TOTAL = lo cobrado, como el papel de las apps. Antes el subtotal ya era neto y «DESC. C/IMP.» salía siempre: con
                 // descuento no sumaba. El descuento sólo se desglosa si la cuenta cuadra EXACTO con lo cobrado (TotalesDelCobro).
-                TotalesDelCobro.renglonesPax(requireNotNull(papel), leyenda = LeyendaIva.renglonesDelTicket(esDevolucion = isRefund))
+                TotalesDelCobro.renglonesPax(requireNotNull(papel), leyenda = LeyendaIva.renglonesDelTicket(esDevolucion = isRefund), descuentos = descuentos)
                     .forEach { printerInstance.printStr("$it\n", null) }
                 printerInstance.printStr("--------------------------------\n", null)
                 printerInstance.printStr(rightAlign("TOTAL: \$${formatDecimal(totalValue)}") + "\n", null)

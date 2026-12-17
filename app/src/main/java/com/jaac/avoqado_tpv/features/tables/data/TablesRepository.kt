@@ -439,19 +439,6 @@ class TablesRepository @Inject constructor(
      *   a cambiar solo, o peor, disfrazaría un bug de "guardado offline"; la
      *   pantalla (Task 7) es quien debe recargar la cuenta y avisar.
      *
-     * ⚠️ Nota honesta: `addOrderItemsSchema` del server
-     * (`avoqado-server/src/schemas/tpv.schema.ts`), que valida ESTA ruta
-     * online, hoy NO declara `externalId` por línea — Zod lo descarta en
-     * silencio antes de llegar al controller/servicio (que sí lo soporta, ver
-     * `AddOrderItemInput.externalId` en `order.tpv.service.ts`). Hasta que ese
-     * schema acepte el campo (cambio aditivo, server-side, fuera del alcance
-     * de este repo), el cierre TOTAL del hueco DROP_RESPONSE en el intento
-     * ONLINE queda pendiente de ese cambio — este fix sí deja al cliente
-     * listo para el día que el server lo acepte, y sí protege por completo
-     * el caso de un REPLAY reproducido más de una vez (ya soportado hoy por
-     * `sync/intents`) y el caso de un crash entre "el server aplicó" y "el
-     * cliente lo hubiera encolado" (que antes perdía la ronda en silencio).
-     *
      * El `OrderDetail` optimista de fallback solo describe la RONDA nueva
      * (no el cheque completo — este repositorio no mantiene un caché local
      * del pedido) porque `items` es toda la información con la que cuenta

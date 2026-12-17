@@ -175,7 +175,8 @@ class SyncOutbox @Inject constructor(
      * mesas: el mesero no espera a que acabe (Codex r6 #8).
      */
     suspend fun rechazar(venueId: String, id: String, errorCode: String?, message: String?): String? =
-        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) {
+        // Si otra pasada ya la dejó resuelta, no hay a quién esperar (Codex r8 #8).
+        dao.leer(venueId, id)?.status?.takeIf { it != SyncIntentEntity.STATUS_PENDING } ?: withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) {
             replayMutex.withLock {
                 applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
                 dao.leer(venueId, id)?.status

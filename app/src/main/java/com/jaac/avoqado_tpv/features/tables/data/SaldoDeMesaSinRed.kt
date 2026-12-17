@@ -417,6 +417,10 @@ class SaldoDeMesaSinRed @Inject constructor(
         }
     }
 
+    /** ¿Falta subir algo de [orderId], también si va a nombre de su apertura sin red todavía sin confirmar? Ver [pendienteDeSubir]. */
+    suspend fun faltaSubirAlgo(venueId: String, orderId: String, mesa: String, abiertaEn: String? = null): Boolean =
+        SyncIntentEntity.STATUS_PENDING in estadosEnLaCola(venueId, orderId).values || faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
+
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =
         vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).associate { it.id to it.status }

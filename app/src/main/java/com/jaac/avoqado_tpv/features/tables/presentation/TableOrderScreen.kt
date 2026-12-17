@@ -296,10 +296,7 @@ fun TableOrderScreen(
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
         snackbarHostState = snackbarHostState,
         onNavigateBack = intentarSalir,
-        onAddProducts = {
-            viewModel.alIrAlMenu()
-            onAddProducts()
-        },
+        onAddProducts = onAddProducts,
         onSendRound = viewModel::sendRound,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
@@ -614,7 +611,7 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 readOnly = readOnly,
-                puedeAgregar = !readOnly && !esperaSaberDeQuienEs,
+                puedeEditar = !readOnly && !esperaSaberDeQuienEs,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -1034,7 +1031,7 @@ private fun TableOrderBottomBar(
     isSending: Boolean,
     sendTakingLong: Boolean,
     readOnly: Boolean,
-    puedeAgregar: Boolean,
+    puedeEditar: Boolean,
     canCheckout: Boolean,
     checkTotal: BigDecimal?,
     /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí (en gris, con su razón). */
@@ -1075,7 +1072,7 @@ private fun TableOrderBottomBar(
         ) {
             FilledIconButton(
                 onClick = onAddProducts,
-                enabled = puedeAgregar,
+                enabled = puedeEditar,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1087,7 +1084,7 @@ private fun TableOrderBottomBar(
             AvoqadoButton(
                 text = if (pendingCount > 0) "Enviar ronda · ${moneyDisplay(pendingTotal)}" else "Enviar ronda",
                 onClick = onSendRound,
-                enabled = !readOnly && pendingCount > 0 && !isSending,
+                enabled = puedeEditar && pendingCount > 0 && !isSending,
                 loading = isSending,
                 fullWidth = true,
                 modifier = Modifier.weight(1f),

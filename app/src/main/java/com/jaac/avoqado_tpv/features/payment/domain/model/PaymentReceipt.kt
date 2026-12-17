@@ -2,6 +2,9 @@ package com.jaac.avoqado_tpv.features.payment.domain.model
 
 import java.math.BigDecimal
 
+/** Un descuento como se lee en el papel («Martes 2x1»), en pesos y positivo. */
+data class DescuentoConNombre(val nombre: String, val monto: BigDecimal)
+
 /**
  * Recibo digital generado por el backend después de grabar un pago.
  *
@@ -73,6 +76,10 @@ data class PaymentReceipt(
      * pendiente a propósito.
      */
     val solicitudLigada: String? = null,
+    /** hz:eee2741e:D3: con qué nombre sale cada descuento en el papel, según el recibo del SERVIDOR. Null = «Descuento». */
+    val descuentos: List<DescuentoConNombre>? = null,
+    /** El cargo por servicio que congeló ese recibo. Sin él, el papel no cuadra y se calla el descuento. */
+    val cargo: BigDecimal? = null,
 ) {
     /**
      * El Payment que cerró la SOLICITUD, si este recibo lo acredita: COMPLETED **y ligado** (`solicitudLigada`), o el ganador

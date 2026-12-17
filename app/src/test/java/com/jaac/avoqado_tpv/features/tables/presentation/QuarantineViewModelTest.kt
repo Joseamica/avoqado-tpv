@@ -199,7 +199,7 @@ class QuarantineViewModelTest {
     @Test
     fun un_rechazo_no_desaparece_hasta_que_el_mesero_lo_descarta() = runTest {
         coEvery { outbox.rejectedIntents(any()) } returns listOf(rejected("ADD_ITEMS"))
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.dismissRejected(any(), any()) } returns true
         val viewModel = createViewModel()
 
         viewModel.load("venue-a")
@@ -259,7 +259,7 @@ class QuarantineViewModelTest {
         // (como pasaría de verdad tras el DELETE) — dismiss() debe recargar,
         // no confiar en un borrado optimista local.
         coEvery { outbox.rejectedIntents("venue-a") } returns listOf(rejected("ADD_ITEMS"))
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.dismissRejected(any(), any()) } returns true
         val viewModel = createViewModel()
         viewModel.load("venue-a")
         assertThat(viewModel.state.value.items).hasSize(1)
@@ -339,7 +339,7 @@ class QuarantineViewModelTest {
     fun un_MANAGER_con_permiso_SI_puede_descartar_un_rechazo() = runTest {
         coEvery { permissionsRepository.hasPermission("payments:refund") } returns true
         coEvery { outbox.rejectedIntents(any()) } returns listOf(rejected("PAY_CASH"))
-        coEvery { outbox.dismissRejected(any(), any()) } returns Unit
+        coEvery { outbox.dismissRejected(any(), any()) } returns true
         val viewModel = createViewModel()
         viewModel.load("venue-a")
 

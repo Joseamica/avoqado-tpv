@@ -180,7 +180,15 @@ class SyncOutbox @Inject constructor(
                 applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
                 dao.leer(venueId, id)?.status
             }
-        } ?: SyncIntentEntity.STATUS_PENDING
+        } ?: dao.leer(venueId, id)?.status ?: SyncIntentEntity.STATUS_PENDING
+
+    /**
+     * [reproducirYResolver] para lo que tiene a alguien esperando enfrente: a lo más [ESPERA_DE_LA_COLA_MS] mientras sube lo de otras
+     * mesas (Codex r7 #8). Al vencer manda la fila: lo que esta pasada o la de otro ya guardó cuenta; si sigue en espera, sube sola.
+     */
+    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent =
+        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId) }
+            ?: decidir(venueId, intentId, VigiaDelIntent(intentId), replayFallo = false)
 
     /**
      * Aplica el ack del server a un intent.
@@ -618,9 +626,8 @@ class SyncOutbox @Inject constructor(
         withContext(Dispatchers.IO) { dao.confirmadasConCuentaAparte(venueId, orderId) }
 
     /** El mesero/gerente descartó un rechazo tras resolverlo a mano. */
-    suspend fun dismissRejected(venueId: String, id: String) {
-        dao.dismiss(id, venueId)
-    }
+    /** `false` si no había un rechazo [id] que quitar. */
+    suspend fun dismissRejected(venueId: String, id: String): Boolean = dao.dismiss(id, venueId) > 0
 
     private fun SyncIntentEntity.toWire(): SyncIntentInput = SyncIntentInput(
         id = id,
@@ -638,7 +645,7 @@ class SyncOutbox @Inject constructor(
 
     companion object {
         private const val BATCH_SIZE = 50
-        private const val ESPERA_DE_LA_COLA_MS = 10_000L
+        const val ESPERA_DE_LA_COLA_MS = 10_000L
 
         /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
         const val DESCRIPCION_LOCAL = "descripcionLocal"

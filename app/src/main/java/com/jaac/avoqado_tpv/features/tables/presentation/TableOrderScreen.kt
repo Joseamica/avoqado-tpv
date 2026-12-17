@@ -116,6 +116,7 @@ fun TableOrderScreen(
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val readOnly by viewModel.readOnly.collectAsStateWithLifecycle()
+    val esperaSaberDeQuienEs by viewModel.esperaSaberDeQuienEs.collectAsStateWithLifecycle()
     val readOnlyForPayment by viewModel.readOnlyForPayment.collectAsStateWithLifecycle()
     val lockOwnerName by viewModel.lockOwnerName.collectAsStateWithLifecycle()
     val saldoSinRed by viewModel.saldoSinRed.collectAsStateWithLifecycle()
@@ -125,7 +126,7 @@ fun TableOrderScreen(
     // hz:80ad6cb1:D2: al regresar de «Cobrar» (y sólo de ahí), la cuenta se relee: el descuento puesto ahí sale aquí y en «Pagar».
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         viewModel.alVolverAlFrente()
-        onPauseOrDispose { }
+        onPauseOrDispose { viewModel.alDejarElFrente() }
     }
 
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER.
@@ -284,6 +285,7 @@ fun TableOrderScreen(
         pendingLines = pendingLines,
         queuedLines = queuedLines,
         readOnly = readOnly,
+        esperaSaberDeQuienEs = esperaSaberDeQuienEs,
         readOnlyForPayment = readOnlyForPayment,
         lockOwnerName = lockOwnerName,
         saldoSinRed = saldoSinRed,
@@ -293,7 +295,10 @@ fun TableOrderScreen(
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
         snackbarHostState = snackbarHostState,
         onNavigateBack = intentarSalir,
-        onAddProducts = onAddProducts,
+        onAddProducts = {
+            viewModel.alIrAlMenu()
+            onAddProducts()
+        },
         onSendRound = viewModel::sendRound,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
@@ -501,6 +506,7 @@ private fun TableOrderScreenContent(
     onAbrirCuentaAparte: () -> Unit = {},
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
+    esperaSaberDeQuienEs: Boolean = false,
     onAddProducts: () -> Unit,
     onSendRound: () -> Unit,
     onRetryLoad: () -> Unit,
@@ -605,6 +611,7 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 readOnly = readOnly,
+                puedeAgregar = !readOnly && !esperaSaberDeQuienEs,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -1019,6 +1026,7 @@ private fun TableOrderBottomBar(
     isSending: Boolean,
     sendTakingLong: Boolean,
     readOnly: Boolean,
+    puedeAgregar: Boolean,
     canCheckout: Boolean,
     checkTotal: BigDecimal?,
     /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí (en gris, con su razón). */
@@ -1059,7 +1067,7 @@ private fun TableOrderBottomBar(
         ) {
             FilledIconButton(
                 onClick = onAddProducts,
-                enabled = !readOnly,
+                enabled = puedeAgregar,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

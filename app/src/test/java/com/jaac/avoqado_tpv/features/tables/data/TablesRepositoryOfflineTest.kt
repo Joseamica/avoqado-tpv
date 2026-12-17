@@ -311,14 +311,14 @@ class TablesRepositoryOfflineTest {
         val intent = slot<String>()
         coEvery { outbox.enqueue(any(), any(), any(), capture(intent)) } answers { intent.captured }
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
-        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(null)
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(null)
         coEvery { api.getOrder(venueId, orderId) } returns successResponse()
 
         val result = repo.addItems(venueId, orderId, items, version = 1)
 
         assertThat(result.isSuccess).isTrue()
         assertThat(TablesRepository.wasQueuedOffline(result.getOrThrow())).isFalse()
-        coVerify(exactly = 1) { outbox.reproducirYResolver(venueId, intent.captured) } // la MISMA ronda, no otra
+        coVerify(exactly = 1) { outbox.resolverSinEsperarDeMas(venueId, intent.captured) } // la MISMA ronda, no otra
         coVerify(exactly = 1) { outbox.enqueue(any(), any(), any(), any()) }
         coVerify(exactly = 0) { outbox.discardPending(any()) }
     }
@@ -326,7 +326,7 @@ class TablesRepositoryOfflineTest {
     @Test
     fun D1_si_la_cola_no_alcanza_a_contestar_la_ronda_se_queda_guardada() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
-        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
         val result = repo.addItems(venueId, orderId, items, version = 1)
 
@@ -337,7 +337,7 @@ class TablesRepositoryOfflineTest {
     @Test
     fun D1_si_el_servidor_la_rechaza_se_dice_por_que_y_se_queda_en_acciones_rechazadas() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
-        coEvery { outbox.reproducirYResolver(any(), any()) } returns
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns
             SyncOutbox.DesenlaceDelIntent.Rechazado("BUSINESS_RULE", "\"Cerveza\" está agotado")
         coEvery { outbox.rechazar(any(), any(), any(), any()) } returns SyncIntentEntity.STATUS_REJECTED
 
@@ -351,7 +351,7 @@ class TablesRepositoryOfflineTest {
     @Test
     fun D1_si_no_se_sabe_la_manda_la_cola_y_no_se_ofrece_enviarla_otra_vez() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
-        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.NoSeSabe("base")
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.NoSeSabe("base")
 
         val result = repo.addItems(venueId, orderId, items, version = 1)
 
@@ -362,7 +362,7 @@ class TablesRepositoryOfflineTest {
     @Test
     fun D1_si_llego_pero_la_cuenta_no_se_puede_leer_se_queda_con_la_version_del_acuse() = runTest {
         coEvery { api.addItems(any(), any(), any()) } returns choqueDeVersion()
-        coEvery { outbox.reproducirYResolver(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(
+        coEvery { outbox.resolverSinEsperarDeMas(any(), any()) } returns SyncOutbox.DesenlaceDelIntent.Aceptado(
             com.google.gson.JsonObject().apply { addProperty("version", 9) },
         )
         coEvery { api.getOrder(venueId, orderId) } throws java.io.IOException("sin red")

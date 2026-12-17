@@ -136,6 +136,28 @@ class SyncOutboxDesenlaceDelCobroTest {
         assertThat(fila(ronda).status).isEqualTo(SyncIntentEntity.STATUS_REJECTED) // la cola dejó el rechazo a la vista
     }
 
+    /** hz:403fe421:D6 (Codex r7 #8): el choque de versión tampoco espera a que suba lo de otras mesas, y al vencer manda la fila. */
+    @Test
+    fun `resolver una ronda no espera de mas y al vencer dice lo que ya quedo guardado`() = runTest {
+        val ronda = encola(SyncIntentTypes.ADD_ITEMS)
+        val enviando = CompletableDeferred<Unit>()
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            enviando.complete(Unit)
+            contesta.await()
+            Response.success(SyncIntentsResponse(data = emptyList()))
+        }
+        val cola = launch { outbox.replayNow(VENUE) }
+        enviando.await()
+
+        assertThat(outbox.resolverSinEsperarDeMas(VENUE, ronda)).isEqualTo(SyncOutbox.DesenlaceDelIntent.EnEspera)
+        outbox.applyAck(ronda, SyncIntentEntity.STATUS_ACKED, null)
+        assertThat(outbox.resolverSinEsperarDeMas(VENUE, ronda)).isInstanceOf(SyncOutbox.DesenlaceDelIntent.Aceptado::class.java)
+        assertThat(outbox.rechazar(VENUE, ronda, "PAID", "La cuenta ya se cobró")).isEqualTo(SyncIntentEntity.STATUS_ACKED)
+        contesta.complete(Unit)
+        cola.join()
+    }
+
     /** hz:403fe421:D6: «Enviar ronda» rechazada se reconoce por su mesa y productos, y ese texto no viaja al SERVIDOR. */
     @Test
     fun `la descripcion de una ronda se queda en la terminal y sale con su rechazo`() = runTest {

@@ -549,7 +549,7 @@ class TablesRepository @Inject constructor(
         orderId: String,
         intentId: String,
         items: List<AddOrderItemRequest>,
-    ): Result<OrderDetail> = when (val desenlace = syncOutbox.reproducirYResolver(venueId, intentId)) {
+    ): Result<OrderDetail> = when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, intentId)) {
         is SyncOutbox.DesenlaceDelIntent.Aceptado ->
             Result.success(
                 getOrder(venueId, orderId).getOrElse {
@@ -1220,11 +1220,16 @@ class TablesRepository @Inject constructor(
      * dos cuentas ya tiene un pago — esos mensajes se propagan tal cual, esta
      * función no los reinterpreta.
      */
-    suspend fun mergeOrders(venueId: String, targetOrderId: String, sourceOrderId: String): Result<MergeOutcome> {
+    suspend fun mergeOrders(
+        venueId: String,
+        targetOrderId: String,
+        sourceOrderId: String,
+        detrasDeLaCola: Boolean = false,
+    ): Result<MergeOutcome> {
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
         }
-        val onlineResult = try {
+        val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
             api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId)).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
@@ -1324,7 +1329,13 @@ class TablesRepository @Inject constructor(
      * pantalla (mismo criterio que el resto de Fase 1/2: el server es el
      * candado real, esta UI no duplica esa lógica).
      */
-    suspend fun cancelOrder(venueId: String, orderId: String, isProvisional: Boolean, reason: String?): Result<CancelOutcome> {
+    suspend fun cancelOrder(
+        venueId: String,
+        orderId: String,
+        isProvisional: Boolean,
+        reason: String?,
+        detrasDeLaCola: Boolean = false,
+    ): Result<CancelOutcome> {
         if (isProvisional) {
             return cancelOrderViaIntent(venueId, orderId, reason)
         }
@@ -1336,6 +1347,7 @@ class TablesRepository @Inject constructor(
         }
         // Write-ahead: el intent existe ANTES de intentar la ruta online.
         syncOutbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, payload, id = intentId)
+        if (detrasDeLaCola) return Result.success(CancelOutcome(queued = true))
 
         val onlineResult = callCancelOrder(venueId, orderId, reason)
         if (onlineResult.isSuccess) {

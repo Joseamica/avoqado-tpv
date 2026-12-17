@@ -116,17 +116,20 @@ class EnvioDeRondas @Inject constructor(
                 pendingCart.terminar(ronda)
                 return Desenlace.Rechazada
             }
-            val devuelta = devolver(ronda, error)
-            try {
+            // Primero sale de ahí: si la base no deja, se queda en ese solo lugar y no regresa también a «Por enviar» (Codex r7 #5).
+            val salio = try {
                 syncOutbox.dismissRejected(venueId, intentId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.w(e, "⚠️ [Tables] La ronda devuelta sigue también en «Acciones rechazadas»")
+                Timber.w(e, "⚠️ [Tables] La ronda rechazada se queda en «Acciones rechazadas»")
+                false
             }
-            return devuelta
+            if (salio) return devolver(ronda, error)
+            pendingCart.terminar(ronda)
+            return Desenlace.Rechazada
         }
-        if (seVe(ronda)) tableSession.updateVersion(detalle.version)
+        if (tableSession.current()?.orderId == ronda.cuenta) tableSession.updateVersion(detalle.version)
         val encolada = TablesRepository.wasQueuedOffline(detalle)
         pendingCart.terminar(ronda, enLaColaComo = intentId.takeIf { encolada })
         return if (encolada) Desenlace.Encolada else Desenlace.Enviada
@@ -143,9 +146,13 @@ class EnvioDeRondas @Inject constructor(
         ronda.lineas.joinToString { "${it.quantity} × ${it.name}" },
     ).joinToString(" · ")
 
-    /** La sesión de mesa sobrevive a la salida al PIN por sesión caducada: hace falta además una pantalla de la cuenta abierta (Codex r6 #3). */
-    private fun seVe(ronda: PendingRoundCart.RondaEnCamino) =
-        _terminos.subscriptionCount.value > 0 && tableSession.current()?.orderId == ronda.cuenta
+    /**
+     * La cuenta que alguien tiene enfrente y puede editar, o `null`. Lo dice la pantalla mientras está al frente: que exista no basta, puede
+     * estar debajo del recibo de otro cobro, ser de otro mesero o haber salido al PIN (Codex r6 #3, r7 #4).
+     */
+    var cuentaALaVista: () -> String? = { null }
+
+    private fun seVe(ronda: PendingRoundCart.RondaEnCamino) = cuentaALaVista() == ronda.cuenta
 }
 
 /** La terminal no pudo guardar la ronda en su cola: no salió de aquí y hay que volver a tocar «Enviar ronda». */

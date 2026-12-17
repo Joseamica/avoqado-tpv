@@ -640,7 +640,7 @@ class TableCheckoutViewModel @Inject constructor(
             // la cola también lo ve el bloqueo; y si la cola no se pudo leer para el renglón, no se sabe qué falta: en gris.
             val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarSeguro(vId, session, sello, it) }
             val pendiente = if (leida.isSuccess) {
-                pendienteAntes ?: pendienteDeSubirSeguro(vId, session, origenesDeLaCuenta(leida.getOrNull()))
+                pendienteAntes ?: pendienteDeSubirSeguro(vId, session, leida.getOrNull())
                     ?: SALDO_NO_RECUPERADO.takeIf { porConfirmar == null }
             } else {
                 null
@@ -1071,9 +1071,11 @@ class TableCheckoutViewModel @Inject constructor(
     private suspend fun pendienteDeSubirSeguro(
         venueId: String,
         session: TableSession.Active,
-        origenes: List<String> = origenesDeLaCuenta(),
+        detalle: OrderDetail? = _state.value.check,
     ): String? = try {
-        saldoDeMesaSinRed.pendienteDeSubir(venueId, session.orderId, listOfNotNull(session.localOrderId), origenes, session.tableId)
+        saldoDeMesaSinRed.pendienteDeSubir(
+            venueId, session.orderId, listOfNotNull(session.localOrderId), origenesDeLaCuenta(detalle), session.tableId, detalle?.clientCreatedAt,
+        )
             // D9 (Codex r1 de la unión): una tarjeta de esta cuenta aprobada que el SERVIDOR todavía no tiene (la PAX enseña
             // «Aprobado» antes de registrarla) tampoco está en la cuenta leída: ni efectivo ni otra tarjeta hasta que suba.
             ?: dineroDeTarjeta.motivo(venueId, session.orderId)
@@ -1316,7 +1318,7 @@ class TableCheckoutViewModel @Inject constructor(
         if (leida == null || antes == null || despues == null) return NoSale(TARJETA_SIN_CONFIRMAR)
         if (laLecturaNoTraeDineroPropio(antes, despues, saldoDeMesaSinRed.salidasDesde(selloAlCobrar), leida.payments)) {
             // El mensaje de la cola si todavía lo hay; si ya subió (la lectura llegó antes que él), el de un cobro por sincronizar.
-            val motivo = pendienteDeSubirSeguro(venueId, session, origenesDeLaCuenta(leida)).takeIf { it != SALDO_NO_RECUPERADO }
+            val motivo = pendienteDeSubirSeguro(venueId, session, leida).takeIf { it != SALDO_NO_RECUPERADO }
                 ?: MESA_COBRO_SIN_SINCRONIZAR
             programarRelectura()
             return NoSale(motivo, enLaPantalla = true, porSubir = true)

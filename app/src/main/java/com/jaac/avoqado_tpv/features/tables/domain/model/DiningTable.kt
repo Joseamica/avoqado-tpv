@@ -37,7 +37,16 @@ data class DiningTable(
      * lee `currentOrder` no se rompe si esto llega vacío.
      */
     val openOrders: List<OpenCheckSummary> = emptyList(),
+    /**
+     * hz:ad478f92:D3: cuentas que esta terminal movió de aquí a otra mesa y el SERVIDOR todavía no confirma. La mesa sigue ocupada
+     * hasta que llegue un plano que lo diga: si el movimiento se rechaza, la cuenta sigue aquí. Nunca viene del SERVIDOR (por eso
+     * puede ser `null`: Gson no usa los valores por default).
+     */
+    val saliendo: List<CuentaSaliendo>? = null,
 ) {
+    /** hz:ad478f92:D3: ver [saliendo]. */
+    val enTraslado: Boolean get() = !saliendo.isNullOrEmpty()
+
     /**
      * ¿Hay dinero vivo en esta mesa? Se mira la CUENTA, no el campo `status`
      * denormalizado — mismo fix que `avoqado-android`/`avoqado-ios`
@@ -115,7 +124,7 @@ data class DiningTable(
      * de `avoqado-android`/`avoqado-ios` `DiningTable` (2026-07-28) — no
      * rediseñar esta semántica sin actualizar los tres clientes.
      */
-    val isAvailable: Boolean get() = !hasOpenCheck && status != "RESERVED"
+    val isAvailable: Boolean get() = !hasOpenCheck && !enTraslado && status != "RESERVED"
     val isOccupied: Boolean get() = hasOpenCheck
     val isReserved: Boolean get() = status == "RESERVED"
     val hasPosition: Boolean get() = positionX != null && positionY != null
@@ -175,6 +184,17 @@ data class OpenCheckSummary(
     /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
     fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"
 }
+
+/**
+ * hz:ad478f92:D3: una [cuenta] que salió de la mesa hacia [destinoId] sin que el SERVIDOR lo confirme. [actualizando] = ya subió o
+ * se rechazó y falta el plano que lo diga.
+ */
+data class CuentaSaliendo(
+    val cuenta: OpenCheckSummary,
+    val destinoId: String,
+    val destinoNumero: String,
+    val actualizando: Boolean = false,
+)
 
 /** hz:d9cc7052:D2: espejo de `openOrders[].saldo` del SERVIDOR; los mismos números que la tarjeta de «Ver cuenta». Pesos. */
 data class SaldoDeLaCuenta(

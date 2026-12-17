@@ -737,7 +737,7 @@ private fun SectionHeader(text: String) {
     )
 }
 
-private const val MANDADO_SIN_VER = "Lo que ya enviaste de esta mesa está guardado en la terminal. Lo verás aquí al volver la conexión."
+private const val MANDADO_SIN_VER = "Lo que enviaste sin conexión está guardado en la terminal. Lo verás aquí en cuanto suba."
 
 @Composable
 private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean, mandadoSinVer: Boolean = false) {

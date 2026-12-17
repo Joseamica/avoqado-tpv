@@ -164,6 +164,17 @@ class TableSession @Inject constructor() {
     }
 
     /**
+     * hz:1fe59a0f:D2: la MISMA cuenta está en otra mesa según el SERVIDOR (p. ej. rechazó un «Mover mesa» encolado). Como
+     * refrescar la versión, no sube la [epoch]: no es otra cuenta y no debe tumbar un cobro en vuelo. Sólo si la sesión sigue
+     * siendo esa cuenta en [deMesa]; `true` si la cambió.
+     */
+    fun cambiarDeMesa(orderId: String, deMesa: String, aMesa: String, tableNumber: String?): Boolean {
+        val session = _active.value ?: return false
+        if (session.orderId != orderId || session.tableId != deMesa) return false
+        return _active.compareAndSet(session, session.copy(tableId = aMesa, tableNumber = tableNumber, areaName = null))
+    }
+
+    /**
      * Offline-first: el ack de OPEN_TABLE llegó — intercambia el UUID local
      * por el id real del server y la sesión deja de ser provisional. No-op
      * si la sesión activa ya es otra (se cerró o se abrió otra mesa mientras

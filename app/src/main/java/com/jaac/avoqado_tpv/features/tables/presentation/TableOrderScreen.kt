@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
@@ -237,7 +239,17 @@ fun TableOrderScreen(
         // No debería pasar (se llega aquí SOLO tras abrir/ver una mesa), pero
         // si la sesión se limpió por fuera (p.ej. otra pestaña de navegación)
         // salir al plano es más seguro que una pantalla vacía sin salida.
-        LaunchedEffect(Unit) { onNavigateBack() }
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            // hz:1fe59a0f:D1: «Cancelar cuenta» limpia la sesión y salta al plano antes de que el Snackbar alcance a salir; el aviso
+            // («Sin conexión — cancelación guardada; se sincronizará sola») se dice con un Toast, que sigue en el plano. Mismo
+            // recurso que «Cobrar mesa» al saltar al plano (CobroDeMesaEnLaNavegacion).
+            if (viewModel.cancelled.value) {
+                viewModel.notice.value?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                viewModel.consumeNotice()
+            }
+            onNavigateBack()
+        }
         return
     }
 

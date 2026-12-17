@@ -1142,6 +1142,48 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun hz1fe59a0f_D2_mover_encolado_que_el_servidor_rechaza_regresa_el_titulo_a_la_mesa_de_la_cuenta() = runTest {
+        // Sin red el mesero movió de la 1 a la 9 (la sesión ya dice 9); al volver la red el SERVIDOR rechazó el movimiento.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", areaName = "Terraza", orderId = "orden-1"))
+        val rechazado = SyncIntentEntity(
+            id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
+            payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-9"}""", status = SyncIntentEntity.STATUS_REJECTED,
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(rechazado)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        val viewModel = createViewModel()
+        val epoca = tableSession.epoch
+
+        viewModel.loadCheck()
+
+        val session = tableSession.current()!!
+        assertThat(session.tableId).isEqualTo("mesa-1")
+        assertThat(session.tableNumber).isEqualTo("1")
+        assertThat(session.areaName).isNull()
+        assertThat(session.orderId).isEqualTo("orden-1")
+        assertThat(tableSession.epoch).isEqualTo(epoca) // misma cuenta: no tumba un cobro en vuelo
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Mesa 1")
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_mover_encolado_sin_subir_no_regresa_la_mesa_con_la_lectura_vieja() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        val pendiente = SyncIntentEntity(
+            id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
+            payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-9"}""",
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(pendiente)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        val viewModel = createViewModel()
+
+        viewModel.loadCheck()
+
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-9")
+    }
+
+    @Test
     fun moveOrder_rechazado_NO_toca_la_sesion() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))

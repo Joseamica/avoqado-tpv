@@ -571,6 +571,18 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:1fe59a0f:D2: con nada propio sin subir, la mesa que dice el SERVIDOR manda. Si rechazó un «Mover mesa» encolado (destino
+     * ocupado), la sesión se había ido a la mesa destino y el título seguía diciéndola aunque la cuenta siguiera en la de origen.
+     * Si la sesión ya cambió de mesa mientras se leía (un «Mover mesa» en línea), la lectura vieja no la regresa.
+     */
+    private fun seguirLaMesaDelServidor(leida: TableSession.Active, detail: OrderDetail) {
+        val mesa = detail.tableId?.takeIf { it != leida.tableId } ?: return
+        val numero = detail.tableName?.removePrefix("Mesa ")?.takeIf { it.isNotBlank() }
+        if (!tableSession.cambiarDeMesa(leida.orderId, leida.tableId, mesa, numero)) return
+        _notice.value = "La cuenta está en ${numero?.let(::etiquetaDeMesa) ?: "otra mesa"}"
+    }
+
     /** Una lectura de la cuenta, ya en el [carril]. La sesión es la de ahora, no la de cuando se pidió. */
     private suspend fun leerYPintar() {
         val session = tableSession.current() ?: return
@@ -623,6 +635,7 @@ class TableOrderViewModel @Inject constructor(
                     val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
+                    if (pendiente == null) seguirLaMesaDelServidor(session, detail)
                     // Por cuenta y por ronda: en las lecturas de arriba la pantalla pudo pasar a otra cuenta (Codex r6 #6 y #7).
                     pendingCart.yaSubieron(session.orderId, subieron)
                     if (pendiente == null) {

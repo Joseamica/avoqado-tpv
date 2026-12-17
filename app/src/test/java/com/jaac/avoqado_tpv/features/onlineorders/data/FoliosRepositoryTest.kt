@@ -713,4 +713,104 @@ class FoliosRepositoryTest {
     }
 
     // endregion
+
+    // region Permisos 4d-2 (hz:a3cf9914:D28): el PIN del gerente atado al folio y la acción
+
+    private fun noSirve(texto: String) = MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json")
+        .setBody("""{"success":false,"message":"$texto","code":"AUTORIZACION_NO_SIRVE"}""")
+
+    @Test
+    fun `listoEntregadoYCancelarMandanLaAutorizacionSoloSiHay`() = runTest {
+        // Lo que contesta el SERVIDOR (siempre JSON): sin `aplicadoAqui`, cualquier estado es la respuesta de hoy.
+        repeat(4) { server.enqueue(json("""{"success":true,"data":{"status":"READY"}}""")) }
+        repo.listo("v1", "co1").getOrThrow()
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("{}")
+        repo.listo("v1", "co1", autorizacion = "tok-1").getOrThrow()
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("""{"autorizacion":"tok-1"}""")
+        repo.entregado("v1", "co1", autorizacion = "tok-2").getOrThrow()
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("""{"autorizacion":"tok-2"}""")
+        repo.cancelar("v1", "co1", autorizacion = "tok-3").getOrThrow()
+        val cancelar = server.takeRequest()
+        assertThat(cancelar.path).isEqualTo("/api/v1/tpv/venues/v1/online-orders/co1/cancel")
+        assertThat(cancelar.body.readUtf8()).isEqualTo("""{"autorizacion":"tok-3"}""")
+    }
+
+    @Test
+    fun `autorizacionQueNoSirveTraeElTextoDelServidor`() = runTest {
+        server.enqueue(noSirve("La autorización ya no sirve para este pedido. Pide el PIN otra vez."))
+        val e = repo.listo("v1", "co1", autorizacion = "tok").exceptionOrNull() as BackendHttpException
+        assertThat(e.statusCode).isEqualTo(403)
+        assertThat(e.errorCode).isEqualTo("AUTORIZACION_NO_SIRVE")
+        assertThat(e.message).isEqualTo("La autorización ya no sirve para este pedido. Pide el PIN otra vez.")
+    }
+
+    @Test
+    fun `yaLlegoYCancelarPedidoConPin`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+        server.enqueue(noSirve("El gerente que autorizó ya no puede autorizar esto. Pide el PIN a otro."))
+        server.enqueue(yaLlegoJson("""{"outcome":"CANCELADO"}"""))
+        server.enqueue(noSirve("La autorización ya no sirve para este pedido. Pide el PIN otra vez."))
+
+        assertThat(repo.yaLlego("v1", "g1", "90.00", listOf("PUNTOS"), autorizacion = "tok-y")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7"))
+        assertThat(server.takeRequest().body.readUtf8())
+            .isEqualTo("""{"totalAceptado":"90.00","quitarBeneficios":["PUNTOS"],"autorizacion":"tok-y"}""")
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok-y"))
+            .isEqualTo(ResultadoYaLlego.NoSirveElPin("El gerente que autorizó ya no puede autorizar esto. Pide el PIN a otro."))
+        server.takeRequest()
+        assertThat(repo.cancelarGuardado("v1", "g1", autorizacion = "tok-c")).isEqualTo(ResultadoCancelarGuardado.CANCELADO)
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("""{"autorizacion":"tok-c"}""")
+        // Codex código r1 #5: el texto del SERVIDOR llega a la cajera (p. ej. «Pide el PIN a otro»), no uno genérico.
+        assertThat(repo.cancelarGuardado("v1", "g1", autorizacion = "tok-c"))
+            .isEqualTo(ResultadoCancelarGuardado.NoSirveElPin("La autorización ya no sirve para este pedido. Pide el PIN otra vez."))
+    }
+
+    /** Codex código r1 #1: con el PIN de un gerente, el SERVIDOR dice si ESTA sesión puede cobrar; sin el campo, no se sabe (null). */
+    @Test
+    fun `yaLlegoLeePuedeCobrar`() = runTest {
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":false,"puedeCobrar":false}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"YA_LLEGO","orderId":"o1","folio":"W4K7","estadoFolio":"POR_PAGAR","puedeCobrar":true}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"OK","orderId":"o1","folio":"W4K7"}"""))
+
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "t")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false))
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "t")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = null))
+    }
+
+    /**
+     * Codex código r1 #2: el reenvío con el MISMO PIN que ya se había aplicado (`aplicadoAqui`) con el folio en OTRO estado (otra caja
+     * lo entregó o lo canceló después) no es «hecho»: es que ya cambió. Con el estado de la acción, sí.
+     */
+    @Test
+    fun `reenvioAplicadoConElFolioEnOtroEstadoEsYaCambio`() = runTest {
+        server.enqueue(json("""{"success":true,"data":{"status":"COMPLETED","aplicadoAqui":true}}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"READY","aplicadoAqui":true}}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"READY"}}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"COMPLETED","aplicadoAqui":true}}"""))
+
+        val cambio = repo.listo("v1", "co1", autorizacion = "tok").exceptionOrNull() as PedidoYaCambio
+        assertThat(cambio.estado).isEqualTo("COMPLETED")
+        assertThat(repo.listo("v1", "co1", autorizacion = "tok").isSuccess).isTrue()
+        assertThat(repo.listo("v1", "co1").isSuccess).isTrue()
+        assertThat(repo.cancelar("v1", "co1", autorizacion = "tok").exceptionOrNull()).isInstanceOf(PedidoYaCambio::class.java)
+    }
+
+    /** Codex plan r3 (contrato): el reenvío con el mismo PIN contesta OK + aplicadoAqui con el estado de HOY del folio; manda estadoFolio. */
+    @Test
+    fun `yaLlegoReenviadoConElMismoPinDecidePorEstadoFolio`() = runTest {
+        fun reenvio(estado: String, pagado: Boolean) = yaLlegoJson(
+            """{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":$pagado,"estadoFolio":"$estado","aplicadoAqui":true}""",
+        )
+        server.enqueue(reenvio("POR_PAGAR", false))
+        server.enqueue(reenvio("POR_ENTREGAR", true))
+        server.enqueue(reenvio("ENTREGADO", true))
+        server.enqueue(reenvio("CANCELADO", false))
+
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.Cobrar("o1", "W4K7"))
+        // Nunca «no hay nada por cobrar» (enCero): otra caja lo cobró.
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false))
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.YaEntregado)
+        assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.SeCancelo)
+    }
+
+    // endregion
 }

@@ -1386,6 +1386,32 @@ class TableOrderViewModelTest {
         assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-4")
     }
 
+    /** Codex B r1 H4: el movimiento sube mientras viaja la lista de mesas; la lista es de antes y la cola ya no lo trae. */
+    @Test
+    fun mover_mesa_no_ofrece_la_destino_de_un_movimiento_que_subio_mientras_viajaba_la_lista_hz_ad478f92_D3() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-5", orderId = "orden-5"))
+        coEvery { repository.getOrder(venueId, "orden-5") } returns Result.success(OrderDetail(id = "orden-5"))
+        coEvery { syncOutbox.porSubir(venueId) } returns listOf(
+            SyncIntentEntity(id = "m", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-2"}"""),
+        )
+        coEvery { repository.getTables(venueId) } coAnswers {
+            // El SERVIDOR acepta el movimiento justo después de armar esta lista.
+            coEvery { syncOutbox.porSubir(venueId) } returns emptyList()
+            Result.success(
+                listOf(
+                    DiningTable(id = "mesa-1", number = "1", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "orden-1"))),
+                    DiningTable(id = "mesa-2", number = "2"),
+                    DiningTable(id = "mesa-4", number = "4"),
+                ),
+            )
+        }
+        val viewModel = createViewModel()
+
+        viewModel.loadAvailableTargetTables()
+
+        assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-4")
+    }
+
     /**
      * 🔴 El defecto reportado en hardware: sin red, [MoveTableSheet] pintaba
      * "No hay mesas libres en este momento" — un hecho plausible pero FALSO

@@ -1075,11 +1075,12 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoadingTargetTables.value = true
             _targetTablesUnavailable.value = false
+            // hz:ad478f92:D3: con lo que esta terminal tiene sin subir, igual que el plano: no ofrece la mesa de donde salió una cuenta
+            // que el SERVIDOR no ha confirmado, ni la que se abrió sin red. La cola se lee ANTES de pedir las mesas (Codex B r1 H4).
+            val conLaCola = saldoDeMesaSinRed.conLaCola(vId)
             repository.getTables(vId).fold(
                 onSuccess = { delServidor ->
-                    // hz:ad478f92:D3: con lo que esta terminal tiene sin subir, igual que el plano: no ofrece la mesa de donde
-                    // salió una cuenta que el SERVIDOR no ha confirmado, ni la que se abrió sin red.
-                    val tables = saldoDeMesaSinRed.conLaCola(vId, delServidor)
+                    val tables = conLaCola(delServidor)
                     _availableTargetTables.value = tables.filter { it.isAvailable && it.id != currentTableId }
                     _isLoadingTargetTables.value = false
                 },

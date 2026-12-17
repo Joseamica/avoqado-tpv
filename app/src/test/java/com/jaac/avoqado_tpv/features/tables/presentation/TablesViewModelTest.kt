@@ -1871,6 +1871,58 @@ class TablesViewModelTest {
         }
     }
 
+    /** Codex B r1 H1: de la 1 a la 2 y luego a la 3; sube el primero y el segundo sigue en la cola. En el SERVIDOR la cuenta está en la 2. */
+    @Test
+    fun D3_sube_el_primero_de_dos_movimientos_y_la_intermedia_sigue_esperando() = runTest {
+        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(table().copy(status = "OCCUPIED", openOrders = listOf(cuenta)), table(id = "t2", number = "2"), table(id = "t3", number = "3")),
+        )
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t2", "t3")))
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        coEvery { saldoDeMesaSinRed.trasladosSinSubir(venueId) } returns listOf(Traslado("orden-1", listOf("t3")))
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        cambiosDeLaCola.emit(Unit)
+        vm.uiState.value.tables.let { (m1, m2, m3) ->
+            assertThat(m1.isAvailable).isFalse()
+            assertThat(m2.isAvailable).isFalse()
+            assertThat(m2.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 3…")
+            assertThat(m3.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+
+        // Un plano pedido después dice dónde quedó (la 2) y la 1 se libera; la 2 sigue esperando el segundo.
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(table(), table(id = "t2", number = "2").copy(openOrders = listOf(cuenta)), table(id = "t3", number = "3")),
+        )
+        vm.refresh()
+        vm.uiState.value.tables.let { (m1, m2, m3) ->
+            assertThat(m1.isAvailable).isTrue()
+            assertThat(m2.avisoDeTraslado()).isEqualTo("Moviéndose a Mesa 3…")
+            assertThat(m3.primaryCheck!!.id).isEqualTo("orden-1")
+        }
+    }
+
+    /** Codex B r1 H3: la mesa que se acaba de abrir con red se ve ocupada al momento, también si el mesero ya entró a otra cuenta. */
+    @Test
+    fun D3_abierta_con_red_se_ve_ocupada_al_momento_aunque_el_mesero_ya_este_en_otra_cuenta() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(), table(id = "t2", number = "2")))
+        val respuesta = CompletableDeferred<Result<TablesRepository.TableOpenOutcome>>()
+        coEvery { repository.openTable(venueId, "t1", 2) } coAnswers { respuesta.await() }
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        vm.openTableAndOrder(vm.uiState.value.tables[0], covers = 2) {}
+        tableSession.start(TableSession.Active(tableId = "t2", orderId = "orden-7"))
+        respuesta.complete(Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-1", orderNumber = "ORD-1", version = 1, isProvisional = false)))
+
+        assertThat(vm.uiState.value.tables[0].isAvailable).isFalse()
+        assertThat(vm.uiState.value.tables[0].primaryCheck!!.id).isEqualTo("orden-1")
+    }
+
     @Test
     fun D3_desde_la_mesa_vieja_se_llega_a_la_misma_cuenta_en_la_nueva() = runTest {
         val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1", version = 4)

@@ -96,7 +96,10 @@ internal fun List<DiningTable>.conAbiertasConRed(abiertas: List<Pair<String, Ope
  * hz:ad478f92:D3: una cuenta que esta terminal movió de mesa y el SERVIDOR no ha confirmado. [hacia] = las mesas a las que se movió,
  * en orden: la última es donde se ve. [actualizando] = ya subió o se rechazó, y falta el plano que lo diga.
  */
-data class Traslado(val cuenta: String, val hacia: List<String>, val actualizando: Boolean = false)
+data class Traslado(val cuenta: String, val hacia: List<String>, val actualizando: Boolean = false, val local: String? = null) {
+    /** La misma cuenta antes y después de que suba su apertura sin red ([local] = su id local, si ya tiene el real). */
+    val clave: String get() = local ?: cuenta
+}
 
 /**
  * hz:ad478f92:D3: los movimientos de mesa de la cola ([filas] = PENDING, en orden), uno por cuenta. Una que se abrió sin red va por su
@@ -105,9 +108,10 @@ data class Traslado(val cuenta: String, val hacia: List<String>, val actualizand
 internal fun trasladosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String, String> = emptyMap()): List<Traslado> =
     filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }.mapNotNull { fila ->
         val datos = leer(fila.payloadJson) ?: return@mapNotNull null
-        val cuenta = datos.texto("orderId") ?: datos.texto("localOrderId")?.let { idReal[it] ?: it } ?: return@mapNotNull null
-        cuenta to (datos.texto("targetTableId") ?: return@mapNotNull null)
-    }.groupBy({ it.first }, { it.second }).map { (cuenta, hacia) -> Traslado(cuenta, hacia) }
+        val local = datos.texto("localOrderId")
+        val cuenta = datos.texto("orderId") ?: local?.let { idReal[it] ?: it } ?: return@mapNotNull null
+        Traslado(cuenta, listOf(datos.texto("targetTableId") ?: return@mapNotNull null), local = local?.takeIf { idReal[it] == cuenta })
+    }.groupBy { it.cuenta }.map { (cuenta, ts) -> Traslado(cuenta, ts.flatMap { it.hacia }, local = ts.firstNotNullOfOrNull { it.local }) }
 
 /**
  * hz:ad478f92:D3: cada cuenta de [traslados] se ve en su última mesa, y la mesa de donde salió (la que dice el plano: así no importa
@@ -118,9 +122,14 @@ internal fun trasladosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String
 internal fun List<DiningTable>.conTraslados(traslados: List<Traslado>): List<DiningTable> {
     val mesas = associateBy { it.id }
     val donde = flatMap { mesa -> mesa.openOrders.map { it.id to (mesa.id to it) } }.toMap()
-    // cuenta → (lo que se mueve, a dónde, qué mesas esperan)
-    val van = traslados.mapNotNull { t ->
-        val (origen, cuenta) = donde[t.cuenta] ?: return@mapNotNull null
+    // Una por cuenta (Codex B r1 H1): [traslados] va de lo más viejo (lo que espera plano) a lo que sigue en la cola; manda el último destino.
+    val porCuenta = traslados.groupBy { it.clave }.values.map { ts ->
+        ts.last().copy(hacia = ts.flatMap { it.hacia }, actualizando = ts.all { it.actualizando }, local = ts.firstNotNullOfOrNull { it.local })
+    }
+    // cuenta → (lo que se mueve, a dónde, qué mesas esperan). La cuenta se busca también por su id local: si su apertura subió entre
+    // dos lecturas de la cola, el plano la trae con el local y el traslado ya con el real (Codex B r1 H2).
+    val van = porCuenta.mapNotNull { t ->
+        val (origen, cuenta) = donde[t.cuenta] ?: t.local?.let { donde[it] } ?: return@mapNotNull null
         val destino = t.hacia.lastOrNull()?.takeIf { it in mesas } ?: return@mapNotNull null
         val esperan = (listOf(origen) + t.hacia.dropLast(1)).filter { it != destino && it in mesas }.distinct()
         if (destino == origen && esperan.isEmpty()) return@mapNotNull null

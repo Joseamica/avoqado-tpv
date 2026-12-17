@@ -354,8 +354,11 @@ private fun CuentaTrasladada(saliendo: CuentaSaliendo, onVer: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.height(Spacing.Space3))
-    Button(onClick = onVer, modifier = Modifier.fillMaxWidth()) {
-        Text("Ver cuenta en $destino")
+    // Ya subió o se rechazó: hasta que llegue el plano no se sabe en cuál de las dos está (Codex B r1 H5).
+    if (!saliendo.actualizando) {
+        Button(onClick = onVer, modifier = Modifier.fillMaxWidth()) {
+            Text("Ver cuenta en $destino")
+        }
     }
     Spacer(Modifier.height(Spacing.Space4))
 }

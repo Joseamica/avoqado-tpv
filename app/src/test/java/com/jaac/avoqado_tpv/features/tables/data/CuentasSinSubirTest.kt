@@ -112,7 +112,7 @@ class CuentasSinSubirTest {
             Traslado("local-1", listOf("m5")),
         ).inOrder()
         // La que se abrió sin red y ya subió: su id real viene de la apertura confirmada.
-        assertThat(trasladosSinSubir(filas, idReal = mapOf("local-1" to "orden-9")).last()).isEqualTo(Traslado("orden-9", listOf("m5")))
+        assertThat(trasladosSinSubir(filas, idReal = mapOf("local-1" to "orden-9")).last()).isEqualTo(Traslado("orden-9", listOf("m5"), local = "local-1"))
     }
 
     private val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
@@ -150,6 +150,32 @@ class CuentasSinSubirTest {
         assertThat(regreso[0].primaryCheck?.id).isEqualTo("orden-1")
         assertThat(regreso[0].enTraslado).isFalse()
         assertThat(regreso[1].saliendo!!.single().destinoId).isEqualTo("m1")
+    }
+
+    @Test
+    fun la_apertura_sube_entre_dos_lecturas_y_el_traslado_ya_trae_el_id_real_se_pinta_igual_codex_b_r1_H2() {
+        // La cuenta abierta sin red se leyó con su id local; su traslado, un instante después, ya con el real: es la misma cuenta.
+        val abierta = OpenCheckSummary(id = "local-1", sinSubir = true)
+        val plano = listOf(DiningTable(id = "m1", number = "1", openOrders = listOf(abierta)), DiningTable(id = "m2", number = "2"))
+        val filas = listOf(mover("""{"localOrderId":"local-1","targetTableId":"m2"}"""))
+
+        val (m1, m2) = plano.conTraslados(trasladosSinSubir(filas, idReal = mapOf("local-1" to "orden-9")))
+
+        assertThat(m2.primaryCheck?.id).isEqualTo("local-1")
+        assertThat(m1.isAvailable).isFalse()
+        assertThat(m1.saliendo!!.single().destinoId).isEqualTo("m2")
+    }
+
+    @Test
+    fun lo_que_espera_plano_y_lo_que_sigue_en_la_cola_de_la_misma_cuenta_se_juntan_codex_b_r1_H1() {
+        // De la 1 a la 2 (ya subió: espera plano) y de ahí a la 4 (en la cola): la 1 y la 2 esperan, la cuenta se ve UNA vez, en la 4.
+        val movido = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2"), actualizando = true), Traslado("orden-1", listOf("m4"))))
+
+        assertThat(movido.flatMap { it.openOrders }.count { it.id == "orden-1" }).isEqualTo(1)
+        assertThat(movido[3].primaryCheck?.id).isEqualTo("orden-1")
+        assertThat(movido[0].saliendo!!.single()).isEqualTo(CuentaSaliendo(cuenta, destinoId = "m4", destinoNumero = "4"))
+        assertThat(movido[1].saliendo!!.single()).isEqualTo(CuentaSaliendo(cuenta, destinoId = "m4", destinoNumero = "4"))
+        assertThat(movido[1].isAvailable).isFalse()
     }
 
     @Test

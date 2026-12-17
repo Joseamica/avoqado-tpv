@@ -323,14 +323,17 @@ class TablesViewModel @Inject constructor(
     private fun pintarConTraslados(planoBase: List<DiningTable>, cola: List<Traslado>?): List<DiningTable> {
         val base = planoBase.conAbiertasConRed(abiertasConRed.values.map { (mesa, cuenta, _) -> mesa to cuenta })
         val pendientes = cola ?: trasladosPintados
-        val ids = pendientes.map { it.cuenta }.toSet()
-        val salieron = trasladosPintados.filter { it.cuenta !in ids }
-        enEspera = enEspera + salieron.associate { it.cuenta to (it.copy(actualizando = true) to cargasDelPlano) } - ids
+        val ahora = pendientes.associateBy { it.clave }
+        // Salió un movimiento de la cola (subió o se rechazó), aunque a esa cuenta le quede otro: sus mesas esperan plano (Codex B r1 H1).
+        val salieron = trasladosPintados.filter { antes -> ahora[antes.clave]?.hacia?.take(antes.hacia.size) != antes.hacia }
+        enEspera = enEspera + salieron.associate { t ->
+            t.clave to (t.copy(hacia = enEspera[t.clave]?.first?.hacia.orEmpty() + t.hacia, actualizando = true) to cargasDelPlano)
+        }
         trasladosPintados = pendientes
         sinTraslados = base
         // Lo note el aviso de la cola o una carga del plano, se pide el plano que diga cómo quedó.
         if (salieron.isNotEmpty()) loadTables(silent = true)
-        return base.conTraslados(pendientes + enEspera.values.map { it.first })
+        return base.conTraslados(enEspera.values.map { it.first } + pendientes)
     }
 
     /** hz:403fe421:D5: pone al día, sobre el último plano (sin traslados, hz:ad478f92:D3), las cuentas que esta terminal abrió sin red. */
@@ -680,6 +683,13 @@ class TablesViewModel @Inject constructor(
             _openTableError.value = null
             tablesRepository.openTable(venueId, table.id, covers).fold(
                 onSuccess = { outcome ->
+                    if (!outcome.isProvisional) {
+                        // hz:ad478f92:D3: el plano que se ve es de antes de abrirla; si al volver no hay red, que no salga libre. Desde
+                        // ya, sin esperar otro plano, y aunque el mesero ya esté en otra cuenta: ésta ya existe (Codex B r1 H3).
+                        val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
+                        abiertasConRed = abiertasConRed + (outcome.orderId to Triple(table.id, cuenta, cargasDelPlano))
+                        pintando.withLock { _uiState.update { it.copy(tables = pintarConTraslados(sinTraslados, null)) } }
+                    }
                     if (tableSession.epoch != epocaAlTocar) {
                         _isOpeningTable.value = false
                         return@fold
@@ -702,9 +712,6 @@ class TablesViewModel @Inject constructor(
                                 version = outcome.version,
                             ),
                         )
-                        // hz:ad478f92:D3: el plano que se ve es de antes de abrirla; si al volver no hay red, que no salga libre.
-                        val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
-                        abiertasConRed = abiertasConRed + (outcome.orderId to Triple(table.id, cuenta, cargasDelPlano))
                     }
                     _isOpeningTable.value = false
                     onReady()

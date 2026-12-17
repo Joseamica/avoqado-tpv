@@ -434,10 +434,14 @@ class SaldoDeMesaSinRed @Inject constructor(
         }
     }
 
-    /** ¿Hay una ronda de la cuenta [orderId] en la cola? Tras reiniciar la app ya no se puede listar, pero se dice (Codex r11 #3, r12 #3). */
-    suspend fun rondaSinSubir(venueId: String, orderId: String, otrosIds: List<String>): Boolean =
+    /**
+     * ¿Hay una ronda de la cuenta [orderId] en la cola? Tras reiniciar la app ya no se puede listar, pero se dice (Codex r11 #3, r12 #3).
+     * Si la apertura de [mesa] sigue sin acuse, la ronda va a su nombre (r13): ver [pendienteDeSubir].
+     */
+    suspend fun rondaSinSubir(venueId: String, orderId: String, otrosIds: List<String>, mesa: String, abiertaEn: String?): Boolean =
         vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
-            .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
+            .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING } ||
+            faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
 
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =

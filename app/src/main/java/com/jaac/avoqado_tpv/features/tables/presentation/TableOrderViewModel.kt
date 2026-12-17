@@ -717,7 +717,9 @@ class TableOrderViewModel @Inject constructor(
     }
 
     private suspend fun hayRondaSinSubir(venueId: String, session: TableSession.Active): Boolean = try {
-        saldoDeMesaSinRed.rondaSinSubir(venueId, session.orderId, listOfNotNull(session.localOrderId))
+        saldoDeMesaSinRed.rondaSinSubir(
+            venueId, session.orderId, listOfNotNull(session.localOrderId), session.tableId, _check.value?.clientCreatedAt,
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

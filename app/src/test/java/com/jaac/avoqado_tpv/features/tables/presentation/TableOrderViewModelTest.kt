@@ -2609,12 +2609,25 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun D6_tras_reiniciar_sin_el_acuse_de_la_apertura_la_cuenta_tambien_lo_dice() = runTest {
+        // Codex r13: el folio ya existe, pero la ronda sigue a nombre de la apertura local.
+        val ronda = rondaSinSubir("local-1")
+        val apertura = ronda.single().copy(
+            id = "apertura", seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""",
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "localOrderId") } returns listOf(apertura) + ronda
+        assertThat(mesaConDosCafes().rondaSinSubir.value).isTrue()
+    }
+
+    @Test
     fun D6_si_la_apertura_se_confirma_al_revisar_la_cola_el_abono_de_esa_mesa_tambien_espera() = runTest {
         // Codex r12 #1: el abono va a nombre de la apertura local; su folio se conoce justo después de leer la cola.
-        coEvery { syncOutbox.porSubir(venueId) } coAnswers {
-            coEvery { syncOutbox.aperturasConfirmadasConResultado(venueId, "orden-1") } returns listOf(
-                rondaSinSubir("local-1").single().copy(type = SyncIntentTypes.OPEN_TABLE, resultJson = """{"orderId":"orden-1"}"""),
-            )
+        var confirmada = false
+        val apertura = rondaSinSubir("local-1", SyncIntentEntity.STATUS_ACKED).single()
+            .copy(type = SyncIntentTypes.OPEN_TABLE, resultJson = """{"orderId":"orden-1"}""")
+        coEvery { syncOutbox.aperturasConfirmadasConResultado(venueId, "orden-1") } answers { if (confirmada) listOf(apertura) else emptyList() }
+        coEvery { syncOutbox.porSubir(venueId) } answers {
+            confirmada = true
             rondaSinSubir("local-1").map { it.copy(type = SyncIntentTypes.PAY_CASH) }
         }
         coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))

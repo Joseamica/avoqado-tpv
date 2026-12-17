@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import java.math.BigDecimal
@@ -31,8 +32,8 @@ internal fun cuentasSinSubir(
         // Con un abono el SERVIDOR rechaza la cancelación: la mesa sigue ocupada (Codex r1 #4).
         val cancelada = SyncIntentTypes.CANCEL_ORDER in tipos && SyncIntentTypes.PAY_CASH !in tipos
         if (cancelada || SyncIntentTypes.CLEAR_TABLE in tipos) return@mapNotNull null
-        val mesa = suyas.lastOrNull { (fila, _) -> fila.type == SyncIntentTypes.MOVE_ORDER }?.second?.texto("targetTableId")
-            ?: datos.texto("tableId") ?: return@mapNotNull null
+        // En la mesa donde se abrió: si se movió, la pinta [conTraslados] (hz:ad478f92:D3), que también cuida la mesa de donde salió.
+        val mesa = datos.texto("tableId") ?: return@mapNotNull null
         val saldo = saldoDeCuentaProvisional(id, filas, rondasDe(id)) as? SaldoSinRed.Conocido
         if (saldo != null && saldo.cobrado.signum() > 0 && saldo.porPagar.signum() == 0) return@mapNotNull null
         CuentaSinSubir(
@@ -61,7 +62,6 @@ internal fun cuentasSinSubir(
 internal fun List<DiningTable>.conCuentasSinSubir(
     cuentas: List<CuentaSinSubir>,
     confirmadas: Map<String, AperturaConfirmada> = emptyMap(),
-    movidas: Map<String, String> = emptyMap(),
 ): List<DiningTable> {
     val porMesa = cuentas.groupBy({ it.tableId }, { it.cuenta })
     // Si el plano ya la trae, manda dónde la puso: la pudieron mover de mesa (Codex r9 #3).
@@ -76,45 +76,60 @@ internal fun List<DiningTable>.conCuentasSinSubir(
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })
-    }.conMovidasSinSubir(movidas)
-}
-
-/**
- * hz:ad478f92:D3: las cuentas con folio que esta terminal movió sin red y no han subido ([movidas]: cuenta → mesa destino) se pintan
- * ya en la mesa destino, y la de origen queda libre si no le queda otra. Sólo una cuenta que el plano trae y a una mesa que el plano
- * trae: no se inventa ninguna. Al subir (o rechazarse) el movimiento, el plano del SERVIDOR vuelve a mandar.
- */
-private fun List<DiningTable>.conMovidasSinSubir(movidas: Map<String, String>): List<DiningTable> {
-    if (movidas.isEmpty()) return this
-    val mesas = map { it.id }.toSet()
-    val van = flatMap { mesa ->
-        mesa.openOrders.filter { !it.sinSubir && movidas[it.id].let { destino -> destino != null && destino != mesa.id && destino in mesas } }
-    }.associateBy { it.id }
-    if (van.isEmpty()) return this
-    return map { mesa ->
-        val quedan = mesa.openOrders.filter { it.id !in van }
-        val llegan = van.values.filter { movidas[it.id] == mesa.id }
-        if (quedan.size == mesa.openOrders.size && llegan.isEmpty()) return@map mesa
-        mesa.copy(openOrders = quedan + llegan, currentOrder = mesa.currentOrder?.takeIf { it.id !in van })
     }
 }
 
 /**
- * hz:ad478f92:D3: a qué mesa va cada cuenta con folio del SERVIDOR que esta terminal movió sin red ([filas] = la cola PENDING, en
- * orden): cuenta → mesa destino, y el último movimiento manda. Las que se abrieron sin red las mueve [cuentasSinSubir]; si su
- * apertura ya subió, su id real viene en [idReal] (id local → id del SERVIDOR).
+ * hz:ad478f92:D3: una cuenta que esta terminal movió de mesa y el SERVIDOR no ha confirmado. [hacia] = las mesas a las que se movió,
+ * en orden: la última es donde se ve. [actualizando] = ya subió o se rechazó, y falta el plano que lo diga.
  */
-internal fun movimientosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String, String> = emptyMap()): Map<String, String> =
+data class Traslado(val cuenta: String, val hacia: List<String>, val actualizando: Boolean = false)
+
+/**
+ * hz:ad478f92:D3: los movimientos de mesa de la cola ([filas] = PENDING, en orden), uno por cuenta. Una que se abrió sin red va por su
+ * id local, o por el real si su apertura ya subió ([idReal]: id local → id del SERVIDOR).
+ */
+internal fun trasladosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String, String> = emptyMap()): List<Traslado> =
     filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }.mapNotNull { fila ->
         val datos = leer(fila.payloadJson) ?: return@mapNotNull null
-        val cuenta = datos.texto("orderId") ?: datos.texto("localOrderId")?.let(idReal::get) ?: return@mapNotNull null
-        val destino = datos.texto("targetTableId") ?: return@mapNotNull null
-        cuenta to destino
-    }.toMap()
+        val cuenta = datos.texto("orderId") ?: datos.texto("localOrderId")?.let { idReal[it] ?: it } ?: return@mapNotNull null
+        cuenta to (datos.texto("targetTableId") ?: return@mapNotNull null)
+    }.groupBy({ it.first }, { it.second }).map { (cuenta, hacia) -> Traslado(cuenta, hacia) }
 
-/** hz:ad478f92:D3 (Codex r1 #1): ¿la cola ([filas], PENDING) tiene un movimiento que saca una cuenta de [tableId]? */
-internal fun salioDeLaMesaSinSubir(filas: List<SyncIntentEntity>, tableId: String): Boolean =
-    filas.any { it.type == SyncIntentTypes.MOVE_ORDER && leer(it.payloadJson)?.texto("fromTableId") == tableId }
+/**
+ * hz:ad478f92:D3: cada cuenta de [traslados] se ve en su última mesa, y la mesa de donde salió (la que dice el plano: así no importa
+ * qué creía la pantalla) y las intermedias quedan ocupadas con [DiningTable.saliendo] hasta que el SERVIDOR lo confirme: si se
+ * rechaza, la cuenta sigue ahí, y abrir otra en esa mesa mezclaba dos grupos (Codex Astra). Se calcula siempre sobre el plano sin
+ * traslados. Sólo una cuenta que el plano trae y a una mesa que el plano trae: no se inventa ninguna.
+ */
+internal fun List<DiningTable>.conTraslados(traslados: List<Traslado>): List<DiningTable> {
+    val mesas = associateBy { it.id }
+    val donde = flatMap { mesa -> mesa.openOrders.map { it.id to (mesa.id to it) } }.toMap()
+    // cuenta → (lo que se mueve, a dónde, qué mesas esperan)
+    val van = traslados.mapNotNull { t ->
+        val (origen, cuenta) = donde[t.cuenta] ?: return@mapNotNull null
+        val destino = t.hacia.lastOrNull()?.takeIf { it in mesas } ?: return@mapNotNull null
+        val esperan = (listOf(origen) + t.hacia.dropLast(1)).filter { it != destino && it in mesas }.distinct()
+        if (destino == origen && esperan.isEmpty()) return@mapNotNull null
+        Triple(t, cuenta, destino) to esperan
+    }
+    if (van.isEmpty()) return this
+    val ids = van.map { (mueve, _) -> mueve.second.id }.toSet()
+    return map { mesa ->
+        val llegan = van.filter { (mueve, _) -> mueve.third == mesa.id }.map { (mueve, _) -> mueve.second }
+        val salen = van.filter { (_, esperan) -> mesa.id in esperan }.map { (mueve, _) ->
+            val (t, cuenta, destino) = mueve
+            CuentaSaliendo(cuenta, destinoId = destino, destinoNumero = mesas.getValue(destino).number, actualizando = t.actualizando)
+        }
+        val quedan = mesa.openOrders.filter { it.id !in ids }
+        if (llegan.isEmpty() && salen.isEmpty() && quedan.size == mesa.openOrders.size) return@map mesa
+        mesa.copy(
+            openOrders = quedan + llegan,
+            currentOrder = mesa.currentOrder?.takeIf { it.id !in ids },
+            saliendo = salen.takeIf { it.isNotEmpty() },
+        )
+    }
+}
 
 private fun leer(json: String): JsonObject? = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
 

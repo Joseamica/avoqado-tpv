@@ -290,11 +290,6 @@ class TablesRepository @Inject constructor(
      *   o throwable desconocido: se propaga tal cual, nunca se abre offline.
      */
     suspend fun openTable(venueId: String, tableId: String, covers: Int): Result<TableOpenOutcome> {
-        // hz:ad478f92:D3 (Codex r1 #1): una cuenta de esta mesa se movió y el movimiento no ha subido. Abrirla en línea, o por la cola
-        // sin marca, podía caer en esa cuenta (si el movimiento se rechaza o todavía no llega): va por la cola, DETRÁS del movimiento,
-        // como visita nueva, que el SERVIDOR nunca mete en otra cuenta de la mesa (D8, igual que ANDROID).
-        if (salioUnaCuentaDeLaMesa(venueId, tableId)) return Result.success(abrirPorLaCola(venueId, tableId, covers, visitaNueva = true))
-
         val onlineResult = try {
             api.openTable(venueId, tableId, OpenTableRequest(covers)).toOpenedOrderResult()
         } catch (e: CancellationException) {
@@ -314,33 +309,20 @@ class TablesRepository @Inject constructor(
         }
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
-            is TablesSyncOutcome.Retryable -> Result.success(abrirPorLaCola(venueId, tableId, covers, visitaNueva = false))
+            is TablesSyncOutcome.Retryable -> {
+                val localOrderId = UUID.randomUUID().toString()
+                val payload = JsonObject().apply {
+                    addProperty("tableId", tableId)
+                    addProperty("covers", covers)
+                    addProperty("localOrderId", localOrderId)
+                }
+                syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
+                Timber.i("📤 [Tables] Sin conexión — OPEN_TABLE encolado (venue=%s, table=%s)", venueId, tableId)
+                Result.success(TableOpenOutcome(orderId = localOrderId, orderNumber = null, version = 1, isProvisional = true))
+            }
 
             else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("openTable sin causa"))
         }
-    }
-
-    private suspend fun abrirPorLaCola(venueId: String, tableId: String, covers: Int, visitaNueva: Boolean): TableOpenOutcome {
-        val localOrderId = UUID.randomUUID().toString()
-        val payload = JsonObject().apply {
-            addProperty("tableId", tableId)
-            addProperty("covers", covers)
-            addProperty("localOrderId", localOrderId)
-            if (visitaNueva) addProperty("visitaNueva", true)
-        }
-        syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
-        Timber.i("📤 [Tables] OPEN_TABLE encolado (venue=%s, table=%s, visitaNueva=%s)", venueId, tableId, visitaNueva)
-        return TableOpenOutcome(orderId = localOrderId, orderNumber = null, version = 1, isProvisional = true)
-    }
-
-    /** hz:ad478f92:D3: ver [salioDeLaMesaSinSubir]. Si la cola no se puede leer, se abre como siempre. */
-    private suspend fun salioUnaCuentaDeLaMesa(venueId: String, tableId: String): Boolean = try {
-        salioDeLaMesaSinSubir(syncOutbox.porSubir(venueId), tableId)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola antes de abrir la mesa %s", tableId)
-        false
     }
 
     private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse>.toOpenedOrderResult(): Result<OpenedOrder> {
@@ -1165,19 +1147,11 @@ class TablesRepository @Inject constructor(
      * `sync/intents` (no solo la de `PAY_CASH`) hace que reproducir el mismo
      * intent nunca mueva la cuenta dos veces.
      */
-    suspend fun moveOrder(
-        venueId: String,
-        orderId: String,
-        isProvisional: Boolean,
-        targetTableId: String,
-        fromTableId: String? = null,
-    ): Result<MoveOutcome> {
+    suspend fun moveOrder(venueId: String, orderId: String, isProvisional: Boolean, targetTableId: String): Result<MoveOutcome> {
         val intentId = UUID.randomUUID().toString()
         val payload = JsonObject().apply {
             if (isProvisional) addProperty("localOrderId", orderId) else addProperty("orderId", orderId)
             addProperty("targetTableId", targetTableId)
-            // hz:ad478f92:D3: de qué mesa sale, sólo para esta terminal ([openTable]); el SERVIDOR no lo lee.
-            fromTableId?.let { addProperty("fromTableId", it) }
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, payload, id = intentId)
 

@@ -653,7 +653,7 @@ class TableOrderViewModelTest {
         tableSession.start(TableSession.Active(tableId = "m8", tableNumber = "M8", orderId = "b", version = 3))
         val lectura = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrder(venueId, "b") } coAnswers { lectura.await() }
-        coEvery { repository.moveOrder(venueId, "b", false, "m9", any()) } returns
+        coEvery { repository.moveOrder(venueId, "b", false, "m9") } returns
             Result.success(TablesRepository.MoveOutcome(queued = false, targetTableId = "m9", version = 4))
         val viewModel = createViewModel()
 
@@ -1098,8 +1098,7 @@ class TableOrderViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", orderId = "orden-1", version = 3))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
         val target = DiningTable(id = "mesa-9", number = "9", areaName = "Terraza", status = "AVAILABLE")
-        // hz:ad478f92:D3: el movimiento dice de qué mesa sale (la cola lo usa para abrir esa mesa como visita nueva).
-        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9", "mesa-1") } returns
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } returns
             Result.success(TablesRepository.MoveOutcome(queued = false, targetTableId = "mesa-9", version = 4))
         val viewModel = createViewModel()
 
@@ -1122,7 +1121,7 @@ class TableOrderViewModelTest {
         val viewModel = createViewModel()
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
         val servidor = CompletableDeferred<Unit>()
-        coEvery { repository.moveOrder(venueId, "local-1", true, "mesa-9", any()) } coAnswers {
+        coEvery { repository.moveOrder(venueId, "local-1", true, "mesa-9") } coAnswers {
             servidor.await()
             Result.success(TablesRepository.MoveOutcome(queued = true, targetTableId = "mesa-9", version = null))
         }
@@ -1147,7 +1146,7 @@ class TableOrderViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
         val target = DiningTable(id = "mesa-9", number = "9", status = "AVAILABLE")
-        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9", any()) } returns
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } returns
             Result.failure(TablesRepository.MoveOrderRejectedException("La mesa 9 ya tiene una cuenta abierta", "BUSINESS_RULE"))
         val viewModel = createViewModel()
 
@@ -1361,6 +1360,30 @@ class TableOrderViewModelTest {
 
         assertThat(viewModel.availableTargetTables.value).hasSize(1)
         assertThat(viewModel.targetTablesUnavailable.value).isFalse()
+    }
+
+    @Test
+    fun mover_mesa_no_ofrece_la_mesa_de_donde_salio_una_cuenta_sin_confirmar_ni_la_abierta_sin_red_hz_ad478f92_D3() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-5", orderId = "orden-5"))
+        coEvery { repository.getOrder(venueId, "orden-5") } returns Result.success(OrderDetail(id = "orden-5"))
+        // La cuenta de la 1 se movió a la 2 sin internet; la 3 se abrió sin internet. El SERVIDOR todavía no sabe nada.
+        coEvery { syncOutbox.porSubir(venueId) } returns listOf(
+            SyncIntentEntity(id = "m", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-2"}"""),
+            SyncIntentEntity(id = "a", venueId = venueId, seq = 2, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-3","localOrderId":"local-3"}"""),
+        )
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(
+                DiningTable(id = "mesa-1", number = "1", status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "orden-1"))),
+                DiningTable(id = "mesa-2", number = "2"),
+                DiningTable(id = "mesa-3", number = "3"),
+                DiningTable(id = "mesa-4", number = "4"),
+            ),
+        )
+        val viewModel = createViewModel()
+
+        viewModel.loadAvailableTargetTables()
+
+        assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-4")
     }
 
     /**

@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableOrder
@@ -46,9 +47,16 @@ class CuentasSinSubirTest {
     }
 
     @Test
-    fun movida_de_mesa_sale_en_la_nueva() {
+    fun movida_de_mesa_sale_en_la_nueva_y_la_vieja_espera_hz_ad478f92_D3() {
         val mover = fila(SyncIntentTypes.MOVE_ORDER, """{"localOrderId":"local-1","targetTableId":"m2"}""")
-        assertThat(leer(listOf(abrir, mover)).single().tableId).isEqualTo("m2")
+        val filas = listOf(abrir, mover)
+        // La cuenta se lee en la mesa donde se abrió; el traslado la pinta en la nueva.
+        assertThat(leer(filas).single().tableId).isEqualTo("m1")
+        val plano = listOf(DiningTable(id = "m1", number = "1"), DiningTable(id = "m2", number = "2"))
+            .conCuentasSinSubir(leer(filas)).conTraslados(trasladosSinSubir(filas))
+        assertThat(plano[1].primaryCheck!!.id).isEqualTo("local-1")
+        assertThat(plano[0].isAvailable).isFalse()
+        assertThat(plano[0].saliendo!!.single().destinoNumero).isEqualTo("2")
     }
 
     @Test
@@ -90,58 +98,75 @@ class CuentasSinSubirTest {
     private fun mover(json: String) = fila(SyncIntentTypes.MOVE_ORDER, json)
 
     @Test
-    fun movida_sin_red_con_folio_el_ultimo_movimiento_manda() {
+    fun traslados_sin_subir_en_orden_por_cuenta() {
         val filas = listOf(
             mover("""{"orderId":"orden-1","targetTableId":"m2"}"""),
-            mover("""{"orderId":"orden-1","targetTableId":"m3"}"""),
             mover("""{"orderId":"orden-2","targetTableId":"m4"}"""),
-            mover("""{"localOrderId":"local-1","targetTableId":"m5"}"""), // ésa la pinta [cuentasSinSubir]
+            mover("""{"orderId":"orden-1","targetTableId":"m3"}"""),
+            mover("""{"localOrderId":"local-1","targetTableId":"m5"}"""),
+            mover("no es json"),
         )
-        assertThat(movimientosSinSubir(filas)).containsExactly("orden-1", "m3", "orden-2", "m4")
+        assertThat(trasladosSinSubir(filas)).containsExactly(
+            Traslado("orden-1", listOf("m2", "m3")),
+            Traslado("orden-2", listOf("m4")),
+            Traslado("local-1", listOf("m5")),
+        ).inOrder()
         // La que se abrió sin red y ya subió: su id real viene de la apertura confirmada.
-        assertThat(movimientosSinSubir(filas, idReal = mapOf("local-1" to "orden-9"))).containsEntry("orden-9", "m5")
+        assertThat(trasladosSinSubir(filas, idReal = mapOf("local-1" to "orden-9")).last()).isEqualTo(Traslado("orden-9", listOf("m5")))
     }
 
-    @Test
-    fun movida_sin_red_con_folio_se_ve_en_la_mesa_nueva_y_la_vieja_libre() {
-        val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
-        val otra = OpenCheckSummary(id = "orden-7")
-        val plano = listOf(
-            DiningTable(id = "m1", number = "1", status = "OCCUPIED", currentOrder = TableOrder(id = "orden-1", orderNumber = "ORD-1"), openOrders = listOf(cuenta)),
-            DiningTable(id = "m2", number = "2"),
-            DiningTable(id = "m3", number = "3", openOrders = listOf(otra)),
-        )
+    private val cuenta = OpenCheckSummary(id = "orden-1", orderNumber = "ORD-1")
+    private val plano = listOf(
+        DiningTable(id = "m1", number = "1", status = "OCCUPIED", currentOrder = TableOrder(id = "orden-1", orderNumber = "ORD-1"), openOrders = listOf(cuenta)),
+        DiningTable(id = "m2", number = "2"),
+        DiningTable(id = "m3", number = "3", openOrders = listOf(OpenCheckSummary(id = "orden-7"))),
+        DiningTable(id = "m4", number = "4"),
+    )
 
-        val movido = plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-1" to "m2"))
-        val (m1, m2, m3) = movido
-        assertThat(m1.hasOpenCheck).isFalse()
-        assertThat(m1.displayStatus()).isEqualTo(TableDisplayStatus.FREE)
-        assertThat(m2.openOrders).containsExactly(cuenta)
+    @Test
+    fun movida_sin_red_se_ve_en_la_nueva_y_la_vieja_sigue_ocupada_hasta_confirmar() {
+        val (m1, m2, m3) = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2"))))
+
         assertThat(m2.primaryCheck?.id).isEqualTo("orden-1")
+        // La 1 no se ofrece para abrir otra cuenta, ni cobra ni enseña la cuenta: dice a dónde se fue.
+        assertThat(m1.isAvailable).isFalse()
+        assertThat(m1.displayStatus()).isEqualTo(TableDisplayStatus.OCCUPIED)
+        assertThat(m1.openChecks).isEmpty()
+        assertThat(m1.saliendo).containsExactly(CuentaSaliendo(cuenta, destinoId = "m2", destinoNumero = "2"))
         assertThat(m3).isEqualTo(plano[2])
-        // Repetirlo sobre lo ya pintado no cambia nada.
-        assertThat(movido.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-1" to "m2"))).isEqualTo(movido)
     }
 
     @Test
-    fun movida_sin_red_a_una_mesa_que_no_esta_o_de_una_cuenta_que_ya_no_esta_no_inventa_nada() {
-        val plano = listOf(DiningTable(id = "m1", number = "1", openOrders = listOf(OpenCheckSummary(id = "orden-1"))))
+    fun dos_movimientos_seguidos_la_intermedia_tambien_espera() {
+        // Si el segundo se rechaza, la cuenta se queda en la 2: tampoco se libera hasta confirmar.
+        val movido = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2", "m4"))))
+        assertThat(movido[3].primaryCheck?.id).isEqualTo("orden-1")
+        assertThat(movido[0].saliendo!!.single().destinoId).isEqualTo("m4")
+        assertThat(movido[1].saliendo!!.single().destinoId).isEqualTo("m4")
+        assertThat(movido[1].isAvailable).isFalse()
+
+        // Y si regresó a la 1, ahí se ve, y la 2 espera.
+        val regreso = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2", "m1"))))
+        assertThat(regreso[0].primaryCheck?.id).isEqualTo("orden-1")
+        assertThat(regreso[0].enTraslado).isFalse()
+        assertThat(regreso[1].saliendo!!.single().destinoId).isEqualTo("m1")
+    }
+
+    @Test
+    fun ya_subio_o_se_rechazo_dice_actualizando() {
+        val movido = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2"), actualizando = true)))
+        assertThat(movido[0].saliendo!!.single().actualizando).isTrue()
+        assertThat(movido[1].primaryCheck?.id).isEqualTo("orden-1")
+    }
+
+    @Test
+    fun a_una_mesa_que_no_esta_o_de_una_cuenta_que_ya_no_esta_no_inventa_nada() {
         // La mesa destino no está en este plano: la cuenta se queda donde el SERVIDOR la tiene.
-        assertThat(plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-1" to "m9"))).isEqualTo(plano)
+        assertThat(plano.conTraslados(listOf(Traslado("orden-1", listOf("m9"))))).isEqualTo(plano)
         // La cuenta ya no está abierta (otra caja la cobró): no aparece en ningún lado.
-        assertThat(plano.conCuentasSinSubir(emptyList(), movidas = mapOf("orden-5" to "m1"))).isEqualTo(plano)
-    }
-
-    @Test
-    fun salio_de_la_mesa_sin_subir_sólo_por_un_MOVE_ORDER_pendiente_que_sale_de_ESA_mesa_hz_ad478f92_D3() {
-        fun fila(tipo: String, json: String) = SyncIntentEntity(id = json.hashCode().toString(), venueId = "v", seq = 1, type = tipo, payloadJson = json)
-        val sale = fila(SyncIntentTypes.MOVE_ORDER, """{"orderId":"A","targetTableId":"m2","fromTableId":"m1"}""")
-        val vieja = fila(SyncIntentTypes.MOVE_ORDER, """{"orderId":"A","targetTableId":"m2"}""") // de una versión sin fromTableId
-        val otra = fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","localOrderId":"L"}""")
-
-        assertThat(salioDeLaMesaSinSubir(listOf(sale), "m1")).isTrue()
-        assertThat(salioDeLaMesaSinSubir(listOf(sale), "m2")).isFalse()
-        assertThat(salioDeLaMesaSinSubir(listOf(vieja, otra), "m1")).isFalse()
-        assertThat(salioDeLaMesaSinSubir(listOf(fila(SyncIntentTypes.MOVE_ORDER, "no es json")), "m1")).isFalse()
+        assertThat(plano.conTraslados(listOf(Traslado("orden-5", listOf("m2"))))).isEqualTo(plano)
+        // El plano ya la trae en la destino (el SERVIDOR ya lo hizo): no hay nada que esperar.
+        val yaMovida = listOf(DiningTable(id = "m1", number = "1"), DiningTable(id = "m2", number = "2", openOrders = listOf(cuenta)))
+        assertThat(yaMovida.conTraslados(listOf(Traslado("orden-1", listOf("m2"))))).isEqualTo(yaMovida)
     }
 }

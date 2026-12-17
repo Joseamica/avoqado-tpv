@@ -595,18 +595,6 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(result.exceptionOrNull()?.message).contains("ya tiene una cuenta")
     }
 
-    @Test
-    fun moveOrder_dice_de_que_mesa_sale_hz_ad478f92_D3() = runTest {
-        val payloadSlot = slot<JsonObject>()
-        coEvery { outbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, capture(payloadSlot), any()) } returns "intent-id"
-        coEvery { outbox.replayNow(venueId, any()) } returns Unit
-
-        repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9", fromTableId = "mesa-1")
-
-        assertThat(payloadSlot.captured["fromTableId"].asString).isEqualTo("mesa-1")
-        assertThat(payloadSlot.captured["targetTableId"].asString).isEqualTo("mesa-9")
-    }
-
     private fun jsonOf(vararg pairs: Pair<String, Any>): JsonObject =
         JsonObject().apply {
             pairs.forEach { (k, v) ->

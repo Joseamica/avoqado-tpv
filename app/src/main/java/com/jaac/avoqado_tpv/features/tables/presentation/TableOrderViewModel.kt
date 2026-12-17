@@ -1076,7 +1076,10 @@ class TableOrderViewModel @Inject constructor(
             _isLoadingTargetTables.value = true
             _targetTablesUnavailable.value = false
             repository.getTables(vId).fold(
-                onSuccess = { tables ->
+                onSuccess = { delServidor ->
+                    // hz:ad478f92:D3: con lo que esta terminal tiene sin subir, igual que el plano: no ofrece la mesa de donde
+                    // salió una cuenta que el SERVIDOR no ha confirmado, ni la que se abrió sin red.
+                    val tables = saldoDeMesaSinRed.conLaCola(vId, delServidor)
                     _availableTargetTables.value = tables.filter { it.isAvailable && it.id != currentTableId }
                     _isLoadingTargetTables.value = false
                 },
@@ -1107,7 +1110,7 @@ class TableOrderViewModel @Inject constructor(
 
         _isMoving.value = true
         viewModelScope.launch {
-            repository.moveOrder(vId, session.orderId, session.isProvisional, target.id, fromTableId = session.tableId).fold(
+            repository.moveOrder(vId, session.orderId, session.isProvisional, target.id).fold(
                 onSuccess = { outcome ->
                     _isMoving.value = false
                     // Sobre la sesión VIGENTE, no sobre la copia de antes de esperar: si el ack de OPEN_TABLE la promovió

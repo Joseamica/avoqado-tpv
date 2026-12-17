@@ -971,10 +971,10 @@ class PorPagarViewModel @Inject constructor(
             // Codex código r2 #1 y r3 #1-2: si el SERVIDOR (que acaba de leer los permisos de ESTA sesión) dice otra cosa que la lista
             // guardada (hasta 5 min), se baja la de hoy ANTES de seguir, para que «Forma de pago» la use. Nunca se deja sin lista: tirarla
             // dejaba a «Caja» sin ella y, con red lenta, el cobro decía «Debes abrir la caja antes de cobrar» (recorrido en la N86, 16-dic).
-            // Si no se puede bajar y dijo que no, la guardada se tira (regla D8: el SERVIDOR registra igual una tarjeta y avisa al dueño).
+            // Codex código r5: con tope, para que «Abriendo…» no espere más; si no baja a tiempo o falla, sigue la guardada, la misma lista
+            // vieja de cualquier folio (Parada r3, regla D8: el SERVIDOR registra igual una tarjeta aprobada y avisa al dueño).
             if (puedeCobrar != null && permisos.ultimaListaGuardada()?.contains(PERMISO_COBRAR) != puedeCobrar) {
-                val bajo = permisos.getPermissions(forceRefresh = true).isSuccess
-                if (!bajo && puedeCobrar == false) PermissionsRepository.invalidarListaTrasRechazo(storage, venueId, storage.getStaffId())
+                withTimeoutOrNull(TOPE_LISTA_DE_PERMISOS_MS) { permisos.getPermissions(forceRefresh = true) }
             }
             if (apertura != null && siFalla != null && !(puedeCobrar ?: puedeCobrarSegunElAparato())) {
                 return avisar(AvisoDeFolio(TextosPorPagar.tituloFolio(folio.folio), TextosPorPagar.LO_COBRA_QUIEN_PUEDE, especifico = true))
@@ -1441,6 +1441,9 @@ private fun textoDeBusqueda(texto: String) = normalizar(texto).replace("-", "").
 
 /** Pausa sin teclear antes de buscar en el SERVIDOR (igual que ANDROID). */
 private const val ESPERA_BUSQUEDA_MS = 300L
+
+/** Lo más que «Ya llegó» espera la lista de permisos de hoy antes de abrir el cobro (Codex código r5 #2). */
+private const val TOPE_LISTA_DE_PERMISOS_MS = 5_000L
 
 /** Lo más largo que se manda como `q` (el SERVIDOR lo corta igual). */
 private const val Q_MAXIMO = 60

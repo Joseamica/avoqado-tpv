@@ -35,10 +35,12 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -565,9 +567,12 @@ class PorPagarConPinTest {
         }
     }
 
-    /** Recorrido: el SERVIDOR dijo que no y la lista de hoy no se pudo bajar: la guardada (que dice que sí) se tira (regla D8). */
+    /**
+     * Codex código r5 #1: el SERVIDOR dijo que no y la lista de hoy no se pudo bajar: la guardada se conserva. Es la misma lista vieja de
+     * cualquier folio (Parada r3, regla D8); tirarla dejaba a «Caja» sin lista (recorrido en la N86, 16-dic).
+     */
     @Test
-    fun `Ya llego con PIN que dice que no y sin poder bajar la lista la tira`() = runTest {
+    fun `Ya llego con PIN que dice que no y sin poder bajar la lista la conserva`() = runTest {
         cargado()
         sinPermiso("orders:update")
         coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false)
@@ -584,7 +589,36 @@ class PorPagarConPinTest {
         try {
             assertThat(vm().yaLlego(g) { true }).isNull()
 
-            verify(exactly = 1) { PermissionsRepository.invalidarListaTrasRechazo(storage, "v1", "s1") }
+            verify(exactly = 0) { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) }
+        } finally {
+            unmockkObject(PermissionsRepository.Companion)
+        }
+    }
+
+    /** Codex código r5 #2: si la descarga de la lista se cuelga, «Abriendo…» no espera más que su tope y el cobro abre igual. */
+    @Test
+    fun `Ya llego con PIN y la descarga de permisos colgada abre el cobro al tope`() = runTest {
+        cargado()
+        sinPermiso("orders:update")
+        coEvery { folios.yaLlego("v1", "g1", null, null, "tok") } returns ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
+        every { permisos.ultimaListaGuardada() } returns emptySet()
+        coEvery { permisos.getPermissions(true) } coAnswers { awaitCancellation() }
+        coEvery { folios.listar("v1", false) } returns Result.success(
+            PaginaDeFolios(
+                horaDelServidor = ahora, showTile = true, pollSeconds = 30, conteo = ConteoDeFolios(1, 0),
+                porPagar = listOf(folio("o1", "W4K7", "PENDING_ACCEPTANCE", "84.00")), porEntregar = emptyList(), siguientes = emptyMap(),
+            ),
+        )
+        mockkObject(PermissionsRepository.Companion)
+        every { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) } returns Unit
+        try {
+            var abrio = false
+
+            val apertura = withTimeout(10_000) { vm().yaLlego(g) { abrio = true; true } }
+
+            assertThat(apertura!!.orderId).isEqualTo("o1")
+            assertThat(abrio).isTrue()
+            verify(exactly = 0) { PermissionsRepository.invalidarListaTrasRechazo(any(), any(), any()) }
         } finally {
             unmockkObject(PermissionsRepository.Companion)
         }

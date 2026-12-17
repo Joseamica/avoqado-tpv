@@ -1121,7 +1121,8 @@ class TableOrderViewModel @Inject constructor(
                                 tableId = target.id,
                                 tableNumber = target.number,
                                 areaName = target.areaName,
-                                version = outcome.version ?: actual.version,
+                                // Sólo avanza (Codex r3): un acuse leído tarde de la cola no regresa una versión más nueva.
+                                version = maxOf(outcome.version ?: actual.version, actual.version),
                             ),
                         )
                     }

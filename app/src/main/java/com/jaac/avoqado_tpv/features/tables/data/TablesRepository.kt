@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Response
 import timber.log.Timber
 import java.io.IOException
@@ -1155,15 +1156,9 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
-            ack == null -> resueltoPorOtroReenvio(venueId, intentId, targetTableId)
-                ?: Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+            ack == null -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
             ack.isAcked -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = ack.result?.intOrNull("version")))
             ack.isRejected -> Result.failure(MoveOrderRejectedException(ack.message ?: "No se pudo mover la mesa", ack.errorCode))
             else -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
@@ -1171,21 +1166,38 @@ class TablesRepository @Inject constructor(
     }
 
     /**
-     * hz:ad478f92:D3 (Codex r1 #4): sin respuesta propia no siempre es «pendiente»: el trabajador u otra recarga pudo procesar la fila
-     * antes que este reenvío. Si ya está resuelta, se dice lo que pasó en vez de «se sincronizará solo». Si no se puede leer, como antes.
+     * Sube la cola y devuelve el acuse de [intentId], esperando a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. Con el SERVIDOR colgado
+     * (WiFi bien, nadie contesta) la espera duraba todo el plazo del envío, ~26 s con la hoja en gris (hz:cf2c4372:D6). La fila ya
+     * se guardó antes y el SERVIDOR no aplica dos veces la misma llave: cortar la espera es seguro y la cola la vuelve a mandar.
+     *
+     * Sin acuse propio no siempre es «pendiente» (hz:ad478f92:D3, Codex r1 #4; hz:cf2c4372:D6, Codex r1 #1): el trabajador u otra
+     * recarga pudo resolver la fila antes que este envío, o el tope cortó justo después. Se lee la fila: ACKED o REJECTED/DISMISSED
+     * se dicen como tal; si sigue pendiente o no se puede leer, `null` = en la cola.
      */
-    private suspend fun resueltoPorOtroReenvio(venueId: String, intentId: String, targetTableId: String): Result<MoveOutcome>? {
+    private suspend fun acuseConTope(venueId: String, intentId: String): SyncIntentAck? {
+        var capturedAck: SyncIntentAck? = null
+        withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) {
+            syncOutbox.replayNow(venueId) { intent, ack ->
+                if (intent.id == intentId) capturedAck = ack
+            }
+        }
+        capturedAck?.let { return it }
         val fila = try {
             syncOutbox.leer(venueId, intentId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             null
-        }
-        return when (fila?.status) {
-            SyncIntentEntity.STATUS_ACKED -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = null))
+        } ?: return null
+        return when (fila.status) {
+            // Con su resultado guardado (la versión de la cuenta, Codex r2): sin él, «Cuenta movida» conservaba la versión vieja.
+            SyncIntentEntity.STATUS_ACKED -> SyncIntentAck(
+                id = intentId,
+                status = "ACKED",
+                result = fila.resultJson?.let { runCatching { com.google.gson.JsonParser.parseString(it).asJsonObject }.getOrNull() },
+            )
             SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED ->
-                Result.failure(MoveOrderRejectedException(fila.message ?: "No se pudo mover la mesa", fila.errorCode))
+                SyncIntentAck(id = intentId, status = "REJECTED", errorCode = fila.errorCode, message = fila.message)
             else -> null
         }
     }
@@ -1419,12 +1431,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(CancelOutcome(queued = true))
             ack.isAcked -> Result.success(CancelOutcome(queued = false))
@@ -1464,12 +1471,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.ASSIGN_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(AssignOutcome(queued = true, version = null))
             ack.isAcked -> Result.success(AssignOutcome(queued = false, version = ack.result?.intOrNull("version")))
@@ -1782,12 +1784,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.UPDATE_DETAILS, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(UpdateDetailsOutcome(queued = true))
             ack.isAcked -> Result.success(UpdateDetailsOutcome(queued = false))

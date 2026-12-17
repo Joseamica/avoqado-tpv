@@ -192,6 +192,20 @@ class CuentasSinSubirTest {
     }
 
     @Test
+    fun subieron_la_apertura_y_el_primer_movimiento_y_el_segundo_sigue_la_intermedia_espera_codex_b_r3_1() {
+        // Abierta sin red en la 1, movida a la 2 y a la 4. Subieron la apertura y el primer movimiento: el plano ya la trae con su id
+        // real, lo que espera plano quedó con el id local y lo que sigue en la cola va con el real y el local. En el SERVIDOR está en la 2.
+        val movido = plano.conTraslados(
+            listOf(Traslado("local-1", listOf("m2", "m4"), actualizando = true), Traslado("orden-1", listOf("m4"), local = "local-1")),
+        )
+
+        assertThat(movido[1].isAvailable).isFalse()
+        assertThat(movido[1].saliendo!!.single().destinoId).isEqualTo("m4")
+        assertThat(movido.flatMap { it.openOrders }.count { it.id == "orden-1" }).isEqualTo(1)
+        assertThat(movido[3].primaryCheck?.id).isEqualTo("orden-1")
+    }
+
+    @Test
     fun ya_subio_o_se_rechazo_dice_actualizando() {
         val movido = plano.conTraslados(listOf(Traslado("orden-1", listOf("m2"), actualizando = true)))
         assertThat(movido[0].saliendo!!.single().actualizando).isTrue()

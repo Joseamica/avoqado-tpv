@@ -853,8 +853,9 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     // hz:d9cc7052:D2: con un abono, el importe de abajo es lo que falta. Sólo «Restante», como el plano:
-                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86.
-                    text = if (table.diceRestante) "Restante" else if (table.enTraslado) table.avisoDeTraslado().orEmpty() else status.label(),
+                    // «Ocupada · Restante» partía «· Tu mesa» en dos renglones en la pantalla chica de la N86. Una cuenta que salió sin
+                    // confirmar gana, como en el cuadrito (hz:ad478f92:D3, Codex B r3 #2).
+                    text = if (table.enTraslado) table.avisoDeTraslado().orEmpty() else if (table.diceRestante) "Restante" else status.label(),
                     style = MaterialTheme.typography.labelMedium,
                     color = colores.letraChica,
                 )

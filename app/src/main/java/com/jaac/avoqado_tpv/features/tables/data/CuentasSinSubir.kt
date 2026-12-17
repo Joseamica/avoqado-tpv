@@ -125,8 +125,12 @@ internal fun List<DiningTable>.conTraslados(traslados: List<Traslado>): List<Din
     // Una por cuenta, la que se encontró en el plano: la cuenta se busca también por su id local (si su apertura subió entre dos
     // lecturas de la cola, el plano la trae con el local y el traslado ya con el real, Codex B r1 H2), y lo que espera plano y lo que
     // sigue en la cola se juntan aunque uno venga por el id local y otro por el real (B r2 #1). [traslados] va de lo más viejo (lo que
-    // espera plano) a lo que sigue en la cola: manda el último destino (B r1 H1).
-    val porCuenta = traslados.mapNotNull { t -> (donde[t.cuenta] ?: t.local?.let { donde[it] })?.let { it to t } }
+    // espera plano) a lo que sigue en la cola: manda el último destino (B r1 H1). Lo que espera plano desde antes de que subiera la
+    // apertura sólo trae el id local; si el plano ya la trae con el real, lo da otro traslado de la misma cuenta (B r3 #1).
+    val real = traslados.mapNotNull { t -> t.local?.let { it to t.cuenta } }.toMap()
+    val porCuenta = traslados.mapNotNull { t ->
+        (donde[t.cuenta] ?: real[t.cuenta]?.let { donde[it] } ?: t.local?.let { donde[it] })?.let { it to t }
+    }
         .groupBy({ it.first }, { it.second })
     // cuenta → (si espera plano, la cuenta, a dónde) y qué mesas esperan
     val van = porCuenta.mapNotNull { (encontrada, ts) ->

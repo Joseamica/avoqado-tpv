@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -142,7 +143,7 @@ class EnvioDeRondas @Inject constructor(
 
     /** «Mesa 5 · 2 × Café, 1 × Té»: con esto se reconoce en «Acciones rechazadas» aunque el mesero ya esté en otra mesa. */
     private fun describir(sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino) = listOfNotNull(
-        sesion.tableNumber?.let { "Mesa $it" },
+        sesion.tableNumber?.let(::etiquetaDeMesa),
         ronda.lineas.joinToString { "${it.quantity} × ${it.name}" },
     ).joinToString(" · ")
 

@@ -63,8 +63,12 @@ data class OrderMoneySummary(
     val seat: Int? = null,
 )
 
-/** `POST /tpv/venues/{venueId}/orders/{orderId}/merge`. Body: `{ sourceOrderId }`. */
-data class MergeOrdersRequest(val sourceOrderId: String)
+/**
+ * `POST /tpv/venues/{venueId}/orders/{orderId}/merge`. Body: `{ sourceOrderId, httpOperation? }`.
+ * hz:b7db38c8:D1: [httpOperation] es la llave del toque, la misma con que la cola lo reenvía. Sin ella no viaja (Gson omite los
+ * nulos) y el SERVIDOR contesta como antes.
+ */
+data class MergeOrdersRequest(val sourceOrderId: String, val httpOperation: HttpOperationToken? = null)
 
 /**
  * `{ success, data: { target, merged, tableFreed } }` — `orderMobileService.mergeOrders`.

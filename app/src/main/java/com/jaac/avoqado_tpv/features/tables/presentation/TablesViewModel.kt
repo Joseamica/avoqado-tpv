@@ -8,7 +8,9 @@ import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.conCuentasSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -33,6 +35,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -257,6 +261,61 @@ class TablesViewModel @Inject constructor(
         }
         listenToSocketEvents()
         recargarAlVolverElServidor()
+        deviceInfoManager.getVenueId()?.let { venueId ->
+            viewModelScope.launch {
+                saldoDeMesaSinRed.cambiosDeLaCola(venueId).collect {
+                    // Un rechazo que se guarda con el plano ya en pantalla también prende «Acciones rechazadas» (hz:403fe421:D6).
+                    refreshQuarantineCount(venueId)
+                    val antes = _uiState.value.tables.sinSubir()
+                    pintarCuentasSinSubir(venueId)
+                    if ((antes - _uiState.value.tables.sinSubir()).isNotEmpty()) loadTables(silent = true)
+                }
+            }
+        }
+    }
+
+    private fun List<DiningTable>.cuentasSinSubir() =
+        flatMap { mesa -> mesa.openOrders.filter { it.sinSubir }.map { CuentaSinSubir(mesa.id, it) } }
+
+    private fun List<DiningTable>.sinSubir(): Set<String> = cuentasSinSubir().map { it.cuenta.id }.toSet()
+
+    /** De uno en uno: lo que se leyó de la cola se pinta antes de que otro vuelva a leerla. */
+    private val pintando = Mutex()
+
+    /** hz:403fe421:D5: pone al día, sobre el plano que se ve, las cuentas que esta terminal abrió sin red. */
+    private suspend fun pintarCuentasSinSubir(venueId: String) = pintando.withLock {
+        val cuentas = cuentasSinSubir(venueId) ?: return@withLock
+        val yaNoEstan = _uiState.value.tables.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
+        // Las que ya subieron se quedan con su id real hasta que llegue un plano que las traiga.
+        val confirmadas = try {
+            yaNoEstan.mapNotNull { id -> saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { id to it } }.toMap()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para el plano")
+            return@withLock
+        }
+        _uiState.update { it.copy(tables = it.tables.conCuentasSinSubir(cuentas, confirmadas)) }
+    }
+
+    /** Ver [SaldoDeMesaSinRed.aperturasSubidas]. `null` = no se pudo leer. */
+    private suspend fun aperturasSubidas(venueId: String): Int? = try {
+        saldoDeMesaSinRed.aperturasSubidas(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo contar las aperturas que ya subieron")
+        null
+    }
+
+    /** `null` = la cola no se pudo leer: se queda lo que ya se veía. */
+    private suspend fun cuentasSinSubir(venueId: String): List<CuentaSinSubir>? = try {
+        saldoDeMesaSinRed.cuentasSinSubir(venueId, tablesRepository.tiempoEnMesa.value.horaMs())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudieron leer las cuentas sin subir")
+        null
     }
 
     /**
@@ -400,6 +459,7 @@ class TablesViewModel @Inject constructor(
             // solo al abrir la pantalla.
             refreshQuarantineCount(venueId)
 
+            val subidasAlPedir = aperturasSubidas(venueId)
             val miCarga = ++cargasDelPlano // sin suspensión entre este número y la petición: siguen el mismo orden
             val fallosAlPedir = fallosPintados
             // hz:518a5782:D8 (PAX, 8-dic): la decoración del plano se pide a la vez que la lista, no después. Con el SERVIDOR colgado
@@ -412,7 +472,16 @@ class TablesViewModel @Inject constructor(
             if (miCarga < planoPintado) return@launch
 
             tablesResult.fold(
-                onSuccess = { tables ->
+                onSuccess = { delServidor -> pintando.withLock {
+                    if (miCarga < planoPintado) return@launch // otra más nueva pintó mientras se esperaba el turno
+                    // Se cruza con la cola de AHORA antes de pintar. Y si una mesa subió después de pedir este plano, aquí faltaría y en la
+                    // cola ya no está: la dejaría «Libre», así que se pide otro (hz:403fe421:D5, Codex r1 #1, r9 #2, r10 #2, r11 #1).
+                    // Primero la cola y luego la cuenta: la que suba en medio todavía sale en la cola.
+                    val tables = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: _uiState.value.tables.cuentasSinSubir())
+                    if (aperturasSubidas(venueId) != subidasAlPedir) {
+                        loadTables(silent = true)
+                        return@launch
+                    }
                     planoPintado = miCarga
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
@@ -453,10 +522,11 @@ class TablesViewModel @Inject constructor(
                     // DESPUÉS (Codex, unión D7 + D8: una pedida antes traía las paredes de antes del cambio del DUEÑO).
                     if (sinParedes) fallosPintados++
                     if (volvioDelAviso) quitarPlanAlDiaEnUnRato()
-                },
+                } },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
                     fallosPintados++
+                    pintarCuentasSinSubir(venueId)
                     _uiState.update { current ->
                         if (current.tables.isNotEmpty()) {
                             Timber.w(error, "⚠️ [Tables] Refresco falló — mostrando la última copia buena")
@@ -613,6 +683,12 @@ class TablesViewModel @Inject constructor(
         } else {
             vigente.openChecks.firstOrNull { it.id == check.id }
         } ?: return
+        if (order.sinSubir) {
+            // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
+            tableSession.open(tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName)
+            onReady()
+            return
+        }
         tableSession.start(
             TableSession.Active(
                 tableId = vigente.id,
@@ -639,12 +715,13 @@ class TablesViewModel @Inject constructor(
      * otro, y no hay una ronda sin enviar (Codex r1 #1). Si no, sólo «Ver cuenta», que ya lo explica.
      */
     fun sePuedeCobrar(cuenta: OpenCheckSummary): Boolean =
-        cuenta.porCobrar.signum() > 0 &&
+        !cuenta.sinSubir && cuenta.porCobrar.signum() > 0 &&
             !tablesRepository.ownership.value.isLockedForPayment(cuenta.waiterId) &&
             !pendingCart.tieneSinEnviar(cuenta.id)
 
     /** La cuenta que la ventana de [table] ofrece cobrar; `null` = ninguna. Con varias, cada renglón abre la suya, como siempre. */
-    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? = table.openChecks.singleOrNull()?.takeIf(::sePuedeCobrar)
+    fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? =
+        table.openChecks.singleOrNull()?.takeIf { sePuedeCobrar(it) && !pendingCart.tieneSinEnviarSinRed(table.id) }
 
     /**
      * «Cobrar» de la ventana, de la [cuenta] que el mesero vio en el botón. Se decide con el plano VIGENTE: si otro aparato la acaba de

@@ -157,4 +157,65 @@ class TotalesDelCobroTest {
             assertTrue("cargo invalido aceptado: $cargo", failure is IllegalArgumentException || failure is ArithmeticException)
         }
     }
+
+    // hz:eee2741e:D3
+    private fun nombres(vararg n: Pair<String, String>) =
+        n.map { (nombre, monto) -> com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre(nombre, d(monto)) }
+
+    private fun conNombres(vararg n: Pair<String, String>) =
+        TotalesDelCobro.renglonesPax(papel(total = "85.00", descuento = "35.00"), emptyList(), nombres(*n)).drop(1)
+
+    @Test
+    fun `D3 cada descuento sale con su nombre y su importe`() {
+        assertEquals(
+            listOf("Martes 2x1: -$15.00 MXN", "Cortesía: -$20.00 MXN"),
+            conNombres("Martes 2x1" to "15", "Cortesía" to "20").map { it.replace(Regex(" +"), " ") },
+        )
+    }
+
+    @Test
+    fun `D3 un nombre largo sale completo y el importe abajo, dentro del papel`() {
+        val renglones = conNombres("Descuento de empleados del corporativo" to "35")
+        assertEquals("Descuento de empleados del corporativo:", renglones.dropLast(1).joinToString(" "))
+        assertEquals("-$35.00 MXN", renglones.last().trim())
+        assertTrue("$renglones", renglones.all { it.length <= 32 })
+    }
+
+    @Test
+    fun `D3 si los nombres no suman lo que rebaja el papel o no se leen, dice Descuento`() {
+        for (n in listOf(nombres("Martes 2x1" to "15"), nombres("🎉" to "35"), nombres("A" to "45", "B" to "-10"), emptyList(), null)) {
+            val renglones = TotalesDelCobro.renglonesPax(papel(total = "85.00", descuento = "35.00"), emptyList(), n)
+            assertEquals("$n", listOf("Subtotal: $120.00 MXN", "Descuento: -$35.00 MXN"), renglones.map { it.replace(Regex(" +"), " ") })
+        }
+    }
+
+    @Test
+    fun `D3 un cobro parcial sigue sin renglon de descuento aunque vengan nombres`() {
+        assertEquals(1, TotalesDelCobro.renglonesPax(papel(total = "50.00", descuento = "35.00"), emptyList(), nombres("Martes 2x1" to "35")).size)
+    }
+
+    @Test
+    fun `el nombre largo de un paquete sigue abajo y uno corto sale igual que antes`() {
+        assertEquals(
+            listOf("1     Paquete Desayuno   $150.00", "      Familiar"),
+            TotalesDelCobro.renglonesDelProducto("1", "Paquete Desayuno Familiar", "$150.00"),
+        )
+        val nota = TotalesDelCobro.renglonesDeNota("1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía)")
+        assertEquals("(1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía))", nota.joinToString(" ") { it.trim() })
+        assertEquals(true, nota.all { it.length <= TextosDelPie.ANCHO })
+        assertEquals(
+            listOf("1     Maquinaria     \$1000000.00", "      pesada"),
+            TotalesDelCobro.renglonesDelProducto("1", "Maquinaria pesada", "\$1000000.00"),
+        )
+        // Codex r5: un renglón vacío tumba el ticket entero en la Nexgo, y un emoji no se parte a la mitad.
+        assertEquals(listOf("Sin cebolla", "Bien cocido"), TextosDelPie.partirComoVino("Sin cebolla\n\n  \nBien cocido\n", 28))
+        assertEquals(listOf(" "), TextosDelPie.partirComoVino(" \n", 28))
+        assertEquals(listOf("a".repeat(27), "🍋b"), TextosDelPie.partirComoVino("a".repeat(27) + "🍋b", 28))
+        // Como lo manda el POS nuevo: cada pieza en su renglón; y «—» sigue como lo escribió el negocio.
+        assertEquals(
+            listOf("      (1x Hamburguesa", "      2x Papas — chicas)"),
+            TotalesDelCobro.renglonesDeNota("1x Hamburguesa\n       2x Papas — chicas"),
+        )
+        assertEquals(listOf("2     Pizza              $360.00"), TotalesDelCobro.renglonesDelProducto("2", "Pizza", "$360.00"))
+    }
 }

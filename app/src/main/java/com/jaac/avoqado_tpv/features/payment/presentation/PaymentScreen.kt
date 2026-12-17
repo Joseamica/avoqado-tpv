@@ -2728,7 +2728,8 @@ private fun PaymentSuccessContent(
                     // Calculate base product price (without modifiers)
                     val modifiersUnitPrice = item.modifiers.sumOf { it.priceAdjustment }
                     val baseUnitPrice = item.unitPrice - modifiersUnitPrice
-                    val baseTotalPrice = baseUnitPrice * item.quantity.toBigDecimal()
+                    // hz:ee23ca90:D2: la cortesía se ve, dice «Cortesía» y va en $0.00, como en la cuenta de la mesa.
+                    val baseTotalPrice = if (item.isCortesia) java.math.BigDecimal.ZERO else baseUnitPrice * item.quantity.toBigDecimal()
 
                     Column(
                         modifier = Modifier
@@ -2741,12 +2742,20 @@ private fun PaymentSuccessContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = androidx.compose.ui.Alignment.Top
                         ) {
-                            Text(
-                                text = "${item.quantity}x ${item.productName}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${item.quantity}x ${item.productName}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (item.isCortesia) {
+                                    Text(
+                                        text = "Cortesía",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.avoqadoColors.statusInfo
+                                    )
+                                }
+                            }
 
                             Text(
                                 text = String.format(java.util.Locale.US, "$%.2f", baseTotalPrice),
@@ -2777,11 +2786,13 @@ private fun PaymentSuccessContent(
                                             modifier = Modifier.weight(1f)
                                         )
 
-                                        Text(
-                                            text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        if (!item.isCortesia) {
+                                            Text(
+                                                text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }

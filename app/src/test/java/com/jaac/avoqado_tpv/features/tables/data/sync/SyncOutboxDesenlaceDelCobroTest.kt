@@ -1,5 +1,10 @@
 package com.jaac.avoqado_tpv.features.tables.data.sync
 
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
+import kotlinx.coroutines.CoroutineStart
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.ResponseBody.Companion.toResponseBody
 import android.app.Application
 import android.database.sqlite.SQLiteFullException
 import androidx.room.Room
@@ -20,6 +25,8 @@ import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -84,6 +91,87 @@ class SyncOutboxDesenlaceDelCobroTest {
 
     private suspend fun encola(type: String = SyncIntentTypes.PAY_CASH): String = outbox.enqueue(VENUE, type, JsonObject())
     private suspend fun fila(id: String): SyncIntentEntity = db.syncIntentDao().allForVenue(VENUE).first { it.id == id }
+
+    /** hz:403fe421:D6: el camino directo rechazó la ronda mientras la cola la estaba mandando; manda lo que contestó la cola. */
+    @Test
+    fun `rechazar espera a la pasada en curso y no pisa una ronda que si entro`() = kotlinx.coroutines.runBlocking<Unit> {
+        val ronda = encola(SyncIntentTypes.ADD_ITEMS)
+        val enviando = CompletableDeferred<Unit>()
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            enviando.complete(Unit)
+            contesta.await()
+            Response.success(SyncIntentsResponse(data = listOf(acepta(ronda))))
+        }
+        val cola = launch { outbox.replayNow(VENUE) }
+        enviando.await()
+        val rechazo = async { outbox.rechazar(VENUE, ronda, "PAID", "La cuenta ya se cobró") }
+        contesta.complete(Unit)
+
+        assertThat(rechazo.await()).isEqualTo(SyncIntentEntity.STATUS_ACKED)
+        cola.join()
+
+        val otra = encola(SyncIntentTypes.ADD_ITEMS)
+        assertThat(outbox.rechazar(VENUE, otra, "AGOTADO", "Café está agotado")).isEqualTo(SyncIntentEntity.STATUS_REJECTED)
+        assertThat(fila(otra).message).isEqualTo("Café está agotado")
+    }
+
+    /** hz:403fe421:D6 (Codex r6 #8): con el reloj de la prueba, los 10 s pasan al instante. */
+    @Test
+    fun `rechazar no deja al mesero esperando a que la cola suba lo de otras mesas`() = runTest {
+        val ronda = encola(SyncIntentTypes.ADD_ITEMS)
+        val enviando = CompletableDeferred<Unit>()
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            enviando.complete(Unit)
+            contesta.await()
+            Response.success(SyncIntentsResponse(data = listOf(rechaza(ronda))))
+        }
+        val cola = launch { outbox.replayNow(VENUE) }
+        enviando.await()
+
+        assertThat(outbox.rechazar(VENUE, ronda, "PAID", "La cuenta ya se cobró")).isEqualTo(SyncIntentEntity.STATUS_PENDING)
+        contesta.complete(Unit)
+        cola.join()
+        assertThat(fila(ronda).status).isEqualTo(SyncIntentEntity.STATUS_REJECTED) // la cola dejó el rechazo a la vista
+    }
+
+    /** hz:403fe421:D6 (Codex r7 #8): el choque de versión tampoco espera a que suba lo de otras mesas, y al vencer manda la fila. */
+    @Test
+    fun `resolver una ronda no espera de mas y al vencer dice lo que ya quedo guardado`() = runTest {
+        val ronda = encola(SyncIntentTypes.ADD_ITEMS)
+        val enviando = CompletableDeferred<Unit>()
+        val contesta = CompletableDeferred<Unit>()
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            enviando.complete(Unit)
+            contesta.await()
+            Response.success(SyncIntentsResponse(data = emptyList()))
+        }
+        val cola = launch { outbox.replayNow(VENUE) }
+        enviando.await()
+
+        assertThat(outbox.resolverSinEsperarDeMas(VENUE, ronda)).isEqualTo(SyncOutbox.DesenlaceDelIntent.EnEspera)
+        outbox.applyAck(ronda, SyncIntentEntity.STATUS_ACKED, null)
+        assertThat(outbox.resolverSinEsperarDeMas(VENUE, ronda)).isInstanceOf(SyncOutbox.DesenlaceDelIntent.Aceptado::class.java)
+        assertThat(outbox.rechazar(VENUE, ronda, "PAID", "La cuenta ya se cobró")).isEqualTo(SyncIntentEntity.STATUS_ACKED)
+        contesta.complete(Unit)
+        cola.join()
+    }
+
+    /** hz:403fe421:D6: «Enviar ronda» rechazada se reconoce por su mesa y productos, y ese texto no viaja al SERVIDOR. */
+    @Test
+    fun `la descripcion de una ronda se queda en la terminal y sale con su rechazo`() = runTest {
+        servidor { request -> request.intents.map { rechaza(it.id) } }
+        outbox.enqueue(VENUE, SyncIntentTypes.ADD_ITEMS, JsonObject().apply {
+            addProperty("orderId", "orden-1")
+            addProperty(SyncOutbox.DESCRIPCION_LOCAL, "Mesa 5 · 2 × Café")
+        })
+        encola(SyncIntentTypes.CLEAR_TABLE)
+        outbox.replayNow(VENUE)
+
+        assertThat(enviados.flatMap { it.intents }.first().payload.keySet()).containsExactly("orderId")
+        assertThat(outbox.rejectedIntents(VENUE).map { it.descripcion }).containsExactly("Mesa 5 · 2 × Café", null)
+    }
 
     // region — otro reproductor ya mandó el cobro y GUARDÓ la respuesta (el caso que se reprodujo en la PAX)
 
@@ -370,6 +458,21 @@ class SyncOutboxDesenlaceDelCobroTest {
     }
 
     // endregion
+
+    @Test
+    fun `D6 la mesa se cierra justo al descartar una ronda rechazada - queda en acciones rechazadas`() = runTest {
+        // hz:403fe421:D6 (Codex r3 #1): el descarte termina aunque la pantalla ya no exista, y nadie veía el rechazo.
+        val repo = TablesRepository(api, outbox, mockk(relaxed = true), mockk(relaxed = true))
+        coEvery { api.addItems(any(), any(), any()) } returns
+            Response.error(400, """{"message":"Se vende por peso"}""".toResponseBody("application/json".toMediaTypeOrNull()))
+        lateinit var envio: Job
+        coEvery { dao.discardPending(any()) } coAnswers { envio.cancel(); callOriginal() }
+
+        envio = launch(start = CoroutineStart.LAZY) { repo.addItems(VENUE, "orden-1", listOf(AddOrderItemRequest(productId = "p", quantity = 1)), 1) }
+        envio.join()
+
+        assertThat(outbox.rejectedIntents(VENUE).map { it.type }).containsExactly(SyncIntentTypes.ADD_ITEMS)
+    }
 
     private companion object {
         const val VENUE = "venue-1"

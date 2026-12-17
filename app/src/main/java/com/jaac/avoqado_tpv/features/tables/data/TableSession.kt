@@ -66,9 +66,29 @@ class TableSession @Inject constructor() {
          * nombra la cuenta por ese id (`localOrderId`), no por el real: sin él no se ve el efectivo propio todavía sin subir.
          */
         val localOrderId: String? = null,
+        /** hz:d0449812:D1: las personas que faltan por pagar si el último cobro fue en «Partes iguales»; `null` = ninguna. */
+        val partes: PartesPorCobrar? = null,
     ) {
         val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
     }
+
+    /**
+     * hz:d0449812:D1: una cuenta a media división en «Partes iguales». Antes cada cobro volvía a dividir lo que faltaba entre TODOS:
+     * $300 entre 3 cobraba $100, $66.67, $44.45. Sólo vive en memoria, con la mesa abierta: al salir al plano se empieza de cero.
+     */
+    data class PartesPorCobrar(
+        val faltan: Int,
+        /** Lo cobrado de la cuenta, sin propina, mientras faltan [faltan]. Si el SERVIDOR trae otra cosa, cobró o devolvió alguien más. */
+        val cobrado: BigDecimal,
+        /** El cobro que salió de aquí y todavía no se sabe si entró. */
+        val enCamino: CobroEnCamino? = null,
+    )
+
+    /**
+     * [personas] = por cuántas paga; `null` = salió en otra forma (monto, artículos, completa): si entra, la división se olvida.
+     * [pagosAntes] = sólo con tarjeta: los pagos que la cuenta ya traía al salir.
+     */
+    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?, val pagosAntes: Set<String>? = null)
 
     private val gson = Gson()
 
@@ -133,6 +153,11 @@ class TableSession @Inject constructor() {
         _active.value = _active.value?.copy(total = total)
     }
 
+    /** hz:d0449812:D1: como [updateTotal], no arranca otra sesión. */
+    fun updatePartes(partes: PartesPorCobrar?) {
+        _active.update { it?.copy(partes = partes) }
+    }
+
     fun clear() {
         _epoch.incrementAndGet()
         _active.value = null
@@ -171,8 +196,10 @@ class TableSession @Inject constructor() {
      *   mesa abierta es un bug del caller (Task 7), no un estado válido a
      *   tolerar en silencio.
      */
-    fun buildAddItemsPayload(items: List<AddOrderItemRequest>): JsonObject {
-        val session = checkNotNull(current()) { "buildAddItemsPayload() sin sesión de mesa activa" }
+    fun buildAddItemsPayload(
+        items: List<AddOrderItemRequest>,
+        session: Active = checkNotNull(current()) { "buildAddItemsPayload() sin sesión de mesa activa" },
+    ): JsonObject {
         return JsonObject().apply {
             if (session.isProvisional) {
                 addProperty("localOrderId", session.orderId)

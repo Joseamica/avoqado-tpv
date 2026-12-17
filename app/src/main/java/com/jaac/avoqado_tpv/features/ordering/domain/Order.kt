@@ -147,6 +147,8 @@ data class OrderItem(
     val totalPrice: BigDecimal,  // unitPrice * quantity
     val modifiers: List<ProductModifier> = emptyList(),  // Selected modifiers
     val notes: String?,  // "Sin aceitunas", "Punto medio"
+    /** Regalado en la cuenta (cortesía): se ve, pero nadie lo paga (hz:ee23ca90:D2). */
+    val isCortesia: Boolean = false,
     val kitchenStatus: KitchenStatus,
     val createdAt: Instant,
     val sentToKitchenAt: Instant?,

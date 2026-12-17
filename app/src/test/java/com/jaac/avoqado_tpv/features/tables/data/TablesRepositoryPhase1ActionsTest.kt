@@ -556,6 +556,24 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
     }
 
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun moveOrder_con_el_servidor_colgado_y_la_fila_ya_aplicada_dice_movida() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_ACKED,
+            )
+        }
+
+        val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
+
+        assertThat(result.getOrThrow().queued).isFalse()
+    }
+
     @Test
     fun moveOrder_ack_REJECTED_propaga_MoveOrderRejectedException() = runTest {
         val idSlot = slot<String>()

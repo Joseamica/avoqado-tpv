@@ -1158,8 +1158,7 @@ class TablesRepository @Inject constructor(
 
         val ack = acuseConTope(venueId, intentId)
         return when {
-            ack == null -> resueltoPorOtroReenvio(venueId, intentId, targetTableId)
-                ?: Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+            ack == null -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
             ack.isAcked -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = ack.result?.intOrNull("version")))
             ack.isRejected -> Result.failure(MoveOrderRejectedException(ack.message ?: "No se pudo mover la mesa", ack.errorCode))
             else -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
@@ -1168,8 +1167,12 @@ class TablesRepository @Inject constructor(
 
     /**
      * Sube la cola y devuelve el acuse de [intentId], esperando a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. Con el SERVIDOR colgado
-     * (WiFi bien, nadie contesta) la espera duraba todo el plazo del envío, ~26 s con la hoja en gris (hz:cf2c4372:D6). Al vencer,
-     * `null` = en la cola: la fila ya se guardó antes, el SERVIDOR no aplica dos veces la misma llave y la cola la vuelve a mandar.
+     * (WiFi bien, nadie contesta) la espera duraba todo el plazo del envío, ~26 s con la hoja en gris (hz:cf2c4372:D6). La fila ya
+     * se guardó antes y el SERVIDOR no aplica dos veces la misma llave: cortar la espera es seguro y la cola la vuelve a mandar.
+     *
+     * Sin acuse propio no siempre es «pendiente» (hz:ad478f92:D3, Codex r1 #4; hz:cf2c4372:D6, Codex r1 #1): el trabajador u otra
+     * recarga pudo resolver la fila antes que este envío, o el tope cortó justo después. Se lee la fila: ACKED o REJECTED/DISMISSED
+     * se dicen como tal; si sigue pendiente o no se puede leer, `null` = en la cola.
      */
     private suspend fun acuseConTope(venueId: String, intentId: String): SyncIntentAck? {
         var capturedAck: SyncIntentAck? = null
@@ -1178,25 +1181,18 @@ class TablesRepository @Inject constructor(
                 if (intent.id == intentId) capturedAck = ack
             }
         }
-        return capturedAck
-    }
-
-    /**
-     * hz:ad478f92:D3 (Codex r1 #4): sin respuesta propia no siempre es «pendiente»: el trabajador u otra recarga pudo procesar la fila
-     * antes que este reenvío. Si ya está resuelta, se dice lo que pasó en vez de «se sincronizará solo». Si no se puede leer, como antes.
-     */
-    private suspend fun resueltoPorOtroReenvio(venueId: String, intentId: String, targetTableId: String): Result<MoveOutcome>? {
+        capturedAck?.let { return it }
         val fila = try {
             syncOutbox.leer(venueId, intentId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             null
-        }
-        return when (fila?.status) {
-            SyncIntentEntity.STATUS_ACKED -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = null))
+        } ?: return null
+        return when (fila.status) {
+            SyncIntentEntity.STATUS_ACKED -> SyncIntentAck(id = intentId, status = "ACKED")
             SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED ->
-                Result.failure(MoveOrderRejectedException(fila.message ?: "No se pudo mover la mesa", fila.errorCode))
+                SyncIntentAck(id = intentId, status = "REJECTED", errorCode = fila.errorCode, message = fila.message)
             else -> null
         }
     }

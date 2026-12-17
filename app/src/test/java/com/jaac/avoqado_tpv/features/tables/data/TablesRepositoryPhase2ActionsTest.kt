@@ -274,6 +274,25 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
     }
 
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun cancelOrder_provisional_con_el_servidor_colgado_y_la_fila_ya_rechazada_dice_el_rechazo() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.CANCEL_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_REJECTED, errorCode = "BUSINESS_RULE", message = "Rechazado por el servidor",
+            )
+        }
+
+        val result = repo.cancelOrder(venueId, "local-uuid-123", isProvisional = true, reason = null)
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.CancelOrderRejectedException::class.java)
+        assertThat(result.exceptionOrNull()?.message).contains("Rechazado")
+    }
+
     // ══════════════════════════════════════════════════════════════════
     // assignOrder — SIEMPRE vía intent; el staffId manda la atribución de
     // propina/comisión, así que va sin transformar.
@@ -358,6 +377,24 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.AssignOrderRejectedException::class.java)
         assertThat((result.exceptionOrNull() as TablesRepository.AssignOrderRejectedException).errorCode).isEqualTo("PERMISSION_DENIED")
+    }
+
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun assignOrder_con_el_servidor_colgado_y_la_fila_ya_rechazada_dice_el_rechazo() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.ASSIGN_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.ASSIGN_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_DISMISSED, errorCode = "BUSINESS_RULE", message = "Rechazado por el servidor",
+            )
+        }
+
+        val result = repo.assignOrder(venueId, orderId, isProvisional = false, staffId = "staff-2")
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.AssignOrderRejectedException::class.java)
     }
 
     @Test

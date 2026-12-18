@@ -20,23 +20,40 @@ private fun OrderDetail.abonosSueltos(): BigDecimal = payments
     .fold(BigDecimal.ZERO) { suma, pago -> suma + pago.amount }
 
 /**
- * hz:2c97a6ba:D1 (founder, 27-oct: cada producto lleva su parte del descuento): cuánto pagan [elegidos] en «Por producto», sin topar a lo
+ * hz:2c97a6ba:D1 (founder, 27-oct: cada producto lleva su parte del descuento): cuánto paga cada producto en «Por producto», sin topar a lo
  * que falta. Antes se sumaba el precio lleno: con 10 % en una cuenta de $60 el primero pagaba $30 por un café de $27 y el último, de menos.
  *
  * Lo que se reparte es lo que deben los productos sin pagar: lo que falta de la cuenta, más lo abonado sin producto, menos lo que una
  * devolución volvió a deber (eso se cobra con las otras formas). Cada producto lleva su parte según lo que cobra ya con su descuento
- * ([OrderDetailItem.chargedTotal]) o, si algún renglón no lo trae, según su precio.
+ * ([OrderDetailItem.chargedTotal]) o, si algún renglón no lo trae o todos quedaron en $0.00 y sólo se debe un cargo, según su precio.
+ * Es UN reparto al centavo para la lista y el botón: sumar los precios que se ven da siempre lo que se cobra (Codex r1 #1).
  */
-internal fun TableCheckoutState.importePorProducto(elegidos: Set<String>): BigDecimal {
-    val cuenta = check ?: return BigDecimal.ZERO
+internal fun TableCheckoutState.preciosPorProducto(): Map<String, BigDecimal> {
+    val cuenta = check ?: return emptyMap()
     val vivos = cuenta.renglonesPorCobrar().let { ids -> cuenta.items.filter { it.id in ids } }
-    val conSuDescuento = vivos.all { it.chargedTotal != null }
-    fun peso(renglones: List<OrderDetailItem>) = renglones.fold(BigDecimal.ZERO) { suma, renglon ->
-        suma + ((if (conSuDescuento) renglon.chargedTotal else null) ?: renglon.total).max(BigDecimal.ZERO)
-    }
-    val todos = peso(vivos)
-    if (todos.signum() == 0) return BigDecimal.ZERO
+    val netos = vivos.mapNotNull { it.chargedTotal?.max(BigDecimal.ZERO) }
+    val pesos = if (netos.size == vivos.size && netos.any { it.signum() > 0 }) netos else vivos.map { it.total.max(BigDecimal.ZERO) }
+    val todos = pesos.fold(BigDecimal.ZERO, BigDecimal::add)
+    if (todos.signum() == 0) return vivos.associate { it.id to BigDecimal.ZERO }
     val vueltoADeber = cuenta.payments.fold(BigDecimal.ZERO) { suma, pago -> suma + (pago.reopenedAmount ?: BigDecimal.ZERO).abs() }
     val porRepartir = (remaining + efectivoPorConfirmar + cuenta.abonosSueltos() - vueltoADeber).max(BigDecimal.ZERO)
-    return (porRepartir * peso(vivos.filter { it.id in elegidos })).divide(todos, 2, RoundingMode.HALF_UP)
+    // Cada uno se lleva lo que crece el acumulado ya redondeado: entre todos suman exacto, sin centavos sueltos.
+    val acumulados = pesos.runningFold(BigDecimal.ZERO, BigDecimal::add).map { (porRepartir * it).divide(todos, 2, RoundingMode.HALF_UP) }
+    return vivos.mapIndexed { i, renglon -> renglon.id to acumulados[i + 1] - acumulados[i] }.toMap()
 }
+
+/** Lo que hay que saber para entender los precios de «Por producto»; `null` si son los de siempre. */
+internal fun avisoDePorProducto(s: TableCheckoutState): String? {
+    val precios = s.preciosPorProducto()
+    return when {
+        // El botón cobra menos que la suma de lo elegido: alguien ya abonó sin decir qué producto pagaba.
+        s.importePorProducto(s.selectedItemIds) > s.remaining -> "Ya hay un abono en esta cuenta: se cobra sólo lo que falta."
+        s.check?.items.orEmpty().any { item -> precios[item.id]?.let { it.compareTo(item.total) != 0 } == true } ->
+            "Cada precio ya trae su parte de los descuentos y cargos de la cuenta."
+        else -> null
+    }
+}
+
+/** Lo que suman [elegidos] en la lista de «Por producto». Puede pasar de lo que falta si ya hay un abono sin producto: el botón lo topa. */
+internal fun TableCheckoutState.importePorProducto(elegidos: Set<String>): BigDecimal =
+    preciosPorProducto().filterKeys { it in elegidos }.values.fold(BigDecimal.ZERO, BigDecimal::add)

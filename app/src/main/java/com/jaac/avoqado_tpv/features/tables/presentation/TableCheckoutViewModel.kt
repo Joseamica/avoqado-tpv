@@ -1261,11 +1261,7 @@ class TableCheckoutViewModel @Inject constructor(
                 BigDecimal.valueOf(centavos / s.equalParts * pagan + minOf(pagan, centavos % s.equalParts), 2)
             }
 
-            CheckoutSplitType.PERPRODUCT -> {
-                val importe = s.importePorProducto(s.selectedItemIds)
-                // Un centavo suelto del reparto no se queda debiendo: el último producto se lo lleva.
-                if (importe.signum() > 0 && remaining - importe <= UN_CENTAVO) remaining else importe.min(remaining)
-            }
+            CheckoutSplitType.PERPRODUCT -> s.importePorProducto(s.selectedItemIds).min(remaining)
         }
     }
 
@@ -2390,8 +2386,6 @@ internal fun saldoDeLaCuenta(detail: OrderDetail): BigDecimal =
 /** hz:d0449812:D1: lo que la cuenta lleva cobrado, sin propina; una devolución resta (el SERVIDOR la manda en negativo). */
 private fun OrderDetail.cobradoSinPropina(): BigDecimal =
     payments.filter { it.status == "COMPLETED" }.fold(BigDecimal.ZERO) { suma, pago -> suma + pago.amount }
-
-private val UN_CENTAVO = BigDecimal("0.01")
 
 /** D49: pesos a centavos con el mismo redondeo con que el efectivo sube a la cola (`TablesRepository.toCents`). */
 private fun BigDecimal.enCentavos(): Long = movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()

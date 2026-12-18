@@ -101,8 +101,8 @@ internal fun tarjetaEncendida(motivoSinTarjeta: String?, moviendoLaCuenta: Boole
  * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola), «Reintentar» y, desde hz:2c97a6ba:D2, el
  * efectivo, que cobraba el importe de antes si otra caja abonó o agregó algo mientras el cliente elegía propina. Un pedido a la vez, tomado ANTES
  * de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su siguiente
- * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca «atrás» u
- * otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» no se tira
+ * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta»; el efectivo que sigue se cobra ahí mismo. Si la pantalla deja
+ * el frente (al efectivo ya confirmado no le afecta), o el mesero toca «atrás» u otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» no se tira
  * (r3 #2, r4): espera a estar al frente y regresa a «Cobrar mesa», porque quedarse ofrecería el importe de antes. Todo corre en el hilo de la pantalla.
  */
 @Stable
@@ -131,7 +131,7 @@ internal class PuertaDelLector(
     var alFrente by mutableStateOf(false)
         private set
 
-    /** El pedido vigente es de efectivo: no lo frena que «Tarjeta» esté en gris, y la pantalla no dice «Preparando la tarjeta…». */
+    /** El pedido vigente es de efectivo: no lo frena que «Tarjeta» esté en gris ni que se apague la pantalla, y ésta no habla de la tarjeta. */
     var esEfectivo by mutableStateOf(false)
         private set
 
@@ -155,7 +155,12 @@ internal class PuertaDelLector(
         trabajo = alcance.launch {
             try {
                 val revision = mesa.revisar(efectivo)
-                if (este == pedido) contestada = revision
+                when {
+                    este != pedido -> Unit
+                    // Codex r1 #5: el efectivo no usa el lector, y quien cobra ya dijo que lo recibió: se registra aunque la pantalla se haya apagado.
+                    efectivo && revision == RevisionDelLector.Sigue -> preparar()
+                    else -> contestada = revision
+                }
             } finally {
                 if (este == pedido && contestada == null) ocupada = false
             }
@@ -163,8 +168,7 @@ internal class PuertaDelLector(
     }
 
     /**
-     * [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar (al efectivo no le importa); `null` = la
-     * pantalla ya está en otra cosa.
+     * [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar; `null` = la pantalla ya está en otra cosa.
      */
     fun aplicar(tarjeta: Boolean?) {
         val revision = contestada ?: return
@@ -174,7 +178,7 @@ internal class PuertaDelLector(
         when (revision) {
             RevisionDelLector.Sigue -> {
                 ocupada = false
-                if (tarjeta || esEfectivo) preparar() else Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
+                if (tarjeta) preparar() else Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
             }
             is RevisionDelLector.SinConfirmar -> {
                 ocupada = false
@@ -212,9 +216,10 @@ internal class PuertaDelLector(
         alFrente = true
     }
 
+    /** Un efectivo ya confirmado no se acaba aquí (Codex r1 #5): apagar la pantalla a media revisión lo dejaba sin registrar y sin aviso. */
     fun dejoElFrente() {
         alFrente = false
-        soltar()
+        if (!(ocupada && esEfectivo)) soltar()
     }
 }
 
@@ -265,6 +270,9 @@ internal fun desgloseDelCobro(consumo: String, propina: String): String? =
 
 /** Lo que dice la pantalla mientras [PuertaDelLector] revisa la cuenta. */
 internal fun textoDeLaRevision(efectivo: Boolean) = if (efectivo) "Revisando la cuenta…" else "Preparando la tarjeta…"
+
+/** El título mientras [PuertaDelLector] revisa la cuenta. */
+internal fun tituloDeLaRevision(efectivo: Boolean) = if (efectivo) "Pago en Efectivo" else "Pago con Tarjeta"
 
 /** Lo que el CLIENTE ve entre la propina y el lector (o el efectivo): cuánto va a pagar, mientras se revisa la cuenta. */
 @Composable

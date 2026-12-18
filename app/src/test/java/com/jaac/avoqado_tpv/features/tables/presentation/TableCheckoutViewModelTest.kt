@@ -1476,6 +1476,18 @@ class TableCheckoutViewModelTest {
         assertThat(loQueCuesta(cuentaConDescuento("30.00", pagos = listOf(abono("30.00"))), "postre")).isEqualToIgnoringScale("20.00")
     }
 
+    /** Codex r1 #1: con un abono suelto el botón cobra menos que la suma de la lista; la pantalla lo dice. */
+    @Test
+    fun hz2c97a6ba_D1_la_pantalla_dice_por_que_se_cobra_menos() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento("27.00", pagos = listOf(abono("27.00")))
+        assertThat(avisoDePorProducto(porProducto("postre").state.value)).contains("su parte de los descuentos")
+        assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).contains("se cobra sólo lo que falta")
+        // Sin descuentos ni abonos no hay nada que explicar.
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento("60.00")
+        assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).isNull()
+    }
+
     /** El café se pagó y se devolvió: vuelve a deberse, pero no se lo cobran a quien paga el postre. */
     @Test
     fun hz2c97a6ba_D1_una_devolucion_no_encarece_lo_que_falta() = runTest {
@@ -1495,6 +1507,30 @@ class TableCheckoutViewModelTest {
     fun hz2c97a6ba_D1_un_producto_rebajado_a_cero_no_cobra_nada() = runTest {
         val cuenta = cuentaConDescuento("40.00", netos = mapOf("cafe" to "30.00", "postre" to "0.00", "pan" to "10.00"))
         assertThat(loQueCuesta(cuenta, "postre")).isEqualToIgnoringScale("0")
+    }
+
+    /** Codex r1 #1: $100.01 entre tres: la suma de los precios de la lista es, al centavo, lo que dice el botón, se elija lo que se elija. */
+    @Test
+    fun hz2c97a6ba_D1_la_lista_suma_lo_mismo_que_el_boton() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        for (restante in listOf("100.01", "50.01", "40.00", "53.99", "0.02")) {
+            coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento(restante)
+            for (elegidos in listOf(listOf("cafe", "postre"), listOf("cafe", "pan"), listOf("postre", "pan"), listOf("cafe", "postre", "pan"))) {
+                val viewModel = porProducto(*elegidos.toTypedArray())
+                val lista = elegidos.fold(BigDecimal.ZERO) { suma, id -> suma + viewModel.state.value.importePorProducto(setOf(id)) }
+                assertWithMessage("$restante $elegidos").that(viewModel.chargeableAmount()).isEqualToIgnoringScale(lista)
+                viewModel.viewModelScope.cancel()
+            }
+            assertThat(loQueCuesta(cuentaConDescuento(restante), "cafe", "postre", "pan")).isEqualToIgnoringScale(restante)
+        }
+    }
+
+    /** Codex r1 #2: todo con 100 % de descuento y un descorche fijo de $50: antes se podía cobrar eligiendo un producto; que siga así. */
+    @Test
+    fun hz2c97a6ba_D1_todo_gratis_con_un_cargo_por_servicio_se_puede_cobrar() = runTest {
+        val cuenta = cuentaConDescuento("50.00", netos = mapOf("cafe" to "0.00", "postre" to "0.00", "pan" to "0.00"))
+        assertThat(loQueCuesta(cuenta, "cafe", "postre", "pan")).isEqualToIgnoringScale("50.00")
+        assertThat(loQueCuesta(cuenta, "cafe")).isEqualToIgnoringScale("25.00")
     }
 
     /** Al tocar «Tarjeta $27.00» se relee: con el mismo descuento sale; si el GERENTE lo quitó (ahora $30.00), no. */

@@ -616,11 +616,11 @@ private fun TableCheckoutScreenContent(
                                 if (currentCheck != null) {
                                     val payableItems = currentCheck.items.filter { it.id !in currentCheck.paidItemIds }
                                     // hz:2c97a6ba:D1: lo que de verdad paga cada producto, no su precio de lista.
-                                    val precios = payableItems.associate { it.id to state.importePorProducto(setOf(it.id)) }
-                                    if (payableItems.any { !it.isCortesia && precios[it.id]?.compareTo(it.total) != 0 }) {
+                                    val precios = state.preciosPorProducto()
+                                    avisoDePorProducto(state)?.let { aviso ->
                                         item(key = "precios-con-descuento") {
                                             Text(
-                                                text = "Cada precio ya trae su parte de los descuentos y cargos de la cuenta.",
+                                                text = aviso,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )

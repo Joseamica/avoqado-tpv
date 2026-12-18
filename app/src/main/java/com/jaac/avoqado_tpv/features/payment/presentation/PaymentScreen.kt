@@ -341,7 +341,7 @@ fun PaymentScreen(
                 "Propina" to "Paso $step de $prePaymentSteps · Subtotal: $${importeConDosDecimales(currentState.amount)} MXN"
             }
         }
-        is PaymentState.SelectingMerchant -> if (preparandoLaTarjeta) "Pago con Tarjeta" to null else {
+        is PaymentState.SelectingMerchant -> if (preparandoLaTarjeta) tituloDeLaRevision(puerta.esEfectivo) to null else {
             val step = getCurrentStep(currentState)
             "Seleccionar Cuenta" to "Paso $step de $prePaymentSteps · Total: $${importeConDosDecimales(currentState.totalAmount)}"
         }

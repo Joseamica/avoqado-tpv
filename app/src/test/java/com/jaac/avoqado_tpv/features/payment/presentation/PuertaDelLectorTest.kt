@@ -324,6 +324,61 @@ class PuertaDelLectorTest {
         assertThat(lectores).isEqualTo(0)
     }
 
+    /** Codex r1 #5: la CAJERA ya dijo que recibió el dinero. Si la terminal se bloquea a media revisión, ese efectivo se registra igual. */
+    @Test fun `apagar la pantalla no cancela un efectivo ya confirmado, y la tarjeta si`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val puerta = puerta { red.await() }
+        puerta.abrir(efectivo = true, preparar = abre)
+        puerta.dejoElFrente()
+        red.complete(RevisionDelLector.Sigue)
+        assertThat(lectores).isEqualTo(1)
+        assertThat(puerta.ocupada).isFalse()
+        puerta.llegoAlFrente()
+        puerta.aplicar(tarjeta = true)
+        assertThat(lectores).isEqualTo(1)
+
+        val otraRed = CompletableDeferred<RevisionDelLector>()
+        val conTarjeta = puerta { otraRed.await() }
+        conTarjeta.abrir(preparar = abre)
+        conTarjeta.dejoElFrente()
+        otraRed.complete(RevisionDelLector.Sigue)
+        conTarjeta.llegoAlFrente()
+        conTarjeta.aplicar(tarjeta = true)
+        assertThat(lectores).isEqualTo(1)
+    }
+
+    @Test fun `si la cuenta cambio con la pantalla apagada, el efectivo no se cobra y regresa al volver`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val puerta = puerta { red.await() }
+        puerta.abrir(efectivo = true, preparar = abre)
+        puerta.dejoElFrente()
+        red.complete(RevisionDelLector.Regresa("La cuenta cambió"))
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).isEmpty()
+        puerta.llegoAlFrente()
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).containsExactly("La cuenta cambió")
+        assertThat(lectores).isEqualTo(0)
+    }
+
+    /** Visto en la PAX (17-dic): al revisar un efectivo, arriba decía «Pago con Tarjeta». */
+    @Test fun `mientras se revisa un efectivo la pantalla no habla de la tarjeta`() {
+        assertThat(tituloDeLaRevision(efectivo = true)).isEqualTo("Pago en Efectivo")
+        assertThat(textoDeLaRevision(efectivo = true)).isEqualTo("Revisando la cuenta…")
+        assertThat(fuente("PaymentScreen.kt")).contains("tituloDeLaRevision(puerta.esEfectivo)")
+    }
+
+    @Test fun `atras a media revision si cancela el efectivo`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val puerta = puerta { red.await() }
+        puerta.abrir(efectivo = true, preparar = abre)
+        puerta.soltar()
+        red.complete(RevisionDelLector.Sigue)
+        puerta.aplicar(tarjeta = true)
+        assertThat(lectores).isEqualTo(0)
+        assertThat(puerta.ocupada).isFalse()
+    }
+
     @Test fun `dos toques en efectivo cobran una vez, y fuera de Mesas cobra directo`() {
         val red = CompletableDeferred<RevisionDelLector>()
         val puerta = puerta { red.await() }

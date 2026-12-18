@@ -1159,6 +1159,160 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun hz1fe59a0f_D2_mover_encolado_que_el_servidor_rechaza_regresa_el_titulo_a_la_mesa_de_la_cuenta() = runTest {
+        // Sin red el mesero movió de la 1 a la 9 (la sesión ya dice 9); al volver la red el SERVIDOR rechazó el movimiento.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", areaName = "Terraza", orderId = "orden-1"))
+        val rechazado = SyncIntentEntity(
+            id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
+            payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-9"}""", status = SyncIntentEntity.STATUS_REJECTED,
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(rechazado)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(DiningTable(id = "mesa-1", number = "1", areaName = "Salón", status = "OCCUPIED")))
+        val viewModel = createViewModel()
+        val epoca = tableSession.epoch
+
+        viewModel.loadCheck()
+
+        val session = tableSession.current()!!
+        assertThat(session.tableId).isEqualTo("mesa-1")
+        assertThat(session.tableNumber).isEqualTo("1")
+        assertThat(session.areaName).isEqualTo("Salón")
+        assertThat(session.orderId).isEqualTo("orden-1")
+        assertThat(tableSession.epoch).isEqualTo(epoca) // misma cuenta: no tumba un cobro en vuelo
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Mesa 1")
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_cuenta_de_barra_toma_el_nombre_del_plano_y_no_el_de_la_cuenta() = runTest {
+        // Codex r1 #2: en una cuenta de barra el SERVIDOR manda en `tableName` el nombre de la cuenta («7»), no el lugar.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "barra-4", tableName = "7"))
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(DiningTable(id = "barra-4", number = "Barra 4", areaName = "Barra", status = "OCCUPIED")))
+        val viewModel = createViewModel()
+
+        viewModel.loadCheck()
+
+        assertThat(tableSession.current()?.tableId).isEqualTo("barra-4")
+        assertThat(tableSession.current()?.tableNumber).isEqualTo("Barra 4")
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Barra 4")
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_mover_rechazado_regresa_a_la_mesa_de_origen_sin_esperar_el_plano() = runTest {
+        // Codex r2 #1 y r3 #2: la mesa se corrige con el plano que cargó «Mover mesa»; después el plano ya no contesta.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "provisional", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } returns
+            Result.success(TablesRepository.MoveOutcome(queued = true, targetTableId = "mesa-9", version = null))
+        val destino = DiningTable(id = "mesa-9", number = "9", areaName = "Terraza", status = "AVAILABLE")
+        coEvery { repository.getTables(venueId) } returnsMany listOf(
+            Result.success(listOf(DiningTable(id = "mesa-1", number = "1", areaName = "Salón", status = "OCCUPIED"), destino)),
+            Result.failure(java.io.IOException("sin red")),
+        )
+        val viewModel = createViewModel()
+        viewModel.loadAvailableTargetTables()
+        viewModel.moveOrder(destino)
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-9")
+        val rechazado = SyncIntentEntity(
+            id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
+            payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-9"}""", status = SyncIntentEntity.STATUS_REJECTED,
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(rechazado)
+
+        viewModel.loadCheck()
+
+        val session = tableSession.current()!!
+        assertThat(session.tableId).isEqualTo("mesa-1")
+        assertThat(session.tableNumber).isEqualTo("1")
+        assertThat(session.areaName).isEqualTo("Salón")
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Mesa 1")
+        coVerify(exactly = 1) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_si_el_plano_falla_la_siguiente_lectura_le_pone_el_nombre_a_la_cuenta_de_barra() = runTest {
+        // Codex r2 #2: la mesa ya es la buena, pero el nombre salió de la cuenta («7»); al volver el plano se corrige.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "barra-4", tableName = "7"))
+        coEvery { repository.getTables(venueId) } returnsMany listOf(
+            Result.failure(java.io.IOException("sin red")),
+            Result.success(listOf(DiningTable(id = "barra-4", number = "Barra 4", areaName = "Barra", status = "OCCUPIED"))),
+        )
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()?.tableId).isEqualTo("barra-4")
+
+        viewModel.loadCheck()
+
+        assertThat(tableSession.current()?.tableNumber).isEqualTo("Barra 4")
+        assertThat(tableSession.current()?.areaName).isEqualTo("Barra")
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Barra 4")
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_un_plano_atrasado_no_anuncia_la_mesa_que_el_mesero_ya_dejo() = runTest {
+        // Codex r3 #1: mientras se pide el nombre de la mesa, el mesero mueve la cuenta a otra.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "barra-4", tableName = "7"))
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { plano.await() }
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()?.tableId).isEqualTo("barra-4")
+
+        tableSession.cambiarDeMesa("orden-1", "barra-4", "mesa-8", "8", null) // lo que deja un «Mover mesa» en línea
+        viewModel.consumeNotice()
+        plano.complete(Result.success(listOf(DiningTable(id = "barra-4", number = "Barra 4", areaName = "Barra", status = "OCCUPIED"))))
+
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-8")
+        assertThat(viewModel.notice.value).isNull()
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_con_un_mover_mesa_en_camino_la_lectura_no_corrige_la_mesa() = runTest {
+        // Codex r1 #1: la fila del nuevo «Mover mesa» pudo entrar a la cola después de que la lectura la revisó.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        coEvery { repository.getTables(venueId) } returns Result.success(emptyList())
+        val guardando = CompletableDeferred<Unit>()
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-8") } coAnswers {
+            guardando.await()
+            Result.success(TablesRepository.MoveOutcome(queued = true, targetTableId = "mesa-8", version = null))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.moveOrder(DiningTable(id = "mesa-8", number = "8", status = "AVAILABLE"))
+        viewModel.loadCheck()
+        guardando.complete(Unit)
+
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-8")
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_mover_encolado_sin_subir_no_regresa_la_mesa_con_la_lectura_vieja() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        val pendiente = SyncIntentEntity(
+            id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
+            payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-9"}""",
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(pendiente)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        val viewModel = createViewModel()
+
+        viewModel.loadCheck()
+
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-9")
+    }
+
+    @Test
     fun moveOrder_rechazado_NO_toca_la_sesion() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
@@ -1240,7 +1394,8 @@ class TableOrderViewModelTest {
         viewModel.cancelOrder("Cliente se fue")
 
         assertThat(viewModel.error.value).isNull() // NUNCA un error — regla de oro offline
-        assertThat(viewModel.notice.value).contains("Sin conexión")
+        // hz:1fe59a0f:D1: el aviso va aparte de `notice` (la pantalla sale antes del Snackbar y lo dice con un Toast).
+        assertThat(viewModel.avisoAlSalir).contains("Sin conexión")
         assertThat(viewModel.cancelled.value).isTrue()
         assertThat(tableSession.current()).isNull() // sesión limpiada -> TableOrderScreen sale sola al plano
     }
@@ -1255,7 +1410,7 @@ class TableOrderViewModelTest {
 
         viewModel.cancelOrder(null)
 
-        assertThat(viewModel.notice.value).isEqualTo("Cuenta cancelada")
+        assertThat(viewModel.avisoAlSalir).isEqualTo("Cuenta cancelada")
         assertThat(viewModel.cancelled.value).isTrue()
         assertThat(tableSession.current()).isNull()
     }

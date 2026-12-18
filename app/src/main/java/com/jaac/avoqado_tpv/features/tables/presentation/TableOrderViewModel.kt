@@ -191,6 +191,16 @@ class TableOrderViewModel @Inject constructor(
      */
     val queuedLines: StateFlow<List<PendingRoundCart.Line>> = pendingCart.porSincronizar
 
+    // Antes del `init`: la primera lectura de la cuenta lo consulta (hz:1fe59a0f:D2).
+    private val _isMoving = MutableStateFlow(false)
+    val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
+
+    /** Número y área de las mesas según el último plano que contestó en esta pantalla («Mover mesa» o [nombrarDelPlano]) (Codex r2 #1, r3 #2). */
+    private val mesasConocidas = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
+
+    /** La mesa que se corrigió sin conocer su nombre: las siguientes lecturas lo piden al plano (Codex r2 #2). */
+    @Volatile private var mesaSinNombre: String? = null
+
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
@@ -571,6 +581,44 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:1fe59a0f:D2: con nada propio sin subir, la mesa que dice el SERVIDOR manda. Si rechazó un «Mover mesa» encolado (destino
+     * ocupado, o un lugar de barra), la sesión se había ido a la mesa destino y el título seguía diciéndola aunque la cuenta siguiera
+     * en la de origen. El nombre y el área son los que la sesión tenía antes de mover; de una mesa que no pasó por aquí, del plano,
+     * porque en una cuenta de barra `tableName` es el nombre de la cuenta (Codex r1 #2).
+     * No corrige si la sesión ya cambió de mesa mientras se leía (un «Mover mesa» en línea) ni con un «Mover mesa» en camino, cuya
+     * fila pudo entrar a la cola después de revisarla (Codex r1 #1): la siguiente lectura lo hace.
+     */
+    private suspend fun seguirLaMesaDelServidor(vId: String, leida: TableSession.Active, detail: OrderDetail) {
+        val mesa = detail.tableId ?: return
+        if (_isMoving.value) return
+        if (mesa == leida.tableId) {
+            if (mesaSinNombre == mesa) nombrarDelPlano(vId, leida.orderId, mesa)
+            return
+        }
+        // La mesa se corrige ya, sin esperar el plano: con la sesión en la mesa equivocada, «Pagar» liberaría ésa (Codex r2 #1).
+        val conocida = mesasConocidas[mesa]
+        val numero = conocida?.first ?: detail.tableName?.removePrefix("Mesa ")?.takeIf { it.isNotBlank() }
+        if (!tableSession.cambiarDeMesa(leida.orderId, leida.tableId, mesa, numero, conocida?.second)) return
+        if (conocida == null) {
+            mesaSinNombre = mesa
+            if (nombrarDelPlano(vId, leida.orderId, mesa)) return
+            // Mientras se pedía el plano el mesero pudo mover la cuenta: no se anuncia la mesa que dejó (Codex r3 #1).
+            if (tableSession.current()?.let { it.orderId == leida.orderId && it.tableId == mesa } != true) return
+        }
+        _notice.value = "La cuenta está en ${numero?.let(::etiquetaDeMesa) ?: "otra mesa"}"
+    }
+
+    /** Nombre y área de una mesa que esta pantalla no conocía, del plano. Si falla, lo vuelve a pedir la siguiente lectura. */
+    private suspend fun nombrarDelPlano(vId: String, orderId: String, mesa: String): Boolean {
+        val delPlano = repository.getTables(vId).getOrNull()?.firstOrNull { it.id == mesa } ?: return false
+        if (!tableSession.cambiarDeMesa(orderId, mesa, mesa, delPlano.number, delPlano.areaName)) return false
+        mesasConocidas[mesa] = delPlano.number to delPlano.areaName
+        mesaSinNombre = null
+        _notice.value = "La cuenta está en ${etiquetaDeMesa(delPlano.number)}"
+        return true
+    }
+
     /** Una lectura de la cuenta, ya en el [carril]. La sesión es la de ahora, no la de cuando se pidió. */
     private suspend fun leerYPintar() {
         val session = tableSession.current() ?: return
@@ -631,6 +679,7 @@ class TableOrderViewModel @Inject constructor(
                     } else {
                         programarRelecturaDeLaMesa()
                     }
+                    if (pendiente == null) seguirLaMesaDelServidor(vId, session, detail)
                 },
                 onFailure = { e ->
                     // 🔴 Sin red NO es un error — es el estado normal de un
@@ -895,9 +944,6 @@ class TableOrderViewModel @Inject constructor(
     private val _compTerminadas = MutableStateFlow(0)
     val compTerminadas: StateFlow<Int> = _compTerminadas.asStateFlow()
 
-    private val _isMoving = MutableStateFlow(false)
-    val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
-
     private val _availableTargetTables = MutableStateFlow<List<DiningTable>>(emptyList())
     val availableTargetTables: StateFlow<List<DiningTable>> = _availableTargetTables.asStateFlow()
 
@@ -1084,6 +1130,7 @@ class TableOrderViewModel @Inject constructor(
             }?.let { delServidor -> antes?.let { saldoDeMesaSinRed.conLaCola(vId, delServidor, it) } }
             _isLoadingTargetTables.value = false
             if (tables != null) {
+                tables.forEach { mesasConocidas[it.id] = it.number to it.areaName }
                 _availableTargetTables.value = tables.filter { it.isAvailable && !it.isTabSlot && it.id != currentTableId }
             } else {
                 // Ver KDoc de [targetTablesUnavailable]: nunca se deja una lista vieja en pantalla — "libre" caduca rápido. Tampoco
@@ -1178,6 +1225,13 @@ class TableOrderViewModel @Inject constructor(
      */
     private val _cancelled = MutableStateFlow(false)
     val cancelled: StateFlow<Boolean> = _cancelled.asStateFlow()
+
+    /**
+     * hz:1fe59a0f:D1: el aviso de la cancelación, aparte de [notice]: la pantalla sale al plano antes del Snackbar y lo dice con un
+     * Toast. Aparte para que el `consumeNotice()` de un Snackbar anterior no lo borre (Codex r1 #4).
+     */
+    var avisoAlSalir: String? = null
+        private set
 
     private val _isAssigning = MutableStateFlow(false)
     val isAssigning: StateFlow<Boolean> = _isAssigning.asStateFlow()
@@ -1342,7 +1396,7 @@ class TableOrderViewModel @Inject constructor(
             repository.cancelOrder(vId, session.orderId, session.isProvisional, reason, detrasDeLaCola = detras).fold(
                 onSuccess = { outcome ->
                     _isCancelling.value = false
-                    _notice.value = if (detras) {
+                    avisoAlSalir = if (detras) {
                         "Cancelación guardada: se hará en cuanto suba lo que falta"
                     } else if (outcome.queued) {
                         "Sin conexión — cancelación guardada; se sincronizará sola"

@@ -266,7 +266,7 @@ fun PaymentScreen(
         else -> null
     }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
-    ConfirmarEfectivo(puerta)
+    ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }

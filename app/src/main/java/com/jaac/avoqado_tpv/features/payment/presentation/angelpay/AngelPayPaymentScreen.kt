@@ -205,7 +205,7 @@ fun AngelPayPaymentScreen(
     val tarjetaDeEstaPantalla: Boolean? = (state as? AngelPayPaymentState.SelectingMerchant)
         ?.let { tarjetaEncendida(motivoSinPermiso ?: it.motivoSinTarjeta, bloqueo.tarjeta, cuentaDelBoton) }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
-    ConfirmarEfectivo(puerta)
+    ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is AngelPayPaymentState.SelectingMerchant)
 
     // Toast for receipt send result

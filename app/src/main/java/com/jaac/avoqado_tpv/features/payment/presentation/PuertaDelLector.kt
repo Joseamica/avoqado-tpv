@@ -214,6 +214,8 @@ internal class PuertaDelLector(
      * [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar; `null` = la pantalla ya está en otra cosa.
      */
     fun aplicar(tarjeta: Boolean?) {
+        // La pregunta es del paso que la pidió: con «atrás» en ese instante quedaba encima de «Propina» (Codex r4 #1).
+        if (tarjeta == null && porConfirmar != null) return soltar()
         val revision = contestada ?: return
         if (!alFrente) return
         if (tarjeta == null) return tirar()
@@ -295,7 +297,7 @@ internal fun rememberPuertaDelLector(cobroDeMesa: CobroDeMesa?, antesDeRegresar:
  */
 @Composable
 internal fun AplicarLaRevision(puerta: PuertaDelLector, tarjeta: Boolean?) {
-    if (puerta.contestada != null && puerta.alFrente) SideEffect { puerta.aplicar(tarjeta) }
+    if ((puerta.contestada != null && puerta.alFrente) || puerta.porConfirmar != null) SideEffect { puerta.aplicar(tarjeta) }
 }
 
 /** En «Método de Pago»: si no hay nada que elegir, la tarjeta de la mesa sale sola; si no se puede en [ESPERA_PARA_SALIR_SOLA_MS], se toca. */
@@ -312,10 +314,11 @@ internal fun SalirSolaSiNoHayNadaQueElegir(puerta: PuertaDelLector, decision: Sa
 /**
  * «¿Confirmas que el cliente pagará $X en efectivo?» de [PuertaDelLector.porConfirmar]. En una mesa sale cuando termina la revisión, quizá
  * debajo de un dedo que sigue tocando: «Confirmar» se enciende al segundo, como los toques de la lista de cuentas (D20).
+ * [tarjeta]: lo mismo que [AplicarLaRevision]; con `null` la pantalla ya va en otro paso y no se enseña ni una pintada.
  */
 @Composable
-internal fun ConfirmarEfectivo(puerta: PuertaDelLector) {
-    val efectivo = puerta.porConfirmar ?: return
+internal fun ConfirmarEfectivo(puerta: PuertaDelLector, tarjeta: Boolean?) {
+    val efectivo = puerta.porConfirmar?.takeIf { tarjeta != null } ?: return
     var encendido by remember(efectivo) { mutableStateOf(!puerta.esDeMesa) }
     LaunchedEffect(efectivo) {
         delay(SeleccionDeCuenta.IGNORAR_TOQUES_AL_ABRIR_MS)

@@ -493,6 +493,19 @@ class PuertaDelLectorTest {
         assertThat(registrados).isEqualTo(1)
     }
 
+    /** Codex código-r4 #1: «Efectivo» y «atrás» casi a la vez dejaban la pregunta encima de «Propina», y «Confirmar» registraba desde ahí. */
+    @Test fun `si la pantalla ya va en otro paso, la pregunta se quita`() {
+        listOf(PuertaDelLector(null, alcance), puerta()).forEach { puerta ->
+            puerta.tocarEfectivo()
+            puerta.aplicar(tarjeta = true)
+            assertThat(puerta.porConfirmar).isNotNull()
+            puerta.aplicar(tarjeta = null)
+            assertThat(puerta.porConfirmar).isNull()
+            puerta.confirmar()
+            assertThat(registrados).isEqualTo(0)
+        }
+    }
+
     /** POS, Pago rápido, Cobrar, folios y kiosco: pregunta de una vez, y apagar la pantalla deja la pregunta, como siempre. */
     @Test fun `fuera de Mesas pregunta sin revisar`() {
         val puerta = PuertaDelLector(null, alcance)
@@ -532,7 +545,7 @@ class PuertaDelLectorTest {
             "angelpay/AngelPayPaymentScreen.kt" to listOf("viewModel.startCashPayment("),
         ).forEach { (archivo, llamadas) ->
             val codigo = fuente(archivo).lines().filterNot { it.trim().startsWith("//") || it.trim().startsWith("*") }.joinToString("\n")
-            assertThat(codigo).contains("ConfirmarEfectivo(puerta)")
+            assertThat(codigo).contains("AplicarLaRevision(puerta, tarjetaDeEstaPantalla)\n    ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)")
             llamadas.forEach { llamada -> assertThat(codigo.split(llamada).size - 1).isEqualTo(1) }
         }
         val pax = fuente("PaymentScreen.kt")

@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.CobroDeMesa
 import com.jaac.avoqado_tpv.features.payment.presentation.RevisionDelLector
 import com.jaac.avoqado_tpv.features.tables.presentation.SALISTE_DE_LA_CUENTA
 import com.jaac.avoqado_tpv.features.tables.presentation.TableCheckoutViewModel
+import kotlinx.coroutines.flow.emptyFlow
 import timber.log.Timber
 
 /**
@@ -50,6 +51,7 @@ internal fun rememberCobroDeMesa(
                     .also { volvio -> if (volvio) cobrarMesa?.cobroConTarjetaNoSeIntento() }
             },
             quedaPorPagar = { cobrarMesa?.quedaDespuesDeLoEntregado() },
+            cambios = cobrarMesa?.cambiosDeLaCuenta ?: emptyFlow(),
         )
     }
     SideEffect { entrada.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true }

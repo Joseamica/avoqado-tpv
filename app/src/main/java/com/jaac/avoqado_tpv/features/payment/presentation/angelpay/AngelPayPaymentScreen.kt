@@ -69,6 +69,7 @@ import com.jaac.avoqado_tpv.core.util.ForegroundRecoveryGate
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.presentation.AplicarLaRevision
+import com.jaac.avoqado_tpv.features.payment.presentation.ConfirmarEfectivo
 import com.jaac.avoqado_tpv.features.payment.presentation.CobroDeMesa
 import com.jaac.avoqado_tpv.features.payment.presentation.PreparandoLaTarjeta
 import com.jaac.avoqado_tpv.features.payment.presentation.SalirSolaSiNoHayNadaQueElegir
@@ -204,6 +205,7 @@ fun AngelPayPaymentScreen(
     val tarjetaDeEstaPantalla: Boolean? = (state as? AngelPayPaymentState.SelectingMerchant)
         ?.let { tarjetaEncendida(motivoSinPermiso ?: it.motivoSinTarjeta, bloqueo.tarjeta, cuentaDelBoton) }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
+    ConfirmarEfectivo(puerta)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is AngelPayPaymentState.SelectingMerchant)
 
     // Toast for receipt send result
@@ -790,7 +792,7 @@ fun AngelPayPaymentScreen(
                         cashSwitchingLoading = bloqueo.efectivo,
                         onSelectMerchant = { viewModel.selectMerchant(it) },
                         onStartPayment = { puerta.abrir { viewModel.startCardPayment() } },
-                        onStartCashPayment = { puerta.abrir(efectivo = true) { viewModel.startCashPayment() } },
+                        onStartCashPayment = { puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.startCashPayment() } },
                         onStartCryptoPayment = { viewModel.processCryptoPayment(currentState.totalAmount) },
                         onNavigateBack = null, // Back handled by Scaffold top bar
                         // 🛑 Efectivo y cripto NO se ofrecen en un cobro que pidió el POS: la terminal los

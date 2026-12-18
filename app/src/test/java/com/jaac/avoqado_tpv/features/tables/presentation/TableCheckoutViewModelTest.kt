@@ -4587,6 +4587,22 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** hz:2c97a6ba:D2: con esto la pregunta «¿Confirmas $X en efectivo?» se vuelve a revisar si otra caja cambia ESTA cuenta. */
+    @Test
+    fun D2_avisa_que_cambio_esta_cuenta_y_no_la_de_otra_mesa() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        val viewModel = createViewModel()
+        var avisos = 0
+        val escucha = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { viewModel.cambiosDeLaCuenta.collect { avisos++ } }
+        avisosDelSocket.emit(avisoDeOtroAparato(orden = "orden-2"))
+        assertThat(avisos).isEqualTo(0)
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        assertThat(avisos).isEqualTo(1)
+        escucha.cancel()
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun D2b3_r3_sin_cuenta_leida_sigue_intentando_sola_y_avisa_una_sola_vez() = runTest {
         // Codex r3 #5: el latido ya contestaba, pero la primera lectura todavía falló: nadie volvía a intentar.

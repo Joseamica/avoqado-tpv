@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -29,18 +32,21 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoBrandLoader
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
+import com.jaac.avoqado_tpv.features.payment.domain.avisoAlConfirmarEfectivo
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.math.BigDecimal
 
-/** Lo que dice la cuenta de la mesa justo antes de preparar el lector o de cobrar en efectivo (`TableCheckoutViewModel.revisarAntesDelLector`). */
+/** Lo que dice la cuenta de la mesa justo antes de preparar el lector o de preguntar por el efectivo (`TableCheckoutViewModel.revisarAntesDelLector`). */
 sealed interface RevisionDelLector {
-    /** Nada cambió: se prepara el lector, o se cobra el efectivo. */
+    /** Nada cambió: se prepara el lector, o se pregunta por el efectivo. */
     data object Sigue : RevisionDelLector
 
     /** El SERVIDOR no contestó: no se prepara y el cobro se queda en «Método de Pago», donde el efectivo sigue sirviendo. */
@@ -64,7 +70,12 @@ class CobroDeMesa(
     val salirSinCobrar: () -> Boolean = { false },
     /** hz:59bd10f3:D2: lo que falta de la cuenta después de este cobro, mientras el SERVIDOR no lo haya contado. `null` = no se sabe. */
     val quedaPorPagar: () -> BigDecimal? = { null },
+    /** hz:2c97a6ba:D2: otro aparato cambió esta cuenta. Si se está preguntando por un efectivo, se vuelve a revisar. */
+    val cambios: Flow<Unit> = emptyFlow(),
 )
+
+/** hz:2c97a6ba:D2: un cobro en efectivo que NADIE ha confirmado. [registrar] sólo corre con «Confirmar». */
+internal class EfectivoPorConfirmar(val total: String, val registrar: () -> Unit)
 
 internal enum class SaleSola { SALE, ESPERA, NO }
 
@@ -98,12 +109,15 @@ internal fun tarjetaEncendida(motivoSinTarjeta: String?, moviendoLaCuenta: Boole
     motivoSinTarjeta == null && !moviendoLaCuenta && cuenta != null
 
 /**
- * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola), «Reintentar» y, desde hz:2c97a6ba:D2, el
- * efectivo, que cobraba el importe de antes si otra caja abonó o agregó algo mientras el cliente elegía propina. Un pedido a la vez, tomado ANTES
- * de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su siguiente
- * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta»; el efectivo que sigue se cobra ahí mismo. Si la pantalla deja
- * el frente (al efectivo ya confirmado no le afecta), o el mesero toca «atrás» u otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» no se tira
- * (r3 #2, r4): espera a estar al frente y regresa a «Cobrar mesa», porque quedarse ofrecería el importe de antes. Todo corre en el hilo de la pantalla.
+ * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola), «Reintentar» y el efectivo. Un pedido a la vez,
+ * tomado ANTES de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su
+ * siguiente pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca
+ * «atrás» u otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» no se tira (r3 #2, r4):
+ * espera a estar al frente y regresa a «Cobrar mesa», porque quedarse ofrecería el importe de antes. Todo corre en el hilo de la pantalla.
+ *
+ * hz:2c97a6ba:D2 (founder, 17-dic: «b», revisar ANTES de preguntar; `docs/audit/2026-12-17-tpv-por-producto-y-efectivo/direccion.md`): el
+ * efectivo cobraba el importe de antes si otra caja abonó mientras el cliente elegía propina. Ahora «Efectivo» revisa la cuenta, luego pregunta
+ * «¿Confirmas $X?» ([porConfirmar]) y «Confirmar» registra en el acto. No al revés: lo que interrumpiera la revisión perdería dinero recibido.
  */
 @Stable
 internal class PuertaDelLector(
@@ -131,9 +145,13 @@ internal class PuertaDelLector(
     var alFrente by mutableStateOf(false)
         private set
 
-    /** El pedido vigente es de efectivo: no lo frena que «Tarjeta» esté en gris ni que se apague la pantalla, y ésta no habla de la tarjeta. */
-    var esEfectivo by mutableStateOf(false)
-        private set
+    private var efectivo by mutableStateOf<EfectivoPorConfirmar?>(null)
+
+    /** El pedido vigente es de efectivo: no lo frena que «Tarjeta» esté en gris, y la pantalla no habla de la tarjeta. */
+    val esEfectivo: Boolean get() = efectivo != null
+
+    /** El efectivo con la cuenta ya revisada: la pantalla pregunta con [ConfirmarEfectivo]. */
+    val porConfirmar: EfectivoPorConfirmar? get() = efectivo.takeIf { !ocupada }
 
     /** El número del pedido vigente: uno cancelado que termina tarde ya no manda ni libera el de después. */
     private var pedido = 0
@@ -142,29 +160,53 @@ internal class PuertaDelLector(
     private var sinConfirmar: () -> Unit = {}
 
     /** [sinConfirmar]: lo que hace la pantalla si el SERVIDOR no contestó, además del [aviso]. */
-    fun abrir(efectivo: Boolean = false, sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
-        val mesa = mesa ?: return preparar()
+    fun abrir(sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
+        if (mesa == null) return preparar()
         if (ocupada) return
+        efectivo = null
+        this.preparar = preparar
+        this.sinConfirmar = sinConfirmar
+        revisar(mesa)
+    }
+
+    /** [total] es lo que dice la pregunta. Fuera de Mesas no hay cuenta que revisar: pregunta de una vez. */
+    fun cobrarEnEfectivo(total: String, sinConfirmar: () -> Unit = {}, registrar: () -> Unit) {
+        if (ocupada) return
+        efectivo = EfectivoPorConfirmar(total, registrar)
+        this.sinConfirmar = sinConfirmar
+        if (mesa != null) revisar(mesa)
+    }
+
+    private fun revisar(mesa: CobroDeMesa) {
         puedeSalirSola = false
         ocupada = true
         aviso = null
-        esEfectivo = efectivo
-        this.preparar = preparar
-        this.sinConfirmar = sinConfirmar
         val este = ++pedido
         trabajo = alcance.launch {
             try {
-                val revision = mesa.revisar(efectivo)
-                when {
-                    este != pedido -> Unit
-                    // Codex r1 #5: el efectivo no usa el lector, y quien cobra ya dijo que lo recibió: se registra aunque la pantalla se haya apagado.
-                    efectivo && revision == RevisionDelLector.Sigue -> preparar()
-                    else -> contestada = revision
-                }
+                val revision = mesa.revisar(esEfectivo)
+                if (este == pedido) contestada = revision
             } finally {
-                if (este == pedido && contestada == null) ocupada = false
+                if (este == pedido && contestada == null) tirar()
             }
         }
+    }
+
+    /** «Confirmar»: registra una sola vez. */
+    fun confirmar() {
+        val confirmado = porConfirmar ?: return
+        efectivo = null
+        confirmado.registrar()
+    }
+
+    /** Otro aparato cambió la cuenta: un efectivo sin confirmar se revisa otra vez, y mientras no hay qué confirmar. La tarjeta no cambia. */
+    fun laCuentaCambio() {
+        val mesa = mesa ?: return
+        val sinConfirmarse = efectivo ?: return
+        if (ocupada && trabajo?.isActive != true) return
+        tirar()
+        efectivo = sinConfirmarse
+        revisar(mesa)
     }
 
     /**
@@ -178,11 +220,16 @@ internal class PuertaDelLector(
         when (revision) {
             RevisionDelLector.Sigue -> {
                 ocupada = false
-                if (tarjeta) preparar() else Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
+                when {
+                    esEfectivo -> Unit  // dejar de estar ocupada ya es preguntar: [porConfirmar]
+                    tarjeta -> preparar()
+                    else -> Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
+                }
             }
             is RevisionDelLector.SinConfirmar -> {
                 ocupada = false
                 aviso = revision.aviso
+                efectivo = null
                 sinConfirmar()
             }
             // Se queda en «Preparando la tarjeta…»: la pantalla ya se va y no enseña «Método de Pago» un instante.
@@ -208,6 +255,7 @@ internal class PuertaDelLector(
     private fun tirar() {
         pedido++
         contestada = null
+        efectivo = null
         ocupada = false
         trabajo?.cancel()
     }
@@ -216,10 +264,9 @@ internal class PuertaDelLector(
         alFrente = true
     }
 
-    /** Un efectivo ya confirmado no se acaba aquí (Codex r1 #5): apagar la pantalla a media revisión lo dejaba sin registrar y sin aviso. */
     fun dejoElFrente() {
         alFrente = false
-        if (!(ocupada && esEfectivo)) soltar()
+        if (esDeMesa) soltar()
     }
 }
 
@@ -231,6 +278,7 @@ internal fun rememberPuertaDelLector(cobroDeMesa: CobroDeMesa?, antesDeRegresar:
     val puerta = remember(cobroDeMesa) {
         PuertaDelLector(cobroDeMesa?.let { CobroDeMesa(it.saleSola, it.revisar, regresar = { aviso -> antes.value(); it.regresar(aviso) }) }, alcance)
     }
+    LaunchedEffect(puerta) { cobroDeMesa?.cambios?.collect { puerta.laCuentaCambio() } }
     // El bloqueo y el mantenimiento remotos tapan la pantalla sin pausarla: cuentan como dejar el frente (como en «Cobrar mesa»).
     val tapada = LocalPantallaTapada.current
     LifecycleResumeEffect(puerta, tapada) {
@@ -260,6 +308,48 @@ internal fun SalirSolaSiNoHayNadaQueElegir(puerta: PuertaDelLector, decision: Sa
     }
 }
 
+/**
+ * «¿Confirmas que el cliente pagará $X en efectivo?» de [PuertaDelLector.porConfirmar]. En una mesa sale cuando termina la revisión, quizá
+ * debajo de un dedo que sigue tocando: «Confirmar» se enciende al segundo, como los toques de la lista de cuentas (D20).
+ */
+@Composable
+internal fun ConfirmarEfectivo(puerta: PuertaDelLector) {
+    val efectivo = puerta.porConfirmar ?: return
+    var encendido by remember(efectivo) { mutableStateOf(!puerta.esDeMesa) }
+    LaunchedEffect(efectivo) {
+        delay(SeleccionDeCuenta.IGNORAR_TOQUES_AL_ABRIR_MS)
+        encendido = true
+    }
+    AlertDialog(
+        onDismissRequest = puerta::soltar,
+        title = {
+            Text(
+                text = "Confirmar pago en efectivo",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "¿Confirmas que el cliente pagará $${importeConDosDecimales(efectivo.total)} en efectivo?",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                avisoAlConfirmarEfectivo(rememberConexionCompleta())?.let { aviso ->
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = aviso,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = { Button(onClick = puerta::confirmar, enabled = encendido) { Text("Confirmar") } },
+        dismissButton = { TextButton(onClick = puerta::soltar) { Text("Cancelar") } },
+    )
+}
+
 /** «Consumo $100.00 · Propina $15.00»; sin propina, el total ya lo dice todo. */
 internal fun desgloseDelCobro(consumo: String, propina: String): String? =
     if ((propina.toBigDecimalOrNull()?.signum() ?: 0) > 0) {
@@ -274,7 +364,7 @@ internal fun textoDeLaRevision(efectivo: Boolean) = if (efectivo) "Revisando la 
 /** El título mientras [PuertaDelLector] revisa la cuenta. */
 internal fun tituloDeLaRevision(efectivo: Boolean) = if (efectivo) "Pago en Efectivo" else "Pago con Tarjeta"
 
-/** Lo que el CLIENTE ve entre la propina y el lector (o el efectivo): cuánto va a pagar, mientras se revisa la cuenta. */
+/** Lo que el CLIENTE ve entre la propina y el lector (o la pregunta del efectivo): cuánto va a pagar, mientras se revisa la cuenta. */
 @Composable
 internal fun PreparandoLaTarjeta(total: String, consumo: String, propina: String, modifier: Modifier = Modifier, efectivo: Boolean = false) {
     Column(

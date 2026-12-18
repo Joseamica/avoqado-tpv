@@ -266,6 +266,7 @@ fun PaymentScreen(
         else -> null
     }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
+    ConfirmarEfectivo(puerta)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
@@ -622,7 +623,7 @@ fun PaymentScreen(
                         },
                         onStartCashPayment = {
                             // ✅ FIX: Pass SUBTOTAL - processCashPayment reads subtotal from state anyway
-                            puerta.abrir(efectivo = true) { viewModel.processCashPayment(currentState.subtotal) }
+                            puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.processCashPayment(currentState.subtotal) }
                         },
                         onNavigateBack = {
                             // Go back to tip selection
@@ -1134,10 +1135,12 @@ fun PaymentScreen(
                             // 🪑 Igual: la respuesta de la tarjeta no pisa el efectivo ni su error.
                             puerta.soltar()
                             val contexto = currentState.context
-                            puerta.abrir(
-                                efectivo = true,
+                            val registrar = { viewModel.processCashPaymentFromError(contexto) }
+                            if (puerta.esDeMesa && contexto?.isValid() == true) puerta.cobrarEnEfectivo(
+                                total = contexto.calculateTotal().toPlainString(),
                                 sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
-                            ) { viewModel.processCashPaymentFromError(contexto) }
+                                registrar = registrar,
+                            ) else registrar()
                         },
                     )
                 }

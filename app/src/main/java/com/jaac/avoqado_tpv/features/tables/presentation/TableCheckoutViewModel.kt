@@ -30,9 +30,11 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -472,6 +474,11 @@ class TableCheckoutViewModel @Inject constructor(
 
     /** D86 (Codex r1 #4): la relectura periódica mientras hay algo propio sin subir. */
     private var relectura: kotlinx.coroutines.Job? = null
+
+    /** hz:2c97a6ba:D2: otro aparato cambió ESTA cuenta. La oye la pregunta «¿Confirmas $X en efectivo?» (`PuertaDelLector.laCuentaCambio`). */
+    val cambiosDeLaCuenta: Flow<Unit> = flow {
+        socketManager.events.collect { aviso -> if (tableSession.current()?.let(aviso::cambiaLaCuentaDe) == true) emit(Unit) }
+    }
 
     /**
      * Todas las lecturas de la cuenta de [cargar], en camino o formadas en la [fila]. Los botones de cobrar sólo se prenden cuando ninguna

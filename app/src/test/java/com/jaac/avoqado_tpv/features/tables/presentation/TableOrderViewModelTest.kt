@@ -1113,6 +1113,23 @@ class TableOrderViewModelTest {
         assertThat(viewModel.error.value).isNull()
     }
 
+    /** hz:cf2c4372:D6 (Codex r3): el acuse leído tarde de la cola trae la versión 8; si otra caja ya la dejó en 9, se queda 9. */
+    @Test
+    fun moveOrder_con_un_acuse_de_version_vieja_no_regresa_la_version_de_la_sesion() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", orderId = "orden-1", version = 3))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } coAnswers {
+            tableSession.updateVersion(9) // mientras esperaba, otra caja cambió la cuenta
+            Result.success(TablesRepository.MoveOutcome(queued = false, targetTableId = "mesa-9", version = 8))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.moveOrder(DiningTable(id = "mesa-9", number = "9", status = "AVAILABLE"))
+
+        assertThat(tableSession.current()!!.version).isEqualTo(9)
+        assertThat(tableSession.current()!!.tableId).isEqualTo("mesa-9")
+    }
+
     @Test
     fun mover_la_mesa_mientras_llega_el_id_real_no_regresa_la_cuenta_al_id_local_ni_vacia_el_carrito() = runTest {
         // Codex r2: moveOrder escribía encima la copia de la sesión de ANTES de esperar al servidor. Si el ack de
@@ -1515,6 +1532,23 @@ class TableOrderViewModelTest {
 
         assertThat(viewModel.availableTargetTables.value).hasSize(1)
         assertThat(viewModel.targetTablesUnavailable.value).isFalse()
+    }
+
+    /** hz:cf2c4372:D5: un lugar de barra nunca es destino de «Mover mesa» (el SERVIDOR lo rechaza: TAB_SLOT_NOT_ALLOWED, «usa Unir»). */
+    @Test
+    fun loadAvailableTargetTables_no_ofrece_lugares_de_barra() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(
+            DiningTable(id = "mesa-9", number = "9", status = "AVAILABLE"),
+            DiningTable(id = "barra-10", number = "Barra 10", status = "AVAILABLE", isTabSlot = true),
+            DiningTable(id = "mesa-8", number = "8", status = "AVAILABLE", isTabSlot = false),
+        ))
+        val viewModel = createViewModel()
+
+        viewModel.loadAvailableTargetTables()
+
+        assertThat(viewModel.availableTargetTables.value.map { it.id }).containsExactly("mesa-9", "mesa-8")
     }
 
     @Test
@@ -2405,7 +2439,8 @@ class TableOrderViewModelTest {
         testDispatcher.scheduler.runCurrent()
     }
 
-    private val avisoDeM5 = "Tu ronda no se perdió: como esta cuenta ya estaba cobrada, quedó en una cuenta aparte de la Mesa M5 por $89.00."
+    /** hz:cf2c4372:D3: no dice el porqué (pudieron juntarla o separarla, no sólo cobrarla) ni una mesa que no conoce (la de ahora no es la de la cuenta aparte). */
+    private val avisoDeM5 = "Tu ronda no se perdió: quedó en otra cuenta por $89.00."
 
     @Test
     fun D16_al_entrar_a_la_cuenta_cobrada_avisa_que_la_ronda_quedo_en_la_cuenta_aparte() = runTest {
@@ -2458,7 +2493,7 @@ class TableOrderViewModelTest {
         val vm = createViewModel()
 
         assertThat(vm.cuentaAparte.value?.texto)
-            .isEqualTo("Tu ronda no se perdió: como esta cuenta ya estaba cobrada, quedó en una cuenta aparte de la Mesa M5.")
+            .isEqualTo("Tu ronda no se perdió: quedó en otra cuenta.")
     }
 
     @Test

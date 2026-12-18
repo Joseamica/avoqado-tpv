@@ -38,6 +38,11 @@ data class DiningTable(
      */
     val openOrders: List<OpenCheckSummary> = emptyList(),
     /**
+     * hz:cf2c4372:D5: lugar de barra (`Table.isTabSlot`, lo manda el plano del SERVIDOR). Nunca es destino de «Mover mesa»: el SERVIDOR lo
+     * rechaza (TAB_SLOT_NOT_ALLOWED). `Boolean` primitivo: Gson deja `false` si un SERVIDOR viejo no lo manda.
+     */
+    val isTabSlot: Boolean = false,
+    /**
      * hz:ad478f92:D3: cuentas que esta terminal movió de aquí a otra mesa y el SERVIDOR todavía no confirma. La mesa sigue ocupada
      * hasta que llegue un plano que lo diga: si el movimiento se rechaza, la cuenta sigue aquí. Nunca viene del SERVIDOR (por eso
      * puede ser `null`: Gson no usa los valores por default).

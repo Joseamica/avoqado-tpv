@@ -381,7 +381,7 @@ class TableOrderViewModel @Inject constructor(
             _cuentaAparte.value = aparte?.let {
                 AvisoDeCuentaAparte(
                     orderId = it.orderId,
-                    texto = textoDeCuentaAparte(mesa = session.tableNumber?.let { n -> etiquetaDeMesa(n) }, monto = it.total),
+                    texto = textoDeCuentaAparte(monto = it.total),
                 )
             }
         }
@@ -1131,7 +1131,7 @@ class TableOrderViewModel @Inject constructor(
             _isLoadingTargetTables.value = false
             if (tables != null) {
                 tables.forEach { mesasConocidas[it.id] = it.number to it.areaName }
-                _availableTargetTables.value = tables.filter { it.isAvailable && it.id != currentTableId }
+                _availableTargetTables.value = tables.filter { it.isAvailable && !it.isTabSlot && it.id != currentTableId }
             } else {
                 // Ver KDoc de [targetTablesUnavailable]: nunca se deja una lista vieja en pantalla — "libre" caduca rápido. Tampoco
                 // si la cola no se pudo leer: no se sabe qué abrió esta terminal sin red (Codex B r2 #5).
@@ -1168,7 +1168,8 @@ class TableOrderViewModel @Inject constructor(
                                 tableId = target.id,
                                 tableNumber = target.number,
                                 areaName = target.areaName,
-                                version = outcome.version ?: actual.version,
+                                // Sólo avanza (Codex r3): un acuse leído tarde de la cola no regresa una versión más nueva.
+                                version = maxOf(outcome.version ?: actual.version, actual.version),
                             ),
                         )
                     }
@@ -1580,11 +1581,12 @@ data class AvisoDeCuentaAparte(val orderId: String, val texto: String)
 
 /**
  * D16: el texto del aviso: lo que pasó cuando llegó la ronda (lo dice el ACK y ya no cambia), no el estado de ahora de la cuenta
- * aparte. [monto] es el total de esa cuenta en el ACK (un reintento no lo trae); sin [mesa], «esta mesa».
+ * aparte. [monto] es el total de esa cuenta en el ACK (un reintento no lo trae). hz:cf2c4372:D3: no dice el porqué (el SERVIDOR también
+ * la manda ahí si otra caja juntó o separó la cuenta, no sólo si la cobró) ni la mesa: la de esta pantalla no es la de la cuenta aparte.
  */
-internal fun textoDeCuentaAparte(mesa: String?, monto: java.math.BigDecimal?): String {
+internal fun textoDeCuentaAparte(monto: java.math.BigDecimal?): String {
     val pesos = monto?.let { " por $" + it.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() } ?: ""
-    return "Tu ronda no se perdió: como esta cuenta ya estaba cobrada, quedó en una cuenta aparte de ${mesa?.let { "la $it" } ?: "esta mesa"}$pesos."
+    return "Tu ronda no se perdió: quedó en otra cuenta$pesos."
 }
 
 /** Una ronda ya enviada — todas las líneas que comparten el mismo `sentToKitchenAt`. */

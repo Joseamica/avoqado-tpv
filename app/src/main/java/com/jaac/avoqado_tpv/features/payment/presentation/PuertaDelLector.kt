@@ -38,9 +38,9 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.math.BigDecimal
 
-/** Lo que dice la cuenta de la mesa justo antes de preparar el lector (`TableCheckoutViewModel.revisarAntesDelLector`). */
+/** Lo que dice la cuenta de la mesa justo antes de preparar el lector o de cobrar en efectivo (`TableCheckoutViewModel.revisarAntesDelLector`). */
 sealed interface RevisionDelLector {
-    /** Nada cambió: se prepara el lector. */
+    /** Nada cambió: se prepara el lector, o se cobra el efectivo. */
     data object Sigue : RevisionDelLector
 
     /** El SERVIDOR no contestó: no se prepara y el cobro se queda en «Método de Pago», donde el efectivo sigue sirviendo. */
@@ -51,13 +51,14 @@ sealed interface RevisionDelLector {
 }
 
 /**
- * hz:d9cc7052:D2 (bloque 2): el cobro con tarjeta de una mesa. Lo arma `AppNavigation` sólo si el cobro viene de «Cobrar mesa»; en los
+ * hz:d9cc7052:D2 (bloque 2): el cobro de una mesa en la pantalla de la tarjeta. Lo arma `AppNavigation` sólo si el cobro viene de «Cobrar mesa»; en los
  * demás (POS, Pago rápido, Cobrar, folios, kiosco, reembolsos) es `null` y la puerta está siempre abierta.
  */
 class CobroDeMesa(
     /** «Método de Pago» nunca se mostró en esta entrada: la forma de pago ya se eligió en «Cobrar mesa» y la tarjeta puede salir sola. */
     val saleSola: Boolean,
-    val revisar: suspend () -> RevisionDelLector,
+    /** hz:2c97a6ba:D2: con `efectivo`, la revisión no espera a la red (la misma regla que «Efectivo» de «Cobrar mesa»). */
+    val revisar: suspend (efectivo: Boolean) -> RevisionDelLector,
     val regresar: (aviso: String) -> Unit,
     /** Si esta pantalla nunca intentó cobrar, vuelve a «Cobrar mesa» con su propina escrita. `false` = ya lo intentó: se sale como siempre. */
     val salirSinCobrar: () -> Boolean = { false },
@@ -97,7 +98,8 @@ internal fun tarjetaEncendida(motivoSinTarjeta: String?, moviendoLaCuenta: Boole
     motivoSinTarjeta == null && !moviendoLaCuenta && cuenta != null
 
 /**
- * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola) y «Reintentar». Un pedido a la vez, tomado ANTES
+ * La única puerta del lector en un cobro de una mesa: aquí pasan «Tarjeta» (tocada o sola), «Reintentar» y, desde hz:2c97a6ba:D2, el
+ * efectivo, que cobraba el importe de antes si otra caja abonó o agregó algo mientras el cliente elegía propina. Un pedido a la vez, tomado ANTES
  * de esperar a la red: revisa la cuenta y deja la respuesta en [contestada]. No abre nada ella misma: la pantalla la aplica en su siguiente
  * pintada ([AplicarLaRevision]), con lo que en ese momento sabe el botón «Tarjeta». Si la pantalla deja el frente, o el mesero toca «atrás» u
  * otro botón, el pedido se acaba (Codex plan-r1 #2, plan-r2 #3, código-r1 a r3). Sólo «la cuenta cambió» no se tira
@@ -129,6 +131,10 @@ internal class PuertaDelLector(
     var alFrente by mutableStateOf(false)
         private set
 
+    /** El pedido vigente es de efectivo: no lo frena que «Tarjeta» esté en gris, y la pantalla no dice «Preparando la tarjeta…». */
+    var esEfectivo by mutableStateOf(false)
+        private set
+
     /** El número del pedido vigente: uno cancelado que termina tarde ya no manda ni libera el de después. */
     private var pedido = 0
     private var trabajo: Job? = null
@@ -136,18 +142,19 @@ internal class PuertaDelLector(
     private var sinConfirmar: () -> Unit = {}
 
     /** [sinConfirmar]: lo que hace la pantalla si el SERVIDOR no contestó, además del [aviso]. */
-    fun abrir(sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
+    fun abrir(efectivo: Boolean = false, sinConfirmar: () -> Unit = {}, preparar: () -> Unit) {
         val mesa = mesa ?: return preparar()
         if (ocupada) return
         puedeSalirSola = false
         ocupada = true
         aviso = null
+        esEfectivo = efectivo
         this.preparar = preparar
         this.sinConfirmar = sinConfirmar
         val este = ++pedido
         trabajo = alcance.launch {
             try {
-                val revision = mesa.revisar()
+                val revision = mesa.revisar(efectivo)
                 if (este == pedido) contestada = revision
             } finally {
                 if (este == pedido && contestada == null) ocupada = false
@@ -155,7 +162,10 @@ internal class PuertaDelLector(
         }
     }
 
-    /** [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar; `null` = la pantalla ya está en otra cosa. */
+    /**
+     * [tarjeta]: si el botón que pidió la tarjeta sigue encendido en lo que se acaba de pintar (al efectivo no le importa); `null` = la
+     * pantalla ya está en otra cosa.
+     */
     fun aplicar(tarjeta: Boolean?) {
         val revision = contestada ?: return
         if (!alFrente) return
@@ -164,7 +174,7 @@ internal class PuertaDelLector(
         when (revision) {
             RevisionDelLector.Sigue -> {
                 ocupada = false
-                if (tarjeta) preparar() else Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
+                if (tarjeta || esEfectivo) preparar() else Timber.i("🪑 [Puerta del lector] «Tarjeta» se apagó mientras se revisaba la cuenta: no abre")
             }
             is RevisionDelLector.SinConfirmar -> {
                 ocupada = false
@@ -253,9 +263,12 @@ internal fun desgloseDelCobro(consumo: String, propina: String): String? =
         null
     }
 
-/** Lo que el CLIENTE ve entre la propina y el lector: cuánto va a pagar, mientras se revisa la cuenta. */
+/** Lo que dice la pantalla mientras [PuertaDelLector] revisa la cuenta. */
+internal fun textoDeLaRevision(efectivo: Boolean) = if (efectivo) "Revisando la cuenta…" else "Preparando la tarjeta…"
+
+/** Lo que el CLIENTE ve entre la propina y el lector (o el efectivo): cuánto va a pagar, mientras se revisa la cuenta. */
 @Composable
-internal fun PreparandoLaTarjeta(total: String, consumo: String, propina: String, modifier: Modifier = Modifier) {
+internal fun PreparandoLaTarjeta(total: String, consumo: String, propina: String, modifier: Modifier = Modifier, efectivo: Boolean = false) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -280,7 +293,7 @@ internal fun PreparandoLaTarjeta(total: String, consumo: String, propina: String
         Spacer(Modifier.height(Spacing.Space5))
         AvoqadoBrandLoader(size = 72.dp)
         Spacer(Modifier.height(Spacing.Space3))
-        Text(text = "Preparando la tarjeta…", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(text = textoDeLaRevision(efectivo), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     }
 }
 

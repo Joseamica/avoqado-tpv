@@ -703,7 +703,7 @@ class TableCheckoutViewModel @Inject constructor(
                         it.copy(
                             isLoading = false,
                             check = detail,
-                            selectedItemIds = it.selectedItemIds intersect renglonesPorCobrar(detail),
+                            selectedItemIds = it.selectedItemIds intersect detail.renglonesPorCobrar(),
                             remaining = freshRemaining,
                             errorMessage = null,
                             pendienteSinSubir = pendiente,
@@ -1004,7 +1004,7 @@ class TableCheckoutViewModel @Inject constructor(
         // hz:80ad6cb1:D2: sólo se llega sin nada propio sin subir: la lectura ya lo cuenta todo.
         selloDeLaCuenta = sello
         marcaDeLaCuenta = marcaDeSaldo
-        val vivos = renglonesPorCobrar(detalle)
+        val vivos = detalle.renglonesPorCobrar()
         _state.update {
             it.copy(
                 check = detalle,
@@ -1019,21 +1019,16 @@ class TableCheckoutViewModel @Inject constructor(
     private fun cuentaCambio(saldo: BigDecimal) = "La cuenta cambió: ahora falta ${moneyEnTexto(saldo)}. Revisa antes de cobrar."
 
     /**
-     * Los renglones de [detalle] que todavía se pueden elegir en «Por producto»: ni pagados ni de cortesía. hz:97eaf58b:D2: el SERVIDOR deja
-     * el renglón regalado con su precio en `total` (lo descuenta de la cuenta), así que sumarlo se lo cobraba al cliente.
-     */
-    private fun renglonesPorCobrar(detalle: OrderDetail): Set<String> =
-        detalle.items.filterNot { it.isCortesia }.map { it.id }.toSet() - detalle.paidItemIds.toSet()
-
-    /**
      * hz:80ad6cb1:D2 (Codex c-plan-b #4): en «Por artículo», lo elegido sigue en la cuenta recién leída, sin pagar, y suma lo mismo. Con el
      * mismo saldo, un artículo quitado y otro igual agregado pasaba: el SERVIDOR reparte el cobro con los ids que manda la terminal.
      */
     private fun laSeleccionSigue(s: TableCheckoutState, detalle: OrderDetail, saldo: BigDecimal, amount: BigDecimal): Boolean {
         if (s.splitType != CheckoutSplitType.PERPRODUCT) return true
-        val vivos = renglonesPorCobrar(detalle)
+        val vivos = detalle.renglonesPorCobrar()
+        // Esta lectura ya cuenta el efectivo propio: por confirmar ya no queda nada.
+        val conLaLectura = s.copy(check = detalle, remaining = saldo, efectivoPorConfirmar = BigDecimal.ZERO)
         return s.selectedItemIds.isNotEmpty() && s.selectedItemIds.all(vivos::contains) &&
-            chargeableAmount(s.copy(check = detalle, remaining = saldo)).enCentavos() == amount.enCentavos()
+            chargeableAmount(conLaLectura).enCentavos() == amount.enCentavos()
     }
 
     /**
@@ -1232,7 +1227,7 @@ class TableCheckoutViewModel @Inject constructor(
     fun toggleItemSelected(itemId: String) {
         _state.update {
             val selected = it.selectedItemIds
-            if (it.check?.let(::renglonesPorCobrar)?.contains(itemId) != true) return@update it
+            if (it.check?.renglonesPorCobrar()?.contains(itemId) != true) return@update it
             it.copy(selectedItemIds = if (itemId in selected) selected - itemId else selected + itemId)
         }
     }
@@ -1267,11 +1262,9 @@ class TableCheckoutViewModel @Inject constructor(
             }
 
             CheckoutSplitType.PERPRODUCT -> {
-                val check = s.check ?: return BigDecimal.ZERO
-                check.items
-                    .filter { it.id in s.selectedItemIds }
-                    .fold(BigDecimal.ZERO) { acc, item -> acc + item.total }
-                    .min(remaining)
+                val importe = s.importePorProducto(s.selectedItemIds)
+                // Un centavo suelto del reparto no se queda debiendo: el último producto se lo lleva.
+                if (importe.signum() > 0 && remaining - importe <= UN_CENTAVO) remaining else importe.min(remaining)
             }
         }
     }
@@ -1453,8 +1446,11 @@ class TableCheckoutViewModel @Inject constructor(
      * Si la cuenta ya no es la misma, «Cobrar mesa» se queda con el aviso; la propina que escribió el mesero vuelve a su casilla sólo si la
      * pantalla de cobro nunca intentó cobrar ([yaSeIntentoCobrar]): tras un intento, pudo haberse cobrado con él. El saldo sigue por
      * confirmar (Codex plan-r1 #6): se relee al volver al frente, como siempre.
+     *
+     * hz:2c97a6ba:D2: con [efectivo] («Efectivo» de «Método de Pago» y «Cobrar en Efectivo» tras un error) la revisión es la de «Efectivo» de
+     * «Cobrar mesa» (D49): se relee en 3 s a lo más y, sin red o sin respuesta, se cobra con lo último que se vio.
      */
-    suspend fun revisarAntesDelLector(yaSeIntentoCobrar: Boolean): RevisionDelLector {
+    suspend fun revisarAntesDelLector(yaSeIntentoCobrar: Boolean, efectivo: Boolean = false): RevisionDelLector {
         fun regresar(aviso: String): RevisionDelLector {
             if (!yaSeIntentoCobrar) cobroConTarjetaNoSeIntento()
             entrega = null
@@ -1469,14 +1465,21 @@ class TableCheckoutViewModel @Inject constructor(
         var noSale: NoSale? = null
         val termino = withTimeoutOrNull(RELECTURA_ANTES_DE_CERRAR_MS) {
             fila.withLock {
-                noSale = motivoParaNoSacarLaTarjeta(vId, session, entregada.solicitud.amount, entregada.restante, entregada.epoca)
-                    ?: NoSale(cuentaCambio(_state.value.remaining)).takeIf {
+                val importe = entregada.solicitud.amount
+                noSale = if (efectivo) {
+                    (motivoParaNoCobrar(vId, session, entregada.restante)
+                        ?: cuentaCambioAntesDeCobrar(vId, session, importe, entregada.restante, entregada.epoca))?.let { NoSale(it) }
+                } else {
+                    motivoParaNoSacarLaTarjeta(vId, session, importe, entregada.restante, entregada.epoca)
+                }
+                noSale = noSale ?: NoSale(cuentaCambio(_state.value.remaining)).takeIf {
                         chargeableAmount().enCentavos() != entregada.importe.enCentavos() ||
                             buildPaymentPayload(entregada.solicitud.amount).copy(tipAmount = entregada.solicitud.tipAmount) != entregada.solicitud
                     }
             }
         }
-        val motivo = if (termino == null) TARJETA_SIN_CONFIRMAR else noSale?.texto ?: return RevisionDelLector.Sigue
+        if (termino == null) return RevisionDelLector.SinConfirmar(if (efectivo) CUENTA_SE_ACTUALIZA else TARJETA_SIN_CONFIRMAR)
+        val motivo = noSale?.texto ?: return RevisionDelLector.Sigue
         return if (motivo == TARJETA_SIN_CONFIRMAR) RevisionDelLector.SinConfirmar(motivo) else regresar(motivo)
     }
 
@@ -2387,6 +2390,8 @@ internal fun saldoDeLaCuenta(detail: OrderDetail): BigDecimal =
 /** hz:d0449812:D1: lo que la cuenta lleva cobrado, sin propina; una devolución resta (el SERVIDOR la manda en negativo). */
 private fun OrderDetail.cobradoSinPropina(): BigDecimal =
     payments.filter { it.status == "COMPLETED" }.fold(BigDecimal.ZERO) { suma, pago -> suma + pago.amount }
+
+private val UN_CENTAVO = BigDecimal("0.01")
 
 /** D49: pesos a centavos con el mismo redondeo con que el efectivo sube a la cola (`TablesRepository.toCents`). */
 private fun BigDecimal.enCentavos(): Long = movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()

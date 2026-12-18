@@ -34,7 +34,7 @@ internal fun rememberCobroDeMesa(
     val cobro = remember(entrada, cobrarMesa) {
         CobroDeMesa(
             saleSola = entrada.savedStateHandle.get<Boolean>(CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA) != true,
-            revisar = { cobrarMesa?.revisarAntesDelLector(yaSeIntentoCobrar()) ?: RevisionDelLector.Regresa(SALISTE_DE_LA_CUENTA) },
+            revisar = { efectivo -> cobrarMesa?.revisarAntesDelLector(yaSeIntentoCobrar(), efectivo) ?: RevisionDelLector.Regresa(SALISTE_DE_LA_CUENTA) },
             regresar = { aviso ->
                 Timber.i("🪑 [Mesas] El lector no se abrió: %s", aviso)
                 // Sin mesa activa «Cobrar mesa» salta al plano y su aviso no se alcanza a ver.

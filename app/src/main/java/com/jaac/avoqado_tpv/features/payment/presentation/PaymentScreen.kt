@@ -596,7 +596,7 @@ fun PaymentScreen(
                         viewModel.startPayment(currentState.subtotal, null)
                     }
                     if (preparandoLaTarjeta) {
-                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount)
+                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount, efectivo = puerta.esEfectivo)
                     } else MerchantSelectionContent(
                         subtotalAmount = currentState.subtotal,
                         totalAmount = currentState.totalAmount,
@@ -622,7 +622,7 @@ fun PaymentScreen(
                         },
                         onStartCashPayment = {
                             // ✅ FIX: Pass SUBTOTAL - processCashPayment reads subtotal from state anyway
-                            viewModel.processCashPayment(currentState.subtotal)
+                            puerta.abrir(efectivo = true) { viewModel.processCashPayment(currentState.subtotal) }
                         },
                         onNavigateBack = {
                             // Go back to tip selection
@@ -1133,7 +1133,11 @@ fun PaymentScreen(
                         onCashFallback = {
                             // 🪑 Igual: la respuesta de la tarjeta no pisa el efectivo ni su error.
                             puerta.soltar()
-                            viewModel.processCashPaymentFromError(currentState.context)
+                            val contexto = currentState.context
+                            puerta.abrir(
+                                efectivo = true,
+                                sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
+                            ) { viewModel.processCashPaymentFromError(contexto) }
                         },
                     )
                 }
@@ -1255,7 +1259,7 @@ fun PaymentScreen(
             // Keep the current step visible while merchant accounts/routing are prepared.
             // No PaymentState is advanced early and the pointer guard prevents duplicate taps.
             if (puerta.ocupada && state is PaymentState.Error) {
-                AvoqadoLoadingOverlay(message = "Preparando la tarjeta…", modifier = Modifier.consumirToques())
+                AvoqadoLoadingOverlay(message = textoDeLaRevision(puerta.esEfectivo), modifier = Modifier.consumirToques())
             }
             if (isPreparingMerchantSelection && state !is PaymentState.SelectingMerchant) {
                 AvoqadoLoadingOverlay(

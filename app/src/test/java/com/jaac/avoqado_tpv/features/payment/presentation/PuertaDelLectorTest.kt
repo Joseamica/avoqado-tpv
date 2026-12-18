@@ -21,7 +21,7 @@ class PuertaDelLectorTest {
     private val regresos = mutableListOf<String>()
     private val alcance = TestScope(UnconfinedTestDispatcher())
 
-    private fun puerta(saleSola: Boolean = true, revisar: suspend () -> RevisionDelLector = { RevisionDelLector.Sigue }) =
+    private fun puerta(saleSola: Boolean = true, revisar: suspend (efectivo: Boolean) -> RevisionDelLector = { RevisionDelLector.Sigue }) =
         PuertaDelLector(CobroDeMesa(saleSola, revisar, regresar = { regresos += it }), alcance).also { it.llegoAlFrente() }
 
     private val abre: () -> Unit = { lectores++ }
@@ -289,6 +289,54 @@ class PuertaDelLectorTest {
 
     // endregion
 
+    // region — hz:2c97a6ba:D2: «Efectivo» de «Método de Pago» pasa por la misma puerta
+
+    @Test fun `el efectivo tambien revisa la cuenta, con su propia regla`() {
+        val pedidos = mutableListOf<Boolean>()
+        val puerta = puerta { efectivo -> pedidos += efectivo; RevisionDelLector.Sigue }
+        puerta.abrir(efectivo = true) { lectores++ }
+        assertThat(puerta.esEfectivo).isTrue()
+        puerta.aplicar(tarjeta = true)
+        puerta.abrir(preparar = abre)
+        assertThat(puerta.esEfectivo).isFalse()
+        puerta.aplicar(tarjeta = true)
+        assertThat(pedidos).containsExactly(true, false).inOrder()
+        assertThat(lectores).isEqualTo(2)
+    }
+
+    /** «Sólo efectivo», sin sesión de tarjeta o sin cuenta elegida: «Tarjeta» está en gris y el efectivo se cobra igual. */
+    @Test fun `el efectivo no depende de que Tarjeta este encendida`() {
+        val puerta = puerta()
+        puerta.abrir(efectivo = true, preparar = abre)
+        puerta.aplicar(tarjeta = false)
+        assertThat(lectores).isEqualTo(1)
+        // Un pedido de tarjeta con el botón apagado sigue sin abrir nada.
+        puerta.abrir(preparar = abre)
+        puerta.aplicar(tarjeta = false)
+        assertThat(lectores).isEqualTo(1)
+    }
+
+    @Test fun `la cuenta cambio y el efectivo no se cobra, regresa a Cobrar mesa`() {
+        val puerta = puerta { RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.abrir(efectivo = true, preparar = abre)
+        puerta.aplicar(tarjeta = false)
+        assertThat(regresos).containsExactly("La cuenta cambió")
+        assertThat(lectores).isEqualTo(0)
+    }
+
+    @Test fun `dos toques en efectivo cobran una vez, y fuera de Mesas cobra directo`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val puerta = puerta { red.await() }
+        repeat(2) { puerta.abrir(efectivo = true, preparar = abre) }
+        red.complete(RevisionDelLector.Sigue)
+        repeat(2) { puerta.aplicar(tarjeta = true) }
+        assertThat(lectores).isEqualTo(1)
+        PuertaDelLector(null, alcance).abrir(efectivo = true, preparar = abre)
+        assertThat(lectores).isEqualTo(2)
+    }
+
+    // endregion
+
     // region — nadie abre el lector por fuera (los botones)
 
     private fun fuente(ruta: String) = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/$ruta").readText()
@@ -304,6 +352,22 @@ class PuertaDelLectorTest {
                 assertThat(porElToque).isAtLeast(1)
                 assertThat(codigo.split(llamada).size - 1).isEqualTo(porElToque + 1)
             }
+    }
+
+    /** hz:2c97a6ba:D2: en las dos pantallas, todo efectivo nuevo pasa por la puerta: el botón y «Cobrar en Efectivo» del error. */
+    @Test fun `las pantallas solo cobran efectivo por la puerta`() {
+        mapOf(
+            "PaymentScreen.kt" to listOf("viewModel.processCashPayment(", "viewModel.processCashPaymentFromError("),
+            "angelpay/AngelPayPaymentScreen.kt" to listOf("viewModel.startCashPayment("),
+        ).forEach { (archivo, llamadas) ->
+            val codigo = fuente(archivo).lines().filterNot { it.trim().startsWith("//") || it.trim().startsWith("*") }.joinToString("\n")
+            llamadas.forEach { llamada ->
+                assertThat(codigo.split(llamada).size - 1).isEqualTo(1)
+                val porDonde = codigo.substringBefore(llamada).substringAfterLast("puerta.abrir(").trim()
+                assertThat(porDonde).startsWith("efectivo = true")
+                assertThat(porDonde).endsWith(") {")
+            }
+        }
     }
 
     /** Codex plan-r2 #6: «Reintentar» el registro de un efectivo ya recibido no espera ni revisa nada; el de la tarjeta sí. */
@@ -339,7 +403,7 @@ class PuertaDelLectorTest {
         assertThat(navegacion).contains("rememberCobroDeMesa(navController, backStackEntry, angelVm::yaSeIntentoCobrar)")
         val cobroDeMesa = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/CobroDeMesaEnLaNavegacion.kt").readText()
         assertThat(cobroDeMesa).contains("(!yaSeIntentoCobrar() && cobrarMesa != null")
-        assertThat(cobroDeMesa).contains("revisarAntesDelLector(yaSeIntentoCobrar())")
+        assertThat(cobroDeMesa).contains("revisarAntesDelLector(yaSeIntentoCobrar(), efectivo)")
         assertThat(navegacion.split("salirSinCobrar()").size - 1).isEqualTo(2)
         assertThat(navegacion.split("cobroDeMesa = cobroDeMesa,").size - 1).isEqualTo(2)
     }

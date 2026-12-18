@@ -754,7 +754,7 @@ fun AngelPayPaymentScreen(
                         viewModel.startCardPayment()
                     }
                     if (preparandoLaTarjeta) {
-                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount)
+                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount, efectivo = puerta.esEfectivo)
                     } else MerchantSelectionContent(
                         subtotalAmount = currentState.subtotal,
                         totalAmount = currentState.totalAmount,
@@ -790,7 +790,7 @@ fun AngelPayPaymentScreen(
                         cashSwitchingLoading = bloqueo.efectivo,
                         onSelectMerchant = { viewModel.selectMerchant(it) },
                         onStartPayment = { puerta.abrir { viewModel.startCardPayment() } },
-                        onStartCashPayment = { viewModel.startCashPayment() },
+                        onStartCashPayment = { puerta.abrir(efectivo = true) { viewModel.startCashPayment() } },
                         onStartCryptoPayment = { viewModel.processCryptoPayment(currentState.totalAmount) },
                         onNavigateBack = null, // Back handled by Scaffold top bar
                         // 🛑 Efectivo y cripto NO se ofrecen en un cobro que pidió el POS: la terminal los

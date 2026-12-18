@@ -1186,6 +1186,54 @@ class TableOrderViewModelTest {
     }
 
     @Test
+    fun hz1fe59a0f_D2_mover_rechazado_regresa_a_la_mesa_de_origen_sin_esperar_el_plano() = runTest {
+        // Codex r2 #1: la mesa se corrige con lo que la pantalla ya sabía del origen; el plano ni se pide (y aquí ni contesta).
+        tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", areaName = "Salón", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
+        coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } returns
+            Result.success(TablesRepository.MoveOutcome(queued = true, targetTableId = "mesa-9", version = null))
+        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        val viewModel = createViewModel()
+        viewModel.moveOrder(DiningTable(id = "mesa-9", number = "9", areaName = "Terraza", status = "AVAILABLE"))
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-9")
+        val rechazado = SyncIntentEntity(
+            id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
+            payloadJson = """{"orderId":"orden-1","targetTableId":"mesa-9"}""", status = SyncIntentEntity.STATUS_REJECTED,
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns listOf(rechazado)
+
+        viewModel.loadCheck()
+
+        val session = tableSession.current()!!
+        assertThat(session.tableId).isEqualTo("mesa-1")
+        assertThat(session.tableNumber).isEqualTo("1")
+        assertThat(session.areaName).isEqualTo("Salón")
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Mesa 1")
+        coVerify(exactly = 0) { repository.getTables(venueId) }
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_si_el_plano_falla_la_siguiente_lectura_le_pone_el_nombre_a_la_cuenta_de_barra() = runTest {
+        // Codex r2 #2: la mesa ya es la buena, pero el nombre salió de la cuenta («7»); al volver el plano se corrige.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "barra-4", tableName = "7"))
+        coEvery { repository.getTables(venueId) } returnsMany listOf(
+            Result.failure(java.io.IOException("sin red")),
+            Result.success(listOf(DiningTable(id = "barra-4", number = "Barra 4", areaName = "Barra", status = "OCCUPIED"))),
+        )
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()?.tableId).isEqualTo("barra-4")
+
+        viewModel.loadCheck()
+
+        assertThat(tableSession.current()?.tableNumber).isEqualTo("Barra 4")
+        assertThat(tableSession.current()?.areaName).isEqualTo("Barra")
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Barra 4")
+    }
+
+    @Test
     fun hz1fe59a0f_D2_con_un_mover_mesa_en_camino_la_lectura_no_corrige_la_mesa() = runTest {
         // Codex r1 #1: la fila del nuevo «Mover mesa» pudo entrar a la cola después de que la lectura la revisó.
         tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))

@@ -195,6 +195,12 @@ class TableOrderViewModel @Inject constructor(
     private val _isMoving = MutableStateFlow(false)
     val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
 
+    /** Número y área de las mesas por las que pasó esta cuenta aquí: el origen y el destino de cada «Mover mesa» (Codex r2 #1). */
+    private val mesasConocidas = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
+
+    /** La mesa que se corrigió sin conocer su nombre: las siguientes lecturas lo piden al plano (Codex r2 #2). */
+    @Volatile private var mesaSinNombre: String? = null
+
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
@@ -578,17 +584,37 @@ class TableOrderViewModel @Inject constructor(
     /**
      * hz:1fe59a0f:D2: con nada propio sin subir, la mesa que dice el SERVIDOR manda. Si rechazó un «Mover mesa» encolado (destino
      * ocupado, o un lugar de barra), la sesión se había ido a la mesa destino y el título seguía diciéndola aunque la cuenta siguiera
-     * en la de origen. El nombre y el área salen del plano: en una cuenta de barra `tableName` es el nombre de la cuenta (Codex r1 #2).
+     * en la de origen. El nombre y el área son los que la sesión tenía antes de mover; de una mesa que no pasó por aquí, del plano,
+     * porque en una cuenta de barra `tableName` es el nombre de la cuenta (Codex r1 #2).
      * No corrige si la sesión ya cambió de mesa mientras se leía (un «Mover mesa» en línea) ni con un «Mover mesa» en camino, cuya
      * fila pudo entrar a la cola después de revisarla (Codex r1 #1): la siguiente lectura lo hace.
      */
     private suspend fun seguirLaMesaDelServidor(vId: String, leida: TableSession.Active, detail: OrderDetail) {
-        val mesa = detail.tableId?.takeIf { it != leida.tableId } ?: return
+        val mesa = detail.tableId ?: return
         if (_isMoving.value) return
-        val delPlano = repository.getTables(vId).getOrNull()?.firstOrNull { it.id == mesa }
-        val numero = delPlano?.number ?: detail.tableName?.removePrefix("Mesa ")?.takeIf { it.isNotBlank() }
-        if (_isMoving.value || !tableSession.cambiarDeMesa(leida.orderId, leida.tableId, mesa, numero, delPlano?.areaName)) return
+        if (mesa == leida.tableId) {
+            if (mesaSinNombre == mesa) nombrarDelPlano(vId, leida.orderId, mesa)
+            return
+        }
+        // La mesa se corrige ya, sin esperar el plano: con la sesión en la mesa equivocada, «Pagar» liberaría ésa (Codex r2 #1).
+        val conocida = mesasConocidas[mesa]
+        val numero = conocida?.first ?: detail.tableName?.removePrefix("Mesa ")?.takeIf { it.isNotBlank() }
+        if (!tableSession.cambiarDeMesa(leida.orderId, leida.tableId, mesa, numero, conocida?.second)) return
+        if (conocida == null) {
+            mesaSinNombre = mesa
+            if (nombrarDelPlano(vId, leida.orderId, mesa)) return
+        }
         _notice.value = "La cuenta está en ${numero?.let(::etiquetaDeMesa) ?: "otra mesa"}"
+    }
+
+    /** Nombre y área de una mesa que esta pantalla no conocía, del plano. Si falla, lo vuelve a pedir la siguiente lectura. */
+    private suspend fun nombrarDelPlano(vId: String, orderId: String, mesa: String): Boolean {
+        val delPlano = repository.getTables(vId).getOrNull()?.firstOrNull { it.id == mesa } ?: return false
+        if (!tableSession.cambiarDeMesa(orderId, mesa, mesa, delPlano.number, delPlano.areaName)) return false
+        mesasConocidas[mesa] = delPlano.number to delPlano.areaName
+        mesaSinNombre = null
+        _notice.value = "La cuenta está en ${etiquetaDeMesa(delPlano.number)}"
+        return true
     }
 
     /** Una lectura de la cuenta, ya en el [carril]. La sesión es la de ahora, no la de cuando se pidió. */
@@ -1126,6 +1152,8 @@ class TableOrderViewModel @Inject constructor(
         if (_isMoving.value) return
 
         _isMoving.value = true
+        session.tableNumber?.let { mesasConocidas[session.tableId] = it to session.areaName }
+        mesasConocidas[target.id] = target.number to target.areaName
         viewModelScope.launch {
             repository.moveOrder(vId, session.orderId, session.isProvisional, target.id).fold(
                 onSuccess = { outcome ->

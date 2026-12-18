@@ -46,8 +46,9 @@ internal fun TableCheckoutState.preciosPorProducto(): Map<String, BigDecimal> {
 internal fun avisoDePorProducto(s: TableCheckoutState): String? {
     val precios = s.preciosPorProducto()
     return when {
-        // El botón cobra menos que la suma de lo elegido: alguien ya abonó sin decir qué producto pagaba.
-        s.importePorProducto(s.selectedItemIds) > s.remaining -> "Ya hay un abono en esta cuenta: se cobra sólo lo que falta."
+        // El botón cobra menos que la suma de lo elegido: hay un abono sin producto, o un cobro todavía en proceso (Codex r2 #5: no se afirma
+        // que ese dinero ya entró).
+        s.importePorProducto(s.selectedItemIds) > s.remaining -> "Se cobra sólo lo que falta de la cuenta."
         s.check?.items.orEmpty().any { item -> precios[item.id]?.let { it.compareTo(item.total) != 0 } == true } ->
             "Cada precio ya trae su parte de los descuentos y cargos de la cuenta."
         else -> null

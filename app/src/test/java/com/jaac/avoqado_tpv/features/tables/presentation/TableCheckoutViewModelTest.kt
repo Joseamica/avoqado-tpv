@@ -1482,7 +1482,7 @@ class TableCheckoutViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento("27.00", pagos = listOf(abono("27.00")))
         assertThat(avisoDePorProducto(porProducto("postre").state.value)).contains("su parte de los descuentos")
-        assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).contains("se cobra sólo lo que falta")
+        assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).isEqualTo("Se cobra sólo lo que falta de la cuenta.")
         // Sin descuentos ni abonos no hay nada que explicar.
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento("60.00")
         assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).isNull()

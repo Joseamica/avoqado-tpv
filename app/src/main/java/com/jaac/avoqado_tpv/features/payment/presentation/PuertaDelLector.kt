@@ -203,7 +203,8 @@ internal class PuertaDelLector(
     fun laCuentaCambio() {
         val mesa = mesa ?: return
         val sinConfirmarse = efectivo ?: return
-        if (ocupada && trabajo?.isActive != true) return
+        // Ya contestó otra cosa que «sigue igual», o ya va de regreso: eso manda. Un «sigue igual» sin pintar todavía sí se revisa (Codex r3 #1).
+        if (ocupada && trabajo?.isActive != true && contestada != RevisionDelLector.Sigue) return
         tirar()
         efectivo = sinConfirmarse
         revisar(mesa)

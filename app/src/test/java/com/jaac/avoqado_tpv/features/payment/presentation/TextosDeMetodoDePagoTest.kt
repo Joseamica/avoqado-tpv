@@ -26,9 +26,9 @@ class TextosDeMetodoDePagoTest {
         assertNull(avisoAlConfirmarEfectivo(conectado = true))
         assertEquals("Sin conexión: se guarda en la terminal.", avisoAlConfirmarEfectivo(conectado = false))
 
-        val metodo = File(base + "MerchantSelectionContent.kt").readText()
-        assertTrue(metodo.contains("avisoAlConfirmarEfectivo("))
-        assertFalse(metodo.contains("inmediatamente"))
+        val pregunta = File(base + "PuertaDelLector.kt").readText().substringAfter("fun ConfirmarEfectivo(")
+        assertTrue(pregunta.contains("avisoAlConfirmarEfectivo("))
+        assertFalse(pregunta.contains("inmediatamente"))
     }
 
     @Test

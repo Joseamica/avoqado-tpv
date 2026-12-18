@@ -423,6 +423,30 @@ class PuertaDelLectorTest {
         assertThat(puerta.porConfirmar).isNull()
     }
 
+    /** Codex r3 #1: la revisión ya contestó «sigue igual» y la pantalla todavía no lo pinta: el aviso que llega ahí tampoco se pierde. */
+    @Test fun `un aviso entre la respuesta y la pregunta tambien se revisa`() {
+        val respuestas = ArrayDeque(listOf<RevisionDelLector>(RevisionDelLector.Sigue, RevisionDelLector.Regresa("La cuenta cambió")))
+        val puerta = puerta { respuestas.removeFirst() }
+        puerta.tocarEfectivo()
+        assertThat(puerta.contestada).isEqualTo(RevisionDelLector.Sigue)
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        assertThat(puerta.porConfirmar).isNull()
+        assertThat(regresos).containsExactly("La cuenta cambió")
+    }
+
+    /** Y si lo que contestó fue «la cuenta cambió», ese regreso manda: no se revisa otra vez ni se regresa dos veces. */
+    @Test fun `un aviso con el regreso ya contestado no lo cambia`() {
+        var vueltas = 0
+        val puerta = puerta { vueltas++; RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.tocarEfectivo()
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        puerta.laCuentaCambio()
+        assertThat(vueltas).isEqualTo(1)
+        assertThat(regresos).hasSize(1)
+    }
+
     @Test fun `un cambio de la cuenta no toca la tarjeta ni un efectivo ya confirmado`() {
         var vueltas = 0
         val puerta = puerta { vueltas++; RevisionDelLector.Sigue }

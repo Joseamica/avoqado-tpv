@@ -195,7 +195,7 @@ class TableOrderViewModel @Inject constructor(
     private val _isMoving = MutableStateFlow(false)
     val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
 
-    /** Número y área de las mesas por las que pasó esta cuenta aquí: el origen y el destino de cada «Mover mesa» (Codex r2 #1). */
+    /** Número y área de las mesas según el último plano que contestó en esta pantalla («Mover mesa» o [nombrarDelPlano]) (Codex r2 #1, r3 #2). */
     private val mesasConocidas = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String?>>()
 
     /** La mesa que se corrigió sin conocer su nombre: las siguientes lecturas lo piden al plano (Codex r2 #2). */
@@ -603,6 +603,8 @@ class TableOrderViewModel @Inject constructor(
         if (conocida == null) {
             mesaSinNombre = mesa
             if (nombrarDelPlano(vId, leida.orderId, mesa)) return
+            // Mientras se pedía el plano el mesero pudo mover la cuenta: no se anuncia la mesa que dejó (Codex r3 #1).
+            if (tableSession.current()?.let { it.orderId == leida.orderId && it.tableId == mesa } != true) return
         }
         _notice.value = "La cuenta está en ${numero?.let(::etiquetaDeMesa) ?: "otra mesa"}"
     }
@@ -1128,6 +1130,7 @@ class TableOrderViewModel @Inject constructor(
             }?.let { delServidor -> antes?.let { saldoDeMesaSinRed.conLaCola(vId, delServidor, it) } }
             _isLoadingTargetTables.value = false
             if (tables != null) {
+                tables.forEach { mesasConocidas[it.id] = it.number to it.areaName }
                 _availableTargetTables.value = tables.filter { it.isAvailable && it.id != currentTableId }
             } else {
                 // Ver KDoc de [targetTablesUnavailable]: nunca se deja una lista vieja en pantalla — "libre" caduca rápido. Tampoco
@@ -1152,8 +1155,6 @@ class TableOrderViewModel @Inject constructor(
         if (_isMoving.value) return
 
         _isMoving.value = true
-        session.tableNumber?.let { mesasConocidas[session.tableId] = it to session.areaName }
-        mesasConocidas[target.id] = target.number to target.areaName
         viewModelScope.launch {
             repository.moveOrder(vId, session.orderId, session.isProvisional, target.id).fold(
                 onSuccess = { outcome ->

@@ -1187,15 +1187,20 @@ class TableOrderViewModelTest {
 
     @Test
     fun hz1fe59a0f_D2_mover_rechazado_regresa_a_la_mesa_de_origen_sin_esperar_el_plano() = runTest {
-        // Codex r2 #1: la mesa se corrige con lo que la pantalla ya sabía del origen; el plano ni se pide (y aquí ni contesta).
-        tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "1", areaName = "Salón", orderId = "orden-1"))
+        // Codex r2 #1 y r3 #2: la mesa se corrige con el plano que cargó «Mover mesa»; después el plano ya no contesta.
+        tableSession.start(TableSession.Active(tableId = "mesa-1", tableNumber = "provisional", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", tableId = "mesa-1", tableName = "Mesa 1"))
         coEvery { repository.moveOrder(venueId, "orden-1", false, "mesa-9") } returns
             Result.success(TablesRepository.MoveOutcome(queued = true, targetTableId = "mesa-9", version = null))
-        coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
+        val destino = DiningTable(id = "mesa-9", number = "9", areaName = "Terraza", status = "AVAILABLE")
+        coEvery { repository.getTables(venueId) } returnsMany listOf(
+            Result.success(listOf(DiningTable(id = "mesa-1", number = "1", areaName = "Salón", status = "OCCUPIED"), destino)),
+            Result.failure(java.io.IOException("sin red")),
+        )
         val viewModel = createViewModel()
-        viewModel.moveOrder(DiningTable(id = "mesa-9", number = "9", areaName = "Terraza", status = "AVAILABLE"))
+        viewModel.loadAvailableTargetTables()
+        viewModel.moveOrder(destino)
         assertThat(tableSession.current()?.tableId).isEqualTo("mesa-9")
         val rechazado = SyncIntentEntity(
             id = "m1", venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER,
@@ -1210,7 +1215,7 @@ class TableOrderViewModelTest {
         assertThat(session.tableNumber).isEqualTo("1")
         assertThat(session.areaName).isEqualTo("Salón")
         assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Mesa 1")
-        coVerify(exactly = 0) { repository.getTables(venueId) }
+        coVerify(exactly = 1) { repository.getTables(venueId) }
     }
 
     @Test
@@ -1231,6 +1236,25 @@ class TableOrderViewModelTest {
         assertThat(tableSession.current()?.tableNumber).isEqualTo("Barra 4")
         assertThat(tableSession.current()?.areaName).isEqualTo("Barra")
         assertThat(viewModel.notice.value).isEqualTo("La cuenta está en Barra 4")
+    }
+
+    @Test
+    fun hz1fe59a0f_D2_un_plano_atrasado_no_anuncia_la_mesa_que_el_mesero_ya_dejo() = runTest {
+        // Codex r3 #1: mientras se pide el nombre de la mesa, el mesero mueve la cuenta a otra.
+        tableSession.start(TableSession.Active(tableId = "mesa-9", tableNumber = "9", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", tableId = "barra-4", tableName = "7"))
+        val plano = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { plano.await() }
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()?.tableId).isEqualTo("barra-4")
+
+        tableSession.cambiarDeMesa("orden-1", "barra-4", "mesa-8", "8", null) // lo que deja un «Mover mesa» en línea
+        viewModel.consumeNotice()
+        plano.complete(Result.success(listOf(DiningTable(id = "barra-4", number = "Barra 4", areaName = "Barra", status = "OCCUPIED"))))
+
+        assertThat(tableSession.current()?.tableId).isEqualTo("mesa-8")
+        assertThat(viewModel.notice.value).isNull()
     }
 
     @Test

@@ -505,6 +505,7 @@ class ShiftViewModelTest {
         advanceUntilIdle()
         assertThat(dialogo).isFalse()
         assertThat((viewModel.state.value as ShiftState.Error).message).contains("servidor")
+        assertThat((viewModel.state.value as ShiftState.Error).message).contains("abrir caja")
         coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
     }
 
@@ -517,6 +518,47 @@ class ShiftViewModelTest {
         viewModel.pedirCerrarCaja { }
         advanceUntilIdle()
         actual = testShift.copy(id = "shift-456")
+        viewModel.onShiftScreenEntered()
+        advanceUntilIdle()
+
+        viewModel.closeShift(CashReconciliationAction.SKIPPED)
+        advanceUntilIdle()
+        assertThat((viewModel.state.value as ShiftState.Error).message).contains("La caja cambió")
+        coVerify(exactly = 0) { shiftRepository.closeShift(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `4d-3 Codex r3 #2 la misma caja que recibe su numero del servidor mientras cuenta no es otra caja`() = runTest {
+        val local = "c000000000000000000000001"
+        var actual = testShift.copy(id = local, localShiftSessionId = local)
+        coEvery { shiftRepository.getCurrentShift("venue-123") } answers { Result.Success(actual) }
+        coEvery { shiftRepository.closeShift(any(), any(), any(), any(), any()) } returns Result.Error(ApiException.ValidationError("fin"))
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.pedirCerrarCaja { }
+        advanceUntilIdle()
+        actual = testShift.copy(id = "shift-123", localShiftSessionId = local)
+        viewModel.onShiftScreenEntered()
+        advanceUntilIdle()
+
+        viewModel.closeShift(CashReconciliationAction.SKIPPED)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { shiftRepository.closeShift(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `4d-3 Codex r3 #1 con PIN de la caja A, si la caja cambia y luego le dan el permiso no cierra la B`() = runTest {
+        var tiene = false
+        var actual = testShift
+        coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } answers { tiene }
+        coEvery { shiftRepository.getCurrentShift("venue-123") } answers { Result.Success(actual) }
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
+            com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.ConPin("tok-a")
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.pedirCerrarCaja { }
+        advanceUntilIdle()
+        actual = testShift.copy(id = "shift-456"); tiene = true
         viewModel.onShiftScreenEntered()
         advanceUntilIdle()
 

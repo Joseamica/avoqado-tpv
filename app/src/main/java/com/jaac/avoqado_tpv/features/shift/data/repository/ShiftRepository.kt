@@ -735,8 +735,11 @@ class ShiftRepository(
             // Codex r1 #1: la de aquí sigue siendo la abierta del negocio. Se confirma (sin cifras) y el cobro sigue. Codex r2 #2:
             // el servidor lee la abierta y la conocida por separado; si en medio se cerró, la conocida lo dice y no se confirma.
             val conocida = caja.conocida
-            if (remote?.id == vieja && remote.status == "OPEN" && conocida?.id == vieja && conocida.status == "OPEN")
-                return Result.Success(proyectar(abiertaAqui))
+            if (remote?.id == vieja && remote.status == "OPEN" && conocida?.id == vieja && conocida.status == "OPEN") {
+                // Codex código r3 #3: la misma caja por la ruta sin cifras también rellena el fondo que faltaba (sólo si lo ve).
+                if (abiertaAqui.startingCash == null && remote.startingCash != null) registrarCaja(venueId, remote, caja.evidencia)
+                return Result.Success(proyectar(sinFondoSiNoVe(database.localShiftSessionDao().leer(venueId, abiertaAqui.localSessionId) ?: abiertaAqui)))
+            }
             if (pasarSiLaViejaCerro(venueId, abiertaAqui, vieja, caja))
                 return database.localShiftSessionDao().abierta(venueId)?.takeIf { it.serverShiftId == remote?.id }?.let { Result.Success(proyectar(it)) }
             // Codex r1 #2: la de aquí se cerró y el negocio no tiene otra: se ve cerrada, con «Abrir nueva caja».
@@ -1174,9 +1177,17 @@ class ShiftRepository(
 
     /** Adaptador de lectura para pintar Room ANTES de cualquier HTTP; usa el mismo proyector. */
     suspend fun leerCajaLocal(venueId: String): CajaLocalSnapshot? = database.withTransaction {
-        val row = proyeccionLocalDeCaja(venueId) ?: return@withTransaction null
+        val row = proyeccionLocalDeCaja(venueId)?.let(::sinFondoSiNoVe) ?: return@withTransaction null
         CajaLocalSnapshot(proyectar(row), row, resumirCajaLocal(row))
     }
+
+    /**
+     * Codex código r1 #3 y r3 #3 (Permisos 4d-3): UN lector para el fondo. Quien no ve la caja del negocio no lo ve en la tarjeta, en
+     * la caja vinculada ni en el historial, aunque lo haya guardado otra persona. Sólo para pantallas: lo que se escribe lee Room directo.
+     */
+    private fun sinFondoSiNoVe(row: LocalShiftSessionEntity): LocalShiftSessionEntity =
+        if (runCatching { autoridadLocal(row.venueId, *VER_CAJA_DEL_NEGOCIO) }.isSuccess) row
+        else row.copy(startingCash = null, remoteStartingCash = null)
 
     /** Detalle acotado de la MISMA página de barrera. Un solo SELECT, sin N+1 ni ACK genérico. */
     suspend fun efectivoRevisableDelCierre(venueId: String, page: com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligationPage): Set<Long> = database.withTransaction {
@@ -1205,7 +1216,7 @@ class ShiftRepository(
         val total = dao.contar(venueId)
         val last = ((total - 1).coerceAtLeast(0) / 20) * 20
         val start = (offset.coerceAtLeast(0) / 20 * 20).coerceAtMost(last)
-        LocalShiftPage(total, dao.pagina(venueId, start), start)
+        LocalShiftPage(total, dao.pagina(venueId, start).map(::sinFondoSiNoVe), start)
     }
 
     /** Una caja vista en el servidor no finge un gesto OPEN de este aparato; lo pendiente local gana. */

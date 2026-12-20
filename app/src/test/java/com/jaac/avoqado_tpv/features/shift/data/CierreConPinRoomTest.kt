@@ -70,7 +70,7 @@ class CierreConPinRoomTest {
     private fun cerradaEnElServidor(row: com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity) = ShiftOperationDto(
         operationId = row.closeOperationId, kind = "CLOSE", state = "APPLIED", closedAtLocal = row.closedAtLocal,
         cashDrawerSessionId = row.cashDrawerSessionId, submittedCountedCash = row.countedCash, countApplied = true, pairStatus = "COMPLETE",
-        autorizadoPor = "Luis Prueba")
+        autorizadoPor = "Luis Prueba", contadoPor = "Ana Prueba")
 
     @Test fun `la cajera sin la casilla guarda su cierre con el token y la operacion del PIN`() = runTest {
         val a = abierta()
@@ -188,5 +188,40 @@ class CierreConPinRoomTest {
         coEvery { api.closeShift(venue, caja, any()) } returns Response.error(403, "{\"message\":\"otro\"}".toResponseBody())
         repo.sincronizarCierresLocales(venue)
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
+    }
+
+    @Test fun `Codex r3 #4 el comprobante real del SERVIDOR conserva quien conto`() = runTest {
+        val a = abierta()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25"), autorizacion = conPin()).getOrThrow()
+        coEvery { api.closeShift(venue, caja, any()) } coAnswers {
+            val row = db.localShiftSessionDao().porReproducir(venue).first { it.closeOperationId == op }
+            Response.success(ShiftResponse(true, remota().copy(status = "CLOSED"), operation = cerradaEnElServidor(row)))
+        }
+        repo.sincronizarCierresLocales(venue)
+        val row = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        val ui = com.jaac.avoqado_tpv.features.shift.presentation.CajaLocalPresentation(row, repo.leerCajaLocal(venue)!!.summary)
+        assertThat(ui.knownLines).containsAtLeast("Contó: Ana Prueba", "Autorizó: Luis Prueba")
+    }
+
+    @Test fun `Codex r3 #3 quien no ve la caja no ve el fondo en la caja, el turno ni el historial`() = runTest {
+        abierta()
+        actor = "cocina"; permisos = "orders:read"
+        val foto = repo.leerCajaLocal(venue)!!
+        assertThat(foto.row.startingCash).isNull()
+        assertThat(foto.row.remoteStartingCash).isNull()
+        assertThat(foto.shift.startingCash.signum()).isEqualTo(0)
+        assertThat(repo.sesionesLocales(venue, 0).sessions.single().startingCash).isNull()
+    }
+
+    @Test fun `Codex r3 #3 la lectura normal de Caja sin ver turnos rellena el fondo que faltaba`() = runTest {
+        actor = "cocina"; permisos = "orders:read"
+        val sinFondo = Gson().fromJson(Gson().toJson(remota()).replace("\"startingCash\":\"50.00\"", "\"startingCash\":null"), ShiftDto::class.java)
+        repo.registrarCajaRemotaConocida(venue, sinFondo).getOrThrow()
+        actor = "cajera"; permisos = "payments:create"
+        coEvery { api.getCurrentShift(venue) } returns Response.error(403, "{}".toResponseBody())
+        coEvery { api.getShiftIdentity(venue, caja) } returns Response.success(ShiftIdentityResponse(
+            ShiftIdentityDto(caja, venue, "OPEN", "2026-12-20T10:00:00Z", "cajera", "50.00", drawer), KnownShiftState(caja, venue, "OPEN")))
+        repo.getCurrentShift(venue)
+        assertThat(repo.leerCajaLocal(venue)!!.summary.startingCash).isEquivalentAccordingToCompareTo(BigDecimal("50.00"))
     }
 }

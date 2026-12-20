@@ -41,6 +41,8 @@ data class ShiftOperationDto(
     val pairStatus: String? = null,
     /** Permisos 4d-3: nombre del gerente que autorizó con su PIN (sólo en un cierre autorizado). */
     val autorizadoPor: String? = null,
+    /** Permisos 4d-3 (Codex código r3 #4): quien contó, en el mismo cierre autorizado. */
+    val contadoPor: String? = null,
 )
 
 data class ShiftOperationResponse(

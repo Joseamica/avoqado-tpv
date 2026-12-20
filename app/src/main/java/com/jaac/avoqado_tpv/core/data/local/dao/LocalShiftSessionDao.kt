@@ -16,6 +16,9 @@ interface LocalShiftSessionDao {
 
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId AND server_shift_id = :serverId ORDER BY created_at DESC, local_session_id DESC LIMIT 1")
     suspend fun porServidor(venueId: String, serverId: String): LocalShiftSessionEntity?
+    /** Permisos 4d-3: sólo llena un fondo que faltaba (nunca reemplaza uno guardado). */
+    @Query("UPDATE local_shift_sessions SET starting_cash = :cash, updated_at = :now WHERE venue_id = :venueId AND local_session_id = :id AND starting_cash IS NULL")
+    suspend fun rellenarFondo(venueId: String, id: String, cash: String, now: Long): Int
     @Query("UPDATE local_shift_sessions SET last_error = :message, updated_at = :now WHERE venue_id = :venueId AND local_session_id = :id")
     suspend fun anotarError(venueId: String, id: String, message: String, now: Long): Int
 

@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.features.shift.domain.AutorizacionDeCierre
+import com.jaac.avoqado_tpv.core.util.CuidV1
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -565,6 +567,73 @@ class ShiftViewModel @Inject constructor(
     }
 
     /**
+     * Permisos 4d-3 (hz:a3cf9914:D28, «como Square»): el PIN del gerente que autorizó ESTE cierre. Se pide al tocar «Cerrar caja», atado
+     * a esa caja del servidor y a un `operationId` que el cierre reusa; el conteo es el normal. Uno nuevo reemplaza al anterior.
+     */
+    private var autorizacionDeCierre: AutorizacionDeCierre? = null
+    /** Codex código r1 #5: la caja cuyo «Cerrar caja» se tocó CON la casilla (un solo gesto del botón al conteo). */
+    private var cierreConCasilla: String? = null
+    /**
+     * Codex código r3 #1 y #2: la caja de ESTE gesto, con o sin casilla. El conteo sólo cierra esa caja: la misma id, o la misma fila
+     * local que en medio recibió su número del servidor (no es otra caja). null = no hubo gesto (se conserva lo de antes).
+     */
+    private var cajaDelGesto: Pair<String, String?>? = null
+    private fun esLaCajaDelGesto(shift: com.jaac.avoqado_tpv.features.shift.domain.Shift): Boolean {
+        val (id, local) = cajaDelGesto ?: return true
+        return shift.id == id || (local != null && shift.localShiftSessionId == local)
+    }
+
+    /**
+     * «Cerrar caja»: con la casilla abre el conteo como siempre; sin ella pide el PIN de un gerente para ESTA caja y luego abre el conteo.
+     * El PIN necesita internet (lo valida el servidor); sin red lo dice la ventana del PIN.
+     */
+    /** Codex código r4 #2: un toque a la vez; el segundo, mientras se consulta o se pide el PIN, no abre otra solicitud. */
+    private var pidiendoCierre = false
+
+    fun pedirCerrarCaja(abrirConteo: () -> Unit) {
+        if (pidiendoCierre) return
+        pidiendoCierre = true
+        viewModelScope.launch {
+          try {
+            val shift = (_state.value as? ShiftState.ShiftActive)?.shift ?: return@launch
+            cajaDelGesto = shift.id to shift.localShiftSessionId
+            // Codex código r4 #1: un gesto nuevo nunca hereda el PIN de uno anterior (cancelado o de otra cuenta).
+            autorizacionDeCierre = null
+            if (_canCloseShift.value) {
+                autorizacionDeCierre = null; cierreConCasilla = shift.id
+                abrirConteo(); return@launch
+            }
+            cierreConCasilla = null
+            // Codex código r1 #6: el PIN se ata a la caja del SERVIDOR; una abierta aquí sin red todavía no la tiene.
+            if (shift.localShiftSessionId != null && shift.id == shift.localShiftSessionId) {
+                // Codex código r4 #5: si el servidor ya rechazó la apertura, no se sube sola: se dice.
+                val rechazada = secureStorage.getVenueId()?.let { shiftRepository.resumenLocalDeCaja(it, shift.localShiftSessionId) }
+                    ?.openingStatus == "REVIEW"
+                _state.value = ShiftState.Error(if (rechazada) TEXTO_APERTURA_RECHAZADA else TEXTO_CAJA_SIN_SUBIR); return@launch
+            }
+            val venueId = secureStorage.getVenueId()
+            val staffId = secureStorage.getStaffId()
+            if (venueId == null || staffId == null) { _state.value = ShiftState.Error("Información de sesión incompleta"); return@launch }
+            val epoch = gestosDePantalla.get()
+            val operationId = CuidV1.next()
+            val auth = autorizacionDeGerente.paraPermiso(venueId, PERMISO_CERRAR, PERMISO_CERRAR, MOTIVO_PIN_CERRAR,
+                "cierre-caja:${shift.id}:$operationId")
+            if (secureStorage.getVenueId() != venueId || secureStorage.getStaffId() != staffId || gestosDePantalla.get() != epoch) return@launch
+            when (auth) {
+                // Codex código r4 #1: la consulta fresca dice que ya tiene la casilla: el cierre usa ESA decisión, no la vieja.
+                Autorizacion.NoHaceFalta -> { cierreConCasilla = shift.id; _canCloseShift.value = true; abrirConteo() }
+                Autorizacion.Cancelada -> Unit
+                is Autorizacion.Negada -> _state.value = ShiftState.Error(TEXTO_SIN_PERMISO_DE_CERRAR)
+                is Autorizacion.ConPin -> {
+                    autorizacionDeCierre = AutorizacionDeCierre(auth.token, operationId, shift.id, staffId)
+                    abrirConteo()
+                }
+            }
+          } finally { pidiendoCierre = false }
+        }
+    }
+
+    /**
      * Close the current shift
      *
      * Closes the active shift with automatic calculations:
@@ -578,12 +647,25 @@ class ShiftViewModel @Inject constructor(
         countedCash: BigDecimal? = null
     ) {
         viewModelScope.launch {
-            if (!_canCloseShift.value) {
-                _state.value = ShiftState.Error("No tienes permiso para cerrar la caja.\n\nContacta a tu administrador.")
+            val currentState = _state.value
+            // Permisos 4d-3: sin la casilla, sólo con el PIN que un gerente dio para ESTA caja (lo pide «Cerrar caja»).
+            // Codex código r1 #5: manda el gesto del botón. El PIN dado para ESTA caja vale aunque el permiso cambie mientras cuenta.
+            val autorizacion = autorizacionDeCierre?.takeIf {
+                currentState is ShiftState.ShiftActive && it.shiftId == currentState.shift.id
+            }
+            // Codex código r2 #1 y r3 #1/#2: el conteo es de la caja donde se tocó «Cerrar caja» (con PIN o con la casilla, aunque
+            // el permiso cambie mientras cuenta); si ya es otra, no se cierra. La misma caja con su número del servidor sí cierra.
+            if (currentState is ShiftState.ShiftActive && !esLaCajaDelGesto(currentState.shift)) {
+                _state.value = ShiftState.Error("La caja cambió mientras contabas. Toca «Cerrar caja» otra vez.")
+                return@launch
+            }
+            if (!_canCloseShift.value && autorizacion == null) {
+                val delGesto = currentState is ShiftState.ShiftActive && cierreConCasilla != null && esLaCajaDelGesto(currentState.shift)
+                _state.value = ShiftState.Error(if (delGesto) TEXTO_YA_SIN_CASILLA
+                    else "No tienes permiso para cerrar la caja.\n\nContacta a tu administrador.")
                 return@launch
             }
 
-            val currentState = _state.value
             if (currentState !is ShiftState.ShiftActive) {
                 Timber.w("⚠️ Cannot close shift: No active shift")
                 return@launch
@@ -664,7 +746,8 @@ class ShiftViewModel @Inject constructor(
                     venueId = venueId,
                     shiftId = shiftId,
                     action = reconciliationAction,
-                    countedCash = countedCash
+                    countedCash = countedCash,
+                    autorizacion = autorizacion,
                 )
             ) {
                 is Result.Success -> {
@@ -1153,6 +1236,17 @@ class ShiftViewModel @Inject constructor(
         }
     }
 }
+
+/** Permisos 4d-3: el permiso de cerrar la caja de ESTA terminal (mismo nombre exacto que el SERVIDOR). */
+private const val PERMISO_CERRAR = "tpv-shifts:close"
+private const val TEXTO_CAJA_SIN_SUBIR =
+    "Esta caja todavía no llega al servidor. Se sube sola con conexión cuando entre alguien que pueda abrir caja; después podrás pedir el PIN de un gerente para cerrarla."
+private const val TEXTO_APERTURA_RECHAZADA =
+    "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
+private const val TEXTO_YA_SIN_CASILLA =
+    "Ya no tienes permiso para cerrar la caja. Toca «Cerrar caja» otra vez para pedir el PIN de un gerente."
+private const val MOTIVO_PIN_CERRAR = "Tu puesto no puede cerrar la caja. Un gerente o el dueño pone su PIN para cerrarla."
+internal const val TEXTO_SIN_PERMISO_DE_CERRAR = "Tu puesto no puede cerrar la caja. Pide a un gerente o al dueño que entre y la cierre."
 
 /** D24: el permiso de abrir la caja de ESTA terminal (mismo nombre exacto que el SERVIDOR). */
 private const val PERMISO_ABRIR = "tpv-shifts:create"

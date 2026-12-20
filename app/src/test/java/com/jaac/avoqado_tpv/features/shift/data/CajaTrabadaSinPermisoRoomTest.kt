@@ -197,9 +197,32 @@ class CajaTrabadaSinPermisoRoomTest {
         assertThat(db.localShiftSessionDao().contar(venue)).isEqualTo(1)
     }
 
-    @Test fun `sin el permiso de cobrar ni de ver turnos no se escribe nada y el 403 sigue siendo un 403`() = runTest {
+    @Test fun `sin el permiso de cobrar ni de ver turnos usa la caja abierta sin ver su fondo (Permisos 4d-3)`() = runTest {
         entraCocina(conPermisoDeCobrar = false)
-        sinCifras(identidad())
+        // El SERVIDOR de 4d-3 contesta la identidad a cualquiera del negocio, sin el fondo para quien no cobra ni ve turnos.
+        sinCifras(identidad().copy(startingCash = null))
+
+        val visible = repo.getCurrentShift(venue).getOrThrow()!!
+
+        assertThat(visible.id).isEqualTo(nueva)
+        val row = db.localShiftSessionDao().abierta(venue)!!
+        assertThat(row.serverShiftId).isEqualTo(nueva)
+        assertThat(row.startingCash).isNull()
+    }
+
+    @Test fun `con la casilla de cobrar, una caja sin fondo no se adopta (regresion)`() = runTest {
+        entraCocina()
+        sinCifras(identidad().copy(startingCash = null))
+
+        val r = repo.getCurrentShift(venue)
+
+        assertThat(r).isInstanceOf(Result.Error::class.java)
+        assertThat(db.localShiftSessionDao().contar(venue)).isEqualTo(0)
+    }
+
+    @Test fun `sin el permiso de cobrar ni de ver turnos y un SERVIDOR viejo (403) no se escribe nada y el 403 sigue siendo un 403`() = runTest {
+        entraCocina(conPermisoDeCobrar = false)
+        coEvery { api.getShiftIdentity(venue, any()) } returns Response.error(403, "{}".toResponseBody())
 
         val r = repo.getCurrentShift(venue)
 

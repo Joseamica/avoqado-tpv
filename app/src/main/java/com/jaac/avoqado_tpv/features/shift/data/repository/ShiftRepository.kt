@@ -700,7 +700,7 @@ class ShiftRepository(
         // La autoridad se captura DESPUÉS de las preguntas: si alguna renovó el token (401 → sesión renovada), no se descarta una
         // respuesta buena ni el cobro queda en la caja vieja (Codex r3 #2). Las escrituras la vuelven a revisar en su
         // transacción; otra sucursal o una sesión sin permiso de cobrar ni de ver turnos siguen sin escribir nada.
-        val authority = autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO)
+        val authority = autoridadParaVerLaCaja(venueId)
         if (known?.id != vieja || known.venueId != venueId || known.status != "CLOSED") return false
         observarCierreRemoto(local, "CLOSED", authority)
         registrarCaja(venueId, remote, caja.evidencia)
@@ -742,7 +742,7 @@ class ShiftRepository(
             // Codex r1 #2: la de aquí se cerró y el negocio no tiene otra: se ve cerrada, con «Abrir nueva caja».
             val known = caja.conocida
             if (caja.abierta == null && known?.id == vieja && known.venueId == venueId && known.status == "CLOSED") {
-                observarCierreRemoto(abiertaAqui, "CLOSED", autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO))
+                observarCierreRemoto(abiertaAqui, "CLOSED", autoridadParaVerLaCaja(venueId))
                 return Result.Success(proyeccionLocalDeCaja(venueId)?.let(::proyectar))
             }
             return null
@@ -785,15 +785,15 @@ class ShiftRepository(
     }
 
     private suspend fun observarCierreRemoto(original: LocalShiftSessionEntity, status: String,
-        authority: LocalShiftAuthority = autoridadLocal(original.venueId, *VER_CAJA_DEL_NEGOCIO)) {
+        authority: LocalShiftAuthority = autoridadParaVerLaCaja(original.venueId)) {
         // D24: en llano y sin el estado crudo («(CLOSED)») que veía el cajero.
         val texto = if (status == "CLOSING") "Esta caja se está cerrando en otro aparato. Este aparato no capturó su conteo."
             else "Esta caja se cerró en otro aparato. Este aparato no capturó su conteo."
         val changed = database.withTransaction {
-            verificarAutoridad(authority, *VER_CAJA_DEL_NEGOCIO)
+            verificarParaVerLaCaja(authority)
             val n = database.localShiftSessionDao().observarCierreRemoto(original.venueId, original.localSessionId,
                 requireNotNull(original.serverShiftId), texto, System.currentTimeMillis())
-            verificarAutoridad(authority, *VER_CAJA_DEL_NEGOCIO)
+            verificarParaVerLaCaja(authority)
             n
         }
         if (changed == 1) _shiftChanges.tryEmit(Unit)
@@ -1218,15 +1218,18 @@ class ShiftRepository(
     private suspend fun registrarCaja(
         venueId: String, remote: com.jaac.avoqado_tpv.features.shift.data.dto.ShiftIdentityDto, evidencia: String,
     ): Result<LocalShiftSessionEntity> = resultadoLocal {
-        val authority = autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO)
+        val authority = autoridadParaVerLaCaja(venueId)
         val id = remote.id
         check(remote.venueId == venueId && !id.isNullOrBlank() && remote.status == "OPEN") { "No se recibió una caja abierta de esta sucursal." }
-        val cash = remote.startingCash?.toBigDecimalOrNull()?.let(::canonicalCashCount) ?: error("Falta el fondo de la caja remota.")
+        // Permisos 4d-3 (Codex plan r4 #6): quien no cobra ni ve turnos recibe la caja sin su fondo, para poder cerrarla con PIN.
+        val veElFondo = runCatching { autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO) }.isSuccess
+        val cash = remote.startingCash?.toBigDecimalOrNull()?.let(::canonicalCashCount)
+        check(cash != null || !veElFondo) { "Falta el fondo de la caja remota." }
         val openedAt = remote.startTime ?: error("Falta la hora de apertura de la caja remota.")
         val openedBy = remote.staffId ?: error("Falta quién abrió la caja remota.")
         var usaLaCajaNueva = false
         val saved = database.withTransaction {
-            verificarAutoridad(authority, *VER_CAJA_DEL_NEGOCIO)
+            verificarParaVerLaCaja(authority)
             val dao = database.localShiftSessionDao()
             val current = dao.abierta(venueId) ?: dao.ultima(venueId)
             // Una caja que este aparato ya conoció y ya no está abierta aquí nunca se vuelve a abrir por una respuesta atrasada
@@ -1234,7 +1237,7 @@ class ShiftRepository(
             // y una foto vieja de A podía reabrirla aquí después de que B ya se cerró y confirmó.
             val yaConocida = dao.porServidor(venueId, id)
             if (yaConocida != null && yaConocida.localStatus != "OPEN") {
-                verificarAutoridad(authority, *VER_CAJA_DEL_NEGOCIO)
+                verificarParaVerLaCaja(authority)
                 return@withTransaction current ?: yaConocida
             }
             // D65: el REVIEW de un cierre sólo observado no es un gesto de este aparato pendiente: no tapa la caja nueva.
@@ -1242,7 +1245,7 @@ class ShiftRepository(
             if (current != null && (current.localStatus == "OPEN" || current.serverShiftId == id ||
                     current.openingStatus in listOf("PENDING", "SYNCING", "REVIEW") ||
                     current.closeStatus in listOf("PENDING", "SYNCING") || (current.closeStatus == "REVIEW" && !cierreObservado))) {
-                verificarAutoridad(authority, *VER_CAJA_DEL_NEGOCIO)
+                verificarParaVerLaCaja(authority)
                 return@withTransaction current
             }
             val now = maxOf(System.currentTimeMillis(), (current?.createdAt ?: 0L) + 1)
@@ -1251,7 +1254,7 @@ class ShiftRepository(
                 originalOpenedAt = openedAt, startingCash = cash, openedByStaffId = openedBy,
                 localStatus = "OPEN", openingEvidenceJson = evidencia, createdAt = now, updatedAt = now)
             dao.insertar(row)
-            verificarAutoridad(authority, *VER_CAJA_DEL_NEGOCIO)
+            verificarParaVerLaCaja(authority)
             usaLaCajaNueva = cierreObservado
             row
         }
@@ -1502,6 +1505,18 @@ class ShiftRepository(
         // El wrapper isShiftSystemEnabled oculta errores. El genérico propaga fallos; ausente nunca es OFF.
         val mode = if (secureStorage.contains("enable_shifts")) secureStorage.getBoolean("enable_shifts", true) else null
         return LocalShiftAuthority(venueId, staff, token, secureStorage.getKioskVenueId(), mode)
+    }
+
+    /**
+     * Permisos 4d-3: saber CUÁL caja del negocio está abierta (sin cifras) ya no pide permiso: el SERVIDOR la dice a cualquiera del
+     * negocio, para que quien no ve la caja pueda cerrarla con el PIN de un gerente. El fondo sólo viaja a quien cobra o ve turnos.
+     */
+    private fun autoridadParaVerLaCaja(venueId: String): LocalShiftAuthority =
+        runCatching { autoridadLocal(venueId, *VER_CAJA_DEL_NEGOCIO) }.getOrElse { autoridadDeLaSesion(venueId) }
+
+    private suspend fun verificarParaVerLaCaja(authority: LocalShiftAuthority) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        check(autoridadParaVerLaCaja(authority.venueId) == authority) { "La sesión o configuración cambió. Vuelve a abrir Caja." }
     }
 
     /** Con [autorizacion], la sesión (que debe ser la que pidió el PIN); sin ella, la sesión con «Cerrar caja». */

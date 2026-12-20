@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.shift.data.repository
 
+import com.jaac.avoqado_tpv.features.shift.domain.AutorizacionDeCierre
+import com.jaac.avoqado_tpv.features.shift.data.dto.AutorizacionDelCierreBody
 import androidx.room.withTransaction
 import com.jaac.avoqado_tpv.features.payment.domain.model.withShiftBelonging
 import com.jaac.avoqado_tpv.features.payment.data.ledger.checkHandoff
@@ -222,17 +224,19 @@ class ShiftRepository(
         venueId: String,
         shiftId: String,
         action: CashReconciliationAction? = null,
-        countedCash: BigDecimal? = null
+        countedCash: BigDecimal? = null,
+        /** Permisos 4d-3: el PIN del gerente para ESTA caja, si la sesión no tiene «Cerrar caja». */
+        autorizacion: AutorizacionDeCierre? = null,
     ): Result<Shift> {
         val saved = resultadoLocal {
-            val authority = autoridadLocal(venueId, "tpv-shifts:close")
+            val authority = autoridadDelCierre(venueId, autorizacion)
             // Con la autoridad ya capturada: si la sesión cambia mientras se pregunta, la transacción no guarda el conteo a nombre de otro.
             val sinRespuesta = preguntarAntesDeCerrar(venueId, shiftId)
             database.withTransaction {
-                verificarAutoridad(authority, "tpv-shifts:close")
+                verificarAutoridadDelCierre(authority, autorizacion)
                 val local = cajaDelCierre(venueId, shiftId) ?: importarCacheParaCierre(venueId, shiftId)
                 val nuevaIntencion = local.closeOperationId == null
-                guardarCierreLocal(venueId, local.localSessionId, action, countedCash, sinRespuesta).getOrThrow() to nuevaIntencion
+                guardarCierreLocal(venueId, local.localSessionId, action, countedCash, sinRespuesta, autorizacion).getOrThrow() to nuevaIntencion
             }
         }
         if (saved is Result.Error) return saved
@@ -855,32 +859,38 @@ class ShiftRepository(
         venueId: String, localSessionId: String, action: CashReconciliationAction? = null, countedCash: BigDecimal? = null,
         /** D3: [preguntarAntesDeCerrar] no obtuvo respuesta de Avoqado; sólo cambia lo que dice el mensaje. */
         sinRespuesta: Boolean = false,
+        /** Permisos 4d-3: el PIN del gerente para ESTA caja (sin él, la sesión necesita «Cerrar caja»). */
+        autorizacion: AutorizacionDeCierre? = null,
     ): Result<LocalShiftSessionEntity> = resultadoLocal {
         val count = conteoLocal(action, countedCash)
-        val authority = autoridadLocal(venueId, "tpv-shifts:close")
+        val authority = autoridadDelCierre(venueId, autorizacion)
         try { database.withTransaction {
-            verificarAutoridad(authority, "tpv-shifts:close")
+            verificarAutoridadDelCierre(authority, autorizacion)
             val dao = database.localShiftSessionDao()
             val original = dao.leer(venueId, localSessionId) ?: error("No se encontró la caja guardada en este aparato.")
             if (original.closeOperationId != null) {
-                verificarAutoridad(authority, "tpv-shifts:close")
+                verificarAutoridadDelCierre(authority, autorizacion)
                 return@withTransaction original
             }
             check(original.localStatus == "OPEN") { "La caja ya está cerrada en este aparato." }
+            // Codex plan r4 #4 (antes r3 H4): el PIN se pidió para UNA caja del servidor; si la de este aparato ya es otra, no se guarda.
+            if (autorizacion != null) check(original.serverShiftId == autorizacion.shiftId) { "La caja cambió. Vuelve a abrir Caja." }
             // PENDING/SYNCING de la cola ya representa el dinero. Una ejecución todavía capaz de autorizar no.
             val intentos = dao.intentosSinRepresentar(venueId, localSessionId)
             val remotas = dao.ejecucionesRemotas(venueId, localSessionId)
             if (intentos != 0 || remotas != 0) throw CierreBloqueado(intentos, remotas)
-            val id = CuidV1.next()
+            // Con PIN, el cierre usa el `operationId` con que se pidió (la autorización está atada a él).
+            val id = autorizacion?.operationId ?: CuidV1.next()
             val now = System.currentTimeMillis()
             val closedAt = java.time.Instant.ofEpochMilli(now).toString()
-            val request = LocalCloseShiftRequest(venueId, id, closedAt, authority.staffId, original.openingOperationId, action, count)
+            val request = LocalCloseShiftRequest(venueId, id, closedAt, authority.staffId, original.openingOperationId, action, count,
+                autorizacionDelCierre = autorizacion?.let { AutorizacionDelCierreBody(it.token) })
             check(dao.cerrar(venueId, localSessionId, id, localGson.toJson(request), closedAt, count, action?.name,
                 authority.staffId, now, if (original.openingDisposition == "ADOPTED") "REVIEW" else "PENDING") == 1) {
                 "La caja cambió. Vuelve a abrir Caja."
             }
             val saved = dao.leer(venueId, localSessionId) ?: error("No se pudo releer el cierre guardado.")
-            verificarAutoridad(authority, "tpv-shifts:close")
+            verificarAutoridadDelCierre(authority, autorizacion)
             saved
         } } catch (bloqueado: CierreBloqueado) {
             // 9e #4c: las aprobadas sin registrar siguen bloqueando, pero con su propio texto (no están en duda). 9e r5a (AJENO de
@@ -1351,11 +1361,19 @@ class ShiftRepository(
             if (candidate.openingStatus != "CONFIRMED" || candidate.closeStatus !in listOf("PENDING", "SYNCING")) continue
             val row = reclamarSesion(candidate, opening = false) ?: continue
             try {
-                val authority = autoridadLocal(venueId, "tpv-shifts:close")
+                // Permisos 4d-3: un cierre autorizado por el PIN de un gerente lo sube quien esté dentro (el relevo), SIEMPRE con su token;
+                // el permiso de esa sesión nunca lo sustituye (el SERVIDOR exige la autorización de ESA caja, ESE cierre y esa cajera).
+                val pin = row.closeRequestJson?.let { localGson.fromJson(it, LocalCloseShiftRequest::class.java).autorizacionDelCierre?.token }
+                val authority = if (pin != null) autoridadDeLaSesion(venueId) else autoridadLocal(venueId, "tpv-shifts:close")
+                suspend fun verificar() {
+                    if (pin == null) return verificarAutoridad(authority, "tpv-shifts:close")
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    check(autoridadDeLaSesion(venueId) == authority) { "La sesión o configuración cambió. Vuelve a abrir Caja." }
+                }
                 val id = requireNotNull(row.closeOperationId)
                 // Una respuesta perdida se consulta por SU operación, nunca en los diez turnos recientes.
                 if (row.closeWireRequestJson != null) {
-                    val prior = apiService.getShiftOperation(venueId, id)
+                    val prior = apiService.getShiftOperation(venueId, id, pin)
                     if (prior.isSuccessful && prior.body()?.success == true &&
                         guardarCierreAcreditado(row, prior.body()!!.operation, prior.body()!!.shift?.id, prior.body()!!.shift?.status, localGson.toJson(prior.body()))) { completed++; continue }
                     if (!prior.isSuccessful && prior.code() != 404) {
@@ -1364,7 +1382,7 @@ class ShiftRepository(
                     }
                 }
                 val wire = database.withTransaction {
-                    verificarAutoridad(authority, "tpv-shifts:close")
+                    verificar()
                     val dao = database.localShiftSessionDao()
                     val actual = dao.leer(venueId, row.localSessionId) ?: error("Falta la caja original.")
                     check(actual.claimToken == row.claimToken && actual.closeOperationId == id)
@@ -1374,17 +1392,17 @@ class ShiftRepository(
                         .resolve(actual.serverShiftId, actual.cashDrawerSessionId)
                     val json = localGson.toJson(request)
                     check(dao.fijarCierreDeEnvio(venueId, row.localSessionId, row.claimToken!!, actual.closeRequestJson!!, json) == 1)
-                    verificarAutoridad(authority, "tpv-shifts:close")
+                    verificar()
                     request
                 }
                 if (wire == null) { soltarSesion(row, "PENDING", "El cierre espera los registros de su caja."); continue }
-                verificarAutoridad(authority, "tpv-shifts:close")
+                verificar()
                 val response = apiService.closeShift(venueId, wire.shiftId, wire)
                 if (!response.isSuccessful || response.body()?.success != true) {
                     soltarSesion(row, if (response.code() in listOf(400, 404, 422)) "REVIEW" else "PENDING", "Cierre HTTP ${response.code()}; se conserva su conteo.")
                     continue
                 }
-                verificarAutoridad(authority, "tpv-shifts:close")
+                verificar()
                 if (guardarCierreAcreditado(row, response.body()!!.operation, response.body()!!.data.id, response.body()!!.data.status, localGson.toJson(response.body()))) completed++
                 else soltarSesion(row, "PENDING", "El servidor no acreditó la operación exacta del cierre.")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -1463,18 +1481,38 @@ class ShiftRepository(
 
     /** [permissions]: basta UNO de ellos (D24: ver cuál caja está abierta = `shifts:read` o el permiso de cobrar). */
     private fun autoridadLocal(venueId: String, vararg permissions: String): LocalShiftAuthority {
-        val staff = secureStorage.getStaffId()
-        val token = secureStorage.getToken()
-        check(secureStorage.getVenueId() == venueId && !staff.isNullOrBlank() && !token.isNullOrBlank()) { "Verifica la sesión de esta sucursal antes de guardar Caja." }
+        val sesion = autoridadDeLaSesion(venueId)
         check(permissions.any { com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository.enLaUltimaListaEfectiva(secureStorage, it) }) {
             // D8 (hz:1d10e3f9:D8): cobrar sin «Cobrar» dice qué hacer (también llega al POS en un cobro POS → TPV).
             if (permissions.toList() == listOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.PERMISO)) {
                 com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.MOTIVO
             } else "No tienes permiso para esta operación."
         }
+        return sesion
+    }
+
+    /**
+     * La sesión de ESTA sucursal, sin mirar permisos. Permisos 4d-3: un cierre autorizado por el PIN de un gerente no pide «Cerrar caja»
+     * a la sesión (lo autoriza el PIN); el SERVIDOR exige la autorización de esa caja, ese cierre y esa persona.
+     */
+    private fun autoridadDeLaSesion(venueId: String): LocalShiftAuthority {
+        val staff = secureStorage.getStaffId()
+        val token = secureStorage.getToken()
+        check(secureStorage.getVenueId() == venueId && !staff.isNullOrBlank() && !token.isNullOrBlank()) { "Verifica la sesión de esta sucursal antes de guardar Caja." }
         // El wrapper isShiftSystemEnabled oculta errores. El genérico propaga fallos; ausente nunca es OFF.
         val mode = if (secureStorage.contains("enable_shifts")) secureStorage.getBoolean("enable_shifts", true) else null
         return LocalShiftAuthority(venueId, staff, token, secureStorage.getKioskVenueId(), mode)
+    }
+
+    /** Con [autorizacion], la sesión (que debe ser la que pidió el PIN); sin ella, la sesión con «Cerrar caja». */
+    private fun autoridadDelCierre(venueId: String, autorizacion: AutorizacionDeCierre?): LocalShiftAuthority =
+        if (autorizacion == null) autoridadLocal(venueId, "tpv-shifts:close") else autoridadDeLaSesion(venueId).also {
+            check(it.staffId == autorizacion.staffId) { "Entró otra persona después del PIN. Pide el PIN otra vez." }
+        }
+
+    private suspend fun verificarAutoridadDelCierre(authority: LocalShiftAuthority, autorizacion: AutorizacionDeCierre?) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        check(autoridadDelCierre(authority.venueId, autorizacion) == authority) { "La sesión o configuración cambió. Vuelve a abrir Caja." }
     }
 
     private suspend fun verificarAutoridad(authority: LocalShiftAuthority, vararg permissions: String) {

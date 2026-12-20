@@ -24,6 +24,7 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
@@ -57,12 +58,28 @@ class TablesRepositoryPhase2ActionsTest {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         coEvery { outbox.discardPending(any()) } returns Unit
+        every { outbox.identidadUuid } returns null
         repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
     }
 
     // ══════════════════════════════════════════════════════════════════
     // mergeOrders — online-first, ruta dedicada `orders/{orderId}/merge`
     // ══════════════════════════════════════════════════════════════════
+
+    /** hz:403fe421:D6 (Codex r7 #6): con una ronda de esa cuenta sin subir, la ruta directa le ganaría y la ronda se quedaría fuera. */
+    @Test
+    fun D6_cancelar_o_fusionar_detras_de_la_cola_nunca_va_por_la_ruta_directa() = runTest {
+        val cancelada = repo.cancelOrder(venueId, orderId, isProvisional = false, reason = null, detrasDeLaCola = true).getOrThrow()
+        val fusionada = repo.mergeOrders(venueId, orderId, "order-2", detrasDeLaCola = true).getOrThrow()
+
+        assertThat(cancelada.queued).isTrue()
+        assertThat(fusionada.queued).isTrue()
+        coVerify(exactly = 1) { outbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, any(), any()) }
+        coVerify(exactly = 1) { outbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, any(), any()) }
+        coVerify(exactly = 0) { outbox.discardPending(any()) }
+        coVerify(exactly = 0) { api.cancelOrder(any(), any(), any()) }
+        coVerify(exactly = 0) { api.mergeOrders(any(), any(), any()) }
+    }
 
     @Test
     fun mergeOrders_online_exitoso_no_encola_nada() = runTest {
@@ -107,6 +124,22 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
         assertThat(payloadSlot.captured["orderId"].asString).isEqualTo(orderId)
         assertThat(payloadSlot.captured["sourceOrderId"].asString).isEqualTo("order-2")
+    }
+
+    /** 🔴 hz:b7db38c8:D1: si se pierde la respuesta, la cola repite la unión con la llave del POST y el SERVIDOR contesta lo mismo. */
+    @Test
+    fun mergeOrders_con_la_respuesta_perdida_la_cola_usa_la_llave_del_POST() = runTest {
+        every { outbox.identidadUuid } returns "7d444840-9dc0-11d1-b245-5ffdce74fad2"
+        val cuerpos = mutableListOf<MergeOrdersRequest>()
+        val ids = mutableListOf<String>()
+        coEvery { api.mergeOrders(venueId, orderId, capture(cuerpos)) } throws IOException("se perdió la respuesta")
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, any(), capture(ids)) } returns "intent-id"
+
+        repeat(2) { assertThat(repo.mergeOrders(venueId, orderId, "order-2").getOrThrow().queued).isTrue() }
+
+        assertThat(cuerpos.map { it.httpOperation!!.id }).isEqualTo(ids)
+        assertThat(ids.toSet()).hasSize(2) // una llave por toque
+        assertThat(cuerpos[0].httpOperation!!.deviceId).isEqualTo("7d444840-9dc0-11d1-b245-5ffdce74fad2")
     }
 
     @Test
@@ -249,6 +282,24 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.exceptionOrNull()?.message).contains("paid order")
     }
 
+    /** hz:cf2c4372:D6 (Codex r2): faltaba el ACKED explícito de la cancelación provisional. */
+    @Test
+    fun cancelOrder_sesion_provisional_ack_ACKED_regresa_queued_false() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers {
+            val onAck = secondArg<suspend (SyncIntentEntity, SyncIntentAck) -> Unit>()
+            onAck(
+                SyncIntentEntity(id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.CANCEL_ORDER, payloadJson = "{}"),
+                SyncIntentAck(id = idSlot.captured, status = "ACKED"),
+            )
+        }
+
+        val result = repo.cancelOrder(venueId, "local-uuid-123", isProvisional = true, reason = null)
+
+        assertThat(result.getOrThrow().queued).isFalse()
+    }
+
     @Test
     fun cancelOrder_sesion_provisional_sin_ack_se_ve_como_encolado_NUNCA_error() = runTest {
         coEvery { outbox.replayNow(venueId, any()) } returns Unit
@@ -257,6 +308,25 @@ class TablesRepositoryPhase2ActionsTest {
 
         assertThat(result.isSuccess).isTrue()
         assertThat(result.getOrThrow().queued).isTrue()
+    }
+
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun cancelOrder_provisional_con_el_servidor_colgado_y_la_fila_ya_rechazada_dice_el_rechazo() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.CANCEL_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_REJECTED, errorCode = "BUSINESS_RULE", message = "Rechazado por el servidor",
+            )
+        }
+
+        val result = repo.cancelOrder(venueId, "local-uuid-123", isProvisional = true, reason = null)
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.CancelOrderRejectedException::class.java)
+        assertThat(result.exceptionOrNull()?.message).contains("Rechazado")
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -343,6 +413,24 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.AssignOrderRejectedException::class.java)
         assertThat((result.exceptionOrNull() as TablesRepository.AssignOrderRejectedException).errorCode).isEqualTo("PERMISSION_DENIED")
+    }
+
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun assignOrder_con_el_servidor_colgado_y_la_fila_ya_rechazada_dice_el_rechazo() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.ASSIGN_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.ASSIGN_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_DISMISSED, errorCode = "BUSINESS_RULE", message = "Rechazado por el servidor",
+            )
+        }
+
+        val result = repo.assignOrder(venueId, orderId, isProvisional = false, staffId = "staff-2")
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.AssignOrderRejectedException::class.java)
     }
 
     @Test

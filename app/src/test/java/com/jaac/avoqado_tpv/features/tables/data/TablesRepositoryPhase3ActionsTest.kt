@@ -426,6 +426,24 @@ class TablesRepositoryPhase3ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
     }
 
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun updateOrderDetails_con_el_servidor_colgado_y_la_fila_ya_rechazada_dice_el_rechazo() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.UPDATE_DETAILS, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.UPDATE_DETAILS, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_REJECTED, errorCode = "BUSINESS_RULE", message = "Rechazado por el servidor",
+            )
+        }
+
+        val result = repo.updateOrderDetails(venueId, orderId, isProvisional = false, name = "Ana", covers = null)
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.UpdateDetailsRejectedException::class.java)
+    }
+
     @Test
     fun updateOrderDetails_ack_REJECTED_propaga_UpdateDetailsRejectedException() = runTest {
         val idSlot = slot<String>()

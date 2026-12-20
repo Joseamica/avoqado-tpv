@@ -9,9 +9,12 @@ import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
+import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
 import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
@@ -22,6 +25,8 @@ import java.math.RoundingMode
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import timber.log.Timber
+import kotlinx.coroutines.withContext
 
 /** D86: la mesa tiene en la cola algo que no es abrir, pedir o cobrar (mover, cancelar, descuento…) o un rechazo. */
 internal const val CAMBIOS_SIN_SINCRONIZAR = "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
@@ -352,6 +357,61 @@ class SaldoDeMesaSinRed @Inject constructor(
             colaDePagos?.observarCambios(venueId)?.drop(if (conLaDeAhora) 0 else 1)?.map { } ?: emptyFlow(),
         ).debounce(CALMA_DE_LA_COLA_MS)
 
+    /** hz:403fe421:D5: las cuentas abiertas sin red que el plano tiene que enseñar. [horaMs] = la hora con que se pinta el plano. */
+    suspend fun cuentasSinSubir(venueId: String, horaMs: Long): List<CuentaSinSubir> =
+        withContext(Dispatchers.Default) {
+            cuentasSinSubir(syncOutbox.porSubir(venueId), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
+        }
+
+    /** hz:ad478f92:D3: ver [trasladosSinSubir]. Una cuenta que se abrió sin red y cuya apertura ya subió va por su id real. */
+    suspend fun trasladosSinSubir(venueId: String): List<Traslado> {
+        val filas = syncOutbox.porSubir(venueId)
+        val idReal = idsReales(venueId, filas)
+        return withContext(Dispatchers.Default) { trasladosSinSubir(filas, idReal) }
+    }
+
+    /** localOrderId → id real, de las cuentas abiertas sin red que algún MOVE_ORDER de [filas] mueve y cuya apertura ya subió. */
+    private suspend fun idsReales(venueId: String, filas: List<SyncIntentEntity>): Map<String, String> {
+        val locales = filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }
+            .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString }
+            .distinct()
+        return buildMap { for (local in locales) aperturaConfirmada(venueId, local)?.let { put(local, it.orderId) } }
+    }
+
+    /** hz:ad478f92:D3: la cola de ahora, para [conLaCola]; se lee ANTES de pedir las mesas. `null` = no se pudo leer. */
+    suspend fun fotoDeLaCola(venueId: String): List<SyncIntentEntity>? = try {
+        syncOutbox.porSubir(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para elegir mesa")
+        null
+    }
+
+    /**
+     * hz:ad478f92:D3: [mesas] (recién leídas del SERVIDOR) con lo que esta terminal tiene sin subir encima (las mesas abiertas sin red y los
+     * traslados), para elegir mesa en «Mover mesa» con la misma regla que el plano. Se junta [antes] (la cola leída ANTES de pedir las
+     * mesas) con la de ahora: lo que subió mientras viajaban sigue en la de antes (Codex B r1 H4) y lo que entró, en la de ahora (B r2 #4);
+     * de más, sólo aparta mesas. `null` si la cola no se puede leer: no se sabe qué abrió esta terminal sin red (B r2 #5).
+     */
+    suspend fun conLaCola(venueId: String, mesas: List<DiningTable>, antes: List<SyncIntentEntity>): List<DiningTable>? = try {
+        // Sin brincar de hilo: la cola es corta y esto corre una vez, al abrir el selector.
+        val filas = (antes + syncOutbox.porSubir(venueId)).distinctBy { it.id }.sortedBy { it.seq }
+        val cuentas = cuentasSinSubir(filas, libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
+        mesas.conCuentasSinSubir(cuentas).conTraslados(trasladosSinSubir(filas, idsReales(venueId, filas)))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para elegir mesa")
+        null
+    }
+
+    /**
+     * hz:403fe421:D5: cuántas mesas abiertas sin red ya subieron (y, desde hz:ad478f92:D3, cuántos movimientos de mesa). Si cambió
+     * mientras viajaba un plano, ese plano se pidió antes.
+     */
+    suspend fun aperturasSubidas(venueId: String): Int = syncOutbox.aperturasConfirmadas(venueId)
+
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
         saldoDeCuentaProvisional(cuenta, syncOutbox.vivasQueMencionan(venueId, cuenta), libreta.rondasDe(cuenta))
 
@@ -379,16 +439,63 @@ class SaldoDeMesaSinRed @Inject constructor(
     fun origenesDelServidor(tarjeta: TarjetaDeLaCuenta?): List<String> =
         tarjeta?.origenes?.takeIf { it.isNotEmpty() && tarjeta.aparatoDeOrigen == syncOutbox.deviceId }.orEmpty()
 
-    /** [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). */
+    /**
+     * [origenes]: las cuentas de las que nació [orderId] según el SERVIDOR ([origenesDelServidor] de la última lectura). [mesa] y
+     * [abiertaEn] (la hora local de la apertura, [OrderDetail.clientCreatedAt]): si esta terminal la abrió sin red y su apertura sigue
+     * sin confirmarse aquí, lo mandado a la apertura puede faltarle. Es ésa si nació a esa misma hora, aunque la hayan movido; en la misma
+     * mesa puede serlo, porque el SERVIDOR adopta la que ya estaba (hz:403fe421:D6, Codex r6 #2, r7 #2 y #3).
+     */
     suspend fun pendienteDeSubir(
         venueId: String,
         orderId: String,
         otrosIds: List<String> = emptyList(),
         origenes: List<String> = emptyList(),
+        mesa: String? = null,
+        abiertaEn: String? = null,
     ): String? {
+        val sinAcuse = mesa != null && faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
         val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
-        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas))
+        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { sinAcuse }
     }
+
+    /** Se pregunta ANTES de buscar los ids: si el acuse llega en medio, los ids ya traen el local; al revés no la ve nadie (Codex r14 #1). */
+    private suspend fun faltaConfirmarSuApertura(venueId: String, mesa: String, abiertaEn: String?): Boolean {
+        val naceEn = abiertaEn?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+        val sinRed = syncOutbox.vivasQueMencionan(venueId, "localOrderId").filter { it.status == SyncIntentEntity.STATUS_PENDING }
+            .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
+        return sinRed.any { (apertura, datos) ->
+            apertura.type == SyncIntentTypes.OPEN_TABLE && (apertura.createdAt == naceEn || nombra(datos, mesa)) &&
+                // Una apertura de la que no cuelga nada no le quita nada a nadie.
+                datos.texto("localOrderId")?.let { local -> sinRed.any { (fila, suyo) -> fila.id != apertura.id && nombra(suyo, local) } } == true
+        }
+    }
+
+    /**
+     * ¿Cancelar o fusionar [cuentas] le ganaría a algo sin subir? Las rondas y aperturas cuentan sean de la mesa que sean: sin el acuse
+     * no se sabe de qué cuenta son (Codex r9 #1). Lo demás (un abono), sólo si es de ellas: el de otra mesa, detenido por su caja, no
+     * debe frenar a ésta (r10 #1, r11 #2).
+     */
+    suspend fun faltaSubirAlgo(venueId: String, cuentas: List<String>): Boolean {
+        // Primero la cola y luego los ids: si la apertura se confirma en medio, todavía sale en la cola (Codex r12 #1).
+        val porSubir = syncOutbox.porSubir(venueId)
+        val ids = cuentas.flatMap { idsDe(venueId, it, emptyList()) }
+        return porSubir.any { fila ->
+            fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || ids.any { it in fila.payloadJson }
+        }
+    }
+
+    /**
+     * ¿Hay una ronda de la cuenta [orderId] en la cola? Tras reiniciar la app ya no se puede listar, pero se dice (Codex r11 #3, r12 #3).
+     * Si la apertura de [mesa] sigue sin acuse, la ronda va a su nombre (r13): ver [pendienteDeSubir].
+     */
+    suspend fun rondaSinSubir(venueId: String, orderId: String, otrosIds: List<String>, mesa: String, abiertaEn: String?): Boolean =
+        faltaConfirmarSuApertura(venueId, mesa, abiertaEn) ||
+            vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
+                .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
+
+    /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
+    suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =
+        vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).associate { it.id to it.status }
 
     /**
      * hz:d9cc7052:D2 (Codex r1 #5): ¿esta terminal tiene algo de la cuenta [orderId] que el plano del SERVIDOR quizá no cuenta (una

@@ -21,7 +21,7 @@ class PuertaDelLectorTest {
     private val regresos = mutableListOf<String>()
     private val alcance = TestScope(UnconfinedTestDispatcher())
 
-    private fun puerta(saleSola: Boolean = true, revisar: suspend () -> RevisionDelLector = { RevisionDelLector.Sigue }) =
+    private fun puerta(saleSola: Boolean = true, revisar: suspend (efectivo: Boolean) -> RevisionDelLector = { RevisionDelLector.Sigue }) =
         PuertaDelLector(CobroDeMesa(saleSola, revisar, regresar = { regresos += it }), alcance).also { it.llegoAlFrente() }
 
     private val abre: () -> Unit = { lectores++ }
@@ -289,6 +289,238 @@ class PuertaDelLectorTest {
 
     // endregion
 
+    // region — hz:2c97a6ba:D2: «Efectivo» de «Método de Pago»: se revisa la cuenta, luego se pregunta y al final se registra
+
+    private var registrados = 0
+    private val avisados = mutableListOf<String>()
+    private fun PuertaDelLector.tocarEfectivo(total: String = "45.00") =
+        cobrarEnEfectivo(total, sinConfirmar = { avisados += "sin confirmar" }) { registrados++ }
+
+    @Test fun `el efectivo revisa la cuenta, pregunta con su total y registra al confirmar`() {
+        val pedidos = mutableListOf<Boolean>()
+        val puerta = puerta { efectivo -> pedidos += efectivo; RevisionDelLector.Sigue }
+        puerta.tocarEfectivo()
+        assertThat(puerta.esEfectivo).isTrue()
+        assertThat(puerta.porConfirmar).isNull()
+        puerta.aplicar(tarjeta = true)
+        assertThat(pedidos).containsExactly(true)
+        assertThat(puerta.porConfirmar?.total).isEqualTo("45.00")
+        assertThat(puerta.ocupada).isFalse()
+        assertThat(registrados).isEqualTo(0)
+        puerta.confirmar()
+        assertThat(registrados).isEqualTo(1)
+        assertThat(puerta.porConfirmar).isNull()
+    }
+
+    @Test fun `confirmar dos veces registra una, y despues la tarjeta vuelve a ser tarjeta`() {
+        val puerta = puerta()
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = true)
+        repeat(2) { puerta.confirmar() }
+        assertThat(registrados).isEqualTo(1)
+        puerta.abrir(preparar = abre)
+        assertThat(puerta.esEfectivo).isFalse()
+        puerta.aplicar(tarjeta = true)
+        assertThat(lectores).isEqualTo(1)
+    }
+
+    @Test fun `cancelar la pregunta no registra nada`() {
+        val puerta = puerta()
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = true)
+        puerta.soltar()
+        puerta.confirmar()
+        assertThat(registrados).isEqualTo(0)
+        assertThat(puerta.porConfirmar).isNull()
+    }
+
+    /** «Sólo efectivo», sin sesión de tarjeta o sin cuenta elegida: «Tarjeta» está en gris y el efectivo se cobra igual. */
+    @Test fun `el efectivo no depende de que Tarjeta este encendida`() {
+        val puerta = puerta()
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = false)
+        puerta.confirmar()
+        assertThat(registrados).isEqualTo(1)
+        // Un pedido de tarjeta con el botón apagado sigue sin abrir nada.
+        puerta.abrir(preparar = abre)
+        puerta.aplicar(tarjeta = false)
+        assertThat(lectores).isEqualTo(0)
+    }
+
+    @Test fun `la cuenta cambio y el efectivo ni se pregunta, regresa a Cobrar mesa`() {
+        val puerta = puerta { RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = false)
+        assertThat(regresos).containsExactly("La cuenta cambió")
+        puerta.confirmar()
+        assertThat(puerta.porConfirmar).isNull()
+        assertThat(registrados).isEqualTo(0)
+    }
+
+    @Test fun `sin poder confirmar la cuenta queda el aviso y no se pregunta`() {
+        val puerta = puerta { RevisionDelLector.SinConfirmar("Se actualiza") }
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = true)
+        assertThat(puerta.aviso).isEqualTo("Se actualiza")
+        assertThat(avisados).hasSize(1)
+        assertThat(puerta.porConfirmar).isNull()
+        assertThat(puerta.ocupada).isFalse()
+    }
+
+    /** Founder, 17-dic («b»): mientras nadie confirme, no hay efectivo recibido que perder. Apagar la pantalla o un cobro del POS encima lo dejan. */
+    @Test fun `si la pantalla deja el frente, el efectivo sin confirmar se acaba`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val revisando = puerta { red.await() }
+        revisando.tocarEfectivo()
+        revisando.dejoElFrente()
+        red.complete(RevisionDelLector.Sigue)
+        revisando.llegoAlFrente()
+        revisando.aplicar(tarjeta = true)
+        assertThat(revisando.porConfirmar).isNull()
+
+        val preguntando = puerta()
+        preguntando.tocarEfectivo()
+        preguntando.aplicar(tarjeta = true)
+        preguntando.dejoElFrente()
+        preguntando.llegoAlFrente()
+        assertThat(preguntando.porConfirmar).isNull()
+        preguntando.confirmar()
+        assertThat(registrados).isEqualTo(0)
+    }
+
+    /** Astra, 17-dic: otra caja abona con «¿Confirmas $45.00?» abierta. La pregunta se quita, se revisa otra vez y ya no se cobra de más. */
+    @Test fun `si la cuenta cambia con la pregunta abierta, se revisa otra vez`() {
+        val respuestas = ArrayDeque(listOf<RevisionDelLector>(RevisionDelLector.Sigue, RevisionDelLector.Sigue, RevisionDelLector.Regresa("La cuenta cambió")))
+        val puerta = puerta { respuestas.removeFirst() }
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = true)
+        puerta.laCuentaCambio()
+        assertThat(puerta.porConfirmar).isNull()
+        puerta.confirmar()
+        assertThat(registrados).isEqualTo(0)
+        // El aviso era de algo que no mueve este cobro: se vuelve a preguntar lo mismo.
+        puerta.aplicar(tarjeta = true)
+        assertThat(puerta.porConfirmar?.total).isEqualTo("45.00")
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).containsExactly("La cuenta cambió")
+        // Ya va de regreso: otro aviso no la hace regresar dos veces.
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).hasSize(1)
+        assertThat(registrados).isEqualTo(0)
+    }
+
+    @Test fun `si la cuenta cambia a media revision, vale la segunda respuesta`() {
+        val vieja = CompletableDeferred<RevisionDelLector>()
+        var vueltas = 0
+        val puerta = puerta { if (++vueltas == 1) vieja.await() else RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.tocarEfectivo()
+        puerta.laCuentaCambio()
+        vieja.complete(RevisionDelLector.Sigue)
+        puerta.aplicar(tarjeta = true)
+        assertThat(regresos).containsExactly("La cuenta cambió")
+        assertThat(puerta.porConfirmar).isNull()
+    }
+
+    /** Codex r3 #1: la revisión ya contestó «sigue igual» y la pantalla todavía no lo pinta: el aviso que llega ahí tampoco se pierde. */
+    @Test fun `un aviso entre la respuesta y la pregunta tambien se revisa`() {
+        val respuestas = ArrayDeque(listOf<RevisionDelLector>(RevisionDelLector.Sigue, RevisionDelLector.Regresa("La cuenta cambió")))
+        val puerta = puerta { respuestas.removeFirst() }
+        puerta.tocarEfectivo()
+        assertThat(puerta.contestada).isEqualTo(RevisionDelLector.Sigue)
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        assertThat(puerta.porConfirmar).isNull()
+        assertThat(regresos).containsExactly("La cuenta cambió")
+    }
+
+    /** Y si lo que contestó fue «la cuenta cambió», ese regreso manda: no se revisa otra vez ni se regresa dos veces. */
+    @Test fun `un aviso con el regreso ya contestado no lo cambia`() {
+        var vueltas = 0
+        val puerta = puerta { vueltas++; RevisionDelLector.Regresa("La cuenta cambió") }
+        puerta.tocarEfectivo()
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        puerta.laCuentaCambio()
+        assertThat(vueltas).isEqualTo(1)
+        assertThat(regresos).hasSize(1)
+    }
+
+    @Test fun `un cambio de la cuenta no toca la tarjeta ni un efectivo ya confirmado`() {
+        var vueltas = 0
+        val puerta = puerta { vueltas++; RevisionDelLector.Sigue }
+        puerta.laCuentaCambio()
+        puerta.abrir(preparar = abre)
+        puerta.laCuentaCambio()
+        puerta.aplicar(tarjeta = true)
+        puerta.tocarEfectivo()
+        puerta.aplicar(tarjeta = true)
+        puerta.confirmar()
+        puerta.laCuentaCambio()
+        assertThat(vueltas).isEqualTo(2)
+        assertThat(lectores).isEqualTo(1)
+        assertThat(registrados).isEqualTo(1)
+    }
+
+    /** Visto en la PAX (17-dic): al revisar un efectivo, arriba decía «Pago con Tarjeta». */
+    @Test fun `mientras se revisa un efectivo la pantalla no habla de la tarjeta`() {
+        assertThat(tituloDeLaRevision(efectivo = true)).isEqualTo("Pago en Efectivo")
+        assertThat(textoDeLaRevision(efectivo = true)).isEqualTo("Revisando la cuenta…")
+        assertThat(fuente("PaymentScreen.kt")).contains("tituloDeLaRevision(puerta.esEfectivo)")
+    }
+
+    @Test fun `atras a media revision si cancela el efectivo`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        val puerta = puerta { red.await() }
+        puerta.tocarEfectivo()
+        puerta.soltar()
+        red.complete(RevisionDelLector.Sigue)
+        puerta.aplicar(tarjeta = true)
+        assertThat(puerta.porConfirmar).isNull()
+        assertThat(puerta.ocupada).isFalse()
+    }
+
+    @Test fun `dos toques en Efectivo revisan una vez`() {
+        val red = CompletableDeferred<RevisionDelLector>()
+        var vueltas = 0
+        val puerta = puerta { vueltas++; red.await() }
+        repeat(2) { puerta.tocarEfectivo() }
+        red.complete(RevisionDelLector.Sigue)
+        repeat(2) { puerta.aplicar(tarjeta = true) }
+        repeat(2) { puerta.confirmar() }
+        assertThat(vueltas).isEqualTo(1)
+        assertThat(registrados).isEqualTo(1)
+    }
+
+    /** Codex código-r4 #1: «Efectivo» y «atrás» casi a la vez dejaban la pregunta encima de «Propina», y «Confirmar» registraba desde ahí. */
+    @Test fun `si la pantalla ya va en otro paso, la pregunta se quita`() {
+        listOf(PuertaDelLector(null, alcance), puerta()).forEach { puerta ->
+            puerta.tocarEfectivo()
+            puerta.aplicar(tarjeta = true)
+            assertThat(puerta.porConfirmar).isNotNull()
+            puerta.aplicar(tarjeta = null)
+            assertThat(puerta.porConfirmar).isNull()
+            puerta.confirmar()
+            assertThat(registrados).isEqualTo(0)
+        }
+    }
+
+    /** POS, Pago rápido, Cobrar, folios y kiosco: pregunta de una vez, y apagar la pantalla deja la pregunta, como siempre. */
+    @Test fun `fuera de Mesas pregunta sin revisar`() {
+        val puerta = PuertaDelLector(null, alcance)
+        puerta.llegoAlFrente()
+        puerta.tocarEfectivo()
+        assertThat(puerta.ocupada).isFalse()
+        puerta.dejoElFrente()
+        puerta.llegoAlFrente()
+        assertThat(puerta.porConfirmar?.total).isEqualTo("45.00")
+        puerta.confirmar()
+        assertThat(registrados).isEqualTo(1)
+    }
+
+    // endregion
+
     // region — nadie abre el lector por fuera (los botones)
 
     private fun fuente(ruta: String) = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/$ruta").readText()
@@ -304,6 +536,26 @@ class PuertaDelLectorTest {
                 assertThat(porElToque).isAtLeast(1)
                 assertThat(codigo.split(llamada).size - 1).isEqualTo(porElToque + 1)
             }
+    }
+
+    /** hz:2c97a6ba:D2: en las dos pantallas, el efectivo de una mesa se pregunta en la puerta: el botón y «Cobrar en Efectivo» del error. */
+    @Test fun `las pantallas solo cobran efectivo por la puerta`() {
+        mapOf(
+            "PaymentScreen.kt" to listOf("viewModel.processCashPayment(", "viewModel.processCashPaymentFromError("),
+            "angelpay/AngelPayPaymentScreen.kt" to listOf("viewModel.startCashPayment("),
+        ).forEach { (archivo, llamadas) ->
+            val codigo = fuente(archivo).lines().filterNot { it.trim().startsWith("//") || it.trim().startsWith("*") }.joinToString("\n")
+            assertThat(codigo).contains("AplicarLaRevision(puerta, tarjetaDeEstaPantalla)\n    ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)")
+            llamadas.forEach { llamada -> assertThat(codigo.split(llamada).size - 1).isEqualTo(1) }
+        }
+        val pax = fuente("PaymentScreen.kt")
+        assertThat(pax).contains("puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.processCashPayment(currentState.subtotal) }")
+        // Fuera de Mesas «Cobrar en Efectivo» del error cobra directo, como siempre; en una mesa revisa y pregunta.
+        assertThat(pax).contains("val registrar = { viewModel.processCashPaymentFromError(contexto) }")
+        assertThat(pax).contains("if (puerta.esDeMesa && contexto?.isValid() == true) puerta.cobrarEnEfectivo(")
+        assertThat(fuente("angelpay/AngelPayPaymentScreen.kt")).contains("puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.startCashPayment() }")
+        // La pregunta ya no vive en la lista: desaparecía al revisar la cuenta.
+        assertThat(fuente("MerchantSelectionContent.kt")).doesNotContain("showCashConfirmationDialog")
     }
 
     /** Codex plan-r2 #6: «Reintentar» el registro de un efectivo ya recibido no espera ni revisa nada; el de la tarjeta sí. */
@@ -339,7 +591,8 @@ class PuertaDelLectorTest {
         assertThat(navegacion).contains("rememberCobroDeMesa(navController, backStackEntry, angelVm::yaSeIntentoCobrar)")
         val cobroDeMesa = File("src/main/java/com/jaac/avoqado_tpv/core/presentation/navigation/CobroDeMesaEnLaNavegacion.kt").readText()
         assertThat(cobroDeMesa).contains("(!yaSeIntentoCobrar() && cobrarMesa != null")
-        assertThat(cobroDeMesa).contains("revisarAntesDelLector(yaSeIntentoCobrar())")
+        assertThat(cobroDeMesa).contains("revisarAntesDelLector(yaSeIntentoCobrar(), efectivo)")
+        assertThat(cobroDeMesa).contains("cobrarMesa?.cambiosDeLaCuenta")
         assertThat(navegacion.split("salirSinCobrar()").size - 1).isEqualTo(2)
         assertThat(navegacion.split("cobroDeMesa = cobroDeMesa,").size - 1).isEqualTo(2)
     }

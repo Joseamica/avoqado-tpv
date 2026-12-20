@@ -28,9 +28,9 @@ import java.math.BigDecimal
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
 class PorProductoConCortesiaTest {
 
-    private fun nodos(item: OrderDetailItem): List<SemanticsNode> {
+    private fun nodos(item: OrderDetailItem, precio: BigDecimal = item.total): List<SemanticsNode> {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { MaterialTheme { SelectableItemRow(item = item, selected = false, onToggle = {}) } }
+        activity.setContent { MaterialTheme { SelectableItemRow(item = item, precio = precio, selected = false, onToggle = {}) } }
         shadowOf(Looper.getMainLooper()).idle()
         fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
         return aplanar((vistaDeCompose(activity.window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
@@ -59,5 +59,11 @@ class PorProductoConCortesiaTest {
         val fila = nodos(pan)
         assertThat(fila.textos()).containsExactly("1× Pan", "$10.00")
         assertThat(fila.seTocan()).isEqualTo(1)
+    }
+
+    /** hz:2c97a6ba:D1: con 10 % en la cuenta, el renglón dice lo que se va a cobrar por él. */
+    @Test
+    fun con_descuento_sale_lo_que_paga_y_no_su_precio_de_lista() {
+        assertThat(nodos(pan, precio = BigDecimal("9.00")).textos()).containsExactly("1× Pan", "$9.00")
     }
 }

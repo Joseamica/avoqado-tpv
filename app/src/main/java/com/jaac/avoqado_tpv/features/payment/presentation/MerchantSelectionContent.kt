@@ -44,7 +44,6 @@ import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
 import com.jaac.avoqado_tpv.core.presentation.components.LocalResponsiveSizes
 import com.jaac.avoqado_tpv.core.presentation.navigation.AppNavigationEntryPoint
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
-import com.jaac.avoqado_tpv.features.payment.domain.avisoAlConfirmarEfectivo
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
@@ -77,7 +76,7 @@ fun MerchantSelectionContent(
     onSelectMerchant: (MerchantAccount) -> Unit,
     onStartPayment: () -> Unit,
     onStartPaymentWithMsi: (Int?) -> Unit = { onStartPayment() },
-    onStartCashPayment: () -> Unit,
+    onStartCashPayment: () -> Unit,  // 💵 Sólo el toque: la pregunta «¿Confirmas $X en efectivo?» la hace [ConfirmarEfectivo]
     onStartCryptoPayment: () -> Unit = {},  // 🪙 Crypto payment callback (B4Bit)
     onNavigateBack: (() -> Unit)? = null,
     showCashOption: Boolean = true,  // 🥝 Show/hide cash button
@@ -102,8 +101,6 @@ fun MerchantSelectionContent(
     // del primer segundo después de abrirla no cuentan: ni eligen cuenta ni arrancan un cobro.
     val abiertaEn = remember { android.os.SystemClock.uptimeMillis() }
     val aceptaToque = { SeleccionDeCuenta.aceptaToque(abiertaEn, android.os.SystemClock.uptimeMillis()) }
-    // 💵 State for cash payment confirmation dialog
-    var showCashConfirmationDialog by remember { mutableStateOf(false) }
     var showPromotionDialog by remember { mutableStateOf(false) }
     var showMsiDialog by remember { mutableStateOf(false) }
     val availableMsiMonths = if (enableMsiPromotions) {
@@ -467,7 +464,7 @@ fun MerchantSelectionContent(
                                         else disabledMethodBackground
                                     )
                                     .clickable(enabled = cashEnabled) {
-                                        showCashConfirmationDialog = true
+                                        if (aceptaToque()) onStartCashPayment()
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -567,53 +564,6 @@ fun MerchantSelectionContent(
         if (merchantSwitchingLoading) {
             AvoqadoLoadingOverlay(
                 message = merchantSwitchMessage ?: "Cambiando cuenta..."
-            )
-        }
-
-        // 💵 Cash payment confirmation dialog
-        if (showCashConfirmationDialog) {
-            AlertDialog(
-                onDismissRequest = { showCashConfirmationDialog = false },
-                title = {
-                    Text(
-                        text = "Confirmar pago en efectivo",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column {
-                        Text(
-                            text = "¿Confirmas que el cliente pagará $${importeConDosDecimales(totalAmount)} en efectivo?",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        avisoAlConfirmarEfectivo(rememberConexionCompleta())?.let { aviso ->
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = aviso,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showCashConfirmationDialog = false
-                            if (aceptaToque()) onStartCashPayment()
-                        }
-                    ) {
-                        Text("Confirmar")
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showCashConfirmationDialog = false }
-                    ) {
-                        Text("Cancelar")
-                    }
-                }
             )
         }
 
@@ -724,7 +674,7 @@ fun MerchantSelectionContent(
 
 /** Internet y servidor, en vivo. Sólo se llama con el diálogo del efectivo a la vista. */
 @Composable
-private fun rememberConexionCompleta(): Boolean {
+internal fun rememberConexionCompleta(): Boolean {
     val context = LocalContext.current
     val conexion = remember {
         EntryPointAccessors.fromApplication(context.applicationContext, AppNavigationEntryPoint::class.java).connectionStateManager()

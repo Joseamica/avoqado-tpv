@@ -78,6 +78,11 @@ fun MoveTableSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (isMoving) {
+                // hz:cf2c4372:D6: mientras espera al SERVIDOR (hasta 10 s) la lista sale en gris; que diga por qué.
+                Spacer(Modifier.height(Spacing.Space2))
+                Text(text = "Moviendo la cuenta…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            }
             Spacer(Modifier.height(Spacing.Space4))
 
             when {

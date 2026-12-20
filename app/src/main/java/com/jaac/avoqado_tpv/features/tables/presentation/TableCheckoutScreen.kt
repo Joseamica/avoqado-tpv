@@ -615,9 +615,21 @@ private fun TableCheckoutScreenContent(
                                 val currentCheck = check
                                 if (currentCheck != null) {
                                     val payableItems = currentCheck.items.filter { it.id !in currentCheck.paidItemIds }
+                                    // hz:2c97a6ba:D1: lo que de verdad paga cada producto, no su precio de lista.
+                                    val precios = state.preciosPorProducto()
+                                    avisoDePorProducto(state)?.let { aviso ->
+                                        item(key = "precios-con-descuento") {
+                                            Text(
+                                                text = aviso,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
                                     items(payableItems, key = { "split-item-${it.id}" }) { item ->
                                         SelectableItemRow(
                                             item = item,
+                                            precio = precios[item.id] ?: item.total,
                                             selected = item.id in state.selectedItemIds,
                                             onToggle = { onToggleItem(item.id) },
                                         )
@@ -1101,7 +1113,7 @@ private fun Stepper(value: Int, enabled: Boolean, onDecrement: () -> Unit, onInc
 }
 
 @Composable
-internal fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -> Unit) {
+internal fun SelectableItemRow(item: OrderDetailItem, precio: BigDecimal, selected: Boolean, onToggle: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1126,7 +1138,7 @@ internal fun SelectableItemRow(item: OrderDetailItem, selected: Boolean, onToggl
                 }
             }
             Text(
-                text = moneyDisplay(if (item.isCortesia) BigDecimal.ZERO else item.total),
+                text = moneyDisplay(if (item.isCortesia) BigDecimal.ZERO else precio),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )

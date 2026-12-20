@@ -571,6 +571,8 @@ class ShiftViewModel @Inject constructor(
      * a esa caja del servidor y a un `operationId` que el cierre reusa; el conteo es el normal. Uno nuevo reemplaza al anterior.
      */
     private var autorizacionDeCierre: AutorizacionDeCierre? = null
+    /** Codex código r1 #5: la caja cuyo «Cerrar caja» se tocó CON la casilla (un solo gesto del botón al conteo). */
+    private var cierreConCasilla: String? = null
 
     /**
      * «Cerrar caja»: con la casilla abre el conteo como siempre; sin ella pide el PIN de un gerente para ESTA caja y luego abre el conteo.
@@ -578,8 +580,16 @@ class ShiftViewModel @Inject constructor(
      */
     fun pedirCerrarCaja(abrirConteo: () -> Unit) {
         viewModelScope.launch {
-            if (_canCloseShift.value) { abrirConteo(); return@launch }
             val shift = (_state.value as? ShiftState.ShiftActive)?.shift ?: return@launch
+            if (_canCloseShift.value) {
+                autorizacionDeCierre = null; cierreConCasilla = shift.id
+                abrirConteo(); return@launch
+            }
+            cierreConCasilla = null
+            // Codex código r1 #6: el PIN se ata a la caja del SERVIDOR; una abierta aquí sin red todavía no la tiene.
+            if (shift.localShiftSessionId != null && shift.id == shift.localShiftSessionId) {
+                _state.value = ShiftState.Error(TEXTO_CAJA_SIN_SUBIR); return@launch
+            }
             val venueId = secureStorage.getVenueId()
             val staffId = secureStorage.getStaffId()
             if (venueId == null || staffId == null) { _state.value = ShiftState.Error("Información de sesión incompleta"); return@launch }
@@ -616,11 +626,14 @@ class ShiftViewModel @Inject constructor(
         viewModelScope.launch {
             val currentState = _state.value
             // Permisos 4d-3: sin la casilla, sólo con el PIN que un gerente dio para ESTA caja (lo pide «Cerrar caja»).
+            // Codex código r1 #5: manda el gesto del botón. El PIN dado para ESTA caja vale aunque el permiso cambie mientras cuenta.
             val autorizacion = autorizacionDeCierre?.takeIf {
-                !_canCloseShift.value && currentState is ShiftState.ShiftActive && it.shiftId == currentState.shift.id
+                currentState is ShiftState.ShiftActive && it.shiftId == currentState.shift.id
             }
             if (!_canCloseShift.value && autorizacion == null) {
-                _state.value = ShiftState.Error("No tienes permiso para cerrar la caja.\n\nContacta a tu administrador.")
+                val delGesto = currentState is ShiftState.ShiftActive && cierreConCasilla == currentState.shift.id
+                _state.value = ShiftState.Error(if (delGesto) TEXTO_YA_SIN_CASILLA
+                    else "No tienes permiso para cerrar la caja.\n\nContacta a tu administrador.")
                 return@launch
             }
 
@@ -1197,6 +1210,10 @@ class ShiftViewModel @Inject constructor(
 
 /** Permisos 4d-3: el permiso de cerrar la caja de ESTA terminal (mismo nombre exacto que el SERVIDOR). */
 private const val PERMISO_CERRAR = "tpv-shifts:close"
+private const val TEXTO_CAJA_SIN_SUBIR =
+    "Esta caja todavía no llega al servidor. Cuando haya conexión y se suba, podrás pedir el PIN de un gerente para cerrarla."
+private const val TEXTO_YA_SIN_CASILLA =
+    "Ya no tienes permiso para cerrar la caja. Toca «Cerrar caja» otra vez para pedir el PIN de un gerente."
 private const val MOTIVO_PIN_CERRAR = "Tu puesto no puede cerrar la caja. Un gerente o el dueño pone su PIN para cerrarla."
 internal const val TEXTO_SIN_PERMISO_DE_CERRAR = "Tu puesto no puede cerrar la caja. Pide a un gerente o al dueño que entre y la cierre."
 

@@ -151,4 +151,21 @@ class CierreConPinRoomTest {
         assertThat(repo.sincronizarCierresLocales(venue)).isEqualTo(1)
         assertThat(enviados.single().autorizacionDelCierre).isNull()
     }
+
+    @Test fun `Codex r1 #3 quien no ve la caja no ve el fondo que guardo otra persona`() = runTest {
+        abierta()
+        assertThat(repo.leerCajaLocal(venue)!!.summary.startingCash).isEquivalentAccordingToCompareTo(BigDecimal("50.00"))
+        actor = "cocina"; permisos = "orders:read"
+        assertThat(repo.leerCajaLocal(venue)!!.summary.startingCash).isNull()
+    }
+
+    @Test fun `Codex r1 #3 la caja que entro sin fondo se rellena al leerla quien si lo ve`() = runTest {
+        actor = "cocina"; permisos = "orders:read"
+        val sinFondo = Gson().fromJson(Gson().toJson(remota()).replace("\"startingCash\":\"50.00\"", "\"startingCash\":null"), ShiftDto::class.java)
+        repo.registrarCajaRemotaConocida(venue, sinFondo).getOrThrow()
+        actor = "cajera"; permisos = "payments:create"
+        assertThat(repo.leerCajaLocal(venue)!!.summary.startingCash).isNull()
+        repo.registrarCajaRemotaConocida(venue, remota()).getOrThrow()
+        assertThat(repo.leerCajaLocal(venue)!!.summary.startingCash).isEquivalentAccordingToCompareTo(BigDecimal("50.00"))
+    }
 }

@@ -449,6 +449,65 @@ class ShiftViewModelTest {
         coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
     }
 
+    @Test
+    fun `4d-3 Codex r1 #5 el PIN dado se usa aunque el permiso cambie mientras cuenta`() = runTest {
+        var tiene = false
+        coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } answers { tiene }
+        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns
+            com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion.ConPin("tok-5")
+        val pedido = slot<com.jaac.avoqado_tpv.features.shift.domain.AutorizacionDeCierre>()
+        coEvery { shiftRepository.closeShift(any(), any(), any(), any(), capture(pedido)) } returns
+            Result.Error(ApiException.ValidationError("fin de la prueba"))
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.pedirCerrarCaja { }
+        advanceUntilIdle()
+        tiene = true
+        viewModel.onShiftScreenEntered()
+        advanceUntilIdle()
+        assertThat(viewModel.canCloseShift.value).isTrue()
+
+        viewModel.closeShift(CashReconciliationAction.SKIPPED)
+        advanceUntilIdle()
+        assertThat(pedido.captured.token).isEqualTo("tok-5")
+    }
+
+    @Test
+    fun `4d-3 Codex r1 #5 si le quitan la casilla mientras cuenta se le dice que pida el PIN`() = runTest {
+        var tiene = true
+        coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } answers { tiene }
+        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(testShift)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.pedirCerrarCaja { }
+        advanceUntilIdle()
+        tiene = false
+        viewModel.onShiftScreenEntered()
+        advanceUntilIdle()
+
+        viewModel.closeShift(CashReconciliationAction.SKIPPED)
+        advanceUntilIdle()
+        assertThat((viewModel.state.value as ShiftState.Error).message).contains("otra vez")
+        coVerify(exactly = 0) { shiftRepository.closeShift(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `4d-3 Codex r1 #6 una caja que todavia no llega al servidor no pide el PIN y lo explica`() = runTest {
+        coEvery { permissionsRepository.hasPermission("tpv-shifts:close") } returns false
+        val local = testShift.copy(id = "c000000000000000000000001", localShiftSessionId = "c000000000000000000000001")
+        coEvery { shiftRepository.getCurrentShift("venue-123") } returns Result.Success(local)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        var dialogo = false
+        viewModel.pedirCerrarCaja { dialogo = true }
+        advanceUntilIdle()
+        assertThat(dialogo).isFalse()
+        assertThat((viewModel.state.value as ShiftState.Error).message).contains("servidor")
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
+    }
+
     // ========================================
     // CLOSE SHIFT TESTS
     // ========================================

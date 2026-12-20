@@ -40,9 +40,12 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         JsonParser.parseString(session.closeRequestJson).asJsonObject.has("autorizacionDelCierre")
     }.getOrDefault(false)
     /** Sólo el nombre que devolvió el SERVIDOR al confirmar; nunca uno local. */
-    private val autorizo: String? get() = runCatching {
+    private val autorizo: String? get() = deLaOperacion("autorizadoPor")
+    /** Codex código r1 #7: quién contó, también sólo del SERVIDOR. */
+    private val conto: String? get() = deLaOperacion("contadoPor")
+    private fun deLaOperacion(campo: String): String? = runCatching {
         JsonParser.parseString(session.closeEvidenceJson).asJsonObject.getAsJsonObject("operation")
-            ?.get("autorizadoPor")?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
+            ?.get(campo)?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
     }.getOrNull()
     val notice: String? get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> session.lastError ?: "Esta caja se cerró en otro aparato."
@@ -73,7 +76,14 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
             "COUNTED" -> add(summary.countedCash?.let { "Conteo capturado: ${money(it)}" } ?: "Conteo no disponible")
             "SKIPPED" -> add("Cierre sin conteo")
         }
-        if (hasLocalClose && cierreConPin) add(autorizo?.let { "Autorizó: $it" } ?: "Autorización por confirmar")
+        if (hasLocalClose && cierreConPin) {
+            conto?.let { add("Contó: $it") }
+            add(when {
+                autorizo != null -> "Autorizó: $autorizo"
+                session.closeStatus == "REVIEW" -> "Autorización: el cierre quedó en revisión"
+                else -> "Autorización por confirmar"
+            })
+        }
         add("Ventas, efectivo esperado y diferencia: no disponibles aquí")
     }
     fun paper(): String = buildString {

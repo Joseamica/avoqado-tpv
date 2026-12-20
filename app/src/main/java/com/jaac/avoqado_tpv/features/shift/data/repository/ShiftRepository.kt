@@ -1195,7 +1195,9 @@ class ShiftRepository(
     suspend fun resumenLocalDeCaja(venueId: String, localSessionId: String): LocalShiftSummary? =
         database.localShiftSessionDao().leer(venueId, localSessionId)?.let(::resumirCajaLocal)
 
-    private fun resumirCajaLocal(row: LocalShiftSessionEntity) = LocalShiftSummary(row.startingCash?.let(::BigDecimal),
+    /** Codex código r1 #3 (Permisos 4d-3): el fondo sólo lo ve quien ve la caja del negocio, aunque lo haya guardado otra persona. */
+    private fun resumirCajaLocal(row: LocalShiftSessionEntity) = LocalShiftSummary(
+        row.startingCash?.takeIf { runCatching { autoridadLocal(row.venueId, *VER_CAJA_DEL_NEGOCIO) }.isSuccess }?.let(::BigDecimal),
         row.countedCash?.let(::BigDecimal), row.localStatus, row.openingStatus, row.closeStatus, row.adoptionNotice)
 
     suspend fun sesionesLocales(venueId: String, offset: Int): LocalShiftPage = database.withTransaction {
@@ -1242,11 +1244,14 @@ class ShiftRepository(
             }
             // D65: el REVIEW de un cierre sólo observado no es un gesto de este aparato pendiente: no tapa la caja nueva.
             val cierreObservado = current != null && esCierreRemotoObservado(current) && yaConocida == null
+            // Codex código r1 #3: la caja que entró sin fondo (la vio alguien sin permiso) lo recibe cuando la lee quien sí lo ve.
+            if (current != null && current.serverShiftId == id && current.startingCash == null && cash != null && veElFondo)
+                dao.rellenarFondo(venueId, current.localSessionId, cash, System.currentTimeMillis())
             if (current != null && (current.localStatus == "OPEN" || current.serverShiftId == id ||
                     current.openingStatus in listOf("PENDING", "SYNCING", "REVIEW") ||
                     current.closeStatus in listOf("PENDING", "SYNCING") || (current.closeStatus == "REVIEW" && !cierreObservado))) {
                 verificarParaVerLaCaja(authority)
-                return@withTransaction current
+                return@withTransaction dao.leer(venueId, current.localSessionId) ?: current
             }
             val now = maxOf(System.currentTimeMillis(), (current?.createdAt ?: 0L) + 1)
             val row = LocalShiftSessionEntity(localSessionId = CuidV1.next(), venueId = venueId, openingKind = "REMOTE",

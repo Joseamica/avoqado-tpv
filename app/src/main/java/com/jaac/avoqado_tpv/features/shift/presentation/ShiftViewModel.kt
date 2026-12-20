@@ -630,6 +630,12 @@ class ShiftViewModel @Inject constructor(
             val autorizacion = autorizacionDeCierre?.takeIf {
                 currentState is ShiftState.ShiftActive && it.shiftId == currentState.shift.id
             }
+            // Codex código r2 #1: con la casilla, el conteo es de la caja donde se tocó «Cerrar caja»; si ya es otra, no se cierra.
+            if (autorizacion == null && currentState is ShiftState.ShiftActive && cierreConCasilla != null &&
+                cierreConCasilla != currentState.shift.id) {
+                _state.value = ShiftState.Error("La caja cambió mientras contabas. Toca «Cerrar caja» otra vez.")
+                return@launch
+            }
             if (!_canCloseShift.value && autorizacion == null) {
                 val delGesto = currentState is ShiftState.ShiftActive && cierreConCasilla == currentState.shift.id
                 _state.value = ShiftState.Error(if (delGesto) TEXTO_YA_SIN_CASILLA

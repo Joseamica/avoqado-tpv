@@ -1385,7 +1385,8 @@ class ShiftRepository(
                     if (prior.isSuccessful && prior.body()?.success == true &&
                         guardarCierreAcreditado(row, prior.body()!!.operation, prior.body()!!.shift?.id, prior.body()!!.shift?.status, localGson.toJson(prior.body()))) { completed++; continue }
                     if (!prior.isSuccessful && prior.code() != 404) {
-                        soltarSesion(row, "PENDING", "Consulta del cierre HTTP ${prior.code()}; se conserva su conteo.")
+                        if (pin != null && pinRechazado(prior.code(), prior.errorBody()?.string())) soltarSesion(row, "REVIEW", TEXTO_PIN_RECHAZADO)
+                        else soltarSesion(row, "PENDING", "Consulta del cierre HTTP ${prior.code()}; se conserva su conteo.")
                         continue
                     }
                 }
@@ -1407,7 +1408,9 @@ class ShiftRepository(
                 verificar()
                 val response = apiService.closeShift(venueId, wire.shiftId, wire)
                 if (!response.isSuccessful || response.body()?.success != true) {
-                    soltarSesion(row, if (response.code() in listOf(400, 404, 422)) "REVIEW" else "PENDING", "Cierre HTTP ${response.code()}; se conserva su conteo.")
+                    // Codex código r2 #2: el PIN que el SERVIDOR rechaza no se arregla reintentando (antes: «pendiente» para siempre).
+                    if (pin != null && pinRechazado(response.code(), response.errorBody()?.string())) soltarSesion(row, "REVIEW", TEXTO_PIN_RECHAZADO)
+                    else soltarSesion(row, if (response.code() in listOf(400, 404, 422)) "REVIEW" else "PENDING", "Cierre HTTP ${response.code()}; se conserva su conteo.")
                     continue
                 }
                 verificar()
@@ -1419,6 +1422,9 @@ class ShiftRepository(
         if (completed > 0) _shiftChanges.tryEmit(Unit)
         return completed
     }
+
+    /** El 403 `AUTORIZACION_NO_SIRVE` del SERVIDOR: el PIN de ese cierre no vale (otro 403 sigue siendo transitorio). */
+    private fun pinRechazado(code: Int, cuerpo: String?) = code == 403 && cuerpo?.contains("AUTORIZACION_NO_SIRVE") == true
 
     suspend fun haySesionesPorReproducir(): Boolean = secureStorage.getVenueId()?.let {
         database.localShiftSessionDao().porReproducir(it).isNotEmpty()
@@ -1567,6 +1573,7 @@ class ShiftRepository(
          * guardar una venta en la caja ([guardarNuevaObligacionDeCaja]), y la ruta del SERVIDOR pide lo mismo.
          */
         val VER_CAJA_DEL_NEGOCIO = arrayOf("shifts:read", "payments:create")
+        const val TEXTO_PIN_RECHAZADO = "El servidor no aceptó el PIN del gerente para este cierre. Se conserva su conteo; un gerente debe revisar la caja."
         val MAX_CASH_COUNT: BigDecimal = BigDecimal("99999999.99")
         const val CLOSE_RECOVERY_LIMIT = 10
 

@@ -168,4 +168,25 @@ class CierreConPinRoomTest {
         repo.registrarCajaRemotaConocida(venue, remota()).getOrThrow()
         assertThat(repo.leerCajaLocal(venue)!!.summary.startingCash).isEquivalentAccordingToCompareTo(BigDecimal("50.00"))
     }
+
+    @Test fun `Codex r2 #2 si el SERVIDOR rechaza el PIN el cierre pasa a revision y no se reintenta`() = runTest {
+        val a = abierta()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25"), autorizacion = conPin()).getOrThrow()
+        coEvery { api.closeShift(venue, caja, any()) } returns Response.error(403,
+            "{\"message\":\"Ese PIN no autoriza este cierre\",\"code\":\"AUTORIZACION_NO_SIRVE\"}".toResponseBody())
+        assertThat(repo.sincronizarCierresLocales(venue)).isEqualTo(0)
+        val row = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(row.closeStatus).isEqualTo("REVIEW")
+        assertThat(row.lastError).contains("PIN")
+        repo.sincronizarCierresLocales(venue)
+        coVerify(exactly = 1) { api.closeShift(any(), any(), any()) }
+    }
+
+    @Test fun `Codex r2 #2 otro 403 sin ese codigo deja el cierre pendiente (regresion)`() = runTest {
+        val a = abierta()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25"), autorizacion = conPin()).getOrThrow()
+        coEvery { api.closeShift(venue, caja, any()) } returns Response.error(403, "{\"message\":\"otro\"}".toResponseBody())
+        repo.sincronizarCierresLocales(venue)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
+    }
 }

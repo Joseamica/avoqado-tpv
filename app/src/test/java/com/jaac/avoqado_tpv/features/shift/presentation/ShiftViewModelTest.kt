@@ -508,6 +508,24 @@ class ShiftViewModelTest {
         coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
     }
 
+    @Test
+    fun `4d-3 Codex r2 #1 si la caja cambia mientras cuenta con la casilla no se cierra la caja nueva`() = runTest {
+        var actual = testShift
+        coEvery { shiftRepository.getCurrentShift("venue-123") } answers { Result.Success(actual) }
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.pedirCerrarCaja { }
+        advanceUntilIdle()
+        actual = testShift.copy(id = "shift-456")
+        viewModel.onShiftScreenEntered()
+        advanceUntilIdle()
+
+        viewModel.closeShift(CashReconciliationAction.SKIPPED)
+        advanceUntilIdle()
+        assertThat((viewModel.state.value as ShiftState.Error).message).contains("La caja cambió")
+        coVerify(exactly = 0) { shiftRepository.closeShift(any(), any(), any(), any(), any()) }
+    }
+
     // ========================================
     // CLOSE SHIFT TESTS
     // ========================================

@@ -9,6 +9,7 @@
 
 ### **Added**
 - **Caja: cerrar con el PIN de un gerente (Permisos 4d-3, hz:a3cf9914:D28, «como Square»)**: quien no tiene «Cerrar caja» ya ve el botón; al tocarlo, un gerente o el dueño pone su PIN para ESA caja y luego se cuenta como siempre. El PIN necesita internet; después, el cierre guardado lleva su autorización y lo sube quien esté dentro (también sin red y con la respuesta perdida, consultando por su llave con la misma autorización). Si la caja cambió mientras se contaba o entró otra persona, no se guarda nada y lo dice. Quien sí tiene la casilla cierra igual que antes.
+- **Caja: el resumen dice quién autorizó el cierre (Permisos 4d-3)**: «Autorizó: <gerente>» con el nombre que devuelve el SERVIDOR; mientras no llega, «Autorización por confirmar».
 - **Caja: Cocina y Recepción ven cuál caja está abierta aunque no vean su fondo (Permisos 4d-3)**: con el SERVIDOR nuevo, quien no cobra ni ve turnos se pasa a la caja abierta del negocio («Fondo no disponible»), para poder cerrarla con el PIN de un gerente. Con un SERVIDOR viejo todo sigue como hoy.
 
 ### **Fixed**

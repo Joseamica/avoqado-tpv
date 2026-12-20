@@ -35,6 +35,15 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         evidence.getAsJsonObject("operation")?.get("countApplied")?.takeUnless { it.isJsonNull }?.asBoolean == false ||
             evidence.getAsJsonObject("reconciliation")?.get("outcome")?.asString?.startsWith("IGNORED_") == true
     }.getOrDefault(false)
+    /** Permisos 4d-3: el cierre se guardó con el PIN de un gerente (va dentro del cierre local). */
+    private val cierreConPin: Boolean get() = runCatching {
+        JsonParser.parseString(session.closeRequestJson).asJsonObject.has("autorizacionDelCierre")
+    }.getOrDefault(false)
+    /** Sólo el nombre que devolvió el SERVIDOR al confirmar; nunca uno local. */
+    private val autorizo: String? get() = runCatching {
+        JsonParser.parseString(session.closeEvidenceJson).asJsonObject.getAsJsonObject("operation")
+            ?.get("autorizadoPor")?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
+    }.getOrNull()
     val notice: String? get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> session.lastError ?: "Esta caja se cerró en otro aparato."
         session.closeStatus == "REVIEW" || session.openingStatus == "REVIEW" -> session.lastError ?: "Hay cambios pendientes de revisar."
@@ -64,6 +73,7 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
             "COUNTED" -> add(summary.countedCash?.let { "Conteo capturado: ${money(it)}" } ?: "Conteo no disponible")
             "SKIPPED" -> add("Cierre sin conteo")
         }
+        if (hasLocalClose && cierreConPin) add(autorizo?.let { "Autorizó: $it" } ?: "Autorización por confirmar")
         add("Ventas, efectivo esperado y diferencia: no disponibles aquí")
     }
     fun paper(): String = buildString {

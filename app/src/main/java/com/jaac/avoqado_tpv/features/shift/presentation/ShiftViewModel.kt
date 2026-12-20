@@ -587,10 +587,18 @@ class ShiftViewModel @Inject constructor(
      * «Cerrar caja»: con la casilla abre el conteo como siempre; sin ella pide el PIN de un gerente para ESTA caja y luego abre el conteo.
      * El PIN necesita internet (lo valida el servidor); sin red lo dice la ventana del PIN.
      */
+    /** Codex código r4 #2: un toque a la vez; el segundo, mientras se consulta o se pide el PIN, no abre otra solicitud. */
+    private var pidiendoCierre = false
+
     fun pedirCerrarCaja(abrirConteo: () -> Unit) {
+        if (pidiendoCierre) return
+        pidiendoCierre = true
         viewModelScope.launch {
+          try {
             val shift = (_state.value as? ShiftState.ShiftActive)?.shift ?: return@launch
             cajaDelGesto = shift.id to shift.localShiftSessionId
+            // Codex código r4 #1: un gesto nuevo nunca hereda el PIN de uno anterior (cancelado o de otra cuenta).
+            autorizacionDeCierre = null
             if (_canCloseShift.value) {
                 autorizacionDeCierre = null; cierreConCasilla = shift.id
                 abrirConteo(); return@launch
@@ -598,7 +606,10 @@ class ShiftViewModel @Inject constructor(
             cierreConCasilla = null
             // Codex código r1 #6: el PIN se ata a la caja del SERVIDOR; una abierta aquí sin red todavía no la tiene.
             if (shift.localShiftSessionId != null && shift.id == shift.localShiftSessionId) {
-                _state.value = ShiftState.Error(TEXTO_CAJA_SIN_SUBIR); return@launch
+                // Codex código r4 #5: si el servidor ya rechazó la apertura, no se sube sola: se dice.
+                val rechazada = secureStorage.getVenueId()?.let { shiftRepository.resumenLocalDeCaja(it, shift.localShiftSessionId) }
+                    ?.openingStatus == "REVIEW"
+                _state.value = ShiftState.Error(if (rechazada) TEXTO_APERTURA_RECHAZADA else TEXTO_CAJA_SIN_SUBIR); return@launch
             }
             val venueId = secureStorage.getVenueId()
             val staffId = secureStorage.getStaffId()
@@ -609,7 +620,8 @@ class ShiftViewModel @Inject constructor(
                 "cierre-caja:${shift.id}:$operationId")
             if (secureStorage.getVenueId() != venueId || secureStorage.getStaffId() != staffId || gestosDePantalla.get() != epoch) return@launch
             when (auth) {
-                Autorizacion.NoHaceFalta -> abrirConteo()
+                // Codex código r4 #1: la consulta fresca dice que ya tiene la casilla: el cierre usa ESA decisión, no la vieja.
+                Autorizacion.NoHaceFalta -> { cierreConCasilla = shift.id; _canCloseShift.value = true; abrirConteo() }
                 Autorizacion.Cancelada -> Unit
                 is Autorizacion.Negada -> _state.value = ShiftState.Error(TEXTO_SIN_PERMISO_DE_CERRAR)
                 is Autorizacion.ConPin -> {
@@ -617,6 +629,7 @@ class ShiftViewModel @Inject constructor(
                     abrirConteo()
                 }
             }
+          } finally { pidiendoCierre = false }
         }
     }
 
@@ -1228,6 +1241,8 @@ class ShiftViewModel @Inject constructor(
 private const val PERMISO_CERRAR = "tpv-shifts:close"
 private const val TEXTO_CAJA_SIN_SUBIR =
     "Esta caja todavía no llega al servidor. Se sube sola con conexión cuando entre alguien que pueda abrir caja; después podrás pedir el PIN de un gerente para cerrarla."
+private const val TEXTO_APERTURA_RECHAZADA =
+    "El servidor no aceptó la apertura de esta caja, así que no se va a subir sola. Pide a un gerente que la revise."
 private const val TEXTO_YA_SIN_CASILLA =
     "Ya no tienes permiso para cerrar la caja. Toca «Cerrar caja» otra vez para pedir el PIN de un gerente."
 private const val MOTIVO_PIN_CERRAR = "Tu puesto no puede cerrar la caja. Un gerente o el dueño pone su PIN para cerrarla."

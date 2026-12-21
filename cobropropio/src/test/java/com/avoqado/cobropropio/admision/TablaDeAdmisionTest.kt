@@ -260,7 +260,8 @@ class TablaDeAdmisionTest {
     @Test fun `c9 sin contacto con cvm PIN sigue siendo PIDE_NIP`() {
         niegaChip(MotivoNoAdmitida.PIDE_NIP, LecturasDePrueba.mastercardPlasticoVenta().con(cvm = Cvm.PIN))
         // ni con todo lo demás de una lectura de chip buena
-        niegaChip(MotivoNoAdmitida.PIDE_NIP, LecturasDePrueba.mastercardChipVenta().con(entrada = Entrada.SIN_CONTACTO))
+        niegaChip(MotivoNoAdmitida.PIDE_NIP, LecturasDePrueba.mastercardChipVenta()
+            .con(entrada = Entrada.SIN_CONTACTO, tags = mapOf(0x9F03 to "000000000000")))
     }
 
     @Test fun `c10 Mastercard por chip con 4F y sin 84 es CHIP_TODAVIA_NO`() = niegaChip(MotivoNoAdmitida.CHIP_TODAVIA_NO,
@@ -271,8 +272,14 @@ class TablaDeAdmisionTest {
         admiteChip(LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x9F1E, 0x9F33, 0x9A, 0x9F35, 0x5F34, 0x9F09, 0x50)))
     }
 
-    @Test fun `c12 Mastercard por chip sin 9F03 es LECTURA_INCOMPLETA`() =
-        niegaChip(MotivoNoAdmitida.LECTURA_INCOMPLETA, LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x9F03)))
+    @Test fun `c12 por chip un 9F03 que falta vale cero y uno con importe se niega`() {
+        // Medido en la PAX el 21-dic: el kernel de contacto no lo devuelve. Exigirlo negaba toda Mastercard por chip.
+        admiteChip(LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x9F03)))
+        admiteChip(LecturasDePrueba.mastercardChipVenta().con(tags = mapOf(0x9F03 to "000000000000")))
+        niegaChip(MotivoNoAdmitida.IMPORTE_NO_COINCIDE, LecturasDePrueba.mastercardChipVenta().con(tags = mapOf(0x9F03 to "000000000001")))
+        // mal formado no es lo mismo que ausente
+        niegaChip(MotivoNoAdmitida.LECTURA_INCOMPLETA, LecturasDePrueba.mastercardChipVenta().con(tags = mapOf(0x9F03 to "00")))
+    }
 
     @Test fun `c13 Mastercard por chip sin 57 es LECTURA_INCOMPLETA`() =
         niegaChip(MotivoNoAdmitida.LECTURA_INCOMPLETA, LecturasDePrueba.mastercardChipVenta().con(sin = setOf(0x57)))

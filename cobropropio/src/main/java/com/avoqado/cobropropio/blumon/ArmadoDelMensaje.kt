@@ -94,11 +94,11 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
 
         val tags = buildString {
             for (tag in if (chip) TAGS_CHIP else if (amex) TAGS_AMEX else TAGS_VISA_MC) {
-                // Visa y Amex: su kernel no devuelve el 9F03; va en ceros sólo si falta (un 9F03 que vino nunca se pisa).
+                // Visa, Amex y todo chip: su kernel no devuelve el 9F03; va en ceros sólo si falta (un 9F03 que vino nunca se pisa).
                 // Tag faltante: Amex lo manda con largo 00, como `GetEmvTagTlvUseCase` de Blumon; Visa y Mastercard lo omiten.
                 // 9F1E nunca viene de la lectura: es la serie física de la identidad.
                 var valor = (if (tag == 0x9F1E) tag9F1E else lectura.tags[tag])
-                    ?: (if (tag == 0x9F03 && (marca == Marca.VISA || marca == Marca.AMEX)) "000000000000" else null)
+                    ?: (if (tag == 0x9F03 && (chip || marca == Marca.VISA || marca == Marca.AMEX)) "000000000000" else null)
                     ?: if (amex) "" else continue
                 require(valor.isEmpty() || TAG_VALIDO.matches(valor)) { "tag no válido" }
                 if (tag == 0x5F2A || tag == 0x9F1A) valor = valor.drop(1)

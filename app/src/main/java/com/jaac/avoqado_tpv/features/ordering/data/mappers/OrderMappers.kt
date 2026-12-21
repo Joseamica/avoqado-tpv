@@ -68,10 +68,12 @@ fun OrderItemDetailDto.toOrderItem(): OrderItem {
         totalPrice = BigDecimal(totalPrice.toString()),
         modifiers = modifiers?.map { it.toProductModifier() } ?: emptyList(),
         notes = notes,
+        isCortesia = isCortesia,
         kitchenStatus = kitchenStatus?.toKitchenStatus() ?: KitchenStatus.PENDING,  // ✅ FALLBACK: Backend doesn't have this field
         createdAt = Instant.parse(createdAt),
         sentToKitchenAt = sentToKitchenAt?.let { Instant.parse(it) },
-        externalId = externalId
+        externalId = externalId,
+        esPaquete = creditPackId != null
     )
 }
 

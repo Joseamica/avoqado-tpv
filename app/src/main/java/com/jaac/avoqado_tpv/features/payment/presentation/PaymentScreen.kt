@@ -98,6 +98,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 // 👤 Customer search imports (for email receipt dialog)
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
+import com.jaac.avoqado_tpv.features.ordering.domain.paraCocina
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -265,6 +266,7 @@ fun PaymentScreen(
         else -> null
     }
     AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
+    ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
     val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
     // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
     var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
@@ -340,7 +342,7 @@ fun PaymentScreen(
                 "Propina" to "Paso $step de $prePaymentSteps · Subtotal: $${importeConDosDecimales(currentState.amount)} MXN"
             }
         }
-        is PaymentState.SelectingMerchant -> if (preparandoLaTarjeta) "Pago con Tarjeta" to null else {
+        is PaymentState.SelectingMerchant -> if (preparandoLaTarjeta) tituloDeLaRevision(puerta.esEfectivo) to null else {
             val step = getCurrentStep(currentState)
             "Seleccionar Cuenta" to "Paso $step de $prePaymentSteps · Total: $${importeConDosDecimales(currentState.totalAmount)}"
         }
@@ -595,7 +597,7 @@ fun PaymentScreen(
                         viewModel.startPayment(currentState.subtotal, null)
                     }
                     if (preparandoLaTarjeta) {
-                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount)
+                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount, efectivo = puerta.esEfectivo)
                     } else MerchantSelectionContent(
                         subtotalAmount = currentState.subtotal,
                         totalAmount = currentState.totalAmount,
@@ -621,7 +623,7 @@ fun PaymentScreen(
                         },
                         onStartCashPayment = {
                             // ✅ FIX: Pass SUBTOTAL - processCashPayment reads subtotal from state anyway
-                            viewModel.processCashPayment(currentState.subtotal)
+                            puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.processCashPayment(currentState.subtotal) }
                         },
                         onNavigateBack = {
                             // Go back to tip selection
@@ -963,7 +965,8 @@ fun PaymentScreen(
                                 flowOrigin = effectiveOrigin,
                                 newOrderLabel = newOrderLabel,
                                 // 🧾 R78: la comanda de un folio la imprime el apoyo automático (P4); aquí saldría una segunda.
-                                mostrarComanda = folio == null,
+                                // hz:3a184f5b:D7: el cobro que manda el POS llega sin folio; de puros paquetes no hay comanda.
+                                mostrarComanda = folio == null && !currentState.orderItems?.paraCocina().isNullOrEmpty(),
                                 // 🥝 KIOSK MODE PARAMS
                                 isKioskPayment = showKioskMode,
                                 kioskCountdownSeconds = 12,
@@ -981,7 +984,7 @@ fun PaymentScreen(
                                         viewModel.printKitchenTicket(
                                             orderNumber = OrderNumberFormatter.display(currentState.orderNumber ?: orderNumber),
                                             tableName = null,
-                                            orderItems = items
+                                            orderItems = items.paraCocina()
                                         )
                                     }
                                 },
@@ -1131,7 +1134,13 @@ fun PaymentScreen(
                         onCashFallback = {
                             // 🪑 Igual: la respuesta de la tarjeta no pisa el efectivo ni su error.
                             puerta.soltar()
-                            viewModel.processCashPaymentFromError(currentState.context)
+                            val contexto = currentState.context
+                            val registrar = { viewModel.processCashPaymentFromError(contexto) }
+                            if (puerta.esDeMesa && contexto?.isValid() == true) puerta.cobrarEnEfectivo(
+                                total = contexto.calculateTotal().toPlainString(),
+                                sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
+                                registrar = registrar,
+                            ) else registrar()
                         },
                     )
                 }
@@ -1253,7 +1262,7 @@ fun PaymentScreen(
             // Keep the current step visible while merchant accounts/routing are prepared.
             // No PaymentState is advanced early and the pointer guard prevents duplicate taps.
             if (puerta.ocupada && state is PaymentState.Error) {
-                AvoqadoLoadingOverlay(message = "Preparando la tarjeta…", modifier = Modifier.consumirToques())
+                AvoqadoLoadingOverlay(message = textoDeLaRevision(puerta.esEfectivo), modifier = Modifier.consumirToques())
             }
             if (isPreparingMerchantSelection && state !is PaymentState.SelectingMerchant) {
                 AvoqadoLoadingOverlay(
@@ -2726,7 +2735,8 @@ private fun PaymentSuccessContent(
                     // Calculate base product price (without modifiers)
                     val modifiersUnitPrice = item.modifiers.sumOf { it.priceAdjustment }
                     val baseUnitPrice = item.unitPrice - modifiersUnitPrice
-                    val baseTotalPrice = baseUnitPrice * item.quantity.toBigDecimal()
+                    // hz:ee23ca90:D2: la cortesía se ve, dice «Cortesía» y va en $0.00, como en la cuenta de la mesa.
+                    val baseTotalPrice = if (item.isCortesia) java.math.BigDecimal.ZERO else baseUnitPrice * item.quantity.toBigDecimal()
 
                     Column(
                         modifier = Modifier
@@ -2739,12 +2749,20 @@ private fun PaymentSuccessContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = androidx.compose.ui.Alignment.Top
                         ) {
-                            Text(
-                                text = "${item.quantity}x ${item.productName}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${item.quantity}x ${item.productName}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (item.isCortesia) {
+                                    Text(
+                                        text = "Cortesía",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.avoqadoColors.statusInfo
+                                    )
+                                }
+                            }
 
                             Text(
                                 text = String.format(java.util.Locale.US, "$%.2f", baseTotalPrice),
@@ -2775,11 +2793,13 @@ private fun PaymentSuccessContent(
                                             modifier = Modifier.weight(1f)
                                         )
 
-                                        Text(
-                                            text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        if (!item.isCortesia) {
+                                            Text(
+                                                text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }

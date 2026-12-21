@@ -5025,7 +5025,7 @@ class PaymentViewModelTest {
             every { pendientes() } returns emptyList()
         }
         return com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel(
-            vigia, folios, permisos, storage, cola, paymentStateHolder, libreta, saldo, mockk(relaxed = true),
+            vigia, folios, permisos, storage, cola, paymentStateHolder, libreta, saldo, mockk(relaxed = true), mockk(relaxed = true),
         )
     }
 

@@ -402,7 +402,10 @@ class RecordPaymentUseCase @Inject constructor(
                 ultimoConRespuesta = exception
             }
 
-            if (exception is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException) return result
+            if (exception is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException) {
+                ultimoConRespuesta?.takeIf { it !== exception }?.let { runCatching { exception.addSuppressed(it) } } // igual que al final
+                return result
+            }
 
             // Determinar si es un error retriable
             val isRetriable = isRetryable(exception)

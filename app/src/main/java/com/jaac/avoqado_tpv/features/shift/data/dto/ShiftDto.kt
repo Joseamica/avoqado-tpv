@@ -211,7 +211,9 @@ data class CloseShiftRequest(
     @SerializedName("isOfflineReplay") val isOfflineReplay: Boolean? = null,
     @SerializedName("openingOperationId") val openingOperationId: String? = null,
     @SerializedName("cashDrawerSessionId") val cashDrawerSessionId: String? = null,
-    @SerializedName("staffId") val staffId: String? = null
+    @SerializedName("staffId") val staffId: String? = null,
+    /** Permisos 4d-3: el PIN del gerente para ESTA caja. Null en un cierre normal: Gson no lo manda. */
+    @SerializedName("autorizacionDelCierre") val autorizacionDelCierre: AutorizacionDelCierreBody? = null,
 )
 
 /**

@@ -438,7 +438,7 @@ class ActivationViewModel @Inject constructor(
                 "Sesión expirada. Por favor inicia sesión nuevamente."
 
             is ApiException.PermissionDenied ->
-                "No tiene permisos para realizar esta acción."
+                "No tienes permisos para realizar esta acción."
 
             is ApiException.ParseError ->
                 "Error al procesar respuesta del servidor."

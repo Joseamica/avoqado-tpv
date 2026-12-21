@@ -33,7 +33,14 @@ class VolverALaCuentaDeLaMesaTest {
         override fun createDestination(): NavDestination = NavDestination(this)
     }
 
-    private fun controladorEnElCobroDeLaMesa(): NavHostController {
+    private fun controladorEnElCobroDeLaMesa(): NavHostController = controladorEnElPlano().apply {
+        // El camino real: Mesas → cuenta de la mesa → «Cobrar mesa» → «Cobrar» (tarjeta).
+        navigate(NavRoute.TableOrder.route)
+        navigate(NavRoute.TableCheckout.route)
+        navigate(NavRoute.Payment.route)
+    }
+
+    private fun controladorEnElPlano(): NavHostController {
         val nav = NavHostController(ApplicationProvider.getApplicationContext())
         val navegador = NavegadorDePrueba()
         nav.navigatorProvider.addNavigator(navegador)
@@ -45,10 +52,6 @@ class VolverALaCuentaDeLaMesaTest {
             .forEach { ruta -> grafo.addDestination(navegador.createDestination().apply { route = ruta.route }) }
         grafo.setStartDestination(NavRoute.Tables.route)
         nav.graph = grafo
-        // El camino real: Mesas → cuenta de la mesa → «Cobrar mesa» → «Cobrar» (tarjeta).
-        nav.navigate(NavRoute.TableOrder.route)
-        nav.navigate(NavRoute.TableCheckout.route)
-        nav.navigate(NavRoute.Payment.route)
         return nav
     }
 
@@ -81,6 +84,54 @@ class VolverALaCuentaDeLaMesaTest {
             NavRoute.Tables.route,
             nav.currentDestination?.route,
         )
+    }
+
+    @Test
+    fun `D2 cobrar desde la ventana deja la cuenta debajo, como el camino de siempre`() {
+        val nav = controladorEnElPlano()
+
+        nav.abrirCobroDeLaMesa()
+
+        assertEquals(NavRoute.TableCheckout.route, nav.currentDestination?.route)
+        assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
+        assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
+    }
+
+    @Test
+    fun `D2 un doble toque en Cobrar no apila dos cobros`() {
+        val nav = controladorEnElPlano()
+
+        nav.abrirCobroDeLaMesa()
+        nav.abrirCobroDeLaMesa()
+
+        nav.popBackStack()
+        nav.popBackStack()
+        assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
+    }
+
+    @Test
+    fun `D2 Cobrar y Ver cuenta casi a la vez abren solo lo primero`() {
+        // Codex código r1 #3: la ventana tiene dos botones; el segundo toque no pone «Ver cuenta» encima de «Cobrar mesa».
+        val nav = controladorEnElPlano()
+
+        nav.abrirCobroDeLaMesa()
+        nav.abrirCuentaDeLaMesa()
+
+        assertEquals(NavRoute.TableCheckout.route, nav.currentDestination?.route)
+    }
+
+    @Test
+    fun `D2 tras continuar pagando desde el atajo tampoco queda un cobro viejo`() {
+        val nav = controladorEnElPlano()
+        nav.abrirCobroDeLaMesa()
+        nav.navigate(NavRoute.Payment.route)
+
+        nav.volverALaCuentaDeLaMesa()
+
+        assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
+        assertFalse(nav.tiene(NavRoute.TableCheckout))
     }
 
     @Test

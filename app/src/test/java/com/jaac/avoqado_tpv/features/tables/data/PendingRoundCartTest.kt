@@ -164,7 +164,7 @@ class PendingRoundCartTest {
     }
 
     @Test
-    fun ensureOrder_con_OTRA_orden_limpia_el_carrito() {
+    fun ensureOrder_con_OTRA_orden_arranca_vacio_y_al_volver_recupera_lo_suyo() {
         // El mesero salió de la mesa 3 sin enviar y abrió la mesa 7 — sin
         // esto, los productos de la 3 aparecerían en la cuenta de la 7.
         cart.ensureOrder("order-3")
@@ -173,14 +173,127 @@ class PendingRoundCartTest {
         cart.ensureOrder("order-7")
 
         assertThat(cart.lines.value).isEmpty()
+
+        // hz:403fe421:D6: lo de la 3 no se tira en silencio; la 3 sigue diciendo que tiene algo sin enviar y lo recupera al abrirla.
+        cart.addSimple(productId = "p2", name = "Té", unitPrice = BigDecimal("30.00"))
+        assertThat(cart.tieneSinEnviar("order-3")).isTrue()
+        cart.ensureOrder("order-3")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1")
+        assertThat(cart.tieneSinEnviar("order-7")).isTrue()
+    }
+
+    @Test
+    fun D6_descartar_una_cuenta_no_toca_lo_de_las_otras() {
+        cart.ensureOrder("order-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("order-7")
+        cart.addSimple(productId = "p2", name = "Té", unitPrice = BigDecimal("30.00"))
+
+        cart.clear()
+
+        assertThat(cart.tieneSinEnviar("order-7")).isFalse()
+        assertThat(cart.tieneSinEnviar("order-3")).isTrue()
+    }
+
+    @Test
+    fun D6_si_la_cuenta_real_ya_estaba_abierta_al_confirmarse_lo_guardado_aparece_ahi() {
+        cart.ensureOrder("local-3", mesaSinRed = "mesa-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("real-3") // «Ver cuenta» desde el plano, antes del ack de la apertura
+        assertThat(cart.guardadasSinRed()).containsExactly("local-3")
+        cart.addSimple(productId = "p2", name = "Té", unitPrice = BigDecimal("30.00"))
+
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1", "p2").inOrder()
+        assertThat(cart.guardadasSinRed()).isEmpty()
+    }
+
+    @Test
+    fun D6_lo_que_viajo_se_quita_de_SU_cuenta_aunque_ya_se_vea_otra_o_ya_tenga_su_id_real() {
+        // Codex r3 #4: el envío de la 3 termina con la 7 en pantalla. Si volviera a salir «Por enviar», se mandaría dos veces.
+        cart.ensureOrder("local-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        val ronda = checkNotNull(cart.apartar("local-3"))
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00")) // uno más, ya con el envío en camino
+        cart.ensureOrder("order-7")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.enCamino.value).isEmpty() // es de la 3, no de la 7
+        cart.terminar(ronda)
+
+        assertThat(cart.lines.value.single().quantity).isEqualTo(1) // lo de la 7, intacto
+        cart.ensureOrder("real-3")
+        assertThat(cart.lines.value.single().quantity).isEqualTo(1)
+    }
+
+    @Test
+    fun D6_con_una_ronda_en_camino_no_se_aparta_otra_de_la_misma_cuenta() {
+        cart.ensureOrder("order-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        val ronda = checkNotNull(cart.apartar("order-3"))
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+
+        assertThat(cart.apartar("order-3")).isNull()
+        assertThat(cart.porEnviar.value.map { it.quantity }).containsExactly(1, 1)
+        assertThat(cart.porEnviar.value.map { it.lineId }.distinct()).hasSize(2) // la lista truena con llaves repetidas
+        cart.clear() // salir tira lo capturado, no lo que ya va en camino
+        assertThat(cart.porEnviar.value).isEqualTo(ronda.lineas)
+    }
+
+    @Test
+    fun D6_devuelta_regresa_a_SU_cuenta_aunque_haya_estrenado_su_id_real_y_se_vea_otra() {
+        cart.ensureOrder("local-3", mesaSinRed = "mesa-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        val ronda = checkNotNull(cart.apartar("local-3"))
+        cart.ensureOrder("order-7")
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isTrue()
+        cart.promote("local-3", "real-3")
+
+        cart.devolver(ronda)
+
+        assertThat(cart.lines.value).isEmpty()
+        cart.ensureOrder("real-3")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1")
+        assertThat(cart.enCamino.value).isEmpty()
+    }
+
+    @Test
+    fun D6_una_mesa_abierta_sin_red_se_reconoce_por_su_mesa_hasta_que_tiene_su_id_real() {
+        cart.ensureOrder("local-3", mesaSinRed = "mesa-3")
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isFalse()
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("order-7")
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isTrue()
+        assertThat(cart.tieneSinEnviarSinRed("mesa-7")).isFalse()
+
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.tieneSinEnviarSinRed("mesa-3")).isFalse()
+        assertThat(cart.tieneSinEnviar("real-3")).isTrue()
+    }
+
+    @Test
+    fun D6_lo_guardado_de_una_mesa_abierta_sin_red_pasa_a_su_cuenta_real() {
+        cart.ensureOrder("local-3")
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+        cart.ensureOrder("order-7")
+
+        cart.promote("local-3", "real-3")
+
+        assertThat(cart.tieneSinEnviar("local-3")).isFalse()
+        cart.ensureOrder("real-3")
+        assertThat(cart.lines.value.map { it.productId }).containsExactly("p1")
     }
 
     // endregion
 
-    // region — toAddItemsRequests: shape que espera TablesRepository.addItems
+    // region — RondaEnCamino.items: shape que espera TablesRepository.addItems
 
     @Test
-    fun toAddItemsRequests_mapea_productId_cantidad_y_modificadores() {
+    fun ronda_mapea_productId_cantidad_y_modificadores() {
+        cart.ensureOrder("order-1")
         cart.addWithModifiers(
             productId = "p1",
             name = "Agua",
@@ -190,7 +303,7 @@ class PendingRoundCartTest {
             notes = "sin hielo",
         )
 
-        val requests = cart.toAddItemsRequests()
+        val requests = cart.apartar("order-1")!!.items
 
         assertThat(requests).hasSize(1)
         val request = requests.single()
@@ -201,13 +314,48 @@ class PendingRoundCartTest {
     }
 
     @Test
-    fun toAddItemsRequests_sin_modificadores_manda_modifierIds_null() {
+    fun ronda_sin_modificadores_manda_modifierIds_null() {
+        cart.ensureOrder("order-1")
         cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
 
-        val request = cart.toAddItemsRequests().single()
+        val request = cart.apartar("order-1")!!.items.single()
 
         assertThat(request.modifierIds).isNull()
     }
 
     // endregion
+
+    // region — hz:d9cc7052:D2: «Cobrar» desde la ventana no salta una ronda sin enviar
+
+    @Test
+    fun D2_solo_dice_que_hay_algo_sin_enviar_en_la_cuenta_duena_del_carrito() {
+        cart.ensureOrder("cuenta-A")
+        assertThat(cart.tieneSinEnviar("cuenta-A")).isFalse()
+
+        cart.addSimple(productId = "p1", name = "Café", unitPrice = BigDecimal("45.00"))
+
+        assertThat(cart.tieneSinEnviar("cuenta-A")).isTrue()
+        assertThat(cart.tieneSinEnviar("cuenta-B")).isFalse()
+    }
+
+    // endregion
+
+    @Test
+    fun cada_ronda_por_sincronizar_se_quita_sola_y_solo_de_su_cuenta() {
+        // Codex r6 #6 y #7
+        fun mandaSinRed(cuenta: String, producto: String, id: String) {
+            cart.ensureOrder(cuenta)
+            cart.addSimple(productId = producto, name = producto, unitPrice = BigDecimal.TEN)
+            cart.terminar(cart.apartar(cuenta)!!, enLaColaComo = id)
+        }
+        mandaSinRed("A", "café", "r1")
+        mandaSinRed("A", "té", "r2")
+        mandaSinRed("B", "pan", "r3")
+
+        cart.yaSubieron("A", setOf("r1")) // se está viendo B
+
+        assertThat(cart.porSincronizar.value.map { it.name }).containsExactly("pan")
+        cart.ensureOrder("A")
+        assertThat(cart.porSincronizar.value.map { it.name }).containsExactly("té")
+    }
 }

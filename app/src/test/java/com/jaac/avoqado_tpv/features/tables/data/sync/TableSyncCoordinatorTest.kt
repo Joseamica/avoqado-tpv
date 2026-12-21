@@ -62,7 +62,7 @@ class TableSyncCoordinatorTest {
         cart.ensureOrder(session.current()!!.orderId)
 
         assertThat(cart.lines.value.map { it.productId }).containsExactly("prod-1")
-        // Y el carrito de OTRA cuenta se sigue vaciando, como siempre.
+        // Y OTRA cuenta no ve esos productos.
         cart.ensureOrder("otra-cuenta")
         assertThat(cart.lines.value).isEmpty()
     }

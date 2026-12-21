@@ -106,6 +106,8 @@ data class OrderDetail(
      * la tarjeta se arma como antes. Sólo en `getOrder` (GET).
      */
     val tarjeta: TarjetaDeLaCuenta? = null,
+    /** La hora exacta, al milisegundo, en que un aparato abrió esta cuenta sin red (ISO). Con ella se reconoce aunque la muevan de mesa. */
+    val clientCreatedAt: String? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
@@ -178,6 +180,11 @@ data class OrderDetailItem(
     val quantity: Int = 1,
     val unitPrice: BigDecimal = BigDecimal.ZERO,
     val total: BigDecimal = BigDecimal.ZERO,
+    /**
+     * hz:2c97a6ba:D1: lo que cobra el renglón completo, ya sin su descuento ni su parte del de la cuenta (el mismo número que usan las
+     * devoluciones). `null` sin descuentos, con un SERVIDOR que no lo manda o si no se puede repartir: cuenta [total].
+     */
+    val chargedTotal: BigDecimal? = null,
     val notes: String? = null,
     val modifiers: List<OrderDetailModifier> = emptyList(),
     /** Curso/tiempo bajo el que se envió la línea. Null = "Inmediato". */
@@ -216,4 +223,10 @@ data class OrderDetailPayment(
     val idempotencyKey: String? = null,
     /** hz:80ad6cb1:D2: `REGULAR`, `REFUND`…; null en SERVIDORES viejos. */
     val type: String? = null,
+    /** hz:2c97a6ba:D1: qué pagó este cobro. Sin ningún `orderItemId` es un abono a la cuenta, no a un producto. */
+    val allocations: List<OrderDetailAllocation> = emptyList(),
+    /** hz:2c97a6ba:D1: de una devolución, lo que volvió a deberse de la cuenta (sin propina). */
+    val reopenedAmount: BigDecimal? = null,
 )
+
+data class OrderDetailAllocation(val orderItemId: String? = null)

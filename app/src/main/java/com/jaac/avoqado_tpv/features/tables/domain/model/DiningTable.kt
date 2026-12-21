@@ -37,7 +37,21 @@ data class DiningTable(
      * lee `currentOrder` no se rompe si esto llega vacío.
      */
     val openOrders: List<OpenCheckSummary> = emptyList(),
+    /**
+     * hz:cf2c4372:D5: lugar de barra (`Table.isTabSlot`, lo manda el plano del SERVIDOR). Nunca es destino de «Mover mesa»: el SERVIDOR lo
+     * rechaza (TAB_SLOT_NOT_ALLOWED). `Boolean` primitivo: Gson deja `false` si un SERVIDOR viejo no lo manda.
+     */
+    val isTabSlot: Boolean = false,
+    /**
+     * hz:ad478f92:D3: cuentas que esta terminal movió de aquí a otra mesa y el SERVIDOR todavía no confirma. La mesa sigue ocupada
+     * hasta que llegue un plano que lo diga: si el movimiento se rechaza, la cuenta sigue aquí. Nunca viene del SERVIDOR (por eso
+     * puede ser `null`: Gson no usa los valores por default).
+     */
+    val saliendo: List<CuentaSaliendo>? = null,
 ) {
+    /** hz:ad478f92:D3: ver [saliendo]. */
+    val enTraslado: Boolean get() = !saliendo.isNullOrEmpty()
+
     /**
      * ¿Hay dinero vivo en esta mesa? Se mira la CUENTA, no el campo `status`
      * denormalizado — mismo fix que `avoqado-android`/`avoqado-ios`
@@ -100,12 +114,14 @@ data class DiningTable(
             return listOf(principal) + openOrders.filter { it.id != principal.id }
         }
 
-    /** Lo que debe la mesa entera: la suma de [openChecks] (pesos, `BigDecimal`). */
+    /** Lo que debe la mesa entera: la suma de [openChecks] (pesos, `BigDecimal`), de cada una lo que le falta. */
     val openChecksTotal: BigDecimal
-        get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.total }
+        get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
 
-    val openChecksTotalDisplay: String
-        get() = "$${openChecksTotal.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+    val openChecksTotalDisplay: String get() = openChecks.firstOrNull { it.importeDesconocido }?.porCobrarDisplay ?: pesos(openChecksTotal)
+
+    /** hz:d9cc7052:D2: alguna cuenta de la mesa tiene un abono: el importe que se pinta es lo que falta, no el total. */
+    val diceRestante: Boolean get() = openChecks.any { it.diceRestante }
 
     /**
      * La CUENTA manda, no `status` — `status` solo sigue mandando para
@@ -113,7 +129,7 @@ data class DiningTable(
      * de `avoqado-android`/`avoqado-ios` `DiningTable` (2026-07-28) — no
      * rediseñar esta semántica sin actualizar los tres clientes.
      */
-    val isAvailable: Boolean get() = !hasOpenCheck && status != "RESERVED"
+    val isAvailable: Boolean get() = !hasOpenCheck && !enTraslado && status != "RESERVED"
     val isOccupied: Boolean get() = hasOpenCheck
     val isReserved: Boolean get() = status == "RESERVED"
     val hasPosition: Boolean get() = positionX != null && positionY != null
@@ -140,6 +156,58 @@ data class OpenCheckSummary(
     val waiterId: String? = null,
     val waiterName: String? = null,
     val createdAt: String? = null,
+    /** hz:d9cc7052:D2: lo que falta según el SERVIDOR. `null` con un SERVIDOR viejo o en una cuenta de otro sistema. */
+    val saldo: SaldoDeLaCuenta? = null,
+    /** hz:d9cc7052:D2: la cuenta de la que nació por una ronda tardía: el efectivo sin red de ésa puede caer aquí. `null` = no nació así. */
+    val cuentaAparteDe: String? = null,
+    /** hz:403fe421:D5: la abrió ESTA terminal sin red y todavía no sube: [id] es el local. Nunca viene del SERVIDOR. */
+    val sinSubir: Boolean = false,
+    /**
+     * hz:403fe421:D5: no se sabe cuánto lleva (sin subir y la app se reinició, o recién subida y el plano nuevo no llega): no se pinta un importe inventado. En negativo a
+     * propósito: Gson no usa los valores por default, y lo que viene del SERVIDOR sin este campo queda en `false`.
+     */
+    val importeDesconocido: Boolean = false,
 ) {
-    val totalDisplay: String get() = "$${total.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+    val totalDisplay: String get() = pesos(total)
+
+    /** Recién subida (ver [importeDesconocido]) tampoco se sabe cuántos productos trae: el renglón queda vacío. */
+    val productosDisplay: String
+        get() = if (importeDesconocido && !sinSubir) "" else "$itemCount producto${if (itemCount == 1) "" else "s"}"
+
+    /** ¿Falta algo distinto del Total? Misma regla que «Restante» en «Cobrar mesa» (`muestraRestante`). */
+    val diceRestante: Boolean get() = saldo != null && saldo.restante.compareTo(saldo.total) != 0
+
+    /**
+     * Lo que falta por cobrar, que es lo que pintan el plano, la lista y la ventana. Sale del saldo del SERVIDOR (el de «Ver cuenta») y
+     * no de [total]: la columna `Order.total` puede no ser el Total de la cuenta, y el botón y el importe dirían números distintos.
+     * Informativo: quien cobra es «Cobrar mesa», que relee la cuenta.
+     */
+    val porCobrar: BigDecimal get() = saldo?.restante ?: total
+    val porCobrarDisplay: String
+        get() = if (!importeDesconocido) pesos(porCobrar) else if (sinSubir) SIN_SUBIR else "Actualizando…"
+
+    /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
+    fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"
 }
+
+/**
+ * hz:ad478f92:D3: una [cuenta] que salió de la mesa hacia [destinoId] sin que el SERVIDOR lo confirme. [actualizando] = ya subió o
+ * se rechazó y falta el plano que lo diga.
+ */
+data class CuentaSaliendo(
+    val cuenta: OpenCheckSummary,
+    val destinoId: String,
+    val destinoNumero: String,
+    val actualizando: Boolean = false,
+)
+
+/** hz:d9cc7052:D2: espejo de `openOrders[].saldo` del SERVIDOR; los mismos números que la tarjeta de «Ver cuenta». Pesos. */
+data class SaldoDeLaCuenta(
+    val total: BigDecimal = BigDecimal.ZERO,
+    val pagado: BigDecimal = BigDecimal.ZERO,
+    val restante: BigDecimal = BigDecimal.ZERO,
+)
+
+internal const val SIN_SUBIR = "Sin subir"
+
+internal fun pesos(monto: BigDecimal): String = "$${monto.setScale(2, RoundingMode.HALF_UP).toPlainString()}"

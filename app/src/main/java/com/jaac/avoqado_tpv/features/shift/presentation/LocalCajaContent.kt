@@ -94,7 +94,8 @@ fun LocalCajaContent(
             caja.knownLines.dropLast(1).forEach { CajaLineRow(it) }
             Spacer(Modifier.height(20.dp))
             if (isOpen) {
-                Button(onClick = onClose, enabled = canClose, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                // Permisos 4d-3: sin la casilla se ve igual y pide el PIN de un gerente (ShiftViewModel.pedirCerrarCaja).
+                Button(onClick = onClose, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError)) { Text("Cerrar caja") }
             } else if (needsDone) {

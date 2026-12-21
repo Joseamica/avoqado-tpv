@@ -891,7 +891,12 @@ interface ApiService {
      * @return Created shift object
      */
     @GET("tpv/venues/{venueId}/shift-operations/{operationId}")
-    suspend fun getShiftOperation(@Path("venueId") venueId: String, @Path("operationId") operationId: String):
+    suspend fun getShiftOperation(
+        @Path("venueId") venueId: String,
+        @Path("operationId") operationId: String,
+        /** Permisos 4d-3: el token del PIN de ESTE cierre abre la consulta a quien no lee turnos; null no manda el encabezado. */
+        @retrofit2.http.Header("X-Autorizacion-Del-Cierre") autorizacionDelCierre: String? = null,
+    ):
         Response<com.jaac.avoqado_tpv.features.shift.data.dto.ShiftOperationResponse>
 
     @GET("tpv/venues/{venueId}/crypto/operations/{idempotencyKey}")

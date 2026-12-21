@@ -182,7 +182,7 @@ internal data class TiemposDelChip(
 internal data class RelojesDelLector(
     /** Lo que se le da de más a un sondeo, después de su espera, antes de darlo por colgado. */
     val vigiaDelSondeoExtraMs: Long = 5_000,
-    /** Lo más que puede tardar cualquier otra llamada a la PAX. */
+    /** Lo más que puede tardar cualquier otra llamada a la PAX, o la consulta de la red. */
     val tramoDelKernelMs: Long = 20_000,
     /** Lo más que puede tardar `leerChip` desde el ÚLTIMO aviso de NIP. */
     val nipMs: Long = 90_000,
@@ -352,7 +352,7 @@ internal class LectorPax(
     private val libre = MutableStateFlow(0L)
 
     /**
-     * H7, bajo [candado]: los folios detenidos (su reserva ya no se confirma: CORTADA). ponytail: los últimos 16; un folio más
+     * H7, bajo [candado]: los folios detenidos o soltados (su reserva ya no se confirma: CORTADA). ponytail: los últimos 16; un folio más
      * viejo ya terminó hace mucho.
      */
     private val cortados = ultimos<AttemptId, Unit>()
@@ -457,8 +457,8 @@ internal class LectorPax(
 
     /**
      * T7/H7: la reserva que pide el motor con el turno del banco ya tomado. Espera a que el lector quede sin dueño (el cierre de la
-     * lectura anterior); un folio ya detenido no se confirma (`false`), y con el lector colgado, ninguno. Si el motor deja de esperar, nada
-     * queda tomado.
+     * lectura anterior); un folio ya detenido o soltado no se confirma (`false`), y con el lector colgado, ninguno. Si el motor deja de
+     * esperar, nada queda tomado.
      */
     override suspend fun reservar(folio: AttemptId): Boolean {
         while (true) {
@@ -609,13 +609,12 @@ internal class LectorPax(
     /**
      * DP5: el cierre de ESE folio. Apuntado sin leer: se suelta como [soltarFolio] y `NO_SE_ABRIO`. Todavía leyendo o cerrando
      * (el motor dejó de esperar su `leer`): `SIN_ACREDITAR`, y el siguiente espera a que se suelte. Ya leyó: el cierre que trajo
-     * su `leer`. Ninguna de las tres: `NO_SE_ABRIO`, y si su reserva todavía espera al dueño anterior, ya no se confirmará. Idempotente.
+     * su `leer`. Todavía sin turno: `NO_SE_ABRIO`, y su reserva ya no se confirma. Idempotente.
      */
     override fun soltar(folio: AttemptId): CierreDelLector {
+        synchronized(candado) { cortados[folio] = Unit } // antes de soltarlo: si le tocara el turno justo aquí, su reserva ya no se confirma
         if (soltarFolio(folio)) return Cierre.NO_SE_ABRIO
-        return synchronized(candado) {
-            if (turno?.folio == folio) Cierre.SIN_ACREDITAR else cierres[folio] ?: Cierre.NO_SE_ABRIO.also { cortados[folio] = Unit }
-        }
+        return synchronized(candado) { if (turno?.folio == folio) Cierre.SIN_ACREDITAR else cierres[folio] ?: Cierre.NO_SE_ABRIO }
     }
 
     /**

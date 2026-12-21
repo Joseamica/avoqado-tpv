@@ -1169,8 +1169,9 @@ fun AppNavigation(
                         // El texto sabe de devoluciones: «1 devolución rechazada» en el banner ya no
                         // contesta «No hay pagos pendientes» (ver PendingPayments.mensajeTrasReintentar).
                         Toast.makeText(context, alertaDeCola.mensajeTrasReintentar(resetCount), Toast.LENGTH_SHORT).show()
+                        // No esperar los 15 min del worker. Aquí, ya con las citas adelantadas en la base (hz:ee73fffa:D1, Codex r1 #1).
+                        PaymentSyncScheduler.runNow(context)
                     }
-                    PaymentSyncScheduler.runNow(context) // no esperar los 15 min del worker
                 } else {
                     // Banner de conexión: reintenta la CONEXIÓN y nada más. La cola de pagos
                     // no se toca — el worker la drena solo cuando la red vuelve.

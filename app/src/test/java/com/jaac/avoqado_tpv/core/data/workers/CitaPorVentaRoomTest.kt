@@ -25,7 +25,14 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -193,6 +200,39 @@ class CitaPorVentaRoomTest {
 
         assertThat(listOf("SUYA", "ADOPTADA", "SIN-CAJA", "DE-OTRA-CAJA").map { fila(it).proximoIntentoEn }).isEqualTo(listOf(0L, 0L, 0L, cita))
         assertThat(fila("OTRA-SUCURSAL", "venue-2").proximoIntentoEn).isEqualTo(cita)
+    }
+
+    /** Codex r1: la normal y la del aviso de conexión corren a la par (van con nombres distintos). */
+    @Test
+    fun `P1 dos pasadas a la vez mandan cada venta una sola vez y le cuentan un solo intento`() = runBlocking<Unit> {
+        val ventas = (1..8).map { "V$it" }
+        ventas.forEach { guardar(it); contesta[it] = OCUPADO }
+        coEvery { servidor(any(), any(), any(), any(), true) } coAnswers {
+            synchronized(envios) { envios += arg<String>(3) to reloj }
+            kotlinx.coroutines.delay(20)
+            OCUPADO
+        }
+        val soloVentas = Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
+
+        listOf(Data.EMPTY, soloVentas).map { launch(Dispatchers.Default) { pasada(it) } }.joinAll()
+
+        assertThat(envios.map { it.first }).containsExactlyElementsIn(ventas)
+        assertThat(ventas.map { fila(it).retryCount }.distinct()).containsExactly(1)
+    }
+
+    /** Codex r1 #5: diez subieron y quedan más; la del aviso no pide una completa (devoluciones, fotos). La normal sí sigue. */
+    @Test
+    fun `la pasada solo de ventas con la tanda llena no pide una pasada completa`() = runBlocking<Unit> {
+        mockkObject(PaymentSyncScheduler)
+        try {
+            every { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) } returns Unit
+            (1..30).forEach { guardar("V$it") }
+            pasada(Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build())
+            verify(exactly = 0) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
+            assertThat(cola.hayVentasPorSubir()).isTrue()
+            pasada()
+            verify(exactly = 1) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
+        } finally { unmockkObject(PaymentSyncScheduler) }
     }
 
     @Test

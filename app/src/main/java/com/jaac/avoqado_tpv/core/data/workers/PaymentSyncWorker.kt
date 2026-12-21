@@ -310,14 +310,17 @@ class PaymentSyncWorker @AssistedInject constructor(
             // 💸 Los reembolsos van DESPUÉS de los cobros: un reembolso apunta al pago original
             // por su id de servidor, así que primero tiene que existir el pago allá.
             if (!soloVentas) drainRefunds()
-            sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
+            if (!soloVentas || paymentProgress > 0) sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
             // 📸 Las fotos de comprobante van al final de todo (también después de los cierres de caja): cuelgan de un pago que
             // ya tiene que existir en el servidor, y una subida lenta a Firebase no debe retrasar el dinero.
             val moreProofs = !soloVentas && drainProofOfSale()
-            if ((tableProgress != null && tableProgress.resolved > 0 && tableProgress.moreAfterLimit) ||
+            val quedanCajas = sessionProgress > 0 && shiftRepository?.haySesionesPorReproducir() == true
+            if (soloVentas) {
+                // Sigue siendo sólo de ventas y caja (Codex r1 #5): las ventas que queden las pide la siguiente respuesta del SERVIDOR (30 s).
+                if (quedanCajas) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.encolarPasadaDeCaja(applicationContext)
+            } else if ((tableProgress != null && tableProgress.resolved > 0 && tableProgress.moreAfterLimit) ||
                 (paymentProgress > 0 && batch.size == MAX_PAYMENTS_PER_RUN && paymentQueueRepository.hayVentasPorSubir()) ||
-                (sessionProgress > 0 && shiftRepository?.haySesionesPorReproducir() == true) ||
-                moreProofs) {
+                quedanCajas || moreProofs) {
                 com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.continuarDespuesDeEstaPasada(applicationContext)
             }
 
@@ -419,7 +422,8 @@ class PaymentSyncWorker @AssistedInject constructor(
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (waiting: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException) {
                 // La que espera su apertura ni se reclama; aquí llega la que no es de esta sesión o contradice su caja (hz:ee73fffa:D1).
-                releaseClaim(payment, payment.retryCount, waiting.message ?: "La venta espera su caja.", PendingPaymentEntity.PAUSA_MAX_MS)
+                // Pausa corta: al volver a entrar, sube en ≤ 1 min; mientras tanto no llama al SERVIDOR (Codex r1 #2).
+                releaseClaim(payment, payment.retryCount, waiting.message ?: "La venta espera su caja.", PendingPaymentEntity.PAUSA_INICIAL_MS)
                 return false
               }
         }

@@ -663,7 +663,9 @@ class ConnectionViewModel @Inject constructor(
             reconnectionAttempts = 0
         } else {
             _state.value = ConnectionState.Connected
-            connectionEventManager.alResponderElServidor() // hz:1c2e2347:D6: una subida que falló en un corte que no se declaró
+            // hz:1c2e2347:D6: una subida que falló en un corte que no se declaró; hz:ee73fffa:D1: una venta que ya puede subir. Aparte: lee la
+            // base y no retrasa los comandos que trae este mismo latido (Codex r1 #3).
+            viewModelScope.launch { connectionEventManager.alResponderElServidor() }
         }
     }
 

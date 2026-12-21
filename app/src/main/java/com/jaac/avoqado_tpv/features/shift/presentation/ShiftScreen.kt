@@ -267,10 +267,9 @@ fun ShiftScreen(
                 onCash = viewModel::acknowledgeLocalCash, onCrypto = viewModel::queryLocalCrypto,
                 onRefundSeen = viewModel::acknowledgeLocalRefund,
                 onRetry = {
-                    viewModel.reintentarPagos(
-                        pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) },
-                        despues = { viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0) },
-                    )
+                    viewModel.reintentarPagos(pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) })
+                    // En el mismo toque, no después: si cierran la ventana mientras se guarda, no se vuelve a abrir (Codex r1 #4).
+                    viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0)
                 })
         }
         if (showOpenDialog) {

@@ -1118,7 +1118,7 @@ class ShiftViewModel @Inject constructor(
      * «Reintentar» (hz:ee73fffa:D1): primero se guarda que ninguna venta espera su cita y luego se pide la pasada. Si WorkManager la descarta
      * porque ya corre otra (KEEP), el toque no se pierde: la pide el siguiente aviso de conexión (≤ 30 s).
      */
-    fun reintentarPagos(pedirPasada: () -> Unit, despues: () -> Unit) {
+    fun reintentarPagos(pedirPasada: () -> Unit, despues: () -> Unit = {}) {
         viewModelScope.launch {
             try {
                 shiftRepository.adelantarCitasDePagos()

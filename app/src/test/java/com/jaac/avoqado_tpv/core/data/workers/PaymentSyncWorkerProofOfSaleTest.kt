@@ -26,6 +26,7 @@ import org.junit.Test
 /** La misma corrida drena pagos → reembolsos → fotos de comprobante, y la cola de fotos nunca tumba al worker. */
 class PaymentSyncWorkerProofOfSaleTest {
     private val payments = mockk<PaymentQueueRepository>(relaxed = true).also { coEvery { it.claimBatch(any()) } returns emptyList() }
+    private val soloVentas = androidx.work.Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
     private val refunds = mockk<RefundQueueRepository>(relaxed = true).also { coEvery { it.claimBatch(any()) } returns emptyList() }
     private val proofs = mockk<ProofOfSaleQueueRepository>(relaxed = true)
     // Real con colaboradores falsos y sin tienda (no hace nada, devuelve 0): un mock relaxed truena en los argumentos por defecto.
@@ -90,17 +91,14 @@ class PaymentSyncWorkerProofOfSaleTest {
         }
     }
 
-    // hz:ee73fffa:D1: la pasada que pide el aviso de conexión por una venta que ya puede subir no reenvía devoluciones, fotos ni aperturas.
-    @Test fun `la pasada solo de ventas manda ventas y el cierre que las espera, y nada mas`() = runTest {
-        val soloVentas = androidx.work.Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
-
+    // hz:ee73fffa:D1: la pasada que pide el aviso de conexión por una venta que ya puede subir no reenvía devoluciones, fotos ni aperturas,
+    // tampoco al terminar (Codex r1 #5), y sólo mira los cierres si subió una venta.
+    @Test fun `la pasada solo de ventas sin progreso no toca nada mas`() = runTest {
         assertThat(buildWorker(soloVentas).doWork()).isEqualTo(ListenableWorker.Result.success())
 
-        coVerifyOrder {
-            payments.claimBatch(any())
-            shifts.sincronizarCierresLocales(any())
-        }
+        io.mockk.coVerify(exactly = 1) { payments.claimBatch(any()) }
         io.mockk.coVerify(exactly = 0) { shifts.sincronizarAperturasLocales(any()) }
+        io.mockk.coVerify(exactly = 0) { shifts.sincronizarCierresLocales(any()) }
         io.mockk.coVerify(exactly = 0) { refunds.claimBatch(any()) }
         io.mockk.coVerify(exactly = 0) { proofs.drain(any()) }
     }

@@ -891,6 +891,13 @@ class OrderSyncCoordinator @Inject constructor(
             Timber.w("⚠️ [Order Remap] syncImmediate remapped orderId $orderId → $resolvedOrderId")
         }
 
+        // hz:d9cc7052:D2: una cuenta que no está en esta libreta (la de una mesa vive sólo en el SERVIDOR) no tiene nada que subir. Antes se
+        // «reintentaba» tres veces: 14 s de «Sincronizando cuenta…» antes de cada tarjeta de una mesa en la PAX, para terminar igual.
+        if (draftOrderDao.getOrder(resolvedOrderId) == null) {
+            Timber.d("⚡ [Sync] Nada que subir: la cuenta no está en la libreta | order=$resolvedOrderId")
+            return@withContext resolvedOrderId
+        }
+
         Timber.d("⚡ [Sync] Immediate sync requested | order=$resolvedOrderId")
         val syncRunId = generateSyncRunId()
         executeSyncWithRetry(resolvedOrderId, syncRunId = syncRunId, trigger = "immediate")

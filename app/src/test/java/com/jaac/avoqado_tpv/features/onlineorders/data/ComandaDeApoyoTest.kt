@@ -86,6 +86,25 @@ class ComandaDeApoyoTest {
     }
 
     @Test
+    fun `D7 el paquete de clases no va a la cocina y lo demas si`() = runTest {
+        val renglones = slot<List<OrderItem>>()
+        every { impresora.printKitchenTicket(any(), any(), capture(renglones), any(), any(), any(), true) } returns Result.success(Unit)
+
+        comanda.intentar("v1", folio.copy(renglones = listOf(FolioProducto("5 clases", 1, null, emptyList(), esPaquete = true)) + folio.renglones))
+
+        assertThat(renglones.captured.map { it.productName }).containsExactly("Latte", "Croissant").inOrder()
+    }
+
+    @Test
+    fun `D7 un folio de puros paquetes no reclama ni saca papel`() = runTest {
+        val resultado = comanda.intentar("v1", folio.copy(renglones = listOf(FolioProducto("5 clases", 1, null, emptyList(), esPaquete = true))))
+
+        assertThat(resultado).isEqualTo(ResultadoDeComanda.OTRA_CAJA)
+        coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `si printKitchenTicket devuelve failure no confirma y el folio sigue en Por entregar`() = runTest {
         imprime(Result.failure(Exception("Error al imprimir comanda (código: 2)")))
 

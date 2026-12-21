@@ -80,7 +80,7 @@ fun ServiceChargePickerSheet(
 
                 charges.isEmpty() -> {
                     Text(
-                        text = "Este venue no tiene cargos por servicio configurados.",
+                        text = "Esta sucursal no tiene cargos por servicio configurados.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

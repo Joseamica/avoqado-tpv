@@ -1291,7 +1291,7 @@ class HomeViewModel @Inject constructor(
                     val items = (receipt["items"] as? List<*>)
                         ?.mapNotNull { it as? Map<*, *> }
                         ?.mapIndexed { index, item ->
-                            val name = item.stringValue("name") ?: "Artículo"
+                            val name = item.stringValue("name") ?: "Producto"
                             val quantity = item.intValue("quantity") ?: 1
                             val unitPrice = item.centsValue("unitPrice").toMoney()
                             val totalPrice = item.centsValue("totalPrice").toMoney()
@@ -1353,6 +1353,10 @@ class HomeViewModel @Inject constructor(
                     }
                     // hz:41d22374:D2: los textos del pie, con la misma regla: los de otro negocio nunca; ahí sale «Gracias».
                     val textosDelPie = if (esDeEsteNegocio) secureStorage.textosDelPie(event.venueId) else null
+                    // hz:eee2741e:D3: los nombres que manda el POS, en centavos; uno viejo no los manda y sale «Descuento».
+                    val descuentos = (receipt["discounts"] as? List<*>)?.mapNotNull { it as? Map<*, *> }?.map {
+                        com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre(it.stringValue("name").orEmpty(), it.centsValue("amount").toMoney())
+                    }
                     if (usaPaxParaReciboRemoto) {
                     printerManager.printReceipt(
                         receiptUrl = receipt.stringValue("receiptUrl"),
@@ -1374,6 +1378,7 @@ class HomeViewModel @Inject constructor(
                         orderNumber = receipt.stringValue("orderNumber"),
                         orderItems = items,
                         discountAmount = receipt.optionalCentsValue("discountAmount")?.toMoneyString(),
+                        descuentos = descuentos,
                         serviceChargeAmount = serviceChargeAmount,
                         // 🔴 La bandera venía en el payload y se tiraba: la terminal imprimía
                         // siempre «…y factura», también para negocios sin autofacturación.
@@ -1407,6 +1412,7 @@ class HomeViewModel @Inject constructor(
                             textosDelPie = textosDelPie,
                             orderItems = items,
                             discountAmount = (receipt.optionalCentsValue("discountAmount") ?: 0).toMoney(),
+                            descuentos = descuentos,
                             serviceChargeAmount = serviceChargeAmount?.toBigDecimal() ?: java.math.BigDecimal.ZERO,
                             paymentMethod = when {
                                 paymentMethod.equals("CASH", ignoreCase = true) || paymentMethod.equals("Efectivo", ignoreCase = true) -> "Efectivo"

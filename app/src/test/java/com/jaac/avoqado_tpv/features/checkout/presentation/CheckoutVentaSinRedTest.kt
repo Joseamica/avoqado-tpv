@@ -57,6 +57,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.math.BigDecimal
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 
 /**
  * «Cobrar» sin red, C2b: la regla de `prepareForPayment` (D3 del spec), el carrito en $0 sin abrir la pantalla de cobro, el carrito a
@@ -707,7 +708,7 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `sin permiso propio la cortesia se marca igual, el PIN se pide al cobrar`() = runTest {
-        coEvery { permissions.hasPermission("tpv-orders:comp") } returns false
+        coEvery { permissions.hasPermission("orders:comp") } returns false
         connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         vm.addProduct(producto())
@@ -718,8 +719,9 @@ class CheckoutVentaSinRedTest {
         assertTrue(vm.cartState.value.items.single().isCortesia)
     }
 
-    @Test fun `sin discounts apply no hay descuento manual aunque se invoque directo`() = runTest {
+    @Test fun `4d sin discounts apply y sin red el descuento no se pone y dice que el PIN necesita conexion`() = runTest {
         coEvery { permissions.hasPermission("discounts:apply") } returns false
+        connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         vm.addProduct(producto())
         val antes = vm.cartState.value
@@ -728,10 +730,183 @@ class CheckoutVentaSinRedTest {
 
         assertEquals(antes, vm.cartState.value)
         assertEquals(0, vm.cartState.value.manualDiscountCents)
+        assertEquals(TEXTO_DESCUENTO_SIN_RED, vm.aviso.value)
+    }
+
+    // ── Permisos como Square 4d (hz:a3cf9914:D28): el descuento a mano sin «Aplicar descuentos» lo autoriza un gerente al cobrar ──
+
+    private fun pinDelDescuento(resultado: Autorizacion, llaves: MutableList<String>? = null) {
+        coEvery { autorizacion.paraPermiso("venue-1", "discounts:apply", "discounts:apply", any(), any(), any()) } coAnswers {
+            llaves?.add(arg<String?>(4).orEmpty())
+            resultado
+        }
+    }
+
+    @Test fun `4d con red el descuento sin permiso se pone y al cobrar pide el PIN atado a la llave y al importe`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelDescuento(Autorizacion.ConPin("tok-d"), llaves)
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.success(ordenDelServidor(BigDecimal("40.00")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, "Cliente frecuente")
+        assertEquals(1000, vm.cartState.value.manualDiscountCents)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Salió $payload", payload is PaymentNavigationPayload.Order)
+        val enviado = enviados.single()
+        assertEquals("tok-d", enviado.autorizacionDelDescuento)
+        assertEquals(listOf("descuento-venta:manual:${enviado.externalId}:m1000"), llaves)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d solo importes con descuento sin permiso crea primero la venta autorizada y no va como cobro rapido`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        pinDelDescuento(Autorizacion.ConPin("tok-d"))
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.success(ordenDelServidor(BigDecimal("70.00")))
+        val vm = viewModel()
+        vm.addCustomAmount("Importe", 8000)
+        vm.applyManualOrderDiscount(1000, null)
+
+        val payload = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Salió $payload", payload is PaymentNavigationPayload.Order)
+        assertEquals("tok-d", enviados.single().autorizacionDelDescuento)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d con permiso propio el descuento no pide PIN y viaja como siempre`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } returns
+            Result.success(ordenDelServidor(BigDecimal("40.00")))
+        pinDelDescuento(Autorizacion.NoHaceFalta)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, null)
+
+        vm.prepareForPayment().getOrThrow()
+
+        assertNull(enviados.single().autorizacionDelDescuento)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d el gerente cancela el PIN y no se crea la venta, el descuento sigue en el carrito`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        pinDelDescuento(Autorizacion.Cancelada)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, null)
+
+        val resultado = vm.prepareForPayment()
+
+        assertEquals("Descuento sin autorizar", resultado.exceptionOrNull()?.message)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any(), any()) }
+        assertEquals(1000, vm.cartState.value.manualDiscountCents)
+        assertTrue(aparato.filas.isEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d respuesta perdida con el PIN no se encola y otro Cobrar usa el mismo PIN y la misma llave`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelDescuento(Autorizacion.ConPin("tok-d"), llaves)
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        var vez = 0
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados)) } coAnswers {
+            if (vez++ == 0) Result.failure(error503) else Result.success(ordenDelServidor(BigDecimal("40.00")))
+        }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, null)
+
+        val primero = vm.prepareForPayment()
+        assertEquals("No pudimos confirmar la venta. Toca Cobrar otra vez", primero.exceptionOrNull()?.message)
+        assertTrue("Con el PIN no se guarda como venta local", aparato.filas.isEmpty())
+
+        val segundo = vm.prepareForPayment().getOrThrow()
+
+        assertTrue("Salió $segundo", segundo is PaymentNavigationPayload.Order)
+        assertEquals("El gerente no vuelve a poner su PIN", 1, llaves.size)
+        assertEquals(enviados[0].externalId, enviados[1].externalId)
+        assertEquals(listOf("tok-d", "tok-d"), enviados.map { it.autorizacionDelDescuento })
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d el servidor rechaza el PIN guardado - dice su motivo y el siguiente Cobrar pide otro PIN`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelDescuento(Autorizacion.ConPin("tok-d"), llaves)
+        val motivo = "El gerente que autorizó este descuento ya no está activo en el negocio."
+        var vez = 0
+        coEvery { orderRepository.createOrderWithItems("venue-1", any()) } coAnswers {
+            when (vez++) {
+                0 -> Result.failure(error503)
+                1 -> Result.failure(com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException(null, false, motivo))
+                else -> Result.success(ordenDelServidor(BigDecimal("40.00")))
+            }
+        }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, null)
+
+        vm.prepareForPayment() // respuesta perdida: el PIN queda guardado para esta llave
+        assertEquals(motivo, vm.prepareForPayment().exceptionOrNull()?.message)
+        assertEquals("El PIN guardado no se vuelve a pedir en el reintento", 1, llaves.size)
+
+        assertTrue(vm.prepareForPayment().getOrThrow() is PaymentNavigationPayload.Order)
+        assertEquals("Tras el rechazo, el gerente pone su PIN otra vez", 2, llaves.size)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d pagar despues con PIN guarda la llave en el aparato antes de mandarla y la respuesta perdida no pide otro PIN`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelDescuento(Autorizacion.ConPin("tok-d"), llaves)
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        val guardadaAlLlamar = mutableListOf<String?>()
+        var vez = 0
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados), any()) } coAnswers {
+            guardadaAlLlamar += aparato.carritos["venue-1"]?.llave
+            if (vez++ == 0) Result.failure(error503) else Result.success(ordenDelServidor(BigDecimal("40.00")))
+        }
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.selectCustomer(cliente())
+        vm.applyManualOrderDiscount(1000, null)
+
+        assertEquals("No pudimos confirmar la venta. Inténtalo otra vez", vm.createPayLaterOrder().exceptionOrNull()?.message)
+        assertTrue(vm.createPayLaterOrder().isSuccess)
+
+        assertEquals(listOf(enviados[0].externalId, enviados[0].externalId), guardadaAlLlamar)
+        assertEquals(enviados[0].externalId, enviados[1].externalId)
+        assertEquals(listOf("tok-d", "tok-d"), enviados.map { it.autorizacionDelDescuento })
+        assertEquals("El gerente pone su PIN una sola vez", 1, llaves.size)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d sin servidor el descuento sin permiso no se guarda como venta local`() = runTest {
+        coEvery { permissions.hasPermission("discounts:apply") } returns false
+        pinDelDescuento(Autorizacion.ConPin("tok-d"))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        vm.applyManualOrderDiscount(1000, null)
+        connectionStateManager.setServerConnected(false)
+
+        val resultado = vm.prepareForPayment()
+
+        assertEquals(TEXTO_DESCUENTO_SIN_RED, resultado.exceptionOrNull()?.message)
+        assertTrue(aparato.filas.isEmpty())
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any(), any()) }
+        vm.viewModelScope.cancel()
     }
 
     @Test fun `con permiso propio la cortesia sigue disponible sin red y conserva motivo`() = runTest {
-        coEvery { permissions.hasPermission("tpv-orders:comp") } returns true
+        coEvery { permissions.hasPermission("orders:comp") } returns true
         connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         vm.addProduct(producto())
@@ -840,7 +1015,7 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `con red, cortesia de puros importes sin permiso no guarda venta en cero`() = runTest {
-        coEvery { permissions.hasPermission("tpv-orders:comp") } returns false
+        coEvery { permissions.hasPermission("orders:comp") } returns false
         val vm = viewModel()
         vm.addCustomAmount("Servicio", 5000)
         vm.applyCortesiaToItem(vm.cartState.value.items.single().id, "VIP")
@@ -850,7 +1025,7 @@ class CheckoutVentaSinRedTest {
     }
 
     @Test fun `sin red, producto con cortesia sin permiso no se encola`() = runTest {
-        coEvery { permissions.hasPermission("tpv-orders:comp") } returns false
+        coEvery { permissions.hasPermission("orders:comp") } returns false
         connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         vm.addProduct(producto())
@@ -863,7 +1038,7 @@ class CheckoutVentaSinRedTest {
 
     @Test fun `sin red, descuento manual del 100 por ciento sin permiso de cortesia no se encola`() = runTest {
         coEvery { permissions.hasPermission(any()) } returns true
-        coEvery { permissions.hasPermission("tpv-orders:comp") } returns false
+        coEvery { permissions.hasPermission("orders:comp") } returns false
         connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         vm.addProduct(producto())
@@ -890,7 +1065,7 @@ class CheckoutVentaSinRedTest {
             id = "i", type = com.jaac.avoqado_tpv.features.checkout.domain.model.CartItemType.CustomAmount,
             name = "Servicio", unitPriceCents = 5000, isCortesia = true, cortesiaReason = "VIP")))
         aparato.guardarCarrito("venue-1", "llave-antes", original, null)
-        coEvery { permissions.hasPermission("tpv-orders:comp") } returns false
+        coEvery { permissions.hasPermission("orders:comp") } returns false
         connectionStateManager.setInternetConnected(false)
         val vm = viewModel()
         assertTrue(vm.cartState.value.items.single().isCortesia)
@@ -914,15 +1089,16 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    @Test fun `permisos seguros mientras cargan no permiten mutaciones y el operador propio si al terminar`() = runTest {
+    @Test fun `permisos mientras cargan quedan apagados y el descuento se pone para autorizarse al cobrar`() = runTest {
         val permiso = CompletableDeferred<Boolean>()
         coEvery { permissions.hasPermission(any()) } coAnswers { permiso.await() }
         val vm = viewModel()
         vm.addProduct(producto())
         assertFalse(vm.canCompItems.value)
         assertFalse(vm.canApplyDiscount.value)
+        // 4d: el descuento a mano ya no espera al permiso: con red se pone y, si la sesión no lo tiene, un gerente lo autoriza al cobrar.
         vm.applyManualOrderDiscount(1000, "Rebaja")
-        assertEquals(5000, vm.cartState.value.totalCents)
+        assertEquals(4000, vm.cartState.value.totalCents)
         permiso.complete(true)
         assertTrue(vm.canCompItems.value)
         assertTrue(vm.canApplyDiscount.value)
@@ -953,8 +1129,12 @@ class CheckoutVentaSinRedTest {
         vm.addProduct(producto())
         coEvery { secureStorage.getStaffId() } returns "staff-nuevo"
         coEvery { permissions.hasPermission(any()) } returns false
+        pinDelDescuento(Autorizacion.Cancelada)
         vm.applyManualOrderDiscount(1000, "Rebaja")
-        assertEquals(5000, vm.cartState.value.totalCents)
+        assertEquals(4000, vm.cartState.value.totalCents)
+        // 4d: al cobrar se mira el permiso de la sesión de AHORA: sin él se le pide el PIN al gerente, no se usa el del otro cajero.
+        assertEquals("Descuento sin autorizar", vm.prepareForPayment().exceptionOrNull()?.message)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any(), any()) }
         vm.viewModelScope.cancel()
     }
 
@@ -1121,7 +1301,8 @@ class CheckoutVentaSinRedTest {
         coEvery { permissions.hasPermission("discounts:apply") } returns false
         val resultado = vm.prepareForPayment()
         assertTrue(resultado.isFailure)
-        assertTrue(resultado.exceptionOrNull()?.message.orEmpty().contains("permiso"))
+        // 4d: sin red el PIN del gerente no se puede pedir; con red, se pediría al cobrar.
+        assertEquals(TEXTO_DESCUENTO_SIN_RED, resultado.exceptionOrNull()?.message)
         assertEquals(1000, vm.cartState.value.manualDiscountCents)
         assertEquals("Motivo durable", vm.cartState.value.manualDiscountReason)
         assertEquals(venta.llave, aparato.carritos["venue-1"]?.llave)
@@ -1257,12 +1438,60 @@ class CheckoutVentaSinRedTest {
         vm.viewModelScope.cancel()
     }
 
-    @Test fun `sin el permiso se dice antes de preguntar`() = runTest {
+    // ── Permisos como Square 4d: el cupón sin «Canjear cupones» se pone y lo autoriza un gerente al cobrar ──
+
+    private fun pinDelCupon(resultado: Autorizacion, llaves: MutableList<String>? = null) {
+        coEvery { autorizacion.paraPermiso("venue-1", "coupons:redeem", "coupons:redeem", any(), any(), any()) } coAnswers {
+            llaves?.add(arg<String?>(4).orEmpty())
+            resultado
+        }
+    }
+
+    @Test fun `4d sin canjear cupones el cupon se pone y al cobrar pide el PIN atado a la llave y al importe`() = runTest {
         coEvery { permissions.hasPermission("coupons:redeem") } returns false
+        val llaves = mutableListOf<String>()
+        pinDelCupon(Autorizacion.ConPin("tok-c"), llaves)
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados), any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("45.00")))
         val vm = viewModel()
         vm.addProduct(producto())
-        assertTrue(vm.validateAndApplyCoupon("DESC10").exceptionOrNull()!!.message!!.contains("permiso"))
-        coVerify(exactly = 0) { discountRepository.validateCoupon(any(), any(), any(), any()) }
+        conCupon(vm)
+        assertEquals(4500, vm.cartState.value.totalCents)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+
+        val enviado = enviados.single()
+        assertEquals("DESC10", enviado.couponCode)
+        assertEquals("tok-c", enviado.autorizacionDelDescuento)
+        assertEquals(listOf("descuento-venta:cupon:${enviado.externalId}:m500"), llaves)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d el cupon con permiso propio no pide PIN`() = runTest {
+        val enviados = mutableListOf<TpvCreateOrderWithItemsRequest>()
+        coEvery { orderRepository.createOrderWithItems("venue-1", capture(enviados), any()) } returns
+            Result.success(ordenDelServidor(BigDecimal("45.00")))
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conCupon(vm)
+
+        assertTrue(vm.prepareForPayment().isSuccess)
+
+        assertNull(enviados.single().autorizacionDelDescuento)
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), "coupons:redeem", any(), any(), any(), any()) }
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `4d el cupon que el gerente no autoriza no crea la venta`() = runTest {
+        coEvery { permissions.hasPermission("coupons:redeem") } returns false
+        pinDelCupon(Autorizacion.Cancelada)
+        val vm = viewModel()
+        vm.addProduct(producto())
+        conCupon(vm)
+
+        assertEquals("Cupón sin autorizar", vm.prepareForPayment().exceptionOrNull()?.message)
+        coVerify(exactly = 0) { orderRepository.createOrderWithItems(any(), any(), any()) }
         vm.viewModelScope.cancel()
     }
 

@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -65,9 +66,29 @@ class TableSession @Inject constructor() {
          * nombra la cuenta por ese id (`localOrderId`), no por el real: sin él no se ve el efectivo propio todavía sin subir.
          */
         val localOrderId: String? = null,
+        /** hz:d0449812:D1: las personas que faltan por pagar si el último cobro fue en «Partes iguales»; `null` = ninguna. */
+        val partes: PartesPorCobrar? = null,
     ) {
         val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
     }
+
+    /**
+     * hz:d0449812:D1: una cuenta a media división en «Partes iguales». Antes cada cobro volvía a dividir lo que faltaba entre TODOS:
+     * $300 entre 3 cobraba $100, $66.67, $44.45. Sólo vive en memoria, con la mesa abierta: al salir al plano se empieza de cero.
+     */
+    data class PartesPorCobrar(
+        val faltan: Int,
+        /** Lo cobrado de la cuenta, sin propina, mientras faltan [faltan]. Si el SERVIDOR trae otra cosa, cobró o devolvió alguien más. */
+        val cobrado: BigDecimal,
+        /** El cobro que salió de aquí y todavía no se sabe si entró. */
+        val enCamino: CobroEnCamino? = null,
+    )
+
+    /**
+     * [personas] = por cuántas paga; `null` = salió en otra forma (monto, artículos, completa): si entra, la división se olvida.
+     * [pagosAntes] = sólo con tarjeta: los pagos que la cuenta ya traía al salir.
+     */
+    data class CobroEnCamino(val importe: BigDecimal, val personas: Int?, val pagosAntes: Set<String>? = null)
 
     private val gson = Gson()
 
@@ -115,9 +136,12 @@ class TableSession @Inject constructor() {
         )
     }
 
-    /** Refresca la `version` (CAS) tras una ronda/ack exitosos. */
+    /**
+     * Refresca la `version` (CAS) tras una ronda/ack exitosos. Sólo avanza (hz:80ad6cb1:D2, Codex c-r1 #4): una lectura que salió antes
+     * de una ronda y llega después no regresa la versión que la ronda ya confirmó (la siguiente ronda salía con la vieja: 409 propio).
+     */
     fun updateVersion(version: Int) {
-        _active.value = _active.value?.copy(version = version)
+        _active.update { a -> a?.takeIf { version > it.version }?.copy(version = version) ?: a }
     }
 
     /**
@@ -129,9 +153,25 @@ class TableSession @Inject constructor() {
         _active.value = _active.value?.copy(total = total)
     }
 
+    /** hz:d0449812:D1: como [updateTotal], no arranca otra sesión. */
+    fun updatePartes(partes: PartesPorCobrar?) {
+        _active.update { it?.copy(partes = partes) }
+    }
+
     fun clear() {
         _epoch.incrementAndGet()
         _active.value = null
+    }
+
+    /**
+     * hz:1fe59a0f:D2: la MISMA cuenta está en otra mesa según el SERVIDOR (p. ej. rechazó un «Mover mesa» encolado). Como
+     * refrescar la versión, no sube la [epoch]: no es otra cuenta y no debe tumbar un cobro en vuelo. Sólo si la sesión sigue
+     * siendo esa cuenta en [deMesa]; `true` si la cambió.
+     */
+    fun cambiarDeMesa(orderId: String, deMesa: String, aMesa: String, tableNumber: String?, areaName: String?): Boolean {
+        val session = _active.value ?: return false
+        if (session.orderId != orderId || session.tableId != deMesa) return false
+        return _active.compareAndSet(session, session.copy(tableId = aMesa, tableNumber = tableNumber, areaName = areaName))
     }
 
     /**
@@ -167,8 +207,10 @@ class TableSession @Inject constructor() {
      *   mesa abierta es un bug del caller (Task 7), no un estado válido a
      *   tolerar en silencio.
      */
-    fun buildAddItemsPayload(items: List<AddOrderItemRequest>): JsonObject {
-        val session = checkNotNull(current()) { "buildAddItemsPayload() sin sesión de mesa activa" }
+    fun buildAddItemsPayload(
+        items: List<AddOrderItemRequest>,
+        session: Active = checkNotNull(current()) { "buildAddItemsPayload() sin sesión de mesa activa" },
+    ): JsonObject {
         return JsonObject().apply {
             if (session.isProvisional) {
                 addProperty("localOrderId", session.orderId)

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.PaymentQueueStateManager
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
@@ -32,8 +33,9 @@ import timber.log.Timber
  *   PaymentSyncScheduler.runNow() right after a payment gets queued
  * - Claims a batch of pending payments from Room database (claimBatch — F-8)
  * - Attempts each payment EXACTLY ONCE per run — no loop, no delay() inside the
- *   worker (F-9). WorkManager owns the retry cadence: the 15-min periodic run,
- *   plus the NetworkType.CONNECTED constraint firing when connectivity returns.
+ *   worker (F-9). WHEN a sale may go again lives in ITS row (`proximo_intento_en`, hz:ee73fffa:D1): a run only
+ *   claims the sales whose time has come, whoever asked for the run. The connection heartbeat asks for a run
+ *   when one is due; the 15-min periodic run is the fallback.
  * - Updates queue status: SUCCESS, or back to PENDING/FAILED
  * - Continues to run even when app is closed (background worker)
  *
@@ -49,10 +51,10 @@ import timber.log.Timber
  * 3. Worker claims a batch from PaymentQueueRepository (claimBatch — F-8, other workers can't take the same rows)
  * 4. Worker attempts each payment ONCE: SubirVentaGuardadaUseCase para ventas con pedido, RecordPaymentUseCase para las demás
  * 5. On success → markSynced() and continue to next payment
- * 6. On a TRANSIENT failure → release() with incremented retry count (returns the row to
- *    PENDING, clears the claim, so the NEXT trigger picks it up)
- * 7. After MAX_RETRY_ATTEMPTS (10) transient attempts SPENT ACROSS SEPARATE RUNS → Status
- *    becomes FAILED (manual review needed). Sólo cuentan los intentos que el SERVIDOR contestó
+ * 6. On a TRANSIENT failure → release() with incremented retry count and the time it may go again (returns the
+ *    row to PENDING, clears the claim)
+ * 7. After MAX_RETRY_ATTEMPTS (10) transient attempts, each one after ITS pause (30 s, 1, 2, 4, 5… min: ≈ 32 min in all, no matter
+ *    how many other sales ask for runs meanwhile) → Status becomes FAILED (manual review needed). Sólo cuentan los intentos que el SERVIDOR contestó
  *    (encargo 29ef3d, [nadieContesto]): un plazo vencido o no poder conectar no gasta intento durante
  *    [VENTANA_SIN_CONTAR_MS] (24 h) desde la venta, así que un corte del servidor no manda una venta a FAILED. Al volver el
  *    servidor, la pasada de reconexión ([PaymentSyncScheduler.alVolverElServidor]) revive las FAILED
@@ -167,6 +169,31 @@ class PaymentSyncWorker @AssistedInject constructor(
         sinRespuesta: Boolean,
     ): Boolean = sinRespuesta && System.currentTimeMillis() - payment.createdAt < VENTANA_SIN_CONTAR_MS
 
+    /**
+     * hz:1c2e2347:D6: la pasada que pide el aviso de conexión tras un corte corto de una caja. Manda aperturas, el efectivo de Mesas
+     * (aparta el cierre) y cierres, en el orden de la pasada normal, y nada más: no reclama ventas ni devoluciones, así que no le cuenta
+     * un intento a ninguna (Codex r3–r7 y Astra r6). Si el cierre espera una venta de su caja, la sube la pasada normal, como antes.
+     * Corre con su propio nombre ([com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.CAJA_WORK_NAME]) y puede ir a la par de una
+     * normal: la caja se reclama por fila y Mesas va con su candado, como dos pasadas normales.
+     */
+    private suspend fun pasadaSoloDeCaja(): Result = try {
+        Timber.d("💾 [Payment Sync] Pasada sólo de caja tras un corte")
+        var progreso = shiftRepository?.sincronizarAperturasLocales() ?: 0
+        val mesas = tableSyncCoordinator.replayCurrentVenueBatch()
+        progreso += shiftRepository?.sincronizarCierresLocales() ?: 0
+        // Codex r8 #2: si avanzó y quedan (la apertura B esperaba el cierre A, o Mesas llenó su lote), otra pasada sólo de caja,
+        // con la misma regla que la pasada normal.
+        if ((mesas.resolved > 0 && mesas.moreAfterLimit) || (progreso > 0 && shiftRepository?.haySesionesPorReproducir() == true)) {
+            com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.encolarPasadaDeCaja(applicationContext)
+        }
+        Result.success()
+    } catch (e: CancellationException) {
+        throw e // la caja se suelta sola en ShiftRepository (00cb6685, 393be14a); aquí no se reclamó nada más
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Payment Sync] La pasada sólo de caja falló; la sube la siguiente pasada")
+        Result.success()
+    }
+
     /** La sesión de la terminal (su refresh token, que renovar no cambia); null si no hay o no se pudo leer. */
     private fun sesionDeLaTerminal(): String? = runCatching { secureStorage?.getRefreshToken() }.getOrNull()
 
@@ -213,6 +240,7 @@ class PaymentSyncWorker @AssistedInject constructor(
         // (WorkManager lo detiene porque la red «validada» parpadeó al reconectar, o una
         // excepción lo tumba), se sueltan aquí; antes esperaban STALE_CLAIM_MS (15 min).
         var sinTerminar: List<com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment> = emptyList()
+        if (inputData.getBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.SOLO_CAJA, false)) return pasadaSoloDeCaja()
         return try {
             Timber.d("💾 [Payment Sync] Worker started")
 
@@ -221,6 +249,7 @@ class PaymentSyncWorker @AssistedInject constructor(
             // sin ellas y esperaban el periódico de 15 min. Un fallo aquí no detiene la pasada: lo pendiente sube igual.
             if (inputData.getBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.REVIVIR_FALLIDAS, false)) {
                 try {
+                    paymentQueueRepository.adelantarCitas() // hz:ee73fffa:D1: volvió el SERVIDOR, las pendientes tampoco esperan su hora
                     val revividas = paymentQueueRepository.resetAllFailed()
                     if (revividas > 0) Timber.i("💳 [Payment Sync] Volvió el servidor: $revividas ventas FAILED vuelven a la fila")
                 } catch (e: CancellationException) {
@@ -230,9 +259,11 @@ class PaymentSyncWorker @AssistedInject constructor(
                 }
             }
 
-            var sessionProgress = shiftRepository?.sincronizarAperturasLocales() ?: 0
-            val tableProgress = tableSyncCoordinator.replayCurrentVenueBatch()
-            shiftRepository?.consultarCriptosPendientes()
+            // hz:ee73fffa:D1: la pasada que pide el aviso de conexión cuando una venta ya puede subir: sólo ventas y el cierre que las espera.
+            val soloVentas = inputData.getBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.SOLO_VENTAS, false)
+            var sessionProgress = if (soloVentas) 0 else shiftRepository?.sincronizarAperturasLocales() ?: 0
+            val tableProgress = if (soloVentas) null else tableSyncCoordinator.replayCurrentVenueBatch()
+            if (!soloVentas) shiftRepository?.consultarCriptosPendientes()
             var paymentProgress = 0
 
             // Reclamar la tanda: otro worker corriendo en paralelo NO puede tomar estas filas.
@@ -278,15 +309,20 @@ class PaymentSyncWorker @AssistedInject constructor(
 
             // 💸 Los reembolsos van DESPUÉS de los cobros: un reembolso apunta al pago original
             // por su id de servidor, así que primero tiene que existir el pago allá.
-            drainRefunds()
-            sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
+            if (!soloVentas) drainRefunds()
+            // La de ventas también los mira si alguna sólo pasó a revisión: ésa ya no detiene su cierre (Codex r2 #2).
+            if (!soloVentas || batch.isNotEmpty()) sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
             // 📸 Las fotos de comprobante van al final de todo (también después de los cierres de caja): cuelgan de un pago que
             // ya tiene que existir en el servidor, y una subida lenta a Firebase no debe retrasar el dinero.
-            val moreProofs = drainProofOfSale()
-            if ((tableProgress.resolved > 0 && tableProgress.moreAfterLimit) ||
+            val moreProofs = !soloVentas && drainProofOfSale()
+            // También si sólo subieron ventas: el cierre que las esperaba pudo recibir un 503 y detiene a la caja siguiente (Codex r3 #1).
+            val quedanCajas = (sessionProgress > 0 || paymentProgress > 0) && shiftRepository?.haySesionesPorReproducir() == true
+            if (soloVentas) {
+                // Sigue siendo sólo de ventas y caja (Codex r1 #5): las ventas que queden las pide la siguiente respuesta del SERVIDOR (30 s).
+                if (quedanCajas) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.encolarPasadaDeCaja(applicationContext)
+            } else if ((tableProgress != null && tableProgress.resolved > 0 && tableProgress.moreAfterLimit) ||
                 (paymentProgress > 0 && batch.size == MAX_PAYMENTS_PER_RUN && paymentQueueRepository.getPendingCount() > 0) ||
-                (sessionProgress > 0 && shiftRepository?.haySesionesPorReproducir() == true) ||
-                moreProofs) {
+                quedanCajas || moreProofs) {
                 com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.continuarDespuesDeEstaPasada(applicationContext)
             }
 
@@ -352,7 +388,8 @@ class PaymentSyncWorker @AssistedInject constructor(
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             filas.forEachIndexed { i, payment ->
                 val intentos = if (contarIntentoDeLaPrimera && i == 0) payment.retryCount + 1 else payment.retryCount
-                releaseClaim(payment, intentos, "La sincronización se detuvo antes de terminar; se reintenta")
+                releaseClaim(payment, intentos, "La sincronización se detuvo antes de terminar; se reintenta",
+                    esperaMs = if (intentos > payment.retryCount) PendingPaymentEntity.pausaMs(intentos) else 0)
             }
         }
     }
@@ -386,7 +423,9 @@ class PaymentSyncWorker @AssistedInject constructor(
                     .reference(payment.toPaymentContext(), payment.referenceNumber)
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (waiting: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException) {
-                releaseClaim(payment, payment.retryCount, waiting.message ?: "La venta espera su caja.")
+                // La que espera su apertura ni se reclama; aquí llega la que no es de esta sesión o contradice su caja (hz:ee73fffa:D1).
+                // Pausa corta: al volver a entrar, sube en ≤ 1 min; mientras tanto no llama al SERVIDOR (Codex r1 #2).
+                releaseClaim(payment, payment.retryCount, waiting.message ?: "La venta espera su caja.", PendingPaymentEntity.PAUSA_INICIAL_MS)
                 return false
               }
         }
@@ -417,7 +456,8 @@ class PaymentSyncWorker @AssistedInject constructor(
             is SyncOutcome.Retryable -> {
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
                 if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
-                    releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento")
+                    releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento",
+                        PendingPaymentEntity.PAUSA_INICIAL_MS)
                 } else {
                     releaseClaim(payment, payment.retryCount + 1, "No se pudo subir la venta guardada; se reintenta")
                 }
@@ -542,8 +582,11 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // una pasada; contándolas, a las 10 una venta en efectivo quedaba FAILED y ya no subía sola. Sólo una
                 // respuesta real (500, 429, 401…) acerca la fila a revisión.
                 val sinRespuesta = !huboRespuestaAntes && nadieContesto(result.exceptionOrNull())
-                val intentos = if (noGastaIntento(payment, sinRespuesta)) payment.retryCount else payment.retryCount + 1
-                releaseClaim(payment, retryCount = intentos, error = transientError)
+                if (noGastaIntento(payment, sinRespuesta)) {
+                    releaseClaim(payment, payment.retryCount, transientError, PendingPaymentEntity.PAUSA_INICIAL_MS)
+                } else {
+                    releaseClaim(payment, payment.retryCount + 1, transientError)
+                }
                 false
             }
         }
@@ -652,23 +695,27 @@ class PaymentSyncWorker @AssistedInject constructor(
         payment: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment,
         retryCount: Int,
         error: String,
+        /** Su cita (hz:ee73fffa:D1): cuánto falta para que vuelva a subir. Por defecto, la pausa de un intento que contó. */
+        esperaMs: Long = PendingPaymentEntity.pausaMs(retryCount),
     ) {
         val affected = paymentQueueRepository.release(
             queueId = payment.queueId,
             token = payment.claimToken.orEmpty(),
             retryCount = retryCount,
             error = error,
+            esperaMs = esperaMs,
         )
         // Encargo 29ef3d: cuántos intentos lleva la venta al soltarla; sólo si el CAS sí la escribió (Codex r1).
         if (affected == 1) {
-            val tope = com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity.MAX_RETRY_ATTEMPTS
+            val tope = PendingPaymentEntity.MAX_RETRY_ATTEMPTS
             Timber.i(
-                "🔁 [Payment Sync] %s | ref=%s | intentos=%d/%d (antes %d) | %s",
+                "🔁 [Payment Sync] %s | ref=%s | intentos=%d/%d (antes %d) | vuelve en %d s | %s",
                 if (retryCount >= tope) "Pasa a revisión (FAILED)" else "Vuelve a la fila (PENDING)",
                 payment.referenceNumber,
                 retryCount,
                 tope,
                 payment.retryCount,
+                esperaMs / 1000,
                 error,
             )
         }

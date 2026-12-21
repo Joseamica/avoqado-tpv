@@ -26,6 +26,8 @@ data class QuarantineItem(
     val resolutionHint: String,
     val message: String?,
     val createdAt: Long,
+    /** De qué mesa y productos era; sólo las rondas la traen. */
+    val descripcion: String? = null,
 )
 
 data class QuarantineUiState(
@@ -160,6 +162,7 @@ class QuarantineViewModel @Inject constructor(
         resolutionHint = resolutionHintFor(errorCode, type),
         message = describirMotivo(type, message),
         createdAt = createdAt,
+        descripcion = descripcion,
     )
 }
 
@@ -202,6 +205,8 @@ fun labelFor(type: String): String = when (type) {
  * `UNKNOWN_INTENT_TYPE`. `VERSION_CONFLICT`/`INTENT_IN_PROGRESS` NUNCA
  * llegan aquí — son `RETRY`, no `REJECTED` (ver KDoc de la clase).
  */
+private const val RONDA_RECHAZADA = "Estos productos no entraron a la cuenta. Si el cliente los sigue esperando, vuelve a capturarlos en su mesa."
+
 /** Prefijo con que el SERVIDOR rechaza un «Liberar mesa» con saldo (`table.tpv.service.ts`); ANDROID lo traduce igual. */
 private const val RECHAZO_MESA_CON_SALDO = "Cannot clear table with unpaid order"
 
@@ -232,10 +237,13 @@ fun resolutionHintFor(errorCode: String?, type: String): String = when (errorCod
     "STALE_DEVICE_SEQUENCE" -> "El servidor no aceptó la numeración de esta terminal (¿se reinstaló la app?). No se aplicó: revisa la cuenta antes de repetir."
     "ACTOR_MISMATCH" -> "La cuenta cambió de dueño antes de sincronizar. Revisa quién la atiende ahora."
     "PERMISSION_DENIED" -> "Tu usuario no tiene permiso para esta acción — pide a un gerente que la haga."
-    "ORDER_NOT_FOUND" -> "La cuenta ya no existe (probablemente ya se cerró). No requiere ninguna acción."
+    "ORDER_NOT_FOUND" ->
+        // hz:403fe421:D6: el cliente sigue esperando esos productos; «no requiere ninguna acción» los dejaba sin pedir.
+        if (type == SyncIntentTypes.ADD_ITEMS) RONDA_RECHAZADA
+        else "La cuenta ya no existe (probablemente ya se cerró). No requiere ninguna acción."
     "ITEMS_NOT_RESOLVED" -> "No se pudieron ubicar todos los productos al dividir la cuenta. Revisa el cheque dividido a mano."
     "INVALID_PAYLOAD" -> "Faltó información para completar la acción. Repítela desde la terminal."
-    "FEATURE_LOCKED" -> "El plan de este local no tiene esta función activa. Contacta a administración."
+    "FEATURE_LOCKED" -> "El plan de esta sucursal no tiene esta función activa. Contacta a administración."
     "OUTCOME_UNKNOWN" -> "El servidor no confirmó si se aplicó. Revisa la cuenta y la caja antes de repetir la acción."
     "UNKNOWN_INTENT_TYPE" -> "Esta versión de la app no reconoce esta acción. Actualiza la terminal."
     else -> if (type == SyncIntentTypes.PAY_CASH) {
@@ -246,6 +254,8 @@ fun resolutionHintFor(errorCode: String?, type: String): String = when (errorCod
         // D49: el SERVIDOR no libera la mesa si tiene OTRA cuenta abierta. Sin «cobra lo que falta» (Codex r1 #7): la mesa pudo quedar
         // con la cuenta del siguiente cliente.
         "La cuenta todavía tenía saldo cuando llegó. Si ya se cobró y la mesa no tiene otra cuenta abierta, se libera sola: márcala como resuelta."
+    } else if (type == SyncIntentTypes.ADD_ITEMS) {
+        RONDA_RECHAZADA
     } else {
         "El servidor rechazó esta acción. Revísala y repítela a mano si sigue aplicando."
     }

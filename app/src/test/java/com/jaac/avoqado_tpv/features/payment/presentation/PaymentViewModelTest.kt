@@ -5025,7 +5025,7 @@ class PaymentViewModelTest {
             every { pendientes() } returns emptyList()
         }
         return com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel(
-            vigia, folios, permisos, storage, cola, paymentStateHolder, libreta, saldo, mockk(relaxed = true),
+            vigia, folios, permisos, storage, cola, paymentStateHolder, libreta, saldo, mockk(relaxed = true), mockk(relaxed = true),
         )
     }
 
@@ -5098,6 +5098,35 @@ class PaymentViewModelTest {
 
         coVerify(timeout = 2000, exactly = 1) { coordinador.updateOrderMerchant(any(), any(), any()) } // sí llegó al candado
         verify(exactly = 1) { despues.alConfirmarse(folioP4) }
+    }
+
+    /**
+     * hz:59bd10f3:D2 (Codex r1 #2): el recibo ya ofrece «Continuar pagando $X» desde que el banco aprueba. Si el mesero lo toca con
+     * el registro en vuelo y luego el registro falla, el cobro entra a la cola en ese momento (no hasta la recuperación de la libreta,
+     * cada 15 min, con la mesa sin poder cobrar lo que falta).
+     */
+    @Test
+    fun `D2 salir del exito a media espera y que el registro falle igual deja el cobro en la cola`() = runTest(testDispatcher) {
+        val compuerta = CompletableDeferred<Unit>()
+        coEvery {
+            mockRecordPaymentUseCase(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
+        } coAnswers { compuerta.await(); Result.failure(java.io.IOException("timeout")) }
+        coEvery { mockPaymentQueueRepository.enqueue(any()) } returns Result.success(Unit)
+        val viewModel = createViewModel()
+        seedAuthenticatedSession(viewModel)
+        sembrarLlaveDelIntento(viewModel)
+        forzarEstado(viewModel, PaymentState.Success(authCode = "A1", amount = "85.00"))
+        invokeHandlePaymentSuccess(viewModel) // el POST se queda esperando
+        testDispatcher.scheduler.advanceUntilIdle()
+        paymentStateHolder.setCharging(true)
+
+        viewModel.viewModelScope.cancel()
+        PaymentViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(viewModel)
+        compuerta.complete(Unit) // el registro falla
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        coVerify(timeout = 2000, exactly = 1) { mockPaymentQueueRepository.enqueue(any()) }
+        assertThat(paymentStateHolder.isCharging()).isFalse() // y la terminal queda libre cuando ya está en la cola
     }
 
     @Test

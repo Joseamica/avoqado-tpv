@@ -16,6 +16,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.UUID
 import javax.inject.Inject
@@ -76,6 +77,8 @@ class SyncOutbox @Inject constructor(
     private val secureStorage: SecureStorage,
     private val shiftRepository: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository,
     private val shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate? = null,
+    /** hz:80ad6cb1:D2 (paso C): [enqueue] cuenta su escritura y [persistTerminalAck] marca lo que sale ([RelojDeLaCola]). */
+    val reloj: RelojDeLaCola = RelojDeLaCola(),
 ) {
     private val replayMutex = Mutex()
     private val gson = Gson()
@@ -85,9 +88,9 @@ class SyncOutbox @Inject constructor(
      * KDoc de la clase. `"UNKNOWN-DEVICE"` solo puede ocurrir si Mesas se usa
      * antes de que la terminal se active (no debería pasar: abrir/operar una mesa
      * ya requiere sesión de venue), pero un fallback explícito es preferible a un
-     * NPE en medio de una ronda.
+     * NPE en medio de una ronda. hz:80ad6cb1:D2 (Codex c-r4 #5): es la que el SERVIDOR guarda como el aparato de una ronda tardía.
      */
-    private val deviceId: String
+    val deviceId: String
         get() = secureStorage.getSerialNumber() ?: "UNKNOWN-DEVICE"
 
     /**
@@ -125,17 +128,27 @@ class SyncOutbox @Inject constructor(
             type = type,
             payloadJson = gson.toJson(payload),
         )
-        val seq = withContext(NonCancellable + Dispatchers.IO) {
-            if (type == SyncIntentTypes.PAY_CASH) {
-                shiftRepository.guardarNuevaObligacionDeCaja(venueId) { belonging ->
-                    dao.insertWithSeq(entity.copy(shiftMembership = belonging.kind, localShiftSessionId = belonging.localSessionId,
-                        cashDrawerSessionId = belonging.cashDrawerSessionId))
-                }
-            } else dao.insertWithSeq(entity)
+        // hz:80ad6cb1:D2 (paso C, Codex c-r3 #1): quien va a cobrar espera a que termine esta escritura antes de revisar la cola.
+        val seq = reloj.escribiendo(cuentasDe(payload)) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (type == SyncIntentTypes.PAY_CASH) {
+                    shiftRepository.guardarNuevaObligacionDeCaja(venueId) { belonging ->
+                        dao.insertWithSeq(entity.copy(shiftMembership = belonging.kind, localShiftSessionId = belonging.localSessionId,
+                            cashDrawerSessionId = belonging.cashDrawerSessionId))
+                    }
+                } else dao.insertWithSeq(entity)
+            }
         }
         Timber.i("📥 [Tables] Encolado %s seq=%d id=%s venue=%s", type, seq, id, venueId)
         return id
     }
+
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención (`orderId`/`localOrderId`); `null` si ninguna. */
+    private fun cuentasDe(payload: JsonObject): Set<String>? =
+        listOf("orderId", "localOrderId")
+            .mapNotNull { campo -> payload.get(campo)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank) }
+            .toSet()
+            .ifEmpty { null }
 
     /**
      * Descarta un intent PENDING que [enqueue] escribió por adelantado
@@ -154,6 +167,29 @@ class SyncOutbox @Inject constructor(
             dao.discardPending(id)
         }
     }
+
+    /**
+     * hz:403fe421:D6: el SERVIDOR rechazó por el camino directo lo que [enqueue] guardó antes: queda REJECTED, a la vista. Espera a la
+     * pasada en curso de la cola, que pudo mandarlo al mismo tiempo. Devuelve cómo quedó la fila: ACKED si ahí sí entró, PENDING si no se
+     * pudo guardar el rechazo (la cola lo vuelve a preguntar con la misma llave) o si la cola lleva [ESPERA_DE_LA_COLA_MS] subiendo lo de otras
+     * mesas: el mesero no espera a que acabe (Codex r6 #8).
+     */
+    suspend fun rechazar(venueId: String, id: String, errorCode: String?, message: String?): String? =
+        // Si otra pasada ya la dejó resuelta, no hay a quién esperar (Codex r8 #8).
+        dao.leer(venueId, id)?.status?.takeIf { it != SyncIntentEntity.STATUS_PENDING } ?: withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) {
+            replayMutex.withLock {
+                applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
+                dao.leer(venueId, id)?.status
+            }
+        } ?: dao.leer(venueId, id)?.status ?: SyncIntentEntity.STATUS_PENDING
+
+    /**
+     * [reproducirYResolver] para lo que tiene a alguien esperando enfrente: a lo más [ESPERA_DE_LA_COLA_MS] mientras sube lo de otras
+     * mesas (Codex r7 #8). Al vencer manda la fila: lo que esta pasada o la de otro ya guardó cuenta; si sigue en espera, sube sola.
+     */
+    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent =
+        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId) }
+            ?: decidir(venueId, intentId, VigiaDelIntent(intentId), replayFallo = false)
 
     /**
      * Aplica el ack del server a un intent.
@@ -224,6 +260,8 @@ class SyncOutbox @Inject constructor(
         intentId: String, status: String, errorCode: String?, message: String?, resultJson: String?,
         vigia: VigiaDelIntent? = null,
     ): Guardado = try {
+        // hz:80ad6cb1:D2 (paso C): la marca va ANTES del acuse: quien vea la fila ya confirmada ya ve su marca.
+        reloj.alSalir(intentId)
         if (dao.resolve(intentId, status, errorCode, message, resultJson) == 1) Guardado.SI else Guardado.YA_NO_ESTABA
     } catch (e: CancellationException) {
         throw e
@@ -435,6 +473,7 @@ class SyncOutbox @Inject constructor(
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (error: Exception) {
                 Timber.w(error, "⚠️ [Tables] Replay interrumpido — conserva el prefijo (venue=%s)", venueId)
+                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error) // hz:1c2e2347:D6 (Codex r4 #2): el efectivo de Mesas también aparta el cierre de caja
                 return ReplayProgress(resolved, false)
             } ?: return ReplayProgress(resolved, false)
 
@@ -551,11 +590,13 @@ class SyncOutbox @Inject constructor(
         val errorCode: String?,
         val message: String?,
         val createdAt: Long,
+        /** Qué era, para quien lo lee («Mesa 5 · 2 × Café»): ver [DESCRIPCION_LOCAL]. */
+        val descripcion: String? = null,
     )
 
     suspend fun rejectedIntents(venueId: String): List<RejectedIntent> =
         dao.rejectedForVenue(venueId).map {
-            RejectedIntent(id = it.id, type = it.type, errorCode = it.errorCode, message = it.message, createdAt = it.createdAt)
+            RejectedIntent(id = it.id, type = it.type, errorCode = it.errorCode, message = it.message, createdAt = it.createdAt, descripcion = it.descripcion())
         }
 
     /**
@@ -565,9 +606,18 @@ class SyncOutbox @Inject constructor(
     suspend fun vivasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.vivasQueMencionan(venueId, cuenta) }
 
+    /** hz:403fe421:D5: todo lo que falta subir de [venueId], en orden. */
+    suspend fun porSubir(venueId: String): List<SyncIntentEntity> = withContext(Dispatchers.IO) { dao.pendingForVenue(venueId) }
+
+    /** hz:403fe421:D5: ver [SyncIntentDao.aperturasConfirmadas]. */
+    suspend fun aperturasConfirmadas(venueId: String): Int = withContext(Dispatchers.IO) { dao.aperturasConfirmadas(venueId) }
+
     /** D86: las aperturas ya confirmadas que mencionan [cuenta] (para promover una sesión cuyo ACK llegó por otro camino). */
     suspend fun aperturasConfirmadasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.aperturasConfirmadasQueMencionan(venueId, cuenta) }
+
+    /** hz:80ad6cb1:D2: una fila de la cola de [venueId] como está ahora (`null` si ya no existe). */
+    suspend fun leer(venueId: String, id: String): SyncIntentEntity? = withContext(Dispatchers.IO) { dao.leer(venueId, id) }
 
     /** D86 (Codex r7): un aviso por cada escritura de la cola de [venueId] (ver [SyncIntentDao.observarCambios]). */
     fun observarCambios(venueId: String): kotlinx.coroutines.flow.Flow<Int> = dao.observarCambios(venueId)
@@ -584,26 +634,35 @@ class SyncOutbox @Inject constructor(
         withContext(Dispatchers.IO) { dao.confirmadasConCuentaAparte(venueId, orderId) }
 
     /** El mesero/gerente descartó un rechazo tras resolverlo a mano. */
-    suspend fun dismissRejected(venueId: String, id: String) {
-        dao.dismiss(id, venueId)
-    }
+    /** `false` si no había un rechazo [id] que quitar. */
+    suspend fun dismissRejected(venueId: String, id: String): Boolean = dao.dismiss(id, venueId) > 0
 
     private fun SyncIntentEntity.toWire(): SyncIntentInput = SyncIntentInput(
         id = id,
         seq = seq,
         type = type,
-        payload = gson.fromJson(payloadJson, JsonObject::class.java),
+        payload = gson.fromJson(payloadJson, JsonObject::class.java).apply { remove(DESCRIPCION_LOCAL) },
         createdAtLocal = createdAt,
     )
 
-    private companion object {
-        const val BATCH_SIZE = 50
+    private fun SyncIntentEntity.descripcion(): String? = try {
+        gson.fromJson(payloadJson, JsonObject::class.java)?.get(DESCRIPCION_LOCAL)?.asString
+    } catch (e: RuntimeException) {
+        null // un payload ilegible no debe esconder los demás rechazos
+    }
+
+    companion object {
+        private const val BATCH_SIZE = 50
+        const val ESPERA_DE_LA_COLA_MS = 10_000L
+
+        /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
+        const val DESCRIPCION_LOCAL = "descripcionLocal"
 
         /**
          * NO vive en [SyncIntentEntity] porque `RETRY` nunca se persiste — no es
          * un valor válido de la columna `status`, solo un status transitorio del
          * wire (`SyncIntentAck.status`).
          */
-        const val STATUS_RETRY = "RETRY"
+        private const val STATUS_RETRY = "RETRY"
     }
 }

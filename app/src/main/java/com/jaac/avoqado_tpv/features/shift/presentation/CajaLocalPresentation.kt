@@ -35,6 +35,18 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         evidence.getAsJsonObject("operation")?.get("countApplied")?.takeUnless { it.isJsonNull }?.asBoolean == false ||
             evidence.getAsJsonObject("reconciliation")?.get("outcome")?.asString?.startsWith("IGNORED_") == true
     }.getOrDefault(false)
+    /** Permisos 4d-3: el cierre se guardó con el PIN de un gerente (va dentro del cierre local). */
+    private val cierreConPin: Boolean get() = runCatching {
+        JsonParser.parseString(session.closeRequestJson).asJsonObject.has("autorizacionDelCierre")
+    }.getOrDefault(false)
+    /** Sólo el nombre que devolvió el SERVIDOR al confirmar; nunca uno local. */
+    private val autorizo: String? get() = deLaOperacion("autorizadoPor")
+    /** Codex código r1 #7: quién contó, también sólo del SERVIDOR. */
+    private val conto: String? get() = deLaOperacion("contadoPor")
+    private fun deLaOperacion(campo: String): String? = runCatching {
+        JsonParser.parseString(session.closeEvidenceJson).asJsonObject.getAsJsonObject("operation")
+            ?.get(campo)?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
+    }.getOrNull()
     val notice: String? get() = when {
         !hasLocalClose && session.localStatus == "CLOSED" -> session.lastError ?: "Esta caja se cerró en otro aparato."
         session.closeStatus == "REVIEW" || session.openingStatus == "REVIEW" -> session.lastError ?: "Hay cambios pendientes de revisar."
@@ -63,6 +75,14 @@ data class CajaLocalPresentation(val session: LocalShiftSessionEntity, val summa
         when (session.cashReconciliationAction) {
             "COUNTED" -> add(summary.countedCash?.let { "Conteo capturado: ${money(it)}" } ?: "Conteo no disponible")
             "SKIPPED" -> add("Cierre sin conteo")
+        }
+        if (hasLocalClose && cierreConPin) {
+            conto?.let { add("Contó: $it") }
+            add(when {
+                autorizo != null -> "Autorizó: $autorizo"
+                session.closeStatus == "REVIEW" -> "Autorización: el cierre quedó en revisión"
+                else -> "Autorización por confirmar"
+            })
         }
         add("Ventas, efectivo esperado y diferencia: no disponibles aquí")
     }
@@ -102,6 +122,8 @@ data class LocalCajaReview(
     val cashEligible: Set<Long> = emptySet(),
     /** hz:876d904b:D1 · Llave del reembolso → lo que lee la cajera cuando el SERVIDOR lo rechazó para siempre. */
     val refundRejections: Map<String, String> = emptyMap(),
+    /** hz:876d904b:D2 · ¿Quien mira puede soltar del cierre un reembolso rechazado? (`tpv-shifts:close`, Codex r1 #5). */
+    val puedeLiberarReembolsos: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
 )

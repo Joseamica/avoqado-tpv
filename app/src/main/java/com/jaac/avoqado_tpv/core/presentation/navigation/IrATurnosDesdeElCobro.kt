@@ -29,8 +29,10 @@ internal fun NavController.irATurnosDesdeElCobro(rutaDelCobro: String, argumento
         }
         return
     }
-    // Se copian ANTES de navegar: la entrada vieja sale de la pila en el primer `navigate`.
-    val copia = CLAVES_DE_COBRO.filter { argumentos.contains(it) }.associateWith { argumentos.get<Any?>(it) }
+    // Se copian ANTES de navegar: la entrada vieja sale de la pila en el primer `navigate`. hz:80ad6cb1:D2 (Codex c-r10 #1): también
+    // la marca «"Método de Pago" ya se mostró»: la entrada nueva es la MISMA venta (su propina ya salió), no un primer intento desde Mesas.
+    val copia = (CLAVES_DE_COBRO + CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA)
+        .filter { argumentos.contains(it) }.associateWith { argumentos.get<Any?>(it) }
     navigate(rutaDelCobro) { popUpTo(rutaDelCobro) { inclusive = true } }
     val nueva = checkNotNull(currentBackStackEntry).savedStateHandle
     copia.forEach { (clave, valor) -> nueva[clave] = valor }

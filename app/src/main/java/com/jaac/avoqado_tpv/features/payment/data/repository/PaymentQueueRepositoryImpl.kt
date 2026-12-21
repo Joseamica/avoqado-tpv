@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.payment.domain.model.SyncStatus
 import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository
+import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -37,8 +38,21 @@ import javax.inject.Inject
  * ```
  */
 class PaymentQueueRepositoryImpl @Inject constructor(
-    private val pendingPaymentDao: PendingPaymentDao
+    private val pendingPaymentDao: PendingPaymentDao,
+    /**
+     * hz:80ad6cb1:D2 (paso C): el mismo reloj que la cola de Mesas. El efectivo de la pantalla de tarjeta (respaldo o «Método de Pago»)
+     * de una mesa entra aquí: su escritura se cuenta (la tarjeta de Mesas espera a que termine) y lo que sale se marca (el renglón
+     * «Efectivo por confirmar» lo cuenta).
+     */
+    private val reloj: RelojDeLaCola = RelojDeLaCola(),
 ) : PaymentQueueRepository {
+
+    /** El reloj de las citas (hz:ee73fffa:D1): el MISMO al reclamar y al soltar. Sólo las pruebas lo cambian. */
+    @androidx.annotation.VisibleForTesting
+    internal var ahora: () -> Long = System::currentTimeMillis
+
+    /** La fila [queueId] sale de la cola: la marca va ANTES de escribirlo. */
+    private fun marcarSalida(queueId: Long) = reloj.alSalir(RelojDeLaCola.idDePago(queueId))
 
     override suspend fun enqueue(payment: QueuedPayment): Result<Unit> = withContext(Dispatchers.IO) {
         try {
@@ -61,8 +75,10 @@ class PaymentQueueRepositoryImpl @Inject constructor(
             // duplicados que sigue (findByReference, cuando hay choque de índice) es una
             // LECTURA sobre una fila que, de existir, ya quedó a salvo por un intento
             // anterior — no protege dinero nuevo y no necesita el escudo.
-            val id = withContext(NonCancellable + Dispatchers.IO) {
-                pendingPaymentDao.insert(entity)
+            val id = reloj.escribiendo(entity.orderId?.takeIf(String::isNotBlank)?.let(::setOf)) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    pendingPaymentDao.insert(entity)
+                }
             }
 
             if (id > 0) {
@@ -129,13 +145,13 @@ class PaymentQueueRepositoryImpl @Inject constructor(
                 // en vez del falso "EN COLA".
                 Timber.e(
                     "❌ [Payment Queue] Encolado BLOQUEADO por fila previa (%s) | ref=%s venue=%s",
-                    existing?.syncStatus ?: "de otro venue/pago",
+                    existing?.syncStatus ?: "de otra sucursal o pago",
                     payment.referenceNumber,
                     payment.venueId,
                 )
                 Result.failure(
                     IllegalStateException(
-                        "El pago no pudo encolarse: ya existe una fila ${existing?.syncStatus ?: "de otro venue/pago"} " +
+                        "El pago no pudo encolarse: ya existe una fila ${existing?.syncStatus ?: "de otra sucursal o pago"} " +
                             "con reference ${payment.referenceNumber}",
                     ),
                 )
@@ -157,7 +173,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
                     claimToken = token,
                     claimedAt = now,
                 )
-                val id = pendingPaymentDao.insert(entity)
+                val id = reloj.escribiendo(entity.orderId?.takeIf(String::isNotBlank)?.let(::setOf)) { pendingPaymentDao.insert(entity) }
                 check(id > 0) { "El pago ya está guardado; no se enviará otra vez desde esta pantalla" }
                 Result.success(entity.copy(id = id).toQueuedPayment())
             } catch (e: Exception) {
@@ -178,6 +194,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
 
     override suspend fun markSynced(queueId: Long, token: String): Int = withContext(Dispatchers.IO) {
         try {
+            marcarSalida(queueId)
             val affected = pendingPaymentDao.markSynced(queueId, token)
             if (affected > 0) {
                 Timber.i("✅ [Payment Queue] Payment marked as synced | queueId=$queueId")
@@ -273,6 +290,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
     override suspend fun markPermanentlyFailed(queueId: Long, token: String, error: String): Int =
         withContext(Dispatchers.IO) {
             try {
+                marcarSalida(queueId)
                 val affected = pendingPaymentDao.markPermanentlyFailed(queueId, token, error)
                 if (affected > 0) {
                     Timber.i("🚫 [Payment Queue] Payment marked as permanently failed | queueId=$queueId")
@@ -295,7 +313,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
         }
 
     override suspend fun claimBatch(limit: Int): List<QueuedPayment> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
+        val now = ahora()
         pendingPaymentDao
             .claimBatch(
                 limit = limit,
@@ -306,10 +324,33 @@ class PaymentQueueRepositoryImpl @Inject constructor(
             .map { it.toQueuedPayment() }
     }
 
-    override suspend fun release(queueId: Long, token: String, retryCount: Int, error: String): Int =
+    override suspend fun hayVentasPorSubir(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val now = ahora()
+            pendingPaymentDao.hayPorSubir(now, staleBefore = now - STALE_CLAIM_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Payment Queue] No se pudo ver si hay ventas por subir")
+            false
+        }
+    }
+
+    override suspend fun adelantarCitas(): Int = withContext(Dispatchers.IO) {
+        try {
+            pendingPaymentDao.adelantarCitas()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Payment Queue] No se pudieron adelantar las citas; cada venta sube a su hora")
+            0
+        }
+    }
+
+    override suspend fun release(queueId: Long, token: String, retryCount: Int, error: String, esperaMs: Long): Int =
         withContext(Dispatchers.IO) {
             try {
-                pendingPaymentDao.release(queueId, token, retryCount, error)
+                pendingPaymentDao.release(queueId, token, retryCount, error, proximoIntentoEn = if (esperaMs > 0) ahora() + esperaMs else 0)
             } catch (e: CancellationException) {
                 // 🔴 F-9, Fix round 2: introduced by Fix round 1's own try/catch below —
                 // CancellationException IS a RuntimeException/Exception in Kotlin, so

@@ -3,6 +3,9 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import com.jaac.avoqado_tpv.soltarMain
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
+import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
+import com.jaac.avoqado_tpv.features.payment.presentation.RevisionDelLector
 import com.jaac.avoqado_tpv.features.tables.data.CAMBIOS_SIN_SINCRONIZAR
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
@@ -11,6 +14,8 @@ import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
+import com.jaac.avoqado_tpv.features.tables.data.DineroPropio
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -27,13 +32,21 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailAllocation
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -71,12 +84,16 @@ class TableCheckoutViewModelTest {
     private val networkMonitor = mockk<NetworkMonitor>()
     private val deviceInfoManager = mockk<DeviceInfoManager>()
     private val syncOutbox = mockk<SyncOutbox>()
+    private val reloj = com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola()
     private val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>()
     /** hz:f0b1dac7:D1: la caja está abierta y confirmada (el cierre en $0.00 la revisa). */
     private val caja = mockk<com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository> {
         io.mockk.coEvery { cajaParaCerrarEnVivo(any()) } returns Result.success("caja-1")
     }
     private val cambiosDeLaCola = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private val propiedad = kotlinx.coroutines.flow.MutableStateFlow(TablesRepository.TableOwnership())
+    private val avisosDelSocket = kotlinx.coroutines.flow.MutableSharedFlow<SocketEvent>(extraBufferCapacity = 16)
+    private val socketManager = mockk<SocketManager> { every { events } returns avisosDelSocket }
     private lateinit var tableSession: TableSession
     private lateinit var letrero: ConnectionStateManager
 
@@ -89,6 +106,7 @@ class TableCheckoutViewModelTest {
 
         tableSession = TableSession()
         letrero = ConnectionStateManager()
+        every { repository.ownership } returns propiedad
 
         every { deviceInfoManager.getVenueId() } returns venueId
         every { networkMonitor.isConnected() } returns true
@@ -97,8 +115,11 @@ class TableCheckoutViewModelTest {
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
+        coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
         every { syncOutbox.observarCambios(any()) } returns cambiosDeLaCola
+        every { syncOutbox.reloj } returns reloj
         coEvery { dineroDeTarjeta.motivo(any(), any()) } returns null
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta(any()) } returns emptyMap()
     }
 
     @After
@@ -116,6 +137,7 @@ class TableCheckoutViewModelTest {
         connectionStateManager = letrero,
         dineroDeTarjeta = dineroDeTarjeta,
         shiftRepository = caja,
+        socketManager = socketManager,
     )
 
     // region — el cobro con TARJETA apunta a la orden EXISTENTE, nunca crea una nueva
@@ -311,6 +333,25 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.notice).isEqualTo("Cuenta cerrada")
         assertThat(viewModel.state.value.tableReleased).isTrue()
         assertThat(viewModel.state.value.error).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** hz:80ad6cb1:D2 (Codex c-r4 #3): en «Por artículo» sin nada elegido, la cuenta regalada en $0.00 también se cierra. */
+    @Test
+    fun D2_por_articulo_sin_nada_elegido_la_cuenta_regalada_se_cierra() = runTest {
+        val item = com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = "item-1", total = BigDecimal("45.00"))
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.PERPRODUCT)
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any(), any()) } returns cierreRegistrado()
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
         viewModel.viewModelScope.cancel()
     }
 
@@ -1269,6 +1310,249 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("0.15"))
     }
 
+    // hz:97eaf58b:D2: el SERVIDOR deja el renglón regalado a su precio (total = 10) y lo descuenta de la cuenta: $60 en productos, $50 por pagar.
+    private fun cuentaConRegalo(regalados: Set<String> = setOf("pan"), pagados: List<String> = emptyList(), restante: String = "50.00") = Result.success(
+        OrderDetail(
+            id = "orden-1", total = BigDecimal(restante), amountLeft = BigDecimal(restante), paidItemIds = pagados,
+            items = listOf("cafe" to "30.00", "postre" to "20.00", "pan" to "10.00").map { (id, total) ->
+                OrderDetailItem(id = id, productName = id, total = BigDecimal(total), isCortesia = id in regalados)
+            },
+            tarjeta = TarjetaDeLaCuenta(total = BigDecimal(restante), restante = BigDecimal(restante)),
+        ),
+    )
+
+    private fun porProducto(vararg elegidos: String): TableCheckoutViewModel = createViewModel().apply {
+        selectSplitType(CheckoutSplitType.PERPRODUCT)
+        elegidos.forEach(::toggleItemSelected)
+    }
+
+    /** Visto en la PAX (16-dic): el pan de cortesía salía a $10.00 y el botón decía «Tarjeta $10.00». */
+    @Test
+    fun D2_por_producto_lo_regalado_no_se_cobra_ni_viaja_como_pagado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConRegalo()
+
+        assertThat(porProducto("pan").chargeableAmount()).isEqualToIgnoringScale("0")
+
+        val viewModel = porProducto("cafe", "pan")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("30.00")
+        assertThat(viewModel.buildPaymentPayload(BigDecimal("30.00")).paidProductIds).containsExactly("cafe")
+    }
+
+    /** El café ya se pagó y el pan es cortesía: el postre cobra justo lo que falta. */
+    @Test
+    fun D2_por_producto_con_uno_pagado_y_uno_regalado_queda_el_que_falta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConRegalo(pagados = listOf("cafe"), restante = "20.00")
+
+        val viewModel = porProducto("cafe", "postre", "pan")
+
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("20.00")
+        assertThat(viewModel.buildPaymentPayload(BigDecimal("20.00")).paidProductIds).containsExactly("postre")
+    }
+
+    /** El GERENTE regala el pan desde otro aparato con el pan ya elegido, y esta pantalla relee la cuenta. */
+    @Test
+    fun D2_por_producto_lo_que_se_regala_ya_elegido_deja_de_estarlo_al_releer() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var ahora = cuentaConRegalo(regalados = emptySet(), restante = "60.00")
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { ahora }
+        val viewModel = porProducto("cafe", "pan")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("40.00")
+        ahora = cuentaConRegalo()
+
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.selectedItemIds).containsExactly("cafe")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("30.00")
+    }
+
+    /** Lo mismo, pero la pantalla no se enteró: al tocar «Tarjeta $10.00» se relee, la tarjeta no sale y el pan deja de estar elegido. */
+    @Test
+    fun D2_por_producto_la_tarjeta_no_sale_con_algo_recien_regalado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaConRegalo(regalados = emptySet(), restante = "60.00"), cuentaConRegalo())
+        val viewModel = porProducto("pan")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("10.00"))).isNull()
+
+        assertThat(viewModel.state.value.selectedItemIds).isEmpty()
+        assertThat(viewModel.state.value.avisoDelCobro).contains("La cuenta cambió")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex código r1 #3: lo regalado era lo único que faltaba. No hay ningún cobro en curso: se avisa que la cuenta cambió. */
+    @Test
+    fun D2_si_regalan_lo_unico_que_faltaba_no_dice_que_hay_otro_cobro() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        fun soloPan(regalado: Boolean, falta: String) = Result.success(
+            OrderDetail(
+                id = "orden-1", total = BigDecimal(falta), amountLeft = BigDecimal(falta),
+                items = listOf(OrderDetailItem(id = "pan", productName = "pan", total = BigDecimal("10.00"), isCortesia = regalado)),
+                tarjeta = TarjetaDeLaCuenta(total = BigDecimal(falta), restante = BigDecimal(falta)),
+            ),
+        )
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(soloPan(false, "10.00"), soloPan(true, "0.00"))
+        val viewModel = porProducto("pan")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("10.00"))).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("La cuenta cambió: ahora falta $0.00. Revisa antes de cobrar.")
+        viewModel.viewModelScope.cancel()
+    }
+
+    // region — hz:2c97a6ba:D1: «Por producto» con descuento: cada quien paga lo suyo ya con su parte
+
+    /** Café $30, postre $20 y pan $10 = $60 en productos. [netos] = lo que cobra cada uno según el SERVIDOR; sin ellos, uno que no lo manda. */
+    private fun cuentaConDescuento(
+        restante: String,
+        netos: Map<String, String> = emptyMap(),
+        pagados: List<String> = emptyList(),
+        pagos: List<OrderDetailPayment> = emptyList(),
+    ) = Result.success(
+        OrderDetail(
+            id = "orden-1", total = BigDecimal(restante), amountLeft = BigDecimal(restante), paidItemIds = pagados, payments = pagos,
+            items = listOf("cafe" to "30.00", "postre" to "20.00", "pan" to "10.00").map { (id, total) ->
+                OrderDetailItem(id = id, productName = id, total = BigDecimal(total), chargedTotal = netos[id]?.let(::BigDecimal))
+            },
+            tarjeta = TarjetaDeLaCuenta(total = BigDecimal(restante), restante = BigDecimal(restante)),
+        ),
+    )
+
+    private fun abono(importe: String, producto: String? = null, vueltoADeber: String? = null) = OrderDetailPayment(
+        id = "pago-$importe-$producto", amount = BigDecimal(importe), status = "COMPLETED",
+        type = if (vueltoADeber != null) "REFUND" else "REGULAR",
+        allocations = listOf(OrderDetailAllocation(orderItemId = producto)),
+        reopenedAmount = vueltoADeber?.let(::BigDecimal),
+    )
+
+    private suspend fun loQueCuesta(cuenta: Result<OrderDetail>, vararg elegidos: String): BigDecimal {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuenta
+        return porProducto(*elegidos).chargeableAmount()
+    }
+
+    /** Antes: $30 + $20 + $4, y quien pagaba al último pagaba de menos. */
+    @Test
+    fun hz2c97a6ba_D1_con_diez_por_ciento_cada_producto_lleva_su_parte() = runTest {
+        assertThat(loQueCuesta(cuentaConDescuento("54.00"), "cafe")).isEqualToIgnoringScale("27.00")
+        assertThat(loQueCuesta(cuentaConDescuento("54.00"), "postre")).isEqualToIgnoringScale("18.00")
+        assertThat(loQueCuesta(cuentaConDescuento("54.00"), "pan")).isEqualToIgnoringScale("9.00")
+        assertThat(loQueCuesta(cuentaConDescuento("54.00"), "cafe", "postre", "pan")).isEqualToIgnoringScale("54.00")
+    }
+
+    /** Uno por uno hasta cero: el último no hereda el descuento de los demás ni deja centavos. */
+    @Test
+    fun hz2c97a6ba_D1_uno_por_uno_termina_en_cero() = runTest {
+        // $60 − $9.99 = $50.01: los centavos no dan exacto.
+        val cafe = loQueCuesta(cuentaConDescuento("50.01"), "cafe")
+        assertThat(cafe).isEqualToIgnoringScale("25.01")
+        val trasElCafe = cuentaConDescuento("25.00", pagados = listOf("cafe"), pagos = listOf(abono("25.01", "cafe")))
+        val postre = loQueCuesta(trasElCafe, "postre")
+        assertThat(postre).isEqualToIgnoringScale("16.67")
+        val alFinal = cuentaConDescuento(
+            "8.33", pagados = listOf("cafe", "postre"), pagos = listOf(abono("25.01", "cafe"), abono("16.67", "postre")),
+        )
+        assertThat(loQueCuesta(alFinal, "pan")).isEqualToIgnoringScale("8.33")
+    }
+
+    /** La rebaja es de UN producto ($10 al postre): la lleva él, no todos. Lo dice el SERVIDOR. */
+    @Test
+    fun hz2c97a6ba_D1_la_rebaja_de_un_producto_se_queda_en_ese_producto() = runTest {
+        val cuenta = cuentaConDescuento("50.00", netos = mapOf("cafe" to "30.00", "postre" to "10.00", "pan" to "10.00"))
+        assertThat(loQueCuesta(cuenta, "cafe")).isEqualToIgnoringScale("30.00")
+        assertThat(loQueCuesta(cuenta, "postre")).isEqualToIgnoringScale("10.00")
+    }
+
+    /** Alguien abonó $27 sin decir qué pagaba: los productos no bajan a la mitad, y lo último que se cobra es lo que falta. */
+    @Test
+    fun hz2c97a6ba_D1_un_abono_suelto_no_abarata_los_productos() = runTest {
+        val cuenta = cuentaConDescuento("27.00", pagos = listOf(abono("27.00")))
+        assertThat(loQueCuesta(cuenta, "postre")).isEqualToIgnoringScale("18.00")
+        assertThat(loQueCuesta(cuenta, "cafe", "postre", "pan")).isEqualToIgnoringScale("27.00")
+        // Sin descuento, igual que siempre.
+        assertThat(loQueCuesta(cuentaConDescuento("30.00", pagos = listOf(abono("30.00"))), "postre")).isEqualToIgnoringScale("20.00")
+    }
+
+    /** Codex r1 #1: con un abono suelto el botón cobra menos que la suma de la lista; la pantalla lo dice. */
+    @Test
+    fun hz2c97a6ba_D1_la_pantalla_dice_por_que_se_cobra_menos() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento("27.00", pagos = listOf(abono("27.00")))
+        assertThat(avisoDePorProducto(porProducto("postre").state.value)).contains("su parte de los descuentos")
+        assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).isEqualTo("Se cobra sólo lo que falta de la cuenta.")
+        // Sin descuentos ni abonos no hay nada que explicar.
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento("60.00")
+        assertThat(avisoDePorProducto(porProducto("cafe", "postre").state.value)).isNull()
+    }
+
+    /** El café se pagó y se devolvió: vuelve a deberse, pero no se lo cobran a quien paga el postre. */
+    @Test
+    fun hz2c97a6ba_D1_una_devolucion_no_encarece_lo_que_falta() = runTest {
+        val cuenta = cuentaConDescuento(
+            "54.00", pagados = listOf("cafe"), pagos = listOf(abono("27.00", "cafe"), abono("-27.00", vueltoADeber = "27.00")),
+        )
+        assertThat(loQueCuesta(cuenta, "postre")).isEqualToIgnoringScale("18.00")
+        // Una devolución que no volvió a deberse no mueve nada.
+        val sinReabrir = cuentaConDescuento(
+            "27.00", pagados = listOf("cafe"), pagos = listOf(abono("27.00", "cafe"), abono("-27.00", vueltoADeber = "0.00")),
+        )
+        assertThat(loQueCuesta(sinReabrir, "postre")).isEqualToIgnoringScale("18.00")
+    }
+
+    /** Todo lo que se eligió es gratis (100 % de descuento en ese producto): nada que cobrar, el botón se queda apagado. */
+    @Test
+    fun hz2c97a6ba_D1_un_producto_rebajado_a_cero_no_cobra_nada() = runTest {
+        val cuenta = cuentaConDescuento("40.00", netos = mapOf("cafe" to "30.00", "postre" to "0.00", "pan" to "10.00"))
+        assertThat(loQueCuesta(cuenta, "postre")).isEqualToIgnoringScale("0")
+    }
+
+    /** Codex r1 #1: $100.01 entre tres: la suma de los precios de la lista es, al centavo, lo que dice el botón, se elija lo que se elija. */
+    @Test
+    fun hz2c97a6ba_D1_la_lista_suma_lo_mismo_que_el_boton() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        for (restante in listOf("100.01", "50.01", "40.00", "53.99", "0.02")) {
+            coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaConDescuento(restante)
+            for (elegidos in listOf(listOf("cafe", "postre"), listOf("cafe", "pan"), listOf("postre", "pan"), listOf("cafe", "postre", "pan"))) {
+                val viewModel = porProducto(*elegidos.toTypedArray())
+                val lista = elegidos.fold(BigDecimal.ZERO) { suma, id -> suma + viewModel.state.value.importePorProducto(setOf(id)) }
+                assertWithMessage("$restante $elegidos").that(viewModel.chargeableAmount()).isEqualToIgnoringScale(lista)
+                viewModel.viewModelScope.cancel()
+            }
+            assertThat(loQueCuesta(cuentaConDescuento(restante), "cafe", "postre", "pan")).isEqualToIgnoringScale(restante)
+        }
+    }
+
+    /** Codex r1 #2: todo con 100 % de descuento y un descorche fijo de $50: antes se podía cobrar eligiendo un producto; que siga así. */
+    @Test
+    fun hz2c97a6ba_D1_todo_gratis_con_un_cargo_por_servicio_se_puede_cobrar() = runTest {
+        val cuenta = cuentaConDescuento("50.00", netos = mapOf("cafe" to "0.00", "postre" to "0.00", "pan" to "0.00"))
+        assertThat(loQueCuesta(cuenta, "cafe", "postre", "pan")).isEqualToIgnoringScale("50.00")
+        assertThat(loQueCuesta(cuenta, "cafe")).isEqualToIgnoringScale("25.00")
+    }
+
+    /** Al tocar «Tarjeta $27.00» se relee: con el mismo descuento sale; si el GERENTE lo quitó (ahora $30.00), no. */
+    @Test
+    fun hz2c97a6ba_D1_la_tarjeta_sale_con_el_precio_rebajado_y_no_si_cambio() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var ahora = cuentaConDescuento("54.00")
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { ahora }
+        val viewModel = porProducto("cafe")
+        ahora = cuentaConDescuento("60.00")
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("27.00"))).isNull()
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("30.00")
+
+        val solicitud = viewModel.prepararCobroConTarjeta(BigDecimal("30.00"))
+        assertThat(solicitud?.amount).isEqualToIgnoringScale("30.00")
+        assertThat(solicitud?.paidProductIds).containsExactly("cafe")
+        viewModel.viewModelScope.cancel()
+    }
+
+    // endregion
+
     @Test
     fun chargeableAmount_nunca_excede_el_restante_sin_importar_el_monto_tecleado() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
@@ -1996,21 +2280,27 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal.ZERO)
     }
 
+    /**
+     * Con la cuenta ya leída sale otra lectura (p. ej. la relectura por un cambio de la cola) que se queda en vuelo. Desde la dirección B
+     * (hz:80ad6cb1:D2) «Tarjeta» espera su turno detrás de ella y relee: la lectura vieja ya no puede llegar DESPUÉS de entregar la
+     * tarjeta. Lo que sí sigue: tras entregarla, el saldo queda por confirmar hasta que la pantalla relea al volver.
+     */
     @Test
-    fun p1_una_lectura_que_salio_antes_de_la_TARJETA_no_confirma_el_saldo() = runTest {
+    fun p1_la_tarjeta_espera_la_lectura_que_ya_iba_y_el_saldo_queda_por_confirmar() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("200.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuenta("200.00")
         cobroEnEfectivoOk()
         val viewModel = createViewModel()
-        // Con la cuenta ya leída sale otra lectura (p. ej. la relectura por un cambio de la cola) que se queda en vuelo. Sin la
-        // cuenta leída la tarjeta ya ni se prepara (D90, PR #58), así que la lectura vieja sólo puede salir así.
         val lecturaVieja = kotlinx.coroutines.CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturaVieja.await() }
         viewModel.loadCheck()
 
-        viewModel.prepararCobroConTarjeta(BigDecimal("50.00"))!!
+        val toque = async { viewModel.prepararCobroConTarjeta(BigDecimal("50.00")) }
+        testScheduler.runCurrent()
+        assertThat(toque.isCompleted).isFalse() // espera la lectura que ya iba
+        lecturaVieja.complete(cuenta("200.00"))
+        assertThat(toque.await()).isNotNull()
         viewModel.cobroConTarjetaEntregado()
-        lecturaVieja.complete(cuenta("200.00")) // llega tarde, con el saldo de antes de la tarjeta
 
         assertThat(viewModel.state.value.saldoPorConfirmar).isTrue()
         viewModel.payCash(BigDecimal("200.00"))
@@ -2399,10 +2689,11 @@ class TableCheckoutViewModelTest {
         viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
         viewModel.setCustomAmountInput("40")
         viewModel.payCash(viewModel.chargeableAmount())
-        // Leer y cobrar van en fila (r5): el cobro espera a que termine la lectura en curso.
-        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        // hz:d9cc7052:D2 (Codex r5): el cobro cancela la lectura en curso, no la espera (D49), y se vuelve a leer al terminar.
+        coVerify(exactly = 1) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
 
-        lenta.complete(Unit) // llega la lectura vieja ($100): se tira, cobra, y se vuelve a leer
+        lenta.complete(Unit) // llega la lectura vieja ($100): no vuelve a ofrecer lo cobrado
 
         coVerify(exactly = 1) { repository.payCash(any(), any(), any(), any(), any(), any()) }
         assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
@@ -2610,7 +2901,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.removeDiscount(venueId, "orden-1", "d1") } returns
             Result.failure(TablesRepository.RemoveDiscountRequiresConnectionException())
         val viewModel = createViewModel()
-        viewModel.reintentar() // la lectura 2 queda viajando
+        viewModel.loadCheck() // la lectura 2 queda viajando
 
         viewModel.removeDiscount("d1")
         vieja.complete(cuentaD92("90.00"))
@@ -2875,6 +3166,2132 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(MESA_COBRO_POR_REVISAR)
         coVerify(exactly = 0) { repository.clearTable(any(), any(), any(), any()) }
         viewModel.viewModelScope.cancel()
+    }
+
+    // endregion
+
+    // region — hz:80ad6cb1:D2 (paso B): «Efectivo por confirmar»
+
+    /** La cuenta de $115 como la manda el SERVIDOR nuevo (con su tarjeta); [pagos] = los que la lectura ya trae. */
+    private fun cuentaD2(restante: String = "115.00", pagos: List<OrderDetailPayment> = emptyList(), tarjeta: Boolean = true) = Result.success(
+        OrderDetail(
+            id = "orden-1",
+            total = BigDecimal("115.00"),
+            paidAmount = BigDecimal("115.00") - BigDecimal(restante),
+            amountLeft = BigDecimal(restante),
+            payments = pagos,
+            tarjeta = TarjetaDeLaCuenta(total = BigDecimal("115.00"), restante = BigDecimal(restante)).takeIf { tarjeta },
+        ),
+    )
+
+    private val cobroD2 = filaD86("c1", SyncIntentTypes.PAY_CASH, """{"orderId":"orden-1","amountCents":5000,"tipCents":0}""")
+    private val cobroD2Subido = cobroD2.copy(status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"orden-1"}""")
+
+    /** La cola de esta cuenta como está «ahora»: lo que se le pregunta a la cola sale de aquí. */
+    private fun colaD2(inicial: List<SyncIntentEntity>): (List<SyncIntentEntity>) -> Unit {
+        var cola = inicial
+        var ultima: SyncIntentEntity? = inicial.firstOrNull()
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } coAnswers { cola }
+        coEvery { syncOutbox.leer(venueId, "c1") } coAnswers { cola.firstOrNull { it.id == "c1" } ?: ultima }
+        return { nueva ->
+            // Lo que deja de estar pendiente sale de la cola, y la cola lo marca (SyncOutbox.persistTerminalAck).
+            nueva.filter { it.status != SyncIntentEntity.STATUS_PENDING }.forEach { reloj.alSalir(it.id) }
+            cola = nueva.filter { it.status != SyncIntentEntity.STATUS_ACKED }
+            ultima = nueva.firstOrNull() ?: ultima
+        }
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (dirección B, founder 13-dic): otra pantalla cobró $50 de la mesa y esta «Cobrar» todavía enseña $115. Al tocar
+     * «Tarjeta» se relee la cuenta: no sale con $115, la cuenta queda en $65 con su aviso, y el siguiente toque sale con $65.
+     */
+    @Test
+    fun D2_al_tocar_tarjeta_se_relee_y_no_sale_con_lo_de_antes() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), cuentaD2(restante = "65.00"))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("115.00")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.state.value.avisoDelCobro).contains("ahora falta")
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+
+        val solicitud = viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))
+        assertThat(solicitud?.amount).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.state.value.isHandingOffToCard).isTrue()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Dirección B: sin la lectura del SERVIDOR (falla o no llega), la tarjeta no sale; el efectivo no cambia (D49). */
+    @Test
+    fun D2_sin_la_relectura_la_tarjeta_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TARJETA_SIN_CONFIRMAR)
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-plan-b #6: el tope cuenta desde el toque: una lectura que no regresa tampoco deja el botón cargando para siempre. */
+    @Test
+    fun D2_una_relectura_que_no_llega_vence_y_la_tarjeta_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (lecturas++ == 0) cuentaD2() else nunca.await() }
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TARJETA_SIN_CONFIRMAR)
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r3 #1: un efectivo de ESTA cuenta se sigue guardando al tocar «Tarjeta»: espera; si no termina, no sale. */
+    @Test
+    fun D2_la_tarjeta_espera_el_cobro_que_se_esta_guardando() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        val guardando = launch { reloj.escribiendo(setOf("orden-1")) { kotlinx.coroutines.awaitCancellation() } }
+        testScheduler.runCurrent()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.errorMessage).isEqualTo(com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA)
+
+        guardando.cancel()
+        testScheduler.runCurrent()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-plan-b #6: lo que se guarda de OTRA mesa no hace esperar a ésta. */
+    @Test
+    fun D2_lo_que_se_guarda_de_otra_mesa_no_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        val otraMesa = launch { reloj.escribiendo(setOf("orden-2")) { kotlinx.coroutines.awaitCancellation() } }
+        testScheduler.runCurrent()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+
+        otraMesa.cancel()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-plan-b #2: un cobro entra a la cola mientras viaja la relectura (que todavía no lo trae): la tarjeta no sale. */
+    @Test
+    fun D2_lo_que_entra_a_la_cola_durante_la_relectura_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (lecturas++ > 0) cambiar(listOf(cobroD2)) // el trabajador vuelve a subir un abono de $50 mientras se lee
+            cuentaD2()
+        }
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-plan-b #1: la cuenta aparte frena la tarjeta con el efectivo sin subir de la cuenta de la que nació (lo dice el SERVIDOR). */
+    @Test
+    fun D2_la_cuenta_aparte_espera_el_efectivo_de_la_cuenta_de_la_que_nacio() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val deLaOriginal = filaD86("c7", SyncIntentTypes.PAY_CASH, """{"orderId":"orden-A","amountCents":5000,"tipCents":0}""")
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-A") } returns listOf(deLaOriginal)
+        every { syncOutbox.deviceId } returns "TPV-1"
+        val aparte = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = listOf("orden-A"), aparatoDeOrigen = "TPV-1")) }
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(aparte)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isNotNull()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r4 #5: la cuenta aparte la abrió OTRA terminal. El SERVIDOR manda el efectivo tardío de ésta por SU cadena, así que el
+     * efectivo sin subir de la original no cae aquí: no frena la tarjeta.
+     */
+    @Test
+    fun D2_la_cuenta_aparte_de_otra_terminal_no_espera_el_efectivo_de_esta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val deLaOriginal = filaD86("c7", SyncIntentTypes.PAY_CASH, """{"orderId":"orden-A","amountCents":5000,"tipCents":0}""")
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-A") } returns listOf(deLaOriginal)
+        every { syncOutbox.deviceId } returns "TPV-1"
+        val aparte = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = listOf("orden-A"), aparatoDeOrigen = "TPV-2")) }
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(aparte)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r4 #6: el SERVIDOR no pudo leer de qué cuentas nació ésta (la cuenta sí se leyó): la tarjeta no sale. */
+    @Test
+    fun D2_sin_los_origenes_del_servidor_la_tarjeta_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val incompleta = cuentaD2().getOrThrow().let { it.copy(tarjeta = it.tarjeta?.copy(origenes = null, origenesIncompletos = true)) }
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.success(incompleta))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TARJETA_SIN_CONFIRMAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    // region — hz:80ad6cb1:D2 (dirección A, founder 14-dic): una regla por llaves para «Tarjeta» (Codex c-r5)
+
+    private fun pagoD2(estado: String, permanente: Boolean = false, revisado: Boolean = false) =
+        com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity(
+            id = 7, referenceNumber = "REF-7", venueId = venueId, staffId = "s", amount = "50.00", tip = "0.00",
+            rating = null, merchantAccountId = "m", blumonSerialNumber = "b", maskedPan = null, cardBrand = null, entryMode = "CHIP",
+            isInternational = false, authorizationNumber = "123456", idempotencyKey = "k-tarjeta",
+            orderId = "orden-1", createdAt = 0L, syncStatus = estado, permanent = permanente, acknowledged = revisado,
+        )
+
+    private fun saldoConColaDePagos(filas: () -> List<com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity>): SaldoDeMesaSinRed {
+        val cola = mockk<com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao>()
+        coEvery { cola.deLasCuentas(venueId, any()) } coAnswers { filas() }
+        every { cola.observarCambios(any()) } returns emptyFlow()
+        return SaldoDeMesaSinRed(syncOutbox, cola)
+    }
+
+    /**
+     * Codex c-r5 #1: un cobro con tarjeta de $50 que el gerente marcó «Revisado» se reintenta a mano y sube mientras viaja la lectura de
+     * «Tarjeta», que todavía no lo trae. La tarjeta no sale con $115; si la lectura ya lo trae, sí.
+     */
+    @Test
+    fun D2_una_tarjeta_revisada_que_sube_mientras_se_lee_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var fila = pagoD2(PendingPaymentEntity.SYNC_STATUS_FAILED, permanente = true, revisado = true)
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (lecturas++ == 1) {
+                reloj.alSalir(com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola.idDePago(7))
+                fila = fila.copy(syncStatus = PendingPaymentEntity.SYNC_STATUS_SUCCESS)
+            }
+            if (lecturas > 2) cuentaD2(restante = "65.00", pagos = listOf(OrderDetailPayment(idempotencyKey = "k-tarjeta", status = "COMPLETED")))
+            else cuentaD2()
+        }
+        val viewModel = createViewModel(saldoConColaDePagos { listOf(fila) })
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Lo «Revisado» que nadie toca mientras se lee no frena (la regla de D9 lo deja pasar): la tarjeta sale. */
+    @Test
+    fun D2_una_tarjeta_revisada_quieta_no_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val fila = pagoD2(PendingPaymentEntity.SYNC_STATUS_FAILED, permanente = true, revisado = true)
+        val viewModel = createViewModel(saldoConColaDePagos { listOf(fila) })
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Una tarjeta de esta cuenta que todavía sube y cuya llave ya trae la lectura no frena: el SERVIDOR ya la cuenta. */
+    @Test
+    fun D2_una_tarjeta_que_sube_y_ya_viene_en_la_lectura_no_frena() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaD2(restante = "65.00", pagos = listOf(OrderDetailPayment(idempotencyKey = "k-tarjeta", status = "COMPLETED")))
+        val fila = pagoD2(PendingPaymentEntity.SYNC_STATUS_SYNCING)
+        val viewModel = createViewModel(saldoConColaDePagos { listOf(fila) })
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Un intento de tarjeta de esta cuenta que aparece en la libreta mientras se lee (no trae llave): la tarjeta no sale. */
+    @Test
+    fun D2_un_intento_de_la_libreta_que_aparece_mientras_se_lee_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta("orden-1") } returnsMany
+            listOf(emptyMap(), mapOf("libreta:a1" to DineroPropio(llave = null, estado = "CERCA", quieta = false)))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.pendienteSinSubir).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Un intento ya registrado que se cierra mientras se lee (registrado → cerrado) no mueve dinero: la tarjeta sale. */
+    @Test
+    fun D2_un_intento_registrado_quieto_no_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta("orden-1") } returns
+            mapOf("libreta:a1" to DineroPropio(llave = null, estado = "HECHO", quieta = true))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r5 #6: si lo propio no se puede leer DESPUÉS de la cuenta, sólo «Tarjeta» no sale; «Efectivo» sigue libre. */
+    @Test
+    fun D2_si_lo_propio_no_se_puede_leer_solo_se_apaga_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        var fotos = 0
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta("orden-1") } coAnswers {
+            if (fotos++ == 0) emptyMap() else throw IllegalStateException("libreta ilegible")
+        }
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TARJETA_SIN_CONFIRMAR)
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r5 #3: esta terminal mandó una ronda a la cuenta A y la caja la separó a esta cuenta. El efectivo sin subir de A no es de
+     * ésta (el SERVIDOR no la dice nacida de A): no frena «Tarjeta» ni pinta «cobro sin sincronizar».
+     */
+    @Test
+    fun D2_una_ronda_separada_a_esta_cuenta_no_trae_el_efectivo_de_la_otra() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val ronda = filaD86(
+            "r1", SyncIntentTypes.ADD_ITEMS, """{"orderId":"orden-A"}""", SyncIntentEntity.STATUS_ACKED,
+            """{"orderId":"orden-A","cuentaAparte":{"orderId":"orden-1"}}""",
+        )
+        coEvery { syncOutbox.confirmadasConCuentaAparte(venueId, any()) } returns listOf(ronda)
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-A") } returns
+            listOf(filaD86("c7", SyncIntentTypes.PAY_CASH, """{"orderId":"orden-A","amountCents":5000,"tipCents":0}"""))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r5 #5: «Tarjeta» canceló la lectura de fondo que traía otros renglones; la del toque trae los nuevos con el mismo saldo. La
+     * tarjeta sale con lo mismo y la pantalla ya enseña los renglones nuevos (antes se quedaba con los viejos).
+     */
+    @Test
+    fun D2_la_lectura_del_toque_con_otros_renglones_se_pinta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val antes = cuentaD2().getOrThrow().copy(items = listOf(OrderDetailItem(id = "i1", productId = "taco", quantity = 1, total = BigDecimal("115.00"))))
+        val ahora = antes.copy(items = listOf(OrderDetailItem(id = "i2", productId = "torta", quantity = 1, total = BigDecimal("115.00"))))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(Result.success(antes), Result.success(ahora))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.check?.items?.map { it.id }).containsExactly("i1")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        assertThat(viewModel.state.value.check?.items?.map { it.id }).containsExactly("i2")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * hz:80ad6cb1:D2 (dirección A tras Codex c-r7, founder 14-dic): con el sistema de pagos de la PAX preparándose, «Tarjeta» no espera
+     * ni lee la cuenta: avisa, el botón queda libre y la propina escrita se queda.
+     */
+    @Test
+    fun D2_con_el_sistema_de_pagos_sin_listo_la_tarjeta_avisa_sin_revisar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas++; cuentaD2() }
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
+        val alAbrir = lecturas
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), terminalLista = false)).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_PREPARANDOSE)
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        assertThat(lecturas).isEqualTo(alAbrir)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-r7 #4: el sistema de pagos se cae entre la revisión y la entrega: no sale, lo dice y el botón vuelve a quedar libre. */
+    @Test
+    fun D2_si_el_sistema_de_pagos_se_cae_tras_revisar_la_tarjeta_avisa() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+
+        viewModel.sistemaDePagosNoListo()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_PREPARANDOSE)
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r8 #1: la CAJERA escribe $20 de propina y toca «Tarjeta»; la tarjeta se entrega, pero la PAX pierde «listo» al cambiar de
+     * pantalla y no se prepara: «Cobrar» se cierra sin mostrar «Método de Pago». La propina vuelve a la casilla, con el aviso.
+     */
+    @Test
+    fun D2_si_cobrar_se_cierra_sin_abrir_la_propina_vuelve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("20.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.cobroConTarjetaEntregado()
+        assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
+
+        viewModel.cobroConTarjetaNoAbrio()
+
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SISTEMA_DE_PAGOS_PREPARANDOSE)
+        // c-r9 #3: no salió ninguna tarjeta, así que no hay saldo que confirmar: los botones no se quedan en gris (tampoco sin red).
+        assertThat(viewModel.state.value.saldoPorConfirmar).isFalse()
+        assertThat(viewModel.state.value.revisandoSaldo).isFalse()
+        // Una segunda marca (sin otra entrega) ya no repite la propina sobre la que la cajera escriba.
+        viewModel.setTip(BigDecimal("5.00"))
+        viewModel.cobroConTarjetaNoAbrio()
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("5.00"))
+        // Y la cajera vuelve a tocar «Tarjeta»: sale con la propina que ve.
+        viewModel.consumeAvisoDelCobro()
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))?.tipAmount).isEqualTo(BigDecimal("5.00"))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r6 #4: el GERENTE cambia, desde otra caja, un descuento de $15 por otro de $15: mismos artículos, mismo saldo. La lectura
+     * del toque se pinta: «Cobrar» no se queda con el descuento viejo y su «Quitar».
+     */
+    @Test
+    fun D2_la_lectura_del_toque_con_otro_descuento_se_pinta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val antes = cuentaD2().getOrThrow().copy(orderDiscounts = listOf(OrderDiscountLine(id = "d1", name = "Viejo", amount = BigDecimal("15.00"))))
+        val ahora = antes.copy(orderDiscounts = listOf(OrderDiscountLine(id = "d2", name = "Nuevo", amount = BigDecimal("15.00"))))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(Result.success(antes), Result.success(ahora))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.check?.orderDiscounts?.map { it.id }).containsExactly("d1")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        assertThat(viewModel.state.value.check?.orderDiscounts?.map { it.id }).containsExactly("d2")
+        viewModel.viewModelScope.cancel()
+    }
+
+    // endregion
+
+    /**
+     * Codex c-r4 #2: un abono de $50 que estaba «Revisado» se reintenta a mano y sube COMPLETO mientras viaja la lectura de «Tarjeta»:
+     * ya no está en la cola y la lectura no lo trae. La tarjeta no sale con $115 (la misma regla de «Ver cuenta» lo ve).
+     */
+    @Test
+    fun D2_un_efectivo_que_sube_mientras_viaja_la_lectura_de_la_tarjeta_la_frena() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (lecturas++ > 0) cambiar(listOf(cobroD2Subido))
+            cuentaD2()
+        }
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-r4 #7: otra mesa cambió la cola y la relectura de fondo de ésta se colgó (red lenta). «Tarjeta» no espera 20 s detrás de
+     * ella: la cancela y lee la cuenta ella misma.
+     */
+    @Test
+    fun D2_la_tarjeta_no_espera_detras_de_una_lectura_de_fondo_colgada() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (lecturas++ == 1) nunca.await() else cuentaD2() }
+        val viewModel = createViewModel()
+        cambiosDeLaCola.value = cambiosDeLaCola.value + 1
+        testDispatcher.scheduler.advanceTimeBy(com.jaac.avoqado_tpv.features.tables.data.CALMA_DE_LA_COLA_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+        assertThat(lecturas).isEqualTo(2)
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        assertThat(lecturas).isEqualTo(3)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-plan-b #5: la CAJERA cambia la propina mientras «Tarjeta» revisa: no sale una solicitud con la otra propina. */
+    @Test
+    fun D2_si_la_seleccion_cambia_mientras_se_revisa_la_tarjeta_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val lectura = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (lecturas++ == 0) cuentaD2() else lectura.await() }
+        val viewModel = createViewModel()
+
+        val toque = async { viewModel.prepararCobroConTarjeta(BigDecimal("115.00")) }
+        testScheduler.runCurrent()
+        viewModel.setTip(BigDecimal("20.00"))
+        lectura.complete(cuentaD2())
+
+        assertThat(toque.await()).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(SELECCION_CAMBIO)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex c-plan-b, compatibilidad: una lectura sin `amount_left` no confirma lo que falta: la tarjeta no sale. */
+    @Test
+    fun D2_sin_amount_left_la_tarjeta_no_sale() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany
+            listOf(cuentaD2(), Result.success(cuentaD2().getOrThrow().copy(amountLeft = null)))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(TARJETA_SIN_CONFIRMAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex c-plan-b #4: la CAJERA eligió un artículo de $60 en «Por artículo»; el MESERO lo quitó y mandó otro igual. Lo que falta no
+     * cambia, pero «Tarjeta $60.00» no sale con el renglón borrado: se relee, el elegido deja de estarlo y se avisa.
+     */
+    @Test
+    fun D2_por_articulo_no_sale_con_un_renglon_que_ya_no_esta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        fun conArticulo(id: String) = Result.success(
+            OrderDetail(
+                id = "orden-1", total = BigDecimal("60.00"), amountLeft = BigDecimal("60.00"),
+                items = listOf(com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem(id = id, total = BigDecimal("60.00"))),
+                tarjeta = TarjetaDeLaCuenta(total = BigDecimal("60.00"), restante = BigDecimal("60.00")),
+            ),
+        )
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(conArticulo("renglon-1"), conArticulo("renglon-2"))
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.PERPRODUCT)
+        viewModel.toggleItemSelected("renglon-1")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("60.00")
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("60.00"))).isNull()
+
+        assertThat(viewModel.state.value.selectedItemIds).isEmpty()
+        assertThat(viewModel.state.value.avisoDelCobro).contains("La cuenta cambió")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** El abono que esta pantalla cobró ya está en el SERVIDOR: la tarjeta del resto sale al primer toque (sin un paso de más). */
+    @Test
+    fun D2_tras_un_abono_propio_la_tarjeta_del_resto_sale_al_primer_toque() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var restante = "115.00"
+        val pago = OrderDetailPayment(id = "p1", amount = BigDecimal("50.00"), status = "COMPLETED", idempotencyKey = "c1", type = "REGULAR")
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            cuentaD2(restante = restante, pagos = if (restante == "65.00") listOf(pago) else emptyList())
+        }
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            restante = "65.00"
+            reloj.alSalir("c1")
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Un abono de $50 de esta terminal sigue en la cola (el replay no pudo) y el SERVIDOR todavía dice que faltan $115. */
+    @Test
+    fun D2_efectivo_propio_en_la_cola_se_ve_aparte_y_el_restante_no_lo_vuelve_a_pedir() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(listOf(cobroD2))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+
+        val s = viewModel.state.value
+        assertThat(s.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(s.remaining).isEqualToIgnoringScale("65.00")
+        // Mientras siga en la cola, ni efectivo ni tarjeta (D86): el restante es sólo para que la tarjeta cuadre.
+        assertThat(s.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Subió mientras la lectura viajaba y la lectura ya lo trae: no se cuenta dos veces. */
+    @Test
+    fun D2_el_abono_que_la_lectura_ya_trae_no_se_cuenta_dos_veces() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(listOf(cobroD2))
+        val pago = OrderDetailPayment(id = "p1", amount = BigDecimal("50.00"), status = "COMPLETED", idempotencyKey = "c1", type = "REGULAR")
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            cambiar(listOf(cobroD2Subido))
+            cuentaD2(restante = "65.00", pagos = listOf(pago))
+        }
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("0")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r3 #2: el abono sube y la relectura falla: sigue «por confirmar» y lo que falta no vuelve a $115. */
+    @Test
+    fun D2_el_abono_que_subio_sigue_por_confirmar_si_la_relectura_falla() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(listOf(cobroD2))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+
+        cambiar(listOf(cobroD2Subido))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r3 #3: el SERVIDOR rechaza el abono y la relectura falla: el renglón se va, lo que falta vuelve a $115 y se frena. */
+    @Test
+    fun D2_el_abono_rechazado_con_la_relectura_fallida_regresa_el_restante_y_frena() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(listOf(cobroD2))
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        val viewModel = createViewModel()
+
+        cambiar(listOf(cobroD2.copy(status = SyncIntentEntity.STATUS_REJECTED)))
+        viewModel.loadCheck()
+
+        val s = viewModel.state.value
+        assertThat(s.efectivoPorConfirmar).isEqualToIgnoringScale("0")
+        assertThat(s.remaining).isEqualToIgnoringScale("115.00")
+        assertThat(s.pendienteSinSubir).isEqualTo(MESA_COBRO_POR_REVISAR)
+        assertThat(viewModel.prepararCobroConTarjeta(s.remaining)).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r3 #1: aparece un efectivo propio sin subir y la relectura falla: la tarjeta no sale con lo de antes. */
+    @Test
+    fun D2_efectivo_sin_subir_con_la_relectura_fallida_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+
+        cambiar(listOf(cobroD2))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r3 #6: un SERVIDOR viejo (sin tarjeta, quizá sin las llaves): nada se resta, como antes. */
+    @Test
+    fun D2_sin_tarjeta_del_servidor_no_se_resta_nada() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(listOf(cobroD2))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2(restante = "65.00", tarjeta = false)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("0")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Con red, el efectivo sube al instante; si la relectura de después falla, la cuenta que se ve todavía no lo trae: sale aparte. */
+    @Test
+    fun D2_efectivo_cobrado_con_red_y_relectura_fallida_sale_por_confirmar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { syncOutbox.leer(venueId, "c1") } returns cobroD2Subido
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alSalir("c1") // la cola lo subió y lo marcó (SyncOutbox.persistTerminalAck)
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r4 #4: con un SERVIDOR viejo, el efectivo cobrado no deja un renglón «por confirmar» si la relectura falla. */
+    @Test
+    fun D2_con_servidor_viejo_el_cobro_no_deja_efectivo_por_confirmar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { syncOutbox.leer(venueId, "c1") } returns cobroD2Subido
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(tarjeta = false), Result.failure(IOException("sin red")))
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alSalir("c1") // la cola lo subió y lo marcó (SyncOutbox.persistTerminalAck)
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("0")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r4 #1: el efectivo que quedó en la cola frena la tarjeta en cuanto termina el cobro, aunque la relectura siga en camino. */
+    @Test
+    fun D2_efectivo_en_la_cola_frena_la_tarjeta_antes_de_la_relectura() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (lecturas++ < 2) cuentaD2() else relectura.await() }
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true, intentId = "c1"))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))).isNull()
+        relectura.complete(Result.failure(IOException("sin red")))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r5 #1: si tras el cobro falla la relectura Y la cola no se puede leer, el abono no se borra (la tarjeta volvía a pedir $115). */
+    @Test
+    fun D2_con_la_relectura_y_la_cola_fallando_el_abono_se_queda() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { syncOutbox.leer(venueId, "c1") } throws IOException("la cola no se pudo leer")
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaD2(), Result.failure(IOException("sin red")))
+        coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), any()) } coAnswers {
+            reloj.alSalir("c1") // la cola lo subió y lo marcó (SyncOutbox.persistTerminalAck)
+            Result.success(TablesRepository.PayCashOutcome(paymentId = "p1", orderNumber = null, queued = false, intentId = "c1"))
+        }
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("50.00"))
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r5 #1: con la lectura buena pero la cola ilegible para el renglón, no se sabe qué falta: la cuenta espera en gris. */
+    @Test
+    fun D2_con_la_cola_ilegible_para_el_renglon_la_cuenta_espera() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val saldo = SaldoDeMesaSinRed(syncOutbox)
+        val viewModel = createViewModel(saldo)
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+        // Un efectivo se cobra mientras la lectura viaja: el renglón tiene que leerlo de la cola, y la cola no se puede leer.
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            reloj.alSalir("c1") // la cola lo confirma mientras la lectura viaja
+            cuentaD2()
+        }
+        coEvery { syncOutbox.leer(venueId, "c1") } throws IOException("la cola no se pudo leer")
+
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(SALDO_NO_RECUPERADO)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r6 #1: el efectivo que aparece en la cola durante una relectura fallida baja lo que falta Y frena la tarjeta. */
+    @Test
+    fun D2_efectivo_que_aparece_en_una_relectura_fallida_frena_la_tarjeta() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cambiar = colaD2(emptyList())
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 1) {
+                cuentaD2()
+            } else {
+                cambiar(listOf(cobroD2)) // el efectivo que se guardaba al salir de «Cobrar» llega a la cola
+                Result.failure(IOException("sin red"))
+            }
+        }
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.pendienteSinSubir).isNull()
+
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.efectivoPorConfirmar).isEqualToIgnoringScale("50.00")
+        assertThat(viewModel.state.value.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(viewModel.state.value.pendienteSinSubir).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex b-r3 #7: lo pegado se ve tal cual; con un tercer decimal no se cobra nada (antes se quedaba el monto anterior). */
+    @Test
+    fun D2_monto_a_cobrar_con_un_tercer_decimal_no_cobra_y_se_ve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2(restante = "100.00")
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+
+        viewModel.setCustomAmountInput("30")
+        viewModel.setCustomAmountInput("12.505")
+        assertThat(viewModel.state.value.customAmountInput).isEqualTo("12.505")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("0")
+
+        viewModel.setCustomAmountInput("+12.50")
+        assertThat(viewModel.chargeableAmount()).isEqualToIgnoringScale("12.50")
+        viewModel.viewModelScope.cancel()
+    }
+
+    // endregion
+
+    // region — hz:d9cc7052:D2 (bloque 2): la cuenta se revisa otra vez justo antes de preparar el lector
+
+    /** La CAJERA escribió la propina y la tarjeta ya se entregó a «Cobrar»: lo que sigue es la puerta del lector. */
+    private suspend fun entregada(propina: String = "0.00", importe: String = "115.00"): TableCheckoutViewModel {
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal(propina))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal(importe))).isNotNull()
+        viewModel.cobroConTarjetaEntregado()
+        return viewModel
+    }
+
+    /** Codex plan-r2 #1: al entregar, la casilla se vacía. La segunda revisión no puede tomar eso por «cambiaste lo que se va a cobrar». */
+    @Test
+    fun D2b2_con_propina_escrita_y_la_cuenta_igual_el_lector_sigue() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada(propina = "20.00")
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        // «Reintentar» la vuelve a pedir: no es de un solo uso.
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
+        assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * El CLIENTE elige propina y, en ese rato, otra caja abona $50: el lector no se abre con $115. «Cobrar mesa» vuelve con lo que falta,
+     * su aviso y la propina escrita; el saldo sigue por confirmar (Codex plan-r1 #6) y el siguiente toque sale con $65.
+     */
+    @Test
+    fun D2b2_si_otra_caja_abono_mientras_el_cliente_elegia_propina_regresa() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var restante = "115.00"
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuentaD2(restante = restante) }
+        val viewModel = entregada(propina = "20.00")
+        restante = "65.00"
+
+        val revision = viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)
+
+        assertThat(revision).isInstanceOf(RevisionDelLector.Regresa::class.java)
+        assertThat((revision as RevisionDelLector.Regresa).aviso).contains("ahora falta $65.00")
+        val alRegresar = viewModel.state.value
+        assertThat(alRegresar.avisoDelCobro).isEqualTo(revision.aviso)
+        assertThat(alRegresar.tipAmount).isEqualTo(BigDecimal("20.00"))
+        assertThat(alRegresar.remaining).isEqualToIgnoringScale("65.00")
+        assertThat(alRegresar.saldoPorConfirmar).isTrue()
+
+        viewModel.alVolverAlFrente()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(revision.aviso)
+        assertThat(viewModel.state.value.saldoPorConfirmar).isFalse()
+        val otra = viewModel.prepararCobroConTarjeta(BigDecimal("65.00"))
+        assertThat(otra?.amount).isEqualToIgnoringScale("65.00")
+        assertThat(otra?.tipAmount).isEqualTo(BigDecimal("20.00"))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Otra caja ya la cobró toda, o la canceló: se dice eso, no «falta $0.00». */
+    @Test
+    fun D2b2_si_otra_caja_ya_la_cobro_o_la_cancelo_lo_dice() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var cuenta = cuentaD2()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta }
+        val viewModel = entregada()
+
+        cuenta = Result.success(cuentaD2(restante = "0.00").getOrThrow().copy(paymentStatus = "PAID"))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Regresa(CUENTA_COBRADA_EN_OTRO_APARATO))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex plan-r2 #5: el SERVIDOR no contesta. El lector no se abre, pero tampoco se regresa: la cajera se queda en «Método de Pago»,
+     * donde «Efectivo» sigue sirviendo. «Cobrar mesa» no enseña un aviso que nadie vio.
+     */
+    @Test
+    fun D2b2_sin_respuesta_del_servidor_no_abre_y_no_regresa() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var contesta = true
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (contesta) cuentaD2() else Result.failure(IOException("colgado")) }
+        val viewModel = entregada(propina = "20.00")
+        contesta = false
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.SinConfirmar(TARJETA_SIN_CONFIRMAR))
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
+        assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
+
+        contesta = true
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * hz:59bd10f3:D2: sin red, el recibo de la PAX no puede releer la cuenta: lo que falta es lo que «Cobrar mesa» leyó menos lo que
+     * entregó a cobrar (sin la propina). Con «Método de Pago» en «sólo efectivo» el dato sigue ahí; si no salió nada, no hay dato.
+     */
+    @Test
+    fun hz59bd10f3_D2_lo_que_queda_es_lo_leido_menos_lo_entregado() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var contesta = true
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (contesta) cuentaD2() else Result.failure(java.io.IOException("sin conexión"))
+        }
+        val viewModel = createViewModel()
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isNull()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("25")
+        viewModel.setTip(BigDecimal("10.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())).isNotNull()
+        viewModel.cobroConTarjetaEntregado()
+
+        contesta = false
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.SinConfirmar(TARJETA_SIN_CONFIRMAR))
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isEqualToIgnoringScale("90.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex r2: el botón todavía decía $25 cuando el mesero ya había tecleado 250. Se cobran los $25 del botón, y eso se resta. */
+    @Test
+    fun hz59bd10f3_D2_se_resta_lo_que_viajo_al_cobro_y_no_lo_tecleado_despues() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("25")
+        val delBoton = viewModel.chargeableAmount()
+        viewModel.setCustomAmountInput("250")
+
+        assertThat(viewModel.prepararCobroConTarjeta(delBoton)?.amount).isEqualToIgnoringScale("25.00")
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isEqualToIgnoringScale("90.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** La cuenta completa: no queda nada, aunque la copia de la terminal diga que sí. */
+    @Test
+    fun hz59bd10f3_D2_cobrar_todo_no_deja_nada_por_pagar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada()
+        assertThat(viewModel.quedaDespuesDeLoEntregado()).isEqualToIgnoringScale("0")
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Y si la respuesta nunca llega, vence: no se queda en «Preparando la tarjeta…» para siempre. */
+    @Test
+    fun D2b2_una_lectura_que_no_llega_vence() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var cuelga = false
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (cuelga) nunca.await() else cuentaD2() }
+        val viewModel = entregada()
+        cuelga = true
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.SinConfirmar(TARJETA_SIN_CONFIRMAR))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex plan-r1 #4: en «Por artículo», lo elegido ya cuesta otra cosa aunque el saldo sea el mismo. */
+    @Test
+    fun D2b2_por_articulo_con_otro_precio_y_el_mismo_saldo_regresa() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        fun cuenta(elegido: String, otro: String) = Result.success(
+            cuentaD2().getOrThrow().copy(
+                items = listOf(
+                    OrderDetailItem(id = "r1", productId = "taco", quantity = 1, total = BigDecimal(elegido)),
+                    OrderDetailItem(id = "r2", productId = "agua", quantity = 1, total = BigDecimal(otro)),
+                ),
+            ),
+        )
+        var ahora = cuenta("60.00", "55.00")
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { ahora }
+        val viewModel = createViewModel()
+        viewModel.selectSplitType(CheckoutSplitType.PERPRODUCT)
+        viewModel.toggleItemSelected("r1")
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("60.00"))).isNotNull()
+        viewModel.cobroConTarjetaEntregado()
+        ahora = cuenta("50.00", "65.00")
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isInstanceOf(RevisionDelLector.Regresa::class.java)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Decidido en el bloque 1 (c-r5 #5): cuenta completa, otros renglones y lo que falta es lo mismo = sigue. */
+    @Test
+    fun D2b2_cuenta_completa_con_otros_renglones_y_el_mismo_saldo_sigue() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var producto = "taco"
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            Result.success(
+                cuentaD2().getOrThrow().copy(items = listOf(OrderDetailItem(id = producto, productId = producto, quantity = 1, total = BigDecimal("115.00")))),
+            )
+        }
+        val viewModel = entregada()
+        producto = "torta"
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex plan-r1 #5: un abono propio que sube justo mientras se relee y que la lectura no trae: no se cobra otra vez ese dinero. */
+    @Test
+    fun D2b2_dinero_propio_que_sube_mientras_se_relee_frena_el_lector() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cola = colaD2(emptyList())
+        var alLeer: () -> Unit = {}
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { alLeer(); cuentaD2() }
+        val viewModel = entregada(propina = "20.00")
+        alLeer = { cola(listOf(cobroD2)); cola(listOf(cobroD2Subido)) }
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isInstanceOf(RevisionDelLector.Regresa::class.java)
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex plan-r2 #1: la sesión de la mesa cambia mientras se revisa lo propio, ya con la cuenta leída. */
+    @Test
+    fun D2b2_si_la_mesa_cambio_mientras_se_revisaba_no_abre() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada()
+        var fotos = 0
+        coEvery { dineroDeTarjeta.fotoDeLaLibreta(any()) } coAnswers {
+            if (++fotos == 2) tableSession.start(TableSession.Active(tableId = "mesa-2", orderId = "orden-2"))
+            emptyMap()
+        }
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Regresa(SALISTE_DE_LA_CUENTA))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * QA N86 del 14-dic: el MESERO escribe $20, toca «Tarjeta» y se regresa sin cobrar: la casilla volvía vacía. Ahora vuelve con los $20,
+     * una sola vez, y el saldo se relee antes de dejar cobrar.
+     */
+    @Test
+    fun D2b2_salir_sin_haber_cobrado_devuelve_la_propina_una_vez() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada(propina = "20.00")
+
+        viewModel.cobroConTarjetaNoSeIntento()
+
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        assertThat(viewModel.state.value.saldoPorConfirmar).isTrue()
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
+        viewModel.setTip(BigDecimal.ZERO)
+        viewModel.cobroConTarjetaNoSeIntento()
+        assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
+        // Y con esa entrega deshecha ya no se abre ningún lector.
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isInstanceOf(RevisionDelLector.Regresa::class.java)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * «Reintentar» después de un intento: si la cuenta ya cambió, regresa con el aviso pero SIN la propina: el intento de antes la llevaba y
+     * pudo haberse cobrado (p. ej. uno en duda, que además frena la cuenta).
+     */
+    @Test
+    fun D2b2_tras_un_intento_la_propina_no_vuelve() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var restante = "115.00"
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuentaD2(restante = restante) }
+        val viewModel = entregada(propina = "20.00")
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        restante = "65.00"
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = true)).isInstanceOf(RevisionDelLector.Regresa::class.java)
+        assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
+        assertThat(viewModel.state.value.avisoDelCobro).contains("ahora falta $65.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    // hz:2c97a6ba:D2: «Efectivo» de «Método de Pago» hace la misma revisión con la regla del efectivo (D49): nunca espera a la red.
+
+    @Test
+    fun hz2c97a6ba_D2_el_efectivo_con_la_cuenta_igual_sigue() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada(propina = "20.00")
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isEqualTo(RevisionDelLector.Sigue)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** La CAJERA abrió «Método de Pago» con $115 y otra caja abonó $50: «Efectivo» cobraba $115. */
+    @Test
+    fun hz2c97a6ba_D2_el_efectivo_no_cobra_lo_de_antes_si_otra_caja_abono() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var restante = "115.00"
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuentaD2(restante = restante) }
+        val viewModel = entregada(propina = "20.00")
+        restante = "65.00"
+
+        val revision = viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)
+
+        assertThat((revision as RevisionDelLector.Regresa).aviso).contains("ahora falta $65.00")
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(revision.aviso)
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** SERVIDOR caído, colgado o la terminal sin red: el efectivo se cobra con lo último que se vio. */
+    @Test
+    fun hz2c97a6ba_D2_el_efectivo_no_espera_a_la_red() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var lee: suspend () -> Result<OrderDetail> = { cuentaD2() }
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lee() }
+        val viewModel = entregada()
+
+        lee = { Result.failure(IOException("caído")) }
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isEqualTo(RevisionDelLector.Sigue)
+        lee = { nunca.await() }
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isEqualTo(RevisionDelLector.Sigue)
+        viewModel.onConnectivityChanged(online = false)
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isEqualTo(RevisionDelLector.Sigue)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Sin red pero con dinero propio de esa cuenta todavía en la terminal: la misma regla que «Efectivo» de «Cobrar mesa» (D86). */
+    @Test
+    fun hz2c97a6ba_D2_el_efectivo_espera_lo_propio_sin_subir() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cola = colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = entregada()
+        cola(listOf(cobroD2))
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false, efectivo = true)).isInstanceOf(RevisionDelLector.Regresa::class.java)
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Sin una tarjeta entregada no hay nada que abrir. */
+    @Test
+    fun D2b2_sin_tarjeta_entregada_no_abre() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Regresa(SALISTE_DE_LA_CUENTA))
+        viewModel.viewModelScope.cancel()
+    }
+
+    // endregion
+
+    // region — hz:d9cc7052:D2 (bloque 3): a «Cobrar mesa» se llega desde el plano, que puede ir atrás
+
+    private val soloLoMio = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+    private val meseraAna = OrderStaffSummary(id = "ana", firstName = "Ana", lastName = "Ruiz")
+    private val mesaDeAna = "Mesa de Ana Ruiz: tu puesto no puede cobrar mesas de otro mesero."
+
+    private fun cuentaDe(duena: OrderStaffSummary?, saldo: String = "100.00") =
+        Result.success(OrderDetail(id = "orden-1", total = BigDecimal(saldo), amountLeft = BigDecimal(saldo), servedBy = duena))
+
+    private fun abrirCobrar() = tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+
+    private fun avisoDeOtroAparato(orden: String = "orden-1") =
+        SocketEvent.OrderUpdated(orderId = orden, venueId = venueId, tableId = "mesa-1", status = null, items = null, total = null, timestamp = "")
+
+    @Test
+    fun D2b3_la_cuenta_leida_es_de_otro_mesero_y_no_se_cobra_ni_en_efectivo_ni_con_tarjeta() = runTest {
+        // El plano decía «tu mesa»; al leer la cuenta ya es de Ana (se la reasignaron).
+        propiedad.value = soloLoMio
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(meseraAna)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+        assertThat(viewModel.state.value.cardPaymentDisabledReason).isEqualTo(mesaDeAna)
+        viewModel.payCash(BigDecimal("100.00"))
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("100.00"))).isNull()
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_la_caja_si_cobra_la_mesa_de_otro_y_cada_quien_la_suya() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(meseraAna)
+        propiedad.value = soloLoMio.copy(canPayAny = true)
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        propiedad.value = soloLoMio.copy(staffId = "ana")
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        propiedad.value = soloLoMio
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_si_la_reasignan_con_la_pantalla_abierta_la_relectura_del_toque_no_deja_cobrar() = runTest {
+        propiedad.value = soloLoMio
+        abrirCobrar()
+        val yo = OrderStaffSummary(id = "yo", firstName = "Beto")
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaDe(yo), cuentaDe(meseraAna))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        viewModel.payCash(BigDecimal("100.00"))
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(mesaDeAna)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_si_la_reasignan_la_tarjeta_tampoco_sale() = runTest {
+        propiedad.value = soloLoMio
+        abrirCobrar()
+        val yo = OrderStaffSummary(id = "yo", firstName = "Beto")
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaDe(yo), cuentaDe(meseraAna))
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("100.00"))).isNull()
+
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(mesaDeAna)
+        assertThat(viewModel.state.value.isHandingOffToCard).isFalse()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_sin_cuenta_leida_se_recarga_sola_cuando_el_servidor_vuelve_a_contestar() = runTest {
+        // Recorrido del 16-dic: el Wi-Fi avisó primero, la única relectura falló y la pantalla se quedaba hasta «Reintentar».
+        letrero.updateState(hasInternet = true, hasServer = false)
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(Result.failure(IOException("sin datos")), cuentaDe(null))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.check).isNull()
+
+        letrero.updateState(hasInternet = true, hasServer = true)
+
+        assertThat(viewModel.state.value.check).isNotNull()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_con_la_cuenta_ya_leida_el_latido_no_la_relee() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        val viewModel = createViewModel()
+
+        letrero.updateState(hasInternet = true, hasServer = false)
+        letrero.updateState(hasInternet = true, hasServer = true)
+
+        coVerify(exactly = 1) { repository.getOrder(venueId, "orden-1") }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_si_otro_aparato_cambia_esta_cuenta_se_relee_sola() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaDe(null), cuentaDe(null, saldo = "60.00"))
+        val viewModel = createViewModel()
+
+        avisosDelSocket.emit(avisoDeOtroAparato("otra"))
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("100.00"))
+
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(2_000)
+
+        assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_con_una_tarjeta_entregada_el_aviso_no_relee_la_relee_al_volver() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        val viewModel = createViewModel()
+        viewModel.prepararCobroConTarjeta(BigDecimal("100.00"))!!
+        viewModel.cobroConTarjetaEntregado()
+
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(2_000)
+
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") } // al abrir y al tocar «Tarjeta»
+        viewModel.alVolverAlFrente()
+        coVerify(exactly = 3) { repository.getOrder(venueId, "orden-1") }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_calcular_el_cambio_cobra_lo_mismo_que_Efectivo_y_lo_recibido_solo_sale_en_el_recibo() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        viewModel.setTip(BigDecimal("10.00"))
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"), recibido = BigDecimal("200"))
+
+        coVerify(exactly = 1) {
+            repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), BigDecimal("10.00"), BigDecimal("100.00"))
+        }
+        val recibo = viewModel.state.value.cashReceipt!!
+        assertThat(recibo.totalAmount).isEqualTo(BigDecimal("110.00"))
+        assertThat(recibo.recibido).isEqualTo(BigDecimal("200"))
+        assertThat(lineaDelCambio(recibo)).isEqualTo("Recibió \$200.00 · Cambio \$90.00")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_calcular_el_cambio_con_la_cuenta_cambiada_no_cobra() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaDe(null), cuentaDe(null, saldo = "150.00"))
+        val viewModel = createViewModel()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"), recibido = BigDecimal("200"))
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.cashReceipt).isNull()
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("La cuenta cambió: ahora falta \$150.00. Revisa antes de cobrar.")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_si_la_hoja_del_cambio_se_cierra_porque_la_cuenta_cambio_lo_dice_una_vez() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null, saldo = "60.00")
+        val viewModel = createViewModel()
+
+        viewModel.avisarSiCambioLaCuenta(restanteDeLaPantalla = BigDecimal("60.00"))
+        assertThat(viewModel.state.value.avisoDelCobro).isNull()
+
+        viewModel.avisarSiCambioLaCuenta(restanteDeLaPantalla = BigDecimal("100.00"))
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo("La cuenta cambió: ahora falta \$60.00. Revisa antes de cobrar.")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r3_una_relectura_colgada_no_hace_esperar_al_efectivo() = runTest {
+        // Codex r3 #1: otra caja cambia la cuenta, la relectura se cuelga y el efectivo esperaba su turno detrás de ella (hasta 25 s).
+        abrirCobrar()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            if (++lecturas == 2) kotlinx.coroutines.delay(25_000)
+            cuentaDe(null)
+        }
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(1_000)
+        assertThat(lecturas).isEqualTo(2)
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        assertThat(viewModel.state.value.cashReceipt).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r3_si_el_gerente_le_regresa_la_mesa_los_botones_vuelven_solos() = runTest {
+        // Codex r3 #2: reasignar sólo avisa que cambió la MESA, no la cuenta.
+        propiedad.value = soloLoMio
+        abrirCobrar()
+        val yo = OrderStaffSummary(id = "yo", firstName = "Beto")
+        coEvery { repository.getOrder(venueId, "orden-1") } returnsMany listOf(cuentaDe(meseraAna), cuentaDe(yo))
+        val viewModel = createViewModel()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+
+        fun cambioLaMesa(mesa: String) =
+            SocketEvent.TableStatusChange(type = "", userId = "", role = "", tableId = mesa, venueId = venueId, timestamp = "")
+        avisosDelSocket.emit(cambioLaMesa("mesa-2"))
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(mesaDeAna)
+
+        avisosDelSocket.emit(cambioLaMesa("mesa-1"))
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** hz:2c97a6ba:D2: con esto la pregunta «¿Confirmas $X en efectivo?» se vuelve a revisar si otra caja cambia ESTA cuenta. */
+    @Test
+    fun D2_avisa_que_cambio_esta_cuenta_y_no_la_de_otra_mesa() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        val viewModel = createViewModel()
+        var avisos = 0
+        val escucha = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) { viewModel.cambiosDeLaCuenta.collect { avisos++ } }
+        avisosDelSocket.emit(avisoDeOtroAparato(orden = "orden-2"))
+        assertThat(avisos).isEqualTo(0)
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        assertThat(avisos).isEqualTo(1)
+        escucha.cancel()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r3_sin_cuenta_leida_sigue_intentando_sola_y_avisa_una_sola_vez() = runTest {
+        // Codex r3 #5: el latido ya contestaba, pero la primera lectura todavía falló: nadie volvía a intentar.
+        letrero.updateState(hasInternet = true, hasServer = false)
+        abrirCobrar()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (++lecturas < 4) Result.failure(IOException("sin datos")) else cuentaDe(null) }
+        val viewModel = createViewModel()
+        testScheduler.advanceTimeBy(60_000)
+        assertWithMessage("con el SERVIDOR caído no insiste: espera al latido").that(lecturas).isEqualTo(1)
+
+        letrero.updateState(hasInternet = true, hasServer = true)
+        assertThat(lecturas).isEqualTo(2)
+        viewModel.consumeError()
+        testScheduler.advanceTimeBy(RELECTURA_MS + 1)
+        assertThat(lecturas).isEqualTo(3)
+        assertWithMessage("el aviso no se repite en cada intento").that(viewModel.state.value.error).isNull()
+        assertWithMessage("ni parpadea «Cargando…»").that(viewModel.state.value.isLoading).isFalse()
+
+        testScheduler.advanceTimeBy(RELECTURA_MS + 1)
+        assertThat(viewModel.state.value.check).isNotNull()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+        // Codex r6 #1: los reintentos sólo leen (suben al abrir y al volver el SERVIDOR): la subida de otra mesa retenía el recibo.
+        coVerify(exactly = 2) { tableSyncCoordinator.replay(venueId) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /** Codex r4: la primera lectura falla, la del aviso recupera la cuenta y otra que ya esperaba su turno se cuelga 25 s. */
+    private fun lecturaQueSobraSeCuelga() {
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            when (++lecturas) {
+                1 -> Result.failure(IOException("sin datos"))
+                2 -> { kotlinx.coroutines.delay(1_000); cuentaDe(null) }
+                else -> { kotlinx.coroutines.delay(25_000); cuentaDe(null) }
+            }
+        }
+        cobroEnEfectivoOk()
+    }
+
+    @Test
+    fun D2b3_r4_el_reintento_solo_que_ya_no_hace_falta_no_se_pone_delante_del_efectivo() = runTest {
+        abrirCobrar()
+        lecturaQueSobraSeCuelga()
+        val viewModel = createViewModel()
+        testScheduler.advanceTimeBy(RELECTURA_MS - 1_000)
+        avisosDelSocket.emit(avisoDeOtroAparato()) // lee de 4.8 a 5.8 s; el reintento se forma a los 5 s
+        testScheduler.advanceTimeBy(2_000)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        testScheduler.advanceTimeBy(RELECTURA_ANTES_DE_COBRAR_MS + 1) // lo más que espera el efectivo (D49)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r4_la_lectura_al_volver_el_servidor_que_ya_no_hace_falta_tampoco() = runTest {
+        letrero.updateState(hasInternet = true, hasServer = false)
+        abrirCobrar()
+        lecturaQueSobraSeCuelga()
+        val viewModel = createViewModel()
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(1_000)
+        letrero.updateState(hasInternet = true, hasServer = true) // la del aviso va en camino
+        testScheduler.advanceTimeBy(1_500)
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        testScheduler.advanceTimeBy(RELECTURA_ANTES_DE_COBRAR_MS + 1) // lo más que espera el efectivo (D49)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r4_la_relectura_tras_una_parte_en_efectivo_no_frena_la_siguiente() = runTest {
+        // El toque canceló la lectura del aviso y la pide otra vez al terminar: esa también se cuelga.
+        abrirCobrar()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers {
+            val n = ++lecturas // 1 abrir · 2 aviso · 3 antes de cobrar $40 · 4 al terminar · 5 antes de cobrar $60
+            if (n == 2 || n == 4) kotlinx.coroutines.delay(25_000)
+            cuentaDe(null, saldo = if (n < 4) "100.00" else "60.00")
+        }
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        avisosDelSocket.emit(avisoDeOtroAparato())
+        testScheduler.advanceTimeBy(1_000)
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("40")
+
+        viewModel.payCash(BigDecimal("40.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        assertThat(viewModel.state.value.remaining).isEqualTo(BigDecimal("60.00"))
+        viewModel.selectSplitType(CheckoutSplitType.FULLPAYMENT)
+        assertWithMessage("la relectura va en camino").that(lecturas).isEqualTo(4)
+        viewModel.payCash(BigDecimal("60.00"), restanteDeLaPantalla = BigDecimal("60.00"))
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("60.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
+     * Codex r5, la regla completa: con los botones prendidos, el toque que cobra cancela CUALQUIER lectura de la cuenta, venga de donde
+     * venga (aviso, reintento, la que sigue a un rechazo). Aquí, una que también sube la cola y nunca contesta.
+     */
+    private fun conUnaLecturaColgada(cuenta: Result<OrderDetail>): TableCheckoutViewModel {
+        val nunca = CompletableDeferred<Result<OrderDetail>>()
+        var lecturas = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { if (++lecturas == 2) nunca.await() else cuenta }
+        val viewModel = createViewModel()
+        viewModel.loadCheck()
+        assertThat(lecturas).isEqualTo(2)
+        return viewModel
+    }
+
+    @Test
+    fun D2b3_r5_el_efectivo_no_espera_detras_de_ninguna_lectura() = runTest {
+        abrirCobrar()
+        cobroEnEfectivoOk()
+        val viewModel = conUnaLecturaColgada(cuentaDe(null))
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r5_la_tarjeta_no_espera_detras_de_ninguna_lectura() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        val viewModel = conUnaLecturaColgada(cuentaD2())
+
+        assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r5_cerrar_en_cero_no_espera_detras_de_ninguna_lectura() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal.ZERO))
+        coEvery { repository.cerrarEnCero(venueId, "orden-1", any(), any()) } returns cierreRegistrado()
+        coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
+        val viewModel = conUnaLecturaColgada(regaladaCon("item-1"))
+
+        viewModel.payCash(BigDecimal.ZERO, restanteDeLaPantalla = BigDecimal.ZERO)
+
+        coVerify(exactly = 1) { repository.cerrarEnCero(venueId, "orden-1", any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun D2b3_r5_cancelar_la_lectura_no_corta_la_subida_de_la_cola() = runTest {
+        abrirCobrar()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
+        cobroEnEfectivoOk()
+        val viewModel = createViewModel()
+        val sube = CompletableDeferred<Unit>()
+        var termino = false
+        coEvery { tableSyncCoordinator.replay(any()) } coAnswers { sube.await(); termino = true }
+        viewModel.loadCheck()
+
+        viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"))
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), any(), any()) }
+
+        sube.complete(Unit)
+        assertThat(termino).isTrue()
+        viewModel.viewModelScope.cancel()
+    }
+
+    // endregion
+
+    // region — hz:d0449812:D1: «Partes iguales» recuerda cuántas personas faltan por pagar
+
+    private fun cuentaEnPartes(falta: String, vararg pagos: OrderDetailPayment) = Result.success(
+        OrderDetail(id = "orden-1", total = BigDecimal("300.00"), amountLeft = BigDecimal(falta), payments = pagos.toList()),
+    )
+
+    private fun pagoEnPartes(
+        id: String,
+        estado: String = "COMPLETED",
+        forma: String = "EQUALPARTS",
+        importe: String = "100.00",
+        tipo: String = "REGULAR",
+    ) = OrderDetailPayment(id = id, amount = BigDecimal(importe), status = estado, splitType = forma, type = tipo)
+
+    /** Los efectivos que el SERVIDOR ya trae en la cuenta (los guarda como «Cuenta completa»). */
+    private val efectivosDeLaMesa = mutableListOf<OrderDetailPayment>()
+
+    /** Mesa de $300 en «Partes iguales» entre [personas], con la cuenta ya leída. */
+    private fun mesaEnPartes(personas: Int, falta: String = "300.00"): TableCheckoutViewModel {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal(falta)))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes(falta)
+        cobroEnEfectivoOk()
+        return createViewModel().apply {
+            selectSplitType(CheckoutSplitType.EQUALPARTS)
+            setEqualParts(personas)
+        }
+    }
+
+    /** Cobra en efectivo lo que dice el botón; desde ahí el SERVIDOR contesta lo que de verdad falta. */
+    private fun TableCheckoutViewModel.cobraEfectivo(): BigDecimal {
+        val importe = chargeableAmount()
+        val falta = (state.value.remaining - importe).toPlainString()
+        payCash(importe, restanteDeLaPantalla = state.value.remaining)
+        coVerify { repository.payCash(venueId, "orden-1", false, importe, any(), any()) }
+        efectivosDeLaMesa += pagoEnPartes("efectivo-${efectivosDeLaMesa.size}", forma = "FULLPAYMENT", importe = importe.toPlainString())
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes(falta, *efectivosDeLaMesa.toTypedArray())
+        return importe
+    }
+
+    @Test
+    fun partes_en_efectivo_las_tres_personas_pagan_lo_mismo() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+
+        val cobrado = List(3) { viewModel.cobraEfectivo() }
+
+        assertThat(cobrado).containsExactly(BigDecimal("100.00"), BigDecimal("100.00"), BigDecimal("100.00"))
+        assertThat(viewModel.state.value.tableReleased).isTrue()
+    }
+
+    @Test
+    fun partes_los_centavos_se_reparten_y_suman_exacto() = runTest {
+        val viewModel = mesaEnPartes(personas = 3, falta = "100.00")
+
+        val cobrado = List(3) { viewModel.cobraEfectivo() }
+
+        assertThat(cobrado).containsExactly(BigDecimal("33.34"), BigDecimal("33.33"), BigDecimal("33.33")).inOrder()
+        assertThat(cobrado.reduce(BigDecimal::add)).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_una_persona_paga_dos_y_la_ultima_pasa_a_cuenta_completa() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.setEqualPartsPayingFor(2)
+
+        assertThat(viewModel.cobraEfectivo()).isEqualTo(BigDecimal("200.00"))
+
+        // En la Nexgo la tarjeta sólo cobra «Cuenta completa»: la última persona también puede pagar con ella.
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+        assertThat(tableSession.current()!!.partes).isNull()
+    }
+
+    @Test
+    fun partes_el_efectivo_guardado_sin_red_tambien_baja() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.onConnectivityChanged(online = false)
+        coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } returns
+            Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true))
+
+        assertThat(viewModel.cobraEfectivo()).isEqualTo(BigDecimal("75.00"))
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("75.00"))
+        assertThat(tableSession.current()!!.partes!!.faltan).isEqualTo(3)
+    }
+
+    @Test
+    fun partes_un_efectivo_rechazado_no_baja_a_nadie() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } returns
+            Result.failure(TablesRepository.PayCashRejectedException("El cobro fue rechazado", "INVALID_PAYLOAD"))
+
+        viewModel.payCash(viewModel.chargeableAmount())
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    /** Sale la tarjeta por una parte y el mesero vuelve por «Continuar pagando»: la pantalla nace de nuevo. */
+    private suspend fun tarjetaDeUnaParteYPantallaNueva(alVolver: Result<OrderDetail>, personas: Int = 3): TableCheckoutViewModel {
+        val vieja = mesaEnPartes(personas)
+        vieja.prepararCobroConTarjeta(vieja.chargeableAmount())!!
+        vieja.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns alVolver
+        vieja.viewModelScope.cancel()
+        return createViewModel()
+    }
+
+    @Test
+    fun partes_tras_una_tarjeta_aprobada_la_pantalla_nueva_sigue_con_los_que_faltan() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("200.00", pagoEnPartes("p1")))
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.state.value.faltanPartes).isTrue()
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_tras_una_tarjeta_rechazada_siguen_faltando_las_tres() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("300.00", pagoEnPartes("p1", estado = "FAILED")))
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    /** La pantalla dice «Cuenta completa» con lo que falta: no se sabe cuántas personas quedan, se empieza de cero. */
+    private fun assertEmpiezaDeCero(viewModel: TableCheckoutViewModel, falta: String) {
+        assertThat(tableSession.current()!!.partes).isNull()
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(viewModel.state.value.faltanPartes).isFalse()
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal(falta))
+    }
+
+    @Test
+    fun partes_si_otra_caja_cobra_y_la_tarjeta_de_esta_se_cancela_se_empieza_de_cero() = runTest {
+        // Codex r1 #1: «Cobrando 2» de 4 ($200) cancelada, y otra PAX cobra $100 en partes iguales: no es la tarjeta de aquí.
+        val vieja = mesaEnPartes(personas = 4, falta = "400.00")
+        vieja.setEqualPartsPayingFor(2)
+        vieja.prepararCobroConTarjeta(vieja.chargeableAmount())!!
+        vieja.cobroConTarjetaEntregado()
+        vieja.viewModelScope.cancel()
+        val antes = tableSession.current()!!.partes
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("300.00", pagoEnPartes("otra"))
+        assertEmpiezaDeCero(createViewModel(), falta = "300.00")
+
+        // Codex r2 #2: tampoco si el abono de la otra caja es del mismo importe, pero en otra forma.
+        tableSession.updatePartes(antes)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("200.00", pagoEnPartes("otra", forma = "CUSTOMAMOUNT", importe = "200.00"))
+        assertEmpiezaDeCero(createViewModel(), falta = "200.00")
+    }
+
+    @Test
+    fun partes_una_tarjeta_anterior_igual_no_da_por_buena_la_que_se_cancelo() = runTest {
+        // Codex r3 #1: $500 entre 5; entra una tarjeta de $200 por dos, la segunda igual se cancela y otra caja abona $200 de una persona.
+        val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        val primera = pagoEnPartes("t1", importe = "200.00")
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("300.00", primera)
+        viewModel.alVolverAlFrente()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("100.00", primera, pagoEnPartes("otra", forma = "CUSTOMAMOUNT", importe = "200.00"))
+        viewModel.alVolverAlFrente()
+
+        assertEmpiezaDeCero(viewModel, falta = "100.00")
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+    }
+
+    @Test
+    fun partes_lo_que_corrige_el_mesero_no_se_mueve_cuando_entra_la_tarjeta() = runTest {
+        // Codex r5 #1: la tarjeta de $100 se aprobó y todavía se registra; el mesero ve «Faltan por pagar 3» y lo baja él a 2.
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.alVolverAlFrente()
+        viewModel.setEqualParts(2)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("t1"))
+        val otraVez = createViewModel()
+
+        assertThat(otraVez.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(otraVez.state.value.equalParts).isEqualTo(2)
+        assertThat(otraVez.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_menos_con_dos_personas_no_cuenta_como_correccion() = runTest {
+        // Codex r6: faltan 2, una tarjeta se registra lento y el mesero toca «−»: el mínimo es 2 y el número no cambia.
+        val viewModel = mesaEnPartes(personas = 2, falta = "200.00")
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.alVolverAlFrente()
+        viewModel.setEqualParts(1)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("100.00", pagoEnPartes("t1"))
+        val otraVez = createViewModel()
+
+        assertThat(otraVez.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(otraVez.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_una_tarjeta_que_no_se_intento_no_se_confunde_con_la_de_otra_terminal() = runTest {
+        // Codex r5 #2: $600 entre 6, dos salen a pagar $200 con tarjeta y se arrepienten; otra terminal cobra $200 a una persona.
+        val viewModel = mesaEnPartes(personas = 6, falta = "600.00")
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.cobroConTarjetaNoSeIntento()
+        viewModel.alVolverAlFrente()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(6)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("400.00", pagoEnPartes("otra", importe = "200.00"))
+
+        assertEmpiezaDeCero(createViewModel(), falta = "400.00")
+    }
+
+    @Test
+    fun partes_el_efectivo_de_un_boton_viejo_no_cobra_por_producto() = runTest {
+        // Codex r3 #3: el botón decía «Efectivo $100» en partes y el mesero ya volvió a «Por producto», que también pide $100.
+        val viewModel = mesaEnPartes(personas = 3, falta = "300.00")
+        viewModel.selectSplitType(CheckoutSplitType.PERPRODUCT)
+
+        viewModel.payCash(BigDecimal("100.00"))
+
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isNotNull()
+    }
+
+    @Test
+    fun partes_con_un_cobro_saliendo_no_se_cambian_las_personas() = runTest {
+        // Codex r3 #2 y r4 #2: con la red lenta la revisión tarda; el mesero toca los controles antes de que salga el cobro de $300 por tres.
+        val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
+        val revision = CompletableDeferred<Unit>()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { revision.await(); cuentaEnPartes("500.00") }
+        viewModel.setEqualPartsPayingFor(3)
+        viewModel.payCash(BigDecimal("300.00"), restanteDeLaPantalla = BigDecimal("500.00"))
+        viewModel.setEqualParts(4)
+        viewModel.setEqualPartsPayingFor(1)
+        revision.complete(Unit)
+
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("300.00"), any(), any()) }
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_dos_abonos_de_otra_caja_no_dan_por_buena_la_tarjeta_que_se_cancelo() = runTest {
+        // Codex r4 #1: $500 entre 5; la tarjeta de $200 por dos se cancela y otra caja cobra $100 en partes y $100 por monto.
+        val viewModel = mesaEnPartes(personas = 5, falta = "500.00")
+        viewModel.setEqualPartsPayingFor(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("300.00", pagoEnPartes("otra-1"), pagoEnPartes("otra-2", forma = "CUSTOMAMOUNT"))
+        viewModel.alVolverAlFrente()
+
+        assertEmpiezaDeCero(viewModel, falta = "300.00")
+    }
+
+    @Test
+    fun partes_una_devolucion_a_media_cuenta_empieza_de_cero() = runTest {
+        // Codex r1 #2: la persona que recibió su dinero vuelve a deber.
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.cobraEfectivo()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("300.00", efectivosDeLaMesa.single(), pagoEnPartes("dev", importe = "-100.00", tipo = "REFUND"))
+
+        viewModel.loadCheck()
+
+        assertEmpiezaDeCero(viewModel, falta = "300.00")
+    }
+
+    @Test
+    fun partes_el_efectivo_que_se_guardaba_al_salir_de_la_pantalla_tambien_baja() = runTest {
+        // Codex r1 #3: «atrás» con la respuesta lenta; la cola lo sube igual y la pantalla nueva lo cuenta.
+        val vieja = mesaEnPartes(personas = 3)
+        coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } coAnswers { awaitCancellation() }
+        vieja.payCash(vieja.chargeableAmount())
+        vieja.viewModelScope.cancel()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("efectivo", forma = "FULLPAYMENT"))
+
+        val nueva = createViewModel()
+
+        assertThat(nueva.state.value.equalParts).isEqualTo(2)
+        assertThat(nueva.state.value.faltanPartes).isTrue()
+        assertThat(nueva.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    /** Codex r1 #4: con dos por pagar, sale una tarjeta de $50 en «Monto personalizado»; el mesero vuelve a «Cobrar mesa». */
+    private suspend fun tarjetaDeOtroMontoYPantallaNueva(entra: Boolean): TableCheckoutViewModel {
+        val vieja = mesaEnPartes(personas = 3)
+        vieja.cobraEfectivo()
+        vieja.loadCheck()
+        vieja.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        vieja.setCustomAmountInput("50")
+        vieja.prepararCobroConTarjeta(BigDecimal("50"))!!
+        vieja.cobroConTarjetaEntregado()
+        vieja.viewModelScope.cancel()
+        if (entra) {
+            coEvery { repository.getOrder(venueId, "orden-1") } returns
+                cuentaEnPartes("150.00", efectivosDeLaMesa.single(), pagoEnPartes("t", forma = "CUSTOMAMOUNT", importe = "50.00"))
+        }
+        return createViewModel()
+    }
+
+    @Test
+    fun partes_una_tarjeta_de_otro_monto_rechazada_no_borra_la_division() = runTest {
+        val viewModel = tarjetaDeOtroMontoYPantallaNueva(entra = false)
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_una_tarjeta_de_otro_monto_que_si_entra_empieza_de_cero() = runTest {
+        assertEmpiezaDeCero(tarjetaDeOtroMontoYPantallaNueva(entra = true), falta = "150.00")
+    }
+
+    @Test
+    fun partes_cobrar_varias_juntas_suma_lo_mismo_que_una_por_una() = runTest {
+        // Codex r1 #6: $100 entre 6, «Cobrando 5»: $83.34 y la última $16.66 (antes $83.35 y $16.65).
+        val viewModel = mesaEnPartes(personas = 6, falta = "100.00")
+        viewModel.setEqualPartsPayingFor(5)
+
+        assertThat(viewModel.cobraEfectivo()).isEqualTo(BigDecimal("83.34"))
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("16.66"))
+    }
+
+    @Test
+    fun partes_un_toque_con_el_importe_de_antes_de_cambiar_cobrando_no_cobra() = runTest {
+        // Codex r1 #7: el botón decía $100 y «Cobrando» ya subió a 2: ni efectivo ni tarjeta salen con una mezcla de los dos.
+        val viewModel = mesaEnPartes(personas = 3)
+        val importeDelBoton = viewModel.chargeableAmount()
+        val restante = viewModel.state.value.remaining
+        viewModel.setEqualPartsPayingFor(2)
+
+        viewModel.payCash(importeDelBoton, restanteDeLaPantalla = restante)
+        val tarjeta = viewModel.prepararCobroConTarjeta(importeDelBoton, restanteDeLaPantalla = restante)
+
+        assertThat(tarjeta).isNull()
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+        assertThat(viewModel.state.value.avisoDelCobro).isEqualTo(DIVISION_CAMBIO)
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+
+        // Codex r2 #4: lo mismo al cambiar de forma: el botón decía la parte y ya está en «Monto personalizado» con $50.
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("50")
+        assertThat(viewModel.prepararCobroConTarjeta(importeDelBoton, restanteDeLaPantalla = restante)).isNull()
+        viewModel.payCash(importeDelBoton, restanteDeLaPantalla = restante)
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** Lo que esta terminal tiene en la cola de la mesa que abrió sin red. Cada efectivo que se cobra se agrega, como la cola de verdad. */
+    private val colaDeLaMesa = mutableListOf<SyncIntentEntity>()
+
+    /** Mesa abierta sin red con una ronda de [total], lista para dividirse. */
+    private fun mesaSinRedEnPartes(total: String): TableCheckoutViewModel {
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
+        val saldo = SaldoDeMesaSinRed(syncOutbox)
+        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal(total))
+        colaDeLaMesa += filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}""")
+        colaDeLaMesa += filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}""")
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } answers { colaDeLaMesa.toList() }
+        coEvery { repository.payCash(venueId, "local-1", true, any(), any(), any()) } coAnswers {
+            val centavos = arg<BigDecimal>(3).movePointRight(2).toLong()
+            colaDeLaMesa += filaD86("c${colaDeLaMesa.size}", SyncIntentTypes.PAY_CASH, """{"localOrderId":"local-1","amountCents":$centavos,"tipCents":0}""")
+            Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true))
+        }
+        return createViewModel(saldo)
+    }
+
+    private fun TableCheckoutViewModel.cobraSinRed() = payCash(chargeableAmount(), restanteDeLaPantalla = state.value.remaining)
+
+    @Test
+    fun partes_en_una_mesa_abierta_sin_red_con_un_abono_antes_siguen_al_volver_la_red() = runTest {
+        // Codex r2 #1: $400; $100 en otro monto y luego $300 entre 3. Al sincronizar no se olvida que faltan dos.
+        val sinRed = mesaSinRedEnPartes("400.00")
+        sinRed.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        sinRed.setCustomAmountInput("100")
+        sinRed.cobraSinRed()
+        sinRed.selectSplitType(CheckoutSplitType.EQUALPARTS)
+        sinRed.setEqualParts(3)
+        sinRed.cobraSinRed()
+        sinRed.loadCheck()
+        assertThat(sinRed.state.value.equalParts).isEqualTo(2)
+        assertThat(sinRed.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+        sinRed.viewModelScope.cancel()
+
+        colaDeLaMesa.clear()
+        tableSession.promoteProvisional("local-1", "orden-1", "ORD-1", 3)
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            cuentaEnPartes("200.00", pagoEnPartes("e1", forma = "FULLPAYMENT"), pagoEnPartes("e2", forma = "FULLPAYMENT"))
+        val conRed = createViewModel()
+
+        assertThat(conRed.state.value.splitType).isEqualTo(CheckoutSplitType.EQUALPARTS)
+        assertThat(conRed.state.value.equalParts).isEqualTo(2)
+        assertThat(conRed.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_un_efectivo_sin_red_rechazado_y_descartado_empieza_de_cero() = runTest {
+        // Codex r2 #3: rechazado, la mesa espera al gerente; descartado, esa persona vuelve a deber.
+        val viewModel = mesaSinRedEnPartes("300.00")
+        viewModel.selectSplitType(CheckoutSplitType.EQUALPARTS)
+        viewModel.setEqualParts(3)
+        viewModel.cobraSinRed()
+        val cobro = colaDeLaMesa.removeAt(colaDeLaMesa.lastIndex)
+
+        colaDeLaMesa += cobro.copy(status = SyncIntentEntity.STATUS_REJECTED)
+        viewModel.loadCheck()
+        assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(MESA_COBRO_POR_REVISAR)
+
+        colaDeLaMesa.removeAt(colaDeLaMesa.lastIndex)
+        viewModel.loadCheck()
+        assertEmpiezaDeCero(viewModel, falta = "300.00")
+    }
+
+    @Test
+    fun partes_la_revision_antes_del_lector_no_cuenta_la_tarjeta_que_apenas_va_a_salir() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount(), restanteDeLaPantalla = viewModel.state.value.remaining)!!
+        viewModel.cobroConTarjetaEntregado()
+
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+        assertThat(tableSession.current()!!.partes!!.faltan).isEqualTo(3)
+    }
+
+    @Test
+    fun partes_la_tarjeta_que_sube_despues_se_cuenta_cuando_la_cuenta_la_trae() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("300.00"))
+        assertThat(viewModel.state.value.equalParts).isEqualTo(3)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("p1"))
+        viewModel.loadCheck()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+
+        // Y una sola vez: releer la misma cuenta no vuelve a bajar, ni tras otra tarjeta igual que se cancela.
+        viewModel.loadCheck()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        viewModel.alVolverAlFrente()
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_con_el_atras_del_sistema_la_misma_pantalla_tambien_baja() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())!!
+        viewModel.cobroConTarjetaEntregado()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("200.00", pagoEnPartes("p1"))
+
+        viewModel.alVolverAlFrente()
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("100.00"))
+    }
+
+    @Test
+    fun partes_la_tarjeta_de_la_penultima_deja_la_ultima_en_cuenta_completa() = runTest {
+        val viewModel = tarjetaDeUnaParteYPantallaNueva(cuentaEnPartes("150.00", pagoEnPartes("p1", importe = "150.00")), personas = 2)
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.FULLPAYMENT)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("150.00"))
+        assertThat(tableSession.current()!!.partes).isNull()
+    }
+
+    @Test
+    fun partes_un_cobro_de_otra_forma_las_olvida() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.cobraEfectivo()
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("50")
+
+        viewModel.cobraEfectivo()
+
+        assertThat(tableSession.current()!!.partes).isNull()
+        assertThat(viewModel.state.value.faltanPartes).isFalse()
+    }
+
+    @Test
+    fun partes_lo_que_el_mesero_ajusta_a_mano_manda_sobre_lo_recordado() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.cobraEfectivo()
+        viewModel.setEqualParts(2)
+        viewModel.loadCheck()
+
+        assertThat(viewModel.state.value.equalParts).isEqualTo(2)
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("112.50"))
+
+        // Codex r1 #5: y también si vuelve a la cuenta a revisar los productos y toca «Pagar» otra vez.
+        viewModel.viewModelScope.cancel()
+        assertThat(createViewModel().state.value.equalParts).isEqualTo(2)
+    }
+
+    @Test
+    fun partes_un_platillo_agregado_a_media_cuenta_lo_reparten_los_que_faltan() = runTest {
+        val viewModel = mesaEnPartes(personas = 3)
+        viewModel.cobraEfectivo()
+        coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes("260.00", efectivosDeLaMesa.single())
+        viewModel.loadCheck()
+
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("130.00"))
     }
 
     // endregion

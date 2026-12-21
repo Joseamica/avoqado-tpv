@@ -107,7 +107,10 @@ class ArgumentosDelCobroSeLeenUnaVezTest {
         assertTrue("El estado del cobro debe leerse en su valor actual además de la suscripción", actual in lee until fija)
         val pasa = cuerpo.indexOf("yaCobro = cobroHechoEnEstaEntrada || cobroHechoAhora,")
         val espera = cuerpo.indexOf("awaitPaxPaymentReady(")
-        val marca = cuerpo.indexOf("SideEffect { pantallaYaMostrada = true }")
+        // hz:80ad6cb1:D2 (Codex c-r9 #4): la marca también queda en la entrada, para una pantalla que se vuelve a dibujar.
+        val marca = cuerpo.indexOf(
+            "pantallaYaMostrada = true\n                backStackEntry.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true",
+        )
         assertTrue("Faltan las marcas guardadas por entrada antes de la compuerta", mostrada >= 0 && guardado >= 0 && maxOf(mostrada, guardado) < lee)
         assertTrue("El estado del cobro debe leerse y fijarse antes de la compuerta", lee in 0 until fija && fija < pasa)
         assertTrue("La compuerta debe recibir yaCobro antes de esperar al lector", pasa in 0 until espera)

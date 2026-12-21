@@ -97,7 +97,7 @@ fun PayLaterSubView(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "${cartState.itemCount} artículo${if (cartState.itemCount == 1) "" else "s"}",
+                    text = "${cartState.itemCount} producto${if (cartState.itemCount == 1) "" else "s"}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

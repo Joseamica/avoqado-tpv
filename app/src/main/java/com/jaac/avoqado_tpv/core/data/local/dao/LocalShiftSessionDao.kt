@@ -16,6 +16,9 @@ interface LocalShiftSessionDao {
 
     @Query("SELECT * FROM local_shift_sessions WHERE venue_id = :venueId AND server_shift_id = :serverId ORDER BY created_at DESC, local_session_id DESC LIMIT 1")
     suspend fun porServidor(venueId: String, serverId: String): LocalShiftSessionEntity?
+    /** Permisos 4d-3: sólo llena un fondo que faltaba (nunca reemplaza uno guardado). */
+    @Query("UPDATE local_shift_sessions SET starting_cash = :cash, updated_at = :now WHERE venue_id = :venueId AND local_session_id = :id AND starting_cash IS NULL")
+    suspend fun rellenarFondo(venueId: String, id: String, cash: String, now: Long): Int
     @Query("UPDATE local_shift_sessions SET last_error = :message, updated_at = :now WHERE venue_id = :venueId AND local_session_id = :id")
     suspend fun anotarError(venueId: String, id: String, message: String, now: Long): Int
 
@@ -128,6 +131,12 @@ interface LocalShiftSessionDao {
         com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'MOTOR') LIMIT 50")
     suspend fun aprobadasDelMotorSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null):
         List<com.avoqado.cobropropio.libreta.IntentoEntity>
+
+    /** hz:ee73fffa:D1 · Las ventas que ESTE cierre espera (las mismas que cuenta [contarObligaciones]) ya no esperan su cita. */
+    @Query("UPDATE pending_payments SET proximo_intento_en = 0 WHERE sync_status = 'PENDING' AND proximo_intento_en != 0" +
+        " AND venue_id = :venueId AND CAST(id AS TEXT) IN (SELECT o.ownerId FROM (" +
+        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'PAYMENT')")
+    suspend fun adelantarCitasDelCierre(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
 
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'REMOTE'")
     suspend fun ejecucionesRemotas(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int

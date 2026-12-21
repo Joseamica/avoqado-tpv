@@ -104,6 +104,26 @@ class TurnosDesdeElCobroTest {
         assertFalse("El lanzador no debe recibir argumentos de cobro", nav.getBackStackEntry(NavRoute.Checkout.route).savedStateHandle.contains("orderId"))
     }
 
+    /**
+     * hz:80ad6cb1:D2 (Codex c-r10 #1): la CAJERA abre «Método de Pago» desde Mesas, sale «No hay caja abierta», toca «Abrir caja» y
+     * regresa. La entrada nueva lleva la marca de que «Método de Pago» ya se mostró: no se toma por un primer intento desde Mesas (que
+     * regresaría a «Cobrar mesa» con la propina ya cobrada si la PAX se está preparando), retoma la venta.
+     */
+    @Test
+    fun `D2 abrir caja desde el cobro de Mesas conserva la marca de pantalla ya mostrada`() {
+        val nav = controlador(NavRoute.Checkout)
+        val viejo = nav.abrirCobro(NavRoute.Payment, "initialAmount" to "115.00", "orderId" to "orden-3", "entryPoint" to "tables")
+        viejo.savedStateHandle[CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA] = true
+
+        nav.irATurnosDesdeElCobro(NavRoute.Payment.route, viejo.savedStateHandle, retomar = true)
+        assertTrue(nav.popBackStack())
+
+        val nuevo = checkNotNull(nav.currentBackStackEntry)
+        assertNotEquals(viejo.id, nuevo.id)
+        assertEquals(true, nuevo.savedStateHandle.get<Boolean>(CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA))
+        assertEquals("tables", congelarArgumentosDeCobro(nuevo.savedStateHandle, null).get<String>("entryPoint"))
+    }
+
     @Test
     fun `P1 Nexgo abrir turno desde el cobro no deja vivo el cobro viejo y al volver retoma la misma venta`() {
         val nav = controlador(NavRoute.Checkout)

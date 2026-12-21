@@ -44,7 +44,6 @@ import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
 import com.jaac.avoqado_tpv.core.presentation.components.LocalResponsiveSizes
 import com.jaac.avoqado_tpv.core.presentation.navigation.AppNavigationEntryPoint
 import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
-import com.jaac.avoqado_tpv.features.payment.domain.avisoAlConfirmarEfectivo
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
@@ -77,13 +76,14 @@ fun MerchantSelectionContent(
     onSelectMerchant: (MerchantAccount) -> Unit,
     onStartPayment: () -> Unit,
     onStartPaymentWithMsi: (Int?) -> Unit = { onStartPayment() },
-    onStartCashPayment: () -> Unit,
+    onStartCashPayment: () -> Unit,  // 💵 Sólo el toque: la pregunta «¿Confirmas $X en efectivo?» la hace [ConfirmarEfectivo]
     onStartCryptoPayment: () -> Unit = {},  // 🪙 Crypto payment callback (B4Bit)
     onNavigateBack: (() -> Unit)? = null,
     showCashOption: Boolean = true,  // 🥝 Show/hide cash button
     showCryptoOption: Boolean = false,  // 🪙 Show/hide crypto button (B4Bit)
     enableMsiPromotions: Boolean = false,
     hideAccountSelector: Boolean = false,  // 🥝 KIOSK: Hide merchant list when default is pre-configured
+    avisoDeFalla: String? = null,  // 🪑 hz:d9cc7052:D2: por qué no salió la tarjeta; en color de falla, no en el del aviso de cuentas
     routingBannerMessage: String? = null,  // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
     // 🧭 D3 (Nexgo, 12-nov): con UNA cuenta que todavía no está elegida, se muestra la lista (una tarjeta) para que la cajera
     // la toque; si no, la vista simple deja «Tarjeta» apagada sin forma de elegir. Por default false: la PAX queda igual.
@@ -101,8 +101,6 @@ fun MerchantSelectionContent(
     // del primer segundo después de abrirla no cuentan: ni eligen cuenta ni arrancan un cobro.
     val abiertaEn = remember { android.os.SystemClock.uptimeMillis() }
     val aceptaToque = { SeleccionDeCuenta.aceptaToque(abiertaEn, android.os.SystemClock.uptimeMillis()) }
-    // 💵 State for cash payment confirmation dialog
-    var showCashConfirmationDialog by remember { mutableStateOf(false) }
     var showPromotionDialog by remember { mutableStateOf(false) }
     var showMsiDialog by remember { mutableStateOf(false) }
     val availableMsiMonths = if (enableMsiPromotions) {
@@ -144,18 +142,19 @@ fun MerchantSelectionContent(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     // 🧭 MERCHANT_ROUTING_RULES: notice shown when no rule matched → all accounts visible.
-                    routingBannerMessage?.let { message ->
+                    (avisoDeFalla ?: routingBannerMessage)?.let { message ->
+                        val colores = MaterialTheme.colorScheme
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f))
+                                .background(if (avisoDeFalla != null) colores.errorContainer else colores.tertiaryContainer.copy(alpha = 0.6f))
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = message,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                color = if (avisoDeFalla != null) colores.onErrorContainer else colores.onTertiaryContainer,
                             )
                         }
                     }
@@ -389,7 +388,7 @@ fun MerchantSelectionContent(
 
                     // Segmented button group
                     val buttonShape = RoundedCornerShape(12.dp)
-                    val cardEnabled = motivoSinTarjeta == null && !merchantSwitchingLoading && currentMerchant != null
+                    val cardEnabled = tarjetaEncendida(motivoSinTarjeta, merchantSwitchingLoading, currentMerchant)
                     val cashEnabled = !cashSwitchingLoading
                     val enabledMethodBackground = MaterialTheme.colorScheme.surfaceVariant
                     val disabledMethodBackground = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
@@ -465,7 +464,7 @@ fun MerchantSelectionContent(
                                         else disabledMethodBackground
                                     )
                                     .clickable(enabled = cashEnabled) {
-                                        showCashConfirmationDialog = true
+                                        if (aceptaToque()) onStartCashPayment()
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -565,53 +564,6 @@ fun MerchantSelectionContent(
         if (merchantSwitchingLoading) {
             AvoqadoLoadingOverlay(
                 message = merchantSwitchMessage ?: "Cambiando cuenta..."
-            )
-        }
-
-        // 💵 Cash payment confirmation dialog
-        if (showCashConfirmationDialog) {
-            AlertDialog(
-                onDismissRequest = { showCashConfirmationDialog = false },
-                title = {
-                    Text(
-                        text = "Confirmar pago en efectivo",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column {
-                        Text(
-                            text = "¿Confirmas que el cliente pagará $${importeConDosDecimales(totalAmount)} en efectivo?",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        avisoAlConfirmarEfectivo(rememberConexionCompleta())?.let { aviso ->
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = aviso,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showCashConfirmationDialog = false
-                            if (aceptaToque()) onStartCashPayment()
-                        }
-                    ) {
-                        Text("Confirmar")
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showCashConfirmationDialog = false }
-                    ) {
-                        Text("Cancelar")
-                    }
-                }
             )
         }
 
@@ -722,7 +674,7 @@ fun MerchantSelectionContent(
 
 /** Internet y servidor, en vivo. Sólo se llama con el diálogo del efectivo a la vista. */
 @Composable
-private fun rememberConexionCompleta(): Boolean {
+internal fun rememberConexionCompleta(): Boolean {
     val context = LocalContext.current
     val conexion = remember {
         EntryPointAccessors.fromApplication(context.applicationContext, AppNavigationEntryPoint::class.java).connectionStateManager()

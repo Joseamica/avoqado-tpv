@@ -32,6 +32,8 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -107,8 +109,13 @@ class PorPagarViewModelTest {
         every { pendientes() } returns emptyList()
     }
     private val despues = mockk<DespuesDeCobrarFolio>(relaxed = true)
+    // Permisos 4d-2: el PIN de un gerente. Por defecto la persona tiene todo y no se pide; si se pide, se cancela (el detalle va en
+    // `PorPagarConPinTest`).
+    private val autorizacion = mockk<AutorizacionDeGerente> {
+        coEvery { paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.Cancelada
+    }
 
-    private fun vm() = PorPagarViewModel(vigia, folios, permisos, storage, cola, cobroEnCurso, libreta, saldo, despues)
+    private fun vm() = PorPagarViewModel(vigia, folios, permisos, storage, cola, cobroEnCurso, libreta, saldo, despues, autorizacion)
 
     private fun folio(
         id: String,
@@ -165,17 +172,17 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun `sin orders update no aparecen Listo ni Entregado`() = runTest {
+    fun `sin orders update Listo y Entregado se ven (piden PIN) y Abrir y cobrar no`() = runTest {
         coEvery { permisos.hasPermission("orders:update") } returns false
         val vm = vm()
         assertThat(vm.ui.value.puedeEntregar).isFalse()
-        assertThat(muestraListoYEntregado(vm.ui.value.puedeEntregar, sinConexion = false)).isFalse()
+        assertThat(muestraListoYEntregado(sinConexion = false)).isTrue()
     }
 
     @Test
     fun `sin red Listo y Entregado vuelven con la conexion`() {
-        assertThat(muestraListoYEntregado(puedeEntregar = true, sinConexion = true)).isFalse()
-        assertThat(muestraListoYEntregado(puedeEntregar = true, sinConexion = false)).isTrue()
+        assertThat(muestraListoYEntregado(sinConexion = true)).isFalse()
+        assertThat(muestraListoYEntregado(sinConexion = false)).isTrue()
         assertThat(TextosPorPagar.ENTREGA_SIN_RED).isEqualTo("«Listo» y «Entregado» vuelven con la conexión")
     }
 
@@ -519,16 +526,12 @@ class PorPagarViewModelTest {
     // region — Cancelar folio
 
     @Test
-    fun `Cancelar folio solo aparece con orders cancel-unpaid, sin dinero y con red`() = runTest {
+    fun `Cancelar folio solo aparece sin dinero y con red (sin el permiso pide PIN)`() = runTest {
         val ana = folio("a")
         val conAbono = folio("b", total = "185.00", falta = "85.00")
-        assertThat(muestraCancelarFolio(ana, puedeCancelar = true, sinConexion = false)).isTrue()
-        assertThat(muestraCancelarFolio(ana, puedeCancelar = false, sinConexion = false)).isFalse()
-        assertThat(muestraCancelarFolio(conAbono, puedeCancelar = true, sinConexion = false)).isFalse()
-        assertThat(muestraCancelarFolio(ana, puedeCancelar = true, sinConexion = true)).isFalse()
-
-        coEvery { permisos.hasPermission("orders:cancel-unpaid") } returns false
-        assertThat(vm().ui.value.puedeCancelar).isFalse()
+        assertThat(muestraCancelarFolio(ana, sinConexion = false)).isTrue()
+        assertThat(muestraCancelarFolio(conAbono, sinConexion = false)).isFalse()
+        assertThat(muestraCancelarFolio(ana, sinConexion = true)).isFalse()
     }
 
     @Test
@@ -722,7 +725,7 @@ class PorPagarViewModelTest {
 
         assertThat(vm.ui.value.porEntregar.map { it.orderId }).containsExactly("a")
         assertThat(vm.ui.value.numeroPorEntregar).isEqualTo(1)
-        assertThat(muestraListoYEntregado(vm.ui.value.puedeEntregar, vm.ui.value.folios.sinConexion)).isTrue()
+        assertThat(muestraListoYEntregado(vm.ui.value.folios.sinConexion)).isTrue()
     }
 
     @Test
@@ -797,7 +800,7 @@ class PorPagarViewModelTest {
         vm.listo(leo)
 
         assertThat(vm.ui.value.porEntregar.map { it.orderId to it.estado }).containsExactly("m2c" to "READY")
-        assertThat(muestraListoYEntregado(vm.ui.value.puedeEntregar, vm.ui.value.folios.sinConexion)).isTrue()
+        assertThat(muestraListoYEntregado(vm.ui.value.folios.sinConexion)).isTrue()
     }
 
     // endregion
@@ -816,15 +819,15 @@ class PorPagarViewModelTest {
         val ui = vm.ui.value
         // READY: marca «Listo», sólo «Entregado» (sin «Listo» ni «Cancelar»).
         assertThat(estaListo(leo)).isTrue()
-        assertThat(muestraBotonListo(leo, ui.puedeEntregar, ui.folios.sinConexion)).isFalse()
-        assertThat(muestraListoYEntregado(ui.puedeEntregar, ui.folios.sinConexion)).isTrue()
-        assertThat(muestraCancelarFolio(leo, ui.puedeCancelar, ui.folios.sinConexion)).isFalse()
+        assertThat(muestraBotonListo(leo, ui.folios.sinConexion)).isFalse()
+        assertThat(muestraListoYEntregado(ui.folios.sinConexion)).isTrue()
+        assertThat(muestraCancelarFolio(leo, ui.folios.sinConexion)).isFalse()
         // ACCEPTED: los dos botones, como hoy.
         assertThat(estaListo(sofi)).isFalse()
-        assertThat(muestraBotonListo(sofi, ui.puedeEntregar, ui.folios.sinConexion)).isTrue()
+        assertThat(muestraBotonListo(sofi, ui.folios.sinConexion)).isTrue()
         // La pantalla usa esas reglas en la tarjeta y en el folio.
         val fuente = File("src/main/java/com/jaac/avoqado_tpv/features/onlineorders/presentation/PorPagarScreen.kt").readText()
-        assertThat(fuente).contains("if (muestraBotonListo(folio, ui.puedeEntregar, sinConexion))")
+        assertThat(fuente).contains("if (muestraBotonListo(folio, sinConexion))")
         assertThat(Regex("if \\(estaListo\\(folio\\)\\) MarcaListo\\(").findAll(fuente).count()).isEqualTo(2)
     }
 
@@ -841,7 +844,7 @@ class PorPagarViewModelTest {
 
         val visto = vm.ui.value.porEntregar.single()
         assertThat(visto.estado).isEqualTo("READY")
-        assertThat(muestraBotonListo(visto, vm.ui.value.puedeEntregar, false)).isFalse()
+        assertThat(muestraBotonListo(visto, false)).isFalse()
         assertThat(vm.ui.value.numeroPorEntregar).isEqualTo(1)
     }
 
@@ -906,7 +909,7 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.saldoSinConfirmar).containsExactly("a1")
         assertThat(vm.ui.value.aviso).isEqualTo(TextosPorPagar.SALDO_SIN_CONFIRMAR)
         // «Cancelar folio» no se ofrece con un cobro con saldo sin confirmar.
-        assertThat(muestraCancelarFolio(ana, puedeCancelar = true, sinConexion = false, saldoEnDuda = true)).isFalse()
+        assertThat(muestraCancelarFolio(ana, sinConexion = false, saldoEnDuda = true)).isFalse()
         coVerify(exactly = 0) { folios.listar(any(), any()) }
     }
 
@@ -1062,7 +1065,7 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.saldoEnDuda("a1")).isTrue()
         assertThat(marcaDeSaldo(vm.ui.value, "a1")).isEqualTo(TextosPorPagar.SALDO_ILEGIBLE_MARCA)
         assertThat(textoDelFolioSinRed(saldoEnDuda = true, ilegible = true)).isEqualTo(TextosPorPagar.SALDO_ILEGIBLE_SIN_RED)
-        assertThat(muestraCancelarFolio(ana, puedeCancelar = true, sinConexion = false, saldoEnDuda = vm.ui.value.saldoEnDuda("a1"))).isFalse()
+        assertThat(muestraCancelarFolio(ana, sinConexion = false, saldoEnDuda = vm.ui.value.saldoEnDuda("a1"))).isFalse()
     }
 
     @Test
@@ -1504,7 +1507,6 @@ class PorPagarViewModelTest {
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
         coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
         val vm = vm()
-        assertThat(vm.ui.value.puedeYaLlego).isTrue()
         var abierta: AperturaDeCobro? = null
 
         val apertura = vm.yaLlego(g) { abierta = it; true }
@@ -1651,34 +1653,37 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun sinPermisoNoHayYaLlego() = runTest {
+    fun sinPermisoYaLlegoPidePinYCanceladoNoManda() = runTest {
+        // Permisos 4d-2: el botón se ve; sin `payments:create` el toque pide el PIN de un gerente, y si lo cancelan no sale nada.
         coEvery { permisos.hasPermission("payments:create") } returns false
         val g = guardado()
         conGuardados(g)
         val vm = vm()
 
-        assertThat(vm.ui.value.puedeYaLlego).isFalse()
         assertThat(vm.yaLlego(g)).isNull()
-        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { autorizacion.paraPermiso("v1", "payments:create", "payments:create", any(), any(), false) }
+        coVerify(exactly = 0) { folios.yaLlego(any(), any(), any(), any(), any()) }
+        assertThat(vm.ui.value.ocupados).isEmpty()
     }
 
     @Test
-    fun sinPermisoEscondeYaLlego() = runTest {
+    fun sinPermisoDelServidorPideElPinEnElSiguienteToque() = runTest {
         val g = guardado()
         conGuardados(g)
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.SinPermiso
         val vm = vm()
 
         assertThat(vm.yaLlego(g)).isNull()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede recibir pedidos en línea: toca «Ya llegó» otra vez y un gerente pone su PIN")
 
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
-        assertThat(vm.ui.value.puedeYaLlego).isFalse()
+        // Permisos 4d-2: el botón sigue; el siguiente toque pide el PIN aunque el aparato diga que sí puede (forzar).
         assertThat(vm.yaLlego(g)).isNull()
-        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any()) }
-        // Al volver a verse la pantalla se pregunta otra vez (el rol pudo cambiar de nuevo).
+        coVerify(exactly = 1) { autorizacion.paraPermiso("v1", "orders:update", "orders:update", any(), any(), true) }
+        coVerify(exactly = 1) { folios.yaLlego(any(), any(), any(), any(), any()) }
+        // Al volver a verse la pantalla se intenta otra vez sin PIN (el rol pudo cambiar de nuevo).
         vm.pantallaVisible()
-        assertThat(vm.ui.value.puedeYaLlego).isTrue()
-        coVerify(atLeast = 2) { permisos.hasPermission("payments:create") }
+        assertThat(vm.yaLlego(g)).isNull()
+        coVerify(exactly = 2) { folios.yaLlego("v1", "g1", null, null, null) }
     }
 
     @Test
@@ -1717,8 +1722,8 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun permisoQuitadoConElCambioDeTotalAbiertoDiceSinPermisoYCierra() = runTest {
-        // Codex r3 (gemelo de ANDROID r4): el diálogo «Cobrar $90.00» abierto y le quitan el permiso: se cierra y se dice, sin llamada.
+    fun permisoQuitadoConElCambioDeTotalAbiertoPideElPin() = runTest {
+        // Permisos 4d-2 (antes: se cerraba): el diálogo «Cobrar $90.00» abierto y le quitan el permiso: se pide el PIN atado a ESE total.
         val g = guardado()
         conGuardados(g)
         var puedeCobrar = true
@@ -1734,10 +1739,16 @@ class PorPagarViewModelTest {
         var abrio = false
 
         assertThat(vm.cobrarConElTotalNuevo(dialogo) { abrio = true; true }).isNull()
-        assertThat(vm.ui.value.cambioDeTotal).isNull()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        coVerify(exactly = 1) {
+            autorizacion.paraPermiso(
+                "v1", "payments:create", "payments:create", "Ya llegó el pedido W4K7 · hasta \$90.00 · sin puntos",
+                "pedido-guardado:ya-llego:g1:t9000:qPUNTOS", false,
+            )
+        }
+        // Lo cancelaron: el diálogo sigue para volver a intentarlo o «No cobrar».
+        assertThat(vm.ui.value.cambioDeTotal).isEqualTo(dialogo)
         assertThat(abrio).isFalse()
-        coVerify(exactly = 0) { folios.yaLlego("v1", "g1", "90.00", any()) }
+        coVerify(exactly = 0) { folios.yaLlego("v1", "g1", "90.00", any(), any()) }
     }
 
     @Test
@@ -1908,7 +1919,7 @@ class PorPagarViewModelTest {
             ResultadoCancelarGuardado.YA_NO_ESTA to "Este pedido ya no está en la lista",
             ResultadoCancelarGuardado.SIN_RESPUESTA to "No se pudo confirmar si se canceló",
             ResultadoCancelarGuardado.RECHAZO to "No se pudo cancelar el pedido",
-            ResultadoCancelarGuardado.SIN_PERMISO to "Tu puesto ya no puede cancelar pedidos",
+            ResultadoCancelarGuardado.SIN_PERMISO to "Tu puesto ya no puede cancelar pedidos: toca «Cancelar pedido» otra vez y un gerente pone su PIN",
         )
         for ((r, texto) in casos) {
             coEvery { folios.cancelarGuardado("v1", "g1") } returns r
@@ -1916,9 +1927,14 @@ class PorPagarViewModelTest {
             vm.cancelarGuardado(g)
             assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(texto)
         }
-        assertThat(vm.ui.value.puedeCancelarGuardado).isFalse()
+        // Permisos 4d-2: tras el SIN_PERMISO el botón sigue y el siguiente toque pide el PIN (forzar); al volver a verse, sin PIN.
+        vm.cancelarGuardado(g)
+        coVerify(exactly = 1) {
+            autorizacion.paraPermiso("v1", "orders:cancel-unpaid", "orders:cancel-unpaid", "Cancelar el pedido W4K7", "pedido-guardado:cancelar:g1", true)
+        }
         vm.pantallaVisible()
-        assertThat(vm.ui.value.puedeCancelarGuardado).isTrue()
+        vm.cancelarGuardado(g)
+        coVerify(exactly = 1) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -2472,7 +2488,6 @@ class PorPagarViewModelTest {
         assertThat(aviso.irAPorEntregar).isFalse()
         assertThat(vm.ui.value.ocupados).isEmpty()
         assertThat(vm.ui.value.yaLlegoDe).isNull()
-        assertThat(vm.ui.value.puedeYaLlego).isTrue()
         assertThat(textoDeYaLlego(g, vm.ui.value)).isEqualTo("Ya llegó")
 
         vm.cerrarAviso()
@@ -2547,8 +2562,9 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun permisoQuitadoEnLaEsperaDiceSinPermiso() = runTest {
-        // En la espera le quitaron `payments:create` (la pantalla lo volvió a leer): se dice eso, nunca «vuelve a tocar «Ya llegó»».
+    fun permisoQuitadoEnLaEsperaDiceSinConfirmar() = runTest {
+        // Permisos 4d-2 (antes decía «Tu puesto ya no puede…»): sin saber cómo quedó, «vuelve a tocar «Ya llegó»» es seguro: el toque
+        // pide el PIN de un gerente si hace falta y nunca abre el cobro sin `payments:create` propio.
         val g = guardado()
         conGuardados(g)
         var puedeCobrar = true
@@ -2562,8 +2578,7 @@ class PorPagarViewModelTest {
         val vm = vm().also { vista = it }
 
         assertThat(vm.yaLlego(g)).isNull()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
-        assertThat(vm.ui.value.puedeYaLlego).isFalse()
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
 
         // Igual si la cuenta ya nació y le quitan el permiso mientras se prepara el lector (que no abre).
         puedeCobrar = true
@@ -2572,7 +2587,7 @@ class PorPagarViewModelTest {
         coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
         coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(cuenta())))
         assertThat(vm.yaLlego(g) { puedeCobrar = false; vm.pantallaVisible(); false }).isNull()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo(sinConfirmar)
     }
 
     @Test
@@ -2594,7 +2609,7 @@ class PorPagarViewModelTest {
 
         assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
         assertThat(abrio).isFalse()
-        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Tu puesto ya no puede cobrar pedidos en línea")
+        assertThat(vm.ui.value.aviso!!.cuerpo).isEqualTo("Ya está en Por pagar: lo cobra quien tenga permiso de cobrar")
     }
 
     @Test

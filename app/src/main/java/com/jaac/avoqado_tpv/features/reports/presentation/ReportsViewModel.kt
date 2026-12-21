@@ -199,7 +199,7 @@ class ReportsViewModel @Inject constructor(
                 val venueId = secureStorage.getVenueId()
                 if (venueId == null) {
                     Timber.e("❌ No venueId found in storage")
-                    _state.value = ReportsState.Error("No se encontró información del local")
+                    _state.value = ReportsState.Error("No se encontró información de la sucursal")
                     return@launch
                 }
 
@@ -541,7 +541,7 @@ class ReportsViewModel @Inject constructor(
                 val venueId = secureStorage.getVenueId()
                 if (venueId == null) {
                     Timber.e("❌ No venueId found in storage")
-                    _historicalState.value = HistoricalReportsState.Error("No se encontró información del local")
+                    _historicalState.value = HistoricalReportsState.Error("No se encontró información de la sucursal")
                     return@launch
                 }
 

@@ -106,7 +106,7 @@ fun QuarantineSheet(
                 // `QuarantineSheet.kt`: "el nombre confundía el síntoma...
                 // con el problema") — paridad 2026-08-06, Hallazgo #2 de
                 // `paridad-android-tpv.md`.
-                text = "El servidor rechazó estas acciones al reconectar. Nada se perdió — revísalas y márcalas como resueltas.",
+                text = "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -172,6 +172,7 @@ private fun QuarantineItemCard(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
         )
+        item.descripcion?.let { Text(text = it, style = MaterialTheme.typography.bodyMedium) }
         item.message?.takeIf { it.isNotBlank() }?.let {
             Text(
                 text = it,

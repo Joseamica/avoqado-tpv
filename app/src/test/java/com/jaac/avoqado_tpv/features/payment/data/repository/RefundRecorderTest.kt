@@ -11,7 +11,9 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
 import com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome
 import com.jaac.avoqado_tpv.features.payment.domain.sync.classifySyncFailure
+import com.jaac.avoqado_tpv.features.shift.presentation.textoDelReembolsoRechazado
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
@@ -54,9 +56,23 @@ class RefundRecorderTest {
 
     private val tarjeta = CardDetails(maskedPan = "411111******1111", cardBrand = CardBrand.VISA, entryMode = CardEntryMode.CHIP)
 
-    private fun http(code: Int, cuerpo: String = """{"success":false,"message":"x"}""") {
-        coEvery { api.recordRefund(any(), any(), any()) } returns
-            Response.error(code, cuerpo.toResponseBody("application/json".toMediaType()))
+    /** Quién contesta: el SERVIDOR devuelve el `X-Correlation-ID` de la petición (`requestLogger.ts`); un intermediario no. */
+    private enum class Contesta { AVOQADO, SIN_MARCA, OTRA_MARCA }
+
+    private fun http(code: Int, cuerpo: String = """{"success":false,"message":"x"}""", quien: Contesta = Contesta.AVOQADO) {
+        coEvery { api.recordRefund(any(), any(), any(), any()) } answers {
+            val marca = when (quien) {
+                Contesta.AVOQADO -> arg<String?>(3)
+                Contesta.SIN_MARCA -> null
+                Contesta.OTRA_MARCA -> "5ca30faf-8f15-4105-bcda-b27aa054a290"
+            }
+            val cruda = okhttp3.Response.Builder()
+                .request(okhttp3.Request.Builder().url("https://api.avoqado.io/api/v1/tpv/venues/v1/refunds").build())
+                .protocol(okhttp3.Protocol.HTTP_2).code(code).message("")
+                .apply { marca?.let { header("x-correlation-id", it) } }
+                .build()
+            Response.error(cuerpo.toResponseBody("application/json".toMediaType()), cruda)
+        }
     }
 
     private suspend fun registrar() = recorder.recordRefund(
@@ -93,33 +109,61 @@ class RefundRecorderTest {
         }
     }
 
+    // hz:ac5a6c53:D2: el dinero ya salió. Un 4xx que armó algo del camino (el borde de Render contesta 404 «Not Found», medido el
+    // 15-dic) daba el reembolso por rechazado para siempre y el SERVIDOR nunca se enteraba.
     @Test
-    fun `sin motivo del servidor el cajero lee el texto amigable de siempre`() = runTest {
-        for (cuerpo in listOf("", "<html>Bad Request</html>", """{"success":false}""", """{"message":"  "}""", """{"message":false}""", """{"message":{"a":1}}""")) {
-            http(400, cuerpo)
-            assertThat(registrar().exceptionOrNull()!!.message).isEqualTo("La respuesta no dijo por qué")
+    fun `P1 un 400, 404 o 422 que no contesto Avoqado se reintenta como si fuera la red`() = runTest {
+        val cuerpos = listOf("", "Not Found", "<html>Bad Request</html>", """{"message":"Bad Request"}""")
+        for (quien in listOf(Contesta.SIN_MARCA, Contesta.OTRA_MARCA)) for (code in listOf(400, 404, 422)) for (cuerpo in cuerpos) {
+            http(code, cuerpo, quien)
+            val error = registrar().exceptionOrNull()
+            assertThat(error).isInstanceOf(IOException::class.java)
+            assertThat(error!!.message).contains("$code")
+            assertThat(classifySyncFailure(error)).isEqualTo(SyncOutcome.Retryable)
+        }
+    }
+
+    @Test
+    fun `cada envio lleva su propio X-Correlation-ID y la misma llave de idempotencia`() = runTest {
+        http(400)
+        repeat(2) { registrar() }
+        val marcas = mutableListOf<String?>()
+        coVerify(exactly = 2) { api.recordRefund(any(), any(), "k-1", captureNullable(marcas)) }
+        assertThat(marcas).containsNoDuplicates()
+        assertThat(marcas).doesNotContain(null)
+    }
+
+    @Test
+    fun `con la marca de Avoqado pero sin un motivo legible tampoco es definitivo`() = runTest {
+        val cuerpos = listOf("", "<pre>Cannot POST</pre>", """{"success":false}""", """{"message":"  "}""", """{"message":false}""", """{"message":{"a":1}}""")
+        for (code in listOf(400, 404, 422)) for (cuerpo in cuerpos) {
+            http(code, cuerpo)
+            assertThat(classifySyncFailure(registrar().exceptionOrNull())).isEqualTo(SyncOutcome.Retryable)
         }
     }
 
     // hz:876d904b:D1: el 400 traía el motivo real («de este cobro sólo quedan…», «Avoqado ya abrió un caso…») y la terminal
     // lo tiraba. Ahora lo lee el cajero en la tarjeta roja del cierre de caja.
     @Test
-    fun `el 400 trae el motivo que manda el servidor, con su codigo intacto`() = runTest {
-        val motivo = "No se pudo anotar el reembolso de \$10.00: de este cobro sólo quedan \$9.00 por reembolsar, porque otro " +
-            "reembolso se registró antes. Avoqado ya abrió un caso para revisarlo con tu gerente"
-        http(400, """{"success":false,"message":"$motivo"}""")
-        val error = registrar().exceptionOrNull() as BackendHttpException
-        assertThat(error.message).isEqualTo(motivo)
-        assertThat(error.statusCode).isEqualTo(400)
-        assertThat(classifySyncFailure(error)).isInstanceOf(SyncOutcome.Permanent::class.java)
+    fun `el 400, el 404 y el 422 traen el motivo que manda el servidor, con su codigo intacto`() = runTest {
+        val motivo = "No se encontró el cobro de este reembolso en esta sucursal. Avoqado ya abrió un caso para revisarlo con tu gerente."
+        for (code in listOf(400, 404, 422)) {
+            http(code, """{"message":"$motivo"}""")
+            val error = registrar().exceptionOrNull() as BackendHttpException
+            assertThat(error.message).isEqualTo(motivo)
+            assertThat(error.statusCode).isEqualTo(code)
+            // Lo que lee la cajera en el cierre: el motivo, y sin pedirle al gerente que lo concilie a mano.
+            val fila = (classifySyncFailure(error) as SyncOutcome.Permanent).reason
+            assertThat(textoDelReembolsoRechazado(fila)).isEqualTo(
+                "No se pudo registrar. Motivo: ${motivo.removeSuffix(".")}. El reembolso SÍ se hizo — NO lo repitas.",
+            )
+        }
     }
 
     @Test
-    fun `409 y 422 se quedan como estaban - el 409 se reintenta y nadie lee su motivo`() = runTest {
+    fun `el 409 se queda como estaba - se reintenta y nadie lee su motivo`() = runTest {
         http(409, """{"message":"El cobro cambió mientras iniciaba el reembolso"}""")
         assertThat(registrar().exceptionOrNull()!!.message).contains("Este pago ya fue reembolsado completamente")
-        http(422, """{"message":"otra cosa"}""")
-        assertThat(registrar().exceptionOrNull()!!.message).contains("Error desconocido (422)")
     }
 
     @Test
@@ -130,7 +174,7 @@ class RefundRecorderTest {
 
     @Test
     fun `P1 un IOException NO se envuelve - sigue siendo fallo de red reintentable`() = runTest {
-        coEvery { api.recordRefund(any(), any(), any()) } throws IOException("sin red")
+        coEvery { api.recordRefund(any(), any(), any(), any()) } throws IOException("sin red")
         val error = registrar().exceptionOrNull()
         assertThat(error).isInstanceOf(IOException::class.java)
         assertThat(classifySyncFailure(error)).isEqualTo(SyncOutcome.Retryable)
@@ -138,7 +182,7 @@ class RefundRecorderTest {
 
     @Test
     fun `un 200 devuelve el recibo`() = runTest {
-        coEvery { api.recordRefund(any(), any(), any()) } returns Response.success(mockk<RefundResponse>(relaxed = true))
+        coEvery { api.recordRefund(any(), any(), any(), any()) } returns Response.success(mockk<RefundResponse>(relaxed = true))
         assertThat(registrar().isSuccess).isTrue()
     }
 }

@@ -1408,6 +1408,10 @@ class PaymentAttemptLedger(
     suspend fun dineroDeTarjetaSinConfirmarDeLaCuenta(venueId: String, orderId: String): String? =
         dao.dineroDeTarjetaDeLaCuenta(venueId, orderId, "\"orderId\":" + com.google.gson.Gson().toJson(orderId), processToken)
 
+    /** hz:80ad6cb1:D2 (paso C, Codex c-r5 #1): [PaymentAttemptDao.intentosDeLaVenta] con el token de ESTE proceso. Un fallo SE LANZA. */
+    suspend fun intentosDeLaVenta(orderId: String): List<IntentoDeLaVenta> =
+        dao.intentosDeLaVenta("\"orderId\":" + com.google.gson.Gson().toJson(orderId), processToken)
+
     /**
      * 🔴 Decisión del founder (23-sep, «corrige y avisa»): los cobros que la terminal dio por NO cobrados y el servidor SÍ
      * registró, en su caso limpio ([PaymentAttemptEntity.SQL_COBRO_POR_RECONOCER]). Los pinta el aviso con «Entendido». Un

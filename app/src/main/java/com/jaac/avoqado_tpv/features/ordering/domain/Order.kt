@@ -147,11 +147,15 @@ data class OrderItem(
     val totalPrice: BigDecimal,  // unitPrice * quantity
     val modifiers: List<ProductModifier> = emptyList(),  // Selected modifiers
     val notes: String?,  // "Sin aceitunas", "Punto medio"
+    /** Regalado en la cuenta (cortesía): se ve, pero nadie lo paga (hz:ee23ca90:D2). */
+    val isCortesia: Boolean = false,
     val kitchenStatus: KitchenStatus,
     val createdAt: Instant,
     val sentToKitchenAt: Instant?,
     /** Llave con que la TPV dio de alta el renglón (D23). Sólo viene del SERVIDOR; puede faltar en renglones viejos. */
-    val externalId: String? = null
+    val externalId: String? = null,
+    /** Un paquete de clases: se cobra, pero no se prepara (hz:3a184f5b:D7). */
+    val esPaquete: Boolean = false
 ) {
     /**
      * Convenience property: Display price per unit
@@ -194,6 +198,9 @@ data class OrderItem(
     val isPendingKitchen: Boolean
         get() = sentToKitchenAt == null
 }
+
+/** Lo que va en la comanda: todo menos los paquetes de clases (hz:3a184f5b:D7). */
+fun List<OrderItem>.paraCocina(): List<OrderItem> = filterNot { it.esPaquete }
 
 /**
  * Order status (overall lifecycle)

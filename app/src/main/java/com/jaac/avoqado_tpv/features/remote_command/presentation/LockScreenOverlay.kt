@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,6 +34,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+
+/**
+ * hz:80ad6cb1:D2 (Codex c-r9 #5): `true` mientras el bloqueo o el mantenimiento remotos tapan la app (se dibujan ENCIMA de la pantalla
+ * de abajo, sin pausarla). Lo provee [com.jaac.avoqado_tpv.MainActivity]; una pantalla que entrega un toque después de una espera lo usa
+ * para no abrir nada con un toque de antes del bloqueo.
+ */
+val LocalPantallaTapada = compositionLocalOf { false }
 
 /**
  * Lock Screen Overlay - Full-Screen Security Blocker

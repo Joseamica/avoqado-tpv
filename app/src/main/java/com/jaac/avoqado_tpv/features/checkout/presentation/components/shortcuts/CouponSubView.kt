@@ -50,6 +50,8 @@ fun CouponSubView(
     onClear: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 4d: la sesión no tiene «Canjear cupones»: se pone igual y, al cobrar, un gerente lo autoriza con su PIN. */
+    loAutorizaUnGerente: Boolean = false,
 ) {
     var code by remember { mutableStateOf("") }
     var isValidating by remember { mutableStateOf(false) }
@@ -58,6 +60,14 @@ fun CouponSubView(
 
     Column(modifier = modifier.fillMaxSize()) {
         SubViewHeader(title = "Cupón", onBack = onBack)
+        if (loAutorizaUnGerente) {
+            Text(
+                text = "Al cobrar, un gerente lo autoriza con su PIN",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
 
         if (cartState.items.isEmpty()) {
             EmptyState(
@@ -108,7 +118,7 @@ fun CouponSubView(
             }
 
             Text(
-                text = "Ingresa el código del cupón. Se validará contra los activos del venue.",
+                text = "Ingresa el código del cupón. Se validará contra los activos de la sucursal.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

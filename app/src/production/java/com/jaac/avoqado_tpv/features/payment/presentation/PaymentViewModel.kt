@@ -6835,7 +6835,7 @@ class PaymentViewModel @Inject constructor(
                             orderId = orderIdForFlow,
                             orderNumber = orderNumberCongelado,
                             orderItems = orderData?.items,
-                            remainingBalance = orderData?.remainingBalance,
+                            remainingBalance = null,  // hz:59bd10f3:D2: sigue en cola: el SERVIDOR quizá no lo cuenta
                             discountAmount = orderData?.discountAmount?.toPlainString()
                         )
                     }.onFailure { queueError ->
@@ -8617,15 +8617,15 @@ class PaymentViewModel @Inject constructor(
                     // 🔴 Fix round 1: the entire enqueue-and-handle sequence now lives in
                     // handleOfflineQueueOutcome, wrapped in NonCancellable — see its kdoc for
                     // why (a cancel racing enqueue() could otherwise skip the alarm/telemetry).
-                    viewModelScope.launch {
-                        handleOfflineQueueOutcome(
-                            queuedPayment = queuedPayment,
-                            context = context,
-                            recordError = error,
-                            referenceNumber = referenceNumber,
-                            orderIdForFlow = orderIdForFlow
-                        )
-                    }
+                    // hz:59bd10f3:D2 (Codex r1 #2): aquí mismo y no en un `viewModelScope.launch`: si el mesero ya salió del recibo
+                    // («Continuar pagando», «Inicio»), ese scope está cancelado, el launch no arranca y el cobro se quedaba sin cola.
+                    handleOfflineQueueOutcome(
+                        queuedPayment = queuedPayment,
+                        context = context,
+                        recordError = error,
+                        referenceNumber = referenceNumber,
+                        orderIdForFlow = orderIdForFlow
+                    )
                 }
 
             } catch (e: CancellationException) {
@@ -9041,7 +9041,8 @@ class PaymentViewModel @Inject constructor(
      */
     private data class OrderData(
         val items: List<com.jaac.avoqado_tpv.features.ordering.domain.OrderItem>,
-        val remainingBalance: java.math.BigDecimal,
+        /** hz:59bd10f3:D2: sólo del SERVIDOR; `null` = no contestó (la copia de la terminal es de antes de este cobro). */
+        val remainingBalance: java.math.BigDecimal?,
         val discountAmount: java.math.BigDecimal = java.math.BigDecimal.ZERO  // 🆕 Discount for receipt printing
     )
 
@@ -9111,7 +9112,7 @@ class PaymentViewModel @Inject constructor(
             effectiveOrder?.let { order ->
                 OrderData(
                     items = order.items,
-                    remainingBalance = order.remainingBalance,
+                    remainingBalance = backendOrder?.remainingBalance,
                     discountAmount = order.discountAmount  // 🆕 Include discount for receipt printing
                 )
             }
@@ -9232,9 +9233,11 @@ class PaymentViewModel @Inject constructor(
                         venueState = secureStorage.getVenueState(),
                         venueZipCode = secureStorage.getVenueZipCode(),
                         staffName = secureStorage.getStaffName(),  // 👤 Cashier name
-                        orderNumber = OrderNumberFormatter.display(currentState.orderNumber),  // 🆕 Order number (FOLIO)
+                        orderNumber = OrderNumberFormatter.display(currentState.orderNumber ?: currentState.receipt?.orderNumber),  // 🆕 Order number (FOLIO)
                         orderItems = itemsForPrint,  // 🆕 Order items (for itemized receipt)
                         discountAmount = discountForPrint,  // 🆕 Discount for receipt printing
+                        descuentos = currentState.receipt?.descuentos, // hz:eee2741e:D3: con su nombre
+                        serviceChargeAmount = currentState.receipt?.cargo?.toPlainString(),
                         isRefund = currentState.isRefund,  // 💸 Pass refund flag for receipt header
                         isPortabilidad = if (_isSerializedInventoryActive.value) _isPortabilidad.value else null,  // 📱 Sale type for serialized inventory
                         serialNumber = _serialNumber,  // 📱 ICCID/serial for receipt

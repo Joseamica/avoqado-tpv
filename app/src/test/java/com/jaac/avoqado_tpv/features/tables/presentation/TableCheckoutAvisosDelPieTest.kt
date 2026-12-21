@@ -9,7 +9,9 @@ import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SUBIENDOSE
+import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary
 import org.junit.Test
 import java.math.BigDecimal
 
@@ -137,5 +139,45 @@ class TableCheckoutAvisosDelPieTest {
         val state = TableCheckoutState(isLoading = false, isProvisional = true, saldoSinRed = SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR))
 
         assertThat(avisosDelPie(state, cardSupportsThisSplit = true).puedeReintentar).isFalse()
+    }
+
+    @Test
+    fun D2b3_mientras_carga_dice_Cargando_y_no_sin_conexion() {
+        assertThat(subtituloDelCobro(TableCheckoutState())).isEqualTo("Cargando…")
+        assertThat(subtituloDelCobro(TableCheckoutState(isLoading = false, isOnline = false))).isEqualTo("Restante: sin conexión")
+        assertThat(subtituloDelCobro(conAlgoSinSubir("x"))).isEqualTo("Restante $78.00")
+    }
+
+    @Test
+    fun D2b3_la_mesa_de_otro_mesero_se_dice_una_sola_vez() {
+        val deOtro = TableCheckoutState(
+            isLoading = false,
+            check = cuentaLeida.copy(servedBy = OrderStaffSummary(id = "ana", firstName = "Ana")),
+            remaining = falta,
+            propiedad = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo"),
+        )
+        val motivo = "Mesa de Ana: tu puesto no puede cobrar mesas de otro mesero."
+        val pie = avisosDelPie(deOtro, cardSupportsThisSplit = true)
+
+        assertThat(pie.aviso).isEqualTo(motivo)
+        // Codex r3 #2: se la pueden regresar; sin «Reintentar» había que salir y volver a entrar.
+        assertThat(pie.puedeReintentar).isTrue()
+        assertThat(pie.razonDeLaTarjeta).isNull()
+        assertThat(avisoDelCobroVisible(deOtro.copy(avisoDelCobro = motivo))).isNull()
+        assertThat(avisoDelCobroVisible(deOtro.copy(avisoDelCobro = "Otro aviso"))).isEqualTo("Otro aviso")
+    }
+
+    @Test
+    fun D2b3_si_otra_caja_la_cobro_o_la_cancelo_el_pie_dice_por_que_ya_no_se_cobra() {
+        val cobrada = TableCheckoutState(isLoading = false, check = cuentaLeida.copy(paymentStatus = "PAID"), remaining = BigDecimal.ZERO)
+        val pie = avisosDelPie(cobrada, cardSupportsThisSplit = true)
+        assertThat(pie.aviso).isEqualTo("Esta cuenta ya está cobrada.")
+        assertThat(pie.puedeReintentar).isFalse()
+        assertThat(avisosDelPie(cobrada.copy(check = cuentaLeida.copy(status = "CANCELLED")), true).aviso).isEqualTo("Esta cuenta se canceló.")
+
+        // Con el aviso del toque ya puesto, o si la cobró esta misma pantalla (sale el recibo), no se repite.
+        assertThat(avisosDelPie(cobrada.copy(avisoDelCobro = CUENTA_COBRADA_EN_OTRO_APARATO), true).aviso).isNull()
+        assertThat(avisosDelPie(cobrada.copy(tableReleased = true), true).aviso).isNull()
+        assertThat(avisosDelPie(cobrada.copy(check = cuentaLeida, remaining = falta), true).aviso).isNull()
     }
 }

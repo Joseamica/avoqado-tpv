@@ -4,6 +4,7 @@ import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.data.network.interceptors.AuthInterceptor
 import com.jaac.avoqado_tpv.core.data.network.interceptors.LoggingInterceptor
+import com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor
 import com.jaac.avoqado_tpv.core.data.network.interceptors.TenantInterceptor
 import com.jaac.avoqado_tpv.core.data.network.interceptors.TokenAuthenticator
 import com.jaac.avoqado_tpv.core.data.network.interceptors.VersionGateInterceptor
@@ -116,6 +117,7 @@ object NetworkModule {
             .addInterceptor(authInterceptor)        // Add JWT token + version headers
             .addInterceptor(tenantInterceptor)      // Add venueId
             .addInterceptor(versionGateInterceptor) // 🚨 Handle 426 Upgrade Required
+            .addInterceptor(PruebaDeOrigenInterceptor) // hz:5cb412ad:D1: sólo Avoqado rechaza un cobro guardado
             .addInterceptor(LoggingInterceptor.create())  // Log requests (DEBUG only)
 
             // Authenticator (handles 401 responses with token refresh)

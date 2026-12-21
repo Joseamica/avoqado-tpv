@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.domain.usecase
 
 import androidx.annotation.VisibleForTesting
+import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
 import com.jaac.avoqado_tpv.features.payment.domain.model.withShiftBelonging
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
@@ -101,6 +102,8 @@ class RecordPaymentUseCase @Inject constructor(
      * vivo: si ya se sabe que el servidor no contesta ([ConnectionStateManager.servidorMudo]), no se le pregunta (97042c).
      */
     private val conexion: com.jaac.avoqado_tpv.core.util.ConnectionStateManager? = null,
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #2): cuenta el alta del efectivo como escritura en curso hasta que su transacción termina. */
+    private val reloj: com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola? = null,
 ) {
     private suspend fun revisionDeDueno(context: PaymentContext, reference: String, cause: Throwable? = null): CashOwnerReviewRequiredException {
         val compatible = runCatching { shiftRepository.contratoDelPagoGuardadoCoincide(context, reference) }.getOrDefault(false)
@@ -244,8 +247,13 @@ class RecordPaymentUseCase @Inject constructor(
             val owned = try { shiftRepository.pagoTieneDueno(context.venueId, context.idempotencyKey, referenceNumber) }
                 catch (error: Exception) { return Result.failure(CashOwnerReviewRequiredException("No se pudo consultar el registro local de esta venta.", error)) }
             if (owned) return Result.failure(revisionDeDueno(context, referenceNumber))
+            // hz:80ad6cb1:D2 (Codex c-plan-b #2): la fila se ve hasta que la transacción termina; Mesas espera hasta entonces.
+            val cuentaDelCobro = (context as? PaymentContext.OrderPayment)?.orderId ?: (context as? PaymentContext.AngelPayPayment)?.orderId
+            val guardando: suspend (suspend () -> QueuedPayment) -> QueuedPayment = { alta ->
+                reloj?.escribiendo(setOfNotNull(cuentaDelCobro?.takeIf(String::isNotBlank)), alta) ?: alta()
+            }
             try {
-                shiftRepository.guardarNuevaObligacionDeCaja(context.venueId, terminalRequestId = context.terminalPaymentRequestId) { belonging ->
+                guardando { shiftRepository.guardarNuevaObligacionDeCaja(context.venueId, terminalRequestId = context.terminalPaymentRequestId) { belonging ->
                     recordingContext = context.withShiftBelonging(belonging)
                     val payment = QueuedPayment.desdeContexto(
                         context = recordingContext,
@@ -256,7 +264,7 @@ class RecordPaymentUseCase @Inject constructor(
                         error = null,
                     )
                     paymentQueueRepository.enqueueAndClaim(payment).getOrThrow()
-                }
+                } }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (error: Exception) {
                 val existing = runCatching { shiftRepository.pagoTieneDueno(context.venueId, context.idempotencyKey, referenceNumber) }.getOrElse { true }
@@ -394,7 +402,10 @@ class RecordPaymentUseCase @Inject constructor(
                 ultimoConRespuesta = exception
             }
 
-            if (exception is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException) return result
+            if (exception is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException) {
+                ultimoConRespuesta?.takeIf { it !== exception }?.let { runCatching { exception.addSuppressed(it) } } // igual que al final
+                return result
+            }
 
             // Determinar si es un error retriable
             val isRetriable = isRetryable(exception)
@@ -443,11 +454,13 @@ class RecordPaymentUseCase @Inject constructor(
      * - 409 (el backend ya tiene el pago) ahora también para el retry — pero a
      *   diferencia de 400/404/422, no es un error de negocio: es la señal de que
      *   reintentar ya no tiene caso.
+     * - [RespuestaAjenaException] (rechazó algo que no es Avoqado) tampoco se insiste aquí, pero SÍ en la cola: insistir
+     *   retrasaba el aviso de «cobrado» al POS (Codex r1, hz:5cb412ad:D1).
      *
      * @param error El error a analizar (debe llegar intacto — ver BackendHttpException.kt)
      * @return true si vale la pena reintentar
      */
     @VisibleForTesting
     internal fun isRetryable(error: Throwable?): Boolean =
-        classifySyncFailure(error) is SyncOutcome.Retryable
+        classifySyncFailure(error) is SyncOutcome.Retryable && error !is RespuestaAjenaException
 }

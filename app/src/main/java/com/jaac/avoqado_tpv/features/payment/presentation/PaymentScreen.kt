@@ -98,6 +98,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 // 👤 Customer search imports (for email receipt dialog)
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
+import com.jaac.avoqado_tpv.features.ordering.domain.paraCocina
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -127,6 +128,8 @@ fun PaymentScreen(
     // 🪑 D9 (12-nov): la propina que el mesero escribió en Mesas (centavos). Se cobra sin volver a preguntarla;
     // la calificación sigue igual. Sólo la pone la costura de Mesas; null o ≤ 0 = el camino de siempre.
     propinaYaElegidaCents: Long? = null,
+    // 🪑 hz:d9cc7052:D2: el cobro viene de «Cobrar mesa». null = cualquier otro cobro, sin cambios.
+    cobroDeMesa: CobroDeMesa? = null,
     skipLocalOrderValidation: Boolean = false,  // 📱 SERIALIZED SALE: Order exists only on backend, skip local lookup AND sync
     isPortabilidad: Boolean = false,  // 📱 PORTABILIDAD: Controls 1 vs 2 proof-of-sale photos
     serialNumber: String? = null,  // 📱 SERIALIZED: ICCID/serial number for receipt
@@ -254,6 +257,20 @@ fun PaymentScreen(
     }
     val effectiveOrigin = if (flowOrigin == PaymentFlowOrigin.FAST) initialFlowOrigin else flowOrigin
 
+    // 🪑 hz:d9cc7052:D2: por aquí pasa TODO lo que abre el lector. Fuera de Mesas está siempre abierta.
+    val puerta = rememberPuertaDelLector(cobroDeMesa, antesDeRegresar = viewModel::resetPayment)
+    val tarjetaDeEstaPantalla: Boolean? = when (val ahora = state) {
+        is PaymentState.SelectingMerchant ->
+            tarjetaEncendida(motivoSinPermiso ?: ahora.motivoSinTarjeta, merchantSwitchingLoading || isPreparingMerchantSelection, currentMerchant)
+        is PaymentState.Error -> motivoSinPermiso == null  // «Reintentar»
+        else -> null
+    }
+    AplicarLaRevision(puerta, tarjetaDeEstaPantalla)
+    ConfirmarEfectivo(puerta, tarjetaDeEstaPantalla)
+    val preparandoLaTarjeta = puerta.ocupada || (puerta.puedeSalirSola && state is PaymentState.SelectingMerchant)
+    // Lo que el cliente va a pagar, para decirlo también en «Acerca o inserta la tarjeta» (desde Mesas ya no pasa por «Método de Pago»).
+    var resumenDelCobro by remember { mutableStateOf<PaymentState.SelectingMerchant?>(null) }
+
     // 🥝 KIOSK MODE: Set kiosk payment mode in ViewModel for secure cash flow
     // Pass kioskStaffId for sales attribution (commissions/tips)
     LaunchedEffect(isKioskPayment, kioskStaffId) {
@@ -325,7 +342,7 @@ fun PaymentScreen(
                 "Propina" to "Paso $step de $prePaymentSteps · Subtotal: $${importeConDosDecimales(currentState.amount)} MXN"
             }
         }
-        is PaymentState.SelectingMerchant -> {
+        is PaymentState.SelectingMerchant -> if (preparandoLaTarjeta) tituloDeLaRevision(puerta.esEfectivo) to null else {
             val step = getCurrentStep(currentState)
             "Seleccionar Cuenta" to "Paso $step de $prePaymentSteps · Total: $${importeConDosDecimales(currentState.totalAmount)}"
         }
@@ -358,6 +375,8 @@ fun PaymentScreen(
         // se lee el estado AL TOCAR. Con el cobro hecho no se regresa a antes de cobrar. El kiosco no cambia (Codex r5 #1).
         if (!isKioskPayment && viewModel.state.value is PaymentState.Success) {
             Timber.d("🔙 [Payment] «atrás» justo al aprobarse el cobro: se ignora")
+        } else if (preparandoLaTarjeta) {
+            puerta.soltar()  // 🪑 todavía no hay lector: queda «Método de Pago»
         } else if (!viewModel.goBackOneStep()) {
             // 🔧 FIX: Reset ViewModel to Idle so next payment uses new initialAmount
             // Without this, the LaunchedEffect in Idle block won't re-run
@@ -561,7 +580,25 @@ fun PaymentScreen(
                     val routingBanner = if (routing?.showFallbackBanner == true) {
                         "Mostrando todas las cuentas: ninguna regla de cobro aplica a esta venta."
                     } else null
-                    MerchantSelectionContent(
+                    val conCripto = (tpvSettings?.showCryptoOption ?: false) &&
+                        CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null
+                    SideEffect { resumenDelCobro = currentState }
+                    SalirSolaSiNoHayNadaQueElegir(
+                        puerta = puerta,
+                        decision = decidirSiSaleSola(
+                            cuentas = visibleMerchants.size,
+                            reglaContestada = !isPreparingMerchantSelection,
+                            conMeses = visibleMerchants.any { it.availableMsiMonths.isNotEmpty() },
+                            conCripto = conCripto,
+                            sinTarjeta = motivoSinPermiso != null || currentState.motivoSinTarjeta != null,
+                            tarjetaEncendida = tarjetaDeEstaPantalla == true,
+                        ),
+                    ) {
+                        viewModel.startPayment(currentState.subtotal, null)
+                    }
+                    if (preparandoLaTarjeta) {
+                        PreparandoLaTarjeta(currentState.totalAmount, currentState.subtotal, currentState.tipAmount, efectivo = puerta.esEfectivo)
+                    } else MerchantSelectionContent(
                         subtotalAmount = currentState.subtotal,
                         totalAmount = currentState.totalAmount,
                         tipAmount = currentState.tipAmount,
@@ -578,15 +615,15 @@ fun PaymentScreen(
                         onStartPayment = {
                             // ✅ FIX: Pass SUBTOTAL (not totalAmount) - tip is tracked separately in currentTip
                             // Backend receives: amount (subtotal) + tip (currentTip) separately
-                            viewModel.startPayment(currentState.subtotal)
+                            puerta.abrir { viewModel.startPayment(currentState.subtotal) }
                         },
                         onStartPaymentWithMsi = { selectedMsi ->
                             // ✅ FIX: Pass SUBTOTAL (not totalAmount); MSI only affects Blumon TPV auth params.
-                            viewModel.startPayment(currentState.subtotal, selectedMsi)
+                            puerta.abrir { viewModel.startPayment(currentState.subtotal, selectedMsi) }
                         },
                         onStartCashPayment = {
                             // ✅ FIX: Pass SUBTOTAL - processCashPayment reads subtotal from state anyway
-                            viewModel.processCashPayment(currentState.subtotal)
+                            puerta.cobrarEnEfectivo(currentState.totalAmount) { viewModel.processCashPayment(currentState.subtotal) }
                         },
                         onNavigateBack = {
                             // Go back to tip selection
@@ -600,12 +637,12 @@ fun PaymentScreen(
                         // 🛑 …salvo en un cobro que pidió el POS: ver [CobroRemotoDelPos] (interino, P2-9).
                         showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         // 🪙 Crypto option: controlled by TpvSettings from dashboard
-                        showCryptoOption = (tpvSettings?.showCryptoOption ?: false) &&
-                            CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
+                        showCryptoOption = conCripto,
                         enableMsiPromotions = true,
                         // 🥝 KIOSK MODE: Hide merchant selector when admin pre-configured a default merchant
                         hideAccountSelector = hideKioskMerchantSelector,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched
+                        avisoDeFalla = puerta.aviso,
                         routingBannerMessage = routingBanner,
                         // 💵 D2 «Cobrar sin red»: sólo efectivo (tarjeta, MSI y cripto en gris con el motivo)
                         motivoSinTarjeta = motivoSinPermiso ?: currentState.motivoSinTarjeta,
@@ -783,6 +820,7 @@ fun PaymentScreen(
                     }
                     PaymentDetectingCard(
                         amount = currentState.amount,
+                        desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,
                         showTimeoutWarning = elapsedSeconds >= 30,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
@@ -909,11 +947,12 @@ fun PaymentScreen(
                                 authCode = currentState.authCode,
                                 amount = currentState.amount,
                                 receipt = currentState.receipt,
-                                orderId = currentState.orderId,
+                                orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
                                 orderItems = currentState.orderItems,
                                 tableId = tableId,
-                                remainingBalance = currentState.remainingBalance,
+                                // hz:59bd10f3:D2: lo dice el SERVIDOR; si todavía no contó este cobro, «Cobrar mesa».
+                                remainingBalance = currentState.remainingBalance ?: cobroDeMesa?.quedaPorPagar?.invoke(),
                                 showReceiptOptions = viewModel.showReceiptScreen,
                                 showPrintButton = viewModel.canPrintReceipt,
                                 recordingLostMessage = currentState.recordingLostMessage,  // 🚨 Money-safety alarm banner
@@ -926,7 +965,8 @@ fun PaymentScreen(
                                 flowOrigin = effectiveOrigin,
                                 newOrderLabel = newOrderLabel,
                                 // 🧾 R78: la comanda de un folio la imprime el apoyo automático (P4); aquí saldría una segunda.
-                                mostrarComanda = folio == null,
+                                // hz:3a184f5b:D7: el cobro que manda el POS llega sin folio; de puros paquetes no hay comanda.
+                                mostrarComanda = folio == null && !currentState.orderItems?.paraCocina().isNullOrEmpty(),
                                 // 🥝 KIOSK MODE PARAMS
                                 isKioskPayment = showKioskMode,
                                 kioskCountdownSeconds = 12,
@@ -944,7 +984,7 @@ fun PaymentScreen(
                                         viewModel.printKitchenTicket(
                                             orderNumber = OrderNumberFormatter.display(currentState.orderNumber ?: orderNumber),
                                             tableName = null,
-                                            orderItems = items
+                                            orderItems = items.paraCocina()
                                         )
                                     }
                                 },
@@ -973,7 +1013,8 @@ fun PaymentScreen(
                                         viewModel.resetPayment()
                                         onNavigateBack()
                                     } else {
-                                        currentState.orderId?.let { orderIdValue ->
+                                        // hz:59bd10f3:D2: con la tarjeta aprobada y sin registrar, el éxito todavía no trae la cuenta.
+                                        (currentState.orderId ?: orderId)?.let { orderIdValue ->
                                             viewModel.resetPayment()
                                             onNavigateToOrder(orderIdValue, tableId)
                                         }
@@ -1055,8 +1096,15 @@ fun PaymentScreen(
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
                         onRetry = {
                             // 🔄 Smart Retry: Restore context if available, otherwise reset
-                            if (currentState.context != null) {
-                                viewModel.retryPayment(currentState.context)
+                            val contexto = currentState.context
+                            if (contexto?.reintentoDeEfectivo != null) {
+                                // 🪑 El efectivo ya se recibió: sólo se registra; no espera a la cuenta ni abre la tarjeta.
+                                viewModel.retryPayment(contexto)
+                            } else if (contexto != null) {
+                                puerta.abrir(
+                                    // 🪑 Sin respuesta: a «Método de Pago», que enseña el aviso y ofrece el efectivo (no a este mismo error).
+                                    sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
+                                ) { viewModel.retryPayment(contexto) }
                             } else {
                                 viewModel.resetPayment()
                             }
@@ -1067,6 +1115,8 @@ fun PaymentScreen(
                             onNavigateToShifts()
                         },
                         onCancel = {
+                            // 🪑 «Cancelar» justo después de «Reintentar»: ese reintento ya no abre el lector.
+                            puerta.soltar()
                             // En un cobro del POS no hay otro método que elegir, y esa pantalla lo dejaba esperando sin reloj.
                             // 🔴 1164aa: tras un error de registro del EFECTIVO tampoco: la tarjeta quedaba a un toque (cobro doble).
                             if (cancelarDesdeElErrorVuelveAMetodos(
@@ -1082,7 +1132,15 @@ fun PaymentScreen(
                             }
                         },
                         onCashFallback = {
-                            viewModel.processCashPaymentFromError(currentState.context)
+                            // 🪑 Igual: la respuesta de la tarjeta no pisa el efectivo ni su error.
+                            puerta.soltar()
+                            val contexto = currentState.context
+                            val registrar = { viewModel.processCashPaymentFromError(contexto) }
+                            if (puerta.esDeMesa && contexto?.isValid() == true) puerta.cobrarEnEfectivo(
+                                total = contexto.calculateTotal().toPlainString(),
+                                sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) },
+                                registrar = registrar,
+                            ) else registrar()
                         },
                     )
                 }
@@ -1203,6 +1261,9 @@ fun PaymentScreen(
 
             // Keep the current step visible while merchant accounts/routing are prepared.
             // No PaymentState is advanced early and the pointer guard prevents duplicate taps.
+            if (puerta.ocupada && state is PaymentState.Error) {
+                AvoqadoLoadingOverlay(message = textoDeLaRevision(puerta.esEfectivo), modifier = Modifier.consumirToques())
+            }
             if (isPreparingMerchantSelection && state !is PaymentState.SelectingMerchant) {
                 AvoqadoLoadingOverlay(
                     message = "Verificando cuentas de pago...",
@@ -1405,6 +1466,7 @@ private fun resolveSuccessRouting(
 @Composable
 private fun PaymentDetectingCard(
     amount: String,
+    desglose: String? = null,
     isRefund: Boolean = false,
     showTimeoutWarning: Boolean = false,
     onCancel: (() -> Unit)? = null
@@ -1458,6 +1520,14 @@ private fun PaymentDetectingCard(
                 color = if (isRefund) refundColor else MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
+            desglose?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             // Instructions (smaller, below amount)
             Text(
@@ -1777,6 +1847,7 @@ private fun PaymentSuccessContent(
 
     // ⭐ Check if there's remaining balance (split payment scenario)
     val hasRemainingBalance = remainingBalance != null && remainingBalance > java.math.BigDecimal.ZERO
+    val vuelveALaCuenta = elReciboVuelveALaCuenta(remainingBalance, restoLoCobraElPos, hayCuenta = orderId != null)
 
     // 🔙 Encargo f84e3a: la acción del botón principal se calcula UNA vez; el «atrás» del sistema hace lo mismo (abajo).
     val successRouting = resolveSuccessRouting(
@@ -1793,7 +1864,7 @@ private fun PaymentSuccessContent(
     )
     val accionPrincipal: () -> Unit = when {
         isRefund -> onRefundComplete
-        hasRemainingBalance -> onContinuePayment
+        vuelveALaCuenta -> onContinuePayment
         else -> successRouting.onClick
     }
 
@@ -1939,7 +2010,7 @@ private fun PaymentSuccessContent(
                                 }
                             }
                             // ⭐ Split payment: Show "Continuar pagando" button with remaining amount
-                            hasRemainingBalance -> {
+                            vuelveALaCuenta -> {
                                 Button(
                                     onClick = { yaSalioPorAtras = true; onContinuePayment() },
                                     shape = RoundedCornerShape(12.dp),
@@ -2664,7 +2735,8 @@ private fun PaymentSuccessContent(
                     // Calculate base product price (without modifiers)
                     val modifiersUnitPrice = item.modifiers.sumOf { it.priceAdjustment }
                     val baseUnitPrice = item.unitPrice - modifiersUnitPrice
-                    val baseTotalPrice = baseUnitPrice * item.quantity.toBigDecimal()
+                    // hz:ee23ca90:D2: la cortesía se ve, dice «Cortesía» y va en $0.00, como en la cuenta de la mesa.
+                    val baseTotalPrice = if (item.isCortesia) java.math.BigDecimal.ZERO else baseUnitPrice * item.quantity.toBigDecimal()
 
                     Column(
                         modifier = Modifier
@@ -2677,12 +2749,20 @@ private fun PaymentSuccessContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = androidx.compose.ui.Alignment.Top
                         ) {
-                            Text(
-                                text = "${item.quantity}x ${item.productName}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${item.quantity}x ${item.productName}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (item.isCortesia) {
+                                    Text(
+                                        text = "Cortesía",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.avoqadoColors.statusInfo
+                                    )
+                                }
+                            }
 
                             Text(
                                 text = String.format(java.util.Locale.US, "$%.2f", baseTotalPrice),
@@ -2713,11 +2793,13 @@ private fun PaymentSuccessContent(
                                             modifier = Modifier.weight(1f)
                                         )
 
-                                        Text(
-                                            text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        if (!item.isCortesia) {
+                                            Text(
+                                                text = String.format(java.util.Locale.US, "+$%.2f", modifierTotalPrice),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3658,10 +3740,18 @@ private fun ProofOfSalePlaceholder(
 }
 
 /**
+ * ¿El botón del recibo regresa a cobrar lo que falta, en vez de empezar otra venta? hz:59bd10f3:D2 (Codex r2): en un cobro de una cuenta que
+ * mandó el POS, también si el SERVIDOR no dijo cuánto falta: «Nueva venta» sacaba a la terminal de donde estaba y perdía su carrito.
+ */
+internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean, hayCuenta: Boolean): Boolean =
+    if (restante != null) restante.signum() > 0 else restoLoCobraElPos && hayCuenta
+
+/**
  * D34: el botón de un cobro que dejó saldo. En la terminal dice «Continuar pagando $X» y abre la cuenta; en un abono que mandó
  * el POS no hay cuenta que abrir aquí (el pedido es del POS): regresa a donde estaba la terminal y lo dice.
  */
 internal fun textoDelBotonDeLoQueFalta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean): String {
+    if (restante == null && restoLoCobraElPos) return "Listo"
     val importe = String.format(java.util.Locale.US, "%.2f", restante ?: java.math.BigDecimal.ZERO)
     return if (restoLoCobraElPos) "Listo · faltan $$importe en el POS" else "Continuar pagando $$importe"
 }

@@ -544,6 +544,37 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
     }
 
+    /** hz:cf2c4372:D6: con el SERVIDOR colgado la hoja se quedaba en gris ~26 s, esperando todo el envío de la cola. */
+    @Test
+    fun moveOrder_con_el_servidor_colgado_suelta_al_mesero_en_10_s_y_queda_en_la_cola() = runTest {
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+
+        val inicio = testScheduler.currentTime
+        val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
+
+        assertThat(testScheduler.currentTime - inicio).isEqualTo(SyncOutbox.ESPERA_DE_LA_COLA_MS)
+        assertThat(result.getOrThrow().queued).isTrue()
+    }
+
+    /** hz:cf2c4372:D6 (Codex r1 #1): el SERVIDOR no contesta en 10 s y otro envío ya guardó el desenlace; se dice ése, no «en la cola». */
+    @Test
+    fun moveOrder_con_el_servidor_colgado_y_la_fila_ya_aplicada_dice_movida() = runTest {
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } coAnswers { kotlinx.coroutines.delay(60_000) }
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"o","version":8}""",
+            )
+        }
+
+        val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
+
+        assertThat(result.getOrThrow().queued).isFalse()
+        assertThat(result.getOrThrow().version).isEqualTo(8)
+    }
+
     @Test
     fun moveOrder_ack_REJECTED_propaga_MoveOrderRejectedException() = runTest {
         val idSlot = slot<String>()
@@ -574,6 +605,25 @@ class TablesRepositoryPhase1ActionsTest {
         assertThat(payloadSlot.captured.has("localOrderId")).isTrue()
         assertThat(payloadSlot.captured["localOrderId"].asString).isEqualTo("local-uuid-123")
         assertThat(payloadSlot.captured.has("orderId")).isFalse()
+    }
+
+    @Test
+    fun moveOrder_sin_ack_propio_pero_otro_reenvio_ya_lo_rechazo_no_dice_se_sincronizara_solo_hz_ad478f92_D3() = runTest {
+        // Codex r1 #4: el trabajador (u otra recarga) procesó la fila antes que este reenvío y guardó el rechazo.
+        val idSlot = slot<String>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, any(), capture(idSlot)) } answers { idSlot.captured }
+        coEvery { outbox.replayNow(venueId, any()) } returns Unit
+        coEvery { outbox.leer(venueId, any()) } answers {
+            SyncIntentEntity(
+                id = idSlot.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.MOVE_ORDER, payloadJson = "{}",
+                status = SyncIntentEntity.STATUS_REJECTED, errorCode = "BUSINESS_RULE", message = "La mesa 9 ya tiene una cuenta abierta",
+            )
+        }
+
+        val result = repo.moveOrder(venueId, orderId, isProvisional = false, targetTableId = "mesa-9")
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.MoveOrderRejectedException::class.java)
+        assertThat(result.exceptionOrNull()?.message).contains("ya tiene una cuenta")
     }
 
     private fun jsonOf(vararg pairs: Pair<String, Any>): JsonObject =

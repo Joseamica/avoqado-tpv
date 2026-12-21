@@ -188,6 +188,31 @@ class SubirVentaGuardadaUseCaseTest {
         coVerify(exactly = 0) { api.pagar(any(), any(), any()) }
     }
 
+    /** hz:5cb412ad:D1: de punta a punta con HTTP de verdad; al volver Avoqado, la misma venta sube una vez. */
+    @Test fun `un 404 que no es de Avoqado no rechaza la venta guardada y despues sube`() = runTest {
+        val server = MockWebServer()
+        try {
+            repeat(2) { server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found")) }
+            server.enqueue(MockResponse().setResponseCode(201).setBody(Gson().toJson(orden().body())))
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+            server.enqueue(MockResponse().setResponseCode(200).setBody(Gson().toJson(pago().body())))
+            val cliente = OkHttpClient.Builder()
+                .addInterceptor(com.jaac.avoqado_tpv.core.data.network.interceptors.PruebaDeOrigenInterceptor).build()
+            val real = SubirVentaGuardadaUseCase(
+                NetworkModule.provideRetrofit(cliente, server.url("/api/v1/").toString()).create(VentaGuardadaApi::class.java),
+                db.pendingPaymentDao(), context,
+            )
+            guardar()
+
+            repeat(3) { assertThat(real(fila().toQueuedPayment())).isEqualTo(SyncOutcome.Retryable) }
+            assertThat(fila().orderId).isEqualTo(orderId)
+            assertThat(real(fila().toQueuedPayment())).isEqualTo(SyncOutcome.Synced)
+
+            val rutas = List(server.requestCount) { server.takeRequest().path!!.substringAfter("venue-1/") }
+            assertThat(rutas).containsExactly("orders", "orders", "orders", "orders/$orderId/pay", "orders/$orderId/pay").inOrder()
+        } finally { server.shutdown() }
+    }
+
     @Test fun `un pago con 409 se reintenta con la orden ya guardada`() = runTest {
         val guardada = guardar()
         coEvery { api.pagar(any(), any(), any()) } returns error(409)

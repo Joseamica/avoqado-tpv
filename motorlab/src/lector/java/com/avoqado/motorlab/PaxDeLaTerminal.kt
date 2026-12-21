@@ -14,6 +14,7 @@ import com.paxsz.module.emv.param.EmvTransParam
 import com.paxsz.module.emv.process.contactless.ClssProcess
 import com.paxsz.module.emv.process.contactless.IContactlessCallback
 import com.paxsz.module.emv.process.entity.OnlineResultWrapper
+import com.paxsz.module.emv.xmlparam.entity.common.Config
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -25,23 +26,42 @@ import com.pax.jemv.clcommon.ByteArray as PaxBytes
  * [LectorPax], salvo [pararSondeo]. Los parámetros EMV salen de los assets del AAR de Blumon que trae ESTE APK (el de su
  * sabor; `EmvParamsManager`), nunca de la app de la terminal. No escribe nada.
  *
- * Privacidad: en una `debug` (sin R8) las bibliotecas de PAX y de Blumon sí escriben datos de la tarjeta
- * (`ClssPayWaveProcess.getTlv`, `ClssPayPassProcess.getTlv`, `DeviceImplNeptune.iccCommand`, con `LogUtils.IS_DEBUG` fijo en
- * `true`): la lectura seca no descarga el registro del aparato y lo borra al terminar.
+ * La medición de chip de la app de laboratorio (26-nov) vive aparte, en `motorlab/src/main` (esta carpeta también la compila
+ * :app, que no la conoce), y sólo le pide a esta clase [iniciar], [venta] y la antena.
+ *
+ * Privacidad: las bibliotecas de PAX traen su registro Java apagado (`LogUtils.IS_DEBUG = false`, lo vigila `PrivacidadTest`), pero
+ * lo que escriben lo nativo y el AAR de Blumon no se ha medido: el registro del aparato nunca se descarga y se borra antes y
+ * después de cada sesión.
  */
 internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
 
-    private var iniciada = false // sólo en el hilo del lector
+    @Volatile private var iniciada = false
 
-    override fun preparar(importeCentavos: Long): Int {
+    /** `AppManager.init` (las librerías de PAX, el DAL y los parámetros EMV), una vez: la piden el lector y la medición de chip. */
+    @Synchronized internal fun iniciar() {
         if (!iniciada) {
-            AppManager.init(contexto) // las librerías de PAX, el DAL y los parámetros EMV
+            AppManager.init(contexto)
             iniciada = true
         }
+    }
+
+    override fun preparar(importeCentavos: Long): Int {
+        iniciar()
         val p = AppManager.emvParams
         val config = p.getConfigParam(CountryConstants.MEX)
+        return ClssProcess.getInstance().preTransProcess(
+            EmvProcessParam.Builder(venta(importeCentavos, config), config, p.getCapkParams())
+                .setPayPassParam(p.getPayPassParam(CountryConstants.MEX))
+                .setPayWaveParam(p.getPayWaveParam(CountryConstants.MEX))
+                .setExpressPayParam(p.getExpressPayParam(CountryConstants.MEX))
+                .create(),
+        )
+    }
+
+    /** El `EmvTransParam` de VENTA con el importe REAL; también lo usa la medición de chip. */
+    internal fun venta(importeCentavos: Long, config: Config): EmvTransParam {
         val ahora = ZonedDateTime.now(MEXICO)
-        val trans = EmvTransParam().apply {
+        return EmvTransParam().apply {
             transType = 0.toByte() // venta
             amount = importeCentavos.toString() // centavos: el kernel lo pone en el 9F02
             amountOther = "0"
@@ -52,13 +72,6 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
             transTime = ahora.format(HORA)
             transTraceNo = "0001"
         }
-        return ClssProcess.getInstance().preTransProcess(
-            EmvProcessParam.Builder(trans, config, p.getCapkParams())
-                .setPayPassParam(p.getPayPassParam(CountryConstants.MEX))
-                .setPayWaveParam(p.getPayWaveParam(CountryConstants.MEX))
-                .setExpressPayParam(p.getExpressPayParam(CountryConstants.MEX))
-                .create(),
-        )
     }
 
     override fun sondear(esperaMs: Long): Sondeo {

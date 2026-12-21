@@ -78,7 +78,7 @@ class TableRepositoryImpl @Inject constructor(
                         "Contacta al administrador."
                     }
                     404 -> {
-                        "Venue o Área no encontrada.\n\n" +
+                        "Sucursal o área no encontrada.\n\n" +
                         "Verifica que existen."
                     }
                     429 -> {
@@ -148,7 +148,7 @@ class TableRepositoryImpl @Inject constructor(
                         "Contacta al administrador."
                     }
                     404 -> {
-                        "Venue no encontrado.\n\n" +
+                        "Sucursal no encontrada.\n\n" +
                         "Verifica la configuración de la terminal."
                     }
                     429 -> {

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -218,7 +219,7 @@ private fun InputRow(
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = LocalContentColor.current,
                 )
             } else {
                 Text("Validar")
@@ -342,7 +343,7 @@ private fun reasonHeadline(reason: ValidationResult.Reason): String = when (reas
 }
 
 private fun reasonExplanation(reason: ValidationResult.Reason): String = when (reason) {
-    ValidationResult.Reason.PROGRAM_INACTIVE -> "Este venue no tiene el programa de referidos activo."
+    ValidationResult.Reason.PROGRAM_INACTIVE -> "Esta sucursal no tiene el programa de referidos activo."
     ValidationResult.Reason.CODE_NOT_FOUND -> "No encontramos a quién pertenece este código."
     ValidationResult.Reason.SELF_REFERRAL -> "El código pertenece al mismo cliente seleccionado."
     ValidationResult.Reason.EXISTING_CUSTOMER -> "Este cliente ya compró aquí antes. Necesitas a un manager para forzar la atribución."

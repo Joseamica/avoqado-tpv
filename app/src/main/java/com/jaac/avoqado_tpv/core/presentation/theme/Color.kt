@@ -253,8 +253,6 @@ data class AvoqadoColors(
     val statusCritical: Color,
     val offlineOrange: Color,
     // Table states (floor plan)
-    val tableAvailable: Color,
-    val tableOccupied: Color,
     val tableReserved: Color,
     // Venue status badges
     val venueDemo: Color,
@@ -271,8 +269,6 @@ val LightAvoqadoColors = AvoqadoColors(
     statusInfo = Color(0xFF3B82F6),
     statusCritical = Color(0xFFB71C1C),
     offlineOrange = Color(0xFFE65100),
-    tableAvailable = Color(0xFF4CAF50),
-    tableOccupied = Color(0xFFF44336),
     tableReserved = Color(0xFFFFC107),
     venueDemo = Color(0xFF8B5CF6),
     venueTrial = Color(0xFF3B82F6),
@@ -288,8 +284,6 @@ val DarkAvoqadoColors = AvoqadoColors(
     statusInfo = Color(0xFF60A5FA),
     statusCritical = Color(0xFFEF5350),
     offlineOrange = Color(0xFFFF6D00),
-    tableAvailable = Color(0xFF66BB6A),
-    tableOccupied = Color(0xFFEF5350),
     tableReserved = Color(0xFFFFD54F),
     venueDemo = Color(0xFFA78BFA),
     venueTrial = Color(0xFF60A5FA),

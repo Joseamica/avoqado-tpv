@@ -68,7 +68,7 @@ fun SplitOrderSheet(
             Text(text = "Separar cuenta", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(Spacing.Space1))
             Text(
-                text = "Elige qué artículos se mueven a una cuenta nueva.",
+                text = "Elige qué productos se mueven a una cuenta nueva.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -76,7 +76,7 @@ fun SplitOrderSheet(
 
             if (payableItems.isEmpty()) {
                 Text(
-                    text = "No hay artículos por separar.",
+                    text = "No hay productos por separar.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -98,7 +98,7 @@ fun SplitOrderSheet(
 
             Spacer(Modifier.height(Spacing.Space4))
             AvoqadoButton(
-                text = if (selected.isNotEmpty()) "Separar ${selected.size} artículo${if (selected.size == 1) "" else "s"} · ${moneyDisplay(selectedTotal)}" else "Separar cuenta",
+                text = if (selected.isNotEmpty()) "Separar ${selected.size} producto${if (selected.size == 1) "" else "s"} · ${moneyDisplay(selectedTotal)}" else "Separar cuenta",
                 onClick = { onConfirm(selected) },
                 enabled = selected.isNotEmpty() && !isSplitting && selected.size < payableItems.size,
                 loading = isSplitting,
@@ -107,7 +107,7 @@ fun SplitOrderSheet(
             if (selected.isNotEmpty() && selected.size == payableItems.size) {
                 Spacer(Modifier.height(Spacing.Space1))
                 Text(
-                    text = "Selecciona menos de todos los artículos — para mover la cuenta completa, usa \"Mover mesa\".",
+                    text = "Selecciona menos de todos los productos — para mover la cuenta completa, usa \"Mover mesa\".",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -128,7 +128,7 @@ private fun SplitItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () 
         ) {
             Checkbox(checked = selected, onCheckedChange = { onToggle() })
             Text(
-                text = "${item.quantity}× ${item.productName ?: "Artículo"}",
+                text = "${item.quantity}× ${item.productName ?: "Producto"}",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,

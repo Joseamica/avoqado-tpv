@@ -15,6 +15,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
 
 /**
@@ -106,6 +107,20 @@ class SyncOutboxOnAckCallbackTest {
         outbox.replayNow("venue-1") // sin trailing lambda
 
         coVerify(exactly = 1) { dao.resolve("id-1", "ACKED", null, null, null) }
+    }
+
+    @Test
+    fun `D6 r4 un corte en la cola de Mesas lo anota para el aviso de conexion y un 503 no`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        coEvery { dao.pendingBatchForVenue("venue-1", 50) } returns listOf(entity(id = "id-1", type = SyncIntentTypes.PAY_CASH, seq = 1))
+        coEvery { api.syncIntents("venue-1", any()) } throws java.io.IOException("unexpected end of stream")
+        outbox.replayNow("venue-1")
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+
+        coEvery { api.syncIntents("venue-1", any()) } returns
+            Response.error(503, "ocupado".toResponseBody(null))
+        outbox.replayNow("venue-1")
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
     }
 
     private fun entity(id: String, type: String, seq: Long) =

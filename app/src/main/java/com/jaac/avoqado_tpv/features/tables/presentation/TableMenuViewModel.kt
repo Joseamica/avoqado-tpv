@@ -66,14 +66,14 @@ class TableMenuViewModel @Inject constructor(
     val uiState: StateFlow<TableMenuUiState> = _uiState.asStateFlow()
 
     init {
-        tableSession.current()?.let { pendingCart.ensureOrder(it.orderId) }
+        tableSession.current()?.let { pendingCart.ensureOrder(it) }
         load()
     }
 
     fun load() {
         val vId = deviceInfoManager.getVenueId()
         if (vId == null) {
-            _uiState.update { it.copy(isLoading = false, errorMessage = "No hay venue configurado en esta terminal.") }
+            _uiState.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal.") }
             return
         }
         viewModelScope.launch {

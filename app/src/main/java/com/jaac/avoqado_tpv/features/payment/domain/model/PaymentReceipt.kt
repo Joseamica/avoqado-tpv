@@ -2,6 +2,9 @@ package com.jaac.avoqado_tpv.features.payment.domain.model
 
 import java.math.BigDecimal
 
+/** Un descuento como se lee en el papel («Martes 2x1»), en pesos y positivo. */
+data class DescuentoConNombre(val nombre: String, val monto: BigDecimal)
+
 /**
  * Recibo digital generado por el backend después de grabar un pago.
  *
@@ -50,6 +53,8 @@ data class PaymentReceipt(
     val amount: BigDecimal,
     val tipAmount: BigDecimal,
     val autofacturaAvailable: Boolean = false,
+    /** Número de la venta que devolvió el SERVIDOR (para el folio del ticket del Pago rápido). */
+    val orderNumber: String? = null,
     /**
      * Checkpoint 2 (Codex P1-2, 16-sep): el 2xx del REST NO siempre es una venta registrada. Una SEGUNDA CAPTURA o una
      * COLISIÓN de referencia llegan como Payment `PENDING` con `processorData.reconciliation.kind`; un servidor anterior
@@ -71,6 +76,10 @@ data class PaymentReceipt(
      * pendiente a propósito.
      */
     val solicitudLigada: String? = null,
+    /** hz:eee2741e:D3: con qué nombre sale cada descuento en el papel, según el recibo del SERVIDOR. Null = «Descuento». */
+    val descuentos: List<DescuentoConNombre>? = null,
+    /** El cargo por servicio que congeló ese recibo. Sin él, el papel no cuadra y se calla el descuento. */
+    val cargo: BigDecimal? = null,
 ) {
     /**
      * El Payment que cerró la SOLICITUD, si este recibo lo acredita: COMPLETED **y ligado** (`solicitudLigada`), o el ganador

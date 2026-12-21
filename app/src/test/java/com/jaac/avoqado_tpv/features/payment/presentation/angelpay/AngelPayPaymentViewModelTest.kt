@@ -3155,7 +3155,7 @@ class AngelPayPaymentViewModelTest {
                     paymentId = any(),
                     transactionId = any(),
                     cardDetails = any(),
-                    errorMessage = "No hay venue activo",
+                    errorMessage = "No hay sucursal activa",
                     receiptUrl = any(),
                     receiptAccessKey = any(),
                  outcomeEvidence = any())
@@ -7853,7 +7853,8 @@ class AngelPayPaymentViewModelTest {
         val ticket = ticketDeTarjeta(ordenes, "orden-1")
         val texto = textoDelTicket(ticket)
 
-        assertThat(texto).contains("2 x Tacos al pastor | \$120.00 MXN")
+        // hz:eee2741e:D3: 31 letras no caben en un renglón de la Nexgo (el SDK encimaría nombre e importe): el importe va abajo.
+        assertThat(texto).containsAtLeast("2 x Tacos al pastor", "\$120.00 MXN").inOrder()
         assertThat(texto).contains("  Queso extra")
         assertThat(texto).contains("Sin cebolla")
         assertThat(ticket.body.single { it.left == "Subtotal" }.right).isEqualTo("\$120.00 MXN")

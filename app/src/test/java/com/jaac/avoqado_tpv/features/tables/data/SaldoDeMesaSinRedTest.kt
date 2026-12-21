@@ -1,8 +1,16 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.math.BigDecimal
 
@@ -134,5 +142,122 @@ class SaldoDeMesaSinRedTest {
         val otra = fila(SyncIntentTypes.OPEN_TABLE, """{"localOrderId":"local-9"}""", estado = SyncIntentEntity.STATUS_ACKED).copy(resultJson = """{"orderId":"orden-9"}""")
         assertThat(idsLocalesDe("orden-1", listOf(confirmada, otra))).containsExactly(cuenta)
         assertThat(aperturaConfirmadaDe(cuenta, listOf(confirmada, otra))?.orderId).isEqualTo("orden-1")
+    }
+
+    // region — hz:80ad6cb1:D2 (dirección A, founder 14-dic): la regla única de «Tarjeta»
+
+    private val subiendo = DineroPropio(llave = "k1", estado = "PENDING", quieta = false)
+    private val revisado = DineroPropio(llave = "k2", estado = "FAILED·true·true·false", quieta = true)
+    private fun pago(llave: String, status: String = "COMPLETED", type: String? = "REGULAR") =
+        com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment(idempotencyKey = llave, status = status, type = type)
+
+    @Test
+    fun lo_que_sigue_subiendo_frena_salvo_que_la_lectura_traiga_su_llave() {
+        val foto = mapOf("c1" to subiendo)
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), listOf(pago("k1")))).isFalse()
+        // Un reembolso o un cobro no completado con esa llave no cuenta como traído.
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), listOf(pago("k1", type = "REFUND")))).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), listOf(pago("k1", status = "PENDING")))).isTrue()
+    }
+
+    @Test
+    fun lo_que_ya_estaba_quieto_y_nadie_toco_no_frena() {
+        val foto = mapOf("pago:7" to revisado, "libreta:a1" to DineroPropio(llave = null, estado = "HECHO", quieta = true))
+        assertThat(laLecturaNoTraeDineroPropio(foto, foto, emptySet(), emptyList())).isFalse()
+        // Quieto que se borró mientras tanto (un cobro subido que la cola limpia): tampoco.
+        assertThat(laLecturaNoTraeDineroPropio(foto, emptyMap(), emptySet(), emptyList())).isFalse()
+    }
+
+    /** Codex c-r5 #1: un cobro con tarjeta «Revisado» que se reintenta a mano y sube mientras viaja la lectura, que todavía no lo trae. */
+    @Test
+    fun lo_revisado_que_se_reintenta_mientras_se_lee_frena() {
+        val antes = mapOf("pago:7" to revisado)
+        val despues = mapOf("pago:7" to revisado.copy(estado = "SUCCESS·true·true·false"))
+        assertThat(laLecturaNoTraeDineroPropio(antes, despues, setOf("pago:7"), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(antes, despues, setOf("pago:7"), listOf(pago("k2")))).isFalse()
+        // Aunque la fila se vea igual, si el reloj la vio salir de la cola mientras se leía, se compara por su llave.
+        assertThat(laLecturaNoTraeDineroPropio(antes, antes, setOf("pago:7"), emptyList())).isTrue()
+    }
+
+    @Test
+    fun lo_que_aparece_durante_la_lectura_frena_y_sin_llave_siempre() {
+        val nueva = mapOf("c9" to subiendo.copy(llave = "k9"))
+        assertThat(laLecturaNoTraeDineroPropio(emptyMap(), nueva, emptySet(), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(emptyMap(), nueva, emptySet(), listOf(pago("k9")))).isFalse()
+        // Un intento de la libreta que aparta dinero no trae llave: frena mientras aparte.
+        val enLaLibreta = mapOf("libreta:a2" to DineroPropio(llave = null, estado = "CERCA", quieta = false))
+        assertThat(laLecturaNoTraeDineroPropio(enLaLibreta, enLaLibreta, emptySet(), listOf(pago("k9")))).isTrue()
+    }
+
+    @Test
+    fun lo_que_subia_y_desaparece_mientras_se_lee_se_compara_por_su_llave() {
+        val antes = mapOf("c1" to subiendo)
+        assertThat(laLecturaNoTraeDineroPropio(antes, emptyMap(), setOf("c1"), emptyList())).isTrue()
+        assertThat(laLecturaNoTraeDineroPropio(antes, emptyMap(), setOf("c1"), listOf(pago("k1")))).isFalse()
+    }
+
+    // endregion
+
+    /** hz:d9cc7052:D2 (Codex r1 #5): con algo propio por subir, la ventana de la mesa no promete un importe. */
+    @Test
+    fun tiene_algo_sin_subir_si_esta_en_la_cola_de_mesas_o_en_la_de_pagos() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        val pagos = mockk<PendingPaymentDao>()
+        val saldo = SaldoDeMesaSinRed(outbox, pagos)
+        coEvery { outbox.aperturasConfirmadasConResultado("v", cuenta) } returns emptyList()
+        coEvery { outbox.vivasQueMencionan("v", cuenta) } returns emptyList()
+        coEvery { pagos.deLasCuentas("v", listOf(cuenta)) } returns emptyList()
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isFalse()
+
+        coEvery { outbox.vivasQueMencionan("v", cuenta) } returns listOf(ronda("r1"))
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isTrue()
+
+        coEvery { outbox.vivasQueMencionan("v", cuenta) } returns emptyList()
+        coEvery { pagos.deLasCuentas("v", listOf(cuenta)) } returns listOf(mockk())
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isTrue()
+
+        // Codex código r1 #2: el efectivo en cola nombra la cuenta original, pero el SERVIDOR lo pondrá en la aparte, que es ésta.
+        // r2 #2: lo de otra cuenta que no tiene que ver (p. ej. atorado en otra mesa) no le quita el importe.
+        coEvery { pagos.deLasCuentas("v", listOf(cuenta)) } returns emptyList()
+        coEvery { outbox.aperturasConfirmadasConResultado("v", "original") } returns emptyList()
+        coEvery { outbox.vivasQueMencionan("v", "original") } returns
+            listOf(fila(SyncIntentTypes.PAY_CASH, """{"orderId":"original","amountCents":999}"""))
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta)).isFalse()
+        assertThat(saldo.tieneAlgoSinSubir("v", cuenta, aparteDe = "original")).isTrue()
+    }
+
+    /** hz:d9cc7052:D2 (Codex código r3 #3): quien ya consultó la cola antes de escucharla necesita también la primera foto. */
+    @Test
+    fun los_cambios_de_la_cola_traen_la_primera_foto_solo_si_se_pide() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        every { outbox.observarCambios("v") } returns flowOf(0)
+        val saldo = SaldoDeMesaSinRed(outbox)
+
+        assertThat(saldo.cambiosDeLaCola("v").toList()).isEmpty()
+        assertThat(saldo.cambiosDeLaCola("v", conLaDeAhora = true).toList()).hasSize(1)
+    }
+
+    @Test
+    fun el_acuse_de_la_apertura_que_llega_entre_dos_lecturas_no_esconde_la_ronda() = runTest {
+        // Codex r14 #1 (hz:403fe421:D6): vale para el aviso de «Ver cuenta» y para «Pagar».
+        val apertura = apertura()
+        val ronda = ronda("r1")
+        suspend fun conAcuseEnMedio(pregunta: suspend (SaldoDeMesaSinRed) -> Boolean): Boolean {
+            var confirmada = false
+            val cola = mockk<SyncOutbox>(relaxed = true)
+            coEvery { cola.vivasQueMencionan(any(), any()) } returns emptyList()
+            coEvery { cola.vivasQueMencionan("v", cuenta) } returns listOf(ronda)
+            coEvery { cola.vivasQueMencionan("v", "localOrderId") } answers {
+                (if (confirmada) listOf(ronda) else listOf(apertura, ronda)).also { confirmada = true }
+            }
+            coEvery { cola.aperturasConfirmadasConResultado("v", "orden-1") } answers {
+                val acuse = apertura.copy(status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"orden-1"}""")
+                (if (confirmada) listOf(acuse) else emptyList()).also { confirmada = true }
+            }
+            return pregunta(SaldoDeMesaSinRed(cola))
+        }
+        assertThat(conAcuseEnMedio { it.rondaSinSubir("v", "orden-1", emptyList(), "m1", null) }).isTrue()
+        assertThat(conAcuseEnMedio { it.pendienteDeSubir("v", "orden-1", mesa = "m1") != null }).isTrue()
     }
 }

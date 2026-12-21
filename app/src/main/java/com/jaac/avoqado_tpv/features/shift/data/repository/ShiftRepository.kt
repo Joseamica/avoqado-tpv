@@ -1367,7 +1367,7 @@ class ShiftRepository(
                 }
                 completed++
             } catch (cancelled: kotlinx.coroutines.CancellationException) { soltarAlDetenerse(row); throw cancelled }
-              catch (error: Exception) { soltarSesion(row, "PENDING", error.message ?: "La apertura espera conexión.") }
+              catch (error: Exception) { anotarSiNadieContesto(error); soltarSesion(row, "PENDING", error.message ?: "La apertura espera conexión.") }
         }
         if (completed > 0) _shiftChanges.tryEmit(Unit)
         return completed
@@ -1428,10 +1428,15 @@ class ShiftRepository(
                 if (guardarCierreAcreditado(row, response.body()!!.operation, response.body()!!.data.id, response.body()!!.data.status, localGson.toJson(response.body()))) completed++
                 else soltarSesion(row, "PENDING", "El servidor no acreditó la operación exacta del cierre.")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { soltarAlDetenerse(row); throw cancelled }
-              catch (error: Exception) { soltarSesion(row, "PENDING", error.message ?: "El cierre espera conexión.") }
+              catch (error: Exception) { anotarSiNadieContesto(error); soltarSesion(row, "PENDING", error.message ?: "El cierre espera conexión.") }
         }
         if (completed > 0) _shiftChanges.tryEmit(Unit)
         return completed
+    }
+
+    /** hz:1c2e2347:D6: sin respuesta (plazo, sin conexión) la siguiente respuesta del aviso de conexión pide otra pasada. */
+    private fun anotarSiNadieContesto(error: Exception) {
+        if (error is java.io.IOException) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta()
     }
 
     /** El 403 `AUTORIZACION_NO_SIRVE` del SERVIDOR: el PIN de ese cierre no vale (otro 403 sigue siendo transitorio). */

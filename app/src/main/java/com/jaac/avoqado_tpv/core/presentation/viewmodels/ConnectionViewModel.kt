@@ -663,6 +663,7 @@ class ConnectionViewModel @Inject constructor(
             reconnectionAttempts = 0
         } else {
             _state.value = ConnectionState.Connected
+            connectionEventManager.alResponderElServidor() // hz:1c2e2347:D6: una subida que falló en un corte que no se declaró
         }
     }
 

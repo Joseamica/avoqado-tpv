@@ -415,6 +415,7 @@ class PaymentSyncWorker @AssistedInject constructor(
                 false
             }
             is SyncOutcome.Retryable -> {
+                if (subida.sinRespuesta) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta() // hz:1c2e2347:D6
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
                 if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
                     releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento")
@@ -542,6 +543,8 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // una pasada; contándolas, a las 10 una venta en efectivo quedaba FAILED y ya no subía sola. Sólo una
                 // respuesta real (500, 429, 401…) acerca la fila a revisión.
                 val sinRespuesta = !huboRespuestaAntes && nadieContesto(result.exceptionOrNull())
+                // hz:1c2e2347:D6: un corte que el aviso de conexión no alcanzó a declarar; su siguiente respuesta pide otra pasada.
+                if (sinRespuesta) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta()
                 val intentos = if (noGastaIntento(payment, sinRespuesta)) payment.retryCount else payment.retryCount + 1
                 releaseClaim(payment, retryCount = intentos, error = transientError)
                 false

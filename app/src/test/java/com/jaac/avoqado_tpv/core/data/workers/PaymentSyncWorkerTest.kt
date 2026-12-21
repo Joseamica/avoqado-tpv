@@ -154,6 +154,41 @@ class PaymentSyncWorkerTest {
         coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
     }
 
+    // hz:1c2e2347:D6 (founder 20-dic: «que los huecos sean extremadamente raros»): una venta que falla SIN respuesta en un corte que
+    // el aviso de conexión no alcanza a declarar se lo anota, y la siguiente respuesta del SERVIDOR a ese aviso pide otra pasada. Con
+    // un 503 (el SERVIDOR sí contestó) no: esa venta gasta intento con cada pasada y no debe ir más seguido a revisión.
+    @Test
+    fun `D6 una venta sin respuesta lo anota para el aviso de conexion y un 503 no`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        val useCase = mockk<RecordPaymentUseCase>()
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-corte"))
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+        buildWorker(repo, useCase).doWork()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(BackendHttpException(503, "Service Unavailable"))
+        buildWorker(repo, useCase).doWork()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+    }
+
+    @Test
+    fun `D6 la venta guardada sin respuesta tambien lo anota y con respuesta no`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-guardada").copy(orderRequestJson = "{}"))
+        val sinRespuesta = mockk<com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase>().also {
+            coEvery { it.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
+                com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = true, rechazoDeSesion = false,
+            )
+        }
+        buildWorker(repo, mockk(), ventaGuardada = sinRespuesta).doWork()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+
+        buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(false)).doWork()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+    }
+
     // ------------------------------------------------------------------
     // D2 (hz:0bf412ef:D2): el 401 que dejó D19 cuando la sesión cambió durante el intento
     // ------------------------------------------------------------------

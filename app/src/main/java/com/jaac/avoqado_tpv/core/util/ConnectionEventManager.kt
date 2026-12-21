@@ -74,6 +74,15 @@ class ConnectionEventManager @Inject constructor(
             )
         )
     }
+
+    /**
+     * hz:1c2e2347:D6: el SERVIDOR contestó al aviso de conexión sin que hubiera una caída declarada. Si una subida de la cola falló
+     * sin respuesta en un corte más corto que eso, otra pasada ([PaymentSyncScheduler.alResponderElServidor]).
+     */
+    fun alResponderElServidor() {
+        runCatching { PaymentSyncScheduler.alResponderElServidor(appContext) }
+            .onFailure { timber.log.Timber.w(it, "Caja y registros conservan el respaldo periódico de sincronización.") }
+    }
 }
 
 /**

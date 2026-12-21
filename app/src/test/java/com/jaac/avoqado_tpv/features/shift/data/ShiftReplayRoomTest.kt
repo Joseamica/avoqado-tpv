@@ -494,6 +494,31 @@ class ShiftReplayRoomTest {
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.serverShiftId).isEqualTo(remote)
     }
 
+    // hz:1c2e2347:D6 (Codex r2 #1; founder 20-dic): un corte corto que el aviso de conexión no alcanza a declarar no trae la pasada de
+    // reconexión. La caja que falla SIN respuesta lo anota y la siguiente respuesta del SERVIDOR a ese aviso pide otra pasada; con una
+    // respuesta del SERVIDOR (500, 503) no, para no apurar a las ventas que gastan intento con cada pasada.
+    @Test fun `D6 apertura y cierre sin respuesta lo anotan para el aviso de conexion y con respuesta no`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val a = local()
+        coEvery { api.openShift(venue, any()) } throws IOException("timeout")
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+        coEvery { api.openShift(venue, any()) } returns Response.error(500, "boom".toResponseBody())
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        coEvery { api.closeShift(venue, remote, any()) } throws IOException("timeout")
+        repo.sincronizarCierresLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
+        coEvery { api.getShiftOperation(venue, any(), any()) } returns Response.error(503, "ocupado".toResponseBody())
+        repo.sincronizarCierresLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.countedCash).isEqualTo("61.25")
+    }
+
     @Test fun `ADOPTED conserva los dos fondos y el cierre en REVIEW sin enviarlo a caja ajena`() = runTest {
         val a = local()
         repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()

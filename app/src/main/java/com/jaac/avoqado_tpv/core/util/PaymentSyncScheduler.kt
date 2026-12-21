@@ -120,11 +120,31 @@ object PaymentSyncScheduler {
      * (con el KEEP de [runNow] se perdía, y una venta revivida después de reclamar esperaba el periódico de 15 min).
      */
     fun alVolverElServidor(context: Context) {
+        subidaSinRespuesta.set(false) // esta pasada ya la cubre (hz:1c2e2347:D6)
         val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInputData(datosDeReconexion())
             .addTag(PAYMENT_SYNC_WORK_NAME).build()
         WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /**
+     * hz:1c2e2347:D6 (Codex r2 #1; founder 20-dic: «que los huecos sean extremadamente raros»): una subida de la cola (caja o venta)
+     * que falla SIN respuesta en un corte más corto de lo que tarda el aviso de conexión en declararlo no traía la pasada de
+     * reconexión, y esperaba la siguiente venta o el periódico de 15 min. Se anota aquí, en memoria, y la siguiente respuesta del
+     * SERVIDOR al aviso de conexión (cada 30 s) pide otra pasada: sube sola en ~30 s, como Square (26–44 s la venta, ~1 min el
+     * cierre de caja, visto). Una respuesta del SERVIDOR (500, 503…) no se anota: esa venta gasta intento con cada pasada.
+     */
+    private val subidaSinRespuesta = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun anotarSubidaSinRespuesta() = subidaSinRespuesta.set(true)
+
+    /** true (y la borra) si una subida falló sin respuesta desde la última vez. */
+    internal fun tomarSubidaSinRespuesta(): Boolean = subidaSinRespuesta.getAndSet(false)
+
+    /** El SERVIDOR contestó al aviso de conexión: si una subida quedó sin respuesta, UNA pasada detrás de la que corra. */
+    fun alResponderElServidor(context: Context) {
+        if (tomarSubidaSinRespuesta()) continuarDespuesDeEstaPasada(context)
     }
 
     /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */

@@ -522,6 +522,7 @@ class DeviceHealthViewModelTest {
         viewModel.retryFailedPayments()
 
         coVerify(exactly = 1) { paymentQueueRepository.resetAllFailedIncludingPermanent() }
+        coVerify(exactly = 1) { paymentQueueRepository.adelantarCitas() } // hz:ee73fffa:D1: las pendientes tampoco esperan su hora
         coVerify(exactly = 0) { paymentQueueRepository.resetAllFailed() }
         viewModel.viewModelScope.cancel()
     }

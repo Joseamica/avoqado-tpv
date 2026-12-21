@@ -41,6 +41,7 @@ import javax.inject.Singleton
 @Singleton
 class ConnectionEventManager @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
+    private val colaDeVentas: com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepository,
 ) {
 
     private val _connectionRestoredEvents = MutableSharedFlow<ConnectionRestoredEvent>(
@@ -78,10 +79,16 @@ class ConnectionEventManager @Inject constructor(
     /**
      * hz:1c2e2347:D6: el SERVIDOR contestó al aviso de conexión sin que hubiera una caída declarada. Si una subida de la cola falló
      * sin respuesta en un corte más corto que eso, otra pasada ([PaymentSyncScheduler.alResponderElServidor]).
+     *
+     * hz:ee73fffa:D1: y si hay una venta que ya puede subir (se cumplió su cita, se confirmó la apertura de su caja o nadie la tomó), la
+     * pasada de ventas ([PaymentSyncScheduler.pedirPasadaDeVentas]).
      */
-    fun alResponderElServidor() {
+    suspend fun alResponderElServidor() {
         runCatching { PaymentSyncScheduler.alResponderElServidor(appContext) }
             .onFailure { timber.log.Timber.w(it, "Caja y registros conservan el respaldo periódico de sincronización.") }
+        if (!colaDeVentas.hayVentasPorSubir()) return
+        runCatching { PaymentSyncScheduler.pedirPasadaDeVentas(appContext) }
+            .onFailure { timber.log.Timber.w(it, "No se pudo pedir la pasada de ventas; la pide el siguiente aviso o el periódico.") }
     }
 }
 

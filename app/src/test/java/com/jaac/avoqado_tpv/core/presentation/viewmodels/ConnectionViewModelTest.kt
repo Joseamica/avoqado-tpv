@@ -379,7 +379,7 @@ class ConnectionViewModelTest {
     fun `D6 cada latido bueno sin caida declarada avisa que el servidor respondio`() = runTest(testDispatcher) {
         val viewModel = createViewModel()
         try {
-            verify(atLeast = 1) { connectionEventManager.alResponderElServidor() }
+            coVerify(atLeast = 1) { connectionEventManager.alResponderElServidor() }
             coVerify(exactly = 0) { connectionEventManager.emitConnectionRestored(any()) }
         } finally {
             viewModel.viewModelScope.cancel()

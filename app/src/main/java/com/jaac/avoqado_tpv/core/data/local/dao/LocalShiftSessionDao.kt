@@ -132,6 +132,12 @@ interface LocalShiftSessionDao {
     suspend fun aprobadasDelMotorSinRegistrar(venueId: String, sessionId: String, recognizedPaymentId: Long? = null):
         List<com.avoqado.cobropropio.libreta.IntentoEntity>
 
+    /** hz:ee73fffa:D1 · Las ventas que ESTE cierre espera (las mismas que cuenta [contarObligaciones]) ya no esperan su cita. */
+    @Query("UPDATE pending_payments SET proximo_intento_en = 0 WHERE sync_status = 'PENDING' AND proximo_intento_en != 0" +
+        " AND venue_id = :venueId AND CAST(id AS TEXT) IN (SELECT o.ownerId FROM (" +
+        com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") o WHERE o.owner = 'PAYMENT')")
+    suspend fun adelantarCitasDelCierre(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
+
     @Query("SELECT COUNT(*) FROM (" + com.jaac.avoqado_tpv.features.shift.domain.SQL_SHIFT_OBLIGATIONS + ") WHERE owner = 'REMOTE'")
     suspend fun ejecucionesRemotas(venueId: String, sessionId: String, recognizedPaymentId: Long? = null): Int
 

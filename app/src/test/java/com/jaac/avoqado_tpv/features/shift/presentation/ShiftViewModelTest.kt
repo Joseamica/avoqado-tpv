@@ -1497,6 +1497,28 @@ class ShiftViewModelTest {
         vm.viewModelScope.cancel()
     }
 
+    // hz:ee73fffa:D1 (Codex del plan r2 #1): el toque se guarda ANTES de pedir la pasada; si KEEP la descarta, no se pierde.
+    @Test fun `Reintentar guarda que ninguna venta espera su cita y luego pide la pasada`() = runTest {
+        val pasos = mutableListOf<String>()
+        coEvery { shiftRepository.adelantarCitasDePagos() } answers { pasos += "citas"; 1 }
+        val vm = createViewModel()
+        vm.reintentarPagos(pedirPasada = { pasos += "pasada" }, despues = { pasos += "lista" }); advanceUntilIdle()
+        assertThat(pasos).containsExactly("citas", "pasada", "lista").inOrder()
+        vm.viewModelScope.cancel()
+    }
+
+    @Test fun `si no se pudo pedir la subida Reintentar lo dice y conserva la lista`() = runTest {
+        coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
+        val page = PaginaPagosDelCierre(1, listOf(paymentForClose(1, "PENDING")), 0)
+        coEvery { shiftRepository.pagosQueBloqueanCierre(any(), any()) } returns page
+        val vm = createViewModel(); vm.closeShift(); advanceUntilIdle()
+        vm.reintentarPagos(pedirPasada = { throw IllegalStateException("WorkManager") }, despues = {}); advanceUntilIdle()
+        val blocked = vm.state.value as ShiftState.CloseBlockedByPayments
+        assertThat(blocked.page).isEqualTo(page)
+        assertThat(blocked.error).contains("La venta sigue guardada")
+        vm.viewModelScope.cancel()
+    }
+
     @Test fun `barrera tardia tras recargar otro turno no reemplaza la nueva Caja`() = runTest {
         coEvery { shiftRepository.getCurrentShift(any()) } returns Result.Success(testShift)
         val read = CompletableDeferred<PaginaPagosDelCierre>()

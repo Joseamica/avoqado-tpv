@@ -232,14 +232,10 @@ fun ShiftScreen(
                         onAcknowledge = viewModel::acknowledgePayment,
                         onPage = viewModel::loadPaymentPage,
                         onRetry = {
-                            try {
-                                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context)
-                                viewModel.loadPaymentPage(currentState.page?.offset ?: 0)
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                viewModel.onPaymentRetryFailed()
-                            }
+                            viewModel.reintentarPagos(
+                                pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) },
+                                despues = { viewModel.loadPaymentPage(currentState.page?.offset ?: 0) },
+                            )
                         },
                         onBack = viewModel::loadCurrentShift,
                     )
@@ -271,9 +267,10 @@ fun ShiftScreen(
                 onCash = viewModel::acknowledgeLocalCash, onCrypto = viewModel::queryLocalCrypto,
                 onRefundSeen = viewModel::acknowledgeLocalRefund,
                 onRetry = {
-                    try { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) }
-                    catch (error: Exception) { viewModel.onPaymentRetryFailed() }
-                    viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0)
+                    viewModel.reintentarPagos(
+                        pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) },
+                        despues = { viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0) },
+                    )
                 })
         }
         if (showOpenDialog) {

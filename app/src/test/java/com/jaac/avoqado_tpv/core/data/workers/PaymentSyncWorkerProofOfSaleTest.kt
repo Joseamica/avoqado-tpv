@@ -90,6 +90,21 @@ class PaymentSyncWorkerProofOfSaleTest {
         }
     }
 
+    // hz:ee73fffa:D1: la pasada que pide el aviso de conexión por una venta que ya puede subir no reenvía devoluciones, fotos ni aperturas.
+    @Test fun `la pasada solo de ventas manda ventas y el cierre que las espera, y nada mas`() = runTest {
+        val soloVentas = androidx.work.Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
+
+        assertThat(buildWorker(soloVentas).doWork()).isEqualTo(ListenableWorker.Result.success())
+
+        coVerifyOrder {
+            payments.claimBatch(any())
+            shifts.sincronizarCierresLocales(any())
+        }
+        io.mockk.coVerify(exactly = 0) { shifts.sincronizarAperturasLocales(any()) }
+        io.mockk.coVerify(exactly = 0) { refunds.claimBatch(any()) }
+        io.mockk.coVerify(exactly = 0) { proofs.drain(any()) }
+    }
+
     @Test fun `si la cola de fotos revienta el worker no se cae`() = runTest {
         coEvery { proofs.drain(any()) } throws IllegalStateException("db cerrada")
 

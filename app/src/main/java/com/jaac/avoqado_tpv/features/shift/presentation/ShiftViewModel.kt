@@ -1114,6 +1114,24 @@ class ShiftViewModel @Inject constructor(
         viewModelScope.launch { cargarPaginaDePagos(contexto, actual, offset) }
     }
 
+    /**
+     * «Reintentar» (hz:ee73fffa:D1): primero se guarda que ninguna venta espera su cita y luego se pide la pasada. Si WorkManager la descarta
+     * porque ya corre otra (KEEP), el toque no se pierde: la pide el siguiente aviso de conexión (≤ 30 s).
+     */
+    fun reintentarPagos(pedirPasada: () -> Unit, despues: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                shiftRepository.adelantarCitasDePagos()
+                pedirPasada()
+                despues()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onPaymentRetryFailed()
+            }
+        }
+    }
+
     fun onPaymentRetryFailed() {
         val actual = _state.value as? ShiftState.CloseBlockedByPayments ?: return
         _state.value = actual.copy(error = "No se pudo iniciar la subida. La venta sigue guardada; vuelve a intentar.")

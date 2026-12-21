@@ -236,7 +236,10 @@ class ShiftRepository(
                 verificarAutoridadDelCierre(authority, autorizacion)
                 val local = cajaDelCierre(venueId, shiftId) ?: importarCacheParaCierre(venueId, shiftId)
                 val nuevaIntencion = local.closeOperationId == null
-                guardarCierreLocal(venueId, local.localSessionId, action, countedCash, sinRespuesta, autorizacion).getOrThrow() to nuevaIntencion
+                val guardado = guardarCierreLocal(venueId, local.localSessionId, action, countedCash, sinRespuesta, autorizacion).getOrThrow()
+                // hz:ee73fffa:D1: el cierre espera a sus ventas; la pasada que pide abajo las manda ya, aunque su cita sea después.
+                if (nuevaIntencion) database.localShiftSessionDao().adelantarCitasDelCierre(venueId, local.localSessionId)
+                guardado to nuevaIntencion
             }
         }
         if (saved is Result.Error) return saved
@@ -305,6 +308,9 @@ class ShiftRepository(
             Timber.w(error, "El gesto local de Caja sigue durable tras fallar el agendamiento.")
         }
     }
+
+    /** hz:ee73fffa:D1 · Una persona tocó «Reintentar»: ninguna venta espera su cita. */
+    suspend fun adelantarCitasDePagos(): Int = database.pendingPaymentDao().adelantarCitas()
 
     /** COUNT y página comparten una foto; nunca se decide cerrar con una lista recortada. */
     suspend fun pagosQueBloqueanCierre(venueId: String, offset: Int): PaginaPagosDelCierre = database.withTransaction {

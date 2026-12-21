@@ -141,7 +141,8 @@ object DatabaseModule {
                 AvoqadoDatabase.MIGRATION_44_45,  // 🔒 B1: solicitud «cerrada para ejecución» + «el SDK regresó» (aditiva)
                 AvoqadoDatabase.MIGRATION_45_46,  // 📸 número de vinculación: cola de fotos + lista guardada; borra verification_queue
                 AvoqadoDatabase.MIGRATION_46_47,  // 💳 D5: crédito/débito en la cola, para que el replay mande el mismo método
-                AvoqadoDatabase.MIGRATION_47_48   // 🧾 motor propio: las tablas de su libreta (intentos, contadores), aditiva
+                AvoqadoDatabase.MIGRATION_47_48,  // 🧾 motor propio: las tablas de su libreta (intentos, contadores), aditiva
+                AvoqadoDatabase.MIGRATION_48_49   // ⏰ cada venta de la cola guarda cuándo vuelve a subir (aditiva, default 0)
             )
 
             .addCallback(object : RoomDatabase.Callback() {

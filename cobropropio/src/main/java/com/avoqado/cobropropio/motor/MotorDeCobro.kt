@@ -605,7 +605,8 @@ public class MotorDeCobro internal constructor(
                         // hace nada si ya hubo final (sin respuesta, un parcial, un guardado que falló). La primera que se dejó manda.
                         runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }
                         cerrarSinFinal(r)
-                        // Punto seguro (a): la cajera ya tiene su resultado. Lo que no llegue a tiempo se queda en el lector para (b), en [correr].
+                        // Punto seguro (a): la fila ya está cerrada, pero el folio sigue vivo hasta 2 s más. Con `NO_SE` sin reverso la app sigue
+                        // diciendo «Autorizando» ese rato. Lo que no llegue a tiempo se queda en el lector para (b), en [correr].
                         runCatching {
                             if (lector.sesionDeChip(r.id)) lector.evidencia(r.id, ESPERA_DE_LA_EVIDENCIA)?.let { escribirEvidencia(it) }
                         }

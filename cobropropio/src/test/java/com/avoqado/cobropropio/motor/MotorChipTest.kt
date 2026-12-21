@@ -562,11 +562,15 @@ class MotorChipTest {
             elChipContesta(RegresoDelChip.NoSeLlamo)
             motor.antesDelPuntoSinRetorno = { awaitCancellation() }
             val s = solicitud()
+            // Se comprueba afuera: el motor se traga lo que lance el lector.
+            val alPedirla = mutableListOf<EstadoDelIntento>()
+            lector.alPedirEvidencia = { alPedirla += fila(s).estado }
             val enCurso = prueba.async { cobrar(s) }
             prueba.advanceTimeBy(2_000)
             corta(s)
             assertTrue(caso, enCurso.await().last() is NoSalioAlBanco)
             prueba.advanceUntilIdle()
+            assertEquals("$caso: la fila se cierra antes de esperar a la tarjeta", listOf(EstadoDelIntento.NO_SALIO), alPedirla)
             assertEquals(caso, EstadoDelIntento.NO_SALIO, fila(s).estado)
             assertEquals(caso, "SIN_RESPUESTA|NO_SE_LLAMO", fila(s).cierreDelChip)
             assertEquals(caso, listOf(s.id), lector.guardadas)

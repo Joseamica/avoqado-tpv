@@ -158,24 +158,36 @@ object PaymentSyncScheduler {
     /** Marca de la pasada sólo de caja: aperturas, efectivo de Mesas y cierres; nunca reclama ventas ni devoluciones. */
     const val SOLO_CAJA = "solo_caja"
 
+    /**
+     * Su propio nombre (Codex r8 #1): con el de la pasada inmediata, el KEEP de [runNow] se tragaba el pedido de una devolución o una
+     * venta mientras corría la de caja, que no las sube.
+     */
+    const val CAJA_WORK_NAME = "payment_sync_solo_caja"
+
     /** El SERVIDOR contestó al aviso de conexión: si una caja quedó sin respuesta, UNA pasada sólo de caja detrás de la que corra. */
     fun alResponderElServidor(context: Context) {
         if (!tomarSubidaSinRespuesta()) return
         try {
-            encolarPasada(context, androidx.work.Data.Builder().putBoolean(SOLO_CAJA, true).build())
+            encolarPasadaDeCaja(context)
         } catch (e: Exception) {
             anotarSubidaSinRespuesta() // Codex r4 #6: si WorkManager no la guardó, el siguiente latido lo vuelve a pedir.
             throw e
         }
     }
 
-    /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */
-    fun continuarDespuesDeEstaPasada(context: Context) = encolarPasada(context, androidx.work.Data.EMPTY)
-
-    private fun encolarPasada(context: Context, datos: androidx.work.Data) {
+    /** Pasada sólo de caja (APPEND detrás de la de caja que corra); también la que sigue cuando una avanzó y quedan cajas (Codex r8 #2). */
+    fun encolarPasadaDeCaja(context: Context) {
         val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInputData(datos)
+            .setInputData(androidx.work.Data.Builder().putBoolean(SOLO_CAJA, true).build())
+            .addTag(PAYMENT_SYNC_WORK_NAME).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CAJA_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */
+    fun continuarDespuesDeEstaPasada(context: Context) {
+        val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .addTag(PAYMENT_SYNC_WORK_NAME).build()
         WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }

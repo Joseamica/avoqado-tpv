@@ -52,11 +52,14 @@ class PaymentSyncSchedulerTest {
         val pedida = io.mockk.slot<OneTimeWorkRequest>()
         verify(exactly = 1) {
             workManager.enqueueUniqueWork(
-                PaymentSyncScheduler.IMMEDIATE_WORK_NAME,
+                PaymentSyncScheduler.CAJA_WORK_NAME,
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 capture(pedida),
             )
         }
+        // Codex r8 #1: con su propio nombre, nunca ocupa el de la pasada inmediata (ahí el KEEP de runNow se tragaba una devolución).
+        verify(exactly = 0) { workManager.enqueueUniqueWork(PaymentSyncScheduler.IMMEDIATE_WORK_NAME, any(), any<OneTimeWorkRequest>()) }
+        com.google.common.truth.Truth.assertThat(PaymentSyncScheduler.CAJA_WORK_NAME).isNotEqualTo(PaymentSyncScheduler.IMMEDIATE_WORK_NAME)
         // hz:1c2e2347:D6 (Codex r3–r7 y Astra r6): es la pasada SÓLO de caja, que no toca la cola de ventas.
         com.google.common.truth.Truth.assertThat(pedida.captured.workSpec.input.getBoolean(PaymentSyncScheduler.SOLO_CAJA, false)).isTrue()
     }

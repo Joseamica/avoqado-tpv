@@ -71,6 +71,25 @@ class PaymentSyncWorkerProofOfSaleTest {
         io.mockk.coVerify(exactly = 0) { proofs.drain(any()) }
     }
 
+    // Codex r8 #2: si la pasada de caja avanzó y quedan cajas (la apertura B esperaba el cierre A), pide otra de caja; si no, no.
+    @Test fun `D6 la pasada solo de caja sigue con otra si avanzo y quedan cajas`() = runTest {
+        val soloCaja = androidx.work.Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_CAJA, true).build()
+        mockkObject(PaymentSyncScheduler)
+        try {
+            every { PaymentSyncScheduler.encolarPasadaDeCaja(any()) } returns Unit
+            coEvery { shifts.sincronizarCierresLocales(any()) } returns 1
+            coEvery { shifts.haySesionesPorReproducir() } returns true
+            buildWorker(soloCaja).doWork()
+            verify(exactly = 1) { PaymentSyncScheduler.encolarPasadaDeCaja(any()) }
+
+            coEvery { shifts.haySesionesPorReproducir() } returns false
+            buildWorker(soloCaja).doWork()
+            verify(exactly = 1) { PaymentSyncScheduler.encolarPasadaDeCaja(any()) }
+        } finally {
+            unmockkObject(PaymentSyncScheduler)
+        }
+    }
+
     @Test fun `si la cola de fotos revienta el worker no se cae`() = runTest {
         coEvery { proofs.drain(any()) } throws IllegalStateException("db cerrada")
 

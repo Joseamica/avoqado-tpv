@@ -171,12 +171,19 @@ class PaymentSyncWorker @AssistedInject constructor(
      * hz:1c2e2347:D6: la pasada que pide el aviso de conexión tras un corte corto de una caja. Manda aperturas, el efectivo de Mesas
      * (aparta el cierre) y cierres, en el orden de la pasada normal, y nada más: no reclama ventas ni devoluciones, así que no le cuenta
      * un intento a ninguna (Codex r3–r7 y Astra r6). Si el cierre espera una venta de su caja, la sube la pasada normal, como antes.
+     * Corre con su propio nombre ([com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.CAJA_WORK_NAME]) y puede ir a la par de una
+     * normal: la caja se reclama por fila y Mesas va con su candado, como dos pasadas normales.
      */
     private suspend fun pasadaSoloDeCaja(): Result = try {
         Timber.d("💾 [Payment Sync] Pasada sólo de caja tras un corte")
-        shiftRepository?.sincronizarAperturasLocales()
-        tableSyncCoordinator.replayCurrentVenueBatch()
-        shiftRepository?.sincronizarCierresLocales()
+        var progreso = shiftRepository?.sincronizarAperturasLocales() ?: 0
+        val mesas = tableSyncCoordinator.replayCurrentVenueBatch()
+        progreso += shiftRepository?.sincronizarCierresLocales() ?: 0
+        // Codex r8 #2: si avanzó y quedan (la apertura B esperaba el cierre A, o Mesas llenó su lote), otra pasada sólo de caja,
+        // con la misma regla que la pasada normal.
+        if ((mesas.resolved > 0 && mesas.moreAfterLimit) || (progreso > 0 && shiftRepository?.haySesionesPorReproducir() == true)) {
+            com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.encolarPasadaDeCaja(applicationContext)
+        }
         Result.success()
     } catch (e: CancellationException) {
         throw e // la caja se suelta sola en ShiftRepository (00cb6685, 393be14a); aquí no se reclamó nada más

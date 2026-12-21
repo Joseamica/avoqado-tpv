@@ -1533,7 +1533,7 @@ class PaymentViewModel @Inject constructor(
                 // al volver — sin observador propio. AngelPay ya lo hacía; el camino Blumon no, y
                 // mientras tanto el servidor mantenía la terminal «ocupada» (UNKNOWN) para la tablet.
                 // Best-effort: el periódico sigue siendo la garantía (KEEP: nunca pisa una tanda en curso).
-                runCatching { PaymentSyncScheduler.runNow(appContext) }
+                runCatching { PaymentSyncScheduler.continuarDespuesDeEstaPasada(appContext) } // hz:1c2e2347:D6 (Codex r5 #2): detrás de la que corra
                 Timber.i("   → Sync inmediato pedido; el PaymentSyncWorker periódico (15 min) es el respaldo")
                 Timber.i("   → Payment will sync automatically when network is available")
 
@@ -7283,7 +7283,7 @@ class PaymentViewModel @Inject constructor(
             when (resultado) {
                 null -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount, "Sin conexión con el servidor: se manda sola al volver")
-                    runCatching { PaymentSyncScheduler.runNow(appContext) }
+                    runCatching { PaymentSyncScheduler.continuarDespuesDeEstaPasada(appContext) } // hz:1c2e2347:D6 (Codex r5 #2): detrás de la que corra
                 }
                 SyncOutcome.Synced -> paymentQueueRepository.markSynced(fila.id, token)
                 is SyncOutcome.Permanent -> paymentQueueRepository.markPermanentlyFailed(fila.id, token, resultado.reason)
@@ -7613,7 +7613,7 @@ class PaymentViewModel @Inject constructor(
                         Timber.i("   → PaymentSyncWorker will retry when connectivity is available")
                         // 🔴 Hueco 2: mismo kick que el camino de tarjeta (ver handleOfflineQueueOutcome) —
                         // esta fila lleva el terminalPaymentRequestId del cobro que mandó la tablet.
-                        runCatching { PaymentSyncScheduler.runNow(appContext) }
+                        runCatching { PaymentSyncScheduler.continuarDespuesDeEstaPasada(appContext) } // hz:1c2e2347:D6 (Codex r5 #2): detrás de la que corra
 
                         // 📴 El efectivo quedó EN COLA: con la franja de «sin servidor», la copia local (97042c, Codex r3 #3).
                         val orderData = loadOrderData(orderIdForFlow, copiaLocalSiServidorMudo = true)

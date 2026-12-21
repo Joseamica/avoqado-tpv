@@ -219,6 +219,26 @@ class PaymentSyncWorkerTest {
     }
 
     @Test
+    fun `D6 r5 un corte que gasta intento solo pide la pasada rapida la primera vez`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        val useCase = mockk<RecordPaymentUseCase>()
+        // Ya gastó un intento: el segundo corte que también gasta espera la pasada normal (si no, se agotaría sola en 5 min).
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-segundo-corte", retryCount = 1))
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(IOException("unexpected end of stream"))
+        buildWorker(repo, useCase).doWork()
+        coVerify { repo.release(queueId = any(), token = any(), retryCount = 2, error = any()) }
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+
+        // Un corte que NO gasta intento (nadie contestó) sigue pidiéndola, lleve los intentos que lleve.
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-plazo", retryCount = 5))
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+        buildWorker(repo, useCase).doWork()
+        coVerify { repo.release(queueId = any(), token = any(), retryCount = 5, error = any()) }
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+    }
+
+    @Test
     fun `D6 r4 la venta guardada cortada a media respuesta tambien lo anota`() = runTest {
         com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
         val repo = mockk<PaymentQueueRepository>(relaxed = true)

@@ -194,7 +194,7 @@ class CobroDeVentaLocalTest {
         coVerify(exactly = 0) { api.crearOrden(any(), any()) }
         coVerify(exactly = 0) { api.pagar(any(), any(), any()) }
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
-        verify(exactly = 1) { PaymentSyncScheduler.runNow(context) } // la cola la manda al volver
+        verify(exactly = 1) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(context) } // la cola la manda al volver (D6, Codex r5 #2)
     }
 
     @Test fun `morir despues del insert no pierde la venta aunque no se llegue a pintar el exito`() = runTest {
@@ -261,6 +261,7 @@ class CobroDeVentaLocalTest {
         assertThat(exito.pendingSyncMessage).doesNotContain("se manda sola")
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
         verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
+        verify(exactly = 0) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
     }
 
     @Test fun `si Room no pudo guardar no se toca la red ni se afirma exito`() = runTest {

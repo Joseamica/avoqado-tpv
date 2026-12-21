@@ -167,6 +167,19 @@ class PaymentSyncWorker @AssistedInject constructor(
         sinRespuesta: Boolean,
     ): Boolean = sinRespuesta && System.currentTimeMillis() - payment.createdAt < VENTANA_SIN_CONTAR_MS
 
+    /**
+     * hz:1c2e2347:D6: una venta ya suelta que se cortó sin respuesta pide la pasada rápida del aviso de conexión. Si ese corte SÍ
+     * gastó intento («unexpected end of stream»: el SERVIDOR pudo haberla recibido), sólo el primero de la venta la pide; los
+     * siguientes esperan la pasada normal, para que una venta no agote sus 10 intentos con sus propios reintentos (Codex r5 #1).
+     */
+    private fun anotarCorte(
+        payment: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment,
+        intentos: Int,
+        error: Throwable?,
+    ) {
+        if (intentos == payment.retryCount || intentos <= 1) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error)
+    }
+
     /** La sesión de la terminal (su refresh token, que renovar no cambia); null si no hay o no se pudo leer. */
     private fun sesionDeLaTerminal(): String? = runCatching { secureStorage?.getRefreshToken() }.getOrNull()
 
@@ -416,12 +429,14 @@ class PaymentSyncWorker @AssistedInject constructor(
             }
             is SyncOutcome.Retryable -> {
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
-                if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
+                val intentos = if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
                     releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento")
+                    payment.retryCount
                 } else {
                     releaseClaim(payment, payment.retryCount + 1, "No se pudo subir la venta guardada; se reintenta")
+                    payment.retryCount + 1
                 }
-                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(subida.error) // hz:1c2e2347:D6, ya suelta (Codex r4 #4)
+                anotarCorte(payment, intentos, subida.error) // hz:1c2e2347:D6, ya suelta (Codex r4 #4)
                 false
             }
         }
@@ -547,7 +562,7 @@ class PaymentSyncWorker @AssistedInject constructor(
                 releaseClaim(payment, retryCount = intentos, error = transientError)
                 // hz:1c2e2347:D6: un corte que el aviso de conexión no alcanzó a declarar (también «unexpected end of stream», Codex r4
                 // #1); ya suelta (#4), su siguiente respuesta pide otra pasada.
-                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(result.exceptionOrNull())
+                anotarCorte(payment, intentos, result.exceptionOrNull())
                 false
             }
         }

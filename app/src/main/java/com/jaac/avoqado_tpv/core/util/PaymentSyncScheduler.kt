@@ -135,27 +135,6 @@ object PaymentSyncScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
-    const val REINTENTO_DE_CAJA = "reintento_de_caja"
-    const val INTENTO_DE_CAJA = "intento_de_caja"
-    private const val REINTENTOS_DE_CAJA = 3
-
-    /**
-     * hz:1c2e2347:D6 (Codex r2): una apertura o un cierre de caja que falla por un corte corto (menos de lo que tarda el monitor
-     * de conexión en declararlo) no dispara [alVolverElServidor], y esperaba el periódico de 15 min con «Cierre pendiente».
-     * Otra pasada en 30 s, 1 min y 2 min; un corte más largo ya lo ve el monitor, y después sigue el periódico.
-     * Desde fuera (`intento` 0) no pisa una cadena en curso (KEEP); desde el propio reintento va detrás de sí mismo (APPEND).
-     */
-    fun reintentarLaCajaMasTarde(context: Context, intento: Int) {
-        if (intento >= REINTENTOS_DE_CAJA) return
-        val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
-            .setInitialDelay(30L shl intento, TimeUnit.SECONDS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInputData(androidx.work.Data.Builder().putInt(INTENTO_DE_CAJA, intento + 1).build())
-            .addTag(PAYMENT_SYNC_WORK_NAME).build()
-        val politica = if (intento == 0) androidx.work.ExistingWorkPolicy.KEEP else androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE
-        WorkManager.getInstance(context).enqueueUniqueWork(REINTENTO_DE_CAJA, politica, request)
-    }
-
     /**
      * Stop payment sync monitoring
      *

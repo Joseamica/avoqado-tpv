@@ -16,8 +16,6 @@ import com.jaac.avoqado_tpv.features.payment.domain.repository.PaymentQueueRepos
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.verify
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -799,45 +797,6 @@ class PaymentSyncWorkerTest {
         )
     }
 
-    // hz:1c2e2347:D6 (Codex r2): un corte corto que el monitor no ve no dispara la pasada de reconexión. Si la pasada deja la
-    // caja pendiente sin avanzarla, pide otra más tarde (y la pasada de ese reintento pide la siguiente con su número).
-    @Test
-    fun `caja pendiente sin avance pide otra pasada mas tarde, con avance o sin caja no`() = runTest {
-        io.mockk.mockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
-        try {
-            every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.reintentarLaCajaMasTarde(any(), any()) } returns Unit
-            every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) } returns Unit
-            val repo = mockk<PaymentQueueRepository>(relaxed = true)
-            // Real con colaboradores falsos y sin tienda (como en PaymentSyncWorkerProofOfSaleTest): un mock relaxed truena en los
-            // argumentos por defecto.
-            val caja = io.mockk.spyk(
-                com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository(
-                    mockk(relaxed = true), mockk(relaxed = true), mockk { every { getVenueId() } returns null }, mockk(relaxed = true),
-                    mockk(relaxed = true), mockk(relaxed = true),
-                ),
-            )
-            coEvery { caja.sincronizarAperturasLocales(any()) } returns 0
-            coEvery { caja.sincronizarCierresLocales(any()) } returns 0
-            coEvery { caja.haySesionesPorReproducir() } returns true
-
-            buildWorker(repo, mockk(), shiftRepository = caja).doWork()
-            verify(exactly = 1) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.reintentarLaCajaMasTarde(any(), 0) }
-
-            val segundo = androidx.work.Data.Builder().putInt(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.INTENTO_DE_CAJA, 2).build()
-            buildWorker(repo, mockk(), inputData = segundo, shiftRepository = caja).doWork()
-            verify(exactly = 1) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.reintentarLaCajaMasTarde(any(), 2) }
-
-            coEvery { caja.sincronizarCierresLocales(any()) } returns 1 // avanzó: la sigue `continuarDespuesDeEstaPasada`
-            buildWorker(repo, mockk(), shiftRepository = caja).doWork()
-            coEvery { caja.sincronizarCierresLocales(any()) } returns 0
-            coEvery { caja.haySesionesPorReproducir() } returns false // ya no hay caja por subir
-            buildWorker(repo, mockk(), shiftRepository = caja).doWork()
-            verify(exactly = 2) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.reintentarLaCajaMasTarde(any(), any()) }
-        } finally {
-            io.mockk.unmockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
-        }
-    }
-
     private fun buildWorker(
         repo: PaymentQueueRepository,
         useCase: RecordPaymentUseCase,
@@ -850,7 +809,6 @@ class PaymentSyncWorkerTest {
         ventaGuardada: com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase = mockk(),
         inputData: androidx.work.Data = androidx.work.Data.EMPTY,
         secureStorage: com.jaac.avoqado_tpv.core.data.local.SecureStorage? = null,
-        shiftRepository: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository? = null,
     ): PaymentSyncWorker {
         val context = mockk<Context>(relaxed = true)
         return TestListenableWorkerBuilder<PaymentSyncWorker>(context)
@@ -860,7 +818,7 @@ class PaymentSyncWorkerTest {
                     appContext: Context,
                     workerClassName: String,
                     workerParameters: WorkerParameters,
-                ): ListenableWorker = PaymentSyncWorker(appContext, workerParameters, repo, useCase, stateManager, refundRepo, ledger, ventaGuardada, tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(), secureStorage = secureStorage, shiftRepository = shiftRepository)
+                ): ListenableWorker = PaymentSyncWorker(appContext, workerParameters, repo, useCase, stateManager, refundRepo, ledger, ventaGuardada, tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(), secureStorage = secureStorage)
             })
             .build()
     }

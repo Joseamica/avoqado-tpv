@@ -523,7 +523,8 @@ interface PendingPaymentDao {
      *
      * Toma las que ya pueden subir ([SQL_YA_PUEDE_SUBIR]): PENDING con su cita cumplida, y SYNCING abandonadas
      * (claimed_at < staleBefore), para que un worker muerto no deje pagos atorados para siempre. El filtro va ANTES del
-     * límite: diez ventas que esperan su cita no le quitan el lugar a una nueva.
+     * límite: diez ventas que esperan su cita no le quitan el lugar a una nueva. Y primero las que llevan más tiempo pudiendo subir: diez
+     * que este aparato no puede mandar (de otra sucursal) no ocupan la tanda una y otra vez.
      */
     @Transaction
     suspend fun claimBatch(limit: Int, token: String, now: Long, staleBefore: Long): List<PendingPaymentEntity> {
@@ -549,7 +550,7 @@ interface PendingPaymentDao {
         WHERE id IN (
             SELECT p.id FROM pending_payments p
             WHERE $SQL_YA_PUEDE_SUBIR
-            ORDER BY p.created_at ASC, p.id ASC
+            ORDER BY p.proximo_intento_en ASC, p.created_at ASC, p.id ASC
             LIMIT :limit
         )
     """)

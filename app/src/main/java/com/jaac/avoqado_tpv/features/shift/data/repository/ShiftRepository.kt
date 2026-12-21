@@ -309,8 +309,15 @@ class ShiftRepository(
         }
     }
 
-    /** hz:ee73fffa:D1 · Una persona tocó «Reintentar»: ninguna venta espera su cita. */
-    suspend fun adelantarCitasDePagos(): Int = database.pendingPaymentDao().adelantarCitas()
+    /** hz:ee73fffa:D1 · Una persona tocó «Reintentar»: ninguna venta espera su cita. 0 si la base no pudo: cada venta sube a su hora. */
+    suspend fun adelantarCitasDePagos(): Int = try {
+        database.pendingPaymentDao().adelantarCitas()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.w(error, "No se pudieron adelantar las citas de los pagos pendientes")
+        0
+    }
 
     /** COUNT y página comparten una foto; nunca se decide cerrar con una lista recortada. */
     suspend fun pagosQueBloqueanCierre(venueId: String, offset: Int): PaginaPagosDelCierre = database.withTransaction {

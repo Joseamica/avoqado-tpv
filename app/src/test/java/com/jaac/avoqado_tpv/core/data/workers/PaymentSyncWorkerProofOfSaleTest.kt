@@ -92,8 +92,8 @@ class PaymentSyncWorkerProofOfSaleTest {
     }
 
     // hz:ee73fffa:D1: la pasada que pide el aviso de conexión por una venta que ya puede subir no reenvía devoluciones, fotos ni aperturas,
-    // tampoco al terminar (Codex r1 #5), y sólo mira los cierres si subió una venta.
-    @Test fun `la pasada solo de ventas sin progreso no toca nada mas`() = runTest {
+    // tampoco al terminar (Codex r1 #5), y sólo mira los cierres si tomó una venta.
+    @Test fun `la pasada solo de ventas sin ninguna que tomar no toca nada mas`() = runTest {
         assertThat(buildWorker(soloVentas).doWork()).isEqualTo(ListenableWorker.Result.success())
 
         io.mockk.coVerify(exactly = 1) { payments.claimBatch(any()) }
@@ -101,6 +101,17 @@ class PaymentSyncWorkerProofOfSaleTest {
         io.mockk.coVerify(exactly = 0) { shifts.sincronizarCierresLocales(any()) }
         io.mockk.coVerify(exactly = 0) { refunds.claimBatch(any()) }
         io.mockk.coVerify(exactly = 0) { proofs.drain(any()) }
+    }
+
+    // Codex r2 #2: la venta que el gerente ya revisó y vuelve a fallar deja de detener el cierre; esta pasada es la que lo manda.
+    @Test fun `la pasada solo de ventas mira los cierres aunque ninguna venta suba`() = runTest {
+        val venta = mockk<com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment>(relaxed = true)
+        coEvery { payments.claimBatch(any()) } returns listOf(venta)
+
+        buildWorker(soloVentas).doWork()
+
+        io.mockk.coVerify(exactly = 1) { shifts.sincronizarCierresLocales(any()) }
+        io.mockk.coVerify(exactly = 0) { refunds.claimBatch(any()) }
     }
 
     @Test fun `si la cola de fotos revienta el worker no se cae`() = runTest {

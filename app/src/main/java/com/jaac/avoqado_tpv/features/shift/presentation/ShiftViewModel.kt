@@ -1121,7 +1121,7 @@ class ShiftViewModel @Inject constructor(
     fun reintentarPagos(pedirPasada: () -> Unit, despues: () -> Unit = {}) {
         viewModelScope.launch {
             try {
-                shiftRepository.adelantarCitasDePagos()
+                shiftRepository.adelantarCitasDePagos() // si la base no pudo, contesta 0 y la pasada se pide igual
                 pedirPasada()
                 despues()
             } catch (e: kotlinx.coroutines.CancellationException) {

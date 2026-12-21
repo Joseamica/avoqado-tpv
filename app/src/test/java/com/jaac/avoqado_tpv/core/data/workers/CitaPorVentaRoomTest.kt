@@ -30,8 +30,8 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -205,16 +205,20 @@ class CitaPorVentaRoomTest {
     /** Codex r1: la normal y la del aviso de conexión corren a la par (van con nombres distintos). */
     @Test
     fun `P1 dos pasadas a la vez mandan cada venta una sola vez y le cuentan un solo intento`() = runBlocking<Unit> {
-        val ventas = (1..8).map { "V$it" }
-        ventas.forEach { guardar(it); contesta[it] = OCUPADO }
+        val ventas = (1..12).map { "V$it" }
+        ventas.forEach { guardar(it) }
+        val laNormalYaMando = CompletableDeferred<Unit>(); val laDeVentasTermino = CompletableDeferred<Unit>()
         coEvery { servidor(any(), any(), any(), any(), true) } coAnswers {
             synchronized(envios) { envios += arg<String>(3) to reloj }
-            kotlinx.coroutines.delay(20)
+            // La primera venta de la normal se queda en vuelo hasta que la otra pasada termine: las dos trabajan a la vez, seguro.
+            if (laNormalYaMando.complete(Unit)) laDeVentasTermino.await()
             OCUPADO
         }
-        val soloVentas = Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
 
-        listOf(Data.EMPTY, soloVentas).map { launch(Dispatchers.Default) { pasada(it) } }.joinAll()
+        val normal = launch(Dispatchers.Default) { pasada() }
+        laNormalYaMando.await()
+        pasada(SOLO_VENTAS); pasada(SOLO_VENTAS)
+        laDeVentasTermino.complete(Unit); normal.join()
 
         assertThat(envios.map { it.first }).containsExactlyElementsIn(ventas)
         assertThat(ventas.map { fila(it).retryCount }.distinct()).containsExactly(1)
@@ -227,12 +231,30 @@ class CitaPorVentaRoomTest {
         try {
             every { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) } returns Unit
             (1..30).forEach { guardar("V$it") }
-            pasada(Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build())
+            pasada(SOLO_VENTAS)
             verify(exactly = 0) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
             assertThat(cola.hayVentasPorSubir()).isTrue()
             pasada()
             verify(exactly = 1) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
         } finally { unmockkObject(PaymentSyncScheduler) }
+    }
+
+    /** Codex r2 #4: la terminal se movió de sucursal con diez ventas de caja sin subir; aquí no se pueden mandar, pero tampoco estorban. */
+    @Test
+    fun `P1 diez ventas que este aparato no puede mandar no ocupan la tanda una y otra vez`() = runBlocking<Unit> {
+        repeat(10) { guardar("AJENA$it") }
+        coEvery { servidor(any(), any(), any(), match { it.startsWith("AJENA") }, true) } returns
+            Result.failure(com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException())
+        pasada()
+        guardar("MIA"); contesta["MIA"] = OCUPADO
+        pasada(); assertThat(envios.map { it.first }).containsExactly("MIA")
+
+        // Las once ya pueden otra vez, siempre a la vez: la mía entra aunque sea la más nueva.
+        contesta.remove("MIA")
+        repeat(2) { reloj += 60_000; pasada() }
+        assertThat(fila("MIA").syncStatus).isEqualTo("SUCCESS")
+        // Codex r2 #1: y no mandarla no cuenta como intento.
+        assertThat((0..9).map { fila("AJENA$it").retryCount }.distinct()).containsExactly(0)
     }
 
     @Test
@@ -308,6 +330,7 @@ class CitaPorVentaRoomTest {
     private companion object {
         const val VENUE = "venue-1"
         const val BASE = "cita-por-venta"
+        val SOLO_VENTAS: Data = Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
         val OCUPADO = Result.failure<PaymentReceipt>(BackendHttpException(503, "ocupado"))
     }
 }

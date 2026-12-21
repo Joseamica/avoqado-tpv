@@ -310,7 +310,8 @@ class PaymentSyncWorker @AssistedInject constructor(
             // 💸 Los reembolsos van DESPUÉS de los cobros: un reembolso apunta al pago original
             // por su id de servidor, así que primero tiene que existir el pago allá.
             if (!soloVentas) drainRefunds()
-            if (!soloVentas || paymentProgress > 0) sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
+            // La de ventas también los mira si alguna sólo pasó a revisión: ésa ya no detiene su cierre (Codex r2 #2).
+            if (!soloVentas || batch.isNotEmpty()) sessionProgress += shiftRepository?.sincronizarCierresLocales() ?: 0
             // 📸 Las fotos de comprobante van al final de todo (también después de los cierres de caja): cuelgan de un pago que
             // ya tiene que existir en el servidor, y una subida lenta a Firebase no debe retrasar el dinero.
             val moreProofs = !soloVentas && drainProofOfSale()
@@ -319,7 +320,7 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // Sigue siendo sólo de ventas y caja (Codex r1 #5): las ventas que queden las pide la siguiente respuesta del SERVIDOR (30 s).
                 if (quedanCajas) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.encolarPasadaDeCaja(applicationContext)
             } else if ((tableProgress != null && tableProgress.resolved > 0 && tableProgress.moreAfterLimit) ||
-                (paymentProgress > 0 && batch.size == MAX_PAYMENTS_PER_RUN && paymentQueueRepository.hayVentasPorSubir()) ||
+                (paymentProgress > 0 && batch.size == MAX_PAYMENTS_PER_RUN && paymentQueueRepository.getPendingCount() > 0) ||
                 quedanCajas || moreProofs) {
                 com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.continuarDespuesDeEstaPasada(applicationContext)
             }

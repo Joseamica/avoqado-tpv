@@ -168,16 +168,16 @@ class PaymentSyncWorker @AssistedInject constructor(
     ): Boolean = sinRespuesta && System.currentTimeMillis() - payment.createdAt < VENTANA_SIN_CONTAR_MS
 
     /**
-     * hz:1c2e2347:D6: una venta ya suelta que se cortó sin respuesta pide la pasada rápida del aviso de conexión. Si ese corte SÍ
-     * gastó intento («unexpected end of stream»: el SERVIDOR pudo haberla recibido), sólo el primero de la venta la pide; los
-     * siguientes esperan la pasada normal, para que una venta no agote sus 10 intentos con sus propios reintentos (Codex r5 #1).
+     * hz:1c2e2347:D6 (Astra r6): la pasada que pide el aviso de conexión tras un corte NO la causó ninguna venta: no le cuenta un
+     * intento a nadie (ventas ni devoluciones) y lo que ahí se vuelva a cortar espera la pasada normal. Así ninguna pasada de más
+     * acerca a revisión a una venta que el SERVIDOR rechaza (Codex r6) ni se encadenan reintentos rápidos de una venta.
      */
-    private fun anotarCorte(
-        payment: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment,
-        intentos: Int,
-        error: Throwable?,
-    ) {
-        if (intentos == payment.retryCount || intentos <= 1) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error)
+    private val esRecuperacion: Boolean
+        get() = inputData.getBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.PASADA_DE_RECUPERACION, false)
+
+    /** hz:1c2e2347:D6: una venta ya suelta que se cortó sin respuesta pide la pasada de recuperación (salvo desde ella misma). */
+    private fun anotarCorte(error: Throwable?) {
+        if (!esRecuperacion) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error)
     }
 
     /** La sesión de la terminal (su refresh token, que renovar no cambia); null si no hay o no se pudo leer. */
@@ -226,6 +226,14 @@ class PaymentSyncWorker @AssistedInject constructor(
         // (WorkManager lo detiene porque la red «validada» parpadeó al reconectar, o una
         // excepción lo tumba), se sueltan aquí; antes esperaban STALE_CLAIM_MS (15 min).
         var sinTerminar: List<com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment> = emptyList()
+        // hz:1c2e2347:D6 (Astra r6): toda pasada toma el aviso de «hay una venta nueva» ANTES de reclamar; la que sólo pidió una
+        // venta y ya no encuentra el aviso sale sin tocar la cola. Nueve ventas sin red encadenan nueve pasadas, pero sólo una
+        // trabaja: ninguna le gasta intentos a una venta que el SERVIDOR rechaza (como con el KEEP de antes, sin perder el pedido).
+        val hayVentaNueva = com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarVentaNueva()
+        if (inputData.getBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.SOLO_SI_HAY_VENTA_NUEVA, false) && !hayVentaNueva) {
+            Timber.d("💾 [Payment Sync] Otra pasada ya tomó esta venta; no hace falta otra")
+            return Result.success()
+        }
         return try {
             Timber.d("💾 [Payment Sync] Worker started")
 
@@ -429,14 +437,12 @@ class PaymentSyncWorker @AssistedInject constructor(
             }
             is SyncOutcome.Retryable -> {
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
-                val intentos = if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
+                if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
                     releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento")
-                    payment.retryCount
                 } else {
                     releaseClaim(payment, payment.retryCount + 1, "No se pudo subir la venta guardada; se reintenta")
-                    payment.retryCount + 1
                 }
-                anotarCorte(payment, intentos, subida.error) // hz:1c2e2347:D6, ya suelta (Codex r4 #4)
+                anotarCorte(subida.error) // hz:1c2e2347:D6, ya suelta (Codex r4 #4)
                 false
             }
         }
@@ -559,10 +565,10 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // respuesta real (500, 429, 401…) acerca la fila a revisión.
                 val sinRespuesta = !huboRespuestaAntes && nadieContesto(result.exceptionOrNull())
                 val intentos = if (noGastaIntento(payment, sinRespuesta)) payment.retryCount else payment.retryCount + 1
-                releaseClaim(payment, retryCount = intentos, error = transientError)
+                releaseClaim(payment, intentos, transientError)
                 // hz:1c2e2347:D6: un corte que el aviso de conexión no alcanzó a declarar (también «unexpected end of stream», Codex r4
                 // #1); ya suelta (#4), su siguiente respuesta pide otra pasada.
-                anotarCorte(payment, intentos, result.exceptionOrNull())
+                anotarCorte(result.exceptionOrNull())
                 false
             }
         }
@@ -669,9 +675,10 @@ class PaymentSyncWorker @AssistedInject constructor(
 
     private suspend fun releaseClaim(
         payment: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment,
-        retryCount: Int,
+        retryCountPedido: Int,
         error: String,
     ) {
+        val retryCount = if (esRecuperacion) payment.retryCount else retryCountPedido // hz:1c2e2347:D6 (Astra r6)
         val affected = paymentQueueRepository.release(
             queueId = payment.queueId,
             token = payment.claimToken.orEmpty(),
@@ -826,7 +833,7 @@ class PaymentSyncWorker @AssistedInject constructor(
                 val affected = refundQueueRepository.release(
                     refund.idempotencyKey,
                     token,
-                    retryCount = refund.retryCount + 1,
+                    retryCount = if (esRecuperacion) refund.retryCount else refund.retryCount + 1, // hz:1c2e2347:D6 (Astra r6)
                     error = "error transitorio (intento ${refund.retryCount + 1})",
                 )
                 if (affected == 0) Timber.w("💸 [Refund Sync] release() no afectó filas | key=${refund.idempotencyKey}")

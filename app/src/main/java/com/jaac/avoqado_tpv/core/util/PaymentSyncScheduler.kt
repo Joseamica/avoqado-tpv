@@ -158,17 +158,41 @@ object PaymentSyncScheduler {
     fun alResponderElServidor(context: Context) {
         if (!tomarSubidaSinRespuesta()) return
         try {
-            continuarDespuesDeEstaPasada(context)
+            encolarPasada(context, androidx.work.Data.Builder().putBoolean(PASADA_DE_RECUPERACION, true).build())
         } catch (e: Exception) {
             anotarSubidaSinRespuesta() // Codex r4 #6: si WorkManager no la guardó, el siguiente latido lo vuelve a pedir.
             throw e
         }
     }
 
+    /** Marca de la pasada que pide el aviso de conexión tras un corte: no cuenta intentos (hz:1c2e2347:D6, Astra r6). */
+    const val PASADA_DE_RECUPERACION = "pasada_de_recuperacion"
+
+    /** Marca de la pasada que pidió una venta nueva: sale sin trabajar si otra ya la tomó (hz:1c2e2347:D6, Codex r6 #1). */
+    const val SOLO_SI_HAY_VENTA_NUEVA = "solo_si_hay_venta_nueva"
+
+    /** Empieza en true: la primera pasada de cada proceso trabaja aunque el aviso se haya perdido al morir la app. */
+    private val ventaNueva = java.util.concurrent.atomic.AtomicBoolean(true)
+
+    /** La toma cada pasada antes de reclamar su tanda. */
+    internal fun tomarVentaNueva(): Boolean = ventaNueva.getAndSet(false)
+
+    /**
+     * La pantalla dejó una venta en la cola: pasada detrás de la que corra (KEEP la perdía, Codex r5 #2), pero las que se
+     * encadenen sin venta nueva desde la última que empezó salen sin trabajar (nueve ventas sin red ≠ nueve pasadas, Codex r6 #1).
+     */
+    fun pedirPasadaPorVentaNueva(context: Context) {
+        ventaNueva.set(true)
+        encolarPasada(context, androidx.work.Data.Builder().putBoolean(SOLO_SI_HAY_VENTA_NUEVA, true).build())
+    }
+
     /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */
-    fun continuarDespuesDeEstaPasada(context: Context) {
+    fun continuarDespuesDeEstaPasada(context: Context) = encolarPasada(context, androidx.work.Data.EMPTY)
+
+    private fun encolarPasada(context: Context, datos: androidx.work.Data) {
         val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(datos)
             .addTag(PAYMENT_SYNC_WORK_NAME).build()
         WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }

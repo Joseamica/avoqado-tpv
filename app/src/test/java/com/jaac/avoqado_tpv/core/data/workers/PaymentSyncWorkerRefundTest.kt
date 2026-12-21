@@ -131,6 +131,18 @@ class PaymentSyncWorkerRefundTest {
     }
 
     @Test
+    fun `D6 r6 en la pasada de recuperacion un fallo transitorio no cuenta intento`() = runTest {
+        val refunds = mockk<RefundQueueRepository>(relaxed = true)
+        coEvery { refunds.claimBatch(any()) } returns listOf(queuedRefund("k-1", retryCount = 9))
+        coEvery { refunds.replay(any()) } returns SyncOutcome.Retryable
+        val recuperacion = androidx.work.Data.Builder().putBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.PASADA_DE_RECUPERACION, true).build()
+
+        buildWorker(emptyPayments(), mockk(), refunds, inputData = recuperacion).doWork()
+
+        coVerify(exactly = 1) { refunds.release("k-1", "tok-1", 9, any()) }
+    }
+
+    @Test
     fun `P1 un fallo de escritura en una fila NO abandona el resto de la tanda`() = runTest {
         val refunds = mockk<RefundQueueRepository>(relaxed = true)
         coEvery { refunds.claimBatch(any()) } returns listOf(queuedRefund("k-1"), queuedRefund("k-2", token = "tok-2"))
@@ -164,9 +176,11 @@ class PaymentSyncWorkerRefundTest {
         useCase: RecordPaymentUseCase,
         refunds: RefundQueueRepository,
         stateManager: PaymentQueueStateManager = PaymentQueueStateManager(),
+        inputData: androidx.work.Data = androidx.work.Data.EMPTY,
     ): PaymentSyncWorker {
         val context = mockk<Context>(relaxed = true)
         return TestListenableWorkerBuilder<PaymentSyncWorker>(context)
+            .setInputData(inputData)
             .setWorkerFactory(object : WorkerFactory() {
                 override fun createWorker(
                     appContext: Context,

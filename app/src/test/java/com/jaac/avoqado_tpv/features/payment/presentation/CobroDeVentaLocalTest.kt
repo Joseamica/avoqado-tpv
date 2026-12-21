@@ -109,7 +109,7 @@ class CobroDeVentaLocalTest {
         every { TerminalConfig.model } returns "A80"
         mockkObject(PaymentSyncScheduler)
         every { PaymentSyncScheduler.runNow(any()) } just runs
-        every { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) } just runs
+        every { PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) } just runs
         impresor = mockk(relaxed = true)
         impresiones.clear()
         every { impresor.checkPrinterStatus() } returns com.jaac.avoqado_tpv.core.printer.PrinterStatusResult(0, true, true, message = "Lista")
@@ -175,7 +175,7 @@ class CobroDeVentaLocalTest {
         coVerifyOrder { dao.insert(any()); api.crearOrden("venue-1", any()) }
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
         // hz:1c2e2347:D6 (Codex r4 #5): ya suelta, la pasada va DETRÁS de la que corra (con KEEP se perdía).
-        verify(exactly = 1) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(context) }
+        verify(exactly = 1) { PaymentSyncScheduler.pedirPasadaPorVentaNueva(context) }
         verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
     }
 
@@ -194,7 +194,7 @@ class CobroDeVentaLocalTest {
         coVerify(exactly = 0) { api.crearOrden(any(), any()) }
         coVerify(exactly = 0) { api.pagar(any(), any(), any()) }
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
-        verify(exactly = 1) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(context) } // la cola la manda al volver (D6, Codex r5 #2)
+        verify(exactly = 1) { PaymentSyncScheduler.pedirPasadaPorVentaNueva(context) } // la cola la manda al volver (D6, Codex r5 #2)
     }
 
     @Test fun `morir despues del insert no pierde la venta aunque no se llegue a pintar el exito`() = runTest {
@@ -237,7 +237,7 @@ class CobroDeVentaLocalTest {
 
     @Test fun `fallar al agendar no borra la fila ni cambia su exito local por error`() = runTest {
         every { PaymentSyncScheduler.runNow(any()) } throws IllegalStateException("WorkManager no disponible")
-        every { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) } throws IllegalStateException("WorkManager no disponible")
+        every { PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) } throws IllegalStateException("WorkManager no disponible")
         vm.processCashPayment("100.00")
         esperarFinal()
         assertThat(vm.state.value).isInstanceOf(PaymentState.Success::class.java)
@@ -261,7 +261,7 @@ class CobroDeVentaLocalTest {
         assertThat(exito.pendingSyncMessage).doesNotContain("se manda sola")
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
         verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
-        verify(exactly = 0) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
+        verify(exactly = 0) { PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) }
     }
 
     @Test fun `si Room no pudo guardar no se toca la red ni se afirma exito`() = runTest {

@@ -219,23 +219,57 @@ class PaymentSyncWorkerTest {
     }
 
     @Test
-    fun `D6 r5 un corte que gasta intento solo pide la pasada rapida la primera vez`() = runTest {
+    fun `D6 r6 un corte despues de un 503 tambien pide la pasada de recuperacion`() = runTest {
         com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
         val repo = mockk<PaymentQueueRepository>(relaxed = true)
         val useCase = mockk<RecordPaymentUseCase>()
-        // Ya gastó un intento: el segundo corte que también gasta espera la pasada normal (si no, se agotaría sola en 5 min).
-        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-segundo-corte", retryCount = 1))
+        // Ya gastó un intento con un 503 y ahora es su PRIMER corte: lo cuenta (pudo llegar) y pide la recuperación (Codex r6 #2).
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-tras-503", retryCount = 1))
         coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(IOException("unexpected end of stream"))
         buildWorker(repo, useCase).doWork()
         coVerify { repo.release(queueId = any(), token = any(), retryCount = 2, error = any()) }
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+    }
+
+    @Test
+    fun `D6 r6 la pasada de recuperacion no le cuenta intentos a nadie ni pide otra`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        val useCase = mockk<RecordPaymentUseCase>()
+        val recuperacion = androidx.work.Data.Builder().putBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.PASADA_DE_RECUPERACION, true).build()
+        // Una venta a un intento de revisión que el SERVIDOR contesta con error: la pasada que nadie causó no la manda a revisión.
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-nueve", retryCount = 9))
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(IOException("unexpected end of stream"))
+        buildWorker(repo, useCase, inputData = recuperacion).doWork()
+        coVerify { repo.release(queueId = any(), token = any(), retryCount = 9, error = any()) }
         assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
 
-        // Un corte que NO gasta intento (nadie contestó) sigue pidiéndola, lleve los intentos que lleve.
-        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-plazo", retryCount = 5))
-        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(java.net.SocketTimeoutException("timeout"))
+        // Control: la misma venta en una pasada normal sí cuenta (y llega a revisión como antes).
         buildWorker(repo, useCase).doWork()
-        coVerify { repo.release(queueId = any(), token = any(), retryCount = 5, error = any()) }
-        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+        coVerify { repo.release(queueId = any(), token = any(), retryCount = 10, error = any()) }
+    }
+
+    @Test
+    fun `D6 r6 una pasada pedida por una venta sale sin tocar la cola si otra ya la tomo`() = runTest {
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        coEvery { repo.claimBatch(any()) } returns emptyList()
+        val porVenta = androidx.work.Data.Builder().putBoolean(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.SOLO_SI_HAY_VENTA_NUEVA, true).build()
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarVentaNueva()
+
+        // Nueve ventas sin red encadenan nueve pasadas: la primera toma el aviso y trabaja, las demás salen sin reclamar.
+        io.mockk.mockkStatic(androidx.work.WorkManager::class)
+        try {
+            io.mockk.every { androidx.work.WorkManager.getInstance(any()) } returns mockk(relaxed = true)
+            repeat(9) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.pedirPasadaPorVentaNueva(mockk(relaxed = true)) }
+        } finally {
+            io.mockk.unmockkStatic(androidx.work.WorkManager::class)
+        }
+        repeat(9) { buildWorker(repo, mockk(), inputData = porVenta).doWork() }
+        coVerify(exactly = 1) { repo.claimBatch(any()) }
+
+        // La pasada normal (periódica, reconexión) trabaja siempre.
+        buildWorker(repo, mockk()).doWork()
+        coVerify(exactly = 2) { repo.claimBatch(any()) }
     }
 
     @Test

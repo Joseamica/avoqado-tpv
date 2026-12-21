@@ -47,6 +47,10 @@ class PaymentQueueRepositoryImpl @Inject constructor(
     private val reloj: RelojDeLaCola = RelojDeLaCola(),
 ) : PaymentQueueRepository {
 
+    /** El reloj de las citas (hz:ee73fffa:D1): el MISMO al reclamar y al soltar. Sólo las pruebas lo cambian. */
+    @androidx.annotation.VisibleForTesting
+    internal var ahora: () -> Long = System::currentTimeMillis
+
     /** La fila [queueId] sale de la cola: la marca va ANTES de escribirlo. */
     private fun marcarSalida(queueId: Long) = reloj.alSalir(RelojDeLaCola.idDePago(queueId))
 
@@ -309,7 +313,7 @@ class PaymentQueueRepositoryImpl @Inject constructor(
         }
 
     override suspend fun claimBatch(limit: Int): List<QueuedPayment> = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
+        val now = ahora()
         pendingPaymentDao
             .claimBatch(
                 limit = limit,
@@ -320,10 +324,33 @@ class PaymentQueueRepositoryImpl @Inject constructor(
             .map { it.toQueuedPayment() }
     }
 
-    override suspend fun release(queueId: Long, token: String, retryCount: Int, error: String): Int =
+    override suspend fun hayVentasPorSubir(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val now = ahora()
+            pendingPaymentDao.hayPorSubir(now, staleBefore = now - STALE_CLAIM_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Payment Queue] No se pudo ver si hay ventas por subir")
+            false
+        }
+    }
+
+    override suspend fun adelantarCitas(): Int = withContext(Dispatchers.IO) {
+        try {
+            pendingPaymentDao.adelantarCitas()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Payment Queue] No se pudieron adelantar las citas; cada venta sube a su hora")
+            0
+        }
+    }
+
+    override suspend fun release(queueId: Long, token: String, retryCount: Int, error: String, esperaMs: Long): Int =
         withContext(Dispatchers.IO) {
             try {
-                pendingPaymentDao.release(queueId, token, retryCount, error)
+                pendingPaymentDao.release(queueId, token, retryCount, error, proximoIntentoEn = if (esperaMs > 0) ahora() + esperaMs else 0)
             } catch (e: CancellationException) {
                 // 🔴 F-9, Fix round 2: introduced by Fix round 1's own try/catch below —
                 // CancellationException IS a RuntimeException/Exception in Kotlin, so

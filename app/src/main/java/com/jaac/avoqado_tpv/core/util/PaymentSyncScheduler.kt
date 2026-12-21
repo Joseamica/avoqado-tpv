@@ -133,8 +133,8 @@ object PaymentSyncScheduler {
      * el efectivo de Mesas que aparta el cierre, que falla SIN respuesta en un corte más corto de lo que tarda el aviso de conexión en
      * declararlo, esperaba la siguiente venta o el periódico de 15 min («Cierre pendiente» con el internet ya de vuelta). Se anota aquí,
      * en memoria, y la siguiente respuesta del SERVIDOR al aviso de conexión (cada 30 s) pide una pasada SÓLO DE CAJA: sube sola en
-     * ~30 s, como Square (~1 min el cierre de caja hecho sin red, visto). La cola de VENTAS no entra (Codex r3–r7 y Astra r6: cada
-     * pasada de más le gastaba intentos a otra venta); su reintento por corte va con su propia cita por venta, hz:ee73fffa:D1.
+     * ~30 s, como Square (~1 min el cierre de caja hecho sin red, visto). La cola de VENTAS no entra: cada venta guarda en su fila cuándo
+     * vuelve a subir, y el aviso pide su propia pasada cuando hay una que ya puede ([pedirPasadaDeVentas], hz:ee73fffa:D1).
      */
     private val subidaSinRespuesta = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -182,6 +182,24 @@ object PaymentSyncScheduler {
             .setInputData(androidx.work.Data.Builder().putBoolean(SOLO_CAJA, true).build())
             .addTag(PAYMENT_SYNC_WORK_NAME).build()
         WorkManager.getInstance(context).enqueueUniqueWork(CAJA_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /** Marca de la pasada sólo de ventas: las que ya pueden subir y el cierre que las espera; ni devoluciones, ni fotos, ni Mesas. */
+    const val SOLO_VENTAS = "solo_ventas"
+
+    /** Su propio nombre: una pasada normal ocupada con fotos (90 s cada una) o devoluciones no la retrasa. */
+    const val VENTAS_WORK_NAME = "payment_sync_solo_ventas"
+
+    /**
+     * hz:ee73fffa:D1 · El SERVIDOR contestó al aviso de conexión y hay una venta que ya puede subir. KEEP basta: si ya corre una y ésta se
+     * pierde, la siguiente respuesta (30 s) vuelve a preguntar. Puede ir a la par de una normal: cada venta se reclama por fila.
+     */
+    fun pedirPasadaDeVentas(context: Context) {
+        val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(androidx.work.Data.Builder().putBoolean(SOLO_VENTAS, true).build())
+            .addTag(PAYMENT_SYNC_WORK_NAME).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(VENTAS_WORK_NAME, androidx.work.ExistingWorkPolicy.KEEP, request)
     }
 
     /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */

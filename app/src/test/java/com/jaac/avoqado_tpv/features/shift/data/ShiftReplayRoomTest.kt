@@ -845,7 +845,7 @@ class ShiftReplayRoomTest {
             assertThat(chain).hasSize(2)
             assertThat(chain.map { it.state }).contains(androidx.work.WorkInfo.State.BLOCKED)
             manager.cancelAllWork().result.get()
-            com.jaac.avoqado_tpv.core.util.ConnectionEventManager(context).emitConnectionRestored(1)
+            com.jaac.avoqado_tpv.core.util.ConnectionEventManager(context, mockk(relaxed = true)).emitConnectionRestored(1)
             val afterReconnect = manager.getWorkInfosForUniqueWork(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.IMMEDIATE_WORK_NAME).get()
             assertThat(afterReconnect.any { it.state == androidx.work.WorkInfo.State.ENQUEUED }).isTrue()
         } finally { manager.cancelAllWork().result.get() }
@@ -1135,6 +1135,24 @@ class ShiftReplayRoomTest {
         }
     }
 
+
+    // hz:ee73fffa:D1: el cierre espera a sus ventas; si una esperaba su cita tras un 503, sube en la pasada del cierre, no minutos después.
+    @Test fun `P1 cerrar la caja adelanta la cita de sus ventas y abrir otra no toca nada`() = runTest {
+        val a = local()
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        val row = sale(); val dao = db.pendingPaymentDao()
+        dao.release(row.id, row.claimToken!!, 4, "HTTP 503", proximoIntentoEn = 999_999)
+
+        repo.closeShift(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("60.00")).getOrThrow()
+        val trasCerrar = dao.findByReference(row.referenceNumber, venue)!!
+        assertThat(trasCerrar.proximoIntentoEn to trasCerrar.retryCount).isEqualTo(0L to 4)
+
+        val token = "otra-pasada"
+        db.openHelper.writableDatabase.execSQL("UPDATE pending_payments SET claim_token = '$token', sync_status = 'SYNCING'")
+        dao.release(row.id, token, 5, "HTTP 503", proximoIntentoEn = 999_999)
+        repo.openShift(venue, actor, 50.0).getOrThrow()
+        assertThat(dao.findByReference(row.referenceNumber, venue)!!.proximoIntentoEn).isEqualTo(999_999L)
+    }
 
     @Test fun `fallo al despertar scheduler conserva commit diagnostico y recuperacion tras recrear`() = runTest {
         mockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)

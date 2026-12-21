@@ -42,30 +42,31 @@ Payment queued when backend recording fails **after** Blumon SDK approves:
 | `maskedPan` / `cardBrand` | String | Card details for receipt |
 | `authorizationNumber` | String | Blumon auth code (e.g., "502511") |
 | `syncStatus` | String | `PENDING` / `SYNCING` / `SUCCESS` / `FAILED` |
-| `retryCount` | Int | Retry attempts (max 3) |
+| `retryCount` | Int | Intentos que el SERVIDOR contestó mal (tope 10 → `FAILED`) |
+| `proximoIntentoEn` | Long | La cita: desde qué hora (ms) puede volver a subir; 0 = ya (v49) |
 | `lastError` | String | Last error message for debugging |
 | `createdAt` | Long | Unix timestamp (for FIFO ordering) |
 
 **Indexes:** `reference_number` (UNIQUE), `sync_status`, `created_at` (FIFO)
 
-### 3. Retry Strategy
+### 3. Cuándo vuelve a subir una venta (hz:ee73fffa:D1, 21-dic-2026)
 
-**WorkManager:** `PaymentSyncWorker` runs every 15 minutes (standard: Square=15min, Toast=15min)
+**Cada venta guarda su cita** (`pending_payments.proximo_intento_en`). Una pasada del `PaymentSyncWorker`, la pida quien la pida, sólo toma las
+que ya pueden subir (`SQL_YA_PUEDE_SUBIR` en `PendingPaymentDao.kt`). Así una venta nueva no le gasta intentos a otra, y diez ventas que esperan no le
+quitan el lugar a la undécima.
 
-| Interval | Constraint | Policy |
-|----------|-----------|--------|
-| 15 minutes | `CONNECTED` network | `ExistingPeriodicWorkPolicy.KEEP` |
+| Qué pasó | Cuenta intento | Vuelve a subir |
+|---|---|---|
+| Respuesta pasajera del SERVIDOR (5xx, 429, 408, 409, 401) o corte a media respuesta | sí | 30 s, 1, 2, 4 y luego cada 5 min; al 10.º, `FAILED` (≈ 32 min) |
+| Nadie contestó, o cambió la sesión (hasta 24 h) | no | 30 s |
+| La apertura de su caja no está confirmada | no se reclama | en cuanto se confirme |
+| No hay sesión, es de una caja de otra sucursal o contradice su caja | no | 30 s (sin llamar al SERVIDOR) |
+| Android detuvo la pasada | no | ya |
 
-**Exponential Backoff (per payment):**
-
-| Attempt | Delay | Cumulative |
-|---------|-------|------------|
-| 1 | 0s (immediate) | 0s |
-| 2 | 1s | 1s |
-| 3 | 2s | 3s |
-| 4 (abort) | N/A | 3 attempts max |
-
-**After 3 attempts:** Status → `FAILED` (manual review needed, appears in dashboard)
+**Quién pide una pasada:** cada venta que se guarda (`runNow`), el arranque, la reconexión declarada (revive las `FAILED` pasajeras y adelanta todas las
+citas), el periódico de 15 min y **el aviso de conexión**: cada vez que el SERVIDOR contesta (30 s), si hay una venta que ya puede subir, pide la
+pasada sólo de ventas (`pedirPasadaDeVentas`: ventas y el cierre que las espera). «Reintentar» adelanta todas las citas; cerrar caja, las que ese
+cierre espera.
 
 ### 4. Error Classification
 
@@ -255,7 +256,7 @@ Action: Queue payment → Show success screen → Sync when network returns
 
 | Worker | Interval | Constraint | Purpose | Policy |
 |--------|----------|-----------|---------|--------|
-| **PaymentSyncWorker** | 15 min | `CONNECTED` | Retry failed payment recordings | `KEEP` (preserve backoff) |
+| **PaymentSyncWorker** | 15 min, y cuando una venta ya puede subir (aviso de conexión) | `CONNECTED` | Retry failed payment recordings | `KEEP` |
 | **HeartbeatWorker** | 30 sec | `CONNECTED` | Device health + command polling | `REPLACE` (single instance) |
 | **VerificationSyncWorker** | TODO | TODO | Photo/barcode upload queue | Not implemented yet |
 
@@ -277,7 +278,7 @@ User → PaymentScreen → PaymentViewModel
   → PaymentQueueRepository.enqueue() → Room DB
   → PaymentState.Success → Show receipt (payment approved, syncing in background)
 
-[15 minutes later]
+[A su hora: 30 s, 1, 2, 4, 5… min]
   → PaymentSyncWorker.doWork()
   → Fetch pending from Room DB
   → RecordPaymentUseCase (retry with exponential backoff)
@@ -316,7 +317,7 @@ User → PaymentScreen → PaymentViewModel
 
 **Queue monitoring:** Dashboard shows pending/failed payments per terminal (via heartbeat metrics)
 
-**Manual intervention:** Failed payments (after 3 attempts) require admin review in dashboard
+**Manual intervention:** Failed payments (after 10 attempts) require admin review in dashboard
 
 **Cleanup:** `deleteOldSyncedPayments()` removes SUCCESS payments after 7 days (prevent DB bloat)
 

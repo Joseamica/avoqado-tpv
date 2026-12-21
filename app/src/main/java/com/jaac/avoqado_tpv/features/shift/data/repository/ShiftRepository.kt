@@ -236,7 +236,10 @@ class ShiftRepository(
                 verificarAutoridadDelCierre(authority, autorizacion)
                 val local = cajaDelCierre(venueId, shiftId) ?: importarCacheParaCierre(venueId, shiftId)
                 val nuevaIntencion = local.closeOperationId == null
-                guardarCierreLocal(venueId, local.localSessionId, action, countedCash, sinRespuesta, autorizacion).getOrThrow() to nuevaIntencion
+                val guardado = guardarCierreLocal(venueId, local.localSessionId, action, countedCash, sinRespuesta, autorizacion).getOrThrow()
+                // hz:ee73fffa:D1: el cierre espera a sus ventas; la pasada que pide abajo las manda ya, aunque su cita sea después.
+                if (nuevaIntencion) database.localShiftSessionDao().adelantarCitasDelCierre(venueId, local.localSessionId)
+                guardado to nuevaIntencion
             }
         }
         if (saved is Result.Error) return saved
@@ -304,6 +307,16 @@ class ShiftRepository(
                 .onFailure { Timber.w(it, "No se pudo añadir el diagnóstico al gesto ya guardado.") }
             Timber.w(error, "El gesto local de Caja sigue durable tras fallar el agendamiento.")
         }
+    }
+
+    /** hz:ee73fffa:D1 · Una persona tocó «Reintentar»: ninguna venta espera su cita. 0 si la base no pudo: cada venta sube a su hora. */
+    suspend fun adelantarCitasDePagos(): Int = try {
+        database.pendingPaymentDao().adelantarCitas()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.w(error, "No se pudieron adelantar las citas de los pagos pendientes")
+        0
     }
 
     /** COUNT y página comparten una foto; nunca se decide cerrar con una lista recortada. */

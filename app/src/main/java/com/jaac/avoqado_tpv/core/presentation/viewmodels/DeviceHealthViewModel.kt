@@ -468,6 +468,7 @@ class DeviceHealthViewModel @Inject constructor(
      */
     fun retryFailedPayments(onResult: (resetCount: Int) -> Unit = {}) {
         viewModelScope.launch {
+            paymentQueueRepository.adelantarCitas() // hz:ee73fffa:D1: lo pidió una persona; las pendientes tampoco esperan su hora
             val count = paymentQueueRepository.resetAllFailedIncludingPermanent()
             if (count > 0) {
                 Timber.i("🔄 [DeviceHealth] Reset $count failed payments (incl. permanent) back to PENDING for retry")

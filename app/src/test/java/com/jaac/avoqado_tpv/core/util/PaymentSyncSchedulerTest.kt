@@ -32,6 +32,22 @@ class PaymentSyncSchedulerTest {
         }
     }
 
+    // hz:ee73fffa:D1 (Codex del plan r2 #4): con su propio nombre, una pasada normal ocupada con fotos no la retrasa.
+    @Test
+    fun `la pasada de ventas va con su propio nombre, KEEP y sin devoluciones ni fotos`() {
+        val workManager = mockk<WorkManager>(relaxed = true)
+        val context = mockk<android.content.Context>(relaxed = true)
+        mockkStatic(WorkManager::class)
+        every { WorkManager.getInstance(context) } returns workManager
+        val pedida = io.mockk.slot<OneTimeWorkRequest>()
+
+        PaymentSyncScheduler.pedirPasadaDeVentas(context)
+
+        verify(exactly = 1) { workManager.enqueueUniqueWork(PaymentSyncScheduler.VENTAS_WORK_NAME, ExistingWorkPolicy.KEEP, capture(pedida)) }
+        assertThat(pedida.captured.workSpec.input.getBoolean(PaymentSyncScheduler.SOLO_VENTAS, false)).isTrue()
+        assertThat(setOf(PaymentSyncScheduler.VENTAS_WORK_NAME, PaymentSyncScheduler.IMMEDIATE_WORK_NAME, PaymentSyncScheduler.CAJA_WORK_NAME)).hasSize(3)
+    }
+
     // hz:1c2e2347:D6: la subida que falló sin respuesta pide UNA pasada en la siguiente respuesta del SERVIDOR al aviso de conexión,
     // detrás de la que esté corriendo (APPEND, como la reconexión; el KEEP de runNow la perdería). Sin anotación, nada.
     @Test

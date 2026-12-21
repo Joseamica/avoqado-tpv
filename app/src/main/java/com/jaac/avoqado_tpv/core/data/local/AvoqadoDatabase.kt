@@ -220,7 +220,11 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // segunda se renumera a 49 y copia el cuerpo completo de la otra.
     // 🔴 Cruza versión de esquema: instalar encima un APK con base v47 o anterior es un downgrade DESTRUCTIVO
     // (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local. El retroceso exige un APK con v48.
-    version = 48,
+    // ⭐ Version 49 (21-dic-2026, hz:ee73fffa:D1): `pending_payments.proximo_intento_en`, desde qué hora puede volver a subir cada venta.
+    // Aditiva, con default 0 = ya (MIGRATION_48_49). La rama del motor (chip y NIP) traía otra v49: se renumera a 50 (acordado).
+    // 🔴 Cruza versión de esquema: instalar encima un APK con base v48 o anterior es un downgrade DESTRUCTIVO
+    // (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, también las ventas por subir. El retroceso exige un APK con v49.
+    version = 49,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -2285,6 +2289,20 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_reporte` ON `intentos` (`reporte`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_intentos_huellaLectura` ON `intentos` (`huellaLectura`)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `contadores` (`ksnBaseHex` TEXT NOT NULL, `siguiente` INTEGER NOT NULL, PRIMARY KEY(`ksnBaseHex`))")
+            }
+        }
+
+        /**
+         * v49 (hz:ee73fffa:D1): `pending_payments.proximo_intento_en`, la cita de cada venta. Sólo ADICIÓN: lo que ya estaba en la cola
+         * queda en 0 y se intenta al arrancar, como hoy. Idempotente por `PRAGMA table_info`.
+         */
+        val MIGRATION_48_49 = object : Migration(48, 49) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existe = db.query("PRAGMA table_info(pending_payments)").use { cursor ->
+                    val nombre = cursor.getColumnIndex("name")
+                    generateSequence { if (cursor.moveToNext()) cursor.getString(nombre) else null }.any { it == "proximo_intento_en" }
+                }
+                if (!existe) db.execSQL("ALTER TABLE pending_payments ADD COLUMN proximo_intento_en INTEGER NOT NULL DEFAULT 0")
             }
         }
 

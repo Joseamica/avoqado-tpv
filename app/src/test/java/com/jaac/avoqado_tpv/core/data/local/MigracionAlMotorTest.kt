@@ -44,13 +44,13 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(48)
+            assertThat(sql.version).isEqualTo(49) // la cadena sigue hasta la v49 (la cita de cada venta)
             assertThat(sql.query(FILA, arrayOf(folio)).use(::columnas)).isEqualTo(antes)
             for (tabla in listOf("intentos", "contadores")) {
                 assertThat(sql.query("SELECT COUNT(*) FROM $tabla").use { it.moveToFirst(); it.getInt(0) }).isEqualTo(0)
             }
             val identidad = sql.query("SELECT identity_hash FROM room_master_table").use { it.moveToFirst(); it.getString(0) }
-            assertThat(identidad).isEqualTo(esquema("48.json").getString("identityHash"))
+            assertThat(identidad).isEqualTo(esquema("49.json").getString("identityHash"))
         } finally { db.close() }
     }
 

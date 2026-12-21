@@ -64,6 +64,7 @@ class PaymentSyncWorkerVentaGuardadaTest {
     private lateinit var api: VentaGuardadaApi
     private lateinit var legacy: RecordPaymentUseCase
     private val state = PaymentQueueStateManager()
+    private var reloj = System.currentTimeMillis()
     private val llave = "c000000000000000000000001"
     private val orderId = "c000000000000000000000002"
     private val venta = VentaLocal(
@@ -76,7 +77,7 @@ class PaymentSyncWorkerVentaGuardadaTest {
     @Before fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java).allowMainThreadQueries().build()
-        queue = PaymentQueueRepositoryImpl(db.pendingPaymentDao())
+        queue = PaymentQueueRepositoryImpl(db.pendingPaymentDao()).also { it.ahora = { reloj } }
         api = mockk()
         legacy = mockk()
         coEvery { api.crearOrden("venue-1", any()) } returns orden()
@@ -126,6 +127,9 @@ class PaymentSyncWorkerVentaGuardadaTest {
             }).build()
     }
 
+    /** hz:ee73fffa:D1: una pasada cuando ya se cumplió la cita de la venta; antes de eso ninguna pasada la toma. */
+    private suspend fun pasadaASuHora() { reloj += PendingPaymentEntity.PAUSA_MAX_MS; worker().doWork() }
+
     // R1: el repositorio sólo simula el cero del cierre; Room conserva reclamos, filas y conteos reales.
     private class CierreNoAplicado(
         private val real: PaymentQueueRepository,
@@ -139,9 +143,9 @@ class PaymentSyncWorkerVentaGuardadaTest {
             return if (queueId == sinCierre) 0 else real.markSynced(queueId, token)
         }
 
-        override suspend fun release(queueId: Long, token: String, retryCount: Int, error: String): Int {
+        override suspend fun release(queueId: Long, token: String, retryCount: Int, error: String, esperaMs: Long): Int {
             otrosWrites += "release:$queueId:$token"
-            return real.release(queueId, token, retryCount, error)
+            return real.release(queueId, token, retryCount, error, esperaMs)
         }
 
         override suspend fun markPermanentlyFailed(queueId: Long, token: String, error: String): Int {
@@ -309,11 +313,11 @@ class PaymentSyncWorkerVentaGuardadaTest {
         coEvery { api.crearOrden("venue-1", any()) } returns error(503)
 
         repeat(10) { indice ->
-            worker().doWork()
+            pasadaASuHora()
             assertThat(fila().retryCount).isEqualTo(indice + 1)
             assertThat(fila().syncStatus).isEqualTo(if (indice == 9) "FAILED" else "PENDING")
         }
-        worker().doWork()
+        pasadaASuHora()
 
         val fallida = fila()
         assertThat(fallida.claimToken).isNull()
@@ -338,7 +342,7 @@ class PaymentSyncWorkerVentaGuardadaTest {
         repeat(PendingPaymentEntity.MAX_RETRY_ATTEMPTS + 2) { indice ->
             if (indice % 3 == 2) coEvery { api.crearOrden("venue-1", any()) } throws java.net.ConnectException("Failed to connect")
             else coEvery { api.crearOrden("venue-1", any()) } throws java.net.SocketTimeoutException("timeout")
-            worker().doWork()
+            pasadaASuHora()
             assertThat(fila().syncStatus).isEqualTo("PENDING")
             assertThat(fila().retryCount).isEqualTo(0)
             assertThat(fila().claimToken).isNull()
@@ -346,7 +350,7 @@ class PaymentSyncWorkerVentaGuardadaTest {
 
         // Vuelve el servidor: la siguiente pasada la sube, con su misma llave.
         coEvery { api.crearOrden("venue-1", any()) } returns orden()
-        worker().doWork()
+        pasadaASuHora()
 
         assertThat(fila().syncStatus).isEqualTo("SUCCESS")
         assertThat(queue.getFailedCount()).isEqualTo(0)
@@ -359,13 +363,13 @@ class PaymentSyncWorkerVentaGuardadaTest {
         coEvery { api.crearOrden("venue-1", any()) } throws
             com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException(404)
         repeat(PendingPaymentEntity.MAX_RETRY_ATTEMPTS + 2) {
-            worker().doWork()
+            pasadaASuHora()
             assertThat(fila().syncStatus).isEqualTo("PENDING")
             assertThat(fila().retryCount).isEqualTo(0)
         }
 
         coEvery { api.crearOrden("venue-1", any()) } returns orden()
-        worker().doWork()
+        pasadaASuHora()
 
         assertThat(fila().syncStatus).isEqualTo("SUCCESS")
         coVerify(exactly = 1) { api.pagar("venue-1", orderId, match { it.idempotencyKey == llave }) }

@@ -435,6 +435,7 @@ class ShiftReplayRoomTest {
         assertThat(suelta.closeStatus).isEqualTo("PENDING")
         assertThat(suelta.countedCash).isEqualTo("61.25")
         assertThat(suelta.closeWireRequestJson).isNotNull()
+        assertThat(suelta.closeRequestJson).isEqualTo(pending.closeRequestJson) // el contrato (y el PIN del gerente, si lo hay) intacto
         // Vuelve la red: la pasada de reconexión consulta su operación (pudo llegar) y, si no llegó, la reenvía con la MISMA llave.
         coEvery { api.getShiftOperation(venue, pending.closeOperationId!!, any()) } returns Response.error(404, "missing".toResponseBody())
         coEvery { api.closeShift(venue, remote, any()) } returns Response.success(ShiftResponse(true,
@@ -444,6 +445,38 @@ class ShiftReplayRoomTest {
         assertThat(subida.closeStatus).isEqualTo("CONFIRMED")
         assertThat(subida.countedCash).isEqualTo("61.25")
         coVerify(exactly = 2) { api.closeShift(venue, remote, match { it.operationId == pending.closeOperationId }) }
+    }
+
+    // Codex r1 #2: el error de red llega primero y WorkManager detiene la pasada mientras se suelta la caja (medido en la PAX: 2 ms
+    // entre uno y otro). La escritura que la suelta no debe cortarse a la mitad.
+    @Test fun `D6 error de red y detencion al mismo tiempo sueltan el cierre`() = runTest {
+        val a = local()
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        lateinit var pasada: Deferred<Int>
+        coEvery { api.closeShift(venue, remote, any()) } coAnswers {
+            pasada.cancel(); throw IOException("Software caused connection abort")
+        }
+        pasada = async(Dispatchers.Default, start = CoroutineStart.LAZY) { repo.sincronizarCierresLocales(venue) }
+        assertThat(runCatching { pasada.await() }.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        coVerify(exactly = 1) { api.closeShift(venue, remote, any()) }
+        val cierre = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(cierre.claimToken).isNull()
+        assertThat(cierre.closeStatus).isEqualTo("PENDING")
+    }
+
+    @Test fun `D6 error de red y detencion al mismo tiempo sueltan la apertura`() = runTest {
+        val b = local()
+        lateinit var pasada: Deferred<Int>
+        coEvery { api.openShift(venue, any()) } coAnswers {
+            pasada.cancel(); throw IOException("Software caused connection abort")
+        }
+        pasada = async(Dispatchers.Default, start = CoroutineStart.LAZY) { repo.sincronizarAperturasLocales(venue) }
+        assertThat(runCatching { pasada.await() }.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        coVerify(exactly = 1) { api.openShift(venue, any()) }
+        val apertura = db.localShiftSessionDao().leer(venue, b.localSessionId)!!
+        assertThat(apertura.claimToken).isNull()
+        assertThat(apertura.openingStatus).isEqualTo("PENDING")
     }
 
     @Test fun `D6 apertura detenida a media pasada suelta la caja y la siguiente pasada la sube sin esperar`() = runTest {

@@ -1470,14 +1470,18 @@ class ShiftRepository(
      * Seguro por lo mismo que el soltarSinTerminar de las ventas (D7): quien la tenía ya no escribe, `liberar` es CAS por su
      * token (si ya se confirmó, 0 filas) y el siguiente envío consulta su operación y reenvía la MISMA (`closeOperationId`,
      * `openingOperationId`), igual que al vencer el reclamo. No toca `closeRequestJson` (el PIN del cierre se conserva).
-     * NonCancellable porque en una corrutina ya cancelada Room no correría.
      */
-    private suspend fun soltarAlDetenerse(row: LocalShiftSessionEntity) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+    private suspend fun soltarAlDetenerse(row: LocalShiftSessionEntity) {
         try { soltarSesion(row, "PENDING", "La sincronización se detuvo antes de terminar; se reintenta.") }
         catch (error: Exception) { Timber.w(error, "No se pudo soltar la caja al detenerse la pasada; vence su reclamo en 2 min.") }
     }
 
-    private suspend fun soltarSesion(row: LocalShiftSessionEntity, status: String, error: String?) {
+    /**
+     * NonCancellable (hz:1c2e2347:D6, Codex r1 #2): soltar también cuando la pasada ya se detuvo, por ejemplo tras un error de red
+     * que llega 2 ms antes que la detención (medido en la PAX). Room 2.7 hoy corre la escritura aunque la corrutina esté cancelada,
+     * pero eso es un detalle suyo: aquí no se depende de él.
+     */
+    private suspend fun soltarSesion(row: LocalShiftSessionEntity, status: String, error: String?) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         val changed = database.localShiftSessionDao().liberar(row.venueId, row.localSessionId, requireNotNull(row.claimToken), status, error, System.currentTimeMillis())
         if (changed == 1 && status == "REVIEW") _shiftChanges.tryEmit(Unit)
     }

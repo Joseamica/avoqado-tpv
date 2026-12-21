@@ -289,6 +289,12 @@ class PaymentSyncWorker @AssistedInject constructor(
                 moreProofs) {
                 com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.continuarDespuesDeEstaPasada(applicationContext)
             }
+            // hz:1c2e2347:D6 (Codex r2): la caja quedó pendiente sin avanzar (un corte corto que el monitor no ve no trae la
+            // pasada de reconexión): otra pasada más tarde, en vez de esperar el periódico de 15 min.
+            if (sessionProgress == 0 && shiftRepository?.haySesionesPorReproducir() == true) {
+                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.reintentarLaCajaMasTarde(
+                    applicationContext, inputData.getInt(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.INTENTO_DE_CAJA, 0))
+            }
 
             // 🔴 Avisar al banner (bug real 2026-08-07): el contador de
             // "pagos pendientes" es un StateFlow de push manual

@@ -1366,8 +1366,8 @@ class ShiftRepository(
                     check(database.localShiftSessionDao().liberar(venueId, row.localSessionId, token, "PENDING", null, System.currentTimeMillis()) == 1)
                 }
                 completed++
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-              catch (error: Exception) { soltarSesion(row, "PENDING", error.message ?: "La apertura espera conexión.") }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { soltarAlDetenerse(row); throw cancelled }
+              catch (error: Exception) { soltarSesion(row, "PENDING", error.message ?: "La apertura espera conexión."); com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error) }
         }
         if (completed > 0) _shiftChanges.tryEmit(Unit)
         return completed
@@ -1427,8 +1427,8 @@ class ShiftRepository(
                 verificar()
                 if (guardarCierreAcreditado(row, response.body()!!.operation, response.body()!!.data.id, response.body()!!.data.status, localGson.toJson(response.body()))) completed++
                 else soltarSesion(row, "PENDING", "El servidor no acreditó la operación exacta del cierre.")
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-              catch (error: Exception) { soltarSesion(row, "PENDING", error.message ?: "El cierre espera conexión.") }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { soltarAlDetenerse(row); throw cancelled }
+              catch (error: Exception) { soltarSesion(row, "PENDING", error.message ?: "El cierre espera conexión."); com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error) }
         }
         if (completed > 0) _shiftChanges.tryEmit(Unit)
         return completed
@@ -1450,7 +1450,10 @@ class ShiftRepository(
         }
     }
 
-    private suspend fun reclamarSesion(candidate: LocalShiftSessionEntity, opening: Boolean): LocalShiftSessionEntity? = database.withTransaction {
+    // hz:1c2e2347:D6: NonCancellable como el claimBatch de las ventas: si WorkManager detiene la pasada justo cuando Room ya
+    // confirmó el reclamo, un withContext cancelable tira la fila y nadie la suelta hasta que venza su reclamo de 2 min.
+    private suspend fun reclamarSesion(candidate: LocalShiftSessionEntity, opening: Boolean): LocalShiftSessionEntity? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { database.withTransaction {
         val dao = database.localShiftSessionDao()
         val row = dao.leer(candidate.venueId, candidate.localSessionId) ?: return@withTransaction null
         if (dao.anterioresSinResolver(row.venueId, row.createdAt, row.localSessionId) != 0) return@withTransaction null
@@ -1458,9 +1461,27 @@ class ShiftRepository(
         val now = System.currentTimeMillis()
         if (dao.reclamar(row.venueId, row.localSessionId, java.util.UUID.randomUUID().toString(), now, now + 120_000, opening) != 1) null
         else dao.leer(row.venueId, row.localSessionId)
+    } }
+
+    /**
+     * hz:1c2e2347:D6: WorkManager detuvo la pasada (el internet se cayó con el WiFi «conectado» y la red dejó de estar validada):
+     * la caja vuelve a PENDING para que la pasada de reconexión la suba al momento. Antes quedaba apartada 2 min, la pasada de
+     * reconexión se la saltaba y esperaba el periódico de 15 min con la red ya buena.
+     * Seguro por lo mismo que el soltarSinTerminar de las ventas (D7): quien la tenía ya no escribe, `liberar` es CAS por su
+     * token (si ya se confirmó, 0 filas) y el siguiente envío consulta su operación y reenvía la MISMA (`closeOperationId`,
+     * `openingOperationId`), igual que al vencer el reclamo. No toca `closeRequestJson` (el PIN del cierre se conserva).
+     */
+    private suspend fun soltarAlDetenerse(row: LocalShiftSessionEntity) {
+        try { soltarSesion(row, "PENDING", "La sincronización se detuvo antes de terminar; se reintenta.") }
+        catch (error: Exception) { Timber.w(error, "No se pudo soltar la caja al detenerse la pasada; vence su reclamo en 2 min.") }
     }
 
-    private suspend fun soltarSesion(row: LocalShiftSessionEntity, status: String, error: String?) {
+    /**
+     * NonCancellable (hz:1c2e2347:D6, Codex r1 #2): soltar también cuando la pasada ya se detuvo, por ejemplo tras un error de red
+     * que llega 2 ms antes que la detención (medido en la PAX). Room 2.7 hoy corre la escritura aunque la corrutina esté cancelada,
+     * pero eso es un detalle suyo: aquí no se depende de él.
+     */
+    private suspend fun soltarSesion(row: LocalShiftSessionEntity, status: String, error: String?) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         val changed = database.localShiftSessionDao().liberar(row.venueId, row.localSessionId, requireNotNull(row.claimToken), status, error, System.currentTimeMillis())
         if (changed == 1 && status == "REVIEW") _shiftChanges.tryEmit(Unit)
     }

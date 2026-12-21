@@ -120,11 +120,68 @@ object PaymentSyncScheduler {
      * (con el KEEP de [runNow] se perdía, y una venta revivida después de reclamar esperaba el periódico de 15 min).
      */
     fun alVolverElServidor(context: Context) {
+        subidaSinRespuesta.set(false) // esta pasada ya la cubre (hz:1c2e2347:D6)
         val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInputData(datosDeReconexion())
             .addTag(PAYMENT_SYNC_WORK_NAME).build()
         WorkManager.getInstance(context).enqueueUniqueWork(IMMEDIATE_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /**
+     * hz:1c2e2347:D6 (Codex r2 #1; founder 20-dic: «que los huecos sean extremadamente raros»): una apertura o un cierre de caja, o
+     * el efectivo de Mesas que aparta el cierre, que falla SIN respuesta en un corte más corto de lo que tarda el aviso de conexión en
+     * declararlo, esperaba la siguiente venta o el periódico de 15 min («Cierre pendiente» con el internet ya de vuelta). Se anota aquí,
+     * en memoria, y la siguiente respuesta del SERVIDOR al aviso de conexión (cada 30 s) pide una pasada SÓLO DE CAJA: sube sola en
+     * ~30 s, como Square (~1 min el cierre de caja hecho sin red, visto). La cola de VENTAS no entra (Codex r3–r7 y Astra r6: cada
+     * pasada de más le gastaba intentos a otra venta); su reintento por corte va con su propia cita por venta, hz:ee73fffa:D1.
+     */
+    private val subidaSinRespuesta = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun anotarSubidaSinRespuesta() = subidaSinRespuesta.set(true)
+
+    /**
+     * ¿La subida se cortó sin que el SERVIDOR contestara? Cualquier `IOException` (también «unexpected end of stream», Codex r4
+     * #1); un 5xx (`BackendHttpException`) no, y la caja que espera su apertura tampoco (no es la red).
+     */
+    fun seCorto(error: Throwable?): Boolean =
+        error is java.io.IOException && error !is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
+
+    /** Se llama DESPUÉS de soltar la fila (Codex r4 #4): la pasada que pida el aviso ya la encuentra libre. */
+    fun anotarSiSeCorto(error: Throwable?) {
+        if (seCorto(error)) anotarSubidaSinRespuesta()
+    }
+
+    /** true (y la borra) si una subida falló sin respuesta desde la última vez. */
+    internal fun tomarSubidaSinRespuesta(): Boolean = subidaSinRespuesta.getAndSet(false)
+
+    /** Marca de la pasada sólo de caja: aperturas, efectivo de Mesas y cierres; nunca reclama ventas ni devoluciones. */
+    const val SOLO_CAJA = "solo_caja"
+
+    /**
+     * Su propio nombre (Codex r8 #1): con el de la pasada inmediata, el KEEP de [runNow] se tragaba el pedido de una devolución o una
+     * venta mientras corría la de caja, que no las sube.
+     */
+    const val CAJA_WORK_NAME = "payment_sync_solo_caja"
+
+    /** El SERVIDOR contestó al aviso de conexión: si una caja quedó sin respuesta, UNA pasada sólo de caja detrás de la que corra. */
+    fun alResponderElServidor(context: Context) {
+        if (!tomarSubidaSinRespuesta()) return
+        try {
+            encolarPasadaDeCaja(context)
+        } catch (e: Exception) {
+            anotarSubidaSinRespuesta() // Codex r4 #6: si WorkManager no la guardó, el siguiente latido lo vuelve a pedir.
+            throw e
+        }
+    }
+
+    /** Pasada sólo de caja (APPEND detrás de la de caja que corra); también la que sigue cuando una avanzó y quedan cajas (Codex r8 #2). */
+    fun encolarPasadaDeCaja(context: Context) {
+        val request = androidx.work.OneTimeWorkRequestBuilder<PaymentSyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInputData(androidx.work.Data.Builder().putBoolean(SOLO_CAJA, true).build())
+            .addTag(PAYMENT_SYNC_WORK_NAME).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CAJA_WORK_NAME, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */

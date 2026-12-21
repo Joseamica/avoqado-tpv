@@ -473,6 +473,7 @@ class SyncOutbox @Inject constructor(
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (error: Exception) {
                 Timber.w(error, "⚠️ [Tables] Replay interrumpido — conserva el prefijo (venue=%s)", venueId)
+                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error) // hz:1c2e2347:D6 (Codex r4 #2): el efectivo de Mesas también aparta el cierre de caja
                 return ReplayProgress(resolved, false)
             } ?: return ReplayProgress(resolved, false)
 

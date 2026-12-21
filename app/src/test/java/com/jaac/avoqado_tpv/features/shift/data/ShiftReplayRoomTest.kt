@@ -419,6 +419,128 @@ class ShiftReplayRoomTest {
         assertThat(db.localShiftSessionDao().leer(venue, b.localSessionId)!!.openingStatus).isEqualTo("PENDING")
     }
 
+    // hz:1c2e2347:D6: WorkManager detiene la pasada a media petición (el internet se cae con el WiFi «conectado»). Antes la caja
+    // quedaba apartada 2 min, la pasada de reconexión se la saltaba y el cierre esperaba el periódico de 15 min con la red ya buena.
+    @Test fun `D6 cierre detenido a media pasada suelta la caja y la siguiente pasada lo sube sin esperar`() = runTest {
+        val a = local()
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        val pending = repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        val reached = CompletableDeferred<Unit>()
+        coEvery { api.closeShift(venue, remote, any()) } coAnswers { reached.complete(Unit); awaitCancellation() }
+        val pasada = async(Dispatchers.Default) { repo.sincronizarCierresLocales(venue) }
+        reached.await()
+        pasada.cancelAndJoin()
+        val suelta = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(suelta.claimToken).isNull()
+        assertThat(suelta.closeStatus).isEqualTo("PENDING")
+        assertThat(suelta.countedCash).isEqualTo("61.25")
+        assertThat(suelta.closeWireRequestJson).isNotNull()
+        assertThat(suelta.closeRequestJson).isEqualTo(pending.closeRequestJson) // el contrato (y el PIN del gerente, si lo hay) intacto
+        // Vuelve la red: la pasada de reconexión consulta su operación (pudo llegar) y, si no llegó, la reenvía con la MISMA llave.
+        coEvery { api.getShiftOperation(venue, pending.closeOperationId!!, any()) } returns Response.error(404, "missing".toResponseBody())
+        coEvery { api.closeShift(venue, remote, any()) } returns Response.success(ShiftResponse(true,
+            remote(local = a.localSessionId).copy(status = "CLOSED"), operation = closed(pending).copy(closedAtLocal = pending.closedAtLocal)))
+        assertThat(repo.sincronizarCierresLocales(venue)).isEqualTo(1)
+        val subida = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(subida.closeStatus).isEqualTo("CONFIRMED")
+        assertThat(subida.countedCash).isEqualTo("61.25")
+        coVerify(exactly = 2) { api.closeShift(venue, remote, match { it.operationId == pending.closeOperationId }) }
+    }
+
+    // Codex r1 #2: el error de red llega primero y WorkManager detiene la pasada mientras se suelta la caja (medido en la PAX: 2 ms
+    // entre uno y otro). La escritura que la suelta no debe cortarse a la mitad.
+    @Test fun `D6 error de red y detencion al mismo tiempo sueltan el cierre`() = runTest {
+        val a = local()
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        lateinit var pasada: Deferred<Int>
+        coEvery { api.closeShift(venue, remote, any()) } coAnswers {
+            pasada.cancel(); throw IOException("Software caused connection abort")
+        }
+        pasada = async(Dispatchers.Default, start = CoroutineStart.LAZY) { repo.sincronizarCierresLocales(venue) }
+        assertThat(runCatching { pasada.await() }.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        coVerify(exactly = 1) { api.closeShift(venue, remote, any()) }
+        val cierre = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(cierre.claimToken).isNull()
+        assertThat(cierre.closeStatus).isEqualTo("PENDING")
+    }
+
+    @Test fun `D6 error de red y detencion al mismo tiempo sueltan la apertura`() = runTest {
+        val b = local()
+        lateinit var pasada: Deferred<Int>
+        coEvery { api.openShift(venue, any()) } coAnswers {
+            pasada.cancel(); throw IOException("Software caused connection abort")
+        }
+        pasada = async(Dispatchers.Default, start = CoroutineStart.LAZY) { repo.sincronizarAperturasLocales(venue) }
+        assertThat(runCatching { pasada.await() }.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        coVerify(exactly = 1) { api.openShift(venue, any()) }
+        val apertura = db.localShiftSessionDao().leer(venue, b.localSessionId)!!
+        assertThat(apertura.claimToken).isNull()
+        assertThat(apertura.openingStatus).isEqualTo("PENDING")
+    }
+
+    @Test fun `D6 apertura detenida a media pasada suelta la caja y la siguiente pasada la sube sin esperar`() = runTest {
+        val a = local()
+        val reached = CompletableDeferred<Unit>()
+        coEvery { api.openShift(venue, any()) } coAnswers { reached.complete(Unit); awaitCancellation() }
+        val pasada = async(Dispatchers.Default) { repo.sincronizarAperturasLocales(venue) }
+        reached.await()
+        pasada.cancelAndJoin()
+        val suelta = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(suelta.claimToken).isNull()
+        assertThat(suelta.openingStatus).isEqualTo("PENDING")
+        coEvery { api.openShift(venue, any()) } returns Response.success(ShiftResponse(true, remote(local = a.localSessionId)))
+        assertThat(repo.sincronizarAperturasLocales(venue)).isEqualTo(1)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.serverShiftId).isEqualTo(remote)
+    }
+
+    // hz:1c2e2347:D6 (Codex r2 #1; founder 20-dic): un corte corto que el aviso de conexión no alcanza a declarar no trae la pasada de
+    // reconexión. La caja que falla SIN respuesta lo anota y la siguiente respuesta del SERVIDOR a ese aviso pide otra pasada; con una
+    // respuesta del SERVIDOR (500, 503) no, para no apurar a las ventas que gastan intento con cada pasada.
+    @Test fun `D6 apertura y cierre sin respuesta lo anotan para el aviso de conexion y con respuesta no`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val a = local()
+        coEvery { api.openShift(venue, any()) } throws IOException("timeout")
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+        coEvery { api.openShift(venue, any()) } returns Response.error(500, "boom".toResponseBody())
+        repo.sincronizarAperturasLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        coEvery { api.closeShift(venue, remote, any()) } throws IOException("timeout")
+        repo.sincronizarCierresLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.closeStatus).isEqualTo("PENDING")
+        coEvery { api.getShiftOperation(venue, any(), any()) } returns Response.error(503, "ocupado".toResponseBody())
+        repo.sincronizarCierresLocales(venue)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.countedCash).isEqualTo("61.25")
+    }
+
+    @Test fun `D6 r4 la caja se anota hasta que ya esta suelta`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        local()
+        coEvery { api.openShift(venue, any()) } throws IOException("unexpected end of stream")
+        val apartadaAlAnotar = mutableListOf<Boolean>()
+        mockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
+        try {
+            every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta() } answers {
+                db.openHelper.readableDatabase.query("SELECT claim_token FROM local_shift_sessions").use {
+                    it.moveToFirst(); apartadaAlAnotar += !it.isNull(0)
+                }
+                callOriginal()
+            }
+            repo.sincronizarAperturasLocales(venue)
+        } finally {
+            unmockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
+        }
+        // Codex r4 #4: si el aviso de conexión toma la marca con la caja todavía apartada, su pasada no la ve.
+        assertThat(apartadaAlAnotar).containsExactly(false)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+    }
+
     @Test fun `ADOPTED conserva los dos fondos y el cierre en REVIEW sin enviarlo a caja ajena`() = runTest {
         val a = local()
         repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()

@@ -332,7 +332,7 @@ internal class LectorPax(
         var vigia: Vigia? = null
     }
 
-    /** El plazo de UNA llamada a la PAX, bajo [candado]. */
+    /** El plazo de UNA llamada del hilo del lector (a la PAX, o la consulta de la red), bajo [candado]. */
     private class Vigia {
         var tarea: ScheduledFuture<*>? = null
 
@@ -340,7 +340,7 @@ internal class LectorPax(
         var vez: Any? = null
     }
 
-    /** Una llamada a la PAX regresó con el lector ya colgado: el guion no sigue, sólo cierra. */
+    /** Una llamada del lector regresó con él ya colgado: el guion no sigue, sólo cierra. */
     private class RegresoTarde : RuntimeException()
 
     private val candado = Any()
@@ -682,9 +682,10 @@ internal class LectorPax(
     }
 
     /**
-     * Algo de la PAX no regresó en su plazo, o el hilo del lector lanzó algo que nadie previó. Sella al turno de esa llamada y al dueño,
-     * que puede ser otro (el folio se soltó, o ya cerró y se consultaba su ranura): quien espera en su `reservar` recibe `false`, y en su
-     * `leer`, `Colgada`, salvo que ya se haya entregado. La evidencia queda sin capturar. No llama a la PAX.
+     * Una llamada (a la PAX, o la consulta de la red) no regresó en su plazo, o el hilo del lector lanzó algo que nadie previó.
+     * Sella al turno de esa llamada y al dueño, que puede ser otro (el folio se soltó, o ya cerró y se consultaba su ranura):
+     * quien espera en su `reservar` recibe `false`, y en su `leer`, `Colgada`, salvo que ya se haya entregado. La evidencia queda
+     * sin capturar. No llama a la PAX.
      */
     private fun colgar(t: Turno?, vencido: () -> Boolean = { true }) {
         val sellados = synchronized(candado) {

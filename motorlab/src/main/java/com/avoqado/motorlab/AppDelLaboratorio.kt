@@ -36,6 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
 import kotlin.concurrent.thread
@@ -60,6 +61,9 @@ class AppDelLaboratorio : Application() {
 
     /** La serie medida al arrancar (bloque P0): «midiendo…» hasta que su hilo termina. */
     @Volatile private var serie: String = "Serie del aparato: midiendo…"
+
+    /** La red como la contestó Android la última vez: se lee fuera del hilo de la pantalla. */
+    @Volatile private var ultimaRed = "sin leer"
     private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -82,6 +86,7 @@ class AppDelLaboratorio : Application() {
         }
         respondedor = RespondedorLocal(ahora = SystemClock::elapsedRealtime) // el reloj de las notas de los folios
         red = RedDelLaboratorio(this)
+        alcance.launch { while (true) { ultimaRed = if (red.hayRed()) "sí" else "no"; delay(1_000) } }
         val pax = PaxDeLaTerminal(this)
         val relojes = relojesDelLaboratorio(noBackupFilesDir)
         vigiaCorto = relojes != RelojesDelLector()
@@ -119,13 +124,14 @@ class AppDelLaboratorio : Application() {
      * debajo, la serie medida al arrancar y lo del lector ([textoDelLector]).
      */
     internal fun cabecera(): String =
-        "Proceso ${Process.myPid()} · red: ${if (red.hayRed()) "sí" else "no"} · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
+        "Proceso ${Process.myPid()} · red: $ultimaRed · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
             (if (respondedor.mudo) " (mudo)" else "") + (respondedor.retencion()?.let { " · $it" } ?: "") + "\n" + serie + "\n" +
             textoDelLector(lector.aviso.value, lector.soloAntena.value != null, lector.colgado(), vigiaCorto)
 }
 
 /**
- * El vigía corto: con el archivo `no_backup/vigia-corto` al arrancar, TODA llamada a la PAX que pase de 300 ms deja el lector colgado.
+ * El vigía corto: con el archivo `no_backup/vigia-corto` al arrancar, TODA llamada del lector que pase de 300 ms (a la PAX, o la consulta
+ * de la red) lo deja colgado.
  * Para ver en el aparato un lector colgado sin esperar 20 s. Como `compuertas`, sólo vive en `:motorlab`.
  */
 internal fun relojesDelLaboratorio(carpeta: File): RelojesDelLector =
@@ -182,7 +188,7 @@ internal suspend fun leerEnSecoConChip(
     }
 }
 
-private const val NO_REGRESO = "una llamada a la PAX no regresó; cierra y abre la app"
+private const val NO_REGRESO = "una llamada del lector no regresó; cierra y abre la app"
 
 private fun respuestaDeLaSeca(cierre: ModoDeCierre): RespuestaDelBanco = when (cierre) {
     ModoDeCierre.BANCO_NO_CONTESTO -> RespuestaDelBanco.SinRespuesta

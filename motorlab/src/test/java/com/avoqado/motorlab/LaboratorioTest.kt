@@ -257,7 +257,7 @@ class LaboratorioTest {
         val nunca = CountDownLatch(1)
         fun cuelga() { nunca.await() }
         try {
-            val noRegreso = "una llamada a la PAX no regresó; cierra y abre la app"
+            val noRegreso = "una llamada del lector no regresó; cierra y abre la app"
             val casos = listOf<Triple<String, PaxDeMentira.() -> Unit, String>>(
                 Triple("reserva", { alIniciar = ::cuelga }, "Colgado al reservar: $noRegreso"),
                 Triple("lectura", { lecturaDelChip = { cuelga(); kernel } }, "Resultado: Colgada: $noRegreso"),

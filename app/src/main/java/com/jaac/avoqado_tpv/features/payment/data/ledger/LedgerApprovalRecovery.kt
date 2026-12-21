@@ -284,7 +284,7 @@ class LedgerApprovalRecovery(
                 libreta.soltarRegistro(folio)
                 return Desenlace(null)
             }
-            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4)
+            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada)
             val resultado = fast.recordPayment(context, tarjeta, f.autorizacion.orEmpty(), folio.valor)
             val recibo = resultado.getOrNull()
             if (recibo == null) {

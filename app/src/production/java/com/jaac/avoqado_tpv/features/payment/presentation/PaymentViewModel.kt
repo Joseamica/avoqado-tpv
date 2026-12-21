@@ -5057,7 +5057,9 @@ class PaymentViewModel @Inject constructor(
         // Ronda 1 (D): «Cancelar» o la flecha con el corte limpio (el motor contestó CORTADO y el final dice que nada llegó al banco)
         // van a donde van hoy, sin pantalla de error. Si la venta ya había salido al banco, el final real del motor.
         val corte = corteDeLaCajera?.takeIf { it.folio == folio }
-        if (corte != null && (final == FinalDelMotor.NoSeCobro || final == FinalDelMotor.NoSePudo(antesDelBanco = true)) &&
+        if (corte != null &&
+            (final == FinalDelMotor.NoSeCobro || final is FinalDelMotor.NoSeCobroPor ||
+                final == FinalDelMotor.NoSePudo(antesDelBanco = true)) &&
             withTimeoutOrNull(ESPERA_DEL_CORTE_MS) { corte.resultado.await() } == ResultadoDelCorte.CORTADO
         ) {
             authorizationUnresolved = false
@@ -5087,7 +5089,7 @@ class PaymentViewModel @Inject constructor(
                     autorizacion = datos.autorizacion,
                     referencia = datos.referencia,
                     saleData = null,
-                    entryMode = CardEntryMode.CONTACTLESS,
+                    entryMode = datos.tarjeta.entryMode,
                     operacion = datos.operacion,
                     aprobadoDelMotor = datos,
                 )
@@ -5096,7 +5098,7 @@ class PaymentViewModel @Inject constructor(
                 negativeOutcomeEvidence = "PROCESSOR_DECLINED"
                 pintarAutorizacionFallida(blumonDeclineMessage(authorization = null, description = final.leyenda, isRefund = false))
             }
-            FinalDelMotor.NoSeCobro -> {
+            FinalDelMotor.NoSeCobro, is FinalDelMotor.NoSeCobroPor -> {
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"
                 _state.value = PaymentState.Error(message = checkNotNull(mensajeDelFinal(final)), context = createPaymentContext())
             }
@@ -5146,7 +5148,8 @@ class PaymentViewModel @Inject constructor(
             agendarPasada = ::agendarPasadaDeAprobados,
             relojMonotonico = { monotonicClockMs() },
             trabajoVivo = { venta.motor.trabajaEn(venta.solicitud.id) },
-            cortar = { venta.motor.cortar(venta.solicitud) },
+            cortar = { venta.cobro.cortarFolio(venta.solicitud) },
+            limite = { venta.motor.limiteDelFolio(venta.solicitud.id) },
         )
     }
 

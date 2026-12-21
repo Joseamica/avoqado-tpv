@@ -1,0 +1,52 @@
+package com.jaac.avoqado_tpv.features.cobropropio
+
+import com.avoqado.motorlab.AvisoDelLector
+
+/** Bloque 2: lo que dice la pantalla cuando se cobra insertando la tarjeta. */
+internal object TextosDelChip {
+    const val TECLEA_TU_NIP = "Teclea tu NIP en la terminal"
+
+    /** El segundo aviso y los que sigan: el lector no sabe si el NIP estuvo mal o si se tocó «Enter» sin teclearlo. */
+    const val VUELVE_A_TECLEAR_TU_NIP = "Vuelve a teclear tu NIP"
+    const val NO_RETIRES_LA_TARJETA = "No retires la tarjeta"
+
+    /** La ranura no quedó lista: esta venta sólo se puede cobrar acercando la tarjeta. */
+    const val ESPERA_SOLO_ANTENA = "Acerca la tarjeta"
+    const val RETIRA_LA_TARJETA = "Retira la tarjeta"
+    const val RETIRA_LA_ANTERIOR = "Retira la tarjeta anterior. Para insertar, vuelve a cobrar"
+
+    const val NO_SE_TECLEO_EL_NIP = "No se cobró: no se tecleó el NIP"
+    const val NIP_INCORRECTO = "No se cobró: NIP incorrecto"
+    const val SE_RETIRO_LA_TARJETA = "No se cobró: se retiró la tarjeta"
+    const val ACERCA_LA_TARJETA = "No se cobró: acerca la tarjeta"
+    const val NECESITA_REINICIARSE = "No se cobró: la terminal necesita reiniciarse"
+    const val REINICIAR = "Reiniciar"
+}
+
+internal fun textoDeLaCausa(c: CausaDelNoSeCobro): String = when (c) {
+    CausaDelNoSeCobro.NIP_NO_TECLEADO -> TextosDelChip.NO_SE_TECLEO_EL_NIP
+    CausaDelNoSeCobro.NIP_INCORRECTO -> TextosDelChip.NIP_INCORRECTO
+    CausaDelNoSeCobro.TARJETA_RETIRADA -> TextosDelChip.SE_RETIRO_LA_TARJETA
+    CausaDelNoSeCobro.ACERCA_LA_TARJETA -> TextosDelChip.ACERCA_LA_TARJETA
+    CausaDelNoSeCobro.REINICIAR -> TextosDelChip.NECESITA_REINICIARSE
+}
+
+/** Lo que pide el lector a media venta: lo que manda, en grande, y abajo el paso que sigue. */
+internal data class Franja(val grande: String, val chica: String? = null)
+
+/** `null` = el lector no pide nada y no hay franja. */
+internal fun textoDeLaFranja(aviso: AvisoDelLector): Franja? = when (aviso) {
+    is AvisoDelLector.PideNip ->
+        Franja(TextosDelChip.NO_RETIRES_LA_TARJETA, if (aviso.n >= 2) TextosDelChip.VUELVE_A_TECLEAR_TU_NIP else TextosDelChip.TECLEA_TU_NIP)
+    is AvisoDelLector.NoRetiresLaTarjeta -> Franja(TextosDelChip.NO_RETIRES_LA_TARJETA)
+    is AvisoDelLector.RetiraLaTarjeta -> Franja(TextosDelChip.RETIRA_LA_TARJETA)
+    is AvisoDelLector.RetiraLaAnterior -> Franja(TextosDelChip.RETIRA_LA_ANTERIOR)
+    AvisoDelLector.Nada -> null
+}
+
+/** El texto de la espera de la tarjeta. El reembolso va por el SDK de siempre: su texto no cambia. */
+internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean): String = when {
+    isRefund -> "Acerca o inserta la tarjeta para reembolso"
+    soloAntena -> TextosDelChip.ESPERA_SOLO_ANTENA
+    else -> "Acerca o inserta la tarjeta"
+}

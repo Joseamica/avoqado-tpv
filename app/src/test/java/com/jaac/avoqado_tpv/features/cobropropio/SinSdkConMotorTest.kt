@@ -503,7 +503,7 @@ class SinSdkConMotorTest {
                 }
                 var relojDeLaSalida: RelojDelCobro? = null
                 var flujoTerminado: Boolean? = null
-                coEvery { salidaPorLaFilaDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+                coEvery { salidaPorLaFilaDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
                     relojDeLaSalida = secondArg()
                     flujoTerminado = thirdArg()
                     FinalDelMotor.NoSePudo(antesDelBanco = false)
@@ -533,7 +533,7 @@ class SinSdkConMotorTest {
         try {
             conArmado {
                 coEvery { cobro.cobrar(any(), any(), any()) } throws IllegalStateException("prueba")
-                coEvery { salidaPorLaFilaDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+                coEvery { salidaPorLaFilaDelMotor(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
                     FinalDelMotor.NoSePudo(antesDelBanco = false)
                 metodoDePago()
                 vm.startPayment("100.00")
@@ -618,6 +618,34 @@ class SinSdkConMotorTest {
 
             assertEquals(TextosNoSeCobro.TITULO, esperarError().message)
             coVerify(exactly = 1) { cobro.cortar() }
+            verify { delSdk wasNot Called }
+        }
+    }
+
+    /** Bloque 2 · T20: `NoSeCobroPor` sale por donde sale `NoSeCobro`: con su texto y, si la cajera lo cortó limpio, a donde va hoy. */
+    @Test fun `p un no se cobro con su causa pinta su texto, y con el corte limpio cancela como hoy`() {
+        assumeElMotorSeOfrece()
+        val final = FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.NIP_NO_TECLEADO)
+        conArmado {
+            coEvery { cobro.cobrar(any(), any(), any()) } returns final
+            metodoDePago()
+            vm.startPayment("100.00")
+
+            val error = esperarError()
+            assertEquals("No se cobró: no se tecleó el NIP", error.message)
+            assertTrue(error.canRetry)
+            verify { delSdk wasNot Called }
+        }
+        conArmado {
+            cobroQueEsperaElCorte(final = final)
+            metodoDePago()
+            vm.startPayment("100.00")
+            esperar("pide tarjeta") { vm.state.value is PaymentState.DetectingCard }
+
+            vm.cancelPayment()
+
+            esperar("cancelado") { vm.state.value is PaymentState.Cancelled }
+            assertNull(folio())
             verify { delSdk wasNot Called }
         }
     }

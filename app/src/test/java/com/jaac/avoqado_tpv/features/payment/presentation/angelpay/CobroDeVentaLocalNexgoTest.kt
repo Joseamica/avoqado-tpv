@@ -107,7 +107,6 @@ class CobroDeVentaLocalNexgoTest {
         every { TerminalConfig.serialNumber } returns "N86-QA"
         mockkObject(PaymentSyncScheduler)
         every { PaymentSyncScheduler.runNow(any()) } just runs
-        every { PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) } just runs
         mockkObject(AngelPaySDK)
         every { AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
         sdk = mockk()
@@ -190,9 +189,6 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(fila()).isNotNull()
         coVerifyOrder { dao.insert(any()); api.crearOrden(any(), any()) }
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
-        // hz:1c2e2347:D6 (Codex r4 #5): ya suelta, la pasada va DETRÁS de la que corra (con KEEP se perdía).
-        io.mockk.verify(exactly = 1) { PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) }
-        io.mockk.verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
     }
 
     @Test fun `sin red devuelve exito de efectivo con renglones extras y aviso`() = runTest {
@@ -223,7 +219,7 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(fila()!!.retryCount).isEqualTo(0) // sin intento no se suma intento
         coVerify(exactly = 0) { api.crearOrden(any(), any()) }
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
-        io.mockk.verify(exactly = 1) { PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) } // D6, Codex r5 #2; la cola la manda al volver
+        io.mockk.verify(exactly = 1) { PaymentSyncScheduler.runNow(any()) } // la cola la manda al volver
     }
 
     @Test fun `dos toques guardan y suben una sola fila`() = runTest {

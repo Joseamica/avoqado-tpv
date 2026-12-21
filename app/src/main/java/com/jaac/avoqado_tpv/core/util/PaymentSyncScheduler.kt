@@ -129,11 +129,12 @@ object PaymentSyncScheduler {
     }
 
     /**
-     * hz:1c2e2347:D6 (Codex r2 #1; founder 20-dic: «que los huecos sean extremadamente raros»): una subida de la cola (caja o venta)
-     * que falla SIN respuesta en un corte más corto de lo que tarda el aviso de conexión en declararlo no traía la pasada de
-     * reconexión, y esperaba la siguiente venta o el periódico de 15 min. Se anota aquí, en memoria, y la siguiente respuesta del
-     * SERVIDOR al aviso de conexión (cada 30 s) pide otra pasada: sube sola en ~30 s, como Square (26–44 s la venta, ~1 min el
-     * cierre de caja, visto). Una respuesta del SERVIDOR (500, 503…) no se anota: esa venta gasta intento con cada pasada.
+     * hz:1c2e2347:D6 (Codex r2 #1; founder 20-dic: «que los huecos sean extremadamente raros»): una apertura o un cierre de caja, o
+     * el efectivo de Mesas que aparta el cierre, que falla SIN respuesta en un corte más corto de lo que tarda el aviso de conexión en
+     * declararlo, esperaba la siguiente venta o el periódico de 15 min («Cierre pendiente» con el internet ya de vuelta). Se anota aquí,
+     * en memoria, y la siguiente respuesta del SERVIDOR al aviso de conexión (cada 30 s) pide una pasada SÓLO DE CAJA: sube sola en
+     * ~30 s, como Square (~1 min el cierre de caja hecho sin red, visto). La cola de VENTAS no entra (Codex r3–r7 y Astra r6: cada
+     * pasada de más le gastaba intentos a otra venta); su reintento por corte va con su propia cita por venta, hz:ee73fffa:D1.
      */
     private val subidaSinRespuesta = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -141,7 +142,7 @@ object PaymentSyncScheduler {
 
     /**
      * ¿La subida se cortó sin que el SERVIDOR contestara? Cualquier `IOException` (también «unexpected end of stream», Codex r4
-     * #1); un 5xx (`BackendHttpException`) no, y la venta que espera la apertura de su caja tampoco (no es la red).
+     * #1); un 5xx (`BackendHttpException`) no, y la caja que espera su apertura tampoco (no es la red).
      */
     fun seCorto(error: Throwable?): Boolean =
         error is java.io.IOException && error !is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
@@ -154,36 +155,18 @@ object PaymentSyncScheduler {
     /** true (y la borra) si una subida falló sin respuesta desde la última vez. */
     internal fun tomarSubidaSinRespuesta(): Boolean = subidaSinRespuesta.getAndSet(false)
 
-    /** El SERVIDOR contestó al aviso de conexión: si una subida quedó sin respuesta, UNA pasada detrás de la que corra. */
+    /** Marca de la pasada sólo de caja: aperturas, efectivo de Mesas y cierres; nunca reclama ventas ni devoluciones. */
+    const val SOLO_CAJA = "solo_caja"
+
+    /** El SERVIDOR contestó al aviso de conexión: si una caja quedó sin respuesta, UNA pasada sólo de caja detrás de la que corra. */
     fun alResponderElServidor(context: Context) {
         if (!tomarSubidaSinRespuesta()) return
         try {
-            encolarPasada(context, androidx.work.Data.Builder().putBoolean(PASADA_DE_RECUPERACION, true).build())
+            encolarPasada(context, androidx.work.Data.Builder().putBoolean(SOLO_CAJA, true).build())
         } catch (e: Exception) {
             anotarSubidaSinRespuesta() // Codex r4 #6: si WorkManager no la guardó, el siguiente latido lo vuelve a pedir.
             throw e
         }
-    }
-
-    /** Marca de la pasada que pide el aviso de conexión tras un corte: no cuenta intentos (hz:1c2e2347:D6, Astra r6). */
-    const val PASADA_DE_RECUPERACION = "pasada_de_recuperacion"
-
-    /** Marca de la pasada que pidió una venta nueva: sale sin trabajar si otra ya la tomó (hz:1c2e2347:D6, Codex r6 #1). */
-    const val SOLO_SI_HAY_VENTA_NUEVA = "solo_si_hay_venta_nueva"
-
-    /** Empieza en true: la primera pasada de cada proceso trabaja aunque el aviso se haya perdido al morir la app. */
-    private val ventaNueva = java.util.concurrent.atomic.AtomicBoolean(true)
-
-    /** La toma cada pasada antes de reclamar su tanda. */
-    internal fun tomarVentaNueva(): Boolean = ventaNueva.getAndSet(false)
-
-    /**
-     * La pantalla dejó una venta en la cola: pasada detrás de la que corra (KEEP la perdía, Codex r5 #2), pero las que se
-     * encadenen sin venta nueva desde la última que empezó salen sin trabajar (nueve ventas sin red ≠ nueve pasadas, Codex r6 #1).
-     */
-    fun pedirPasadaPorVentaNueva(context: Context) {
-        ventaNueva.set(true)
-        encolarPasada(context, androidx.work.Data.Builder().putBoolean(SOLO_SI_HAY_VENTA_NUEVA, true).build())
     }
 
     /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */

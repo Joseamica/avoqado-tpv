@@ -42,8 +42,6 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         val sinRespuesta: Boolean,
         /** D2 (hz:0bf412ef:D2): el último fallo fue un 401; la cola decide si fue porque cambió la sesión. */
         val rechazoDeSesion: Boolean = false,
-        /** hz:1c2e2347:D6: el error del último intento, para que quien suelta la fila sepa si fue un corte. */
-        val error: Throwable? = null,
     )
 
     /** No cierra/suelta el claim: la pantalla y el worker conservan esa responsabilidad. Nunca registra por /fast. */
@@ -53,18 +51,12 @@ class SubirVentaGuardadaUseCase @Inject constructor(
     suspend fun subir(fila: QueuedPayment): Subida {
         var sinRespuesta = false
         var rechazoDeSesion = false
-        var error: Exception? = null
-        val desenlace = subirConPista(fila, alRechazarLaSesion = { rechazoDeSesion = true }, alFallar = { error = it }) { sinRespuesta = true }
+        val desenlace = subirConPista(fila, alRechazarLaSesion = { rechazoDeSesion = true }) { sinRespuesta = true }
         val retryable = desenlace is SyncOutcome.Retryable
-        return Subida(desenlace, sinRespuesta && retryable, rechazoDeSesion && retryable, error.takeIf { retryable })
+        return Subida(desenlace, sinRespuesta && retryable, rechazoDeSesion && retryable)
     }
 
-    private suspend fun subirConPista(
-        fila: QueuedPayment,
-        alRechazarLaSesion: () -> Unit = {},
-        alFallar: (Exception) -> Unit = {},
-        alNoContestar: () -> Unit,
-    ): SyncOutcome {
+    private suspend fun subirConPista(fila: QueuedPayment, alRechazarLaSesion: () -> Unit = {}, alNoContestar: () -> Unit): SyncOutcome {
         val token = fila.claimToken?.takeIf { it.isNotBlank() } ?: return SyncOutcome.Retryable
         try {
             val guardada = dao.findByReference(fila.referenceNumber, fila.venueId)
@@ -151,7 +143,6 @@ class SubirVentaGuardadaUseCase @Inject constructor(
         } catch (e: ArithmeticException) {
             return SyncOutcome.Permanent("El importe guardado no se puede expresar en centavos")
         } catch (e: Exception) {
-            alFallar(e)
             if (nadieContesto(e)) alNoContestar()
             if (e is BackendHttpException && e.statusCode == 401) alRechazarLaSesion()
             return classifySyncFailure(e)

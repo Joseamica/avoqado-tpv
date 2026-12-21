@@ -319,7 +319,6 @@ class PaymentViewModelTest {
         coEvery { mockRefundQueueRepository.enqueue(any()) } returns Result.success(Unit)
         mockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
         every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(any()) } just runs
-        every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) } just runs
     }
 
     @After
@@ -2828,9 +2827,7 @@ class PaymentViewModelTest {
                 orderIdForFlow = null
             )
 
-            // hz:1c2e2347:D6 (Codex r5 #2): detrás de la pasada que corra; con KEEP se perdía si ya había reclamado su tanda.
-            verify(exactly = 1) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) }
-            verify(exactly = 0) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(any()) }
+            verify(exactly = 1) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(any()) }
         } finally {
             viewModel.viewModelScope.cancel()
         }
@@ -2857,7 +2854,6 @@ class PaymentViewModelTest {
             )
 
             verify(exactly = 0) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(any()) }
-            verify(exactly = 0) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) }
         } finally {
             viewModel.viewModelScope.cancel()
         }
@@ -2881,7 +2877,7 @@ class PaymentViewModelTest {
             viewModel.processCashPayment("100.00")
 
             coVerify(timeout = 2000) { mockPaymentQueueRepository.enqueue(any()) }
-            verify(timeout = 2000, exactly = 1) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.pedirPasadaPorVentaNueva(any()) } // D6, Codex r5 #2
+            verify(timeout = 2000, exactly = 1) { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(any()) }
         } finally {
             viewModel.viewModelScope.cancel()
         }

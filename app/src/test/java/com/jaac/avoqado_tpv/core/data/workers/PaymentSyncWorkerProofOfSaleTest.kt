@@ -55,6 +55,22 @@ class PaymentSyncWorkerProofOfSaleTest {
         }
     }
 
+    // hz:1c2e2347:D6 (Codex r3–r7 y Astra r6): la pasada que pide el aviso de conexión tras un corte de caja manda aperturas, el
+    // efectivo de Mesas y cierres, y nunca reclama ventas ni devoluciones: no le cuenta un intento a ninguna.
+    @Test fun `D6 la pasada solo de caja manda aperturas y cierres y nunca reclama ventas ni devoluciones`() = runTest {
+        val soloCaja = androidx.work.Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_CAJA, true).build()
+
+        assertThat(buildWorker(soloCaja).doWork()).isEqualTo(ListenableWorker.Result.success())
+
+        coVerifyOrder {
+            shifts.sincronizarAperturasLocales(any())
+            shifts.sincronizarCierresLocales(any())
+        }
+        io.mockk.coVerify(exactly = 0) { payments.claimBatch(any()) }
+        io.mockk.coVerify(exactly = 0) { refunds.claimBatch(any()) }
+        io.mockk.coVerify(exactly = 0) { proofs.drain(any()) }
+    }
+
     @Test fun `si la cola de fotos revienta el worker no se cae`() = runTest {
         coEvery { proofs.drain(any()) } throws IllegalStateException("db cerrada")
 
@@ -77,8 +93,9 @@ class PaymentSyncWorkerProofOfSaleTest {
         }
     }
 
-    private fun buildWorker(): PaymentSyncWorker =
+    private fun buildWorker(inputData: androidx.work.Data = androidx.work.Data.EMPTY): PaymentSyncWorker =
         TestListenableWorkerBuilder<PaymentSyncWorker>(mockk<Context>(relaxed = true))
+            .setInputData(inputData)
             .setWorkerFactory(object : WorkerFactory() {
                 override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
                     PaymentSyncWorker(

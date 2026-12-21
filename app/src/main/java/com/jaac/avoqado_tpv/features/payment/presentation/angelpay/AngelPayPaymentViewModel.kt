@@ -1064,7 +1064,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                 ),
             )
             // Best-effort immediate kick — the 15-min periodic worker is the guarantee.
-            runCatching { PaymentSyncScheduler.pedirPasadaPorVentaNueva(appContext) } // hz:1c2e2347:D6 (Codex r5 #2 y r6 #1): detrás de la que corra
+            runCatching { PaymentSyncScheduler.runNow(appContext) }
             // 🟢 F-1 fix (spec §4.2): money moved AND it's safely queued — this is a
             // SUCCESS with a caveat, not an Error. Was AngelPayPaymentState.Error before;
             // the cashier saw a red screen on a charge that had already succeeded and
@@ -2925,14 +2925,13 @@ class AngelPayPaymentViewModel @Inject constructor(
             when (resultado) {
                 null -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount, "Sin conexión con el servidor: se manda sola al volver")
-                    runCatching { PaymentSyncScheduler.pedirPasadaPorVentaNueva(appContext) } // hz:1c2e2347:D6 (Codex r5 #2 y r6 #1): detrás de la que corra
+                    runCatching { PaymentSyncScheduler.runNow(appContext) }
                 }
                 SyncOutcome.Synced -> paymentQueueRepository.markSynced(fila.id, token)
                 is SyncOutcome.Permanent -> paymentQueueRepository.markPermanentlyFailed(fila.id, token, resultado.reason)
                 SyncOutcome.Retryable -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount + 1, "Pendiente de sincronizar con el servidor")
-                    // hz:1c2e2347:D6 (Codex r4 #5): detrás de la pasada que corra; con KEEP se perdía si ya había reclamado su tanda.
-                    runCatching { PaymentSyncScheduler.pedirPasadaPorVentaNueva(appContext) } // hz:1c2e2347:D6 (Codex r6 #1)
+                    runCatching { PaymentSyncScheduler.runNow(appContext) }
                 }
             }
             fila = pendingPaymentDao.findByReference(fila.referenceNumber, fila.venueId)

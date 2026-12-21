@@ -72,6 +72,25 @@ class CompuertaDelLaboratorioTest {
         assertEquals(listOf("COMPUERTA anotar-DESPUES_DEL_COMMIT", "duerme 10000"), pasos)
     }
 
+    @Test fun `con el nombre de una compuerta en el archivo solo se detiene en esa`() {
+        val archivo = File(carpeta.root, "compuertas")
+        val pasos = mutableListOf<String>()
+        val compuerta = compuertaDelLaboratorio(bandera = { detieneEn(archivo, it) }, escribir = { pasos += it }, dormir = {})
+        fun escrituras() {
+            pasos.clear()
+            for (op in listOf("reservarContador", "marcarEnviado")) for (cuando in Compuerta.entries) compuerta(cuando, op)
+        }
+
+        escrituras()
+        assertEquals("sin el archivo", emptyList<String>(), pasos)
+        archivo.writeText("marcarEnviado-ANTES_DE_ABRIR\n") // como lo deja `echo`
+        escrituras()
+        assertEquals(listOf("COMPUERTA marcarEnviado-ANTES_DE_ABRIR"), pasos)
+        archivo.writeText("")
+        escrituras()
+        assertEquals("vacío: en todas", 4, pasos.size)
+    }
+
     /** Como texto: la fábrica habla con el sandbox de Blumon y no se puede armar una venta aquí. Lo que hace cada pieza lo prueba `:cobropropio`. */
     @Test fun `s5 la fabrica del laboratorio abre el chip y pasa la forma y la respuesta perdida`() {
         val fuente = File("src/main/java/com/avoqado/motorlab/AppDelLaboratorio.kt").readText()

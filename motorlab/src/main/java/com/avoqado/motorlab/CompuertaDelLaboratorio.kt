@@ -10,15 +10,24 @@ import java.io.File
  * `:motorlab`: la app de los negocios nunca la pasa.
  */
 internal fun compuertaDelLaboratorio(
-    bandera: () -> Boolean,
+    bandera: (String) -> Boolean,
     escribir: (String) -> Unit,
     dormir: (Long) -> Unit,
 ): (Compuerta, String) -> Unit = { cuando, op ->
-    if (bandera()) {
-        escribir("COMPUERTA $op-${cuando.name}") // antes de dormir: la línea ya está cuando llega el force-stop
+    val esta = "$op-${cuando.name}"
+    if (bandera(esta)) {
+        escribir("COMPUERTA $esta") // antes de dormir: la línea ya está cuando llega el force-stop
         dormir(ESPERA_EN_LA_COMPUERTA_MS)
     }
 }
+
+/**
+ * El archivo de la [compuertaDelLaboratorio]: vacío, detiene en todas; con el nombre de una (`marcarEnviado-ANTES_DE_ABRIR`), sólo en ésa.
+ * Por chip hace falta nombrarla: las dos paradas de `reservarContador` suman 20 s y el cobro vencería (`margenDelChip`, 15 s) antes de
+ * llegar a `marcarEnviado`.
+ */
+internal fun detieneEn(archivo: File, compuerta: String): Boolean =
+    runCatching { archivo.readText().trim() }.getOrNull()?.let { it.isEmpty() || it == compuerta } ?: false
 
 private const val ESPERA_EN_LA_COMPUERTA_MS = 10_000L
 

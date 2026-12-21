@@ -99,7 +99,7 @@ class AppDelLaboratorio : Application() {
             fabrica = fabricaDelLaboratorio(
                 this, lector, red, "http://127.0.0.1:${respondedor.puerto}/",
                 compuertaDelLaboratorio(
-                    bandera = { File(noBackupFilesDir, "compuertas").exists() },
+                    bandera = { detieneEn(File(noBackupFilesDir, "compuertas"), it) },
                     escribir = { Log.i("motorlab", it) },
                     dormir = Thread::sleep,
                 ),

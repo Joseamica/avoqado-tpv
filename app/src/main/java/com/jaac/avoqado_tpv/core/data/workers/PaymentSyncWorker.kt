@@ -315,7 +315,8 @@ class PaymentSyncWorker @AssistedInject constructor(
             // 📸 Las fotos de comprobante van al final de todo (también después de los cierres de caja): cuelgan de un pago que
             // ya tiene que existir en el servidor, y una subida lenta a Firebase no debe retrasar el dinero.
             val moreProofs = !soloVentas && drainProofOfSale()
-            val quedanCajas = sessionProgress > 0 && shiftRepository?.haySesionesPorReproducir() == true
+            // También si sólo subieron ventas: el cierre que las esperaba pudo recibir un 503 y detiene a la caja siguiente (Codex r3 #1).
+            val quedanCajas = (sessionProgress > 0 || paymentProgress > 0) && shiftRepository?.haySesionesPorReproducir() == true
             if (soloVentas) {
                 // Sigue siendo sólo de ventas y caja (Codex r1 #5): las ventas que queden las pide la siguiente respuesta del SERVIDOR (30 s).
                 if (quedanCajas) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.encolarPasadaDeCaja(applicationContext)

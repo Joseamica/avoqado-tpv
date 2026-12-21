@@ -239,6 +239,17 @@ class CitaPorVentaRoomTest {
         } finally { unmockkObject(PaymentSyncScheduler) }
     }
 
+    /** Codex r3 #3: entra primero la que lleva más tiempo pudiendo subir, no la recién hecha. */
+    @Test
+    fun `P1 diez ventas nuevas no adelantan a una cuya hora ya se cumplio`() = runBlocking<Unit> {
+        guardar("A"); contesta["A"] = OCUPADO
+        pasada(); contesta.remove("A"); reloj += 30_000
+        (1..10).forEach { guardar("NUEVA$it", creada = reloj + it) }
+        reloj += 60_000
+
+        assertThat(cola.claimBatch(10).map { it.referenceNumber }).contains("A")
+    }
+
     /** Codex r2 #4: la terminal se movió de sucursal con diez ventas de caja sin subir; aquí no se pueden mandar, pero tampoco estorban. */
     @Test
     fun `P1 diez ventas que este aparato no puede mandar no ocupan la tanda una y otra vez`() = runBlocking<Unit> {
@@ -312,12 +323,12 @@ class CitaPorVentaRoomTest {
         paymentId = "pmt", receiptUrl = "", accessKey = "", amount = BigDecimal("10.00"), tipAmount = BigDecimal.ZERO, serverStatus = "COMPLETED",
     )
 
-    private suspend fun guardar(referencia: String, caja: String? = null, cita: Long = 0, sucursal: String = VENUE) = db.pendingPaymentDao().insertRow(
+    private suspend fun guardar(referencia: String, caja: String? = null, cita: Long = 0, sucursal: String = VENUE, creada: Long = inicio) = db.pendingPaymentDao().insertRow(
         PendingPaymentEntity(
             referenceNumber = referencia, venueId = sucursal, staffId = "staff-1", amount = "10.00", tip = "0.00", rating = null,
             merchantAccountId = "merchant-1", blumonSerialNumber = "SER1", maskedPan = null, cardBrand = null, entryMode = "OTHER",
             isInternational = false, authorizationNumber = "EFECTIVO", idempotencyKey = "llave-$referencia",
-            paymentProcessor = ProcessorType.BLUMON.name, createdAt = inicio, proximoIntentoEn = cita,
+            paymentProcessor = ProcessorType.BLUMON.name, createdAt = creada, proximoIntentoEn = cita,
             shiftMembership = if (caja != null) "MANAGED" else "NO_SHIFT_SYSTEM", localShiftSessionId = caja,
         ),
     )

@@ -550,7 +550,7 @@ interface PendingPaymentDao {
         WHERE id IN (
             SELECT p.id FROM pending_payments p
             WHERE $SQL_YA_PUEDE_SUBIR
-            ORDER BY p.proximo_intento_en ASC, p.created_at ASC, p.id ASC
+            ORDER BY MAX(p.proximo_intento_en, p.created_at) ASC, p.id ASC
             LIMIT :limit
         )
     """)

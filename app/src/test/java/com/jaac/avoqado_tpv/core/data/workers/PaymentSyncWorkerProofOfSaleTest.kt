@@ -29,6 +29,7 @@ class PaymentSyncWorkerProofOfSaleTest {
     private val soloVentas = androidx.work.Data.Builder().putBoolean(PaymentSyncScheduler.SOLO_VENTAS, true).build()
     private val refunds = mockk<RefundQueueRepository>(relaxed = true).also { coEvery { it.claimBatch(any()) } returns emptyList() }
     private val proofs = mockk<ProofOfSaleQueueRepository>(relaxed = true)
+    private val subir = mockk<SubirVentaGuardadaUseCase>()
     // Real con colaboradores falsos y sin tienda (no hace nada, devuelve 0): un mock relaxed truena en los argumentos por defecto.
     private val shifts = io.mockk.spyk(
         com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository(
@@ -114,6 +115,24 @@ class PaymentSyncWorkerProofOfSaleTest {
         io.mockk.coVerify(exactly = 0) { refunds.claimBatch(any()) }
     }
 
+    // Codex r3 #1: subieron las ventas de la caja A pero su cierre recibió un 503; la caja B la espera. Se pide otra, sólo de caja.
+    @Test fun `la pasada solo de ventas pide la de caja si subio una venta y quedan cajas`() = runTest {
+        mockkObject(PaymentSyncScheduler)
+        try {
+            every { PaymentSyncScheduler.encolarPasadaDeCaja(any()) } returns Unit
+            coEvery { payments.claimBatch(any()) } returns listOf(mockk(relaxed = true) { every { orderRequestJson } returns "{}" })
+            coEvery { payments.markSynced(any(), any()) } returns 1
+            coEvery { subir.subir(any()) } returns SubirVentaGuardadaUseCase.Subida(
+                com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Synced, sinRespuesta = false,
+            )
+            coEvery { shifts.haySesionesPorReproducir() } returns true
+            buildWorker(soloVentas).doWork()
+            verify(exactly = 1) { PaymentSyncScheduler.encolarPasadaDeCaja(any()) }
+        } finally {
+            unmockkObject(PaymentSyncScheduler)
+        }
+    }
+
     @Test fun `si la cola de fotos revienta el worker no se cae`() = runTest {
         coEvery { proofs.drain(any()) } throws IllegalStateException("db cerrada")
 
@@ -143,7 +162,7 @@ class PaymentSyncWorkerProofOfSaleTest {
                 override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker =
                     PaymentSyncWorker(
                         appContext, workerParameters, payments, mockk(), PaymentQueueStateManager(), refunds,
-                        mockk<PaymentAttemptLedger>(relaxed = true), mockk<SubirVentaGuardadaUseCase>(),
+                        mockk<PaymentAttemptLedger>(relaxed = true), subir,
                         tableSyncCoordinator = com.jaac.avoqado_tpv.features.shift.data.emptyTableReplayFixture(),
                         proofOfSaleQueueRepository = proofs,
                         shiftRepository = shifts,

@@ -1211,6 +1211,15 @@ class LectorChipTest {
         }
     }
 
+    /** Inyecta el reloj en quien escucha el aviso, que corre en el hilo del lector: al volver a `NoRetiresLaTarjeta`, ya leído el chip. */
+    @Test fun `l2q lo que tarda quien escucha el aviso tras leerChip cuenta en la ventana`() {
+        tarjetaAdentro()
+        val lector = lector()
+        lector.alVolverDelChip { reloj.adelantar(600) }
+        assertEquals("COMPLETA|SIN_ACREDITAR", lector.cierraCon(APROBADA))
+        assertEquals(0, pax.completadas.size)
+    }
+
     /** El buzón vence solo a los 50 ms, con la tarjeta adentro y con la ranura ya vacía. */
     @Test fun `l16 buzon que no llega en su plazo cierra con OMITIDO_POR_PLAZO sin segunda generacion`() {
         for (adentro in listOf(true, false)) {
@@ -1498,21 +1507,19 @@ class LectorChipTest {
     }
 
     /**
-     * Inyecta un aviso de NIP cuando `leerChip` ya regresó (en la hora que el guion pide justo después): no arma un vigía que ya nadie
+     * Inyecta un aviso de NIP cuando `leerChip` ya regresó (al volver a publicarse `NoRetiresLaTarjeta`): no arma un vigía que ya nadie
      * desarmaría. Con el buzón abierto más de ese plazo, el lector sigue vivo.
      */
     @Test fun `l15f un aviso de NIP con el vigia ya desarmado no lo vuelve a armar`() {
         tarjetaAdentro()
-        val tardio = AtomicReference<IEmvTransProcessListener?>(null)
+        lateinit var oyente: IEmvTransProcessListener
         val avisos = AtomicInteger()
-        pax.lecturaDelChip = { o -> tardio.set(o); PIDE_BANCO }
-        val lector = lector(sinVigilante.copy(nipMs = 300)) {
-            tardio.getAndSet(null)?.let { it.pideNip(); avisos.incrementAndGet() }
-            reloj.ahora()
-        }
+        pax.lecturaDelChip = { o -> oyente = o; o.pideNip(); PIDE_BANCO }
+        val lector = lector(holgados)
+        lector.alVolverDelChip { oyente.pideNip(); avisos.incrementAndGet() }
         assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
         lector.enElBuzon()
-        Thread.sleep(700)
+        Thread.sleep(holgados.nipMs + 500)
         assertEquals(1, avisos.get())
         assertFalse(lector.colgado())
         lector.dejar(a, APROBADA)
@@ -1641,6 +1648,22 @@ class LectorChipTest {
         lector.alDia()
         assertEquals("la de A", 1, pax.pasosConChip().count { it.startsWith("preparar") })
         assertTrue(lector.colgado())
+    }
+
+    /** Cuelga la consulta de la red, que no es de la PAX. No vence antes de su plazo; al regresar tarde, el guion sólo cierra. */
+    @Test fun `l25c una consulta de red que no regresa termina leer con Colgada a su plazo`() {
+        val sinContestar = object : Red { override fun hayRed(): Boolean { seCuelga(); return true } }
+        val lector = LectorPax(pax, sinContestar, cortos, reloj::ahora, ranuraCerradaAlArrancar = true)
+        assertTrue(lector.reservarYa(a))
+        val desde = System.nanoTime()
+        assertEquals(COLGADA, lector.leerOSigue())
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - desde) >= cortos.tramoDelKernelMs)
+        assertTrue(lector.colgado())
+        assertEquals(false, lector.reservarOSigue(b))
+        regresaTarde.countDown()
+        lector.alDia()
+        assertEquals(CHIP_ARMADO + "preparar 2550" + "chip:cerrarIcc", pax.pasosConChip())
+        lector.sigueCercado()
     }
 
     /** La parada de A tarda 1 s en regresar (menos que su plazo); B espera su turno. Nadie se cuelga. */
@@ -1807,6 +1830,22 @@ class LectorChipTest {
                 assertEquals("$caso: el candado seguía tomado", false, withTimeoutOrNull(TOPE) { deB.await() })
                 deB.cancel()
             }
+        }
+    }
+
+    /** B se suelta mientras su `reservar`, con chip y sin él, todavía espera a A. Al soltarse A, el lector queda libre para C. */
+    @Test fun `l26f soltar un folio que todavia espera al dueno anterior invalida su reserva`() {
+        for (chip in listOf(true, false)) {
+            val lector = lector()
+            assertTrue(lector.reservarYa(a, chip = false))
+            runBlocking {
+                val deB = async(start = CoroutineStart.UNDISPATCHED) { lector.reservar(b, Operacion.VENTA, IMPORTE, chip) }
+                assertEquals("chip $chip", Cierre.NO_SE_ABRIO, lector.soltar(b))
+                lector.soltar(a)
+                assertEquals("chip $chip", false, withTimeoutOrNull(TOPE) { deB.await() })
+                deB.cancel()
+            }
+            assertEquals("chip $chip: C", true, lector.reservarOSigue(AttemptId.nuevo(), chip))
         }
     }
 
@@ -2105,6 +2144,15 @@ class LectorChipTest {
             colector.cancel()
         }
         return vistos
+    }
+
+    /** Corre [gancho] en el hilo del lector cuando, ya leído un chip que pidió el NIP, se vuelve a publicar `NoRetiresLaTarjeta`. */
+    private fun LectorPax.alVolverDelChip(gancho: () -> Unit) {
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            aviso.first { it is AvisoDelLector.PideNip }
+            aviso.first { it is AvisoDelLector.NoRetiresLaTarjeta }
+            gancho()
+        }
     }
 
     /** Una antena por cada tiempo (con el chip armado y sin chip) cuyo kernel termina a esos milisegundos de empezar el sondeo. */

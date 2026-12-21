@@ -132,7 +132,10 @@ internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED
  */
 internal typealias Cierre = CierreDelLector
 
-/** Lo único que el laboratorio puede enseñar de una lectura: nunca la banda, el PAN, el criptograma ni el valor de un tag. */
+/**
+ * Lo único que el laboratorio puede enseñar de una lectura: nunca la banda, el PAN, el criptograma ni el valor de un tag. La excepción es
+ * el importe (`9F02`), que lo puso la terminal.
+ */
 internal data class Informe(
     val folio: AttemptId?,
     val causa: Causa,
@@ -606,11 +609,13 @@ internal class LectorPax(
     /**
      * DP5: el cierre de ESE folio. Apuntado sin leer: se suelta como [soltarFolio] y `NO_SE_ABRIO`. Todavía leyendo o cerrando
      * (el motor dejó de esperar su `leer`): `SIN_ACREDITAR`, y el siguiente espera a que se suelte. Ya leyó: el cierre que trajo
-     * su `leer`. Idempotente.
+     * su `leer`. Ninguna de las tres: `NO_SE_ABRIO`, y si su reserva todavía espera al dueño anterior, ya no se confirmará. Idempotente.
      */
     override fun soltar(folio: AttemptId): CierreDelLector {
         if (soltarFolio(folio)) return Cierre.NO_SE_ABRIO
-        return synchronized(candado) { if (turno?.folio == folio) Cierre.SIN_ACREDITAR else cierres[folio] ?: Cierre.NO_SE_ABRIO }
+        return synchronized(candado) {
+            if (turno?.folio == folio) Cierre.SIN_ACREDITAR else cierres[folio] ?: Cierre.NO_SE_ABRIO.also { cortados[folio] = Unit }
+        }
     }
 
     /**
@@ -652,7 +657,7 @@ internal class LectorPax(
     /**
      * TODA llamada a la PAX del hilo del lector pasa por aquí, con un plazo: si vence antes de que regrese, [colgar]. Nunca bajo
      * [candado]; vencer y desarmar sí van bajo él, así que la que regresó a tiempo ya no puede vencer. Con el lector colgado lanza al
-     * regresar.
+     * regresar. También la consulta de la red ([intentar]): no es de la PAX, pero corre en este hilo y tampoco se espera para siempre.
      */
     private fun <T> nativa(t: Turno?, plazoMs: Long, llamada: () -> T): T {
         val v = Vigia()
@@ -922,7 +927,7 @@ internal class LectorPax(
             return sale(Causa.PREPARACION) { ResultadoDeLectura.Cortada(preparado, it) }
         }
         // Otra vez justo antes de sondear: el motor la miró antes de la sesión, que puede tardar.
-        if (!red.hayRed()) return sale(Causa.SIN_RED) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
+        if (!nativa(t, relojes.tramoDelKernelMs) { red.hayRed() }) return sale(Causa.SIN_RED) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         if (!pasar(t, setOf(Fase.PREPARANDO), Fase.SONDEANDO)) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
         h.sondeo = true
         synchronized(candado) { t.inicioDelSondeo = ahoraMs() }
@@ -1000,12 +1005,11 @@ internal class LectorPax(
         if (!gano) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
         // No pisa a nadie: la reserva vio la ranura vacía (quitó lo de ranura) y cada guion quita lo suyo al cerrar.
         avisoVigente.value = AvisoDelLector.NoRetiresLaTarjeta(t.folio)
-        val k = try {
-            nativa(t, relojes.tramoDelKernelMs) { pax.leerChip(OyenteDelGuion(t)) }
+        val (k, leido) = try {
+            nativa(t, relojes.tramoDelKernelMs) { pax.leerChip(OyenteDelGuion(t)) to ahoraMs() } // la hora, antes de avisar nada
         } finally { // también si lanza: el teclado ya no está
             if (avisoVigente.value.esDeLaSesionDe(t.folio)) avisoVigente.value = AvisoDelLector.NoRetiresLaTarjeta(t.folio)
         }
-        val leido = ahoraMs()
         h.codigo = k.codigo
         val (detenida, cancelado, nipAgotado) = synchronized(candado) { Triple(t.fase == Fase.DETENIDA, t.cancelado, t.nipAgotado) }
         if (nipAgotado) return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it, CausaDelChip.NIP_INCORRECTO) }

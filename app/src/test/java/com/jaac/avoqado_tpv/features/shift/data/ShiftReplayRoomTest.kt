@@ -419,6 +419,48 @@ class ShiftReplayRoomTest {
         assertThat(db.localShiftSessionDao().leer(venue, b.localSessionId)!!.openingStatus).isEqualTo("PENDING")
     }
 
+    // hz:1c2e2347:D6: WorkManager detiene la pasada a media petición (el internet se cae con el WiFi «conectado»). Antes la caja
+    // quedaba apartada 2 min, la pasada de reconexión se la saltaba y el cierre esperaba el periódico de 15 min con la red ya buena.
+    @Test fun `D6 cierre detenido a media pasada suelta la caja y la siguiente pasada lo sube sin esperar`() = runTest {
+        val a = local()
+        repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
+        val pending = repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()
+        val reached = CompletableDeferred<Unit>()
+        coEvery { api.closeShift(venue, remote, any()) } coAnswers { reached.complete(Unit); awaitCancellation() }
+        val pasada = async(Dispatchers.Default) { repo.sincronizarCierresLocales(venue) }
+        reached.await()
+        pasada.cancelAndJoin()
+        val suelta = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(suelta.claimToken).isNull()
+        assertThat(suelta.closeStatus).isEqualTo("PENDING")
+        assertThat(suelta.countedCash).isEqualTo("61.25")
+        assertThat(suelta.closeWireRequestJson).isNotNull()
+        // Vuelve la red: la pasada de reconexión consulta su operación (pudo llegar) y, si no llegó, la reenvía con la MISMA llave.
+        coEvery { api.getShiftOperation(venue, pending.closeOperationId!!, any()) } returns Response.error(404, "missing".toResponseBody())
+        coEvery { api.closeShift(venue, remote, any()) } returns Response.success(ShiftResponse(true,
+            remote(local = a.localSessionId).copy(status = "CLOSED"), operation = closed(pending).copy(closedAtLocal = pending.closedAtLocal)))
+        assertThat(repo.sincronizarCierresLocales(venue)).isEqualTo(1)
+        val subida = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(subida.closeStatus).isEqualTo("CONFIRMED")
+        assertThat(subida.countedCash).isEqualTo("61.25")
+        coVerify(exactly = 2) { api.closeShift(venue, remote, match { it.operationId == pending.closeOperationId }) }
+    }
+
+    @Test fun `D6 apertura detenida a media pasada suelta la caja y la siguiente pasada la sube sin esperar`() = runTest {
+        val a = local()
+        val reached = CompletableDeferred<Unit>()
+        coEvery { api.openShift(venue, any()) } coAnswers { reached.complete(Unit); awaitCancellation() }
+        val pasada = async(Dispatchers.Default) { repo.sincronizarAperturasLocales(venue) }
+        reached.await()
+        pasada.cancelAndJoin()
+        val suelta = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
+        assertThat(suelta.claimToken).isNull()
+        assertThat(suelta.openingStatus).isEqualTo("PENDING")
+        coEvery { api.openShift(venue, any()) } returns Response.success(ShiftResponse(true, remote(local = a.localSessionId)))
+        assertThat(repo.sincronizarAperturasLocales(venue)).isEqualTo(1)
+        assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.serverShiftId).isEqualTo(remote)
+    }
+
     @Test fun `ADOPTED conserva los dos fondos y el cierre en REVIEW sin enviarlo a caja ajena`() = runTest {
         val a = local()
         repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()

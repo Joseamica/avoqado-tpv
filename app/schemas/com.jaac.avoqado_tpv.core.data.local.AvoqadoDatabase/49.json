@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 49,
-    "identityHash": "8676456cb3b4816e5bdd25a94b805bf0",
+    "identityHash": "9045ff640866cf60ef42481befb37d13",
     "entities": [
       {
         "tableName": "pending_payments",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `reference_number` TEXT NOT NULL, `venue_id` TEXT NOT NULL, `staff_id` TEXT NOT NULL, `amount` TEXT NOT NULL, `tip` TEXT NOT NULL, `rating` INTEGER, `merchant_account_id` TEXT NOT NULL, `blumon_serial_number` TEXT NOT NULL, `device_serial_number` TEXT, `masked_pan` TEXT, `card_brand` TEXT, `entry_mode` TEXT NOT NULL, `is_international` INTEGER NOT NULL, `card_nature` TEXT, `authorization_number` TEXT, `idempotency_key` TEXT, `payment_processor` TEXT NOT NULL DEFAULT 'BLUMON', `terminal_payment_request_id` TEXT, `order_id` TEXT, `order_number` TEXT, `shift_id` TEXT, `is_portabilidad` INTEGER NOT NULL DEFAULT 0, `serial_numbers` TEXT, `split_type` TEXT, `paid_product_ids` TEXT, `equal_parts_party_size` INTEGER, `equal_parts_payed_for` INTEGER, `created_at` INTEGER NOT NULL, `retry_count` INTEGER NOT NULL, `last_error` TEXT, `sync_status` TEXT NOT NULL, `claim_token` TEXT, `claimed_at` INTEGER, `permanent` INTEGER NOT NULL DEFAULT 0, `order_wire_request_json` TEXT, `order_request_json` TEXT, `exito_mostrado` INTEGER NOT NULL DEFAULT 1, `acknowledged` INTEGER NOT NULL DEFAULT 0, `ticket_json` TEXT, `reloj_monotono_al_vender` INTEGER, `arranque_al_vender` INTEGER, `requiere_revision` INTEGER NOT NULL DEFAULT 0, `acknowledged_by` TEXT, `acknowledged_at` INTEGER, `shift_membership` TEXT NOT NULL DEFAULT 'UNKNOWN', `local_shift_session_id` TEXT, `cash_drawer_session_id` TEXT)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `reference_number` TEXT NOT NULL, `venue_id` TEXT NOT NULL, `staff_id` TEXT NOT NULL, `amount` TEXT NOT NULL, `tip` TEXT NOT NULL, `rating` INTEGER, `merchant_account_id` TEXT NOT NULL, `blumon_serial_number` TEXT NOT NULL, `device_serial_number` TEXT, `masked_pan` TEXT, `card_brand` TEXT, `entry_mode` TEXT NOT NULL, `is_international` INTEGER NOT NULL, `card_nature` TEXT, `authorization_number` TEXT, `idempotency_key` TEXT, `payment_processor` TEXT NOT NULL DEFAULT 'BLUMON', `terminal_payment_request_id` TEXT, `order_id` TEXT, `order_number` TEXT, `shift_id` TEXT, `is_portabilidad` INTEGER NOT NULL DEFAULT 0, `serial_numbers` TEXT, `split_type` TEXT, `paid_product_ids` TEXT, `equal_parts_party_size` INTEGER, `equal_parts_payed_for` INTEGER, `created_at` INTEGER NOT NULL, `retry_count` INTEGER NOT NULL, `last_error` TEXT, `sync_status` TEXT NOT NULL, `claim_token` TEXT, `claimed_at` INTEGER, `permanent` INTEGER NOT NULL DEFAULT 0, `order_wire_request_json` TEXT, `order_request_json` TEXT, `exito_mostrado` INTEGER NOT NULL DEFAULT 1, `acknowledged` INTEGER NOT NULL DEFAULT 0, `ticket_json` TEXT, `reloj_monotono_al_vender` INTEGER, `arranque_al_vender` INTEGER, `requiere_revision` INTEGER NOT NULL DEFAULT 0, `acknowledged_by` TEXT, `acknowledged_at` INTEGER, `shift_membership` TEXT NOT NULL DEFAULT 'UNKNOWN', `local_shift_session_id` TEXT, `cash_drawer_session_id` TEXT, `proximo_intento_en` INTEGER NOT NULL DEFAULT 0)",
         "fields": [
           {
             "fieldPath": "id",
@@ -274,6 +274,13 @@
             "fieldPath": "cashDrawerSessionId",
             "columnName": "cash_drawer_session_id",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "proximoIntentoEn",
+            "columnName": "proximo_intento_en",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -3115,7 +3122,7 @@
       },
       {
         "tableName": "intentos",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`attemptId` TEXT NOT NULL, `operacion` TEXT NOT NULL, `venueId` TEXT NOT NULL, `importeCentavos` INTEGER NOT NULL, `vinculado` INTEGER NOT NULL, `posId` TEXT NOT NULL, `serieBlumon` TEXT NOT NULL, `ambiente` TEXT NOT NULL, `versionSdk` TEXT NOT NULL, `origen` TEXT NOT NULL, `estado` TEXT NOT NULL, `motivoNoSalio` TEXT, `reverso` TEXT NOT NULL, `pudoEntrar` INTEGER NOT NULL, `ultimoCodigoReverso` TEXT, `reporte` TEXT NOT NULL, `resultadoParaReportar` TEXT, `codigoParaReportar` TEXT, `horaObservadaIso` TEXT, `estadoEnServidor` TEXT, `origenDeLaAprobacion` TEXT, `vinculoAcreditadoPorPermiso` INTEGER NOT NULL, `reclamadoEnIso` TEXT, `parcialOperacion` INTEGER, `parcialImporteCentavos` INTEGER, `operationNumber` INTEGER, `autorizacion` TEXT, `evidenciaTardiaOperacion` INTEGER, `evidenciaTardiaAutorizacion` TEXT, `paymentId` TEXT, `operacionOriginal` TEXT, `codigo` TEXT, `leyenda` TEXT, `marca` TEXT, `medio` TEXT, `bin` TEXT, `ultimos4` TEXT, `paisEmisor` TEXT, `huellaTarjeta` TEXT, `huellaLectura` TEXT, `ksnBase` TEXT, `contadorUsado` INTEGER, `enviadoEnMs` INTEGER, `cortarAntesDeSalir` INTEGER NOT NULL, `procesoId` TEXT NOT NULL, `creadoEnMs` INTEGER NOT NULL, `actualizadoEnMs` INTEGER NOT NULL, `shiftMembership` TEXT, `localShiftSessionId` TEXT, `cashDrawerSessionId` TEXT, `serverShiftId` TEXT, `contextoJson` TEXT, `creadoEnParedMs` INTEGER, `registro` TEXT, `registroIntentos` INTEGER NOT NULL DEFAULT 0, `registroArriendoHastaMs` INTEGER, `reversoSalio` INTEGER NOT NULL DEFAULT 0, `lectorCierre` TEXT, `servidorEvidencia` TEXT, `servidorPagoId` TEXT, `registroRecibo` TEXT, `entrada` TEXT, `cierreDelChip` TEXT, PRIMARY KEY(`attemptId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`attemptId` TEXT NOT NULL, `operacion` TEXT NOT NULL, `venueId` TEXT NOT NULL, `importeCentavos` INTEGER NOT NULL, `vinculado` INTEGER NOT NULL, `posId` TEXT NOT NULL, `serieBlumon` TEXT NOT NULL, `ambiente` TEXT NOT NULL, `versionSdk` TEXT NOT NULL, `origen` TEXT NOT NULL, `estado` TEXT NOT NULL, `motivoNoSalio` TEXT, `reverso` TEXT NOT NULL, `pudoEntrar` INTEGER NOT NULL, `ultimoCodigoReverso` TEXT, `reporte` TEXT NOT NULL, `resultadoParaReportar` TEXT, `codigoParaReportar` TEXT, `horaObservadaIso` TEXT, `estadoEnServidor` TEXT, `origenDeLaAprobacion` TEXT, `vinculoAcreditadoPorPermiso` INTEGER NOT NULL, `reclamadoEnIso` TEXT, `parcialOperacion` INTEGER, `parcialImporteCentavos` INTEGER, `operationNumber` INTEGER, `autorizacion` TEXT, `evidenciaTardiaOperacion` INTEGER, `evidenciaTardiaAutorizacion` TEXT, `paymentId` TEXT, `operacionOriginal` TEXT, `codigo` TEXT, `leyenda` TEXT, `marca` TEXT, `medio` TEXT, `bin` TEXT, `ultimos4` TEXT, `paisEmisor` TEXT, `huellaTarjeta` TEXT, `huellaLectura` TEXT, `ksnBase` TEXT, `contadorUsado` INTEGER, `enviadoEnMs` INTEGER, `cortarAntesDeSalir` INTEGER NOT NULL, `procesoId` TEXT NOT NULL, `creadoEnMs` INTEGER NOT NULL, `actualizadoEnMs` INTEGER NOT NULL, `shiftMembership` TEXT, `localShiftSessionId` TEXT, `cashDrawerSessionId` TEXT, `serverShiftId` TEXT, `contextoJson` TEXT, `creadoEnParedMs` INTEGER, `registro` TEXT, `registroIntentos` INTEGER NOT NULL DEFAULT 0, `registroArriendoHastaMs` INTEGER, `reversoSalio` INTEGER NOT NULL DEFAULT 0, `lectorCierre` TEXT, `servidorEvidencia` TEXT, `servidorPagoId` TEXT, `registroRecibo` TEXT, PRIMARY KEY(`attemptId`))",
         "fields": [
           {
             "fieldPath": "attemptId",
@@ -3444,16 +3451,6 @@
             "fieldPath": "registroRecibo",
             "columnName": "registroRecibo",
             "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "entrada",
-            "columnName": "entrada",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "cierreDelChip",
-            "columnName": "cierreDelChip",
-            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -3519,7 +3516,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8676456cb3b4816e5bdd25a94b805bf0')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9045ff640866cf60ef42481befb37d13')"
     ]
   }
 }

@@ -768,6 +768,29 @@ class HomeViewModelTest {
         assertThat(lines).contains(com.jaac.avoqado_tpv.core.printer.LeyendaIva.TEXTO)
     }
 
+    /** El papel de corrido: el SDK mete espacios entre renglones. */
+    private fun List<String>.seguido() = joinToString(" ").replace(Regex("\\s+"), " ")
+
+    @Test fun `D3 el recibo remoto en la Nexgo dice el nombre de cada descuento`() = runTest(testDispatcher) {
+        val largo = "Descuento de empleados del corporativo"
+        val lines = remotePublicNexgoT11(receiptT11() + mapOf("serviceChargeAmount" to 1500, "receiptUrl" to "",
+            "discounts" to listOf(mapOf("name" to "Martes 2x1", "amount" to 500), mapOf("name" to largo, "amount" to 1500.0))), "success")
+        assertThat(lines).contains("Martes 2x1|-$5.00 MXN")
+        assertThat(lines.seguido()).contains("$largo -\$15.00 MXN")
+        assertThat(lines.none { it.startsWith("Descuento|") }).isTrue()
+    }
+
+    @Test fun `D2 un paquete de nombre largo y sus piezas salen completos en la Nexgo`() = runTest(testDispatcher) {
+        val piezas = "1x Hamburguesa con queso, 1x Papas grandes, 1x Refresco (Cortesía)"
+        val lines = remotePublicNexgoT11(receiptT11() + mapOf("receiptUrl" to "", "items" to listOf(mapOf("name" to "Paquete Desayuno Familiar",
+            "quantity" to 1, "unitPrice" to 12000, "totalPrice" to 12000, "note" to piezas))), "success")
+        assertThat(lines.seguido()).contains("1 x Paquete Desayuno Familiar \$120.00 MXN $piezas")
+        val porRenglon = remotePublicNexgoT11(receiptT11() + mapOf("receiptUrl" to "", "items" to listOf(mapOf("name" to "Té negro — Vainilla de Veracruz",
+            "quantity" to 1, "unitPrice" to 12000, "totalPrice" to 12000, "note" to "1x Pan\n       2x Papas"))), "success")
+        assertThat(porRenglon).containsAtLeast("1x Pan", "2x Papas").inOrder()
+        assertThat(porRenglon.seguido()).contains("Té negro — Vainilla de Veracruz")
+    }
+
     @Test fun `T11 public Nexgo partial never subtracts whole order discount`() = runTest(testDispatcher) {
         val lines = remotePublicNexgoT11(receiptT11() + mapOf("total" to 5500, "serviceChargeAmount" to 1500, "receiptUrl" to ""), "success")
         assertThat(lines).containsAtLeast("Subtotal|$35.00 MXN", "Cargo|$15.00 MXN", "Propina|$5.00 MXN", "TOTAL|$55.00 MXN")

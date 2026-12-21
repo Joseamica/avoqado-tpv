@@ -16,6 +16,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.UUID
 import javax.inject.Inject
@@ -166,6 +167,29 @@ class SyncOutbox @Inject constructor(
             dao.discardPending(id)
         }
     }
+
+    /**
+     * hz:403fe421:D6: el SERVIDOR rechazó por el camino directo lo que [enqueue] guardó antes: queda REJECTED, a la vista. Espera a la
+     * pasada en curso de la cola, que pudo mandarlo al mismo tiempo. Devuelve cómo quedó la fila: ACKED si ahí sí entró, PENDING si no se
+     * pudo guardar el rechazo (la cola lo vuelve a preguntar con la misma llave) o si la cola lleva [ESPERA_DE_LA_COLA_MS] subiendo lo de otras
+     * mesas: el mesero no espera a que acabe (Codex r6 #8).
+     */
+    suspend fun rechazar(venueId: String, id: String, errorCode: String?, message: String?): String? =
+        // Si otra pasada ya la dejó resuelta, no hay a quién esperar (Codex r8 #8).
+        dao.leer(venueId, id)?.status?.takeIf { it != SyncIntentEntity.STATUS_PENDING } ?: withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) {
+            replayMutex.withLock {
+                applyAck(id, SyncIntentEntity.STATUS_REJECTED, errorCode, message)
+                dao.leer(venueId, id)?.status
+            }
+        } ?: dao.leer(venueId, id)?.status ?: SyncIntentEntity.STATUS_PENDING
+
+    /**
+     * [reproducirYResolver] para lo que tiene a alguien esperando enfrente: a lo más [ESPERA_DE_LA_COLA_MS] mientras sube lo de otras
+     * mesas (Codex r7 #8). Al vencer manda la fila: lo que esta pasada o la de otro ya guardó cuenta; si sigue en espera, sube sola.
+     */
+    suspend fun resolverSinEsperarDeMas(venueId: String, intentId: String): DesenlaceDelIntent =
+        withTimeoutOrNull(ESPERA_DE_LA_COLA_MS) { reproducirYResolver(venueId, intentId) }
+            ?: decidir(venueId, intentId, VigiaDelIntent(intentId), replayFallo = false)
 
     /**
      * Aplica el ack del server a un intent.
@@ -449,6 +473,7 @@ class SyncOutbox @Inject constructor(
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (error: Exception) {
                 Timber.w(error, "⚠️ [Tables] Replay interrumpido — conserva el prefijo (venue=%s)", venueId)
+                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(error) // hz:1c2e2347:D6 (Codex r4 #2): el efectivo de Mesas también aparta el cierre de caja
                 return ReplayProgress(resolved, false)
             } ?: return ReplayProgress(resolved, false)
 
@@ -565,11 +590,13 @@ class SyncOutbox @Inject constructor(
         val errorCode: String?,
         val message: String?,
         val createdAt: Long,
+        /** Qué era, para quien lo lee («Mesa 5 · 2 × Café»): ver [DESCRIPCION_LOCAL]. */
+        val descripcion: String? = null,
     )
 
     suspend fun rejectedIntents(venueId: String): List<RejectedIntent> =
         dao.rejectedForVenue(venueId).map {
-            RejectedIntent(id = it.id, type = it.type, errorCode = it.errorCode, message = it.message, createdAt = it.createdAt)
+            RejectedIntent(id = it.id, type = it.type, errorCode = it.errorCode, message = it.message, createdAt = it.createdAt, descripcion = it.descripcion())
         }
 
     /**
@@ -578,6 +605,12 @@ class SyncOutbox @Inject constructor(
      */
     suspend fun vivasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.vivasQueMencionan(venueId, cuenta) }
+
+    /** hz:403fe421:D5: todo lo que falta subir de [venueId], en orden. */
+    suspend fun porSubir(venueId: String): List<SyncIntentEntity> = withContext(Dispatchers.IO) { dao.pendingForVenue(venueId) }
+
+    /** hz:403fe421:D5: ver [SyncIntentDao.aperturasConfirmadas]. */
+    suspend fun aperturasConfirmadas(venueId: String): Int = withContext(Dispatchers.IO) { dao.aperturasConfirmadas(venueId) }
 
     /** D86: las aperturas ya confirmadas que mencionan [cuenta] (para promover una sesión cuyo ACK llegó por otro camino). */
     suspend fun aperturasConfirmadasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
@@ -601,26 +634,35 @@ class SyncOutbox @Inject constructor(
         withContext(Dispatchers.IO) { dao.confirmadasConCuentaAparte(venueId, orderId) }
 
     /** El mesero/gerente descartó un rechazo tras resolverlo a mano. */
-    suspend fun dismissRejected(venueId: String, id: String) {
-        dao.dismiss(id, venueId)
-    }
+    /** `false` si no había un rechazo [id] que quitar. */
+    suspend fun dismissRejected(venueId: String, id: String): Boolean = dao.dismiss(id, venueId) > 0
 
     private fun SyncIntentEntity.toWire(): SyncIntentInput = SyncIntentInput(
         id = id,
         seq = seq,
         type = type,
-        payload = gson.fromJson(payloadJson, JsonObject::class.java),
+        payload = gson.fromJson(payloadJson, JsonObject::class.java).apply { remove(DESCRIPCION_LOCAL) },
         createdAtLocal = createdAt,
     )
 
-    private companion object {
-        const val BATCH_SIZE = 50
+    private fun SyncIntentEntity.descripcion(): String? = try {
+        gson.fromJson(payloadJson, JsonObject::class.java)?.get(DESCRIPCION_LOCAL)?.asString
+    } catch (e: RuntimeException) {
+        null // un payload ilegible no debe esconder los demás rechazos
+    }
+
+    companion object {
+        private const val BATCH_SIZE = 50
+        const val ESPERA_DE_LA_COLA_MS = 10_000L
+
+        /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
+        const val DESCRIPCION_LOCAL = "descripcionLocal"
 
         /**
          * NO vive en [SyncIntentEntity] porque `RETRY` nunca se persiste — no es
          * un valor válido de la columna `status`, solo un status transitorio del
          * wire (`SyncIntentAck.status`).
          */
-        const val STATUS_RETRY = "RETRY"
+        private const val STATUS_RETRY = "RETRY"
     }
 }

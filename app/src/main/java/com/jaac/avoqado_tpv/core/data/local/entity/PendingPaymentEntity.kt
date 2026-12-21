@@ -251,6 +251,13 @@ data class PendingPaymentEntity(
     @ColumnInfo(name = "shift_membership", defaultValue = "'UNKNOWN'") val shiftMembership: String = "UNKNOWN",
     @ColumnInfo(name = "local_shift_session_id") val localShiftSessionId: String? = null,
     @ColumnInfo(name = "cash_drawer_session_id") val cashDrawerSessionId: String? = null,
+
+    /**
+     * hz:ee73fffa:D1 (v49) · La cita: desde qué hora (ms) puede volver a subir. 0 = ya. La pausa vive en la fila (founder, 6-dic, para
+     * ANDROID: `docs/decisiones-de-producto/precedentes.md`, «Venta sin red que falla al subir con internet bueno»), así que ninguna
+     * pasada que pidió otra venta la manda antes ni le gasta un intento. La escribe [PendingPaymentDao.release] al soltarla.
+     */
+    @ColumnInfo(name = "proximo_intento_en", defaultValue = "0") val proximoIntentoEn: Long = 0,
 ) {
     companion object {
         const val SYNC_STATUS_PENDING = "PENDING" // Waiting to sync
@@ -259,6 +266,13 @@ data class PendingPaymentEntity(
         const val SYNC_STATUS_FAILED = "FAILED" // Failed after max retries (manual review needed)
 
         const val MAX_RETRY_ATTEMPTS = 10 // Max retry attempts before marking as FAILED
+
+        const val PAUSA_INICIAL_MS = 30_000L
+        const val PAUSA_MAX_MS = 5L * 60 * 1000
+
+        /** Cuánto espera una venta tras su intento número [intentos]: 30 s, 1, 2, 4 y luego 5 min. Diez intentos ≈ 32 min. */
+        fun pausaMs(intentos: Int): Long =
+            (PAUSA_INICIAL_MS shl (intentos - 1).coerceIn(0, 4)).coerceAtMost(PAUSA_MAX_MS)
 
         // payment_processor values — mirrors ProcessorType enum names (v25, 2026-07-09)
         const val PROCESSOR_BLUMON = "BLUMON"

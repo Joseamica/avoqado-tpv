@@ -158,7 +158,7 @@ fun ShiftScreen(
                 val caja = localCaja
                 if (caja != null && (state is ShiftState.ShiftActive || state is ShiftState.ShiftClosed || state is ShiftState.NoActiveShift)) {
                     LocalCajaContent(caja, offline, canCloseShift, canOpenShift, requiresReconciliationAcknowledgement,
-                        onClose = { showCloseDialog = true }, onOpen = { showOpenDialog = true },
+                        onClose = { viewModel.pedirCerrarCaja { showCloseDialog = true } }, onOpen = { showOpenDialog = true },
                         onDone = viewModel::acknowledgeClosedShift, onAdopt = viewModel::adoptRemoteCaja,
                         onReview = viewModel::reviewLocalCaja, onHistory = viewModel::loadLocalHistory, history = localHistory,
                         financialShift = (state as? ShiftState.ShiftActive)?.shift?.takeIf { it.hasKnownFinancialTotals() })
@@ -174,7 +174,7 @@ fun ShiftScreen(
                     ) {
                         ActiveShiftContent(
                             shift = currentState.shift,
-                            onCloseShift = { showCloseDialog = true },
+                            onCloseShift = { viewModel.pedirCerrarCaja { showCloseDialog = true } },
                             canCloseShift = canCloseShift
                         )
 
@@ -232,14 +232,10 @@ fun ShiftScreen(
                         onAcknowledge = viewModel::acknowledgePayment,
                         onPage = viewModel::loadPaymentPage,
                         onRetry = {
-                            try {
-                                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context)
-                                viewModel.loadPaymentPage(currentState.page?.offset ?: 0)
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                viewModel.onPaymentRetryFailed()
-                            }
+                            viewModel.reintentarPagos(
+                                pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) },
+                                despues = { viewModel.loadPaymentPage(currentState.page?.offset ?: 0) },
+                            )
                         },
                         onBack = viewModel::loadCurrentShift,
                     )
@@ -271,8 +267,8 @@ fun ShiftScreen(
                 onCash = viewModel::acknowledgeLocalCash, onCrypto = viewModel::queryLocalCrypto,
                 onRefundSeen = viewModel::acknowledgeLocalRefund,
                 onRetry = {
-                    try { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) }
-                    catch (error: Exception) { viewModel.onPaymentRetryFailed() }
+                    viewModel.reintentarPagos(pedirPasada = { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.runNow(context) })
+                    // En el mismo toque, no después: si cierran la ventana mientras se guarda, no se vuelve a abrir (Codex r1 #4).
                     viewModel.reviewLocalCaja(review.sessionId, review.page?.offset ?: 0)
                 })
         }
@@ -394,7 +390,8 @@ private fun ActiveShiftContent(
                 Button(
                     onClick = onCloseShift,
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = canCloseShift && shift.status == ShiftStatus.OPEN,
+                    // Permisos 4d-3: sin la casilla se ve igual y pide el PIN de un gerente (como Square).
+                    enabled = shift.status == ShiftStatus.OPEN,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error  // ✅ Rojo del theme
                     )
@@ -404,7 +401,7 @@ private fun ActiveShiftContent(
 
                 if (!canCloseShift) {
                     Text(
-                        text = "No tienes permiso para cerrar la caja",
+                        text = "Para cerrarla, un gerente pone su PIN",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.fillMaxWidth(),

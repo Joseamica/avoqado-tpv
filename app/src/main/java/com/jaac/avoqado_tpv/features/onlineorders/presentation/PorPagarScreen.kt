@@ -429,28 +429,25 @@ private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> U
         when (g.desenlace) {
             DesenlaceDeGuardado.VENCIDO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
             DesenlaceDeGuardado.CANCELADO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.CANCELADO)
+            // Permisos 4d-2: se ven sin el permiso; al tocarlos, un gerente pone su PIN (el diálogo global de la app).
             null -> {
-                if (ui.puedeYaLlego) {
-                    Button(
-                        onClick = { onYaLlego(g) },
-                        enabled = !ocupado && !sinRed,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId}"),
-                    ) { Text(textoDeYaLlego(g, ui), fontWeight = FontWeight.Bold) }
-                }
-                if (ui.puedeCancelarGuardado) {
-                    TextButton(
-                        onClick = { confirmar = true },
-                        enabled = !ocupado && !sinRed,
-                        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
-                    ) {
-                        Text(
-                            if (sinRed) TextosPorPagar.NECESITA_CONEXION else TextosPorPagar.CANCELAR_PEDIDO,
-                            color = if (sinRed || ocupado) apagado else MaterialTheme.colorScheme.error,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                Button(
+                    onClick = { onYaLlego(g) },
+                    enabled = !ocupado && !sinRed,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().height(48.dp).testTag("ya-llego-${g.guardadoId}"),
+                ) { Text(textoDeYaLlego(g, ui), fontWeight = FontWeight.Bold) }
+                TextButton(
+                    onClick = { confirmar = true },
+                    enabled = !ocupado && !sinRed,
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("cancelar-guardado-${g.guardadoId}"),
+                ) {
+                    Text(
+                        if (sinRed) TextosPorPagar.NECESITA_CONEXION else TextosPorPagar.CANCELAR_PEDIDO,
+                        color = if (sinRed || ocupado) apagado else MaterialTheme.colorScheme.error,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -574,10 +571,11 @@ private fun AccionesDeEntrega(folio: Folio, ui: PorPagarUi, onListo: (Folio) -> 
     }
     val sinConexion = ui.folios.sinConexion
     when {
-        muestraListoYEntregado(ui.puedeEntregar, sinConexion) -> {
+        // Permisos 4d-2: sin `orders:update` también se ven; el toque pide el PIN de un gerente.
+        muestraListoYEntregado(sinConexion) -> {
             val ocupado = folio.orderId in ui.ocupados
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (muestraBotonListo(folio, ui.puedeEntregar, sinConexion)) OutlinedButton(
+                if (muestraBotonListo(folio, sinConexion)) OutlinedButton(
                     onClick = { onListo(folio) },
                     enabled = !ocupado,
                     shape = RoundedCornerShape(8.dp),
@@ -591,7 +589,7 @@ private fun AccionesDeEntrega(folio: Folio, ui: PorPagarUi, onListo: (Folio) -> 
                 ) { Text(TextosPorPagar.ENTREGADO, fontWeight = FontWeight.Bold) }
             }
         }
-        sinConexion && ui.puedeEntregar ->
+        sinConexion ->
             Text(TextosPorPagar.ENTREGA_SIN_RED, modifier, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -742,7 +740,7 @@ private fun FolioDetalle(
                     // Parte 2 (P2): «Saldo o tarjeta de regalo», con `giftCards:redeem`.
                     saldo?.let { BotonDeSaldoDelFolio(it, ocupado = ocupado, onClick = { onUsarSaldo(folio) }) }
                     // Lejos de «Cobrar» (20 dp) y siempre pregunta; no existe en un folio con dinero ni con un saldo sin confirmar.
-                    if (muestraCancelarFolio(folio, ui.puedeCancelar, sinConexion, saldoEnDuda = saldoEnDuda)) {
+                    if (muestraCancelarFolio(folio, sinConexion, saldoEnDuda = saldoEnDuda)) {
                         Spacer(Modifier.height(20.dp))
                         TextButton(
                             onClick = { confirmarCancelar = true },
@@ -1034,7 +1032,7 @@ private fun uiDePrueba(sinConexion: Boolean = false, seleccionado: Folio? = null
             sinConexion = sinConexion, actualizadoEnMs = AHORA_PREVIA.toEpochMilli() - 120_000,
         ),
         porPagar = porPagar, porEntregar = porEntregar, numeroPorPagar = 3, numeroPorEntregar = 1,
-        puedeEntregar = true, puedeCancelar = true, seleccionado = seleccionado,
+        puedeEntregar = true, seleccionado = seleccionado,
     )
 }
 
@@ -1100,7 +1098,7 @@ private fun PreviaAlLlegar() {
     Previa(
         uiDePrueba().copy(
             alLlegar = listOf(g("W4K7", "Ana"), g("W5M2", "Leo", DesenlaceDeGuardado.VENCIDO), g("W6P3", "Sofía", DesenlaceDeGuardado.CANCELADO)),
-            numeroAlLlegar = 1, seccionAlLlegar = true, puedeYaLlego = true, puedeCancelarGuardado = true,
+            numeroAlLlegar = 1, seccionAlLlegar = true,
         ),
     )
 }

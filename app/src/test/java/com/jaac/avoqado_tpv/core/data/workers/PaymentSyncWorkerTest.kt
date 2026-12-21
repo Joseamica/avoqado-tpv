@@ -75,7 +75,7 @@ class PaymentSyncWorkerTest {
         // currentTime en 0, pero sí quema tiempo real. currentTime solo NO lo detecta.
         assertThat(wallClockMs).isLessThan(2_000)
         coVerify(exactly = 1) {
-            repo.release(queueId = payment.queueId, token = any(), retryCount = 1, error = any())
+            repo.release(queueId = payment.queueId, token = any(), retryCount = 1, error = any(), esperaMs = any())
         }
     }
 
@@ -101,7 +101,7 @@ class PaymentSyncWorkerTest {
         assertThat(wallClockMs).isLessThan(2_000)
         // classifySyncFailure(IllegalStateException) → Retryable (ante la duda, reintenta).
         coVerify(exactly = 1) {
-            repo.release(queueId = payment.queueId, token = any(), retryCount = 1, error = any())
+            repo.release(queueId = payment.queueId, token = any(), retryCount = 1, error = any(), esperaMs = any())
         }
     }
 
@@ -136,8 +136,8 @@ class PaymentSyncWorkerTest {
         buildWorker(repo, useCase).doWork()
 
         // Con 9 intentos, contar éste la mandaba a FAILED (MAX_RETRY_ATTEMPTS = 10).
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 9, error = any()) }
-        coVerify(exactly = 0) { repo.release(any(), any(), retryCount = 10, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 9, error = any(), esperaMs = any()) }
+        coVerify(exactly = 0) { repo.release(any(), any(), retryCount = 10, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -151,7 +151,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, useCase).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any(), esperaMs = any()) }
     }
 
     // ------------------------------------------------------------------
@@ -178,7 +178,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(true), secureStorage = sesiones("refresh-A", null)).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -189,7 +189,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(false), secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -202,7 +202,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(true), secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -215,7 +215,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, useCase, secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -230,7 +230,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardada, secureStorage = sesiones("refresh-A", "refresh-B")).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 9, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 9, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -245,7 +245,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardada, secureStorage = sesiones("refresh-A", "refresh-A")).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 5, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -259,7 +259,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, useCase).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 3, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 3, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -276,7 +276,7 @@ class PaymentSyncWorkerTest {
         buildWorker(repo, useCase).doWork()
 
         coVerify(exactly = 2) { useCase(any(), any(), any(), any(), true) }
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 4, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 4, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -293,7 +293,7 @@ class PaymentSyncWorkerTest {
         buildWorker(repo, useCase).doWork()
 
         // Sin esto una venta sin respuesta giraría para siempre y el gerente perdería «Efectivo: ya lo revisé».
-        coVerify(exactly = 1) { repo.release(queueId = vieja.queueId, token = any(), retryCount = 10, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = vieja.queueId, token = any(), retryCount = 10, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -307,7 +307,7 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, useCase).doWork()
 
-        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 10, error = any()) }
+        coVerify(exactly = 1) { repo.release(queueId = payment.queueId, token = any(), retryCount = 10, error = any(), esperaMs = any()) }
     }
 
     @Test
@@ -372,7 +372,7 @@ class PaymentSyncWorkerTest {
         buildWorker(repo, useCase).doWork()
 
         coVerify(exactly = 1) { repo.markSynced(payment.queueId, payment.claimToken.orEmpty()) }
-        coVerify(exactly = 0) { repo.release(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.release(any(), any(), any(), any(), any()) }
     }
 
     // ── Checkpoint 2 (E5, Codex v3 cambio 4): el 2xx del replay es un VEREDICTO para la libreta ──
@@ -410,7 +410,7 @@ class PaymentSyncWorkerTest {
         assertThat(v.ganadorAcreditado).isEqualTo("pmt-ganador")
         assertThat(v.amountCents).isEqualTo(10000L)
         assertThat(v.tipCents).isEqualTo(500L)
-        coVerify(exactly = 0) { repo.release(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.release(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -432,7 +432,7 @@ class PaymentSyncWorkerTest {
         buildWorker(repo, useCase, ledger = ledger).doWork()
 
         coVerify(exactly = 0) { repo.markSynced(any(), any()) }
-        coVerify(exactly = 1) { repo.release(payment.queueId, payment.claimToken.orEmpty(), payment.retryCount + 1, any()) }
+        coVerify(exactly = 1) { repo.release(payment.queueId, payment.claimToken.orEmpty(), payment.retryCount + 1, any(), any()) }
         // El replay siguiente vuelve a registrar por REST (idempotente) — nunca vuelve al SDK: sólo UNA llamada aquí.
         coVerify(exactly = 1) { useCase(any(), any(), any(), any(), true) }
     }
@@ -462,7 +462,7 @@ class PaymentSyncWorkerTest {
             )
             buildWorker(repo, useCase, ledger = ledger).doWork()
             coVerify(exactly = 0) { repo.markSynced(any(), any()) }
-            coVerify(exactly = 1) { repo.release(payment.queueId, payment.claimToken.orEmpty(), payment.retryCount + 1, any()) }
+            coVerify(exactly = 1) { repo.release(payment.queueId, payment.claimToken.orEmpty(), payment.retryCount + 1, any(), any()) }
         }
     }
 
@@ -485,7 +485,7 @@ class PaymentSyncWorkerTest {
         )
         buildWorker(repo, useCase, ledger = ledger).doWork()
         coVerify(exactly = 1) { repo.markSynced(payment.queueId, any()) }
-        coVerify(exactly = 0) { repo.release(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.release(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -501,7 +501,7 @@ class PaymentSyncWorkerTest {
         )
         buildWorker(repo, useCase).doWork() // libreta por defecto: SIN_FILA
         coVerify(exactly = 1) { repo.markSynced(payment.queueId, payment.claimToken.orEmpty()) }
-        coVerify(exactly = 0) { repo.release(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.release(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -521,7 +521,7 @@ class PaymentSyncWorkerTest {
         buildWorker(repo, useCase).doWork()
 
         coVerify(exactly = 0) { repo.markSynced(any(), any()) }
-        coVerify(exactly = 1) { repo.release(payment.queueId, payment.claimToken.orEmpty(), any(), any()) }
+        coVerify(exactly = 1) { repo.release(payment.queueId, payment.claimToken.orEmpty(), any(), any(), any()) }
     }
 
     @Test
@@ -551,7 +551,7 @@ class PaymentSyncWorkerTest {
                 error = any(),
             )
         }
-        coVerify(exactly = 0) { repo.release(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.release(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { repo.markSynced(any(), any()) }
     }
 
@@ -593,9 +593,9 @@ class PaymentSyncWorkerTest {
 
         assertThat(corrida.isCancelled).isTrue()
         coVerify(exactly = 2) { useCase(any(), any(), any(), any(), true) }
-        coVerify(exactly = 0) { dao.release(hecha.id, any(), any(), any()) }
-        coVerify(exactly = 1) { dao.release(enVuelo.id, "claim-token-batch", 3, any()) }
-        coVerify(exactly = 1) { dao.release(sinEmpezar.id, "claim-token-batch", 0, any()) }
+        coVerify(exactly = 0) { dao.release(hecha.id, any(), any(), any(), any()) }
+        coVerify(exactly = 1) { dao.release(enVuelo.id, "claim-token-batch", 3, any(), any()) }
+        coVerify(exactly = 1) { dao.release(sinEmpezar.id, "claim-token-batch", 0, any(), any()) }
     }
 
     @Test
@@ -621,8 +621,8 @@ class PaymentSyncWorkerTest {
 
         assertThat(job.isCancelled).isTrue()
         coVerify(exactly = 0) { dao.markSynced(any(), any()) }
-        coVerify(exactly = 1) { dao.release(a.id, "claim-token-batch", 0, any()) }
-        coVerify(exactly = 1) { dao.release(b.id, "claim-token-batch", 1, any()) }
+        coVerify(exactly = 1) { dao.release(a.id, "claim-token-batch", 0, any(), any()) }
+        coVerify(exactly = 1) { dao.release(b.id, "claim-token-batch", 1, any(), any()) }
     }
 
     @Test
@@ -641,8 +641,8 @@ class PaymentSyncWorkerTest {
         val result = buildWorker(repo, useCase, ledger = ledger).doWork()
 
         assertThat(result).isEqualTo(ListenableWorker.Result.retry())
-        coVerify(exactly = 1) { repo.release(1L, "claim-token-1", 3, any()) }
-        coVerify(exactly = 1) { repo.release(2L, "claim-token-1", 5, any()) }
+        coVerify(exactly = 1) { repo.release(1L, "claim-token-1", 3, any(), any()) }
+        coVerify(exactly = 1) { repo.release(2L, "claim-token-1", 5, any(), any()) }
         coVerify(exactly = 0) { repo.markSynced(any(), any()) }
     }
 
@@ -674,7 +674,7 @@ class PaymentSyncWorkerTest {
         // Solo el release() del pago DEL MEDIO revienta a nivel DAO — entity1/entity3 usan
         // el comportamiento relajado normal (devuelven 0, no lanzan).
         coEvery {
-            dao.release(entity2.id, token = any(), retryCount = any(), error = any())
+            dao.release(entity2.id, token = any(), retryCount = any(), error = any(), proximoIntentoEn = any())
         } throws RuntimeException("disco lleno")
 
         val worker = buildWorker(repo, useCase)
@@ -683,9 +683,9 @@ class PaymentSyncWorkerTest {
         // Los TRES pagos se intentaron: el throw de uno (atrapado dentro de
         // PaymentQueueRepositoryImpl.release(), ahora con try/catch) no detuvo el loop.
         coVerify(exactly = 3) { useCase(any(), any(), any(), any(), true) }
-        coVerify(exactly = 1) { dao.release(entity1.id, token = any(), retryCount = any(), error = any()) }
-        coVerify(exactly = 1) { dao.release(entity2.id, token = any(), retryCount = any(), error = any()) }
-        coVerify(exactly = 1) { dao.release(entity3.id, token = any(), retryCount = any(), error = any()) }
+        coVerify(exactly = 1) { dao.release(entity1.id, token = any(), retryCount = any(), error = any(), proximoIntentoEn = any()) }
+        coVerify(exactly = 1) { dao.release(entity2.id, token = any(), retryCount = any(), error = any(), proximoIntentoEn = any()) }
+        coVerify(exactly = 1) { dao.release(entity3.id, token = any(), retryCount = any(), error = any(), proximoIntentoEn = any()) }
         // El worker sigue sin explotar hacia afuera pese al throw interno.
         assertThat(result).isEqualTo(ListenableWorker.Result.success())
     }
@@ -712,7 +712,7 @@ class PaymentSyncWorkerTest {
         coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(IOException("red caida"))
         // El release() del PRIMER pago se cancela — nunca debería llegar al segundo.
         coEvery {
-            dao.release(entity1.id, token = any(), retryCount = any(), error = any())
+            dao.release(entity1.id, token = any(), retryCount = any(), error = any(), proximoIntentoEn = any())
         } throws CancellationException("worker cancelado")
 
         val worker = buildWorker(repo, useCase)
@@ -730,7 +730,7 @@ class PaymentSyncWorkerTest {
         // en seco, antes de llegar a entity2.
         coVerify(exactly = 1) { useCase(any(), any(), any(), any(), true) }
         coVerify(exactly = 0) {
-            dao.release(entity2.id, token = any(), retryCount = any(), error = any())
+            dao.release(entity2.id, token = any(), retryCount = any(), error = any(), proximoIntentoEn = any())
         }
     }
 

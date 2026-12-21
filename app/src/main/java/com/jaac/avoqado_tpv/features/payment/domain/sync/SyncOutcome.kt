@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.payment.domain.sync
 
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.interceptors.RespuestaAjenaException
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
 import java.io.IOException
 
 /** Resultado de clasificar un fallo al registrar un pago en el backend. */
@@ -104,7 +105,8 @@ fun classifySyncFailure(error: Throwable?): SyncOutcome = when {
  * `code` en los 5xx y el SERVIDOR contesta 503 propios, p. ej. `PAYMENT_REGISTRATION_UNRESOLVED_*`), y cualquier otra
  * [IOException] (un JSON cortado, `unexpected end of stream`, `Connection reset`): pueden llegar DESPUÉS de una respuesta.
  * Si un intento anterior del mismo registro sí tuvo respuesta, viaja como `suppressed` del error final y cuenta.
- * Cuenta como «nadie contestó» el rechazo que no dio Avoqado ([RespuestaAjenaException], hz:5cb412ad:D1).
+ * Cuenta como «nadie contestó» el rechazo que no dio Avoqado ([RespuestaAjenaException], hz:5cb412ad:D1) y la venta que ni se mandó
+ * porque su caja no coincide con la sesión de este momento ([ShiftMappingPendingException]: cambió a media pasada; hz:ee73fffa:D1).
  * No cambia la clasificación: lo que es [SyncOutcome.Retryable] lo sigue siendo, con la MISMA llave de idempotencia.
  */
 fun nadieContesto(error: Throwable?): Boolean {
@@ -114,5 +116,6 @@ fun nadieContesto(error: Throwable?): Boolean {
         error is java.net.ConnectException ||
         error is java.net.UnknownHostException ||
         error is java.net.NoRouteToHostException ||
-        error is RespuestaAjenaException
+        error is RespuestaAjenaException ||
+        error is ShiftMappingPendingException
 }

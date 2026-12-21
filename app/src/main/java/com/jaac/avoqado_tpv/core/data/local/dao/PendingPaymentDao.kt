@@ -37,6 +37,21 @@ import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
  * dao.deleteOldSyncedPayments(sevenDaysAgo)
  * ```
  */
+/**
+ * hz:ee73fffa:D1 · Qué venta de la cola (`p`) ya puede subir. UNA sola regla para reclamar ([PendingPaymentDao.markClaimed]) y para que el
+ * aviso de conexión pida una pasada ([PendingPaymentDao.hayPorSubir]):
+ * - su cita ya se cumplió. Una cita más lejana que la pausa máxima no es válida (corrigieron la hora del aparato hacia atrás): puede ya.
+ *   O quien la reclamó murió a la mitad (`claimed_at` viejo);
+ * - y si es de una caja, la apertura de esa caja ya está confirmada (lo mismo que exige `ShiftReplayGate`). Esa espera no usa cita: en
+ *   cuanto se confirma, por el camino que sea, puede subir.
+ */
+internal const val SQL_YA_PUEDE_SUBIR = """
+    ((p.sync_status = 'PENDING' AND (p.proximo_intento_en <= :now OR p.proximo_intento_en > :now + ${PendingPaymentEntity.PAUSA_MAX_MS}))
+        OR (p.sync_status = 'SYNCING' AND p.claimed_at IS NOT NULL AND p.claimed_at < :staleBefore))
+    AND (p.shift_membership != 'MANAGED' OR EXISTS (SELECT 1 FROM local_shift_sessions s WHERE s.venue_id = p.venue_id
+        AND s.local_session_id = p.local_shift_session_id AND s.opening_status = 'CONFIRMED'))
+"""
+
 @Dao
 interface PendingPaymentDao {
     @Query("""UPDATE pending_payments SET order_wire_request_json = :wire WHERE venue_id = :venueId AND id = :id
@@ -449,7 +464,7 @@ interface PendingPaymentDao {
      */
     @Query("""
         UPDATE pending_payments
-        SET sync_status = 'PENDING', retry_count = 0
+        SET sync_status = 'PENDING', retry_count = 0, proximo_intento_en = 0
         WHERE sync_status = 'FAILED' AND permanent = 0
     """)
     suspend fun resetAllFailed(): Int
@@ -469,10 +484,18 @@ interface PendingPaymentDao {
      */
     @Query("""
         UPDATE pending_payments
-        SET sync_status = 'PENDING', retry_count = 0, permanent = 0
+        SET sync_status = 'PENDING', retry_count = 0, permanent = 0, proximo_intento_en = 0
         WHERE sync_status = 'FAILED'
     """)
     suspend fun resetAllFailedIncludingPermanent(): Int
+
+    /** hz:ee73fffa:D1 · Volvió el SERVIDOR o una persona tocó «Reintentar»: nadie espera su cita. */
+    @Query("UPDATE pending_payments SET proximo_intento_en = 0 WHERE sync_status = 'PENDING' AND proximo_intento_en != 0")
+    suspend fun adelantarCitas(): Int
+
+    /** hz:ee73fffa:D1 · ¿Hay una venta que ya puede subir? La pregunta el aviso de conexión cada vez que el SERVIDOR contesta (30 s). */
+    @Query("SELECT EXISTS(SELECT 1 FROM pending_payments p WHERE $SQL_YA_PUEDE_SUBIR)")
+    suspend fun hayPorSubir(now: Long, staleBefore: Long): Boolean
 
     /**
      * Busca una fila por reference number, acotada al venue del pago que está
@@ -498,8 +521,10 @@ interface PendingPaymentDao {
      * Reclama hasta [limit] filas de forma atómica y devuelve exactamente las que
      * quedaron marcadas con [token].
      *
-     * Toma filas PENDING, y también SYNCING abandonadas (claimed_at < staleBefore),
-     * para que un worker muerto no deje pagos atorados para siempre.
+     * Toma las que ya pueden subir ([SQL_YA_PUEDE_SUBIR]): PENDING con su cita cumplida, y SYNCING abandonadas
+     * (claimed_at < staleBefore), para que un worker muerto no deje pagos atorados para siempre. El filtro va ANTES del
+     * límite: diez ventas que esperan su cita no le quitan el lugar a una nueva. Y primero las que llevan más tiempo pudiendo subir: diez
+     * que este aparato no puede mandar (de otra sucursal) no ocupan la tanda una y otra vez.
      */
     @Transaction
     suspend fun claimBatch(limit: Int, token: String, now: Long, staleBefore: Long): List<PendingPaymentEntity> {
@@ -523,10 +548,9 @@ interface PendingPaymentDao {
         UPDATE pending_payments
         SET sync_status = 'SYNCING', claim_token = :token, claimed_at = :now
         WHERE id IN (
-            SELECT id FROM pending_payments
-            WHERE (sync_status = 'PENDING'
-               OR (sync_status = 'SYNCING' AND claimed_at IS NOT NULL AND claimed_at < :staleBefore))
-            ORDER BY created_at ASC, id ASC
+            SELECT p.id FROM pending_payments p
+            WHERE $SQL_YA_PUEDE_SUBIR
+            ORDER BY MAX(p.proximo_intento_en, p.created_at) ASC, p.id ASC
             LIMIT :limit
         )
     """)
@@ -548,12 +572,14 @@ interface PendingPaymentDao {
      * write — la fila ya no es suya.
      *
      * @param token El claim_token con el que este worker obtuvo la fila (de claimBatch)
+     * @param proximoIntentoEn Su cita (hz:ee73fffa:D1): desde qué hora puede volver a subir; 0 = ya
      * @return Filas afectadas (0 = otro worker ya reclamó esta fila)
      */
     @Query("""
         UPDATE pending_payments
         SET retry_count = :retryCount,
             last_error = :error,
+            proximo_intento_en = :proximoIntentoEn,
             claim_token = NULL,
             claimed_at = NULL,
             sync_status = CASE
@@ -562,7 +588,7 @@ interface PendingPaymentDao {
             END
         WHERE id = :id AND claim_token = :token
     """)
-    suspend fun release(id: Long, token: String, retryCount: Int, error: String): Int
+    suspend fun release(id: Long, token: String, retryCount: Int, error: String, proximoIntentoEn: Long = 0): Int
 
     /**
      * «Cobrar» sin red: la pantalla de éxito de una venta local llegó a verse. Las filas con `exito_mostrado = 0` al volver a abrir la

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -54,12 +57,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
@@ -69,6 +74,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
@@ -108,10 +114,13 @@ fun TableOrderScreen(
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
     val sendTakingLong by viewModel.sendTakingLong.collectAsStateWithLifecycle()
     val pendingLines by viewModel.pendingLines.collectAsStateWithLifecycle()
+    val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
     val queuedLines by viewModel.queuedLines.collectAsStateWithLifecycle()
+    val rondaSinSubir by viewModel.rondaSinSubir.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val readOnly by viewModel.readOnly.collectAsStateWithLifecycle()
+    val esperaSaberDeQuienEs by viewModel.esperaSaberDeQuienEs.collectAsStateWithLifecycle()
     val readOnlyForPayment by viewModel.readOnlyForPayment.collectAsStateWithLifecycle()
     val lockOwnerName by viewModel.lockOwnerName.collectAsStateWithLifecycle()
     val saldoSinRed by viewModel.saldoSinRed.collectAsStateWithLifecycle()
@@ -121,7 +130,7 @@ fun TableOrderScreen(
     // hz:80ad6cb1:D2: al regresar de «Cobrar» (y sólo de ahí), la cuenta se relee: el descuento puesto ahí sale aquí y en «Pagar».
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         viewModel.alVolverAlFrente()
-        onPauseOrDispose { }
+        onPauseOrDispose { viewModel.alDejarElFrente() }
     }
 
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER.
@@ -157,6 +166,7 @@ fun TableOrderScreen(
     var showMoveSheet by remember { mutableStateOf(false) }
     var showMergeSheet by remember { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
+    var preguntaAlSalir by remember { mutableStateOf(false) }
     var showAssignSheet by remember { mutableStateOf(false) }
     var showSplitBySeatDialog by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
@@ -229,7 +239,14 @@ fun TableOrderScreen(
         // No debería pasar (se llega aquí SOLO tras abrir/ver una mesa), pero
         // si la sesión se limpió por fuera (p.ej. otra pestaña de navegación)
         // salir al plano es más seguro que una pantalla vacía sin salida.
-        LaunchedEffect(Unit) { onNavigateBack() }
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            // hz:1fe59a0f:D1: «Cancelar cuenta» limpia la sesión y salta al plano antes de que el Snackbar alcance a salir; el aviso
+            // («Sin conexión — cancelación guardada; se sincronizará sola») se dice con un Toast, que sigue en el plano. Mismo
+            // recurso que «Cobrar mesa» al saltar al plano (CobroDeMesaEnLaNavegacion).
+            if (viewModel.cancelled.value) viewModel.avisoAlSalir?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            onNavigateBack()
+        }
         return
     }
 
@@ -239,10 +256,13 @@ fun TableOrderScreen(
     // `exitToFloor()`, dejando la sesión de mesa activa "colgada": el plano
     // seguía marcando esa mesa como "Tu mesa" aunque el mesero ya estuviera
     // parado en otra. Mismo patrón ya usado en `SerializedSaleScreen.kt`.
-    BackHandler(enabled = true) {
+    val salirAlPlano: () -> Unit = {
         viewModel.exitToFloor()
         onNavigateBack()
     }
+    // hz:403fe421:D6: la flecha y el botón físico salían sin preguntar y lo capturado se borraba. Mismo aviso que el POS.
+    val intentarSalir: () -> Unit = { if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano() }
+    BackHandler(enabled = true) { intentarSalir() }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
@@ -276,18 +296,17 @@ fun TableOrderScreen(
         pendingLines = pendingLines,
         queuedLines = queuedLines,
         readOnly = readOnly,
+        esperaSaberDeQuienEs = esperaSaberDeQuienEs,
         readOnlyForPayment = readOnlyForPayment,
         lockOwnerName = lockOwnerName,
         saldoSinRed = saldoSinRed,
         efectivoPorConfirmar = efectivoPorConfirmar,
+        rondaSinSubir = rondaSinSubir,
         cuentaAparte = cuentaAparte,
         abriendoCuentaAparte = abriendoCuentaAparte,
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
         snackbarHostState = snackbarHostState,
-        onNavigateBack = {
-            viewModel.exitToFloor()
-            onNavigateBack()
-        },
+        onNavigateBack = intentarSalir,
         onAddProducts = onAddProducts,
         onSendRound = viewModel::sendRound,
         onRetryLoad = viewModel::loadCheck,
@@ -382,6 +401,19 @@ fun TableOrderScreen(
         )
     }
 
+    if (preguntaAlSalir) {
+        // Si la ronda terminó de mandarse con la pregunta abierta, ya no hay nada que perder: la pregunta se quita sola.
+        LaunchedEffect(productosSinEnviar) { if (productosSinEnviar == 0) preguntaAlSalir = false }
+        ProductosSinEnviarDialog(
+            cantidad = productosSinEnviar,
+            onVolver = { preguntaAlSalir = false },
+            onDescartar = {
+                preguntaAlSalir = false
+                salirAlPlano()
+            },
+        )
+    }
+
     if (showAssignSheet) {
         AssignWaiterSheet(
             staff = activeStaff,
@@ -423,6 +455,35 @@ fun TableOrderScreen(
     }
 }
 
+/** Lo que dice la pregunta de salir con productos capturados y sin mandar. Mismas palabras que el POS de ANDROID. */
+internal fun textoDeProductosSinEnviar(cantidad: Int): String =
+    if (cantidad == 1) "Tienes 1 producto sin enviar a cocina. Si sales ahora se descarta."
+    else "Tienes $cantidad productos sin enviar a cocina. Si sales ahora se descartan."
+
+@Composable
+private fun ProductosSinEnviarDialog(cantidad: Int, onVolver: () -> Unit, onDescartar: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onVolver,
+        // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("Productos sin enviar") },
+        text = { Text(textoDeProductosSinEnviar(cantidad)) },
+        confirmButton = { TextButton(onClick = onVolver) { Text("Volver a la cuenta") } },
+        dismissButton = {
+            TextButton(
+                onClick = onDescartar,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text("Descartar y salir") }
+        },
+    )
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 480, name = "Salir con productos sin enviar (hz:403fe421:D6)")
+@Composable
+private fun ProductosSinEnviarDialogPreview() {
+    AvoqadoTheme { ProductosSinEnviarDialog(cantidad = 3, onVolver = {}, onDescartar = {}) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TableOrderScreenContent(
@@ -446,6 +507,8 @@ private fun TableOrderScreenContent(
     lockOwnerName: String?,
     /** D86: saldo de una mesa que esta terminal abrió sin red (`null` si no es provisional). */
     saldoSinRed: SaldoSinRed? = null,
+    /** Ver [TableOrderViewModel.rondaSinSubir]. */
+    rondaSinSubir: Boolean = false,
     /** hz:80ad6cb1:D2 (paso B): ver [TableOrderViewModel.efectivoPorConfirmar]. */
     efectivoPorConfirmar: BigDecimal = BigDecimal.ZERO,
     /** D16: la ronda de esta terminal que cayó en una cuenta aparte de la mesa (`null` si no hay). */
@@ -454,6 +517,7 @@ private fun TableOrderScreenContent(
     onAbrirCuentaAparte: () -> Unit = {},
     snackbarHostState: SnackbarHostState,
     onNavigateBack: () -> Unit,
+    esperaSaberDeQuienEs: Boolean = false,
     onAddProducts: () -> Unit,
     onSendRound: () -> Unit,
     onRetryLoad: () -> Unit,
@@ -478,7 +542,13 @@ private fun TableOrderScreenContent(
     // D86: una mesa abierta sin red en ESTA terminal se cobra con su saldo sin red (rondas propias menos efectivo propio).
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
     val regaladaCompleta = !session.isProvisional && check?.regaladaCompleta() == true
-    val motivoSinPagar = if (session.isProvisional && queuedLines.isNotEmpty()) {
+    // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.
+    val mandadoSinVer = queuedLines.isEmpty() && !isSending && if (session.isProvisional) {
+        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
+    } else {
+        rondaSinSubir
+    }
+    val motivoSinPagar = if (session.isProvisional && (queuedLines.isNotEmpty() || mandadoSinVer)) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
     } else {
         CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
@@ -503,8 +573,8 @@ private fun TableOrderScreenContent(
     // — se puede fusionar sobre una cuenta recién abierta y vacía. Cancelar y
     // reasignar sí funcionan sobre una sesión provisional (mismo criterio que
     // mover mesa: viajan siempre por intent, con localOrderId si hace falta).
-    val mergeEnabled = !readOnly && !session.isProvisional
-    val cancelEnabled = !readOnly
+    val mergeEnabled = !readOnly && !session.isProvisional && !isSending
+    val cancelEnabled = !readOnly && !isSending
     val assignEnabled = !readOnly
     // Dividir por puesto necesita artículos YA enviados CON asiento asignado
     // — ver KDoc de [splitBySeatEnabled] para el porqué (paridad Android
@@ -558,6 +628,7 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 readOnly = readOnly,
+                puedeEditar = !readOnly && !esperaSaberDeQuienEs,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -623,6 +694,12 @@ private fun TableOrderScreenContent(
                         }
                     }
 
+                    if (mandadoSinVer && (rounds.isNotEmpty() || pendingLines.isNotEmpty())) {
+                        item(key = "mandado-sin-ver") {
+                            Text(MANDADO_SIN_VER, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
                     if (rounds.isNotEmpty()) {
                         rounds.forEachIndexed { index, round ->
                             item(key = "round-header-${round.sentAt}-$index") {
@@ -650,7 +727,7 @@ private fun TableOrderScreenContent(
 
                     if (rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty()) {
                         item(key = "empty") {
-                            EmptyOrderState(onAddProducts = onAddProducts, readOnly = readOnly)
+                            EmptyOrderState(onAddProducts = onAddProducts, readOnly = readOnly, mandadoSinVer = mandadoSinVer)
                         }
                     }
                 }
@@ -669,8 +746,10 @@ private fun SectionHeader(text: String) {
     )
 }
 
+private const val MANDADO_SIN_VER = "Lo que enviaste sin conexión está guardado en la terminal. Lo verás aquí en cuanto suba."
+
 @Composable
-private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean) {
+private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean, mandadoSinVer: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -678,7 +757,12 @@ private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Todavía no hay nada en esta cuenta.",
+            text = if (mandadoSinVer) {
+                MANDADO_SIN_VER
+            } else {
+                "Todavía no hay nada en esta cuenta."
+            },
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -972,6 +1056,7 @@ private fun TableOrderBottomBar(
     isSending: Boolean,
     sendTakingLong: Boolean,
     readOnly: Boolean,
+    puedeEditar: Boolean,
     canCheckout: Boolean,
     checkTotal: BigDecimal?,
     /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí (en gris, con su razón). */
@@ -1012,7 +1097,7 @@ private fun TableOrderBottomBar(
         ) {
             FilledIconButton(
                 onClick = onAddProducts,
-                enabled = !readOnly,
+                enabled = puedeEditar,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1024,7 +1109,7 @@ private fun TableOrderBottomBar(
             AvoqadoButton(
                 text = if (pendingCount > 0) "Enviar ronda · ${moneyDisplay(pendingTotal)}" else "Enviar ronda",
                 onClick = onSendRound,
-                enabled = !readOnly && pendingCount > 0 && !isSending,
+                enabled = puedeEditar && pendingCount > 0 && !isSending,
                 loading = isSending,
                 fullWidth = true,
                 modifier = Modifier.weight(1f),
@@ -1353,7 +1438,7 @@ private fun TableOrderScreenCuentaApartePreview() {
             readOnly = false,
             readOnlyForPayment = false,
             lockOwnerName = null,
-            cuentaAparte = AvisoDeCuentaAparte(orderId = "O2", texto = textoDeCuentaAparte("Mesa M5", BigDecimal("89.00"))),
+            cuentaAparte = AvisoDeCuentaAparte(orderId = "O2", texto = textoDeCuentaAparte(BigDecimal("89.00"))),
             snackbarHostState = remember { SnackbarHostState() },
             onNavigateBack = {},
             onAddProducts = {},

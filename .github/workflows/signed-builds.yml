@@ -146,6 +146,8 @@ jobs:
       # PRODUCTION + NEXGOPROD seguidos (OutOfMemoryError en
       # compileNexgoProdReleaseKotlin) — se acota desde GRADLE_USER_HOME (gana
       # sobre el del proyecto) para no tocar lo que usa el founder en su Mac.
+      # `max.tentatives` (hz:a001a134:D10): ante un 429 de Maven Central, Gradle sólo intenta 3 veces en 3 segundos. Con 8
+      # espera hasta ~2 minutos antes de rendirse.
       - name: Acotar memoria al tamaño del runner
         run: |
           mkdir -p ~/.gradle
@@ -155,6 +157,7 @@ jobs:
           org.gradle.workers.max=2
           org.gradle.daemon=false
           org.gradle.parallel=false
+          systemProp.org.gradle.internal.repository.max.tentatives=8
           EOF
 
       - name: SDK de Android + build-tools con apksigner
@@ -165,9 +168,12 @@ jobs:
           # vienen vacías).
           packages: 'platforms;android-36 build-tools;35.0.0'
 
+      # 🔴 hz:a001a134:D10 (16-dic): este flujo guarda SU caché en main, igual que ci.yml. Antes sólo leía, y como no tenía
+      # una suya restauraba la de ci.yml (carril Sandbox), que no trae nada de Nexgo ni de los release: cada corrida los
+      # bajaba de Maven Central y a ratos le contestaban 429 (3 de 30 corridas, siempre en las pruebas de Nexgo).
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: true
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # D4 (6-dic): Robolectric baja en cada corrida sus piezas de Android (android-all-instrumented, cientos de MB) de
       # Maven Central, y Maven Central a veces le contesta 429 al CI: tumba ~1,400 pruebas de golpe (10 de 200 corridas

@@ -12,15 +12,20 @@ data class LocalCloseShiftRequest(
     val cashReconciliationAction: CashReconciliationAction?,
     val countedCash: String?,
     val isOfflineReplay: Boolean = true,
+    /** Permisos 4d-3: el token del PIN del gerente que autorizó ESTE cierre; null en un cierre normal (Gson no lo manda). */
+    val autorizacionDelCierre: AutorizacionDelCierreBody? = null,
 ) {
     fun resolve(serverShiftId: String, cashDrawerSessionId: String? = null): CloseShiftRequest {
         require(serverShiftId.isNotBlank() && (cashDrawerSessionId == null || cashDrawerSessionId.isNotBlank()))
         return CloseShiftRequest(venueId, serverShiftId, cashReconciliationAction = cashReconciliationAction,
             countedCash = countedCash, operationId = operationId, closedAtLocal = closedAtLocal,
             staffId = staffId, openingOperationId = openingOperationId, cashDrawerSessionId = cashDrawerSessionId,
-            isOfflineReplay = isOfflineReplay)
+            isOfflineReplay = isOfflineReplay, autorizacionDelCierre = autorizacionDelCierre)
     }
 }
+
+/** Permisos 4d-3: `{ token }` del PIN del gerente para cerrar ESA caja. */
+data class AutorizacionDelCierreBody(val token: String)
 
 /** GET de OPEN es parcial; ausencia nunca significa cero, ni APPLIED equivale a countApplied. */
 data class ShiftOperationDto(
@@ -34,6 +39,10 @@ data class ShiftOperationDto(
     val submittedCountedCash: String? = null,
     val countApplied: Boolean? = null,
     val pairStatus: String? = null,
+    /** Permisos 4d-3: nombre del gerente que autorizó con su PIN (sólo en un cierre autorizado). */
+    val autorizadoPor: String? = null,
+    /** Permisos 4d-3 (Codex código r3 #4): quien contó, en el mismo cierre autorizado. */
+    val contadoPor: String? = null,
 )
 
 data class ShiftOperationResponse(

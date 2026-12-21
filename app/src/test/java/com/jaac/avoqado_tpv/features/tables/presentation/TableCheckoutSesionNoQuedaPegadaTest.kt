@@ -57,6 +57,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         tableSession = TableSession()
+        every { repository.ownership } returns MutableStateFlow(TablesRepository.TableOwnership())
         every { deviceInfoManager.getVenueId() } returns venueId
         every { networkMonitor.isConnected() } returns true
         every { networkMonitor.networkStateFlow } returns emptyFlow()
@@ -85,6 +86,7 @@ class TableCheckoutSesionNoQuedaPegadaTest {
         connectionStateManager = ConnectionStateManager(),
         dineroDeTarjeta = dineroDeTarjeta,
         shiftRepository = caja,
+        socketManager = mockk { every { events } returns kotlinx.coroutines.flow.MutableSharedFlow() },
     )
 
     private val porCobrar = Result.success(OrderDetail(id = "b", total = BigDecimal("20.00"), amountLeft = BigDecimal("20.00")))

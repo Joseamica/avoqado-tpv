@@ -1,8 +1,10 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import android.os.SystemClock
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
 import com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
 import com.jaac.avoqado_tpv.core.data.network.variantes.datosDeFamiliaDeDto
@@ -23,10 +25,12 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenedOrder
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductCatalogDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
+import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TablesSyncOutcome
 import com.jaac.avoqado_tpv.features.tables.data.sync.classifyTablesSyncFailure
+import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
@@ -43,12 +47,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Response
 import timber.log.Timber
 import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -152,6 +159,12 @@ class TablesRepository @Inject constructor(
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
+    private val turnosDelPlano = AtomicLong()
+    private val _tiempoEnMesa = MutableStateFlow(TiempoEnMesa())
+
+    /** hz:d9cc7052:D2: con qué minutos y con qué hora se pinta el plano. Lo pone cada [getTables]; sin red se queda el último. */
+    val tiempoEnMesa: StateFlow<TiempoEnMesa> = _tiempoEnMesa.asStateFlow()
+
     /**
      * `GET tpv/venues/{venueId}/tables` — el plano en vivo (Plan C, Task 6).
      * Lectura pura: a diferencia de [addItems], una falla aquí NUNCA se
@@ -162,10 +175,22 @@ class TablesRepository @Inject constructor(
      * no aquí — este método solo reporta qué pasó.
      */
     suspend fun getTables(venueId: String): Result<List<DiningTable>> = try {
+        val turno = turnosDelPlano.incrementAndGet()
         val response = api.getTables(venueId)
         val body = response.body()
         val data = body?.data
         if (response.isSuccessful && data != null) {
+            val ajuste = body.settings?.tableTimeColors
+            val encendidaEnMs = response.headers().getDate("Date")?.let { it.time - SystemClock.elapsedRealtime() }
+            _tiempoEnMesa.update { ultimo ->
+                val esElMasNuevo = ajuste != null && turno > ultimo.turno
+                TiempoEnMesa(
+                    ajuste = if (esElMasNuevo) ajuste else ultimo.ajuste,
+                    turno = if (esElMasNuevo) turno else ultimo.turno,
+                    // La espera de la red sólo puede atrasar esta hora: la más adelantada es la buena, y una mesa nunca regresa de color.
+                    encendidaEnMs = listOfNotNull(encendidaEnMs, ultimo.encendidaEnMs).maxOrNull(),
+                )
+            }
             // Side-effect deliberado: cada refresco del plano es también la
             // fuente MÁS FRESCA de propiedad de mesa — ni [openTable] ni
             // [addItems] traen `settings`/`viewer`, así que si no se captura
@@ -405,29 +430,15 @@ class TablesRepository @Inject constructor(
      *   intent YA está escrito — no hay nada más que hacer aquí, se deja
      *   PENDING y se regresa éxito con un `OrderDetail` OPTIMISTA — el mesero
      *   sigue viendo su ronda como enviada, el outbox drena solo.
-     * - 401/403 (sesión/permiso — el usuario debe verlo), cualquier otro
-     *   4xx (rechazo de negocio, incluye 400/404/422 permanentes y 409 CAS:
-     *   la `version` local ya no coincide — el reducer del server la vuelve
-     *   a leer al aplicar, así que un 409 aquí es SIEMPRE de la llamada
-     *   online, nunca del replay), 500 (podría ser un bug real del server),
+     * - 403 (permiso — el usuario debe verlo; el 401 es la sesión y se queda en la cola), cualquier otro
+     *   4xx (rechazo de negocio, incluye 400/404/422 permanentes; el 409 de
+     *   `version` no: ese lo resuelve [resolverRondaConLaCola]), 500 (podría
+     *   ser un bug real del server),
      *   o un throwable desconocido (podría ser un bug propio): el intent
-     *   write-ahead se descarta (nada que reproducir) y el error se propaga
+     *   write-ahead queda RECHAZADO (nada que reproducir) y el error se propaga
      *   TAL CUAL — encolarlo reintentaría para siempre contra algo que no va
      *   a cambiar solo, o peor, disfrazaría un bug de "guardado offline"; la
      *   pantalla (Task 7) es quien debe recargar la cuenta y avisar.
-     *
-     * ⚠️ Nota honesta: `addOrderItemsSchema` del server
-     * (`avoqado-server/src/schemas/tpv.schema.ts`), que valida ESTA ruta
-     * online, hoy NO declara `externalId` por línea — Zod lo descarta en
-     * silencio antes de llegar al controller/servicio (que sí lo soporta, ver
-     * `AddOrderItemInput.externalId` en `order.tpv.service.ts`). Hasta que ese
-     * schema acepte el campo (cambio aditivo, server-side, fuera del alcance
-     * de este repo), el cierre TOTAL del hueco DROP_RESPONSE en el intento
-     * ONLINE queda pendiente de ese cambio — este fix sí deja al cliente
-     * listo para el día que el server lo acepte, y sí protege por completo
-     * el caso de un REPLAY reproducido más de una vez (ya soportado hoy por
-     * `sync/intents`) y el caso de un crash entre "el server aplicó" y "el
-     * cliente lo hubiera encolado" (que antes perdía la ronda en silencio).
      *
      * El `OrderDetail` optimista de fallback solo describe la RONDA nueva
      * (no el cheque completo — este repositorio no mantiene un caché local
@@ -441,40 +452,110 @@ class TablesRepository @Inject constructor(
         orderId: String,
         items: List<AddOrderItemRequest>,
         version: Int,
+        intentId: String = UUID.randomUUID().toString(),
+        descripcion: String? = null,
     ): Result<OrderDetail> {
-        val intentId = UUID.randomUUID().toString()
         val itemsWithKey = items.mapIndexed { index, item ->
             item.copy(externalId = item.externalId ?: "sync:$intentId:$index")
         }
         val payload = gson.toJsonTree(AddItemsIntentPayload(orderId = orderId, items = itemsWithKey)).asJsonObject
+        descripcion?.let { payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, it) }
 
         // Write-ahead: el intent existe ANTES de que exista ningún intento
         // online — ver KDoc arriba para el bug exacto que esto cierra.
-        syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, id = intentId)
+        try {
+            syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, id = intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Result.failure(RondaNoGuardadaException(e)) // no salió de la terminal (hz:403fe421:D6, Codex r5 #1)
+        }
 
         val onlineResult = callAddItems(venueId, orderId, itemsWithKey, version)
         if (onlineResult.isSuccess) {
             // El intento online SÍ llegó — el intent write-ahead era solo la
             // red de seguridad, se descarta para que el outbox no lo reproduzca.
-            syncOutbox.discardPending(intentId)
+            try {
+                syncOutbox.discardPending(intentId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "⚠️ [Tables] La ronda %s ya llegó pero sigue en la cola: el SERVIDOR la reconoce por su llave", intentId)
+            }
             return onlineResult
         }
 
-        return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
-            is TablesSyncOutcome.Retryable -> {
-                // El intent ya está escrito — nada más que hacer, el próximo
-                // replay lo reproduce solo.
-                Timber.i("📤 [Tables] Sin conexión — ADD_ITEMS sigue encolado (venue=%s)", venueId)
-                Result.success(optimisticAddItemsResult(orderId, itemsWithKey))
-            }
+        val fallo = onlineResult.exceptionOrNull()
+        if (fallo is BackendHttpException && fallo.errorCode == VERSION_CONFLICT) {
+            return resolverRondaConLaCola(venueId, orderId, intentId, itemsWithKey)
+        }
 
-            else -> {
-                // El server rechazó (o el fallo es desconocido) — nada que
-                // reproducir: se descarta el intent write-ahead y se propaga
-                // el error tal cual, NUNCA se deja pendiente.
-                syncOutbox.discardPending(intentId)
-                onlineResult
-            }
+        // 401: la sesión caducó, no es un «no» a la ronda. Se queda en la cola y sube sola después del PIN (Codex r6 #3).
+        val caducoLaSesion = fallo is BackendHttpException && fallo.statusCode == 401
+        if (!caducoLaSesion && classifyTablesSyncFailure(fallo) !is TablesSyncOutcome.Retryable) {
+            return rondaRechazada(venueId, orderId, intentId, itemsWithKey, fallo ?: IllegalStateException("addItems sin causa"))
+        }
+        // El intent ya está escrito: el próximo replay lo reproduce solo. Si la cola ya la entregó mientras esta petición fallaba, está en
+        // la cuenta y no «Por sincronizar» (Codex r6 #6).
+        val yaEntro = try {
+            syncOutbox.leer(venueId, intentId)?.status == SyncIntentEntity.STATUS_ACKED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+        Timber.i("📤 [Tables] ADD_ITEMS sin respuesta útil (venue=%s): %s", venueId, if (yaEntro) "ya lo entregó la cola" else "sigue encolado")
+        return Result.success(if (yaEntro) OrderDetail(id = orderId) else optimisticAddItemsResult(orderId, itemsWithKey))
+    }
+
+    /**
+     * El SERVIDOR no aceptó la ronda (o el fallo es desconocido): queda en «Acciones rechazadas» y de ahí la saca [EnvioDeRondas] si el
+     * mesero la tiene enfrente. Manda cómo quedó la fila: si la cola la entregó mientras tanto, sí entró (devolverla la mandaría doble); si
+     * el rechazo no se pudo guardar, la cola vuelve a preguntar con la misma llave.
+     */
+    private suspend fun rondaRechazada(
+        venueId: String,
+        orderId: String,
+        intentId: String,
+        items: List<AddOrderItemRequest>,
+        error: Throwable,
+    ): Result<OrderDetail> =
+        when (syncOutbox.rechazar(venueId, intentId, (error as? BackendHttpException)?.errorCode, error.message)) {
+            SyncIntentEntity.STATUS_ACKED -> Result.success(OrderDetail(id = orderId))
+            SyncIntentEntity.STATUS_PENDING -> Result.success(optimisticAddItemsResult(orderId, items))
+            else -> Result.failure(error)
+        }
+
+    /**
+     * hz:ad478f92:D1: un choque de versión no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
+     * seguía en camino, u OkHttp al repetir la petición tras perder la respuesta. Antes se quedaba en «Por enviar» y el segundo
+     * «Enviar ronda» salía con llaves nuevas: doble en la cuenta. Se le pregunta a la cola, como el efectivo ([payCash], D19): manda
+     * la MISMA ronda con sus mismas llaves, así que si ya estaba el SERVIDOR la reconoce, y si no, entra sobre la cuenta vigente.
+     */
+    private suspend fun resolverRondaConLaCola(
+        venueId: String,
+        orderId: String,
+        intentId: String,
+        items: List<AddOrderItemRequest>,
+    ): Result<OrderDetail> = when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, intentId)) {
+        is SyncOutbox.DesenlaceDelIntent.Aceptado ->
+            Result.success(
+                getOrder(venueId, orderId).getOrElse {
+                    // Ya está en la cuenta aunque no se pudo leer: es un envío bueno, con la versión del acuse (Codex r5 #5).
+                    OrderDetail(id = orderId, version = runCatching { desenlace.result?.get("version")?.asInt }.getOrNull() ?: 0)
+                },
+            )
+        SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(optimisticAddItemsResult(orderId, items))
+        // La respuesta de la cola pudo no quedar guardada: [rondaRechazada] decide con la fila (Codex r6 #4).
+        is SyncOutbox.DesenlaceDelIntent.Rechazado -> rondaRechazada(
+            venueId, orderId, intentId, items,
+            BackendHttpException(400, desenlace.message?.takeIf { it.isNotBlank() } ?: "El servidor no aceptó la ronda", errorCode = desenlace.errorCode),
+        )
+        is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
+            // La ronda se escribió en la cola antes de mandarla y ahí sigue: la manda la cola, con las mismas llaves. Devolverla a
+            // «Por enviar» dejaba mandarla otra vez con llaves nuevas (Codex r1 #1).
+            Timber.e("❌ [Tables] Ronda %s sin desenlace conocido: %s", intentId, desenlace.motivo)
+            Result.success(optimisticAddItemsResult(orderId, items))
         }
     }
 
@@ -504,10 +585,12 @@ class TablesRepository @Inject constructor(
         return if (isSuccessful && data != null) {
             Result.success(data)
         } else {
+            val cuerpo = errorBody()?.string()
             Result.failure(
                 BackendHttpException(
                     statusCode = code(),
-                    message = parseBackendErrorMessage(errorBody()?.string(), message()),
+                    message = parseBackendErrorMessage(cuerpo, message()),
+                    errorCode = parseBackendErrorCode(cuerpo),
                 ),
             )
         }
@@ -1073,17 +1156,49 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.MOVE_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
             ack.isAcked -> Result.success(MoveOutcome(queued = false, targetTableId = targetTableId, version = ack.result?.intOrNull("version")))
             ack.isRejected -> Result.failure(MoveOrderRejectedException(ack.message ?: "No se pudo mover la mesa", ack.errorCode))
             else -> Result.success(MoveOutcome(queued = true, targetTableId = targetTableId, version = null))
+        }
+    }
+
+    /**
+     * Sube la cola y devuelve el acuse de [intentId], esperando a lo más [SyncOutbox.ESPERA_DE_LA_COLA_MS]. Con el SERVIDOR colgado
+     * (WiFi bien, nadie contesta) la espera duraba todo el plazo del envío, ~26 s con la hoja en gris (hz:cf2c4372:D6). La fila ya
+     * se guardó antes y el SERVIDOR no aplica dos veces la misma llave: cortar la espera es seguro y la cola la vuelve a mandar.
+     *
+     * Sin acuse propio no siempre es «pendiente» (hz:ad478f92:D3, Codex r1 #4; hz:cf2c4372:D6, Codex r1 #1): el trabajador u otra
+     * recarga pudo resolver la fila antes que este envío, o el tope cortó justo después. Se lee la fila: ACKED o REJECTED/DISMISSED
+     * se dicen como tal; si sigue pendiente o no se puede leer, `null` = en la cola.
+     */
+    private suspend fun acuseConTope(venueId: String, intentId: String): SyncIntentAck? {
+        var capturedAck: SyncIntentAck? = null
+        withTimeoutOrNull(SyncOutbox.ESPERA_DE_LA_COLA_MS) {
+            syncOutbox.replayNow(venueId) { intent, ack ->
+                if (intent.id == intentId) capturedAck = ack
+            }
+        }
+        capturedAck?.let { return it }
+        val fila = try {
+            syncOutbox.leer(venueId, intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        return when (fila.status) {
+            // Con su resultado guardado (la versión de la cuenta, Codex r2): sin él, «Cuenta movida» conservaba la versión vieja.
+            SyncIntentEntity.STATUS_ACKED -> SyncIntentAck(
+                id = intentId,
+                status = "ACKED",
+                result = fila.resultJson?.let { runCatching { com.google.gson.JsonParser.parseString(it).asJsonObject }.getOrNull() },
+            )
+            SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED ->
+                SyncIntentAck(id = intentId, status = "REJECTED", errorCode = fila.errorCode, message = fila.message)
+            else -> null
         }
     }
 
@@ -1111,26 +1226,29 @@ class TablesRepository @Inject constructor(
      * UUID local). Por eso, a diferencia de [moveOrder]/[cancelOrder]/[assignOrder],
      * este método nunca necesita `isProvisional` ni `localOrderId`.
      *
-     * Sin write-ahead — mismo razonamiento que [splitOrder]: la ruta online no
-     * acepta ninguna llave de idempotencia. Si la respuesta se pierde
-     * (DROP_RESPONSE) y el replay offline reproduce el intent encolado, el
-     * server revalida AMBAS cuentas DENTRO de la transacción
-     * (`orderMobileService.mergeOrders`, verificado 2026-08-03) — la de
-     * origen ya quedó `CANCELLED` por el primer intento, así que el segundo
-     * se rechaza ("La cuenta origen ya está cerrada", permanente →
-     * cuarentena). Confuso, pero NUNCA fusiona dos veces ni duplica dinero.
+     * hz:b7db38c8:D1, la misma llave: el POST lleva la llave del toque y, si
+     * falla por red, la cola usa ESE id. Si la unión sí entró y se perdió la
+     * respuesta, el SERVIDOR ve su recibo y el reenvío se confirma, sin volver
+     * a unir y sin la falsa «operación por revisar» (igual que [applyServiceCharge]).
      *
      * El server también rechaza (permanente) si el origen tiene descuentos o
      * cargos por servicio MANUALES sin quitar primero, o si cualquiera de las
      * dos cuentas ya tiene un pago — esos mensajes se propagan tal cual, esta
      * función no los reinterpreta.
      */
-    suspend fun mergeOrders(venueId: String, targetOrderId: String, sourceOrderId: String): Result<MergeOutcome> {
+    suspend fun mergeOrders(
+        venueId: String,
+        targetOrderId: String,
+        sourceOrderId: String,
+        detrasDeLaCola: Boolean = false,
+    ): Result<MergeOutcome> {
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
         }
-        val onlineResult = try {
-            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId)).toMergeOrdersResult()
+        val toque = UUID.randomUUID().toString()
+        val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
+        val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
+            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave)).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1158,7 +1276,7 @@ class TablesRepository @Inject constructor(
                     addProperty("orderId", targetOrderId)
                     addProperty("sourceOrderId", sourceOrderId)
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload)
+                syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
                 Result.success(MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
             }
@@ -1229,7 +1347,13 @@ class TablesRepository @Inject constructor(
      * pantalla (mismo criterio que el resto de Fase 1/2: el server es el
      * candado real, esta UI no duplica esa lógica).
      */
-    suspend fun cancelOrder(venueId: String, orderId: String, isProvisional: Boolean, reason: String?): Result<CancelOutcome> {
+    suspend fun cancelOrder(
+        venueId: String,
+        orderId: String,
+        isProvisional: Boolean,
+        reason: String?,
+        detrasDeLaCola: Boolean = false,
+    ): Result<CancelOutcome> {
         if (isProvisional) {
             return cancelOrderViaIntent(venueId, orderId, reason)
         }
@@ -1241,6 +1365,7 @@ class TablesRepository @Inject constructor(
         }
         // Write-ahead: el intent existe ANTES de intentar la ruta online.
         syncOutbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, payload, id = intentId)
+        if (detrasDeLaCola) return Result.success(CancelOutcome(queued = true))
 
         val onlineResult = callCancelOrder(venueId, orderId, reason)
         if (onlineResult.isSuccess) {
@@ -1306,12 +1431,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.CANCEL_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(CancelOutcome(queued = true))
             ack.isAcked -> Result.success(CancelOutcome(queued = false))
@@ -1351,12 +1471,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.ASSIGN_ORDER, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(AssignOutcome(queued = true, version = null))
             ack.isAcked -> Result.success(AssignOutcome(queued = false, version = ack.result?.intOrNull("version")))
@@ -1669,12 +1784,7 @@ class TablesRepository @Inject constructor(
         }
         syncOutbox.enqueue(venueId, SyncIntentTypes.UPDATE_DETAILS, payload, id = intentId)
 
-        var capturedAck: SyncIntentAck? = null
-        syncOutbox.replayNow(venueId) { intent, ack ->
-            if (intent.id == intentId) capturedAck = ack
-        }
-
-        val ack = capturedAck
+        val ack = acuseConTope(venueId, intentId)
         return when {
             ack == null -> Result.success(UpdateDetailsOutcome(queued = true))
             ack.isAcked -> Result.success(UpdateDetailsOutcome(queued = false))
@@ -1860,6 +1970,8 @@ class TablesRepository @Inject constructor(
         const val PERMISSION_PAY_ANY = "tables:pay-any"
 
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
+
+        private const val VERSION_CONFLICT = "VERSION_CONFLICT"
 
         /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =

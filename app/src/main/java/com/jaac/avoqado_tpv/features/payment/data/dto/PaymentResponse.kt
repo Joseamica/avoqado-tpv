@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.payment.data.dto
 
 import com.google.gson.annotations.SerializedName
+import com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre
 import java.math.BigDecimal
 
 /**
@@ -128,4 +129,20 @@ data class DigitalReceiptData(
 
     @SerializedName("autofacturaAvailable")
     val autofacturaAvailable: Boolean = false,
+
+    /** hz:eee2741e:D3 (SERVIDOR aditivo): los nombres del descuento, en pesos. Ausente con uno viejo o si no hay nombres. */
+    @SerializedName("discounts")
+    val discounts: List<DigitalReceiptDiscount>? = null,
+
+    /** El cargo por servicio, en pesos (SERVIDOR aditivo). Ausente si no hubo. */
+    @SerializedName("serviceCharge")
+    val serviceCharge: BigDecimal? = null,
+) {
+    fun descuentosConNombre(): List<DescuentoConNombre>? =
+        discounts?.map { DescuentoConNombre(it.name.orEmpty(), it.amount ?: BigDecimal.ZERO) }
+}
+
+data class DigitalReceiptDiscount(
+    @SerializedName("name") val name: String? = null,
+    @SerializedName("amount") val amount: BigDecimal? = null,
 )

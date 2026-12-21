@@ -373,6 +373,19 @@ class ConnectionViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    // hz:1c2e2347:D6: cada respuesta del SERVIDOR al aviso de conexión pide la pasada de una subida que falló sin respuesta en un
+    // corte que el aviso no alcanzó a declarar. Tras una caída declarada la pide la reconexión, no las dos.
+    @Test
+    fun `D6 cada latido bueno sin caida declarada avisa que el servidor respondio`() = runTest(testDispatcher) {
+        val viewModel = createViewModel()
+        try {
+            coVerify(atLeast = 1) { connectionEventManager.alResponderElServidor() }
+            coVerify(exactly = 0) { connectionEventManager.emitConnectionRestored(any()) }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
     // ========================================
     // HYSTERESIS / GRACE PERIOD TESTS
     // Uses StandardTestDispatcher for virtual time control

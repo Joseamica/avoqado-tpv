@@ -212,9 +212,16 @@ interface PaymentQueueRepository {
      * [claimBatch]). Devuelve 0 si otro worker ya reclamó esta fila (stale-claim race) — en
      * ese caso el llamador NUNCA debe reintentar el write, la fila ya no es suya.
      *
+     * @param esperaMs cuánto falta para que pueda volver a subir (hz:ee73fffa:D1, su cita); 0 = ya
      * @return Filas afectadas (0 = otro worker ya reclamó esta fila)
      */
-    suspend fun release(queueId: Long, token: String, retryCount: Int, error: String): Int
+    suspend fun release(queueId: Long, token: String, retryCount: Int, error: String, esperaMs: Long = 0): Int
+
+    /** hz:ee73fffa:D1 · ¿Hay una venta que ya puede subir (con la misma regla con que [claimBatch] la tomaría)? `false` si no se pudo leer. */
+    suspend fun hayVentasPorSubir(): Boolean
+
+    /** hz:ee73fffa:D1 · Ninguna venta pendiente espera su cita: volvió el SERVIDOR o una persona tocó «Reintentar». */
+    suspend fun adelantarCitas(): Int
 }
 
 /**

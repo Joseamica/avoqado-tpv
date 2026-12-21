@@ -130,4 +130,28 @@ class Task7CajaPresentationTest {
         assertThat(unknown.hasKnownFinancialTotals()).isFalse()
         assertThat(unknown.financialDisplayLines()).isNull()
     }
+
+    // Permisos 4d-3: el corte dice quién autorizó el cierre con PIN, sólo con el nombre que devolvió el SERVIDOR.
+    @Test fun `cierre con PIN dice Autorizo con el nombre del servidor y por confirmar mientras no llega`() {
+        val conPin = row.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "PENDING",
+            closeRequestJson = "{\"autorizacionDelCierre\":{\"token\":\"t\"}}")
+        assertThat(ui(conPin).knownLines).contains("Autorización por confirmar")
+        val confirmado = conPin.copy(closeStatus = "CONFIRMED",
+            closeEvidenceJson = "{\"operation\":{\"autorizadoPor\":\"Luis Pérez\"}}")
+        assertThat(ui(confirmado).knownLines).contains("Autorizó: Luis Pérez")
+        assertThat(ui(confirmado).paper()).contains("Autorizó: Luis Pérez")
+        val sinPin = row.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "CONFIRMED",
+            closeRequestJson = "{\"countedCash\":\"10.00\"}", closeEvidenceJson = "{\"operation\":{}}")
+        assertThat(ui(sinPin).knownLines.none { it.startsWith("Autoriz") }).isTrue()
+    }
+
+    @Test fun `Codex r1 #7 el resumen dice quien conto y distingue confirmado, pendiente y en revision`() {
+        val conPin = row.copy(localStatus = "CLOSED", closeOperationId = "closeA", closeStatus = "CONFIRMED",
+            closeRequestJson = "{\"autorizacionDelCierre\":{\"token\":\"t\"}}",
+            closeEvidenceJson = "{\"operation\":{\"autorizadoPor\":\"Luis Pérez\",\"contadoPor\":\"Ana Ruiz\"}}")
+        assertThat(ui(conPin).knownLines).containsAtLeast("Contó: Ana Ruiz", "Autorizó: Luis Pérez")
+        val enRevision = conPin.copy(closeStatus = "REVIEW", closeEvidenceJson = null)
+        assertThat(ui(enRevision).knownLines).contains("Autorización: el cierre quedó en revisión")
+        assertThat(ui(enRevision).knownLines).doesNotContain("Autorización por confirmar")
+    }
 }

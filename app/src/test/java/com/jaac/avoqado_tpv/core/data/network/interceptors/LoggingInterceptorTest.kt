@@ -49,6 +49,11 @@ class LoggingInterceptorTest {
             .isEqualTo("""{"orderDiscountId":"d-10","discount":10.0,"total":90.0,"autorizacionDelDescuento":"***","externalId":"llave-1"}""")
     }
 
+    @Test fun `la autorizacion del gerente de un pedido en linea no sale en el log (4d-2, Codex r2 8)`() {
+        val cuerpo = """{"totalAceptado":"90.00","autorizacion":"6f1c2a8e-1234-4abc-9def-0123456789ab"}"""
+        assertThat(LoggingInterceptor.censurarCuerpoSensible(cuerpo)).isEqualTo("""{"totalAceptado":"90.00","autorizacion":"***"}""")
+    }
+
     @Test fun `device command credentials are redacted from activation responses`() {
         val body = """{"commandToken":"never-log-this","venueId":"v1"}"""
         assertThat(LoggingInterceptor.censurarCuerpoSensible(body)).isEqualTo("""{"commandToken":"***","venueId":"v1"}""")

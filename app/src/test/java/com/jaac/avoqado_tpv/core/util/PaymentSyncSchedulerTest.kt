@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockkStatic
 import io.mockk.mockk
 import io.mockk.verify
+import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class PaymentSyncSchedulerTest {
@@ -55,6 +56,29 @@ class PaymentSyncSchedulerTest {
                 any<OneTimeWorkRequest>(),
             )
         }
+    }
+
+    @Test
+    fun `D6 r4 si WorkManager no guarda la pasada la marca no se pierde`() {
+        val workManager = mockk<WorkManager>(relaxed = true)
+        val context = mockk<android.content.Context>(relaxed = true)
+        mockkStatic(WorkManager::class)
+        every { WorkManager.getInstance(context) } returns workManager
+        every { workManager.enqueueUniqueWork(any<String>(), any(), any<OneTimeWorkRequest>()) } throws IllegalStateException("disco lleno")
+        PaymentSyncScheduler.anotarSubidaSinRespuesta()
+
+        runCatching { PaymentSyncScheduler.alResponderElServidor(context) }
+
+        assertThat(PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+    }
+
+    @Test
+    fun `D6 r4 un corte es cualquier IOException menos la espera de la caja y nunca una respuesta del servidor`() {
+        assertThat(PaymentSyncScheduler.seCorto(java.io.IOException("unexpected end of stream"))).isTrue()
+        assertThat(PaymentSyncScheduler.seCorto(java.net.SocketTimeoutException("timeout"))).isTrue()
+        assertThat(PaymentSyncScheduler.seCorto(com.jaac.avoqado_tpv.core.data.network.BackendHttpException(503, "ocupado"))).isFalse()
+        assertThat(PaymentSyncScheduler.seCorto(com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException())).isFalse()
+        assertThat(PaymentSyncScheduler.seCorto(null)).isFalse()
     }
 
     @Test

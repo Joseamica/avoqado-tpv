@@ -107,6 +107,7 @@ class CobroDeVentaLocalNexgoTest {
         every { TerminalConfig.serialNumber } returns "N86-QA"
         mockkObject(PaymentSyncScheduler)
         every { PaymentSyncScheduler.runNow(any()) } just runs
+        every { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) } just runs
         mockkObject(AngelPaySDK)
         every { AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
         sdk = mockk()
@@ -189,6 +190,9 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(fila()).isNotNull()
         coVerifyOrder { dao.insert(any()); api.crearOrden(any(), any()) }
         coVerify(exactly = 0) { registrar(context = any(), cardDetails = any(), authorizationNumber = any(), referenceNumber = any()) }
+        // hz:1c2e2347:D6 (Codex r4 #5): ya suelta, la pasada va DETRÁS de la que corra (con KEEP se perdía).
+        io.mockk.verify(exactly = 1) { PaymentSyncScheduler.continuarDespuesDeEstaPasada(any()) }
+        io.mockk.verify(exactly = 0) { PaymentSyncScheduler.runNow(any()) }
     }
 
     @Test fun `sin red devuelve exito de efectivo con renglones extras y aviso`() = runTest {

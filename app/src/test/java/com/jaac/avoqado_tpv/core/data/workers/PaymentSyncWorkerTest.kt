@@ -180,6 +180,7 @@ class PaymentSyncWorkerTest {
         val sinRespuesta = mockk<com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase>().also {
             coEvery { it.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
                 com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = true, rechazoDeSesion = false,
+                error = java.net.SocketTimeoutException("timeout"),
             )
         }
         buildWorker(repo, mockk(), ventaGuardada = sinRespuesta).doWork()
@@ -187,6 +188,49 @@ class PaymentSyncWorkerTest {
 
         buildWorker(repo, mockk(), ventaGuardada = ventaGuardadaQueFalla(false)).doWork()
         assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+    }
+
+    @Test
+    fun `D6 r4 una venta cortada a media respuesta tambien lo anota y despues de soltarla`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        val useCase = mockk<RecordPaymentUseCase>()
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-cortada"))
+        var soltada = false
+        coEvery { repo.release(any(), any(), any(), any()) } answers { soltada = true; 1 }
+        coEvery { useCase(any(), any(), any(), any(), true) } returns Result.failure(IOException("unexpected end of stream"))
+        var soltadaAlAnotar: Boolean? = null
+        io.mockk.mockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
+        try {
+            io.mockk.every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta() } answers { soltadaAlAnotar = soltada; callOriginal() }
+            buildWorker(repo, useCase).doWork()
+        } finally {
+            io.mockk.unmockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
+        }
+        // Codex r4 #1 (el error que se vio en la PAX) y #4 (si el aviso la toma antes de soltarla, la pasada no la ve).
+        assertThat(soltadaAlAnotar).isTrue()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+
+        // La venta que espera la apertura de su caja no es un corte de red.
+        coEvery { useCase(any(), any(), any(), any(), true) } returns
+            Result.failure(com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException())
+        buildWorker(repo, useCase).doWork()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isFalse()
+    }
+
+    @Test
+    fun `D6 r4 la venta guardada cortada a media respuesta tambien lo anota`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        val repo = mockk<PaymentQueueRepository>(relaxed = true)
+        coEvery { repo.claimBatch(any()) } returns listOf(queuedPayment(reference = "ref-guardada-cortada").copy(orderRequestJson = "{}"))
+        val cortada = mockk<com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase>().also {
+            coEvery { it.subir(any()) } returns com.jaac.avoqado_tpv.features.payment.domain.usecase.SubirVentaGuardadaUseCase.Subida(
+                com.jaac.avoqado_tpv.features.payment.domain.sync.SyncOutcome.Retryable, sinRespuesta = false, rechazoDeSesion = false,
+                error = IOException("unexpected end of stream"),
+            )
+        }
+        buildWorker(repo, mockk(), ventaGuardada = cortada).doWork()
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
     }
 
     // ------------------------------------------------------------------

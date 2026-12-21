@@ -139,12 +139,30 @@ object PaymentSyncScheduler {
 
     fun anotarSubidaSinRespuesta() = subidaSinRespuesta.set(true)
 
+    /**
+     * ¿La subida se cortó sin que el SERVIDOR contestara? Cualquier `IOException` (también «unexpected end of stream», Codex r4
+     * #1); un 5xx (`BackendHttpException`) no, y la venta que espera la apertura de su caja tampoco (no es la red).
+     */
+    fun seCorto(error: Throwable?): Boolean =
+        error is java.io.IOException && error !is com.jaac.avoqado_tpv.features.shift.data.repository.ShiftMappingPendingException
+
+    /** Se llama DESPUÉS de soltar la fila (Codex r4 #4): la pasada que pida el aviso ya la encuentra libre. */
+    fun anotarSiSeCorto(error: Throwable?) {
+        if (seCorto(error)) anotarSubidaSinRespuesta()
+    }
+
     /** true (y la borra) si una subida falló sin respuesta desde la última vez. */
     internal fun tomarSubidaSinRespuesta(): Boolean = subidaSinRespuesta.getAndSet(false)
 
     /** El SERVIDOR contestó al aviso de conexión: si una subida quedó sin respuesta, UNA pasada detrás de la que corra. */
     fun alResponderElServidor(context: Context) {
-        if (tomarSubidaSinRespuesta()) continuarDespuesDeEstaPasada(context)
+        if (!tomarSubidaSinRespuesta()) return
+        try {
+            continuarDespuesDeEstaPasada(context)
+        } catch (e: Exception) {
+            anotarSubidaSinRespuesta() // Codex r4 #6: si WorkManager no la guardó, el siguiente latido lo vuelve a pedir.
+            throw e
+        }
     }
 
     /** APPEND persiste la siguiente pasada aunque la inmediata actual aún esté RUNNING (KEEP la perdería). */

@@ -519,6 +519,28 @@ class ShiftReplayRoomTest {
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)!!.countedCash).isEqualTo("61.25")
     }
 
+    @Test fun `D6 r4 la caja se anota hasta que ya esta suelta`() = runTest {
+        com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()
+        local()
+        coEvery { api.openShift(venue, any()) } throws IOException("unexpected end of stream")
+        val apartadaAlAnotar = mutableListOf<Boolean>()
+        mockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
+        try {
+            every { com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta() } answers {
+                db.openHelper.readableDatabase.query("SELECT claim_token FROM local_shift_sessions").use {
+                    it.moveToFirst(); apartadaAlAnotar += !it.isNull(0)
+                }
+                callOriginal()
+            }
+            repo.sincronizarAperturasLocales(venue)
+        } finally {
+            unmockkObject(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler)
+        }
+        // Codex r4 #4: si el aviso de conexión toma la marca con la caja todavía apartada, su pasada no la ve.
+        assertThat(apartadaAlAnotar).containsExactly(false)
+        assertThat(com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.tomarSubidaSinRespuesta()).isTrue()
+    }
+
     @Test fun `ADOPTED conserva los dos fondos y el cierre en REVIEW sin enviarlo a caja ajena`() = runTest {
         val a = local()
         repo.guardarCierreLocal(venue, a.localSessionId, CashReconciliationAction.COUNTED, BigDecimal("61.25")).getOrThrow()

@@ -7289,7 +7289,8 @@ class PaymentViewModel @Inject constructor(
                 is SyncOutcome.Permanent -> paymentQueueRepository.markPermanentlyFailed(fila.id, token, resultado.reason)
                 SyncOutcome.Retryable -> {
                     paymentQueueRepository.release(fila.id, token, fila.retryCount + 1, "Pendiente de sincronizar con el servidor")
-                    runCatching { PaymentSyncScheduler.runNow(appContext) }
+                    // hz:1c2e2347:D6 (Codex r4 #5): detrás de la pasada que corra; con KEEP se perdía si ya había reclamado su tanda.
+                    runCatching { PaymentSyncScheduler.continuarDespuesDeEstaPasada(appContext) }
                 }
             }
             fila = pendingPaymentDao.findByReference(fila.referenceNumber, fila.venueId)

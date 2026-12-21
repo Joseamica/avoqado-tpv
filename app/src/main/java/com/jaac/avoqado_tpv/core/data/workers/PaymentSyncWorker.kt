@@ -403,7 +403,7 @@ class PaymentSyncWorker @AssistedInject constructor(
         } catch (e: Exception) {
             SubirVentaGuardadaUseCase.Subida(
                 classifySyncFailure(e), sinRespuesta = nadieContesto(e),
-                rechazoDeSesion = e is BackendHttpException && e.statusCode == 401,
+                rechazoDeSesion = e is BackendHttpException && e.statusCode == 401, error = e,
             )
         }
         return when (val outcome = subida.desenlace) {
@@ -415,13 +415,13 @@ class PaymentSyncWorker @AssistedInject constructor(
                 false
             }
             is SyncOutcome.Retryable -> {
-                if (subida.sinRespuesta) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta() // hz:1c2e2347:D6
                 // Encargo 29ef3d: sin respuesta del servidor no se gasta intento (un corte largo no la manda a FAILED).
                 if (noGastaIntento(payment, subida.sinRespuesta || entroOtraSesion(subida.rechazoDeSesion, sesionAntes))) {
                     releaseClaim(payment, payment.retryCount, "El servidor no contestó o cambió la sesión; se reintenta sin contar el intento")
                 } else {
                     releaseClaim(payment, payment.retryCount + 1, "No se pudo subir la venta guardada; se reintenta")
                 }
+                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(subida.error) // hz:1c2e2347:D6, ya suelta (Codex r4 #4)
                 false
             }
         }
@@ -543,10 +543,11 @@ class PaymentSyncWorker @AssistedInject constructor(
                 // una pasada; contándolas, a las 10 una venta en efectivo quedaba FAILED y ya no subía sola. Sólo una
                 // respuesta real (500, 429, 401…) acerca la fila a revisión.
                 val sinRespuesta = !huboRespuestaAntes && nadieContesto(result.exceptionOrNull())
-                // hz:1c2e2347:D6: un corte que el aviso de conexión no alcanzó a declarar; su siguiente respuesta pide otra pasada.
-                if (sinRespuesta) com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSubidaSinRespuesta()
                 val intentos = if (noGastaIntento(payment, sinRespuesta)) payment.retryCount else payment.retryCount + 1
                 releaseClaim(payment, retryCount = intentos, error = transientError)
+                // hz:1c2e2347:D6: un corte que el aviso de conexión no alcanzó a declarar (también «unexpected end of stream», Codex r4
+                // #1); ya suelta (#4), su siguiente respuesta pide otra pasada.
+                com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler.anotarSiSeCorto(result.exceptionOrNull())
                 false
             }
         }

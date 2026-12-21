@@ -8,7 +8,6 @@ import com.avoqado.cobropropio.red.Apariciones
 import com.avoqado.cobropropio.red.Escalar
 import com.avoqado.cobropropio.red.Segmento
 import java.math.BigDecimal
-import java.text.Normalizer
 import java.time.Instant
 
 internal sealed interface DesenlaceDeVenta {
@@ -75,13 +74,6 @@ internal class SobreDeBlumon private constructor(
     val errorPlano: Boolean,
     /** Ronda 4 · X: bajo `error` sólo vienen claves medidas ([CLAVES_DEL_ERROR]), escritas exactamente así. */
     val errorConClavesMedidas: Boolean,
-    /**
-     * D2 (Codex r2-r4, founder «c»): el sobre tiene la FORMA EXACTA del error medido: sólo las claves de
-     * [RUTAS_DEL_SOBRE_DE_ERROR], cada una en su única ruta y con su tipo (y la cabecera con su formato).
-     */
-    val formaDelErrorMedido: Boolean,
-    /** D2: `error.description` tal cual vino, sólo para compararla con la leyenda del catálogo. */
-    val descripcionDelError: String?,
     val malFormado: Boolean,
 ) {
     /** Lo que se coteja contra la tarjeta de la lectura. */
@@ -116,28 +108,8 @@ internal class SobreDeBlumon private constructor(
         )
         /** Ronda 4 · X: las cuatro claves del bloque `error` medido (el `TX_024` del sandbox, 20-nov). */
         private val CLAVES_DEL_ERROR = setOf("httpStatusCode", "code", "description", "simulation")
-        /** D2: cada clave del sobre de error medido (el `TX_024` del sandbox, 20-nov) y su única ruta. */
-        private val RUTAS_DEL_SOBRE_DE_ERROR = mapOf(
-            "status" to arrayOf("status"), "requestId" to arrayOf("requestId"), "date" to arrayOf("date"), "time" to arrayOf("time"),
-            "error" to arrayOf("error"), "httpStatusCode" to arrayOf("error", "httpStatusCode"), "code" to arrayOf("error", "code"),
-            "description" to arrayOf("error", "description"), "simulation" to arrayOf("error", "simulation"),
-        )
-        private val ID_DE_PETICION = Regex("^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
-        private val FECHA = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-        private val HORA = Regex("^[0-9]{2}:[0-9]{2}:[0-9]{2}$")
         /** Pesos con 0, 1 o 2 decimales, sin signo, sin exponente y sin ceros de más a la izquierda. */
         private val IMPORTE_CRUDO = Regex("^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$")
-
-        /** D2: ver [formaDelErrorMedido]. Lo opcional falta o trae su tipo; lo obligatorio (`status`, `error`, su código y su texto) viene. */
-        private fun formaDelErrorMedido(a: Apariciones): Boolean {
-            fun texto(e: Escalar?, forma: Regex) = e == null || (e is Escalar.Texto && forma.matches(e.v))
-            return a.claves().all { it in RUTAS_DEL_SOBRE_DE_ERROR } && RUTAS_DEL_SOBRE_DE_ERROR.values.all { a.soloEn(*it) } &&
-                a.en("status") is Escalar.Booleano && a.en("error") == Escalar.Compuesto &&
-                texto(a.en("requestId"), ID_DE_PETICION) && texto(a.en("date"), FECHA) && texto(a.en("time"), HORA) &&
-                a.en("error", "code") is Escalar.Texto && a.en("error", "description") is Escalar.Texto &&
-                a.en("error", "simulation").let { it == null || it is Escalar.Booleano } &&
-                a.en("error", "httpStatusCode").let { it == null || it is Escalar.Numero }
-        }
 
         fun de(a: Apariciones): SobreDeBlumon {
             var mal = a.ambigua
@@ -228,8 +200,6 @@ internal class SobreDeBlumon private constructor(
                 httpDelErrorRaro = httpDelErrorRaro,
                 errorPlano = !a.contenedorDirectoBajo("error"),
                 errorConClavesMedidas = a.segmentosDirectosBajo("error").all { it is Segmento.Clave && it.k in CLAVES_DEL_ERROR },
-                formaDelErrorMedido = formaDelErrorMedido(a),
-                descripcionDelError = (a.en("error", "description") as? Escalar.Texto)?.v,
                 malFormado = mal,
             )
         }
@@ -274,13 +244,6 @@ internal object Clasificador {
         "75", "N0",
     )
     private val NEGATIVAS_DE_CANCELACION = NEGATIVAS_DE_VENTA + "TX_024"
-
-    /**
-     * hz:4583764e:D2: `TX_001` («excede el monto permitido», el tope de la caja), medido en producción el 14-dic: ELEMENT sin
-     * autorización ni reverso, 0 pagos. Es negativa de la VENTA sólo SOLA: con cualquier otro código en el sobre sigue en duda
-     * (Codex r1). Los otros topes (`TX_002`, `TX_003`, `TX_015`) siguen en duda hasta medirlos.
-     */
-    private val NEGATIVAS_SOLAS_DE_VENTA = lista("TX_001")
 
     /**
      * Ola final · 1 (Codex r21): «cancelada/reversada anteriormente». Un sobre de ERROR no trae el eco de nuestro folio, así
@@ -371,7 +334,8 @@ internal object Clasificador {
                 s.codigos.all { it == APROBADA }
             return if (exito) DesenlaceDeVenta.Aprobada(folio!!, autorizacion!!) else DesenlaceDeVenta.NoSe
         }
-        rechazo(http, s, confiable, NEGATIVAS_DE_VENTA, NEGATIVAS_SOLAS_DE_VENTA, catalogo)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8
+        rechazo(http, s, confiable, NEGATIVAS_DE_VENTA)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8
+        if (confiable && esElTope(http, s, esperado, catalogo)) return DesenlaceDeVenta.Rechazada(TOPE, leyenda(catalogo, TOPE)) // 8 (D2)
         return DesenlaceDeVenta.NoSe // 9
     }
 
@@ -451,26 +415,58 @@ internal object Clasificador {
         return ClaseDelReverso.Reintentar(guardado ?: DESCONOCIDO, false, hora)
     }
 
-    /**
-     * [solas] (D2): negativas que valen sólo si son el ÚNICO código del sobre (Codex r1), con la forma exacta del error medido
-     * (r2-r4) y con la leyenda de su catálogo en `error.description`, EXACTA: con acentos o sin ellos (el aviso de Blumon los
-     * quita). Lo que llega no se normaliza (r5: quitarle marcas dejaba pasar una letra tachada). Si no, duda.
-     */
-    private fun rechazo(
-        http: Respuesta.Http, s: SobreDeBlumon, confiable: Boolean, negativas: Set<String>,
-        solas: Set<String> = emptySet(), catalogo: CatalogoDeRechazos? = null,
-    ): String? {
+    private fun rechazo(http: Respuesta.Http, s: SobreDeBlumon, confiable: Boolean, negativas: Set<String>): String? {
         if (s.status != false || !(es2xx(http.codigo) || http.codigo in NEGOCIO_4XX) || !confiable || !errorPuro(s)) return null
         val c = s.codigoDeError ?: return null
-        if (c in solas) {
-            val leyenda = catalogo?.leyenda(c)?.let { Normalizer.normalize(it, Normalizer.Form.NFC) } ?: return null
-            val validas = setOf(leyenda, Normalizer.normalize(leyenda, Normalizer.Form.NFD).replace(MARCAS, ""))
-            return c.takeIf { s.formaDelErrorMedido && s.codigos.all { otro -> otro == c } && s.descripcionDelError in validas }
-        }
         return c.takeIf { it in negativas && s.codigos.all { otro -> otro in negativas } }
     }
 
-    private val MARCAS = Regex("\\p{Mn}+")
+    /**
+     * hz:4583764e:D2 · hz:2de177a6:D2: el tope de la caja («excede el monto permitido»). Lo rechaza Blumon mismo: en su portal sale
+     * sin autorización y sin respuesta del banco. Los otros topes (`TX_002`, `TX_003`, `TX_015`) siguen en duda hasta medirlos.
+     */
+    private const val TOPE = "TX_001"
+
+    /**
+     * Una «Rechazada» no manda reverso, así que el tope sólo lo es con el sobre EXACTO que manda producción (founder «c», 14-dic;
+     * medido en la PAX el 21-dic: `docs/audit/2026-12-14-tope-de-blumon/diagtope-2026-12-21-1320.txt`): HTTP 200 y esta tabla, ni una
+     * ruta de más, ni una de menos, ni un valor con otra forma. `batch` es el eco de ESTE intento. Cualquier otra cosa: duda, con
+     * su reverso. Los nombres son los del SDK de Blumon para un cobro fallido (`MomentumFailureDTO`, `BinInformationDTO`).
+     */
+    private fun esElTope(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): Boolean {
+        if (http.codigo != 200 || s.codigoDeError != TOPE) return false
+        fun texto(forma: String): (Escalar) -> Boolean = { it is Escalar.Texto && Regex(forma).matches(it.v) }
+        fun igual(v: String?): (Escalar) -> Boolean = { it is Escalar.Texto && it.v == v }
+        val no: (Escalar) -> Boolean = { it is Escalar.Booleano && !it.v }
+        val objeto: (Escalar) -> Boolean = { it == Escalar.Compuesto }
+        // El banco y su producto son descriptivos: un texto con letras, que no sea la palabra de un éxito ni un código de Blumon.
+        val nombre: (Escalar) -> Boolean = {
+            it is Escalar.Texto && it.v.any(Char::isLetter) &&
+                it.v.trim().uppercase().let { n -> n !in setOf("APROBADA", "REVERSADA", "CANCELADA") && !catalogo.contiene(n) }
+        }
+        return http.apariciones()?.esExactamente(
+            mapOf(
+                listOf("status") to no,
+                listOf("requestId") to texto("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"),
+                listOf("id") to texto("[1-9][0-9]{7,9}"),
+                listOf("date") to texto("[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+                listOf("time") to texto("[0-9]{2}:[0-9]{2}:[0-9]{2}"),
+                listOf("error") to objeto,
+                listOf("error", "httpStatusCode") to { it is Escalar.Numero && it.crudo == "400" },
+                listOf("error", "code") to igual(TOPE),
+                listOf("error", "description") to igual(catalogo.leyenda(TOPE)),
+                listOf("error", "membership") to texto("[0-9]{7,10}"), // 7 en Visa y Mastercard, 10 en American Express
+                listOf("error", "binInformation") to objeto,
+                listOf("error", "binInformation", "bin") to texto("[0-9]{6}"),
+                listOf("error", "binInformation", "bank") to nombre,
+                listOf("error", "binInformation", "product") to nombre,
+                listOf("error", "binInformation", "type") to nombre,
+                listOf("error", "binInformation", "brand") to nombre,
+                listOf("error", "batch") to igual(e.reference.valor),
+                listOf("error", "simulation") to no,
+            ),
+        ) == true
+    }
 
     private fun leyenda(catalogo: CatalogoDeRechazos, codigo: String) = catalogo.leyenda(codigo) ?: LEYENDA_GENERICA
 }

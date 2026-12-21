@@ -97,6 +97,7 @@ internal class Apariciones private constructor(
      * Sólo la FORMA del cuerpo, para el laboratorio: una línea `ruta:tipo:largo` por aparición, separadas por `"; "`. La ruta son las
      * claves unidas con `.` (`[]` por elemento de lista); el largo sólo va en `texto` y `numero`. Nunca un valor: una clave que no
      * parece un nombre (o trae 6 dígitos u 8 caracteres hexadecimales seguidos) podría ser un dato, y sale como `clave(<largo>)`.
+ * Lo que sí pasa: rachas más cortas dentro de una clave con forma de nombre (`tagA1B2C3D` sale tal cual).
      */
     fun forma(): String = todas.joinToString("; ") { (r, v) ->
         r.joinToString(".") { if (it is Segmento.Clave) nombre(it.k) else "[]" } + when (v) {

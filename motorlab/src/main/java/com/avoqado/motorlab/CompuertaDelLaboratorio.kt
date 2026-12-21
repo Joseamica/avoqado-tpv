@@ -25,12 +25,12 @@ private const val ESPERA_EN_LA_COMPUERTA_MS = 10_000L
 /**
  * Bloque 2 (2b): la respuesta del banco que se pierde a propósito. Con el archivo `no_backup/respuesta-perdida`, el siguiente cobro sale
  * completo y su respuesta se tira. [consumir] borra el archivo, así que cada archivo vale para UN cobro; si no lo pudo borrar, no se
- * pierde nada. Como la compuerta, sólo vive en `:motorlab`.
+ * pierde nada. El archivo se gasta aunque ese cobro no llegue a salir (`NoEnviada`). Como la compuerta, sólo vive en `:motorlab`.
  */
 internal class RespuestaPerdida(private val archivo: File, private val escribir: (String) -> Unit) {
     fun consumir(): Boolean {
         if (!archivo.delete()) return false // no estaba, o no se pudo borrar
-        escribir("COMPUERTA respuesta-perdida-TRAS_EL_VACIADO")
+        escribir("COMPUERTA respuesta-perdida-ARMADA")
         return true
     }
 }

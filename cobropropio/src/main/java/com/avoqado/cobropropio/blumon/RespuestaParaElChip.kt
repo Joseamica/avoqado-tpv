@@ -48,6 +48,7 @@ internal object RespuestaParaElChip {
     /**
      * La forma del sobre para el laboratorio: rutas, tipos y largos. Los valores no salen, y una clave que podría ser un dato (no parece un
      * nombre, o trae 6 dígitos u 8 caracteres hexadecimales seguidos) sale como `clave(<largo>)`. `null` = no trae un cuerpo que se pueda leer.
+ * Lo que sí pasa: rachas más cortas dentro de una clave con forma de nombre (`tagA1B2C3D` sale tal cual).
      */
     fun forma(respuesta: Respuesta): String? = apariciones(respuesta)?.forma()
 

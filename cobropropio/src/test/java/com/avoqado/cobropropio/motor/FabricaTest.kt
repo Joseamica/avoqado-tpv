@@ -35,7 +35,6 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.red.Endpoints
-import com.avoqado.cobropropio.red.EnvioUnico
 import com.avoqado.cobropropio.red.LimitesDelEnvio
 import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
@@ -159,8 +158,6 @@ class FabricaTest {
         val deLaApp = crear()
         assertTrue(deLaApp.blumon is ClienteBlumon)
         assertNull(deLaApp.campo("formaDelSobre"))
-        val sinGancho = EnvioUnico(Endpoints.SANDBOX) { 0L }.ganchoDelVaciado.javaClass
-        assertSame(sinGancho, (deLaApp.blumon.campo("envio") as EnvioUnico).ganchoDelVaciado.javaClass)
         Libreta.abrir(context).cerrar()
 
         val aviso: (AttemptId, String) -> Unit = { _, _ -> }

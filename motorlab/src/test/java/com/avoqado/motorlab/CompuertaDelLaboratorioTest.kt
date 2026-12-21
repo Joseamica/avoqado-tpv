@@ -94,7 +94,7 @@ class CompuertaDelLaboratorioTest {
         assertTrue(perdida.consumir())
         assertFalse("el archivo se borró", archivo.exists())
         assertFalse("vale para un solo cobro", perdida.consumir())
-        assertEquals(listOf("COMPUERTA respuesta-perdida-TRAS_EL_VACIADO"), lineas)
+        assertEquals(listOf("COMPUERTA respuesta-perdida-ARMADA"), lineas)
     }
 
     @Test(timeout = 60_000) fun `el motor y el visor usan la misma libreta`() {

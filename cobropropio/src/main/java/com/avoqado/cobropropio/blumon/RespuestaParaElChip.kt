@@ -45,7 +45,10 @@ internal object RespuestaParaElChip {
         RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(codigo)).takeIf { codigo != APROBADO && it.entrega() == EntregaAlChip.COMPLETA }
             ?: RespuestaDelBanco.Rechazada(CampoDelBanco.Presente(NEGATIVA_GENERICA))
 
-    /** La forma del sobre para el laboratorio: rutas, tipos y largos, nunca un valor. `null` = no trae un cuerpo que se pueda leer. */
+    /**
+     * La forma del sobre para el laboratorio: rutas, tipos y largos. Los valores no salen, y una clave que podría ser un dato (no parece un
+     * nombre, o trae 6 dígitos u 8 caracteres hexadecimales seguidos) sale como `clave(<largo>)`. `null` = no trae un cuerpo que se pueda leer.
+     */
     fun forma(respuesta: Respuesta): String? = apariciones(respuesta)?.forma()
 
     private fun apariciones(respuesta: Respuesta): Apariciones? = (respuesta as? Respuesta.Http)?.apariciones()

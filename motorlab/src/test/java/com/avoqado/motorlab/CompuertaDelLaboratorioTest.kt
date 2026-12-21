@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -69,6 +70,31 @@ class CompuertaDelLaboratorioTest {
         prendida = true
         compuerta(Compuerta.DESPUES_DEL_COMMIT, "anotar")
         assertEquals(listOf("COMPUERTA anotar-DESPUES_DEL_COMMIT", "duerme 10000"), pasos)
+    }
+
+    /** Como texto: la fábrica habla con el sandbox de Blumon y no se puede armar una venta aquí. Lo que hace cada pieza lo prueba `:cobropropio`. */
+    @Test fun `s5 la fabrica del laboratorio abre el chip y pasa la forma y la respuesta perdida`() {
+        val fuente = File("src/main/java/com/avoqado/motorlab/AppDelLaboratorio.kt").readText()
+        val llamada = fuente.substringAfter("val motor = crearMotorDeCobro(").substringBefore("\n    )")
+        for (parte in listOf("abrirChipMastercard = true,", "formaDelSobre = formaDelSobre,", "perderLaRespuesta = perderLaRespuesta,"))
+            assertTrue("$parte en $llamada", parte in llamada)
+        val deLaApp = fuente.substringAfter("fabrica = fabricaDelLaboratorio(").substringBefore("lecturaSeca =")
+        for (parte in listOf("laboratorio.nota(folio, \"Sobre: \$forma\")", "perderLaRespuesta = respuestaPerdida::consumir,"))
+            assertTrue("$parte en $deLaApp", parte in deLaApp)
+        assertTrue("el archivo", "File(noBackupFilesDir, \"respuesta-perdida\")" in fuente)
+    }
+
+    @Test fun `s6 la respuesta perdida se consume una vez y escribe su linea`() {
+        val archivo = File(carpeta.root, "respuesta-perdida")
+        val lineas = mutableListOf<String>()
+        val perdida = RespuestaPerdida(archivo) { lineas += it }
+        assertFalse("sin el archivo", perdida.consumir())
+
+        archivo.createNewFile()
+        assertTrue(perdida.consumir())
+        assertFalse("el archivo se borró", archivo.exists())
+        assertFalse("vale para un solo cobro", perdida.consumir())
+        assertEquals(listOf("COMPUERTA respuesta-perdida-TRAS_EL_VACIADO"), lineas)
     }
 
     @Test(timeout = 60_000) fun `el motor y el visor usan la misma libreta`() {

@@ -96,7 +96,7 @@ internal class Apariciones private constructor(
     /**
      * Sólo la FORMA del cuerpo, para el laboratorio: una línea `ruta:tipo:largo` por aparición, separadas por `"; "`. La ruta son las
      * claves unidas con `.` (`[]` por elemento de lista); el largo sólo va en `texto` y `numero`. Nunca un valor: una clave que no
-     * parece un nombre (o trae 6 dígitos seguidos) podría ser un dato, y sale como `clave(<largo>)`.
+     * parece un nombre (o trae 6 dígitos u 8 caracteres hexadecimales seguidos) podría ser un dato, y sale como `clave(<largo>)`.
      */
     fun forma(): String = todas.joinToString("; ") { (r, v) ->
         r.joinToString(".") { if (it is Segmento.Clave) nombre(it.k) else "[]" } + when (v) {
@@ -118,7 +118,7 @@ internal class Apariciones private constructor(
         private const val PROFUNDIDAD_MAXIMA = 32
         private const val VALORES_MAXIMOS = 4_096
         private val NOMBRE = Regex("^[A-Za-z_][A-Za-z0-9_]{0,39}$")
-        private val RACHA = Regex("[0-9]{6,}")
+        private val RACHA = Regex("[0-9]{6,}|[0-9A-Fa-f]{8,}")
 
         /** `null` = no es UN objeto JSON estricto, o se pasa de los topes. Nunca lanza. */
         fun leer(cuerpo: String): Apariciones? = try {

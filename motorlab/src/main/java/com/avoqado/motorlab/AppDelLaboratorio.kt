@@ -87,6 +87,10 @@ class AppDelLaboratorio : Application() {
         vigiaCorto = relojes != RelojesDelLector()
         lector = LectorPax(pax, red, relojes)
         medidor = MedidorDeChip(ChipDeLaTerminal(pax), lector, SystemClock::elapsedRealtime)
+        val respuestaPerdida = RespuestaPerdida(
+            archivo = File(noBackupFilesDir, "respuesta-perdida"),
+            escribir = { Log.i("motorlab", it) },
+        )
         val principal = Handler(Looper.getMainLooper())
         laboratorio = Laboratorio(
             historial = HistorialLocal(File(noBackupFilesDir, "historial")),
@@ -99,6 +103,9 @@ class AppDelLaboratorio : Application() {
                     escribir = { Log.i("motorlab", it) },
                     dormir = Thread::sleep,
                 ),
+                // `laboratorio` nace después de esta fábrica: sólo se usa al llegar una respuesta.
+                formaDelSobre = { folio, forma -> laboratorio.nota(folio, "Sobre: $forma") },
+                perderLaRespuesta = respuestaPerdida::consumir,
             ),
             lecturaSeca = { leerEnSeco(lector) },
             alcance = alcance,
@@ -228,7 +235,8 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
 
 /**
  * Task 10 (C4, §8.4): abre UNA libreta, con la [compuerta], ANTES de armar el motor, y la MISMA va al motor y al visor: lo que la
- * PAX corta en una compuerta es la escritura del motor. [abrir] sólo lo cambia la prueba.
+ * PAX corta en una compuerta es la escritura del motor. Bloque 2 (2b): abre el chip, y [formaDelSobre] y [perderLaRespuesta] van tal cual
+ * al motor. [abrir] sólo lo cambia la prueba.
  */
 internal fun fabricaDelLaboratorio(
     context: Context,
@@ -236,6 +244,8 @@ internal fun fabricaDelLaboratorio(
     red: Red,
     urlDelServidor: String,
     compuerta: (Compuerta, String) -> Unit,
+    formaDelSobre: ((AttemptId, String) -> Unit)? = null,
+    perderLaRespuesta: (() -> Boolean)? = null,
     abrir: (Context, String, (Compuerta, String) -> Unit) -> Libreta = { c, nombre, k -> Libreta.abrir(c, nombre, k) },
 ): (Identidad) -> Pair<Motor, Filas> = { identidad ->
     val libreta = abrir(context, "cobro_propio.db", compuerta)
@@ -244,6 +254,9 @@ internal fun fabricaDelLaboratorio(
         credencialBlumon = CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE),
         urlDelServidor = urlDelServidor, credencialDelServidor = SinServidorDeAvoqado,
         pinDelServidor = null, llaveDeHuellas = llaveDeHuellas(context.noBackupFilesDir), libreta = libreta,
+        abrirChipMastercard = true,
+        formaDelSobre = formaDelSobre,
+        perderLaRespuesta = perderLaRespuesta,
     )
     MotorDelProceso(motor) to FilasDeLaLibreta(libreta)
 }

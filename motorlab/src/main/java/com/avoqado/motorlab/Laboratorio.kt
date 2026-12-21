@@ -396,7 +396,7 @@ internal class Laboratorio(
         }
     }
 
-    private fun nota(folio: AttemptId, texto: String) {
+    internal fun nota(folio: AttemptId, texto: String) {
         historial.nota(folio, ahora(), texto)
         cambios.update { it + 1 }
     }

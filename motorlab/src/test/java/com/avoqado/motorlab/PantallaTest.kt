@@ -59,6 +59,18 @@ class PantallaTest {
         )
     }
 
+    @Test fun `s7 la fila ensena entrada, cierreDelChip y lectorCierre sin valores`() {
+        val fila = base.copy(
+            estado = EstadoDelIntento.APROBADO, enviadoEnMs = 5, entrada = Entrada.CHIP, cierreDelChip = "COMPLETA|OK:TC",
+            lectorCierre = Cierre.ACREDITADO, bin = "987654", ultimos4 = "4321",
+        )
+        assertEquals(
+            "fila APROBADO · reverso NINGUNO · reporte NO_APLICA · entrada CHIP · cierre del chip COMPLETA|OK:TC · " +
+                "cierre del lector ACREDITADO · envío anotado en la libreta",
+            textoDeLaFila(LecturaDeFila.Fila(fila)),
+        )
+    }
+
     @Test fun `el importe se lee en pesos y solo hasta cien`() {
         assertEquals(2_537L, centavosDe(" 25.37 "))
         assertEquals(10_000L, centavosDe("100.00"))

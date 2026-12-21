@@ -153,9 +153,10 @@ class RespuestaParaElChipTest {
     /** Una clave que no parece un nombre (pudo venir un dato en su lugar) sale sólo con su largo. */
     @Test fun `r9b una clave que no parece nombre sale como su largo`() {
         val larga = "a".repeat(41)
-        val cuerpo = """{"4111111111111111":"x","a:b":1,"pan_411111":true,"lote12345":null,"$larga":"y","_ok":{"ñandú":"z"}}"""
+        val cuerpo = """{"4111111111111111":"x","a:b":1,"pan_411111":true,"lote12345":null,"$larga":"y","_ok":{"ñandú":"z"},"arqcA1B2C3D4":"w","x_ab12cd34e":1,"tagA1B2C3D":true}"""
         assertEquals(
-            "clave(16):texto:1; clave(3):numero:1; clave(10):booleano; lote12345:nulo; clave(41):texto:1; _ok:compuesto; _ok.clave(5):texto:1",
+            "clave(16):texto:1; clave(3):numero:1; clave(10):booleano; lote12345:nulo; clave(41):texto:1; _ok:compuesto; _ok.clave(5):texto:1; " +
+                "clave(12):texto:1; clave(11):numero:1; tagA1B2C3D:booleano",
             RespuestaParaElChip.forma(http(cuerpo)),
         )
     }

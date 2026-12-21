@@ -106,6 +106,9 @@ internal fun textoDeLaFila(l: LecturaDeFila): String = when (l) {
             leyenda?.let { append(" · $it") }
             marca?.let { append(" · $it") }
             medio?.let { append(" $it") }
+            entrada?.let { append(" · entrada $it") }
+            cierreDelChip?.let { append(" · cierre del chip $it") }
+            lectorCierre?.let { append(" · cierre del lector $it") }
             append(if (enviadoEnMs != null) " · envío anotado en la libreta" else " · sin envío anotado")
         }
     }

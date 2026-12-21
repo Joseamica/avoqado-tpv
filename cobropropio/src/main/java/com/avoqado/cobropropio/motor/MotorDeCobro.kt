@@ -158,6 +158,8 @@ public class MotorDeCobro internal constructor(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Bloque 2: la venta Mastercard por chip con NIP. Sólo el laboratorio la abre; la app real, nunca (`ChipCerradoEnLaAppTest`). */
     private val chipMastercard: Boolean = false,
+    /** Sólo el laboratorio: la forma (nunca un valor) de lo que contestó el banco a una venta por chip. */
+    private val formaDelSobre: ((AttemptId, String) -> Unit)? = null,
 ) {
     /** Las combinaciones que pueden ir al banco: las medidas y, con el chip abierto, la suya. */
     internal val perfiles: List<PerfilMedido> = if (chipMastercard) Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP else Perfiles.MEDIDOS
@@ -1239,6 +1241,10 @@ public class MotorDeCobro internal constructor(
                     }
                     caminoDelReverso(r, salida, t0)
                 }
+            }
+            // Al final: lo que enseña el laboratorio nunca retrasa el guardado, la tarjeta ni el reverso, y si lanza no cambia nada.
+            if (r.leidaDeChipEn != null) formaDelSobre?.let { avisar ->
+                runCatching { RespuestaParaElChip.forma(respuesta)?.let { avisar(r.id, it) } }
             }
         } finally {
             cajera.cancel()

@@ -578,6 +578,7 @@ internal class MundoDelDueno(
         db = db, dao = db.dao(), ahora = ahora, antesDelCommit = { alCommit(it) }, procesoId = proceso, relojDePared = { pared },
         alAnotar = alAnotar,
     )
+    var formaDelSobre: (AttemptId, String) -> Unit = { _, _ -> }
     /** Lo que el motor hizo con la tarjeta y con Room, en orden: `dejar`, `room+` (por `sinCobro`) y `room-`. */
     val orden: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val lector = LectorDelDueno().also { it.alDejar = { orden += "dejar" } }
@@ -586,7 +587,7 @@ internal class MundoDelDueno(
     val servidor = ServidorDelDueno()
     val motor = MotorDeCobro(
         IDENTIDAD, lector, object : Red { override fun hayRed() = hayRed }, blumon, libreta, ColaDeResultados(libreta, servidor, io), HUELLA,
-        CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, { pared }, io, chipAbierto,
+        CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, { pared }, io, chipAbierto, { id, forma -> formaDelSobre(id, forma) },
     ).also { it.antesDeRoom = { porSinCobro -> orden += if (porSinCobro) "room+" else "room-" } }
 
     fun solicitud(caja: CajaDelFolio? = null) =

@@ -695,6 +695,31 @@ class MotorChipTest {
         assertEquals("sin contacto el cierre se guarda como siempre", ACREDITADO, fila(aprobada).lectorCierre)
     }
 
+    /** Lo que enseña el laboratorio. Que su aviso lance no cambia la venta. */
+    @Test fun `a30 con chip el motor entrega la forma del sobre una vez y sin contacto nunca`() = prueba {
+        val formas = mutableListOf<Pair<AttemptId, String>>()
+        formaDelSobre = { id, forma -> formas += id to forma; error("el aviso del laboratorio truena") }
+        val sinContacto = solicitud()
+        assertTrue(cobrar(sinContacto).last() is Aprobado)
+        prueba.advanceUntilIdle()
+        assertEquals("sin contacto", emptyList<Pair<AttemptId, String>>(), formas)
+
+        porChip()
+        val conChip = solicitud()
+        assertTrue(cobrar(conChip).last() is Aprobado)
+        prueba.advanceUntilIdle()
+        val (folio, forma) = formas.single()
+        assertEquals(conChip.id, folio)
+        assertTrue(forma, "dataResponse.authorization:texto:6" in forma)
+        assertFalse(forma, "ABC123" in forma)
+        assertEquals(EstadoDelIntento.APROBADO, fila(conChip).estado)
+
+        blumon.venta = { SIN_RESPUESTA }
+        cobrar(solicitud())
+        prueba.advanceUntilIdle()
+        assertEquals("sin cuerpo no hay forma", 1, formas.size)
+    }
+
     // ───────────── Una sola puerta ─────────────
 
     /** `fondo` se cancela con `leer` sin regresar. El chip sólo se sabe DESPUÉS de `detener`: si se preguntara antes, se escribiría el cierre. */

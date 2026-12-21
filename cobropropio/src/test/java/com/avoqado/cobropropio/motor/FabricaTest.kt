@@ -11,29 +11,51 @@ import com.avoqado.cobropropio.admision.PerfilMedido
 import com.avoqado.cobropropio.admision.Perfiles
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
+import com.avoqado.cobropropio.blumon.CobroQuePierdeLaRespuesta
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
+import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.dominio.Ambiente
-import com.avoqado.cobropropio.dominio.CierreDelLector
-import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.EventoDeCobro
+import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.dominio.Toque
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.libreta.ContadorEntity
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
+import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.red.Endpoints
+import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.LimitesDelEnvio
+import com.avoqado.cobropropio.red.Respuesta
 import com.avoqado.cobropropio.servidor.CredencialDelServidor
 import com.avoqado.cobropropio.servidor.ReversoDelServidorHttp
+import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher
+import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.CertificatePinner
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -46,6 +68,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import java.time.Instant
+import java.util.UUID
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
 
@@ -90,9 +113,12 @@ class FabricaTest {
         pinner: CertificatePinner? = null,
         libreta: Libreta? = null,
         abrirChipMastercard: Boolean = false,
+        formaDelSobre: ((AttemptId, String) -> Unit)? = null,
+        perderLaRespuesta: (() -> Boolean)? = null,
     ) = crearMotorDeCobro(
         contexto, identidad.copy(ambiente = ambiente), lector, red, CredencialDelCliente("usuario-de-prueba", "clave-de-prueba"),
-        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta, abrirChipMastercard,
+        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta, abrirChipMastercard, formaDelSobre,
+        perderLaRespuesta,
     )
 
     @After fun cerrar() = Libreta.abrir(context).cerrar()
@@ -126,6 +152,107 @@ class FabricaTest {
             assertEquals(perfiles, fabrica().perfiles)
             Libreta.abrir(context).cerrar() // una fábrica por libreta
         }
+    }
+
+    /** Lo del laboratorio llega a lo que se arma sólo si se pasa; sin pasarlo, el camino del envío es el de siempre. */
+    @Test fun `p16e la fabrica arma lo del laboratorio solo si se lo pasan`() {
+        val deLaApp = crear()
+        assertTrue(deLaApp.blumon is ClienteBlumon)
+        assertNull(deLaApp.campo("formaDelSobre"))
+        val sinGancho = EnvioUnico(Endpoints.SANDBOX) { 0L }.ganchoDelVaciado.javaClass
+        assertSame(sinGancho, (deLaApp.blumon.campo("envio") as EnvioUnico).ganchoDelVaciado.javaClass)
+        Libreta.abrir(context).cerrar()
+
+        val aviso: (AttemptId, String) -> Unit = { _, _ -> }
+        val delLaboratorio = crear(formaDelSobre = aviso, perderLaRespuesta = { true })
+        assertTrue(delLaboratorio.blumon is CobroQuePierdeLaRespuesta)
+        assertSame(aviso, delLaboratorio.campo("formaDelSobre"))
+    }
+
+    // ───────────── La respuesta perdida a propósito (laboratorio) ─────────────
+
+    private class Venta(val final: EventoDeCobro, val fila: IntentoEntity, val pedidas: Map<String, Int>)
+
+    /**
+     * Una venta con la pila real contra el Blumon simulado por HTTPS, con su propia libreta y un lector que sí lee. Siempre el mismo importe, que el
+     * simulador aprueba. [antes] corre con el motor recién recuperado.
+     */
+    private fun vender(perder: (() -> Boolean)?, antes: suspend (MotorDeCobro, BlumonDePrueba) -> Unit = { _, _ -> }): Venta = runBlocking {
+        val queLee = object : LectorDeTarjeta {
+            override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long) =
+                ResultadoDeLectura.Leida(LecturasDePrueba.mastercardCelularVenta(importeCentavos), CierreDelLector.ACREDITADO)
+            override fun soltar(folio: AttemptId) = CierreDelLector.ACREDITADO
+        }
+        val ahora = { System.nanoTime() / 1_000_000 }
+        val db = LibretaDatabase.constructor(context, File(carpeta.root, "${UUID.randomUUID()}.db")).build()
+        val libreta = Libreta.sobreParaPruebas(db, db.dao(), ahora, Instant::now, "p1", { _, _ -> }, {})
+        val fondo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            BlumonDePrueba().use { blumon ->
+                val motor = crearMotorDeCobroParaPruebas(
+                    queLee, red, libreta, blumon.url, "http://127.0.0.1:1/", ahora, Instant::now, fondo, perderLaRespuesta = perder,
+                )
+                motor.recuperar()
+                antes(motor, blumon)
+                val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-de-prueba", 2_500, Origen.LOCAL_SIN_SOLICITUD, ahora())
+                val final = motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList().last()
+                val fila = withContext(Dispatchers.IO) { libreta.buscar(s.id)!! }
+                Venta(final, fila, blumon.simulador.registro.value.groupingBy { it.ruta }.eachCount())
+            }
+        } finally {
+            fondo.coroutineContext.job.cancelAndJoin() // el reporte al SERVIDOR sigue en `fondo`: que no toque una base cerrada
+            db.close()
+        }
+    }
+
+    /** El banco recibió el cobro completo: se deshace, y nunca dice que no salió. El simulador contesta `REVERSADA`. */
+    @Test(timeout = 60_000) fun `p16a con la respuesta perdida la venta sale y se reversa, nunca NO_SALIO`() {
+        val v = vender(perder = { true })
+        assertEquals(EventoDeCobro.NoSeCobro, v.final)
+        assertEquals(EstadoDelIntento.NO_SE_COBRO, v.fila.estado)
+        assertEquals(EstadoDelReverso.CONFIRMADO, v.fila.reverso)
+        assertEquals("el cobro llegó una vez", 1, v.pedidas[BlumonSimuladoDispatcher.VENTA])
+        assertEquals("un reverso", 1, v.pedidas[BlumonSimuladoDispatcher.REVERSO])
+    }
+
+    @Test(timeout = 60_000) fun `p16b sin perderLaRespuesta la misma venta se aprueba`() {
+        for (perder in listOf(null, { false })) {
+            val v = vender(perder)
+            assertTrue("${v.final}", v.final is EventoDeCobro.Aprobado)
+            assertEquals(EstadoDelIntento.APROBADO, v.fila.estado)
+            assertEquals(1, v.pedidas[BlumonSimuladoDispatcher.VENTA])
+            assertNull(v.pedidas[BlumonSimuladoDispatcher.REVERSO])
+        }
+    }
+
+    @Test(timeout = 60_000) fun `p16c el token, las llaves y el reverso nunca pierden su respuesta`() {
+        val sesion = listOf(
+            BlumonSimuladoDispatcher.TOKEN, BlumonSimuladoDispatcher.INIT, BlumonSimuladoDispatcher.LLAVE, BlumonSimuladoDispatcher.LLAVES_DUKPT,
+        )
+        var preguntas = 0
+        val v = vender(perder = { preguntas++; true }) { motor, blumon ->
+            motor.calentar()
+            assertEquals("la sesión completa, sin preguntar si se pierde", sesion, blumon.simulador.registro.value.map { it.ruta })
+            assertEquals(0, preguntas)
+        }
+        assertEquals("sólo pregunta el cobro", 1, preguntas)
+        for (ruta in sesion) assertEquals("$ruta: la sesión sirvió, no se volvió a pedir", 1, v.pedidas[ruta])
+        assertEquals("el reverso se leyó a la primera", 1, v.pedidas[BlumonSimuladoDispatcher.REVERSO])
+        assertEquals(EstadoDelReverso.CONFIRMADO, v.fila.reverso)
+    }
+
+    /** Sólo se tira una respuesta que llegó, y sólo si se pide: un cobro que no salió pasa igual. */
+    @Test fun `p16d solo se tira la respuesta que llego y solo si se pide`() = runBlocking {
+        val real = BlumonDelDueno()
+        val sesion = real.iniciarSesion(Duration.ZERO)!!
+        val cuerpo = CuerpoDeBlumon.desde(JsonObject().apply { addProperty("reference", "x") })
+        suspend fun cobrar(perder: Boolean) = CobroQuePierdeLaRespuesta(real) { perder }.cobrar(sesion, cuerpo, Duration.ZERO, LimitesDelEnvio(0, 0, 0))
+        val llego = Respuesta.Http(200, "{}", true)
+        real.venta = { llego }
+        assertEquals(Respuesta.SinRespuesta("RED", true), cobrar(perder = true))
+        assertSame(llego, cobrar(perder = false))
+        real.venta = { Respuesta.NoEnviada }
+        assertSame(Respuesta.NoEnviada, cobrar(perder = true))
     }
 
     /** Un campo privado de lo armado. Sólo pruebas: así se ve lo que la fábrica ARMA sin abrir nada en producción. */

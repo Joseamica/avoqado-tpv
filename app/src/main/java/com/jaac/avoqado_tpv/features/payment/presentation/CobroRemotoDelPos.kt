@@ -1,6 +1,10 @@
 package com.jaac.avoqado_tpv.features.payment.presentation
 
+import com.jaac.avoqado_tpv.core.domain.models.ApiException
+import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateProvider
+import kotlinx.coroutines.CancellationException
+import timber.log.Timber
 
 /**
  * Lo que la terminal DICE y OFRECE cuando el cobro lo pidió el POS (C.5 / H.3, 11-sep-2026).
@@ -176,6 +180,32 @@ internal object CobroRemotoDelPos {
     fun textoServidorCallado(paymentSource: String?): String =
         "Sin conexión con el servidor: no se cobró.\n\n" +
             if (permiteEfectivoYCripto(paymentSource)) "¿Cobrar en efectivo?" else "Vuelve a mandar el cobro cuando regrese la conexión."
+
+    /**
+     * hz:29b088b2:D1: ¿por qué NO se abre el lector para [requestId]? `null` = se puede. La PAX no anuncia su intento (S1, sólo Nexgo) y su
+     * bandeja se entera tarde: sin internet el servidor soltó el cobro, la tablet recibió «no se cobró» y «Reintentar» abría el lector.
+     * Misma regla que S1: sólo en vuelo se ejecuta. Sin respuesta no se abre; un error que sí contesta (404: servidor sin la ruta) no frena.
+     */
+    suspend fun motivoParaNoAbrirElLector(api: TerminalAttemptApiService, venueId: String, requestId: String): String? {
+        val respuesta = try {
+            api.getRequestStatus(venueId, requestId)
+        } catch (cancelada: CancellationException) {
+            throw cancelada
+        } catch (error: Exception) {
+            Timber.w(error, "📡 [Socket-Payment] El servidor no contestó por la solicitud %s", requestId)
+            return textoServidorCallado(FUENTE_SOCKET)
+        }
+        if (!respuesta.isSuccessful)
+            return textoServidorCallado(FUENTE_SOCKET).takeIf { ApiException.HttpError(respuesta.code(), "").servidorNoContesto }
+        val cuerpo = respuesta.body()
+        val estado = cuerpo?.request?.get("status")?.takeIf { it.isJsonPrimitive }?.asString
+        return when {
+            estado == "COMPLETED" -> noEjecutable(estado, yaCobrada = true)
+            // `ejecutable` y no sólo el estado: en los 10 s en que el servidor decide soltarla, la sigue enseñando SENT.
+            cuerpo?.ejecutable == false || estado !in listOf(null, "PENDING", "SENT") -> SOLICITUD_CERRADA
+            else -> null
+        }
+    }
 
     const val FUENTE_SOCKET = "SOCKET"
 }

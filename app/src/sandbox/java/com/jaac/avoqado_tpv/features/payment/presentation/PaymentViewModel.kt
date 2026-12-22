@@ -353,6 +353,8 @@ class PaymentViewModel @Inject constructor(
     private val terminalConfigRepository: TerminalConfigRepository? = null,
     // 🧾 SDK propio (Task 16, DP7): el registro EN VIVO de un «Cobrado» del motor. Hilt siempre la da; null en pruebas viejas.
     private val recuperacionDeAprobados: dagger.Lazy<com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery>? = null,
+    // 📡 hz:29b088b2:D1: antes del lector, ¿el cobro del POS sigue vivo en el servidor? Hilt siempre la da; null en pruebas viejas.
+    private val attemptApi: com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService? = null,
 ) : ViewModel() {
 
     // 🔒 True while handlePaymentSuccess's recording coroutine is running. PaymentState.Success is
@@ -3882,19 +3884,25 @@ class PaymentViewModel @Inject constructor(
             // 22s EN SILENCIO (bug real 2026-08-08) — esta fase no tiene vigilante.
             // AngelPay hace el gate desde 2026-05-20; paridad nunca portada a Blumon.
             val intento = sessionSnapshot.paymentAttemptId
+            // hz:29b088b2:D1: a la vez que la caja, para no sumar espera.
+            val solicitudDelPos = _socketRequestId?.takeIf { CobroRemotoDelPos.esCobroDelPos(_paymentSource) }
+            val cobroDelPosCerrado = attemptApi?.let { api ->
+                solicitudDelPos?.let { async { CobroRemotoDelPos.motivoParaNoAbrirElLector(api, currentVenueId, it) } }
+            }
             val caja = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId) else null
             val currentShift = caja?.shift
+            // hz:6e9bf65f:D1: el servidor no contestó. La caja puede estar abierta: se dice que es la conexión, como la salida sin red de arriba.
+            val noSePideTarjeta = if (caja?.sinRespuesta == true) CobroRemotoDelPos.textoServidorCallado(_paymentSource) else cobroDelPosCerrado?.await()
 
             // Durante la espera la cajera pudo salir o el POS cancelar: lo que ya está en pantalla no se pisa ni se pide tarjeta.
             if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != intento) return@launch
 
-            // hz:6e9bf65f:D1: el servidor no contestó. La caja puede estar abierta: se dice que es la conexión, como la salida sin red de arriba.
-            if (caja?.sinRespuesta == true) {
-                Timber.w("⚠️ [Payment] El servidor no contestó por la caja: no se pide tarjeta")
+            if (noSePideTarjeta != null) {
+                Timber.w("⚠️ [Payment] No se pide tarjeta | cajaSinRespuesta=${caja?.sinRespuesta} | $noSePideTarjeta")
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"  // no se llegó al lector: «Cobrar en Efectivo» estrena folio (el del motor no sirve)
                 _isPaymentInProgress.value = false  // 🚦 Release guard
                 _state.value = PaymentState.Error(
-                    message = CobroRemotoDelPos.textoServidorCallado(_paymentSource),
+                    message = noSePideTarjeta,
                     context = createPaymentContext(),
                     canRetry = !CobroRemotoDelPos.esCobroDelPos(_paymentSource),
                     showCashFallback = true,

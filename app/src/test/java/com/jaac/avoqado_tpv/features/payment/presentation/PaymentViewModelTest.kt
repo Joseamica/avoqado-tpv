@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.blumonpay.pax.shared.trans_process.domain.TransProcessRepository
 import com.blumonpay.pax.shared.trans_process.domain.use_case.set_select_app_code.SetSelectAppCodeUseCase
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
@@ -347,6 +348,7 @@ class PaymentViewModelTest {
         despuesDeCobrarFolio: com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio? = null,
         orderSyncCoordinator: com.jaac.avoqado_tpv.features.ordering.domain.OrderSyncCoordinator = mockk(relaxed = true),
         printerManager: com.jaac.avoqado_tpv.core.printer.PrinterManager = mockk(relaxed = true),
+        attemptApi: com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService? = null,
     ): PaymentViewModel {
         com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyShiftFixture(mockShiftRepository)
         com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyLedgerFixture(mockPaymentAttemptLedger)
@@ -406,6 +408,7 @@ class PaymentViewModelTest {
             proofOfSaleQueue = proofOfSaleQueue,
             proofOfSaleRemote = proofOfSaleRemote,
             despuesDeCobrarFolio = despuesDeCobrarFolio,
+            attemptApi = attemptApi,
         )
     }
 
@@ -1282,6 +1285,87 @@ class PaymentViewModelTest {
         }
 
         viewModel.viewModelScope.cancel()
+    }
+
+    // hz:29b088b2:D1 — medido en la PAX (22-dic): sin internet, el servidor soltó el cobro y la tablet recibió «no se cobró»; al volver,
+    // «Reintentar» abría el lector antes de que la terminal se enterara.
+    private fun cobroDelPosCon(estado: String?, codigo: Int = 200, falla: Exception? = null, ejecutable: Boolean? = null): PaymentViewModel {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(
+            mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
+                every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN
+                every { sinConfirmar } returns false
+            },
+        )
+        val api = mockk<com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService>()
+        coEvery { api.getRequestStatus(any(), "req-d1") } coAnswers {
+            falla?.let { throw it }
+            if (codigo != 200) retrofit2.Response.error(codigo, okhttp3.ResponseBody.create(null, ""))
+            else retrofit2.Response.success(
+                com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalRequestStatusResponse(
+                    success = true, requestId = "req-d1",
+                    request = com.google.gson.JsonObject().apply { estado?.let { addProperty("status", it) } },
+                    ejecutable = ejecutable,
+                ),
+            )
+        }
+        return createViewModel(attemptApi = api).apply {
+            submitAmountDirectToMerchant("100.00")
+            setSocketPaymentSource("SOCKET", "req-d1")
+            startPayment("100.00")
+            testDispatcher.scheduler.runCurrent()
+        }
+    }
+
+    private fun seAbrioLaLibreta() = runCatching {
+        coVerify(exactly = 1) { mockPaymentAttemptLedger.openAttemptForShift(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }.isSuccess
+
+    @Test
+    fun `D1 el servidor ya solto el cobro del POS - no se abre el lector y se dice que lo vuelvan a mandar`() = runTest {
+        for ((estado, texto) in listOf(
+            "FAILED" to CobroRemotoDelPos.SOLICITUD_CERRADA,
+            "CANCELLED" to CobroRemotoDelPos.SOLICITUD_CERRADA,
+            "UNKNOWN" to CobroRemotoDelPos.SOLICITUD_CERRADA,
+            "COMPLETED" to CobroRemotoDelPos.noEjecutable("COMPLETED", yaCobrada = true),
+        )) {
+            io.mockk.clearMocks(mockPaymentAttemptLedger, answers = false)
+            val viewModel = cobroDelPosCon(estado)
+            val error = viewModel.state.value as PaymentState.Error
+            assertWithMessage(estado).that(error.message).isEqualTo(texto)
+            assertWithMessage(estado).that(error.canRetry).isFalse()
+            assertWithMessage(estado).that(seAbrioLaLibreta()).isFalse()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 el servidor lo esta soltando y todavia lo ensena en vuelo - manda ejecutable`() = runTest {
+        val viewModel = cobroDelPosCon("SENT", ejecutable = false)
+        assertThat((viewModel.state.value as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.SOLICITUD_CERRADA)
+        assertThat(seAbrioLaLibreta()).isFalse()
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 el servidor no contesta por el cobro del POS - es la conexion y no se abre el lector`() = runTest {
+        for (viewModel in listOf(cobroDelPosCon(null, falla = java.io.IOException("timeout")), cobroDelPosCon(null, codigo = 503))) {
+            val error = viewModel.state.value as PaymentState.Error
+            assertThat(error.message).isEqualTo(CobroRemotoDelPos.textoServidorCallado("SOCKET"))
+            assertThat(error.canRetry).isFalse()
+            assertThat(seAbrioLaLibreta()).isFalse()
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 con el cobro del POS vivo, o un servidor que no conoce la consulta, se cobra como siempre`() = runTest {
+        for ((estado, codigo) in listOf("SENT" to 200, "PENDING" to 200, null to 200, null to 404)) {
+            io.mockk.clearMocks(mockPaymentAttemptLedger, answers = false)
+            val viewModel = cobroDelPosCon(estado, codigo)
+            assertWithMessage("$estado/$codigo").that(seAbrioLaLibreta()).isTrue()
+            viewModel.viewModelScope.cancel()
+        }
     }
 
     @Test

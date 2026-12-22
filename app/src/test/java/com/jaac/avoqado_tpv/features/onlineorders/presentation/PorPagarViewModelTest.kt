@@ -25,6 +25,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuarda
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.marcaDeCierre
@@ -2647,6 +2648,341 @@ class PorPagarViewModelTest {
         assertThat(sinConfirmar).doesNotContain("venta")
         assertThat(TextosPorPagar.NO_SE_PUDO_CONFIRMAR_LLEGADA).doesNotContain("venta")
         assertThat(TextosPorPagar.POR_PAGAR).isEqualTo("Por pagar") // la sección que nombra el aviso se llama así en la terminal
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: pedidos para la salida de su clase (se pagan al llegar y se preparan solos a su hora)
+
+    /** Mañana, 7 de noviembre, en la Ciudad de México: la clase termina a las 09:00 y el pedido sale solo a las 08:45. */
+    private val salidaDeManana = Salida(hora = Instant.parse("2026-11-07T15:00:00Z"), clase = "Yoga")
+    private val enEspera = salidaDeManana.copy(sale = Instant.parse("2026-11-07T14:45:00Z"))
+
+    private fun folioDeSalida(id: String = "a") = folio(id).copy(esDeSalida = true, salida = salidaDeManana)
+
+    /** El mismo folio, ya cobrado por otra caja a las 10:21. Con `sale` espera su hora: no viene en ninguna lista, sólo por id. */
+    private fun Folio.cobrado(salida: Salida?) = copy(
+        falta = BigDecimal("0.00"), estado = "ACCEPTED", pagadoEn = Instant.parse("2026-11-06T16:21:00Z"), esDeSalida = true, salida = salida,
+    )
+
+    /** «Ahora» según el SERVIDOR: el reloj de este aparato trae otra fecha. */
+    private fun relojDelServidor(ahora: Instant) {
+        estado.value = estado.value.copy(desfaseDelServidorMs = ahora.toEpochMilli() - System.currentTimeMillis())
+    }
+
+    /** Lo que lee la cajera: título, texto y botón (y si el botón la lleva a «Por entregar»). */
+    private fun PorPagarViewModel.avisoALaVista() = ui.value.aviso!!.copy(especifico = false)
+    private fun conEntendido(titulo: String, cuerpo: String) = AvisoDeFolio(titulo, cuerpo, "Entendido", irAPorEntregar = false, especifico = false)
+    private fun aPorEntregar(titulo: String, cuerpo: String) =
+        AvisoDeFolio(titulo, cuerpo, "Ver en «Por entregar»", irAPorEntregar = true, especifico = false)
+
+    @Test
+    fun `cuando sale sola se dice hoy con su hora, manana o con su fecha`() {
+        assertThat(cuandoSale(Instant.parse("2026-11-06T17:45:00Z"), ahora, mexico)).isEqualTo("a las 11:45")
+        assertThat(cuandoSale(enEspera.sale!!, ahora, mexico)).isEqualTo("mañana a las 08:45")
+        assertThat(cuandoSale(Instant.parse("2026-12-24T14:45:00Z"), ahora, mexico)).isEqualTo("el 24 dic a las 08:45")
+    }
+
+    @Test
+    fun `la linea de su salida dice el dia, la hora y la clase`() {
+        fun linea(hora: String, clase: String? = "Yoga") = lineaDeSalida(Salida(Instant.parse(hora), clase), ahora, mexico)
+        assertThat(linea("2026-11-06T15:00:00Z")).isEqualTo("Para la salida de hoy, 09:00 · Yoga")
+        assertThat(linea("2026-11-07T15:00:00Z")).isEqualTo("Para la salida de mañana, 09:00 · Yoga")
+        assertThat(linea("2026-12-24T15:00:00Z")).isEqualTo("Para la salida del 24 dic, 09:00 · Yoga")
+        assertThat(linea("2026-11-07T15:00:00Z", clase = null)).isEqualTo("Para la salida de mañana, 09:00")
+        // Ayer no es «hoy» ni «mañana»: con su fecha.
+        assertThat(linea("2026-11-05T15:00:00Z")).isEqualTo("Para la salida del 5 nov, 09:00 · Yoga")
+    }
+
+    @Test
+    fun `hoy y manana son los del negocio y no los del aparato`() {
+        // El aparato está en Tokio, y el negocio a un minuto de su medianoche: en UTC y en el aparato ya es el día siguiente.
+        val zonaDelAparato = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Tokyo"))
+        try {
+            val sale = Instant.parse("2026-12-24T14:45:00Z")
+            val salida = Salida(Instant.parse("2026-12-24T15:00:00Z"), "Yoga")
+            val antes = Instant.parse("2026-12-24T05:59:00Z") // 23 dic, 23:59
+            val despues = Instant.parse("2026-12-24T06:00:00Z") // 24 dic, 00:00
+            assertThat(cuandoSale(sale, antes, mexico)).isEqualTo("mañana a las 08:45")
+            assertThat(cuandoSale(sale, despues, mexico)).isEqualTo("a las 08:45")
+            assertThat(lineaDeSalida(salida, antes, mexico)).isEqualTo("Para la salida de mañana, 09:00 · Yoga")
+            assertThat(lineaDeSalida(salida, despues, mexico)).isEqualTo("Para la salida de hoy, 09:00 · Yoga")
+            // «Mañana» también cruza el año.
+            assertThat(cuandoSale(Instant.parse("2027-01-01T14:45:00Z"), Instant.parse("2027-01-01T05:59:00Z"), mexico)).isEqualTo("mañana a las 08:45")
+        } finally {
+            java.util.TimeZone.setDefault(zonaDelAparato)
+        }
+    }
+
+    @Test
+    fun `los doce meses salen en corto y en espanol`() {
+        val meses = listOf("01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12")
+            .map { cuandoSale(Instant.parse("2027-$it-15T15:00:00Z"), ahora, mexico) }
+        assertThat(meses).containsExactly(
+            "el 15 ene a las 09:00", "el 15 feb a las 09:00", "el 15 mar a las 09:00", "el 15 abr a las 09:00",
+            "el 15 may a las 09:00", "el 15 jun a las 09:00", "el 15 jul a las 09:00", "el 15 ago a las 09:00",
+            "el 15 sep a las 09:00", "el 15 oct a las 09:00", "el 15 nov a las 09:00", "el 15 dic a las 09:00",
+        ).inOrder()
+    }
+
+    @Test
+    fun `Vence en N min de uno de salida solo sale en la ultima media hora`() {
+        fun de(minutos: Long, salida: Salida? = salidaDeManana, sinConexion: Boolean = false) =
+            vencimiento(folio("a", venceEn = ahora.plusSeconds(minutos * 60)).copy(salida = salida), ahora, sinConexion, mexico)?.texto
+        assertThat(de(31)).isNull()
+        assertThat(de(30)).isEqualTo("Vence en 30 min")
+        assertThat(de(4)).isEqualTo("Vence en 4 min")
+        // Uno sin salida, como hoy; y vencido o sin red, también el de salida.
+        assertThat(de(31, salida = null)).isEqualTo("Vence en 31 min")
+        assertThat(de(-1)).isEqualTo("Venció a las 10:29")
+        assertThat(de(31, sinConexion = true)).isEqualTo("Vence a las 11:01")
+    }
+
+    @Test
+    fun `la nota de Se prepara al llegar depende de si los hay para su salida`() {
+        val deAntesDeAbrir = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+        val paraSuSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+        val normal = guardado("g1")
+        val deSalida = guardado("g2").copy(salida = salidaDeManana)
+        assertThat(notasAlLlegar(listOf(normal))).containsExactly(deAntesDeAbrir)
+        assertThat(notasAlLlegar(listOf(deSalida))).containsExactly(paraSuSalida)
+        assertThat(notasAlLlegar(listOf(deSalida, normal))).containsExactly(deAntesDeAbrir, paraSuSalida).inOrder()
+        // La sección con conteo y sin renglones a la vista: como hoy.
+        assertThat(notasAlLlegar(emptyList())).containsExactly(deAntesDeAbrir)
+    }
+
+    @Test
+    fun `lo que espera su hora no se ofrece entregar`() {
+        assertThat(sePuedeEntregar(folioDeSalida().cobrado(enEspera))).isFalse()
+        // Ya salió (sin `sale`): se entrega como cualquiera.
+        assertThat(sePuedeEntregar(folioDeSalida().cobrado(salidaDeManana))).isTrue()
+    }
+
+    @Test
+    fun yaLlegoEnEsperaDiceCuandoSaleSola() = runTest {
+        val g = guardado().copy(salida = salidaDeManana)
+        conGuardados(g)
+        relojDelServidor(ahora)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.EnEspera("o1", "W4K7", enEspera)
+        val vm = vm()
+        var abrio = false
+
+        assertThat(vm.yaLlego(g) { abrio = true; true }).isNull()
+
+        // Ni «entrégalo», ni «no hay nada por cobrar», ni «Ver en «Por entregar»».
+        assertThat(vm.avisoALaVista()).isEqualTo(conEntendido("Folio W4K7", "Pagado · sale sola mañana a las 08:45"))
+        assertThat(abrio).isFalse()
+        assertThat(vm.ui.value.ocupados).isEmpty()
+        coVerify(exactly = 0) { folios.listar(any(), any()) }
+        verify(atLeast = 1) { vigia.sondearYa() }
+    }
+
+    @Test
+    fun yaLlegoEnEsperaUsaElDiaDelNegocioYLaHoraDelServidor() = runTest {
+        // Negocio en Tijuana, 22:30 del 23 de diciembre: en la Ciudad de México y en UTC ya es 24.
+        every { storage.getVenueTimezone() } returns "America/Tijuana"
+        VenueTimeZone.invalidateCache()
+        val g = guardado()
+        conGuardados(g)
+        relojDelServidor(Instant.parse("2026-12-24T06:30:00Z"))
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns
+            ResultadoYaLlego.EnEspera("o1", "W4K7", Salida(Instant.parse("2026-12-24T17:00:00Z"), "Yoga", Instant.parse("2026-12-24T16:45:00Z")))
+        val vm = vm()
+
+        vm.yaLlego(g)
+
+        assertThat(vm.avisoALaVista().cuerpo).isEqualTo("Pagado · sale sola mañana a las 08:45")
+    }
+
+    @Test
+    fun yaLlegoEnEsperaSinHoraLegibleTampocoMandaAEntregar() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        val vm = vm()
+        for (sinHora in listOf(null, salidaDeManana)) {
+            coEvery { folios.yaLlego("v1", "g1", null, null) } returns ResultadoYaLlego.EnEspera("o1", "W4K7", sinHora)
+            assertThat(vm.yaLlego(g)).isNull()
+            assertThat(vm.avisoALaVista()).isEqualTo(conEntendido("Folio W4K7", "Pagado · sale sola a su hora"))
+        }
+    }
+
+    @Test
+    fun elCobroDeUnoDeSalidaLlevaSuMarca() = runTest {
+        val conClase = folioDeSalida("a")
+        val claseCancelada = folioDeSalida("b").copy(salida = null)
+        val normal = folio("c")
+        cargado(porPagar = listOf(conClase, claseCancelada, normal))
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porPagar = listOf(conClase, claseCancelada, normal)))
+        val vm = vm()
+
+        assertThat(vm.cobrar(conClase)!!.folio.esDeSalida).isTrue()
+        assertThat(vm.cobrar(claseCancelada)!!.folio.esDeSalida).isTrue()
+        assertThat(vm.cobrar(normal)!!.folio.esDeSalida).isFalse()
+    }
+
+    @Test
+    fun otraCajaLoCobroYEsperaDiceCuandoSale() = runTest {
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        // Pagado y esperando su hora: ni en «Por pagar» ni en «Por entregar».
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina())
+        coEvery { folios.leerPedido("v1", "a") } returns Result.success(ana.cobrado(enEspera))
+        val vm = vm()
+
+        assertThat(vm.cobrar(ana)).isNull()
+
+        assertThat(vm.avisoALaVista())
+            .isEqualTo(conEntendido("Este folio ya se pagó", "Lo cobró otra caja a las 10:21. Sale sola mañana a las 08:45."))
+        verify(atLeast = 1) { vigia.sondearYa() }
+    }
+
+    @Test
+    fun otraCajaLoCobroYYaSalioDiceLoDeHoy() = runTest {
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        val yaSalio = ana.cobrado(salidaDeManana)
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porEntregar = listOf(yaSalio)))
+        coEvery { folios.leerPedido("v1", "a") } returns Result.success(yaSalio)
+        val vm = vm()
+
+        assertThat(vm.cobrar(ana)).isNull()
+
+        assertThat(vm.avisoALaVista())
+            .isEqualTo(aPorEntregar("Este folio ya se pagó", "Lo cobró otra caja a las 10:21. Ya está en «Por entregar»."))
+    }
+
+    @Test
+    fun otraCajaLoCobroYNoSePudoLeerNoDiceDondeEsta() = runTest {
+        // La fila de la pantalla es de antes de que el SERVIDOR dijera que es de salida: lo dice la de la relectura.
+        val ana = folio("a")
+        cargado(porPagar = listOf(ana))
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina(porEntregar = listOf(ana.cobrado(salidaDeManana))))
+        coEvery { folios.leerPedido("v1", "a") } returns Result.failure(IOException("sin respuesta"))
+        val vm = vm()
+
+        assertThat(vm.cobrar(ana)).isNull()
+
+        assertThat(vm.avisoALaVista()).isEqualTo(conEntendido("Este folio ya se pagó", "Lo cobró otra caja a las 10:21."))
+    }
+
+    @Test
+    fun deSalidaSinSaberSiSePagoDiceLoDeHoy() = runTest {
+        // Fuera de las dos listas: pudo vencer o cancelarse. Sin poder leerlo, o leído y sin hora de salir, nadie dice que se pagó.
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina())
+        val vm = vm()
+        for (porId in listOf(Result.failure(IOException("sin respuesta")), Result.success(ana.copy(estado = "CANCELLED")))) {
+            coEvery { folios.leerPedido("v1", "a") } returns porId
+            assertThat(vm.cobrar(ana)).isNull()
+            assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Este folio ya no está por pagar")
+        }
+    }
+
+    @Test
+    fun yaLlegoDeUnoQueOtraCajaCobroDiceCuandoSale() = runTest {
+        // El POST contestó «cóbralo» y, antes de la relectura, otra caja lo cobró: el folio provisional sabe por su guardado que es de salida.
+        val g = guardado().copy(salida = salidaDeManana)
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina())
+        coEvery { folios.leerPedido("v1", "o1") } returns Result.success(cuenta().cobrado(enEspera))
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        assertThat(vm.avisoALaVista())
+            .isEqualTo(conEntendido("Este folio ya se pagó", "Lo cobró otra caja a las 10:21. Sale sola mañana a las 08:45."))
+    }
+
+    /** El cobro con saldo de [orderId] que el SERVIDOR sí registró y que liquidó la cuenta (la app murió antes de confirmarlo). */
+    private fun saldoQueLiquido(orderId: String) {
+        every { saldo.saldoDe(orderId) } returns SaldoGuardado.EnDuda(mockk())
+        coEvery { saldo.resolver(orderId) } returns DesenlaceDeSaldo.Cobrado(0, 13400, "HB7T", 0)
+    }
+
+    @Test
+    fun saldoQueLiquidaUnoDeSalidaDiceCuandoSale() = runTest {
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        relojDelServidor(ahora)
+        saldoQueLiquido("a")
+        coEvery { folios.leerPedido("v1", "a") } returns Result.success(ana.cobrado(enEspera))
+        val vm = vm()
+
+        vm.abrir(ana)
+
+        verify(exactly = 1) { despues.alConfirmarse(match { it.orderId == "a" && it.esDeSalida }) }
+        assertThat(vm.avisoALaVista())
+            .isEqualTo(conEntendido("Pagado con saldo", "El folio WA ya está pagado. Sale sola mañana a las 08:45."))
+    }
+
+    @Test
+    fun saldoQueLiquidaUnoDeSalidaQueYaSalioDiceLoDeHoy() = runTest {
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        saldoQueLiquido("a")
+        coEvery { folios.leerPedido("v1", "a") } returns Result.success(ana.cobrado(salidaDeManana))
+        val vm = vm()
+
+        vm.abrir(ana)
+
+        verify(exactly = 1) { despues.alConfirmarse(match { it.orderId == "a" && it.esDeSalida }) }
+        assertThat(vm.avisoALaVista()).isEqualTo(aPorEntregar("Pagado con saldo", "El folio WA ya está pagado. Está en «Por entregar»."))
+    }
+
+    @Test
+    fun saldoQueLiquidaUnoDeSalidaSinPoderLeerloIgualSeConfirma() = runTest {
+        // Mientras espera no viene en ninguna lista: si se dejara pendiente de «la primera lectura que lo traiga», nadie lo confirmaría.
+        val g = guardado().copy(salida = salidaDeManana)
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        saldoQueLiquido("o1")
+        coEvery { folios.leerPedido("v1", "o1") } returns Result.failure(IOException("sin respuesta"))
+        val vm = vm()
+
+        assertThat(vm.yaLlego(g)).isNull()
+
+        verify(exactly = 1) { despues.alConfirmarse(match { it.orderId == "o1" && it.esDeSalida }) }
+        assertThat(vm.avisoALaVista()).isEqualTo(conEntendido("Pagado con saldo", "El folio W4K7 ya está pagado."))
+
+        // Y cuando por fin sale en «Por entregar», no se confirma otra vez.
+        estado.value = estado.value.copy(porEntregar = listOf(cuenta().cobrado(salidaDeManana)), actualizadoEnMs = 3_000L)
+        verify(exactly = 1) { despues.alConfirmarse(any()) }
+    }
+
+    @Test
+    fun saldoQueLiquidaDesdeYaLlegoSabePorIdQueEsDeSalida() = runTest {
+        val g = guardado()
+        conGuardados(g)
+        relojDelServidor(ahora)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        saldoQueLiquido("o1")
+        coEvery { folios.leerPedido("v1", "o1") } returns Result.success(cuenta().cobrado(enEspera))
+        val vm = vm()
+
+        vm.yaLlego(g)
+
+        verify(exactly = 1) { despues.alConfirmarse(match { it.orderId == "o1" && it.esDeSalida }) }
+        assertThat(vm.avisoALaVista().cuerpo).isEqualTo("El folio W4K7 ya está pagado. Sale sola mañana a las 08:45.")
+    }
+
+    @Test
+    fun comandaPendienteDeUnoDeSalidaVaConSuMarca() = runTest {
+        // No se sabía que era de salida (ni el guardado lo decía ni se pudo leer): lo dice la primera lectura buena que lo trae.
+        val g = guardado()
+        conGuardados(g)
+        coEvery { folios.yaLlego("v1", "g1", null, null) } returns cobrar
+        saldoQueLiquido("o1")
+        coEvery { folios.leerPedido("v1", "o1") } returns Result.failure(IOException("sin respuesta"))
+        val vm = vm()
+        vm.yaLlego(g)
+        verify(exactly = 0) { despues.alConfirmarse(any()) }
+
+        estado.value = estado.value.copy(porEntregar = listOf(cuenta().cobrado(salidaDeManana)), actualizadoEnMs = 3_000L)
+
+        verify(exactly = 1) { despues.alConfirmarse(match { it.orderId == "o1" && it.esDeSalida }) }
     }
 
     // endregion

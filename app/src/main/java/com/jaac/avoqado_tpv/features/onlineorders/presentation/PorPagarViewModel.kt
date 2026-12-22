@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuarda
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
 import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.payment.domain.model.SplitType
@@ -130,6 +131,15 @@ object TextosPorPagar {
         boton = "Ver en «Por entregar»",
         irAPorEntregar = true,
     )
+    /**
+     * hz:a5bfc2b4:D1: uno para la salida de su clase que otra caja ya cobró: mientras espera su hora no está en «Por entregar». Sin
+     * [cuando] = se pagó, pero no se pudo leer dónde está.
+     */
+    fun yaPagadoDeSalida(hora: String?, cuando: String?) = AvisoDeFolio(
+        "Este folio ya se pagó",
+        "Lo cobró otra caja${hora?.let { " a las $it" }.orEmpty()}.${cuando?.let { " Sale sola $it." }.orEmpty()}",
+        especifico = true,
+    )
     val YA_NO_ESTA = AvisoDeFolio(
         "Este folio ya no está por pagar",
         // Codex r3 #1: «ya se entregó» = ya se pagó; sin saber cuál de las dos, nunca se invita a cobrarlo otra vez.
@@ -175,6 +185,12 @@ object TextosPorPagar {
         "El folio $folio ya está pagado. Está en «Por entregar».",
         boton = "Ver en «Por entregar»",
         irAPorEntregar = true,
+    )
+    /** hz:a5bfc2b4:D1: como [yaPagadoDeSalida], cuando lo pagó un cobro con saldo que se recuperó. */
+    fun pagadoConSaldoDeSalida(folio: String, cuando: String?) = AvisoDeFolio(
+        "Pagado con saldo",
+        "El folio $folio ya está pagado.${cuando?.let { " Sale sola $it." }.orEmpty()}",
+        especifico = true,
     )
     fun saldoConfirmado(falta: String) = AvisoDeFolio("Cobro con saldo confirmado", "Faltan $falta. Toca «Cobrar» para cobrar lo que falta.", especifico = true)
     /** S14: la línea de la cuenta de la clienta (como el MCP: «Con cuenta: Ana L. · Premio −$45.00»). */
@@ -254,6 +270,10 @@ object TextosPorPagar {
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual que en ANDROID. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    /** hz:a5bfc2b4:D1: los que son para la salida de su clase. */
+    const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+    /** hz:a5bfc2b4:D1: pagado y esperando su hora; el SERVIDOR lo manda a preparar solo. [cuando] null = la hora no se pudo leer. */
+    fun saleSola(cuando: String?) = "Pagado · sale sola ${cuando ?: "a su hora"}"
     const val YA_LLEGO = "Ya llegó"
     const val VENCIO = "Venció"
     const val CANCELADO = "Cancelado"
@@ -538,6 +558,9 @@ class PorPagarViewModel @Inject constructor(
     /** La hora que ve la cajera es la del negocio. */
     val zona: ZoneId get() = VenueTimeZone.get(storage)
 
+    /** La hora del SERVIDOR según la última lectura (el reloj del aparato puede estar corrido). */
+    private fun ahoraDelServidor(): Instant = Instant.ofEpochMilli(System.currentTimeMillis() + vigia.estado.value.desfaseDelServidorMs)
+
     /**
      * Full-testing H2: los folios con un cobro con saldo guardado en el aparato se ven «sin confirmar» desde que se abre la lista, también
      * sin red y sin haberlos abierto (la app pudo morir con la solicitud guardada).
@@ -586,7 +609,7 @@ class PorPagarViewModel @Inject constructor(
                 if (lecturaBuena && comandasPendientes.isNotEmpty()) {
                     (e.porPagar + e.porEntregar).forEach { f ->
                         if (f.productos.isNotEmpty() && comandasPendientes.remove(f.orderId)) {
-                            despuesDeCobrar.alConfirmarse(ComandaDeFolio(f.orderId, f.folio, f.nombre, f.nota, f.productos))
+                            despuesDeCobrar.alConfirmarse(ComandaDeFolio(f.orderId, f.folio, f.nombre, f.nota, f.productos, esDeSalida = f.esDeSalida))
                         }
                     }
                 }
@@ -757,7 +780,7 @@ class PorPagarViewModel @Inject constructor(
                 }
                 else -> {
                     if (r == ResultadoYaLlego.SinPermiso) local.update { it.copy(negados = it.negados + PERMISOS_YA_LLEGO) }
-                    avisar(avisoDeYaLlego(r, g.folio))
+                    avisar(avisoDeYaLlego(r, g.folio, ahoraDelServidor(), zona))
                 }
             }
         } finally {
@@ -782,7 +805,7 @@ class PorPagarViewModel @Inject constructor(
         val cuenta = Folio(
             orderId = r.orderId, onlineOrderId = null, folio = r.folio, estado = "", nombre = g.nombre, telefono = null, nota = null,
             creadoEn = null, venceEn = null, total = java.math.BigDecimal.ZERO, falta = java.math.BigDecimal.ZERO, estadoDePago = null,
-            necesitaImprimir = false, productos = emptyList(),
+            necesitaImprimir = false, productos = emptyList(), esDeSalida = g.salida != null,
         )
         return cobrarFolio(cuenta, abrir, siFalla = sinConfirmar, llaveTomada = true, puedeCobrar = r.puedeCobrar)
     }
@@ -1030,17 +1053,27 @@ class PorPagarViewModel @Inject constructor(
                 sumarPagadoConSaldo(folio.orderId, d.montoCents)
                 if (d.restanteCents == 0L) {
                     // El saldo pagó todo (la app murió antes de confirmarlo): se acepta y sale su comanda, una vez. Desde «Ya llegó» el folio es
-                    // provisional (sin renglones): se relee para que la comanda lleve lo que pidió.
-                    val completo = if (folio.productos.isNotEmpty()) folio
+                    // provisional (sin renglones): se relee para que la comanda lleve lo que pidió. hz:a5bfc2b4:D1: uno de salida también se
+                    // relee, para decir a qué hora sale; su papel lo saca el vigía, así que se confirma aunque no se haya podido leer.
+                    val leido = if (folio.productos.isNotEmpty() && !folio.esDeSalida) null
                     else storage.getVenueId()?.takeIf { it.isNotBlank() }?.let { folios.leerPedido(it, folio.orderId).getOrNull() }
+                    val completo = leido ?: folio.takeIf { it.productos.isNotEmpty() || it.esDeSalida }
+                    val deSalida = folio.esDeSalida || leido?.esDeSalida == true
                     if (completo != null) {
-                        despuesDeCobrar.alConfirmarse(ComandaDeFolio(completo.orderId, completo.folio, completo.nombre, completo.nota, completo.productos))
+                        despuesDeCobrar.alConfirmarse(
+                            ComandaDeFolio(completo.orderId, completo.folio, completo.nombre, completo.nota, completo.productos, esDeSalida = deSalida),
+                        )
                     } else {
                         // Nunca una comanda vacía: sale con la primera lectura buena que traiga sus renglones (ver `comandasPendientes`).
                         comandasPendientes.add(folio.orderId)
                         timber.log.Timber.w("🧾 [Folios] ${folio.folio}: pagado con saldo; su comanda sale con la siguiente lectura")
                     }
-                    TextosPorPagar.pagadoConSaldo(folio.folio)
+                    val sale = leido?.salida?.sale
+                    if (deSalida && (leido == null || sale != null)) {
+                        TextosPorPagar.pagadoConSaldoDeSalida(folio.folio, sale?.let { cuandoSale(it, ahoraDelServidor(), zona) })
+                    } else {
+                        TextosPorPagar.pagadoConSaldo(folio.folio)
+                    }
                 } else {
                     TextosPorPagar.saldoConfirmado(CurrencyFormatter.format(java.math.BigDecimal.valueOf(d.restanteCents, 2)))
                 }
@@ -1164,16 +1197,23 @@ class PorPagarViewModel @Inject constructor(
                     vivo.orderId, vivo.folio, vivo.nombre, vivo.nota, vivo.productos,
                     pagadoConSaldo = pagadoConSaldoCents?.let { java.math.BigDecimal.valueOf(it, 2) },
                     yaPago = vivo.abono.takeIf { it.signum() > 0 },
+                    esDeSalida = vivo.esDeSalida,
                 ),
             )
         }
         val pagado = vivo ?: buscarEn(venueId, primera, SeccionDeFolios.POR_ENTREGAR, folio.orderId)
             .getOrElse { return di(TextosPorPagar.noSePudoRevisar(sinRed(it))) }
-        if (pagado != null) {
-            vigia.sondearYa()
-            return di(TextosPorPagar.yaPagado(pagado.pagadoEn?.let { hora(it, zona) }))
-        }
         vigia.sondearYa()
+        // hz:a5bfc2b4:D1: uno de salida que otra caja ya cobró espera su hora fuera de las dos listas: por id se sabe a qué hora sale.
+        val porId = if (folio.esDeSalida || pagado?.esDeSalida == true) folios.leerPedido(venueId, folio.orderId) else null
+        val leido = porId?.getOrNull()
+        leido?.salida?.sale?.let { sale ->
+            return di(TextosPorPagar.yaPagadoDeSalida(leido.pagadoEn?.let { hora(it, zona) }, cuandoSale(sale, ahora, zona)))
+        }
+        if (pagado != null) {
+            val pagadoALas = pagado.pagadoEn?.let { hora(it, zona) }
+            return di(if (porId?.isFailure == true) TextosPorPagar.yaPagadoDeSalida(pagadoALas, cuando = null) else TextosPorPagar.yaPagado(pagadoALas))
+        }
         // Codex r4 #1: fuera de las dos listas no se sabe si venció, se canceló o se entregó (pagado): la hora guardada no basta para
         // invitar a «venta normal». VENCIDO sólo con el folio todavía en la lista del SERVIDOR y su hora pasada (arriba).
         return di(TextosPorPagar.YA_NO_ESTA)
@@ -1534,8 +1574,11 @@ fun lineaDeLaCuenta(folio: Folio): String? {
 /** «Listo» y «Entregado» sólo con red. Permisos 4d-2: sin `orders:update` también se ven; el toque pide el PIN de un gerente. */
 fun muestraListoYEntregado(sinConexion: Boolean): Boolean = !sinConexion
 
-/** D661 (Ruling 36): un pedido devuelto, devolviéndose o que nadie recogió ya no se entrega: no se ofrece «Listo» ni «Entregado». */
-fun sePuedeEntregar(folio: Folio): Boolean = folio.marca == null
+/**
+ * D661 (Ruling 36): un pedido devuelto, devolviéndose o que nadie recogió ya no se entrega: no se ofrece «Listo» ni «Entregado».
+ * hz:a5bfc2b4:D1: tampoco uno pagado que espera su hora (todavía no se prepara).
+ */
+fun sePuedeEntregar(folio: Folio): Boolean = folio.marca == null && folio.salida?.sale == null
 
 /** D661: cómo se ve el botón de un pagado en línea. [activo] = se puede tocar; [texto] dice qué hace o por qué no. */
 data class BotonDeAbrir(val activo: Boolean, val texto: String)
@@ -1583,6 +1626,7 @@ data class Vencimiento(val texto: String, val pronto: Boolean)
 /**
  * Con red «Vence en N min» (N hacia arriba: nunca promete de más); sin red la hora fija «Vence a las HH:MM», porque sin red no se
  * sabe si ya venció; ya vencido «Venció a las HH:MM», sin color. null sin hora o con abono (un abono no vence solo).
+ * hz:a5bfc2b4:D1: uno para la salida de su clase vence hasta que ella pasa (pueden ser horas): los minutos salen en la última media hora.
  */
 fun vencimiento(folio: Folio, ahora: Instant, sinConexion: Boolean, zona: ZoneId): Vencimiento? {
     if (folio.tieneAbono) return null
@@ -1590,6 +1634,7 @@ fun vencimiento(folio: Folio, ahora: Instant, sinConexion: Boolean, zona: ZoneId
     if (sinConexion) return Vencimiento(TextosPorPagar.venceALas(hora(vence, zona)), pronto = false)
     if (!vence.isAfter(ahora)) return Vencimiento(TextosPorPagar.vencioALas(hora(vence, zona)), pronto = false)
     val minutos = (Duration.between(ahora, vence).toMillis() + 59_999) / 60_000
+    if (folio.salida != null && minutos > 30) return null
     return Vencimiento(TextosPorPagar.venceEn(minutos), pronto = minutos <= 5)
 }
 
@@ -1602,6 +1647,36 @@ fun deHace(actualizadoEnMs: Long, ahoraMs: Long): String {
 private val HORA = DateTimeFormatter.ofPattern("HH:mm")
 
 fun hora(instante: Instant, zona: ZoneId): String = HORA.format(instante.atZone(zona))
+
+/** Fijos: `MMM` depende del idioma del aparato. */
+private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+/** [hoy], [manana] o [otro] con «24 dic»: por fecha en la zona del negocio ([zona]) y contra la hora del SERVIDOR ([ahora]). */
+private fun segunElDia(instante: Instant, ahora: Instant, zona: ZoneId, hoy: String, manana: String, otro: (String) -> String): String {
+    val dia = instante.atZone(zona).toLocalDate()
+    val diaDeHoy = ahora.atZone(zona).toLocalDate()
+    return when (dia) {
+        diaDeHoy -> hoy
+        diaDeHoy.plusDays(1) -> manana
+        else -> otro("${dia.dayOfMonth} ${MESES[dia.monthValue - 1]}")
+    }
+}
+
+/** hz:a5bfc2b4:D1: «a las 08:45» (hoy), «mañana a las 08:45» o «el 24 dic a las 08:45». */
+fun cuandoSale(sale: Instant, ahora: Instant, zona: ZoneId): String =
+    segunElDia(sale, ahora, zona, hoy = "", manana = "mañana ") { "el $it " } + "a las ${hora(sale, zona)}"
+
+/** hz:a5bfc2b4:D1: «Para la salida de hoy, 09:00 · Yoga» o «Para la salida del 24 dic, 09:00 · Yoga»; sin clase, sin « · …». */
+fun lineaDeSalida(salida: Salida, ahora: Instant, zona: ZoneId): String {
+    val dia = segunElDia(salida.hora, ahora, zona, hoy = "de hoy", manana = "de mañana") { "del $it" }
+    return "Para la salida $dia, ${hora(salida.hora, zona)}" + salida.clase?.let { " · $it" }.orEmpty()
+}
+
+/** Las notas de «Se prepara al llegar» según lo que hay a la vista: la de siempre, la de los de salida (hz:a5bfc2b4:D1) o las dos. */
+fun notasAlLlegar(guardados: List<Guardado>): List<String> = listOfNotNull(
+    TextosPorPagar.NOTA_AL_LLEGAR.takeIf { guardados.isEmpty() || guardados.any { it.salida == null } },
+    TextosPorPagar.NOTA_DE_SALIDA.takeIf { guardados.any { it.salida != null } },
+)
 
 /** Lo más que espera la RELECTURA de «Ya llegó» (no el POST, que ya tiene el tope de 25 s del cliente HTTP). */
 const val TOPE_RELECTURA_MS = 30_000L
@@ -1652,7 +1727,7 @@ fun pesosDelServidor(texto: String): String =
     runCatching { CurrencyFormatter.format(java.math.BigDecimal(texto.trim())) }.getOrDefault("$$texto")
 
 /** El aviso de cada desenlace de «Ya llegó» que no abre cobro ni pide confirmar. Nunca el texto crudo del SERVIDOR. */
-private fun avisoDeYaLlego(r: ResultadoYaLlego, folio: String): AvisoDeFolio {
+private fun avisoDeYaLlego(r: ResultadoYaLlego, folio: String, ahora: Instant, zona: ZoneId): AvisoDeFolio {
     val titulo = TextosPorPagar.tituloFolio(folio)
     return when (r) {
         is ResultadoYaLlego.Entregar -> AvisoDeFolio(
@@ -1664,6 +1739,7 @@ private fun avisoDeYaLlego(r: ResultadoYaLlego, folio: String): AvisoDeFolio {
         else -> AvisoDeFolio(
             titulo,
             when (r) {
+                is ResultadoYaLlego.EnEspera -> TextosPorPagar.saleSola(r.salida?.sale?.let { cuandoSale(it, ahora, zona) })
                 ResultadoYaLlego.YaEntregado -> TextosPorPagar.YA_SE_ENTREGO
                 ResultadoYaLlego.SeCancelo -> TextosPorPagar.SE_CANCELO
                 ResultadoYaLlego.Vencido -> TextosPorPagar.VENCIO_COBRALO

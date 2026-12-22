@@ -87,6 +87,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioModificador
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import kotlinx.coroutines.delay
@@ -297,15 +298,17 @@ private fun Lista(
                     item(key = "al-llegar-titulo") {
                         Column(Modifier.testTag("seccion-al-llegar")) {
                             Encabezado(TextosPorPagar.seccionAlLlegar(n))
-                            Text(
-                                TextosPorPagar.NOTA_AL_LLEGAR,
-                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            notasAlLlegar(ui.alLlegar).forEach { nota ->
+                                Text(
+                                    nota,
+                                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                    items(ui.alLlegar, key = { "g-" + it.guardadoId }) { FilaAlLlegar(it, ui, onYaLlego, onCancelarGuardado) }
+                    items(ui.alLlegar, key = { "g-" + it.guardadoId }) { FilaAlLlegar(it, ui, ahora, zona, onYaLlego, onCancelarGuardado) }
                     if (ui.hayMasAlLlegar) item(key = "mas-al-llegar") {
                         OutlinedButton(
                             onClick = onCargarMasAlLlegar,
@@ -324,7 +327,7 @@ private fun Lista(
                     FilaPorPagar(it, ahora, e.sinConexion, zona, marcaDeSaldo = marcaDeSaldo(ui, it.orderId), onAbrir = onAbrir)
                 }
                 val filaPorEntregar: @Composable (Folio) -> Unit = {
-                    FilaPorEntregar(it, ui, zona, onAbrir, onListo, onEntregado)
+                    FilaPorEntregar(it, ui, ahora, zona, onAbrir, onListo, onEntregado)
                 }
                 if (ui.buscando) {
                     val n = ui.porPagar.size + ui.porEntregar.size
@@ -382,6 +385,7 @@ private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zon
                 vencimiento(folio, ahora, sinConexion, zona)?.let { TextoDeVencimiento(it) }
             }
         }
+        LineaDeSalida(folio.salida, ahora, zona)
         // Parte 2 (S14): «Con cuenta: Ana L. · Premio −$45.00» cuando el SERVIDOR lo manda; sin eso, como hoy.
         LineaDeLaCuenta(folio, Modifier.padding(top = 4.dp), maxLines = 1)
         // Full-testing H2: que la cajera lo vea antes de abrirlo.
@@ -402,7 +406,14 @@ private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zon
  * «Venció» y «Cancelado» no traen botones. «Cancelar pedido» va en la misma tarjeta (sin pantalla aparte) y pregunta antes.
  */
 @Composable
-private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> Unit, onCancelarGuardado: (Guardado) -> Unit) {
+private fun FilaAlLlegar(
+    g: Guardado,
+    ui: PorPagarUi,
+    ahora: Instant,
+    zona: ZoneId,
+    onYaLlego: (Guardado) -> Unit,
+    onCancelarGuardado: (Guardado) -> Unit,
+) {
     val apagado = MaterialTheme.colorScheme.onSurfaceVariant
     val sinRed = ui.folios.sinConexion
     // Un «Ya llegó» en vuelo apaga los botones de TODAS las tarjetas (sólo la suya dice «Abriendo…»); un cancelar, sólo los de la suya.
@@ -426,6 +437,7 @@ private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> U
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        LineaDeSalida(g.salida, ahora, zona)
         when (g.desenlace) {
             DesenlaceDeGuardado.VENCIDO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.VENCIO)
             DesenlaceDeGuardado.CANCELADO -> MarcaListo(Modifier.padding(top = 6.dp), TextosPorPagar.CANCELADO)
@@ -481,6 +493,7 @@ private fun FilaAlLlegar(g: Guardado, ui: PorPagarUi, onYaLlego: (Guardado) -> U
 private fun FilaPorEntregar(
     folio: Folio,
     ui: PorPagarUi,
+    ahora: Instant,
     zona: ZoneId,
     onAbrir: (Folio) -> Unit,
     onListo: (Folio) -> Unit,
@@ -496,7 +509,8 @@ private fun FilaPorEntregar(
             Text(textoDePago(folio, zona).orEmpty(), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(TextosPorPagar.productos(cuantos(folio)), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        AccionesDeEntrega(folio, ui, onListo, onEntregado, Modifier.padding(top = 12.dp))
+        LineaDeSalida(folio.salida, ahora, zona)
+        AccionesDeEntrega(folio, ui, ahora, zona, onListo, onEntregado, Modifier.padding(top = 12.dp))
     }
 }
 
@@ -558,15 +572,25 @@ private fun MarcaListo(modifier: Modifier = Modifier, texto: String = TextosPorP
  * el aviso de que vuelven con la conexión.
  */
 @Composable
-private fun AccionesDeEntrega(folio: Folio, ui: PorPagarUi, onListo: (Folio) -> Unit, onEntregado: (Folio) -> Unit, modifier: Modifier) {
+private fun AccionesDeEntrega(
+    folio: Folio,
+    ui: PorPagarUi,
+    ahora: Instant,
+    zona: ZoneId,
+    onListo: (Folio) -> Unit,
+    onEntregado: (Folio) -> Unit,
+    modifier: Modifier,
+) {
     // D661 (Ruling 70): el pedido abierto que la lista ya no trae se está releyendo: ni «Listo» ni «Entregado» hasta saber cómo quedó.
     if (ui.seleccionadoActualizando && folio.orderId == ui.seleccionado?.orderId) {
         Text(TextosPorPagar.ACTUALIZANDO, modifier, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     // D661 (Ruling 36): «Devuelto», «Devolviendo…» o «No lo recogió»: se dice y no se entrega (ni «Listo» ni «Entregado»).
+    // hz:a5bfc2b4:D1: igual uno pagado que espera su hora: dice cuándo sale.
     if (!sePuedeEntregar(folio)) {
-        folio.marca?.let { MarcaListo(modifier, texto = it.texto) }
+        val porque = folio.marca?.texto ?: folio.salida?.sale?.let { TextosPorPagar.saleSola(cuandoSale(it, ahora, zona)) }
+        porque?.let { MarcaListo(modifier, texto = it) }
         return
     }
     val sinConexion = ui.folios.sinConexion
@@ -711,7 +735,7 @@ private fun FolioDetalle(
                 )
             }
             when {
-                pagado -> AccionesDeEntrega(folio, ui, onListo, onEntregado, Modifier)
+                pagado -> AccionesDeEntrega(folio, ui, ahora, zona, onListo, onEntregado, Modifier)
                 // Sin red se ve lo que pidió para cobrarlo en «Cobrar», pero no hay botón de cobrar el folio.
                 sinConexion -> {
                     Text(
@@ -821,6 +845,20 @@ private fun BotonDeSaldoDelFolio(boton: BotonDeSaldo, ocupado: Boolean, onClick:
 private fun LineaDeLaCuenta(folio: Folio, modifier: Modifier, maxLines: Int = Int.MAX_VALUE) {
     val linea = lineaDeLaCuenta(folio) ?: return
     Text(linea, modifier, fontSize = 13.sp, color = MaterialTheme.colorScheme.tertiary, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+/** hz:a5bfc2b4:D1: para qué salida de clase es el pedido; nada en uno que no es de salida. */
+@Composable
+private fun LineaDeSalida(salida: Salida?, ahora: Instant, zona: ZoneId) {
+    if (salida == null) return
+    Text(
+        lineaDeSalida(salida, ahora, zona),
+        Modifier.padding(top = 4.dp),
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** Full-testing H5 (mockup 2e·3): «Falta» arriba del monto de «Método de pago» cuando la cuenta ya tiene un abono. */
@@ -1099,6 +1137,27 @@ private fun PreviaAlLlegar() {
         uiDePrueba().copy(
             alLlegar = listOf(g("W4K7", "Ana"), g("W5M2", "Leo", DesenlaceDeGuardado.VENCIDO), g("W6P3", "Sofía", DesenlaceDeGuardado.CANCELADO)),
             numeroAlLlegar = 1, seccionAlLlegar = true,
+        ),
+    )
+}
+
+/** hz:a5bfc2b4:D1: para la salida de su clase, por llegar y por pagar (sin «Vence en…» si falta más de media hora), en la PAX (360×640). */
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun PreviaDeSalida() {
+    val salida = Salida(AHORA_PREVIA.plusSeconds(81_000), "Pilates reformer para principiantes")
+    val base = uiDePrueba()
+    Previa(
+        base.copy(
+            porPagar = listOf(folioDePrueba("W7K3P", "Ana", "134.00", minutos = 90).copy(esDeSalida = true, salida = salida)),
+            alLlegar = listOf(
+                Guardado(
+                    guardadoId = "g1", folio = "W4K7", nombre = "Leo", total = BigDecimal("84.00"),
+                    productos = listOf(FolioProducto("Shake de proteína", 1, null, emptyList())),
+                    valeHasta = null, abrimos = null, creadoEn = null, desenlace = null, salida = salida,
+                ),
+            ),
+            numeroPorPagar = 1, numeroAlLlegar = 1, seccionAlLlegar = true,
         ),
     )
 }

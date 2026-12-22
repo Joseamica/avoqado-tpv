@@ -14,6 +14,8 @@ internal class Alteraciones(private val medido: String) {
     private val ajenos: List<JsonElement> = listOf(
         "null", "true", "false", "0", "1", "\"\"", "\" \"", "\"APROBADA\"", "\" Aprobada \"", "\"REVERSADA\"", "\"00\"", "\"10\"", "\"51\"", "\"N0\"", "\"TX_002\"",
         "{}", "[]", "[null]", "[{}]", "[\"APROBADA\"]", "{\"description\":\"APROBADA\"}", "{\"authorization\":\"ABC123\"}",
+        // El error corto, sin el folio de este cobro (Codex r1 de hz:2de177a6:D3).
+        "{\"code\":\"54\"}", "{\"httpStatusCode\":409,\"code\":\"51\",\"description\":\"FONDOS INSUFICIENTES\",\"simulation\":false}",
     ).map(JsonParser::parseString)
 
     /** Cada objeto del sobre, con el camino para llegar a él en una copia. */

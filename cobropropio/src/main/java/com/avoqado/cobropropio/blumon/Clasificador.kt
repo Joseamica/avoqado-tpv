@@ -209,8 +209,9 @@ internal class SobreDeBlumon private constructor(
 /**
  * Clasifica lo que contestó Blumon. Regla general (Global Constraints): primero el transporte, luego se normaliza, un
  * código «no sé» en cualquier campo es duda, un éxito exige 2xx + el sobre de éxito de ESA operación + coherencia, y un
- * rechazo exige 2xx o 4xx de negocio + el sobre de error + un código de la lista de negativas definitivas de ESA
- * operación. Nunca lanza: lo que no cuadra es duda.
+ * rechazo exige un código de la lista de negativas definitivas de ESA operación y su sobre: en la venta, el exacto que se
+ * midió, con el eco de este cobro ([rechazoMedido]); en la cancelación, 2xx o 4xx de negocio con un error puro ([rechazo]).
+ * Nunca lanza: lo que no cuadra es duda.
  */
 internal object Clasificador {
 
@@ -293,9 +294,9 @@ internal object Clasificador {
     private fun exitoPuro(s: SobreDeBlumon, exito: String = APROBADA) = !s.conError && s.codigos.all { it == exito }
 
     /**
-     * Ronda 2 · P2 (error puro): un definitivo de ERROR exige nada bajo `dataResponse`, un `error` plano (ronda 3 · V: sólo
+     * Ronda 2 · P2 (error puro): en una cancelación o un reverso, un definitivo de ERROR exige nada bajo `dataResponse`, un `error` plano (ronda 3 · V: sólo
      * escalares o `null` directamente bajo él) con sólo las claves medidas (ronda 4 · X), y un `error.httpStatusCode` ausente o
-     * de negocio (2xx o 4xx de negocio). Un sobre de error impuro cae a la duda de siempre. Un solo lugar para todos los errores.
+     * de negocio (2xx o 4xx de negocio). Un sobre de error impuro cae a la duda de siempre. El de la venta es [rechazoMedido].
      */
     private fun errorPuro(s: SobreDeBlumon) =
         !s.conDatos && s.errorPlano && s.errorConClavesMedidas && !s.httpDelErrorRaro && s.httpDelError.let { it == null || es2xx(it) || it in NEGOCIO_4XX }
@@ -334,8 +335,7 @@ internal object Clasificador {
                 s.codigos.all { it == APROBADA }
             return if (exito) DesenlaceDeVenta.Aprobada(folio!!, autorizacion!!) else DesenlaceDeVenta.NoSe
         }
-        rechazo(http, s, confiable, NEGATIVAS_DE_VENTA)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8
-        rechazoMedido(http, s, esperado, catalogo)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8 (D2 y D3)
+        rechazoMedido(http, s, esperado, catalogo)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8
         return DesenlaceDeVenta.NoSe // 9
     }
 
@@ -415,6 +415,10 @@ internal object Clasificador {
         return ClaseDelReverso.Reintentar(guardado ?: DESCONOCIDO, false, hora)
     }
 
+    /**
+     * El rechazo de una CANCELACIÓN: el error corto, medido el 20-nov con `TX_024`. No trae el eco de nuestro folio, así que en una venta
+     * no vale (hz:2de177a6:D3, Codex r1): Blumon nunca lo ha mandado ahí, y sin eco nada lo ata a este cobro.
+     */
     private fun rechazo(http: Respuesta.Http, s: SobreDeBlumon, confiable: Boolean, negativas: Set<String>): String? {
         if (s.status != false || !(es2xx(http.codigo) || http.codigo in NEGOCIO_4XX) || !confiable || !errorPuro(s)) return null
         val c = s.codigoDeError ?: return null

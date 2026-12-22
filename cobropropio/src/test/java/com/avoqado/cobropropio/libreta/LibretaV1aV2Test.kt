@@ -22,7 +22,7 @@ import java.io.File
 
 /**
  * Task 1: la libreta del laboratorio (la PAX, `cobro_propio.db`) es una base v1 que ya existe en un aparato. Aquí, el tramo v1 → v2
- * solo: el constructor REAL ya abre la v4, así que su cadena completa la prueba [LibretaV1aV3Test].
+ * solo: el constructor REAL ya abre la v4, así que su cadena completa la prueba [LibretaV1aV4Test].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])

@@ -39,6 +39,8 @@ import kotlin.time.Duration.Companion.seconds
  * `COBRO_PROPIO_EVIDENCIA` escribe de cada venta y de cada reverso el folio, para buscarla en el portal, lo que [dijo] Blumon y la forma del
  * sobre: rutas, tipos y largos. Nunca un dato de la tarjeta, una llave, un token ni el cuerpo. Mientras la cuenta no tenga planes truena
  * diciendo `TX_005`: es el aviso de que Blumon no los ha activado.
+ *
+ * Se corre aparte de `RecorridoSandboxTest`: las dos escriben en `COBRO_PROPIO_EVIDENCIA` y la última borra lo de la otra.
  */
 class MesesSandboxTest {
 
@@ -55,9 +57,10 @@ class MesesSandboxTest {
 
     @Test fun `msi25 a meses Blumon aprueba con la misma forma que de contado y confirma el reverso`() {
         val ruta = System.getenv("COBRO_PROPIO_SANDBOX_FILE")
-        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank() && File(ruta).isFile)
+        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank())
+        check(File(ruta!!).isFile) { "COBRO_PROPIO_SANDBOX_FILE no apunta a un archivo" }
         try {
-            medir(Properties().apply { File(ruta!!).inputStream().use { load(it) } })
+            medir(Properties().apply { File(ruta).inputStream().use { load(it) } })
         } finally {
             System.getenv("COBRO_PROPIO_EVIDENCIA")?.takeIf { it.isNotBlank() }?.let { File(it).writeText(notas.toString()) }
         }

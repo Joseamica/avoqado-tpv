@@ -221,9 +221,10 @@ class RecorridoSandboxTest {
 
     @Test fun `recorrido del motor contra el sandbox`() {
         val ruta = System.getenv("COBRO_PROPIO_SANDBOX_FILE")
-        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank() && File(ruta).isFile)
+        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank())
+        check(File(ruta!!).isFile) { "COBRO_PROPIO_SANDBOX_FILE no apunta a un archivo" }
         try {
-            recorrer(File(ruta!!))
+            recorrer(File(ruta))
         } finally {
             guardarEvidencia()
         }

@@ -35,11 +35,12 @@ import java.io.File
 @Config(manifest = Config.NONE, sdk = [28])
 // Sin Conscrypt: Robolectric lo registra como proveedor GLOBAL de la JVM y cambia el TLS de EnvioUnicoTest, que corre después.
 @ConscryptMode(ConscryptMode.Mode.OFF)
-class LibretaV1aV3Test {
+class LibretaV1aV4Test {
 
     @get:Rule val carpeta = TemporaryFolder()
     @get:Rule val ayudante = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), LibretaDatabase::class.java)
 
+    private val context = ApplicationProvider.getApplicationContext<Context>()
     private val folio = AttemptId.nuevo().valor
     private lateinit var db: LibretaDatabase
     private lateinit var antes: Map<String, Any?>
@@ -53,7 +54,7 @@ class LibretaV1aV3Test {
             ))
             antes = v1.rawQuery(FILA, arrayOf(folio)).use(::columnas)
         }
-        db = LibretaDatabase.constructor(ApplicationProvider.getApplicationContext<Context>(), archivo).allowMainThreadQueries().build()
+        db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build()
     }
 
     @After fun cerrar() = db.close()
@@ -78,24 +79,40 @@ class LibretaV1aV3Test {
         assertEquals(esquema(4).getString("identityHash"), identidad(sql))
     }
 
-    @Test fun `msi4 una libreta v3 con una venta por chip sube a la v4 intacta`() {
-        val fila = venta(folio) + mapOf(
+    @Test fun `msi4 una libreta v3 con una venta por chip y un reverso a medias sube a la v4 intacta, y al arrancar se recupera igual`() {
+        val porChip = venta(folio) + mapOf(
             "estado" to "APROBADO", "operationNumber" to 12345L, "autorizacion" to "A1B2C3", "codigo" to "00",
             "origenDeLaAprobacion" to "BANCO", "marca" to "MASTERCARD", "medio" to "PLASTICO", "lectorCierre" to "ACREDITADO",
             "entrada" to "CHIP", "cierreDelChip" to "COMPLETA|OK:TC",
         )
-        val enV3 = ayudante.createDatabase(BASE, 3).use { v3 ->
-            v3.execSQL("INSERT INTO intentos (${fila.keys.joinToString()}) VALUES (${fila.keys.joinToString { "?" }})", fila.values.toTypedArray())
-            v3.query(FILA, arrayOf(folio)).use(::columnas)
+        // La terminal se actualizó con el primer reverso en camino: reclamado, sin respuesta y sin aviso al SERVIDOR todavía.
+        val aMedias = AttemptId.nuevo()
+        val reclamada = venta(aMedias.valor) + mapOf("estado" to "ENVIADO", "reverso" to "RECLAMADO", "reclamadoEnIso" to "2026-11-18T18:00:05Z")
+        fun SupportSQLiteDatabase.poner(fila: Map<String, Any?>): Map<String, Any?> {
+            execSQL("INSERT INTO intentos (${fila.keys.joinToString()}) VALUES (${fila.keys.joinToString { "?" }})", fila.values.toTypedArray())
+            return query(FILA, arrayOf(fila["attemptId"])).use(::columnas)
+        }
+        val enV3 = ayudante.createDatabase(BASE, 3).use { v3 -> listOf(porChip, reclamada).map { v3.poner(it) } }
+
+        ayudante.runMigrationsAndValidate(BASE, 4, true, LibretaDatabase.MIGRATION_3_4).use { v4 ->
+            for (f in enV3) assertEquals(f + mapOf("meses" to null), v4.query(FILA, arrayOf(f["attemptId"])).use(::columnas))
         }
 
-        val sql = ayudante.runMigrationsAndValidate(BASE, 4, true, LibretaDatabase.MIGRATION_3_4)
-
-        assertEquals(enV3 + mapOf("meses" to null), sql.query(FILA, arrayOf(folio)).use(::columnas))
+        // La misma fila en una libreta que nació en la v4: el arranque deja las dos iguales, con el aviso «pudo entrar» en cola.
+        ayudante.createDatabase(SIN_SALTO, 4).use { it.poner(reclamada) }
+        val (conSalto, sinSalto) = listOf(BASE, SIN_SALTO).map { nombre ->
+            val libreta = Libreta(LibretaDatabase.constructor(context, context.getDatabasePath(nombre)).allowMainThreadQueries().build(), { 2_000L })
+            assertEquals(nombre, listOf(aMedias), libreta.recuperarAlArrancar { emptyList() })
+            libreta.buscar(aMedias)!!.also { libreta.cerrar() }
+        }
+        assertEquals(sinSalto, conSalto)
+        assertEquals(EstadoDelReporte.PENDIENTE to ResultadoParaReportar.PUDO_ENTRAR, conSalto.reporte to conSalto.resultadoParaReportar)
+        assertNull(conSalto.meses)
     }
 
     private companion object {
         const val BASE = "libreta-v3-a-v4.db"
+        const val SIN_SALTO = "libreta-v4.db"
         const val FILA = "SELECT * FROM intentos WHERE attemptId = ?"
         val NUEVAS_EN_V4: Map<String, Any?> = NUEVAS_EN_V2 + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null)
     }

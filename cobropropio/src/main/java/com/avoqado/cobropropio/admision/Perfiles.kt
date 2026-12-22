@@ -95,6 +95,6 @@ internal object Perfiles {
             "Visa, Amex, NIP en línea, NIP más firma y cancelaciones por chip no se admiten",
         "Carnet: falta saber qué kernel lo lee y medirlo con \$1 real",
         "Vales (Visa, Mastercard o Carnet de débito): \$1 real con un vale",
-        "NIP sin contacto, banda, meses sin intereses y montos arriba del límite sin CVM",
+        "NIP sin contacto, banda, meses sin intereses (salvo la Mastercard por chip) y montos arriba del límite sin CVM",
     )
 }

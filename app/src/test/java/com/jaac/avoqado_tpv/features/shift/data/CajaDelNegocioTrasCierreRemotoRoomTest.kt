@@ -146,15 +146,35 @@ class CajaDelNegocioTrasCierreRemotoRoomTest {
         val cerrada = db.localShiftSessionDao().leer(venue, a.localSessionId)!!
 
         coEvery { api.getCurrentShift(venue) } throws IOException("sin red")
-        assertThat(repo.getCurrentShift(venue).getOrThrow()!!.status.name).isEqualTo("CLOSED")
+        val sinRed = repo.getCurrentShift(venue).getOrThrow()!!
+        assertThat(sinRed.status.name).isEqualTo("CLOSED")
+        assertThat(sinRed.sinConfirmar).isTrue()  // hz:6e9bf65f:D1: el cobro no puede decir «No hay caja abierta»
         actual(caja(vieja, status = "CLOSED"))
-        assertThat(repo.getCurrentShift(venue).getOrThrow()!!.status.name).isEqualTo("CLOSED")
+        val contesto = repo.getCurrentShift(venue).getOrThrow()!!
+        assertThat(contesto.status.name).isEqualTo("CLOSED")
+        assertThat(contesto.sinConfirmar).isFalse()
         actual(caja(nueva).copy(venueId = "otra-sucursal"))
         assertThat(repo.getCurrentShift(venue).getOrThrow()!!.status.name).isEqualTo("CLOSED")
 
         assertThat(db.localShiftSessionDao().contar(venue)).isEqualTo(1)
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(cerrada)
         assertThat(runCatching { repo.guardarNuevaObligacionDeCaja(venue) { it } }.isFailure).isTrue()
+    }
+
+    // hz:6e9bf65f:D1 — el tope va en CADA pregunta: vencer la segunda no borra lo que ya contestó la primera (Codex r1 #1).
+    @Test fun `el servidor callado se suelta a los 12 s y cuenta como que no contesto`() = runTest {
+        coEvery { api.getCurrentShift(venue) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val error = repo.getCurrentShift(venue) as com.jaac.avoqado_tpv.core.domain.models.Result.Error
+        assertThat(error.exception.servidorNoContesto).isTrue()
+        assertThat(testScheduler.currentTime).isEqualTo(12_000)
+    }
+
+    @Test fun `un 403 con la ruta sin cifras callada sigue siendo un 403`() = runTest {
+        coEvery { api.getCurrentShift(venue) } returns Response.error(403, okhttp3.ResponseBody.create(null, "{}"))
+        coEvery { api.getShiftIdentity(venue, any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val error = repo.getCurrentShift(venue) as com.jaac.avoqado_tpv.core.domain.models.Result.Error
+        assertThat(error.exception.servidorNoContesto).isFalse()
+        assertThat(testScheduler.currentTime).isEqualTo(12_000)
     }
 
     @Test fun `un cierre capturado en ESTE aparato sigue mandando y no se cambia por la caja de otro`() = runTest {

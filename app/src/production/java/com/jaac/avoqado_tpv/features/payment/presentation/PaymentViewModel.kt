@@ -2472,17 +2472,15 @@ class PaymentViewModel @Inject constructor(
         // (the cashier reads that delay as "the terminal is broken") before falling back anyway.
         // Go straight to the cached OPEN shift. Only this exact offline-cobro case is short-circuited.
         if (permiteUltimoConocido && !connectionStateManager.isFullyConnected()) {
-            val ultima = shiftRepository.getCachedOpenShift(venueId)
-            Timber.w("⚠️ [Payment] Backend known-unreachable — offline shift fallback (skipped live fetch) to cached OPEN shift ${ultima?.id}")
+            val ultima = shiftRepository.getCachedOpenShift(venueId)?.also {
+                Timber.w("⚠️ [Payment] Backend known-unreachable — offline shift fallback (skipped live fetch) to cached OPEN shift ${it.id}")
+            }
             return CajaParaCobrar(ultima, sinRespuesta = ultima == null)
         }
         // Normal path: live fetch first, with fallback to the cache only on a network error.
-        val result = withTimeoutOrNull(ESPERA_DE_LA_CAJA_MS) { shiftRepository.getCurrentShift(venueId) }
-            ?: com.jaac.avoqado_tpv.core.domain.models.Result.Error(
-                com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.net.SocketTimeoutException("caja: $ESPERA_DE_LA_CAJA_MS ms")),
-            )
-        return when (result) {
-            is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> CajaParaCobrar(result.data)
+        return when (val result = shiftRepository.getCurrentShift(venueId)) {
+            is com.jaac.avoqado_tpv.core.domain.models.Result.Success ->
+                CajaParaCobrar(result.data, sinRespuesta = result.data?.sinConfirmar == true)
             is com.jaac.avoqado_tpv.core.domain.models.Result.Error -> {
                 val ultima = if (esEfectivo && result.exception.servidorNoContesto) {
                     shiftRepository.getCachedOpenShift(venueId)?.also {
@@ -3879,10 +3877,11 @@ class PaymentViewModel @Inject constructor(
             val caja = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId) else null
             val currentShift = caja?.shift
 
+            // Durante la espera la cajera pudo salir o el POS cancelar: lo que ya está en pantalla no se pisa ni se pide tarjeta.
+            if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != intento) return@launch
+
             // hz:6e9bf65f:D1: el servidor no contestó. La caja puede estar abierta: se dice que es la conexión, como la salida sin red de arriba.
             if (caja?.sinRespuesta == true) {
-                // Durante la espera la cajera pudo salir o el POS cancelar: ese aviso ya está en pantalla y no se pisa.
-                if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != intento) return@launch
                 Timber.w("⚠️ [Payment] El servidor no contestó por la caja: no se pide tarjeta")
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"  // no se llegó al lector: «Cobrar en Efectivo» estrena folio (el del motor no sirve)
                 _isPaymentInProgress.value = false  // 🚦 Release guard
@@ -7748,12 +7747,20 @@ class PaymentViewModel @Inject constructor(
     }
 
     /**
+     * hz:6e9bf65f:D1: los botones de un aviso siguen a la vista un instante tras el primer toque. El segundo no cuenta: «Reintentar» y
+     * luego «Cobrar en Efectivo» dejaban los dos cobros con el mismo folio.
+     */
+    private fun yaNoEsElAviso(context: RetryContext?): Boolean =
+        (context != null && _state.value !is PaymentState.Error).also { if (it) Timber.w("👆 [Payment] Segundo toque en un aviso que ya se atendió: se ignora") }
+
+    /**
      * Convert an error state with preserved context into cash payment fallback.
      *
      * Used by PaymentErrorContent when offline card flow offers "Cobrar en Efectivo".
      */
     fun processCashPaymentFromError(context: RetryContext?) {
         if (authorizationUnresolved) { showUnresolvedAuthorization(); return }
+        if (yaNoEsElAviso(context)) return
         Timber.i("💵 [Error Fallback] Requested cash fallback from error | context=$context")
 
         if (context == null || !context.isValid()) {
@@ -7789,6 +7796,7 @@ class PaymentViewModel @Inject constructor(
     fun retryPayment(context: RetryContext?) {
         seIntentoCobrar = true  // D36: cualquier entrada al dinero cuenta como intento, aunque luego no pase nada
         if (authorizationUnresolved) { showUnresolvedAuthorization(); return }
+        if (yaNoEsElAviso(context)) return
         Timber.i("🔄 [Smart Retry] Called with context: $context")
 
         // 🚦 Release guard from failed attempt (allow startPayment to re-acquire it)

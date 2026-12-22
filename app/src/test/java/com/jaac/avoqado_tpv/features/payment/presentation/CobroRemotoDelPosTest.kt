@@ -155,7 +155,8 @@ class CobroRemotoDelPosTest {
         for (variante in listOf("sandbox", "production")) {
             val vm = java.io.File("src/$variante/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readText()
             assertWithMessage(variante).that(vm).contains("message = CobroRemotoDelPos.textoServidorCallado(_paymentSource)")
-            assertWithMessage(variante).that(vm).contains("withTimeoutOrNull(ESPERA_DE_LA_CAJA_MS)")
+            assertWithMessage(variante).that(vm).contains("sinRespuesta = result.data?.sinConfirmar == true")
+            assertWithMessage(variante).that(vm.split("if (yaNoEsElAviso(context)) return").size - 1).isEqualTo(2)
             assertWithMessage(variante).that(vm).contains("val sinConexion = caja?.sinRespuesta == true")
         }
     }

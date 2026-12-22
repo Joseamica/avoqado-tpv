@@ -895,7 +895,7 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun `P1 D2 Codex r17 el ticket de fondo va por su propio carril, el del PIN por el de siempre`() = runTest {
+    fun `P1 D2 Codex r17 el ticket de fondo va por su propio carril, el del checador por el de siempre`() = runTest {
         val apiDeFondo = mockk<ApiService>()
         val repo = AuthRepository(
             apiService = apiService,

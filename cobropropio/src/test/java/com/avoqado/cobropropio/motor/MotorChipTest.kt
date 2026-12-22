@@ -157,7 +157,7 @@ class MotorChipTest {
     @Test fun `a0b ninguna venta por chip da su final antes de contestarle a la tarjeta`() {
         val salidas = listOf<Triple<String, EstadoDelIntento, MundoDelDueno.(SolicitudDeVenta) -> Unit>>(
             Triple("aprobada", EstadoDelIntento.APROBADO) { bancoAprueba() },
-            Triple("rechazada", EstadoDelIntento.RECHAZADO) { blumon.venta = { http(200, RECHAZADA) } },
+            Triple("rechazada", EstadoDelIntento.RECHAZADO) { blumon.venta = { sinFondos(it) } },
             Triple("parcial", EstadoDelIntento.NO_SE_COBRO) { blumon.venta = { http(200, PARCIAL) } },
             Triple("sin respuesta, reverso confirmado", EstadoDelIntento.NO_SE_COBRO) { blumon.venta = { SIN_RESPUESTA } },
             Triple("sin respuesta, reverso mudo", EstadoDelIntento.NO_SE) { bancoMudo() },

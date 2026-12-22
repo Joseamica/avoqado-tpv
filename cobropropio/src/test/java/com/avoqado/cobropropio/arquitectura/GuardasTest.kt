@@ -286,6 +286,11 @@ class GuardasTest {
                 "Toque", "CajaDelFolio", "Ocupacion",
                 // Task 11 (§8.5): el gemelo en SQL de `obligaAlCierre`, que la Caja de la app lee en su rama `MOTOR`.
                 "SQL_MOTOR_OBLIGA",
+                // Bloque 2 · T1: el chip en el dominio (el sobre del banco, lo que se le entrega a la tarjeta y su evidencia).
+                "CampoDelBanco", "RespuestaDelBanco", "entrega", "EntregaAlChip", "TipoDeCriptograma", "RegresoDelChip",
+                "EvidenciaDelChip", "EvidenciaCapturada", "CausaDelChip",
+                // Bloque 2 · T2: lo que dice la tarjeta del NIP y su marca por AID, que `:motorlab` usa (veredicto movido de allá).
+                "VeredictoDelNip", "veredictoDelNip", "metodoDelNip", "marcaPorAid",
             ),
             publicas,
         )

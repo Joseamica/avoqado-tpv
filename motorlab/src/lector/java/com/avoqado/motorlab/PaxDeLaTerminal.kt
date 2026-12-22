@@ -4,15 +4,21 @@ import android.content.Context
 import com.blumonpay.pax.shared_tools.manager.CountryConstants
 import com.blumonpay.pax.utils.AppManager
 import com.blumonpay.pax.utils.device_neptune.DeviceImplNeptune
+import com.pax.dal.entity.EPedType
 import com.pax.dal.entity.EPiccType
 import com.pax.dal.entity.EReaderType
 import com.pax.dal.entity.PollingResult
+import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.RetCode
 import com.pax.jemv.device.DeviceManager
+import com.pax.jemv.emv.api.EMVApi
 import com.paxsz.module.emv.param.EmvProcessParam
 import com.paxsz.module.emv.param.EmvTransParam
+import com.paxsz.module.emv.process.contact.EmvProcess
+import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
 import com.paxsz.module.emv.process.contactless.ClssProcess
 import com.paxsz.module.emv.process.contactless.IContactlessCallback
+import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.entity.OnlineResultWrapper
 import com.paxsz.module.emv.xmlparam.entity.common.Config
 import java.time.ZoneId
@@ -22,12 +28,13 @@ import com.pax.jemv.clcommon.ByteArray as PaxBytes
 
 /**
  * La PAX de verdad (bloque 4-L · L-c): la secuencia que ya leyó una tarjeta en esta PAX el 6-nov (el laboratorio viejo,
- * `46a3ba37`), con el importe REAL, sin la lista de AID de chip y sólo el lector sin contacto. Corre en el hilo de
- * [LectorPax], salvo [pararSondeo]. Los parámetros EMV salen de los assets del AAR de Blumon que trae ESTE APK (el de su
- * sabor; `EmvParamsManager`), nunca de la app de la terminal. No escribe nada.
+ * `46a3ba37`), con el importe REAL. El contacto (chip con NIP, bloque 2) es la secuencia con la que ese laboratorio leyó una
+ * tarjeta por chip (`a002b089`), con la lista de AID de contacto. Corre en el hilo de [LectorPax], salvo [pararSondeo] y
+ * [cancelarNip]. Los parámetros EMV salen de los assets del AAR de Blumon que trae ESTE APK (el de su sabor;
+ * `EmvParamsManager`), nunca de la app de la terminal. No escribe nada.
  *
  * La medición de chip de la app de laboratorio (26-nov) vive aparte, en `motorlab/src/main` (esta carpeta también la compila
- * :app, que no la conoce), y sólo le pide a esta clase [iniciar], [venta] y la antena.
+ * :app, que no la conoce), y usa el contacto y la antena de esta clase.
  *
  * Privacidad: las bibliotecas de PAX traen su registro Java apagado (`LogUtils.IS_DEBUG = false`, lo vigila `PrivacidadTest`), pero
  * lo que escriben lo nativo y el AAR de Blumon no se ha medido: el registro del aparato nunca se descarga y se borra antes y
@@ -38,7 +45,7 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
     @Volatile private var iniciada = false
 
     /** `AppManager.init` (las librerías de PAX, el DAL y los parámetros EMV), una vez: la piden el lector y la medición de chip. */
-    @Synchronized internal fun iniciar() {
+    @Synchronized override fun iniciar() {
         if (!iniciada) {
             AppManager.init(contexto)
             iniciada = true
@@ -58,8 +65,8 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
         )
     }
 
-    /** El `EmvTransParam` de VENTA con el importe REAL; también lo usa la medición de chip. */
-    internal fun venta(importeCentavos: Long, config: Config): EmvTransParam {
+    /** El `EmvTransParam` de VENTA con el importe REAL, igual para la antena y para el contacto. */
+    private fun venta(importeCentavos: Long, config: Config): EmvTransParam {
         val ahora = ZonedDateTime.now(MEXICO)
         return EmvTransParam().apply {
             transType = 0.toByte() // venta
@@ -101,7 +108,88 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
 
     override fun cerrarPicc() = AppManager.dal.getPicc(EPiccType.INTERNAL).close()
 
+    override fun ranuraOcupada(): Boolean {
+        iniciar()
+        return AppManager.dal.icc.detect(RANURA)
+    }
+
+    /** Si `getEmvAidList` no estuviera en el AAR, esto no compila: ALTO (no se abre el AAR ni se arma la lista a mano). */
+    override fun prepararContacto(importeCentavos: Long): Int {
+        iniciar()
+        val p = AppManager.emvParams
+        val config = p.getConfigParam(CountryConstants.MEX)
+        return EmvProcess.getInstance().preTransProcess(
+            EmvProcessParam.Builder(venta(importeCentavos, config), config, p.getCapkParams())
+                .setEmvAidList(p.getEmvAidList(CountryConstants.MEX))
+                .create(),
+        )
+    }
+
+    override fun cerrarIcc() {
+        iniciar()
+        AppManager.dal.icc.close(RANURA)
+    }
+
+    override fun cancelarNip() = AppManager.dal.getPed(EPedType.INTERNAL).cancelInput()
+
+    override fun sondearAmbos(esperaMs: Long): Gano = sondearCon(EReaderType.ICC_PICC, esperaMs)
+
+    /** Un sondeo con chip; la medición de chip también lo usa sólo con la ranura (`ICC`). */
+    internal fun sondearCon(lectores: EReaderType, esperaMs: Long): Gano {
+        val r = AppManager.dal.cardReaderHelper.polling(lectores, esperaMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+        return when (r.operationType) {
+            PollingResult.EOperationType.OK -> when (r.readerType) {
+                EReaderType.ICC -> Gano.CHIP
+                EReaderType.PICC -> Gano.ANTENA
+                else -> Gano.OTRO
+            }
+            PollingResult.EOperationType.TIMEOUT -> Gano.VENCIO
+            PollingResult.EOperationType.CANCEL -> Gano.PARADO
+            else -> Gano.OTRO
+        }
+    }
+
+    override fun leerChip(oyente: IEmvTransProcessListener): Kernel {
+        DeviceManager.getInstance().setIDevice(DeviceImplNeptune.getInstance())
+        val emv = EmvProcess.getInstance()
+        emv.registerEmvProcessListener(oyente)
+        val r = emv.startTransProcess(false)
+        return Kernel(null, r.resultCode, r.transResult, r.cvmResult)
+    }
+
+    override fun tagDelChip(tag: Int): ByteArray? {
+        iniciar()
+        val b = PaxBytes()
+        return if (EmvProcess.getInstance().getTlv(tag, b) == RetCode.EMV_OK && b.length > 0) b.data.copyOf(b.length) else null
+    }
+
+    /**
+     * La secuencia de `EmvProcess.completeTransProcess` (8A, 89, el 91 con SU regla y `EMVCompleteTrans`), partida en dos: aquí las
+     * cargas y en [segundaGeneracion] la llamada nativa. Sin sus líneas de log ni `EMVGetScriptResult` (sólo alimentaba un log). El
+     * retorno de cada `EMVSetTLVData` se guarda (el SDK lo tira).
+     */
+    override fun cargarRespuesta(rsp: IssuerRspData): Cargas {
+        val fallidas = mutableListOf<String>()
+        fun anota(tag: String, r: Int) {
+            if (r != RetCode.EMV_OK) fallidas += "$tag (código $r)"
+        }
+        if (rsp.respCode.isNotEmpty()) anota("8A", EMVApi.EMVSetTLVData(0x8A.toShort(), rsp.respCode, rsp.respCode.size))
+        if (rsp.authCode.isNotEmpty()) anota("89", EMVApi.EMVSetTLVData(0x89.toShort(), rsp.authCode, rsp.authCode.size))
+        val entrega91 = if (rsp.authData.isEmpty()) null else ReglaDel91.pide(EmvProcess.getInstance())
+        if (entrega91 == true) anota("91", EMVApi.EMVSetTLVData(0x91.toShort(), rsp.authData, rsp.authData.size))
+        return Cargas(entrega91, fallidas)
+    }
+
+    /** El resultado se arma igual que el SDK ([resultadoDeLaSegunda]) y el AC sólo vale con `EMV_OK` ([completadoDe]). */
+    override fun segundaGeneracion(rsp: IssuerRspData, antesDeLlamar: () -> Boolean): Completado? {
+        val ac = ACType()
+        if (!antesDeLlamar()) return null
+        val ret = EMVApi.EMVCompleteTrans(rsp.onlineResult.toInt(), rsp.script, rsp.script.size, ac)
+        return completadoDe(ret, ac.type, entrego91 = null)
+    }
+
     private companion object {
+        const val RANURA: Byte = 0 // la ranura del chip del usuario
         val MEXICO: ZoneId = ZoneId.of("America/Mexico_City")
         val FECHA: DateTimeFormatter = DateTimeFormatter.ofPattern("yyMMdd")
         val HORA: DateTimeFormatter = DateTimeFormatter.ofPattern("HHmmss")

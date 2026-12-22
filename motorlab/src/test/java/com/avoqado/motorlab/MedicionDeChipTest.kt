@@ -1,6 +1,7 @@
 package com.avoqado.motorlab
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
 import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.OnlineResult
@@ -386,6 +387,33 @@ class MedicionDeChipTest {
             f.readLines().map(String::trim).filter { "pinData" in it && !it.startsWith("*") && !it.startsWith("/") }.map { "${f.name}: $it" }
         }
         assertTrue(usos.toString(), usos.isNotEmpty() && usos.all { "fun onCardHolderPwd(" in it })
+    }
+
+    /**
+     * Una tarjeta quedó puesta en la lectura anterior: el vigilante de su aviso consulta la ranura en el hilo del lector, y la medición la
+     * usa en el suyo. Detiene con un latch una de esas consultas cuando se toca «Medir».
+     */
+    @Test fun `la medicion no toca la ranura mientras el lector todavia la consulta`() {
+        val pax = PaxDeMentira()
+        val consultas = AtomicInteger()
+        val enLaConsulta = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        pax.ranura = { if (consultas.incrementAndGet() > 1) { enLaConsulta.countDown(); seguir.await(10, TimeUnit.SECONDS) }; true }
+        val lector = LectorPax(pax, object : Red { override fun hayRed() = true }, RelojesDelLector(consultaDeRanuraMs = 2))
+        val anterior = AttemptId.nuevo()
+        assertTrue(runBlocking { lector.reservar(anterior, Operacion.VENTA, 2_550L, true) })
+        lector.soltar(anterior)
+        assertTrue(enLaConsulta.await(10, TimeUnit.SECONDS))
+        val chip = ChipDeMentira()
+        val alCompletar = AtomicInteger()
+        chip.alCompletar = { Thread.sleep(50); alCompletar.set(consultas.get()); completadoDe(0, ACType.AC_AAC, null) }
+        val medidor = MedidorDeChip(chip, lector, ::reloj)
+        medidor.medir(ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO)
+        Thread.sleep(200)
+        assertEquals(emptyList<String>(), chip.llamadas)
+        seguir.countDown()
+        medidor.espera("lector suelto")
+        assertEquals("ni una consulta más mientras medía", 2, alCompletar.get())
     }
 
     @Test fun `una segunda generacion que no regresa aparta el lector, y al regresar se cierra antes de soltarlo`() {

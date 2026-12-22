@@ -91,4 +91,11 @@ public enum class MotivoNoSalio {
     CANCELACION_NO_PERMITIDA,
     /** C7: vencieron los 60 s desde que la cajera tocó «Cobrar» antes del punto sin retorno; la venta no salió. */
     PLAZO,
+
+    // Bloque 2 (chip con NIP).
+    NIP_NO_TECLEADO,
+    NIP_INCORRECTO,
+    TARJETA_RETIRADA,
+    CHIP_NO_ADMITIDO,
+    LECTOR_COLGADO,
 }

@@ -1,32 +1,63 @@
 package com.avoqado.motorlab
 
+import com.avoqado.cobropropio.admision.VeredictoDelNip
+import com.avoqado.cobropropio.admision.marcaPorAid
+import com.avoqado.cobropropio.admision.metodoDelNip
+import com.avoqado.cobropropio.admision.veredictoDelNip
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Cvm
 import com.avoqado.cobropropio.dominio.Entrada
+import com.avoqado.cobropropio.dominio.EntregaAlChip
+import com.avoqado.cobropropio.dominio.EvidenciaCapturada
+import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.dominio.RegresoDelChip
+import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.ResultadoKernel
+import com.avoqado.cobropropio.dominio.entrega
 import com.pax.jemv.clcommon.KernType
 import com.pax.jemv.clcommon.RetCode
+import com.paxsz.module.emv.process.contact.CandidateAID
+import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
+import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 
 /**
  * Lo que el adaptador le pide a la PAX (bloque 4-L · L-c). La de verdad es [PaxDeLaTerminal]; las pruebas JVM usan una de
  * mentira, porque `AppManager`, `ClssProcess` y `DeviceManager` cargan librerías nativas. Todo corre en el hilo del lector,
- * salvo [pararSondeo].
+ * salvo [pararSondeo] y [cancelarNip].
+ *
+ * El contacto (chip con NIP, bloque 2) trae cuerpo por omisión y ninguno arma el chip: [prepararContacto] falla, y lo que sólo
+ * corre con el chip armado truena con «sin chip». [PaxDeLaTerminal] los sobreescribe todos.
  */
 internal interface Pax {
     /** `AppManager.init` (la primera vez), `EmvTransParam` de VENTA con este importe y `ClssProcess.preTransProcess`. 0 = bien. */
@@ -46,6 +77,39 @@ internal interface Pax {
 
     /** El último paso del cierre: el lector sin contacto interno. */
     fun cerrarPicc()
+
+    /** `AppManager.init`, la primera vez. */
+    fun iniciar() {}
+
+    /** `icc.detect(0)`. Si lanza, NO es «vacía»: quien llama lo trata como sin acreditar. */
+    fun ranuraOcupada(): Boolean = false
+
+    /** `EmvProcess.preTransProcess` de VENTA con este importe y la lista de AID de contacto. 0 = bien. */
+    fun prepararContacto(importeCentavos: Long): Int = -1
+
+    /** `icc.close(0)`. */
+    fun cerrarIcc() {}
+
+    /** `getPed(EPedType.INTERNAL).cancelInput()`: despierta al teclado del NIP desde otro hilo. */
+    fun cancelarNip() {}
+
+    /** `polling(ICC_PICC, esperaMs)`: un solo sondeo de la ranura y la antena. */
+    fun sondearAmbos(esperaMs: Long): Gano = error("sin chip")
+
+    /** `setIDevice`, el oyente y `startTransProcess(false)`: hasta la primera generación (pedir en línea). */
+    fun leerChip(oyente: IEmvTransProcessListener): Kernel = error("sin chip")
+
+    /** `EmvProcess.getTlv`: sus bytes, o null si no lo devolvió. */
+    fun tagDelChip(tag: Int): ByteArray? = error("sin chip")
+
+    /** Carga 8A, 89 y 91 (éste según [ReglaDel91]) en el kernel. NO llama `EMVCompleteTrans`. */
+    fun cargarRespuesta(rsp: IssuerRspData): Cargas = error("sin chip")
+
+    /**
+     * `EMVCompleteTrans` con la MISMA [rsp] que se cargó. [antesDeLlamar] corre JUSTO antes: si da false, no se llama y regresa
+     * null. El [Completado] va sin lo de las cargas (`entrego91` null, sin fallidas): eso lo dijo [cargarRespuesta].
+     */
+    fun segundaGeneracion(rsp: IssuerRspData, antesDeLlamar: () -> Boolean): Completado? = error("sin chip")
 }
 
 internal enum class Sondeo { TARJETA, VENCIO, PARADO, OTRO }
@@ -55,8 +119,8 @@ internal class Kernel(val tipo: Int?, val codigo: Int, val resultado: TransResul
 
 /**
  * Por qué terminó una lectura. `DETENIDA` = `detener` de ese folio o el motor dejó de esperar; `KERNEL` = el kernel regresó un
- * código ≠ 0; `SONDEO` = el sondeo terminó sin tarjeta y sin que este folio lo parara; `CIERRE_PENDIENTE` = el cierre que
- * falló en el intento anterior volvió a fallar, y este intento no preparó ni sondeó.
+ * código ≠ 0, o el chip no llegó a pedir al banco; `SONDEO` = el sondeo terminó sin tarjeta y sin que este folio lo parara;
+ * `CIERRE_PENDIENTE` = el cierre que falló en el intento anterior volvió a fallar, y este intento no preparó ni sondeó.
  */
 internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED, SIN_FOLIO, NO_ES_VENTA, PREPARACION, SONDEO, CIERRE_PENDIENTE, ERROR }
 
@@ -68,7 +132,10 @@ internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED
  */
 internal typealias Cierre = CierreDelLector
 
-/** Lo único que el laboratorio puede enseñar de una lectura: nunca la banda, el PAN, el criptograma ni el valor de un tag. */
+/**
+ * Lo único que el laboratorio puede enseñar de una lectura: nunca la banda, el PAN, el criptograma ni el valor de un tag. La excepción es
+ * el importe (`9F02`), que lo puso la terminal.
+ */
 internal data class Informe(
     val folio: AttemptId?,
     val causa: Causa,
@@ -86,36 +153,195 @@ internal data class Informe(
     val cierre: Cierre,
     /** Los pasos del cierre que fallaron (vacío salvo con `SIN_ACREDITAR`). */
     val fallasDelCierre: List<String>,
-    /** Sólo la clase de un error de la PAX: su mensaje puede traer datos de la tarjeta. */
+    /** Sólo la clase de un error de la PAX: su mensaje puede traer datos de la tarjeta. La del arranque ([LectorPax]) lo dice. */
     val error: String?,
+    /** Null si la reserva no pidió chip. */
+    val tiempos: TiemposDelChip? = null,
+    /** La de [EvidenciaDelChip.aTexto]: null si ningún chip llegó a pedir el banco. */
+    val evidencia: String? = null,
 )
 
+/** Cuánto tardó cada paso de una reserva con chip, también si la venta entró por la antena. Sólo milisegundos y cuentas; null = no se hizo. */
+internal data class TiemposDelChip(
+    /** `reservar` entero, con la espera de que el lector quedara libre. */
+    val reservaMs: Long,
+    val consultaInicialMs: Long? = null,
+    val preparacionMs: Long? = null,
+    /** Las de la ranura desde `LEIDA`, con la pegada a la segunda generación. */
+    val consultas: Int = 0,
+    /** Lo más que pasó entre dos regresos seguidos de esas consultas (el primero cuenta desde que regresó `leerChip`). */
+    val huecoMaximoMs: Long? = null,
+    val cargasMs: Long? = null,
+    /** Del penúltimo regreso con tarjeta al de la consulta pegada, que es cuando empieza `EMVCompleteTrans`: abarca las cargas. */
+    val hastaLaSegundaMs: Long? = null,
+    /** El paso que se hace una vez por proceso; null = esta reserva no lo hizo. */
+    val arranqueMs: Long? = null,
+)
+
+/** Los plazos del lector con chip (bloque 2), en milisegundos. */
+internal data class RelojesDelLector(
+    /** Lo que se le da de más a un sondeo, después de su espera, antes de darlo por colgado. */
+    val vigiaDelSondeoExtraMs: Long = 5_000,
+    /** Lo más que puede tardar cualquier otra llamada a la PAX, o la consulta de la red. */
+    val tramoDelKernelMs: Long = 20_000,
+    /** Lo más que puede tardar `leerChip` desde el ÚLTIMO aviso de NIP. */
+    val nipMs: Long = 90_000,
+    /** Cuántas veces puede la tarjeta pedir el NIP en una venta; la siguiente la cancela. */
+    val avisosDeNip: Int = 3,
+
+    /** Lo más que la ranura espera al banco después de entregar la `Leida` de un chip. */
+    val buzonMs: Long = 120_000,
+    /** La pausa entre dos consultas de la ranura. */
+    val consultaDeRanuraMs: Long = 100,
+    /** Lo más que puede tardar la consulta de la reserva para que su «vacía» abra el chip. */
+    val consultaInicialTopeMs: Long = 500,
+    /** Lo más que puede pasar, de regreso a regreso, entre dos veces que se vio la tarjeta adentro para darla por la misma sesión. */
+    val ventanaDeContinuidadMs: Long = 500,
+    /** Lo más que el guion espera a CADA parada del ayudante. */
+    val paradaMs: Long = 5_000,
+)
+
+/** Lo que el lector le pide al cliente, con el folio de esa venta. No es la historia del dinero: ésa la cuenta el motor. */
+internal sealed interface AvisoDelLector {
+    data object Nada : AvisoDelLector
+    data class PideNip(val folio: AttemptId, val n: Int) : AvisoDelLector
+
+    /** La sesión de chip, fuera del teclado. */
+    data class NoRetiresLaTarjeta(val folio: AttemptId) : AvisoDelLector
+    data class RetiraLaTarjeta(val folio: AttemptId) : AvisoDelLector
+
+    /** La ranura ya estaba ocupada al reservar: esa venta va sólo por antena. */
+    data class RetiraLaAnterior(val folio: AttemptId) : AvisoDelLector
+}
+
+/** Los dos que dicen que la ranura está ocupada: los pone [LectorPax] en un solo lugar y los quita al verla vacía. */
+private fun AvisoDelLector.esDeRanura() = this is AvisoDelLector.RetiraLaTarjeta || this is AvisoDelLector.RetiraLaAnterior
+
+/** Los de la sesión de chip de [folio]: los pone su guion y los quita [LectorPax] al cerrarlo. */
+private fun AvisoDelLector.esDeLaSesionDe(folio: AttemptId) =
+    this == AvisoDelLector.NoRetiresLaTarjeta(folio) || (this is AvisoDelLector.PideNip && this.folio == folio)
+
 /**
- * El lector sin contacto de la PAX para el motor (bloque 4-L · L-c). Prepara con el importe REAL y sondea SÓLO el lector sin
- * contacto. El kernel lee, y el adaptador entrega los tags CRUDOS: la admisión es del motor. Un solo hilo es dueño de la PAX.
+ * El lector de la PAX para el motor (bloque 4-L · L-c). Prepara con el importe REAL y sondea SÓLO el lector sin contacto, salvo que
+ * la reserva haya armado el chip. El kernel lee, y el adaptador entrega los tags CRUDOS: la admisión es del motor. Un solo hilo es
+ * dueño de la PAX.
  *
  * `leer` no recibe el folio (`LectorDeTarjeta`): el motor lo reserva con [reservar] ya con el turno del banco tomado (H7; la
  * lectura seca del laboratorio, con [siguienteFolio]), y ese folio es el ÚNICO dueño del lector hasta que su `leer` cierra (o
- * [soltar], si el motor no llegó a leer). Fases bajo [candado]:
- * `APUNTADO → PREPARANDO → SONDEANDO → CERRANDO → CERRADO`. El informe sale DESPUÉS de cerrar el lector y de soltar al dueño.
+ * [soltar], si el motor no llegó a leer). Fases bajo [candado], sólo con [pasar]:
+ * `APUNTADO → PREPARANDO → SONDEANDO → CERRANDO → CERRADO`, y `DETENIDA` desde cualquiera de las tres primeras. El informe sale
+ * DESPUÉS de cerrar el lector y de soltar al dueño.
+ *
+ * Con chip (bloque 2), la reserva además consulta la ranura y prepara el contacto, en el mismo hilo ([prepararElChip]): esa tarea es
+ * dueña de cerrar lo que preparó si la venta ya no sigue. Entonces un solo sondeo mira la ranura y la antena. Si gana la antena, todo
+ * sigue como sin chip. Si gana el chip ([leerElChip]): `SONDEANDO → LEYENDO ⇄ PIDE_NIP → LEIDA → CERRANDO`, y su `Leida` se entrega
+ * en `LEIDA`, SIN cerrar, porque la tarjeta sigue adentro esperando al banco ([dejar]). Desde `LEIDA` ya nadie la detiene: con la
+ * respuesta corre la segunda generación, si la tarjeta nunca dejó de estar ([terminarElChip]). Lo que pasó queda en memoria como
+ * [EvidenciaCapturada], también para un chip que terminó antes de `LEIDA`, hasta que el motor avisa que ya la guardó.
  *
  * [detener] y la cancelación de `leer` (el motor dejó de esperar) marcan al dueño. El adaptador no INICIA el sondeo de un folio
- * marcado; si ya decidió iniciarlo, ORDENA pararlo (`stopPolling` sólo en la fase `SONDEANDO`, que abarca el sondeo, el kernel y
- * la lectura de los tags, y con el candado tomado, para que nunca le caiga al sondeo de otro folio). Al volver del sondeo, si ya
- * está marcado no se llama al kernel; una marca que cae después de esa revisión deja correr el kernel. La decisión final va
- * después del cierre y la marca manda sobre toda salida anterior al sondeo: un folio detenido nunca entrega una `Lectura`. Sale
- * `Cancelada`, salvo que el intento ya haya sondeado y termine sin lectura (kernel ≠ 0, sin banda,
- * error o vencido): ése sale `Cortada` o `Vencida`. Que la PAX obedezca una parada que cae justo cuando empieza a sondear se mide
- * en el aparato.
+ * marcado; si ya decidió iniciarlo, ORDENA pararlo. Qué se para lo decide la fase en que cae la PRIMERA orden, y las demás la repiten
+ * aunque la fase ya sea `DETENIDA`: en `SONDEANDO` (que abarca el sondeo, y en la antena también el kernel y los tags), `stopPolling`;
+ * en `PIDE_NIP`, `cancelInput`; en `LEYENDO` no hay nada nativo que parar, y la marca hace que el siguiente NIP se conteste cancelado.
+ * La parada se decide bajo el candado y la corre un ayudante ([paradas]), fuera de él; cada orden manda la suya, por si la anterior
+ * se perdió, y el guion las espera todas antes de cerrar y de soltar al dueño, para que ninguna le caiga al sondeo de otro folio. Al
+ * volver del sondeo, si ya está marcado no se llama al kernel; una marca que cae después de esa revisión deja correr el kernel. La
+ * decisión final va después del cierre y la marca manda sobre toda salida anterior al sondeo: un folio detenido nunca entrega una
+ * `Lectura`. Sale `Cancelada`, salvo que el intento ya haya sondeado y termine sin lectura (kernel ≠ 0, sin banda, NIP agotado, error
+ * o sondeo vencido): ése sale `Cortada` o `Vencida`. Una antena que pasó su tope sí sale `Cancelada` si la detuvieron. Que la PAX
+ * obedezca una parada que cae justo cuando empieza a sondear se mide en el aparato.
+ *
+ * Ninguna llamada a la PAX se espera para siempre: cada una lleva su vigía ([nativa]) y cada parada, su plazo. Si vence, el lector queda
+ * COLGADO ([colgar]): la venta en curso sale `Colgada`, su fase pasa a `CIERRE_PENDIENTE`, el dueño ya no se suelta y toda reserva
+ * contesta `false`. Cuando la llamada por fin regresa, el guion sólo cierra. Únicamente un proceso nuevo lo destraba.
  */
-internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeTarjeta {
+internal class LectorPax(
+    private val pax: Pax,
+    private val red: Red,
+    private val relojes: RelojesDelLector = RelojesDelLector(),
+    private val ahoraMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val paradas: Executor = Executors.newSingleThreadExecutor { Thread(it, "motorlab-paradas").apply { isDaemon = true } },
+    /**
+     * Este proceso ya inició la PAX y cerró la ranura que otro pudo dejar abierta ([arrancar]). Sólo en el hilo del lector. Las pruebas
+     * que no miran el arranque lo dan por hecho.
+     */
+    private var ranuraCerradaAlArrancar: Boolean = false,
+) : LectorDeTarjeta {
 
-    private enum class Fase { APUNTADO, PREPARANDO, SONDEANDO, CERRANDO, CERRADO }
+    private enum class Fase { APUNTADO, PREPARANDO, SONDEANDO, LEYENDO, PIDE_NIP, LEIDA, CERRANDO, CERRADO, DETENIDA, CIERRE_PENDIENTE }
 
+    /** Todo se escribe bajo [candado]; [chipArmado], además, sólo en el hilo del lector. */
     private class Turno(val folio: AttemptId) {
         var fase = Fase.APUNTADO
         var detenido = false
+
+        /** Su dueño usa la PAX en un hilo que no es el del lector (la medición del laboratorio). */
+        var enOtroHilo = false
+
+        /** `leer` ya tomó este turno: sólo su guion lo suelta. */
+        var leyo = false
+
+        /** La tarea de [prepararElChip] va en camino o corriendo: ella cierra lo que prepare. */
+        var preparando = false
+
+        /** El contacto quedó preparado y esta venta sigue: alguien debe cerrar la ranura. */
+        var chipArmado = false
+
+        /** La ranura estaba ocupada al reservar. */
+        var ranuraConTarjeta = false
+
+        /** Lo que para la fase en que cayó la primera orden de detener (null = nada nativo que parar): las siguientes lo repiten. */
+        var parada: (() -> Unit)? = null
+
+        /** Una por orden de detener con [parada]: el guion las espera TODAS antes de su cierre. */
+        val encargadas = mutableListOf<FutureTask<*>>()
+
+        /** Con el reloj del lector: de aquí cuenta el tope de la antena. */
+        var inicioDelSondeo = 0L
+
+        /** El chip ganó el sondeo. */
+        var chip = false
+
+        /** Los avisos de NIP que se le pidieron al cliente. */
+        var avisos = 0
+
+        /** Pegajoso: ya se le contestó `EMV_USER_CANCEL` al kernel, así que esta venta no entrega lectura. */
+        var cancelado = false
+
+        /** La tarjeta pidió el NIP una vez más de las permitidas. */
+        var nipAgotado = false
+
+        /** La respuesta del banco para la segunda generación: la primera que llega gana. */
+        val buzon = AtomicReference<RespuestaDelBanco?>(null)
+        val llegoBuzon = CountDownLatch(1)
+
+        /** Quien espera en `leer`: se reanuda una vez y se olvida ([entregar]). La pone `leer` antes de pasarle el turno al hilo del lector. */
+        var continuacion: Continuation<ResultadoDeLectura>? = null
+        val entregado = AtomicBoolean()
+
+        /** Null sin chip. Lo pone `reservar` antes de pasarle el turno al hilo del lector; después sólo lo cambia ese hilo. */
+        var tiempos: TiemposDelChip? = null
+
+        /** La clase de lo que lanzó [arrancar]. */
+        var errorDelArranque: String? = null
+
+        /** Quien espera en `reservar` con chip a que [prepararElChip] termine. */
+        var lista: CompletableDeferred<Boolean>? = null
+
+        /** El de la llamada a la PAX en curso (o la última) de este turno: el aviso de NIP le da más plazo. */
+        var vigia: Vigia? = null
     }
+
+    /** El plazo de UNA llamada del hilo del lector (a la PAX, o la consulta de la red), bajo [candado]. */
+    private class Vigia {
+        var tarea: ScheduledFuture<*>? = null
+
+        /** La vez que está armado; null = desarmado. Una tarea sólo vence si sigue siendo la suya. */
+        var vez: Any? = null
+    }
+
+    /** Una llamada del lector regresó con él ya colgado: el guion no sigue, sólo cierra. */
+    private class RegresoTarde : RuntimeException()
 
     private val candado = Any()
 
@@ -126,7 +352,7 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     private val libre = MutableStateFlow(0L)
 
     /**
-     * H7, bajo [candado]: los folios detenidos (su reserva ya no se confirma: CORTADA). ponytail: los últimos 16; un folio más
+     * H7, bajo [candado]: los folios detenidos o soltados (su reserva ya no se confirma: CORTADA). ponytail: los últimos 16; un folio más
      * viejo ya terminó hace mucho.
      */
     private val cortados = ultimos<AttemptId, Unit>()
@@ -134,59 +360,111 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     /** DP5, bajo [candado]: el cierre de cada folio que ya leyó (los últimos 16, como arriba). */
     private val cierres = ultimos<AttemptId, Cierre>()
 
+    /** Bajo [candado]: los folios en los que el chip ganó el sondeo (los últimos 16, como arriba). */
+    private val chipDe = ultimos<AttemptId, Unit>()
+
+    /** Bajo [candado]: lo que pasó con cada chip y que el motor todavía no guarda (los últimos 16, como arriba). */
+    private val evidencias = ultimos<AttemptId, EvidenciaCapturada>()
+
+    /** Sube con cada evidencia capturada: [evidencia] espera con él. Sólo lo sube el hilo del lector. */
+    private val capturas = MutableStateFlow(0L)
+
     /**
      * Un cierre que falló y que el siguiente intento reintenta antes de preparar. Sólo lo toca el hilo del lector, mientras hay un
      * dueño.
      */
     private var cierrePendiente = false
 
-    private val hilo = Executors.newSingleThreadExecutor { Thread(it, "motorlab-lector").apply { isDaemon = true } }
+    /**
+     * El contacto que no se pudo cerrar: lo reintenta la siguiente preparación con chip. Aparte de [cierrePendiente] para que una
+     * ranura descompuesta nunca frene un cobro sin contacto. Sólo en el hilo del lector.
+     */
+    private var contactoPendiente = false
+
+    private val hilo = Executors.newSingleThreadScheduledExecutor { Thread(it, "motorlab-lector").apply { isDaemon = true } }
+
+    /** Un vigía desarmado sale de la cola en ese momento: casi todos se desarman enseguida. */
+    private val vigias = ScheduledThreadPoolExecutor(1) { Thread(it, "motorlab-vigia").apply { isDaemon = true } }.apply { removeOnCancelPolicy = true }
+
+    /** Se escribe bajo [candado]. Nunca vuelve a `false`: sólo un proceso nuevo. `Volatile`: la pantalla lo lee sin esperar al candado. */
+    @Volatile private var seColgo = false
     private val ultimo = MutableStateFlow<Informe?>(null)
+    private val avisoVigente = MutableStateFlow<AvisoDelLector>(AvisoDelLector.Nada)
+    private val folioSinChip = MutableStateFlow<AttemptId?>(null)
+
+    /** La vuelta periódica de [vigilarLaRanura]; null = apagada. Sólo en el hilo del lector. */
+    private var vigilante: ScheduledFuture<*>? = null
 
     /** El informe de la última lectura (o del último intento sin folio). Se compara su `folio`. */
     val informes: StateFlow<Informe?> = ultimo.asStateFlow()
 
+    val aviso: StateFlow<AvisoDelLector> = avisoVigente.asStateFlow()
+
+    /**
+     * El folio vivo que pidió chip y quedó sólo por antena; null en cualquier otro caso. Aparte de [aviso], que se limpia a media
+     * venta al sacar la tarjeta anterior: esa venta sigue sin chip.
+     */
+    val soloAntena: StateFlow<AttemptId?> = folioSinChip.asStateFlow()
+
     /**
      * Apunta el folio de la siguiente `leer` y lo hace DUEÑO del lector. Si otro folio sigue siendo dueño (esperando su `leer`
      * o leyendo), se rechaza (`false`) y nada cambia: el laboratorio cobra uno a la vez (pre-plan §5). Quien cobra lo llama DENTRO
-     * de la corrutina dueña del intento, justo antes de `cobrar`.
+     * de la corrutina dueña del intento, justo antes de `cobrar`. [enOtroHilo] = quien lo pide usará la PAX en su propio hilo: mientras sea
+     * dueño, [vigilarLaRanura] no consulta.
      */
-    fun siguienteFolio(folio: AttemptId): Boolean = synchronized(candado) {
-        if (turno != null) return false
-        turno = Turno(folio)
+    fun siguienteFolio(folio: AttemptId, enOtroHilo: Boolean = false): Boolean = synchronized(candado) {
+        if (seColgo || turno != null) return false
+        turno = Turno(folio).also { it.enOtroHilo = enOtroHilo }
         true
     }
 
     /**
+     * Para quien tomó el folio con `enOtroHilo` (la medición del laboratorio), antes de tocar la PAX: espera a que el hilo del lector
+     * termine lo que ya tenía formado, que puede ser una consulta de la ranura de la venta anterior. Con el folio tomado ya no empieza
+     * otra ([vigilarLaRanura]). `false` = no terminó en el plazo de una llamada, o el lector se colgó. Bloquea: nunca en la pantalla.
+     */
+    fun sinVueltasPendientes(): Boolean =
+        runCatching { hilo.submit {}.get(relojes.tramoDelKernelMs, TimeUnit.MILLISECONDS) }.isSuccess && !colgado()
+
+    /**
      * El motor terminó ese folio sin llamar a `leer` (no salió antes de pedir la tarjeta), o el intento abortó antes de
-     * arrancar el motor: se suelta su reserva. Sólo un dueño que todavía no empieza a leer; uno que lee se suelta solo al cerrar.
+     * arrancar el motor: se suelta su reserva, y lo que preparó del contacto se cierra en el hilo del lector, antes de la reserva
+     * siguiente. Sólo un dueño que todavía no empieza a leer, detenido o no; uno que lee se suelta solo al cerrar. Si su `reservar`
+     * todavía espera la preparación, contesta `false` aquí: puede estar formada detrás de una llamada ajena que no regresa.
      * `false` = no había nada que soltar. Que una vista deje de escuchar el `Flow` NO es razón para llamarlo: el motor puede
      * seguir vivo y llamar a `leer` después.
      */
-    fun soltarFolio(folio: AttemptId): Boolean = synchronized(candado) {
-        val t = turno
-        if (t == null || t.folio != folio || t.fase != Fase.APUNTADO) return false
-        sinDueno()
-        true
+    fun soltarFolio(folio: AttemptId): Boolean {
+        val t = synchronized(candado) {
+            val t = turno
+            if (t == null || t.folio != folio || !t.sinLeer()) return false
+            if (t.chipArmado && !t.preparando) hilo.execute { cerrarElContacto(t) }
+            sinDueno()
+            t
+        }
+        t.lista?.complete(false) // fuera del candado, como [entregar]: quien espera puede reanudarse aquí mismo
+        return true
     }
 
     /**
      * [b] bajo el candado del lector y sólo si [folio] sigue siendo el dueño: el `stopPolling` de «Cancelar medición» nunca cae
      * en el sondeo de otro folio (el folio no puede cambiar de manos mientras corre). `false` = ya no era el dueño.
      */
+    // ponytail: [b] corre con el candado tomado; si esa llamada se colgara, ningún vigía podría actuar. Sólo la usa el laboratorio.
     fun siEsDueno(folio: AttemptId, b: () -> Unit): Boolean = synchronized(candado) {
         (turno?.folio == folio).also { if (it) b() }
     }
 
     /**
      * T7/H7: la reserva que pide el motor con el turno del banco ya tomado. Espera a que el lector quede sin dueño (el cierre de la
-     * lectura anterior); un folio ya detenido no se confirma (`false`). Si el motor deja de esperar, nada queda tomado.
+     * lectura anterior); un folio ya detenido o soltado no se confirma (`false`), y con el lector colgado, ninguno. Si el motor deja de
+     * esperar, nada queda tomado.
      */
     override suspend fun reservar(folio: AttemptId): Boolean {
         while (true) {
             val visto = libre.value
             synchronized(candado) {
-                if (folio in cortados) return false
+                if (seColgo || folio in cortados) return false
                 if (turno?.folio == folio) return true
                 if (siguienteFolio(folio)) return true
             }
@@ -195,55 +473,323 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
     }
 
     /**
-     * DP5: el cierre de ESE folio. Apuntado sin leer: se suelta como [soltarFolio] y `NO_SE_ABRIO`. Todavía leyendo o cerrando
-     * (el motor dejó de esperar su `leer`): `SIN_ACREDITAR`, y el siguiente espera a que se suelte. Ya leyó: el cierre que trajo
-     * su `leer`. Idempotente.
+     * Bloque 2: la reserva de una venta que puede entrar por chip. Toma el turno como [reservar] y espera a [prepararElChip]. Sin
+     * chip, o si no es venta, es la de siempre: ni una llamada más. `false` = esa venta ya no sigue, y no queda nada tomado; o el lector
+     * se colgó.
      */
-    override fun soltar(folio: AttemptId): CierreDelLector = synchronized(candado) {
-        when {
-            soltarFolio(folio) -> Cierre.NO_SE_ABRIO
-            turno?.folio == folio -> Cierre.SIN_ACREDITAR
-            else -> cierres[folio] ?: Cierre.NO_SE_ABRIO
+    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean {
+        val desde = ahoraMs()
+        if (!reservar(folio)) return false
+        if (!chip || operacion != Operacion.VENTA) return true
+        val lista = CompletableDeferred<Boolean>()
+        val t = synchronized(candado) {
+            turno?.takeIf { it.folio == folio && !seColgo }?.also {
+                it.preparando = true
+                it.lista = lista
+                it.tiempos = TiemposDelChip(reservaMs = 0)
+            }
+        } ?: return false
+        hilo.execute {
+            try {
+                val sigue = prepararElChip(t, importeCentavos)
+                t.tiempos = t.tiempos?.copy(reservaMs = ahoraMs() - desde)
+                lista.complete(sigue)
+            } catch (e: Throwable) {
+                colgar(t) // lo que nadie previó: contesta `false` y cerca el lector a la vista; ni ésta ni la siguiente se quedan esperando
+            }
+        }
+        return try {
+            lista.await()
+        } catch (e: CancellationException) {
+            soltar(folio) // dejó de esperar: nada queda tomado
+            throw e
         }
     }
 
     /**
-     * Sin esperar: marca al dueño (ya no sondeará y, si ya leyó, no entrega la lectura, también durante el cierre); en
-     * `SONDEANDO` (sondeo, kernel o tags) además ordena `stopPolling`. Si ese folio todavía no es dueño, su reserva ya no se
-     * confirmará (H7). A otro folio no le hace nada.
+     * En el hilo del lector, en una sola tarea: [arrancar] la primera vez, reintenta el cierre del contacto que quedó pendiente (si uno de
+     * los dos falla, esta venta va sólo por antena y la ranura ni se consulta), consulta la ranura, prepara el contacto y, si la venta ya
+     * no sigue (la detuvieron o la soltaron mientras tanto), cierra lo que preparó y suelta el turno. La reserva siguiente va en este mismo
+     * hilo, así que no empieza hasta que ésta cerró. Ninguna falla de la PAX sale de aquí. `false` = la venta ya no sigue.
      */
-    fun detener(folio: AttemptId) {
+    private fun prepararElChip(t: Turno, importeCentavos: Long): Boolean {
+        fun sigue() = synchronized(candado) { !seColgo && turno === t && !t.detenido && t.folio !in cortados }
+        val sePuede = sigue() && arrancar(t) && (!contactoPendiente || cerrarElContacto(t)) && ranuraVacia(t)
+        val t0 = ahoraMs()
+        val contacto =
+            if (sePuede) runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.prepararContacto(importeCentavos) } } else null
+        if (contacto != null) t.tiempos = t.tiempos?.copy(preparacionMs = ahoraMs() - t0)
+        val sigue = synchronized(candado) {
+            sigue().also {
+                if (it) {
+                    t.chipArmado = contacto?.getOrNull() == RetCode.EMV_OK
+                    if (!t.chipArmado) folioSinChip.value = t.folio
+                    t.preparando = false // en el mismo paso: desde aquí, lo armado lo cierra [soltarFolio] o el guion
+                }
+            }
+        }
+        if (sigue) return true
+        if (contacto != null) cerrarElContacto(t)
         synchronized(candado) {
+            t.preparando = false
+            if (turno === t && t.sinLeer()) sinDueno()
+        }
+        return false
+    }
+
+    /**
+     * El proceso anterior pudo morir con la ranura abierta: la primera reserva con chip la cierra antes de consultarla. `false` = falló:
+     * esa venta va sólo por antena y su informe trae la clase del error; la siguiente con chip lo reintenta.
+     */
+    private fun arrancar(t: Turno): Boolean {
+        if (!ranuraCerradaAlArrancar) {
+            val t0 = ahoraMs()
+            val arranque = runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.iniciar(); pax.cerrarIcc() } }
+            t.tiempos = t.tiempos?.copy(arranqueMs = ahoraMs() - t0)
+            t.errorDelArranque = arranque.exceptionOrNull()?.let { "${it.javaClass.simpleName} (arranque)" }
+            ranuraCerradaAlArrancar = arranque.isSuccess
+        }
+        return ranuraCerradaAlArrancar
+    }
+
+    /**
+     * La única consulta de la reserva. Con tarjeta se avisa, por más que haya tardado. Si lanza, o si dice «vacía» y tardó de más, no se
+     * sabe: no abre el chip, y tampoco se avisa nada.
+     */
+    private fun ranuraVacia(t: Turno): Boolean {
+        val t0 = ahoraMs()
+        val ocupada = runCatching { consultarLaRanura(t) }.getOrNull()
+        val ms = ahoraMs() - t0
+        t.tiempos = t.tiempos?.copy(consultaInicialMs = ms)
+        if (ocupada == true) {
+            synchronized(candado) { t.ranuraConTarjeta = true }
+            avisarRanuraOcupada(AvisoDelLector.RetiraLaAnterior(t.folio))
+            return false
+        }
+        if (ocupada == null || ms > relojes.consultaInicialTopeMs) return false
+        quitarElAvisoDeRanura(avisoVigente.value)
+        return true
+    }
+
+    private fun consultarLaRanura(t: Turno?): Boolean = nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() }
+
+    /** `icc.close`, en el hilo del lector. `false` = falló, y queda en [contactoPendiente]. */
+    private fun cerrarElContacto(t: Turno): Boolean =
+        runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.cerrarIcc() } }.isSuccess.also { contactoPendiente = !it }
+
+    /** El único que pone un aviso de ranura ocupada, siempre en el hilo del lector, y siempre con el vigilante que lo quita. */
+    private fun avisarRanuraOcupada(nuevo: AvisoDelLector) {
+        avisoVigente.value = nuevo
+        if (vigilante != null) return
+        val pausa = relojes.consultaDeRanuraMs
+        vigilante = hilo.scheduleWithFixedDelay(::vigilarLaRanura, pausa, pausa, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Una vuelta: quita el aviso al ver la ranura vacía y se apaga; si lanza, sigue. Con una lectura ya pedida no consulta (comparte
+     * hilo con la antena, y la antena nunca espera a la ranura), ni con un dueño que usa la PAX en otro hilo. Retoma cuando ese dueño
+     * cierra o suelta. Uno que sólo reservó no la detiene. Con el lector colgado se apaga sin consultar.
+     */
+    private fun vigilarLaRanura() {
+        val visto = avisoVigente.value
+        if (visto.esDeRanura() && !colgado()) {
+            if (synchronized(candado) { turno?.let { it.leyo || it.enOtroHilo } == true }) return
+            if (runCatching { consultarLaRanura(null) }.getOrDefault(true)) return
+            quitarElAvisoDeRanura(visto)
+        }
+        vigilante?.cancel(false)
+        vigilante = null
+    }
+
+    /** Sólo si el aviso sigue siendo [visto] y es de ranura: uno que cambió mientras se consultaba no se toca. */
+    private fun quitarElAvisoDeRanura(visto: AvisoDelLector) {
+        if (visto.esDeRanura()) avisoVigente.compareAndSet(visto, AvisoDelLector.Nada)
+    }
+
+    /**
+     * DP5: el cierre de ESE folio. Apuntado sin leer: se suelta como [soltarFolio] y `NO_SE_ABRIO`. Todavía leyendo o cerrando
+     * (el motor dejó de esperar su `leer`): `SIN_ACREDITAR`, y el siguiente espera a que se suelte. Ya leyó: el cierre que trajo
+     * su `leer`. Todavía sin turno: `NO_SE_ABRIO`, y su reserva ya no se confirma. Idempotente.
+     */
+    override fun soltar(folio: AttemptId): CierreDelLector {
+        synchronized(candado) { cortados[folio] = Unit } // antes de soltarlo: si le tocara el turno justo aquí, su reserva ya no se confirma
+        if (soltarFolio(folio)) return Cierre.NO_SE_ABRIO
+        return synchronized(candado) { if (turno?.folio == folio) Cierre.SIN_ACREDITAR else cierres[folio] ?: Cierre.NO_SE_ABRIO }
+    }
+
+    /**
+     * Sin esperar: marca al dueño (ya no sondeará y, si ya leyó, no entrega la lectura, también durante el cierre) y, si la primera
+     * orden cayó sondeando o con el teclado del NIP abierto, encarga su parada, una por cada orden. Una `Leida` de chip ya entregada
+     * no cambia. Si ese folio todavía no es dueño, su reserva ya no se confirmará (H7). A otro folio no le hace nada.
+     */
+    override fun detener(folio: AttemptId) {
+        val t = synchronized(candado) {
             cortados[folio] = Unit
-            turno?.takeIf { it.folio == folio }?.let { parar(it) }
+            turno?.takeIf { it.folio == folio }
+        }
+        t?.let(::parar)
+    }
+
+    /** Sin esperar ni lanzar: sólo al dueño, y sólo la primera respuesta. A un folio que ya terminó no le hace nada. */
+    override fun dejar(folio: AttemptId, respuesta: RespuestaDelBanco) {
+        synchronized(candado) {
+            val t = turno?.takeIf { it.folio == folio && it.fase != Fase.CERRADO } ?: return
+            if (t.llegoBuzon.count > 0 && t.buzon.compareAndSet(null, respuesta)) t.llegoBuzon.countDown()
         }
     }
 
-    /** Bajo [candado]. */
+    override fun colgado(): Boolean = seColgo
+
+    override fun sesionDeChip(folio: AttemptId): Boolean = synchronized(candado) { folio in chipDe }
+
+    override suspend fun evidencia(folio: AttemptId, esperaMs: Long): EvidenciaCapturada? {
+        fun capturada() = synchronized(candado) { evidencias[folio] }
+        return capturada() ?: withTimeoutOrNull(esperaMs) { capturas.mapNotNull { capturada() }.first() }
+    }
+
+    override fun evidenciasSinTomar(): List<EvidenciaCapturada> = synchronized(candado) { evidencias.values.toList() }
+
+    override fun evidenciaGuardada(folio: AttemptId) {
+        synchronized(candado) { evidencias.remove(folio) }
+    }
+
+    /**
+     * TODA llamada a la PAX del hilo del lector pasa por aquí, con un plazo: si vence antes de que regrese, [colgar]. Nunca bajo
+     * [candado]; vencer y desarmar sí van bajo él, así que la que regresó a tiempo ya no puede vencer. Con el lector colgado lanza al
+     * regresar. También la consulta de la red ([intentar]): no es de la PAX, pero corre en este hilo y tampoco se espera para siempre.
+     */
+    private fun <T> nativa(t: Turno?, plazoMs: Long, llamada: () -> T): T {
+        val v = Vigia()
+        synchronized(candado) {
+            armar(v, t, plazoMs)
+            t?.vigia = v
+        }
+        val r = runCatching(llamada)
+        synchronized(candado) {
+            v.vez = null
+            v.tarea?.cancel(false)
+            if (seColgo) throw RegresoTarde()
+        }
+        return r.getOrThrow()
+    }
+
+    /** Bajo [candado]: desde ahora, [plazoMs]. Si ya estaba armado, el plazo anterior deja de contar. */
+    private fun armar(v: Vigia, t: Turno?, plazoMs: Long) {
+        val vez = Any()
+        v.tarea?.cancel(false)
+        v.vez = vez
+        v.tarea = vigias.schedule({ colgar(t) { v.vez === vez } }, plazoMs, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Una llamada (a la PAX, o la consulta de la red) no regresó en su plazo, o el hilo del lector lanzó algo que nadie previó.
+     * Sella al turno de esa llamada y al dueño, que puede ser otro (el folio se soltó, o ya cerró y se consultaba su ranura):
+     * quien espera en su `reservar` recibe `false`, y en su `leer`, `Colgada`, salvo que ya se haya entregado. La evidencia queda
+     * sin capturar. No llama a la PAX.
+     */
+    private fun colgar(t: Turno?, vencido: () -> Boolean = { true }) {
+        val sellados = synchronized(candado) {
+            if (!vencido()) return
+            seColgo = true
+            setOfNotNull(t, turno).onEach {
+                it.fase = Fase.CIERRE_PENDIENTE
+                val visto = avisoVigente.value
+                if (visto.esDeLaSesionDe(it.folio)) avisoVigente.compareAndSet(visto, AvisoDelLector.Nada)
+                folioSinChip.compareAndSet(it.folio, null)
+            }.also { libre.value++ }
+        }
+        sellados.forEach {
+            it.lista?.complete(false)
+            entregar(it, ResultadoDeLectura.Colgada(Cierre.SIN_ACREDITAR))
+        }
+    }
+
+    /** Bajo [candado]. Con el lector colgado no hace nada: la reserva queda cercada, para que nadie más use esta PAX. */
     private fun sinDueno() {
+        if (seColgo) return
+        turno?.let { folioSinChip.compareAndSet(it.folio, null) }
         turno = null
         libre.value++
     }
 
-    /** Bajo [candado]: marca al dueño, y ordena `stopPolling` sólo en `SONDEANDO` (sondeo, kernel o tags). */
+    /** Bajo [candado]: `leer` todavía no toma este turno. */
+    private fun Turno.sinLeer() = !leyo && (fase == Fase.APUNTADO || fase == Fase.DETENIDA)
+
+    /** Toda transición: sólo si la fase es una de [de]. */
+    private fun pasar(t: Turno, de: Set<Fase>, a: Fase): Boolean = synchronized(candado) {
+        (t.fase in de).also { if (it) t.fase = a }
+    }
+
+    /**
+     * Marca a [t] y encarga OTRA vez lo que paraba la fase de la primera orden: la anterior pudo caer antes de que el sondeo (o el
+     * teclado) arrancara y perderse. Se registra bajo el candado (el guion la ve y la espera) y corre fuera de él. Uno detenido antes
+     * de sondear no encarga ninguna. Desde `LEIDA` no hace nada, tampoco durante su cierre. Cerrando un intento que no llegó ahí sólo
+     * marca, y la decisión final de [correr] la respeta.
+     */
     private fun parar(t: Turno) {
-        t.detenido = true
-        if (t.fase == Fase.SONDEANDO) runCatching { pax.pararSondeo() }
+        val parada = synchronized(candado) {
+            when (t.fase) {
+                Fase.SONDEANDO -> t.parada = pax::pararSondeo
+                Fase.PIDE_NIP -> t.parada = pax::cancelarNip
+                else -> Unit
+            }
+            if (!pasar(t, ANTES_DE_LEIDA + Fase.DETENIDA, Fase.DETENIDA)) {
+                if (t.fase == Fase.CERRANDO && !t.entregado.get()) t.detenido = true
+                return
+            }
+            t.detenido = true
+            t.parada?.let { para -> FutureTask { para() }.also { t.encargadas += it } }
+        }
+        parada?.let(paradas::execute)
     }
 
     override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
         val t = synchronized(candado) {
-            turno?.takeIf { it.fase == Fase.APUNTADO }?.also { it.fase = Fase.PREPARANDO }
+            if (seColgo) return ResultadoDeLectura.Colgada(Cierre.SIN_ACREDITAR)
+            turno?.takeIf { it.sinLeer() }?.also {
+                it.leyo = true
+                pasar(it, setOf(Fase.APUNTADO), Fase.PREPARANDO) // uno ya detenido sigue `DETENIDA`: prepara, no sondea y se suelta
+            }
         }
         if (t == null) {
             ultimo.value = Hoja().apply { causa = Causa.SIN_FOLIO }.informe(null)
             return ResultadoDeLectura.Cancelada(Cierre.NO_SE_ABRIO)
         }
         return suspendCancellableCoroutine { c ->
-            // El motor deja de esperar (su reloj de lectura o el fin de su `fondo`): igual que detener ese folio.
-            c.invokeOnCancellation { synchronized(candado) { parar(t) } }
-            hilo.execute { c.resume(correr(t, operacion, importeCentavos, espera)) }
+            val sigue = synchronized(candado) {
+                if (!seColgo) t.continuacion = c
+                !seColgo
+            }
+            if (sigue) {
+                // El motor deja de esperar (su reloj de lectura o el fin de su `fondo`): igual que detener ese folio.
+                c.invokeOnCancellation { detener(t.folio) }
+                hilo.execute {
+                    try {
+                        correr(t, operacion, importeCentavos, espera)
+                    } catch (e: Throwable) {
+                        colgar(t) // la última guarda, para lo que nadie previó: `leer` sale `Colgada` en vez de esperar para siempre
+                    } finally {
+                        vaciarElBuzon(t)
+                    }
+                }
+            } else { // se colgó entre tomar el turno y aquí: [colgar] no vio a quién contestarle
+                c.resume(ResultadoDeLectura.Colgada(Cierre.SIN_ACREDITAR))
+            }
         }
+    }
+
+    /**
+     * Reanuda a quien espera en `leer`, una sola vez, y lo olvida. Nunca bajo [candado]: con un despachador directo, aquí mismo corre el
+     * motor.
+     */
+    private fun entregar(t: Turno, r: ResultadoDeLectura) {
+        if (t.entregado.compareAndSet(false, true)) t.continuacion.also { t.continuacion = null }?.resume(r)
+    }
+
+    /** El kernel se queda con el último oyente, que trae a [t]: la respuesta del banco no vive más que su guion, y [dejar] ya no guarda. */
+    private fun vaciarElBuzon(t: Turno) = synchronized(candado) {
+        t.llegoBuzon.countDown()
+        t.buzon.set(null)
     }
 
     /** Lo que se va sabiendo de un intento; sólo en el hilo del lector. Nunca guarda valores de tags. */
@@ -261,41 +807,106 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         var fallasDelCierre: List<String> = emptyList()
         var error: String? = null
 
-        fun informe(folio: AttemptId?) =
-            Informe(folio, causa, codigo, marca, entrada, resultado, cvm, importeDelKernel, tagsPresentes, cierre, fallasDelCierre, error)
+        /** Ganó la antena: desde ahí le toca su tope (N1). */
+        var antena = false
+
+        /** La antena pasó su tope: con `detener`, sale `Cancelada`. */
+        var tarde = false
+
+        /** Null si el chip terminó antes de `LEIDA`. */
+        var evidencia: EvidenciaDelChip? = null
+
+        fun informe(t: Turno?) = Informe(
+            t?.folio, causa, codigo, marca, entrada, resultado, cvm, importeDelKernel, tagsPresentes, cierre, fallasDelCierre,
+            error ?: t?.errorDelArranque, t?.tiempos, evidencia?.aTexto(),
+        )
     }
 
-    /** En el hilo del lector. Nunca lanza: pase lo que pase, el lector se cierra, el informe sale y el dueño se suelta. */
-    private fun correr(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura {
+    /**
+     * En el hilo del lector. Ninguna falla de la PAX sale de aquí: pase lo que pase, el lector se cierra, el dueño se suelta, el informe
+     * sale y `leer` regresa (la `Leida` de un chip ya se entregó en [leerElChip]; aquí sólo se cierra). Con el lector colgado sólo cierra
+     * lo que pueda: ni entrega, ni captura, ni informa, ni suelta al dueño.
+     */
+    private fun correr(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long) {
         val h = Hoja()
         val leida = try {
+            if (colgado()) throw RegresoTarde() // esperaba su turno detrás de la llamada que no regresó
             intentar(t, operacion, importeCentavos, espera, h)
         } catch (e: Throwable) {
             // También un `UnsatisfiedLinkError` de las librerías de PAX. Sólo la clase: el mensaje puede traer la tarjeta.
-            { c: Cierre -> ResultadoDeLectura.Cortada(SIN_CODIGO, c) }.also { h.causa = Causa.ERROR; h.error = e.javaClass.simpleName }
+            h.error = e.javaClass.simpleName
+            h.causa = if (pasoSuTope(t, espera, h)) Causa.VENCIDA else Causa.ERROR
+            fun sale(c: Cierre) = if (h.tarde) ResultadoDeLectura.Vencida(c) else ResultadoDeLectura.Cortada(SIN_CODIGO, c)
+            ::sale
         }
-        synchronized(candado) { t.fase = Fase.CERRANDO }
-        if (h.sondeo) cerrar(h)
-        return synchronized(candado) {
-            t.fase = Fase.CERRADO
+        // Desde aquí ya no se registra otra parada. Las que haya terminan ANTES de cerrar y de soltar al dueño: en vuelo, una le
+        // caería al sondeo del folio siguiente. Todas y no sólo la última: dos `detener` a la vez pueden registrarlas en un orden y
+        // encargarlas en el otro. Si una falló, el cierre vuelve a parar. Si una no regresa en su plazo, el lector se colgó, y las demás,
+        // formadas detrás de ella, ya no se esperan.
+        val encargadas = synchronized(candado) {
+            pasar(t, ANTES_DE_LEIDA + Fase.DETENIDA + Fase.LEIDA, Fase.CERRANDO)
+            t.encargadas.toList()
+        }
+        for (parada in encargadas) {
+            val falla = runCatching { parada.get(relojes.paradaMs, TimeUnit.MILLISECONDS) }.exceptionOrNull()
+            if (falla is TimeoutException) {
+                colgar(t)
+                break
+            }
+        }
+        if (h.sondeo) {
+            cerrar(t, h, conContacto = t.chipArmado)
+        } else if (t.chipArmado && !cerrarElContacto(t)) {
+            h.fallasDelCierre += ICC
+            h.cierre = Cierre.SIN_ACREDITAR
+        }
+        val resultado = synchronized(candado) {
+            if (seColgo) return
+            pasar(t, setOf(Fase.CERRANDO), Fase.CERRADO)
             // La decisión final va DESPUÉS del cierre y bajo el candado que suelta al dueño: un folio detenido nunca entrega una
             // lectura, aunque el kernel haya alcanzado a leer o el detener haya llegado mientras se cerraba. Y la marca manda sobre
             // toda salida anterior al sondeo (sin red, `preparar` fallida, cierre pendiente): `Cancelada`, no `Cortada`; el
             // informe conserva su código y su cierre.
-            val resultado = if (t.detenido && (h.causa == Causa.LEIDA || !h.sondeo)) {
+            val r = if (t.detenido && (h.causa == Causa.LEIDA || h.tarde || !h.sondeo)) {
                 h.causa = Causa.DETENIDA
                 ResultadoDeLectura.Cancelada(h.cierre)
             } else {
                 leida(h.cierre)
             }
             cierres[t.folio] = h.cierre // DP5: lo que `soltar` de ESTE folio contestará después
+            if (t.chip) evidencias[t.folio] = EvidenciaCapturada(t.folio, h.evidencia, h.cierre)
             // Se suelta ANTES de publicar: quien escucha `informes` puede correr aquí mismo, en este hilo y bajo este candado
             // (reentrante), y debe encontrar libre el lector, no a un dueño que ya terminó y cuyo resultado ya se decidió.
             if (turno === t) sinDueno() // el dueño se suelta con su cierre ya resuelto
-            ultimo.value = h.informe(t.folio)
-            resultado
+            ultimo.value = h.informe(t)
+            r
+        }
+        if (t.chip) capturas.value++ // fuera del candado: quien la espera puede correr aquí mismo
+        entregar(t, resultado)
+        alCerrar(t)
+    }
+
+    /**
+     * Lo último de un guion cuya ranura pudo quedar ocupada, ya entregado su resultado (la venta no espera a la ranura): con tarjeta,
+     * pide que la retiren; vacía, o si no se sabe, no queda aviso suyo ni de ranura. Con la lectura siguiente ya pedida no se consulta,
+     * como en [vigilarLaRanura]: lo de la sesión pasa a «retira», y el vigilante lo resuelve cuando esa lectura se cierre.
+     */
+    private fun alCerrar(t: Turno) {
+        if (!t.chip && !t.chipArmado && !t.ranuraConTarjeta) return
+        val visto = avisoVigente.value
+        val deLaSesion = visto.esDeLaSesionDe(t.folio)
+        // ponytail: si ganó la antena y ya lee una venta sin chip, la tarjeta olvidada se avisa hasta la próxima reserva con chip.
+        val otraLectura = synchronized(candado) { turno?.leyo == true }
+        val ocupada = if (otraLectura) deLaSesion else runCatching { consultarLaRanura(t) }.getOrDefault(false)
+        when {
+            ocupada -> avisarRanuraOcupada(AvisoDelLector.RetiraLaTarjeta(t.folio))
+            !otraLectura && (deLaSesion || visto.esDeRanura()) -> avisoVigente.compareAndSet(visto, AvisoDelLector.Nada)
         }
     }
+
+    /** El tope de la antena (N1): lo que termina después de su espera, bien, mal o lanzando, sale `Vencida`. Al chip no le toca. */
+    private fun pasoSuTope(t: Turno, espera: Long, h: Hoja): Boolean =
+        (h.antena && ahoraMs() - t.inicioDelSondeo > espera).also { h.tarde = it }
 
     /** Lo que sale del intento, todavía sin el cierre de su folio: se le pone en [correr], ya cerrado el lector. */
     private fun intentar(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long, h: Hoja): (Cierre) -> ResultadoDeLectura {
@@ -307,44 +918,56 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
         if (espera <= 0L) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
         // El cierre que falló en el intento anterior se reintenta antes de preparar; si vuelve a fallar, no se prepara ni se sondea.
         if (cierrePendiente) {
-            cerrar(h)
+            cerrar(t, h, conContacto = false) // lo que ESTA reserva armó sigue armado
             if (h.cierre == Cierre.SIN_ACREDITAR) return sale(Causa.CIERRE_PENDIENTE) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         }
-        val preparado = pax.preparar(importeCentavos)
+        val preparado = nativa(t, relojes.tramoDelKernelMs) { pax.preparar(importeCentavos) }
         if (preparado != RetCode.EMV_OK) {
             h.codigo = preparado
             return sale(Causa.PREPARACION) { ResultadoDeLectura.Cortada(preparado, it) }
         }
         // Otra vez justo antes de sondear: el motor la miró antes de la sesión, que puede tardar.
-        if (!red.hayRed()) return sale(Causa.SIN_RED) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
-        val sondea = synchronized(candado) {
-            if (!t.detenido) t.fase = Fase.SONDEANDO
-            !t.detenido
-        }
-        if (!sondea) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
+        if (!nativa(t, relojes.tramoDelKernelMs) { red.hayRed() }) return sale(Causa.SIN_RED) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
+        if (!pasar(t, setOf(Fase.PREPARANDO), Fase.SONDEANDO)) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
         h.sondeo = true
-        val sondeo = pax.sondear(espera)
+        synchronized(candado) { t.inicioDelSondeo = ahoraMs() }
+        val plazo = espera + relojes.vigiaDelSondeoExtraMs
+        val gano = if (t.chipArmado) {
+            nativa(t, plazo) { pax.sondearAmbos(espera) }
+        } else {
+            when (nativa(t, plazo) { pax.sondear(espera) }) {
+                Sondeo.TARJETA -> Gano.ANTENA
+                Sondeo.VENCIO -> Gano.VENCIO
+                Sondeo.PARADO -> Gano.PARADO
+                Sondeo.OTRO -> Gano.OTRO
+            }
+        }
         // Un detener que llegó mientras sondeaba (aunque su stopPolling se haya perdido en la frontera) manda: no se llama al
         // kernel. Uno que llegue después de esta revisión lo deja correr, y lo frena la decisión final de `correr`.
         if (synchronized(candado) { t.detenido }) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
-        when (sondeo) {
-            Sondeo.TARJETA -> Unit
-            Sondeo.VENCIO -> return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
-            Sondeo.PARADO, Sondeo.OTRO -> return sale(Causa.SONDEO) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
+        when (gano) {
+            Gano.ANTENA -> h.antena = true
+            Gano.CHIP -> return leerElChip(t, h)
+            Gano.VENCIO -> return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
+            Gano.PARADO, Gano.OTRO -> return sale(Causa.SONDEO) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         }
-        val k = pax.leerConElKernel()
+        val k = nativa(t, relojes.tramoDelKernelMs) { pax.leerConElKernel() }
         h.codigo = k.codigo
         // Con código ≠ 0, `ClssProcess` regresa antes de crear el kernel de ESTA tarjeta y `getTlv` le preguntaría al de la
         // anterior (`ClssProcess.java:115-119`, `:206-211`): no se leen tags. Toda venta medida trae 0 (`Perfiles.kt`).
-        if (k.codigo != RetCode.EMV_OK) return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it) }
+        if (k.codigo != RetCode.EMV_OK) {
+            if (pasoSuTope(t, espera, h)) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
+            return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it) }
+        }
         h.marca = marcaDe(k.tipo)
-        h.entrada = Entrada.SIN_CONTACTO // sólo se sondea el lector sin contacto
+        h.entrada = Entrada.SIN_CONTACTO // ganó la antena
         h.resultado = resultadoDe(k.resultado)
         h.cvm = cvmDe(k.cvm)
-        val tags = leerTags(pax)
+        val tags = leerTags { tag -> nativa(t, relojes.tramoDelKernelMs) { pax.tag(tag) } }
         // Una copia: `tags.keys` es una vista que retiene el mapa con los valores (la banda y el criptograma) en el informe.
         h.tagsPresentes = tags.keys.toSet()
         h.importeDelKernel = tags[0x9F02]?.toLongOrNull()
+        if (pasoSuTope(t, espera, h)) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
         if (0x57 !in tags) return sale(Causa.SIN_BANDA) { ResultadoDeLectura.Cortada(k.codigo, it) }
         val lectura = Lectura(h.marca, h.entrada!!, h.resultado!!, k.codigo, h.cvm!!, tags)
         return sale(Causa.LEIDA) { ResultadoDeLectura.Leida(lectura, it) }
@@ -352,16 +975,180 @@ internal class LectorPax(private val pax: Pax, private val red: Red) : LectorDeT
 
     /**
      * Cada paso con su resultado; se acredita sólo si todos salieron bien (no se copia el `cerrarLectores()` del laboratorio
-     * viejo, que se tragaba los errores). Sólo se sondea el lector sin contacto: chip y banda nunca se abren. Uno que falla
-     * queda pendiente para el siguiente intento.
+     * viejo, que se tragaba los errores). La banda nunca se abre, y la ranura sólo se cierra [conContacto]. Uno que falla queda
+     * pendiente para el siguiente intento; el de la ranura, aparte ([contactoPendiente]).
      */
-    private fun cerrar(h: Hoja) {
+    private fun cerrar(t: Turno, h: Hoja, conContacto: Boolean) {
         h.fallasDelCierre = listOfNotNull(
-            "stopPolling".takeIf { runCatching { pax.pararSondeo() }.isFailure },
-            "picc.close".takeIf { runCatching { pax.cerrarPicc() }.isFailure },
+            "stopPolling".takeIf { runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.pararSondeo() } }.isFailure },
+            ICC.takeIf { conContacto && !cerrarElContacto(t) },
+            "picc.close".takeIf { runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.cerrarPicc() } }.isFailure },
         )
         h.cierre = if (h.fallasDelCierre.isEmpty()) Cierre.ACREDITADO else Cierre.SIN_ACREDITAR
-        cierrePendiente = h.fallasDelCierre.isNotEmpty()
+        cierrePendiente = (h.fallasDelCierre - ICC).isNotEmpty()
+    }
+
+    /**
+     * El chip ganó el sondeo. El kernel lee y pide el NIP en el teclado seguro ([OyenteDelGuion]); si la tarjeta pide al banco, la
+     * `Leida` se entrega AQUÍ, sin cerrar la ranura, y sigue [terminarElChip]. Toda otra salida cierra antes de entregar.
+     */
+    private fun leerElChip(t: Turno, h: Hoja): (Cierre) -> ResultadoDeLectura {
+        fun sale(causa: Causa, r: (Cierre) -> ResultadoDeLectura) = r.also { h.causa = causa }
+        val gano = synchronized(candado) {
+            pasar(t, setOf(Fase.SONDEANDO), Fase.LEYENDO).also {
+                if (it) {
+                    t.chip = true
+                    chipDe[t.folio] = Unit
+                }
+            }
+        }
+        if (!gano) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
+        // No pisa a nadie: la reserva vio la ranura vacía (quitó lo de ranura) y cada guion quita lo suyo al cerrar.
+        avisoVigente.value = AvisoDelLector.NoRetiresLaTarjeta(t.folio)
+        val (k, leido) = try {
+            nativa(t, relojes.tramoDelKernelMs) { pax.leerChip(OyenteDelGuion(t)) to ahoraMs() } // la hora, antes de avisar nada
+        } finally { // también si lanza: el teclado ya no está
+            if (avisoVigente.value.esDeLaSesionDe(t.folio)) avisoVigente.value = AvisoDelLector.NoRetiresLaTarjeta(t.folio)
+        }
+        h.codigo = k.codigo
+        val (detenida, cancelado, nipAgotado) = synchronized(candado) { Triple(t.fase == Fase.DETENIDA, t.cancelado, t.nipAgotado) }
+        if (nipAgotado) return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it, CausaDelChip.NIP_INCORRECTO) }
+        if (detenida) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
+        if (cancelado || k.codigo == RetCode.EMV_USER_CANCEL) return sale(Causa.KERNEL, ResultadoDeLectura::Cancelada)
+        if (k.codigo != RetCode.EMV_OK || k.resultado != TransResultEnum.RESULT_REQ_ONLINE) {
+            val causa = when (k.codigo) {
+                RetCode.EMV_TIME_OUT -> CausaDelChip.NIP_NO_TECLEADO
+                RetCode.ICC_CMD_ERR -> CausaDelChip.TARJETA_RETIRADA
+                else -> causaPorElNip(t)
+            }
+            return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it, causa) }
+        }
+        val crudos = TAGS_DEL_CHIP.associateWith { tag -> tagDelChip(t, tag) }
+        val tags = enHex(crudos)
+        h.marca = marcaPorAid(crudos[0x84])
+        h.entrada = Entrada.CHIP
+        h.resultado = resultadoDe(k.resultado)
+        h.cvm = cvmDelChip(crudos[0x9F34])
+        h.tagsPresentes = tags.keys.toSet() // una copia, como en la antena
+        h.importeDelKernel = tags[0x9F02]?.toLongOrNull()
+        val lectura = Lectura(h.marca, h.entrada!!, h.resultado!!, k.codigo, h.cvm!!, tags)
+        if (!pasar(t, setOf(Fase.LEYENDO, Fase.PIDE_NIP), Fase.LEIDA)) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
+        entregar(t, ResultadoDeLectura.Leida(lectura, Cierre.SIN_ACREDITAR))
+        h.evidencia = terminarElChip(t, h, leido)
+        return sale(Causa.LEIDA) { ResultadoDeLectura.Leida(lectura, it) } // ya se entregó: ésta no sale
+    }
+
+    /**
+     * Desde `LEIDA`: espera el buzón sin dejar de mirar la ranura y, con la respuesta del banco, corre la segunda generación. Sólo si la
+     * tarjeta nunca dejó de estar: cada consulta cuenta cuando REGRESA, y entre dos que la vieron adentro no pasan más de
+     * [RelojesDelLector.ventanaDeContinuidadMs], desde que regresó `leerChip` ([leido]) hasta que empieza `EMVCompleteTrans`. En cuanto
+     * una falla, ya no hay segunda generación aunque la tarjeta vuelva; tampoco si el lector se colgó. Nunca lanza, y nada de esto
+     * cambia la `Leida` ya entregada.
+     */
+    private fun terminarElChip(t: Turno, h: Hoja, leido: Long): EvidenciaDelChip {
+        var ultimoPositivo = leido
+        var falta: RegresoDelChip? = null // por qué ya no puede correr; una vez puesta no se vuelve a consultar
+        fun sigueAdentro(): Boolean {
+            val ocupada = runCatching { consultarLaRanura(t) }.getOrNull()
+            val ahora = ahoraMs()
+            val hueco = ahora - ultimoPositivo
+            t.tiempos = t.tiempos?.let { it.copy(consultas = it.consultas + 1, huecoMaximoMs = maxOf(it.huecoMaximoMs ?: 0, hueco)) }
+            falta = when {
+                ocupada == false -> RegresoDelChip.Retirada
+                ocupada == null || hueco > relojes.ventanaDeContinuidadMs -> RegresoDelChip.SinAcreditar
+                else -> null
+            }
+            ultimoPositivo = ahora
+            return falta == null
+        }
+
+        // El plazo del buzón va con el reloj de `await`; la continuidad, con el del lector.
+        val limite = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(relojes.buzonMs)
+        fun queda() = limite - System.nanoTime()
+        while (t.llegoBuzon.count > 0 && queda() > 0) {
+            val pausa = when {
+                falta == null && sigueAdentro() -> TimeUnit.MILLISECONDS.toNanos(relojes.consultaDeRanuraMs)
+                colgado() -> break // esa consulta regresó tarde: el banco ya no se espera
+                else -> Long.MAX_VALUE
+            }
+            t.llegoBuzon.await(minOf(pausa, queda()), TimeUnit.NANOSECONDS)
+        }
+        val respuesta = t.buzon.get() ?: return EvidenciaDelChip(EntregaAlChip.SIN_RESPUESTA, RegresoDelChip.OmitidoPorPlazo)
+        val forma = respuesta.entrega()
+        falta?.let { return EvidenciaDelChip(forma, it) } // sin ninguna carga: lo entregado es la forma del sobre
+
+        var cargas: Cargas? = null
+        var llamada = false
+        val regreso = try {
+            val rsp = issuerRspDe(respuesta, forma)
+            val t0 = ahoraMs()
+            cargas = nativa(t, relojes.tramoDelKernelMs) { pax.cargarRespuesta(rsp) }
+            t.tiempos = t.tiempos?.copy(cargasMs = ahoraMs() - t0)
+            val c = nativa(t, relojes.tramoDelKernelMs) {
+                pax.segundaGeneracion(rsp) {
+                    val antes = ultimoPositivo
+                    llamada = sigueAdentro()
+                    if (llamada) t.tiempos = t.tiempos?.copy(hastaLaSegundaMs = ultimoPositivo - antes)
+                    llamada
+                }
+            }
+            if (c == null) falta ?: RegresoDelChip.NoSeLlamo else regresoDe(c)
+        } catch (e: Throwable) {
+            h.error = e.javaClass.simpleName // sólo la clase, como en [correr]
+            // Si lanzó ya dentro de la llamada no se sabe si corrió: no se dice que no.
+            if (llamada) RegresoDelChip.SinAcreditar else RegresoDelChip.NoSeLlamo
+        }
+        return EvidenciaDelChip(entregaEfectiva(respuesta, forma, cargas), regreso)
+    }
+
+    private fun tagDelChip(t: Turno, tag: Int): ByteArray? = nativa(t, relojes.tramoDelKernelMs) { pax.tagDelChip(tag) }
+
+    /** Lo que dice la tarjeta del NIP cuando el kernel regresó un código que no lo dice; si no se puede leer, null. */
+    private fun causaPorElNip(t: Turno): CausaDelChip? =
+        when (runCatching { veredictoDelNip(tagDelChip(t, 0x9F34), tagDelChip(t, 0x95)) }.getOrNull()) {
+            VeredictoDelNip.NO_TECLEADO -> CausaDelChip.NIP_NO_TECLEADO
+            VeredictoDelNip.FALLIDO -> CausaDelChip.NIP_INCORRECTO
+            else -> null
+        }
+
+    /**
+     * Lo que el kernel de contacto pregunta a media lectura. Nunca salta el NIP ni mira `pinData`: fuera de línea contesta `EMV_OK` para
+     * que se teclee en el teclado seguro de la terminal, a lo más [RelojesDelLector.avisosDeNip] veces. En línea no se puede, y en una
+     * venta detenida ya no se pide: `EMV_USER_CANCEL`, igual que si algo falla aquí, porque el kernel espera este regreso para seguir. Cada
+     * aviso le da al kernel [RelojesDelLector.nipMs] desde ahí: un NIP que se vuelve a teclear nunca se corta.
+     */
+    private inner class OyenteDelGuion(private val t: Turno) : IEmvTransProcessListener {
+        override fun onWaitAppSelect(isFirstSelect: Boolean, candList: MutableList<CandidateAID>?): Int = 0 // la primera
+
+        override fun showConfirmCard(): Int = RetCode.EMV_OK
+
+        override fun onCardHolderPwd(bOnlinePin: Boolean, leftTimes: Int, pinData: ByteArray?): Int =
+            runCatching { synchronized(candado) { contestar(bOnlinePin) } }.getOrElse {
+                synchronized(candado) { t.cancelado = true } // aunque el kernel ignore esta respuesta, no sale ninguna `Leida`
+                RetCode.EMV_USER_CANCEL
+            }
+
+        /** Bajo [candado]: o el NIP se pide primero, y un `detener` cierra su teclado, o el `detener` gana y ya no se pide. */
+        private fun contestar(enLinea: Boolean): Int {
+            val sePuede = !enLinea && (t.fase == Fase.LEYENDO || t.fase == Fase.PIDE_NIP)
+            if (!sePuede || t.avisos >= relojes.avisosDeNip) {
+                t.cancelado = true
+                if (sePuede) t.nipAgotado = true
+                return RetCode.EMV_USER_CANCEL
+            }
+            t.avisos++
+            t.fase = Fase.PIDE_NIP
+            t.vigia?.takeIf { it.vez != null }?.let { armar(it, t, relojes.nipMs) } // uno desarmado ya no tiene quien lo desarme
+            avisoVigente.value = AvisoDelLector.PideNip(t.folio, t.avisos)
+            return RetCode.EMV_OK
+        }
+    }
+
+    private companion object {
+        const val ICC = "icc.close"
+
+        /** Las fases en las que [detener] todavía gana. */
+        val ANTES_DE_LEIDA = setOf(Fase.APUNTADO, Fase.PREPARANDO, Fase.SONDEANDO, Fase.LEYENDO, Fase.PIDE_NIP)
     }
 }
 
@@ -381,9 +1168,20 @@ internal val TAGS: List<Int> = listOf(
     0x9F03, 0x9F35, 0x5F34, 0x9F10, 0x84, 0x9F09, 0x9F1A, 0x95, 0x9F6E, 0x50, 0x9F71, 0x9F67,
 )
 
+/**
+ * Los de un chip: los 21 del mensaje sin el 9F1E (sale de la identidad), más la banda 57, el país 5F28 y el AID 4F. La marca sale sólo
+ * del 84.
+ */
+internal val TAGS_DEL_CHIP: List<Int> = listOf(
+    0x9F27, 0x9F26, 0x9F37, 0x9F36, 0x9C, 0x82, 0x9F33, 0x9F34, 0x9A, 0x5F2A, 0x9F02, 0x9F03, 0x9F35, 0x5F34, 0x9F10, 0x84, 0x9F09,
+    0x9F1A, 0x95, 0x50, 0x57, 0x5F28, 0x4F,
+)
+
 /** Crudos: sólo los que el kernel devolvió con algo, en hex mayúsculas (el formato de la admisión y del armado). */
-internal fun leerTags(pax: Pax): Map<Int, String> = TAGS.mapNotNull { tag ->
-    pax.tag(tag)?.takeIf { it.isNotEmpty() }?.let { valor -> tag to valor.joinToString("") { "%02X".format(it) } }
+internal fun leerTags(leer: (Int) -> ByteArray?): Map<Int, String> = enHex(TAGS.associateWith(leer))
+
+private fun enHex(crudos: Map<Int, ByteArray?>): Map<Int, String> = crudos.mapNotNull { (tag, bytes) ->
+    bytes?.takeIf { it.isNotEmpty() }?.let { valor -> tag to valor.joinToString("") { "%02X".format(it) } }
 }.toMap()
 
 internal fun marcaDe(tipo: Int?): Marca? = when (tipo) {
@@ -406,4 +1204,12 @@ internal fun cvmDe(c: CvmResultEnum?): Cvm = when (c) {
     CvmResultEnum.CVM_SIG -> Cvm.FIRMA
     CvmResultEnum.CVM_OFFLINE_PIN, CvmResultEnum.CVM_ONLINE_PIN, CvmResultEnum.CVM_ONLINE_PIN_SIG -> Cvm.PIN
     null -> Cvm.OTRO
+}
+
+/** El CVM de un chip, por el método que dejó en su 9F34 (EMV Book 3, anexo C3). */
+private fun cvmDelChip(cvm: ByteArray?): Cvm = when (metodoDelNip(cvm)) {
+    in 0x01..0x05 -> Cvm.PIN
+    0x1E -> Cvm.FIRMA
+    0x1F -> Cvm.SIN_CVM
+    else -> Cvm.OTRO
 }

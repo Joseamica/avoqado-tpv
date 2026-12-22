@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv
 
 import android.app.Activity
+import android.content.IntentFilter
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
@@ -11,7 +12,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.avoqado.motorlab.AppDelLaboratorio
+import com.avoqado.motorlab.DisparadorDelLaboratorio
 import com.avoqado.motorlab.Laboratorio
 import com.avoqado.motorlab.ModoDeCierre
 import com.avoqado.motorlab.ModoDeSondeo
@@ -43,6 +46,8 @@ class MainActivity : Activity() {
 
     private lateinit var cabeza: TextView
     private lateinit var lecturaSeca: Button
+    private lateinit var lecturaSecaConChip: Button
+    private lateinit var disparador: DisparadorDelLaboratorio
     private lateinit var resultado: TextView
     private lateinit var medicion: TextView
     private lateinit var avisoDeNip: TextView
@@ -54,6 +59,8 @@ class MainActivity : Activity() {
         app = application as AppDelLaboratorio
         lab = app.laboratorio
         pantalla = ++pantallas
+        disparador = DisparadorDelLaboratorio(lab::orden)
+        ContextCompat.registerReceiver(this, disparador, IntentFilter(DisparadorDelLaboratorio.ACCION), ContextCompat.RECEIVER_EXPORTED)
         cabeza = TextView(this)
         lecturaSeca = boton("Lectura seca de \$25.50") { lab.orden(Orden.LecturaSeca) }
         resultado = TextView(this)
@@ -86,6 +93,8 @@ class MainActivity : Activity() {
             }
         }
         val medir = boton("Medir chip (sin dinero)") { app.medidor.medir(sondeoElegido, cierreElegido, esperaElegida) }
+        // El mismo cierre y la misma espera de la medición, pero por el camino del lector del motor. Su texto sale arriba, con el de la otra.
+        lecturaSecaConChip = boton("Lectura seca con chip (sin dinero)") { lab.orden(Orden.LecturaSecaConChip(cierreElegido, esperaElegida)) }
         val cancelarMedicion = boton("Cancelar medición") { app.medidor.cancelar() }
         // En grande, sólo mientras el kernel captura el NIP fuera de línea en el teclado seguro (la app no ve los dígitos).
         avisoDeNip = TextView(this).apply {
@@ -121,8 +130,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
             listOf(
-                cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, espera, medir, cancelarMedicion, avisoDeNip, medicion,
-                serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios,
+                cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, espera, medir, cancelarMedicion, lecturaSecaConChip, avisoDeNip,
+                medicion, serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios,
             ).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(columna) })
@@ -132,16 +141,17 @@ class MainActivity : Activity() {
     /**
      * Pinta en cada cambio del carril o de los folios y en cada latido (cada segundo) mientras se ve; al dejar de verse se
      * suelta, y el latido con él. La fila del motor puede cambiar sin evento (un reverso tras «por confirmar»): al verse y en
-     * cada latido el laboratorio la relee. La cabeza lee la red al pintar, así que el latido la mantiene al día aunque el carril
-     * no publique. `pintar()` no toca los campos de la identidad ni el importe: repintar no borra lo que se teclea. Es sólo la
-     * vista: no toca el carril ni retrasa ninguna orden. El latido revisa cada segundo, pero sólo escribe el texto que cambió.
+     * cada latido el laboratorio la relee. La cabeza escribe la última red que contestó Android (la pregunta la app, fuera de
+     * este hilo), así que el latido la mantiene al día aunque el carril no publique. `pintar()` no toca los campos de la identidad
+     * ni el importe: repintar no borra lo que se teclea. Es sólo la vista: no toca el carril ni retrasa ninguna orden. El latido
+     * revisa cada segundo, pero sólo escribe el texto que cambió.
      */
     override fun onStart() {
         super.onStart()
         lab.releer()
         pintor = CoroutineScope(Dispatchers.Default).launch {
             val latido = flow { while (true) { delay(1_000); lab.releer(); emit(Unit) } }
-            momentosDePintar(lab.situacion, merge(lab.folios, app.medidor.texto, app.medidor.avisoDeNip), latido)
+            momentosDePintar(lab.situacion, merge(lab.folios, app.medidor.texto, app.medidor.avisoDeNip, app.lector.aviso, app.lector.soloAntena), latido)
                 .collect { runOnUiThread { if (!isDestroyed) pintar() } }
         }
     }
@@ -150,6 +160,11 @@ class MainActivity : Activity() {
         pintor?.cancel()
         pintor = null
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(disparador)
+        super.onDestroy()
     }
 
     /** El estado VIGENTE del carril, leído aquí: este hilo es el carril (Codex r3 #2). */
@@ -163,6 +178,7 @@ class MainActivity : Activity() {
         medicion.ponSiCambia(app.medidor.texto.value)
         cobrar.isEnabled = porQueNoCobra(s) == null
         lecturaSeca.isEnabled = s.trabajo == null
+        lecturaSecaConChip.isEnabled = s.trabajo == null
         folios.ponSiCambia(lab.folios.value)
     }
 

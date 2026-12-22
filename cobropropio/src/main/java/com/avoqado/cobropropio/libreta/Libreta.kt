@@ -16,6 +16,7 @@ import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -792,6 +793,8 @@ public class Libreta private constructor(
         check(previa.contadorUsado == null || previa.contadorUsado == n.contadorUsado) { "contadorUsado se fija una vez" }
         check(previa.huellaLectura == null || previa.huellaLectura == n.huellaLectura) { "huellaLectura se fija una vez" }
         check(previa.entrada == null || previa.entrada == n.entrada) { "entrada se fija una vez" }
+        // Igualdad a secas: el plazo ya se sabe al anotar, así que tampoco pasa de vacío (de contado) a uno.
+        check(previa.meses == n.meses) { "meses se fija al anotar" }
         check(dao.actualizar(n) == 1) { "la fila no existe" }
         return n
     }
@@ -822,6 +825,7 @@ public class Libreta private constructor(
             require(op == null || op in 1..OPERACION_MAXIMA) { "operación fuera de forma" }
         }
         require(i.contadorUsado == null || i.contadorUsado in 1L..CONTADOR_MAXIMO) { "contador fuera de rango" }
+        require(i.meses == null || (i.operacion == Operacion.VENTA && i.meses in SolicitudDeVenta.PLAZOS)) { "meses fuera de la lista" }
         // r2 familia C: un importe parcial es menor que el pedido y mayor que cero; nunca se guarda un número sin cotejar.
         require(i.parcialImporteCentavos == null || i.parcialImporteCentavos in 1 until i.importeCentavos) { "parcialImporteCentavos fuera de rango" }
         // Codex r4 #2, las dos reglas de dinero: el aviso «REVERSADA» al SERVIDOR exige el reverso confirmado, y «Aprobado» exige

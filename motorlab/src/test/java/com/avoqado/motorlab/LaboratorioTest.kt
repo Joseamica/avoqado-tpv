@@ -300,6 +300,17 @@ class LaboratorioTest {
         assertTrue(lab.situacion.value.avisos.any { "no se acepta «Cobrar»: hay un cobro en curso" in it })
     }
 
+    @Test fun `msi20 el plazo elegido llega a la solicitud`() {
+        armado()
+        val plazos = Collections.synchronizedList(mutableListOf<Int?>())
+        motor.alCobrar = { s -> plazos += s.meses; emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.SIN_RED, null)) }
+        lab.orden(Orden.Cobrar(2_537, 3))
+        carrilVacio()
+        esperar { it.trabajo == null }
+        cobrarYEsperar() // sin plazo
+        assertEquals(listOf(3, null), plazos)
+    }
+
     /**
      * Se arma con la identidad aceptada en SIN_IDENTIDAD; guardar otra mientras se arma o ya armado sólo guarda; no se cobra hasta
      * ARMADO, y el rechazo dice por qué. La barrera va al EMPEZAR `recuperar()`: el motor ya existe y sigue ARMANDO (A).

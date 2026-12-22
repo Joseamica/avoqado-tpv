@@ -386,7 +386,7 @@ internal class LectorDeChipDePrueba : LectorDeTarjeta {
     private val toques = AtomicInteger()
     private val conChip = ConcurrentHashMap.newKeySet<AttemptId>()
 
-    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean {
+    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean): Boolean {
         if (chip) conChip += folio
         return true
     }

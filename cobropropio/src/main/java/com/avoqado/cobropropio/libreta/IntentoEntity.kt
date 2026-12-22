@@ -69,7 +69,7 @@ public data class IntentoEntity(
     val horaObservadaIso: String? = null,
     val estadoEnServidor: EstadoDelReversoEnServidor? = null,
     val origenDeLaAprobacion: OrigenDeLaAprobacion? = null,
-    // ponytail: sin escritor desde el bloque S; se quita con la siguiente migración del esquema
+    // ponytail: sin escritor desde el bloque S; se quita el día que una migración rehaga la tabla
     val vinculoAcreditadoPorPermiso: Boolean = false,
     /** Hora de pared del último reclamo del reverso: la hora observada del aviso `PUDO_ENTRAR` tras un apagón. */
     val reclamadoEnIso: String? = null,
@@ -86,7 +86,7 @@ public data class IntentoEntity(
     /** La aprobación recibida DESPUÉS del arbitraje: sólo se guarda (la fase 3 la muestra para conciliar). */
     val evidenciaTardiaOperacion: Long? = null,
     val evidenciaTardiaAutorizacion: String? = null,
-    // ponytail: sin escritor desde el bloque S; se quita con la siguiente migración del esquema
+    // ponytail: sin escritor desde el bloque S; se quita el día que una migración rehaga la tabla
     val paymentId: String? = null,
     /** En una cancelación, el `attemptId` de la venta original. */
     val operacionOriginal: String? = null,
@@ -135,6 +135,9 @@ public data class IntentoEntity(
     val entrada: Entrada? = null,
     /** Cómo cerró el chip: el texto de `EvidenciaDelChip.aTexto()`, sólo hechos, sin datos de la tarjeta ni del banco. */
     val cierreDelChip: String? = null,
+    // Bloque 3 (libreta v4, Room 51). Nula en toda fila de antes.
+    /** El plazo a meses sin intereses de la venta, congelado al anotar; `null` = de contado. */
+    val meses: Int? = null,
 ) {
     /** El mismo formato que `Identidad.ambito()`. */
     public fun ambito(): String = "$posId|$serieBlumon|$ambiente"

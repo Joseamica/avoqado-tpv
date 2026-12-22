@@ -32,10 +32,12 @@ internal class CuerpoDeBlumon private constructor(private val json: JsonObject) 
 
     /**
      * El cuerpo exacto de la venta (misma referencia, misma banda cifrada, mismo KSN) + motivo + `sendReverse`, con el
-     * importe en texto, como `ReverseApiRequest.amount: String` del SDK de Blumon (piloto, `BlumonPilot.kt:153-161`).
+     * importe en texto, como `ReverseApiRequest.amount: String` del SDK de Blumon (piloto, `BlumonPilot.kt:153-161`), y sin el plazo a
+     * meses: el reverso de ese SDK no lo lleva.
      */
     fun conMotivoDeReverso(): CuerpoDeBlumon = CuerpoDeBlumon(
         json.deepCopy().apply {
+            remove("promotion")
             addProperty("reverseReason", MOTIVO_DEL_REVERSO)
             addProperty("amount", get("amount").asBigDecimal.setScale(2).toPlainString())
             addProperty("sendReverse", true)
@@ -68,16 +70,22 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
      */
     fun necesitaDukpt(lectura: Lectura): Boolean = lectura.kernel != Marca.AMEX
 
-    fun venta(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = true)
+    /** [meses]: el plazo sin intereses, en `promotion`; `null` = de contado, sin el campo. Sin valor por omisión: quien lo olvide no compila. */
+    fun venta(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, meses: Int?): CuerpoDeBlumon =
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = true, meses = meses)
 
-    /** La cancelación lleva el mismo cuerpo, sin el `plainData` de Amex; la operación va en la ruta (`retail/present/cancel/{op}`). */
+    /**
+     * La cancelación lleva el mismo cuerpo, sin el `plainData` de Amex ni plazo a meses; la operación va en la ruta
+     * (`retail/present/cancel/{op}`).
+     */
     fun cancelacion(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = false)
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = false, meses = null)
 
     fun reverso(cuerpoDeLaVenta: CuerpoDeBlumon): CuerpoDeBlumon = cuerpoDeLaVenta.conMotivoDeReverso()
 
-    private fun cuerpo(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, esVenta: Boolean): CuerpoDeBlumon {
+    private fun cuerpo(
+        id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, esVenta: Boolean, meses: Int?,
+    ): CuerpoDeBlumon {
         val marca = requireNotNull(lectura.kernel) { "lectura sin marca del kernel" }
         require(importeCentavos > 0) { "importe inválido" }
         require((dukpt != null) == necesitaDukpt(lectura)) { "material DUKPT que no corresponde a la marca" }
@@ -119,6 +127,16 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
                 addProperty("currency", "484")
                 addProperty("entryMode", if (chip) "chip" else "contactless")
                 addProperty("authentication", if (chip) "pin" else "signature")
+                if (meses != null) {
+                    add(
+                        "promotion",
+                        JsonObject().apply {
+                            addProperty("firstPayment", 0)
+                            addProperty("month", meses)
+                            addProperty("planType", "no_interest")
+                        },
+                    )
+                }
                 add(
                     "presentCardData",
                     JsonObject().apply {

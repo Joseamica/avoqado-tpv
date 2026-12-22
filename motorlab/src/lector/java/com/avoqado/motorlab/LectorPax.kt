@@ -96,6 +96,9 @@ internal interface Pax {
     /** `polling(ICC_PICC, esperaMs)`: un solo sondeo de la ranura y la antena. */
     fun sondearAmbos(esperaMs: Long): Gano = error("sin chip")
 
+    /** `polling(ICC, esperaMs)`: un solo sondeo, sólo de la ranura; la antena ni se prende. */
+    fun sondearRanura(esperaMs: Long): Gano = error("sin chip")
+
     /** `setIDevice`, el oyente y `startTransProcess(false)`: hasta la primera generación (pedir en línea). */
     fun leerChip(oyente: IEmvTransProcessListener): Kernel = error("sin chip")
 
@@ -216,7 +219,7 @@ internal sealed interface AvisoDelLector {
     data class MeteOtraVez(val folio: AttemptId) : AvisoDelLector
     data class RetiraLaTarjeta(val folio: AttemptId) : AvisoDelLector
 
-    /** La tarjeta que ya estaba en la ranura al reservar no es de esta venta, que va sólo por antena. */
+    /** La tarjeta que ya estaba en la ranura al reservar no es de esta venta, que va sólo por antena; a meses, ni empieza. */
     data class RetiraLaAnterior(val folio: AttemptId) : AvisoDelLector
 }
 
@@ -250,6 +253,9 @@ private fun AvisoDelLector.esDeLaSesionDe(folio: AttemptId) =
  *
  * La tarjeta que ya está en la ranura al reservar es de esta venta sólo si la ranura se vio vacía después de la última que empezó a leer
  * ([vistaVacia]). Si no, es una olvidada: se pide retirarla, y esta venta va sólo por antena.
+ *
+ * A meses ([Turno.soloChip]) la antena no se prende en ninguna vuelta del folio: sin la ranura armada no hay reserva, el sondeo mira sólo la
+ * ranura, y si el contacto ya no se puede preparar otra vez, la venta termina.
  *
  * [detener] y la cancelación de `leer` (el motor dejó de esperar) marcan al dueño. El adaptador no INICIA el sondeo de un folio
  * marcado; si ya decidió iniciarlo, ORDENA pararlo. Qué se para lo decide la fase en que cae la PRIMERA orden, y las demás la repiten
@@ -298,6 +304,9 @@ internal class LectorPax(
 
         /** El contacto quedó preparado y esta venta sigue: alguien debe cerrar la ranura. */
         var chipArmado = false
+
+        /** A meses: sólo por la ranura, nunca por la antena. */
+        var soloChip = false
 
         /** Puede haber una tarjeta adentro aunque no se armó el chip (estaba al reservar, o se pidió meterla otra vez): la busca [alCerrar]. */
         var ranuraConTarjeta = false
@@ -498,9 +507,10 @@ internal class LectorPax(
     /**
      * Bloque 2: la reserva de una venta que puede entrar por chip. Toma el turno como [reservar] y espera a [prepararElChip]. Sin
      * chip, o si no es venta, es la de siempre: ni una llamada más. `false` = esa venta ya no sigue, y no queda nada tomado; o el lector
-     * se colgó.
+     * se colgó. Con [soloChip] también es `false` si la ranura no quedó armada, y sin chip, o si no es venta, ni se toma el turno.
      */
-    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean {
+    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean): Boolean {
+        if (soloChip && (!chip || operacion != Operacion.VENTA)) return false
         val desde = ahoraMs()
         if (!reservar(folio)) return false
         if (!chip || operacion != Operacion.VENTA) return true
@@ -508,6 +518,7 @@ internal class LectorPax(
         val t = synchronized(candado) {
             turno?.takeIf { it.folio == folio && !seColgo }?.also {
                 it.preparando = true
+                it.soloChip = soloChip
                 it.lista = lista
                 it.tiempos = TiemposDelChip(reservaMs = 0)
             }
@@ -540,9 +551,10 @@ internal class LectorPax(
 
     /**
      * En el hilo del lector, en una sola tarea: [arrancar] la primera vez, reintenta el cierre del contacto que quedó pendiente (si uno de
-     * los dos falla, esta venta va sólo por antena y la ranura ni se consulta), consulta la ranura, prepara el contacto y, si la venta ya
-     * no sigue (la detuvieron o la soltaron mientras tanto), cierra lo que preparó y suelta el turno. La reserva siguiente va en este mismo
-     * hilo, así que no empieza hasta que ésta cerró. Ninguna falla de la PAX sale de aquí. `false` = la venta ya no sigue.
+     * los dos falla, la ranura ni se consulta), consulta la ranura, prepara el contacto y, si la venta ya no sigue, cierra lo que preparó y
+     * suelta el turno. No sigue la que detuvieron o soltaron mientras tanto, ni la de [Turno.soloChip] sin el contacto armado; de contado, sin
+     * él va sólo por antena. La reserva siguiente va en este mismo hilo, así que no empieza hasta que ésta cerró. Ninguna falla de la PAX sale
+     * de aquí. `false` = la venta ya no sigue.
      */
     private fun prepararElChip(t: Turno, importeCentavos: Long): Boolean {
         fun sigue() = synchronized(candado) { !seColgo && turno === t && !t.detenido && t.folio !in cortados }
@@ -551,11 +563,12 @@ internal class LectorPax(
         val contacto =
             if (sePuede) runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.prepararContacto(importeCentavos) } } else null
         if (contacto != null) t.tiempos = t.tiempos?.copy(preparacionMs = ahoraMs() - t0)
+        val armado = contacto?.getOrNull() == RetCode.EMV_OK
         val sigue = synchronized(candado) {
-            sigue().also {
+            (sigue() && (armado || !t.soloChip)).also {
                 if (it) {
-                    t.chipArmado = contacto?.getOrNull() == RetCode.EMV_OK
-                    if (!t.chipArmado) folioSinChip.value = t.folio
+                    t.chipArmado = armado
+                    if (!armado) folioSinChip.value = t.folio
                     t.preparando = false // en el mismo paso: desde aquí, lo armado lo cierra [soltarFolio] o el guion
                 }
             }
@@ -571,7 +584,8 @@ internal class LectorPax(
 
     /**
      * El proceso anterior pudo morir con la ranura abierta: [alistar] o la primera reserva con chip la cierra antes de consultarla. `false` =
-     * falló: esa venta va sólo por antena y su informe trae la clase del error; la siguiente con chip lo reintenta.
+     * falló: esa venta va sólo por antena y su informe trae la clase del error (a meses no sigue, y no hay informe); la siguiente con chip lo
+     * reintenta.
      */
     private fun arrancar(t: Turno?): Boolean {
         if (!ranuraCerradaAlArrancar) {
@@ -1000,7 +1014,7 @@ internal class LectorPax(
             h.sondeoEstaVuelta = true
             val plazo = queda + relojes.vigiaDelSondeoExtraMs
             val gano = if (conChip) {
-                nativa(t, plazo) { pax.sondearAmbos(queda) }
+                nativa(t, plazo) { if (t.soloChip) pax.sondearRanura(queda) else pax.sondearAmbos(queda) }
             } else {
                 when (nativa(t, plazo) { pax.sondear(queda) }) {
                     Sondeo.TARJETA -> Gano.ANTENA
@@ -1018,11 +1032,12 @@ internal class LectorPax(
                 Gano.VENCIO -> return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida)
                 Gano.PARADO, Gano.OTRO -> return sale(Causa.SONDEO) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
             }
-            if (!esperarQueLaSaquen(t, espera)) {
+            val vacia = esperarQueLaSaquen(t, espera)
+            conChip = vacia && prepararOtraVez(t, importeCentavos)
+            if (!vacia || (t.soloChip && !conChip)) {
                 if (synchronized(candado) { t.detenido }) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
                 return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(RetCode.ICC_RESET_ERR, it) }
             }
-            conChip = prepararOtraVez(t, importeCentavos)
         }
         h.antena = true
         val k = nativa(t, relojes.tramoDelKernelMs) { pax.leerConElKernel() }
@@ -1142,8 +1157,8 @@ internal class LectorPax(
     }
 
     /**
-     * El contacto, otra vez como en la reserva. `false` = no se pudo cerrar o preparar: la venta sigue sólo por la antena, ya sin pedir que
-     * metan la tarjeta, y [alCerrar] la busca por si la metieron.
+     * El contacto, otra vez como en la reserva. `false` = no se pudo cerrar o preparar: la venta sigue sólo por la antena (a meses, termina),
+     * ya sin pedir que metan la tarjeta, y [alCerrar] la busca por si la metieron.
      */
     private fun prepararOtraVez(t: Turno, importeCentavos: Long): Boolean {
         val cerrado = !t.chipArmado || cerrarElContacto(t)
@@ -1153,7 +1168,7 @@ internal class LectorPax(
         synchronized(candado) {
             t.chipArmado = listo || !cerrado
             if (!listo) {
-                folioSinChip.value = t.folio
+                if (!t.soloChip) folioSinChip.value = t.folio
                 avisoVigente.value = AvisoDelLector.Nada
                 t.ranuraConTarjeta = true
             }

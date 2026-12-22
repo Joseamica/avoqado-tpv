@@ -160,11 +160,7 @@ data class OrderItem(
 ) {
     /** Lo que costó el producto sin sus extras, por toda la cantidad. Sale de [totalPrice], que vale igual venga de donde venga. */
     val importeSinExtras: BigDecimal
-        get() = if (isCortesia) {
-            BigDecimal.ZERO
-        } else {
-            (totalPrice - modifiers.sumOf { it.priceAdjustment } * quantity.toBigDecimal()).coerceAtLeast(BigDecimal.ZERO)
-        }
+        get() = if (isCortesia) BigDecimal.ZERO else totalPrice - modifiers.sumOf { it.priceAdjustment } * quantity.toBigDecimal()
 
     /**
      * Convenience property: Display price per unit

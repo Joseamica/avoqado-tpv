@@ -200,6 +200,11 @@ data class OrderDetailItem(
     val sentToKitchenAt: String? = null,
 )
 
+/** Como se lee en la cuenta y en el papel; lo que se vendió por peso lleva sus kilos («Queso · 0.35 kg»). */
+internal val OrderDetailItem.nombre: String
+    get() = (productName ?: "Producto") +
+        weightQuantity?.let { " · ${BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()} kg" }.orEmpty()
+
 data class OrderDetailModifier(
     /**
      * Con `flattenOrderModifiers` del SERVIDOR (lo que contestan las rutas /tpv de la cuenta) es el id de la OPCIÓN del menú: «Verde ×2»

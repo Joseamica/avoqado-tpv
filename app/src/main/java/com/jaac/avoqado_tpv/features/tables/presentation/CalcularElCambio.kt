@@ -110,7 +110,7 @@ private fun ContenidoDeCalcularElCambio(importe: BigDecimal, propina: BigDecimal
             singleLine = true,
             isError = !bienEscrito,
             supportingText = if (bienEscrito) null else {
-                { Text("Usa pesos con hasta dos decimales, por ejemplo 12.50") }
+                { Text(ESCRIBE_PESOS) }
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.fillMaxWidth(),

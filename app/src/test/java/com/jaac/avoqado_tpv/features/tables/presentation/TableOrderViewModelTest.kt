@@ -1343,26 +1343,36 @@ class TableOrderViewModelTest {
             Result.success(TablesRepository.MergeOutcome(queued = false, targetTotal = BigDecimal("560.00"), mergedOrderNumber = "A-202", tableFreed = true))
         val viewModel = createViewModel()
 
-        viewModel.mergeOrders(source)
+        viewModel.mergeOrders(CuentaParaJuntar(source, source.openOrders.single()))
 
         coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2") }
         // init() + la recarga tras éxito = 2 llamadas a getOrder.
         coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
-        assertThat(viewModel.notice.value).contains("fusionada")
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta de Mesa 7 se juntó con ésta")
         assertThat(viewModel.error.value).isNull()
     }
 
     @Test
-    fun mergeOrders_mesa_origen_sin_cuenta_abierta_marca_error_sin_llamar_al_repositorio() = runTest {
+    fun D4_de_una_mesa_con_dos_cuentas_se_junta_la_que_se_toco() = runTest {
+        // Antes se elegía la MESA y se juntaba siempre su primera cuenta: la otra ni se veía.
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
-        val source = DiningTable(id = "mesa-7", number = "7", status = "AVAILABLE") // sin openOrders
+        coEvery { repository.getTables(venueId) } returns Result.success(
+            listOf(
+                DiningTable(id = "mesa-1", number = "1", openOrders = listOf(OpenCheckSummary(id = "orden-1", itemCount = 1), OpenCheckSummary(id = "orden-4", itemCount = 1))),
+                DiningTable(id = "mesa-6", number = "6", openOrders = listOf(OpenCheckSummary(id = "orden-2", itemCount = 2), OpenCheckSummary(id = "orden-3", itemCount = 1))),
+            ),
+        )
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns
+            Result.success(TablesRepository.MergeOutcome(queued = false, targetTotal = null, mergedOrderNumber = null, tableFreed = false))
         val viewModel = createViewModel()
 
-        viewModel.mergeOrders(source)
+        viewModel.loadMergeCandidates()
+        // Todas las abiertas menos ésta, también la otra cuenta de esta misma mesa.
+        assertThat(viewModel.mergeCandidates.value.map { it.cuenta.id }).containsExactly("orden-4", "orden-2", "orden-3").inOrder()
+        viewModel.mergeOrders(viewModel.mergeCandidates.value.last())
 
-        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
-        assertThat(viewModel.error.value).contains("Mesa 7")
+        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-3") }
     }
 
     @Test
@@ -1377,7 +1387,7 @@ class TableOrderViewModelTest {
         )
         val viewModel = createViewModel()
 
-        viewModel.mergeOrders(source)
+        viewModel.mergeOrders(CuentaParaJuntar(source, source.openOrders.single()))
 
         coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any()) }
         assertThat(viewModel.error.value).contains("otro mesero")
@@ -1680,7 +1690,7 @@ class TableOrderViewModelTest {
     }
 
     @Test
-    fun loadMergeCandidateTables_exitoso_puebla_la_lista_de_cuentas_abiertas() = runTest {
+    fun loadMergeCandidates_exitoso_puebla_la_lista_de_cuentas_abiertas() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
         coEvery { repository.getTables(venueId) } returns
@@ -1694,9 +1704,9 @@ class TableOrderViewModelTest {
             )
         val viewModel = createViewModel()
 
-        viewModel.loadMergeCandidateTables()
+        viewModel.loadMergeCandidates()
 
-        assertThat(viewModel.mergeCandidateTables.value).hasSize(1)
+        assertThat(viewModel.mergeCandidates.value).hasSize(1)
         assertThat(viewModel.mergeCandidatesUnavailable.value).isFalse()
     }
 
@@ -1707,7 +1717,7 @@ class TableOrderViewModelTest {
      * es "no se pudo preguntar".
      */
     @Test
-    fun loadMergeCandidateTables_sin_red_marca_unavailable_y_borra_lista_vieja() = runTest {
+    fun loadMergeCandidates_sin_red_marca_unavailable_y_borra_lista_vieja() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
         coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
         coEvery { repository.getTables(venueId) } returns
@@ -1720,13 +1730,13 @@ class TableOrderViewModelTest {
                 ),
             )
         val viewModel = createViewModel()
-        viewModel.loadMergeCandidateTables()
-        assertThat(viewModel.mergeCandidateTables.value).hasSize(1) // precondición: sí hubo un éxito antes
+        viewModel.loadMergeCandidates()
+        assertThat(viewModel.mergeCandidates.value).hasSize(1) // precondición: sí hubo un éxito antes
 
         coEvery { repository.getTables(venueId) } returns Result.failure(java.io.IOException("sin red"))
-        viewModel.loadMergeCandidateTables()
+        viewModel.loadMergeCandidates()
 
-        assertThat(viewModel.mergeCandidateTables.value).isEmpty()
+        assertThat(viewModel.mergeCandidates.value).isEmpty()
         assertThat(viewModel.mergeCandidatesUnavailable.value).isTrue()
         assertThat(viewModel.error.value).isNotNull()
     }
@@ -1817,7 +1827,7 @@ class TableOrderViewModelTest {
         coVerify(exactly = 1) { repository.splitOrderBySeat(venueId, "orden-1") }
         // init() + la recarga tras éxito = 2 llamadas a getOrder.
         coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
-        assertThat(viewModel.notice.value).contains("dividida")
+        assertThat(viewModel.notice.value).contains("separada por asiento")
         assertThat(viewModel.error.value).isNull()
     }
 
@@ -2930,7 +2940,7 @@ class TableOrderViewModelTest {
         coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("local-2") // a nombre de su apertura: no se sabe de qué cuenta es (Codex r9 #1)
         coEvery { repository.mergeOrders(any(), any(), any(), any()) } returns
             Result.success(TablesRepository.MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
-        val origen = DiningTable(id = "mesa-2", number = "2", openOrders = listOf(OpenCheckSummary(id = "orden-2")))
+        val origen = CuentaParaJuntar(DiningTable(id = "mesa-2", number = "2"), OpenCheckSummary(id = "orden-2"))
         mesaConDosCafes().mergeOrders(origen)
 
         coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", detrasDeLaCola = true) }

@@ -27,6 +27,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -150,6 +151,8 @@ data class CashReceiptSummary(
     val isSettlingPayment: Boolean,
     /** hz:d9cc7052:D2 (3b): con cuánto pagó el cliente, si el mesero usó «Calcular el cambio». Sólo se enseña: ni viaja ni entra a la caja. */
     val recibido: BigDecimal? = null,
+    /** hz:9a3fa1e1:D4: la cuenta como estaba al cobrar, para el ticket en papel. `null` si no se había leído (mesa abierta sin internet). */
+    val cuenta: OrderDetail? = null,
 )
 
 data class TableCheckoutState(
@@ -187,7 +190,11 @@ data class TableCheckoutState(
     /** hz:d0449812:D1: [equalParts] son las personas que FALTAN por pagar (ya se cobró o se intentó una parte), no todas las de la mesa. */
     val faltanPartes: Boolean = false,
     val selectedItemIds: Set<String> = emptySet(),
-    val tipAmount: BigDecimal = BigDecimal.ZERO,
+    /**
+     * hz:9a3fa1e1:D4 (22-dic): lo que el mesero tecleó en «Propina (opcional)», tal cual. Es la única fuente: [tipAmount] sale de aquí. Antes
+     * el campo pintaba el número ya convertido y perdía el punto: 12.50 se cobraba como $1,250.
+     */
+    val tipInput: String = "",
 
     val isOnline: Boolean = true,
     /**
@@ -247,6 +254,12 @@ data class TableCheckoutState(
     /** hz:d9cc7052:D2: de quién puede ser la mesa según el último plano ([TablesRepository.ownership]). */
     val propiedad: TablesRepository.TableOwnership = TablesRepository.TableOwnership(),
 ) {
+    /** La propina de [tipInput], en pesos. Vacía o a medio teclear («.») es cero; mal escrita también, pero entonces no se cobra. */
+    val tipAmount: BigDecimal
+        get() = tipInput.trim().takeUnless { propinaMalEscrita }?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+
+    val propinaMalEscrita: Boolean get() = !montoConCentavos(tipInput)
+
     /**
      * hz:d9cc7052:D2 (Codex r1 #5): la cuenta LEÍDA es de otro mesero y esta sesión no la puede cobrar (la misma regla que «Pagar»,
      * `TableOrderViewModel.readOnlyForPayment`). A «Cobrar mesa» se llega desde el plano, que pudo ser de antes de reasignarla.
@@ -892,7 +905,7 @@ class TableCheckoutViewModel @Inject constructor(
             CUENTA_SE_ACTUALIZA
         } else if (_state.value.remaining.compareTo(restanteMostrado) != 0) {
             // D86 (Codex r5): mientras este cobro esperaba su turno en la fila, una lectura cambió lo que falta.
-            "La cuenta cambió: ahora falta ${moneyEnTexto(_state.value.remaining)}. Revisa antes de cobrar."
+            "La cuenta cambió: ahora falta ${pesos(_state.value.remaining)}. Revisa antes de cobrar."
         } else if (session.isProvisional) {
             if (promoverSiYaSeConfirmo(venueId, session)) {
                 CUENTA_SE_ACTUALIZA
@@ -905,7 +918,7 @@ class TableCheckoutViewModel @Inject constructor(
                     is SaldoSinRed.Conocido -> if (saldo.porPagar.compareTo(restanteMostrado) != 0) {
                         _state.update { it.copy(saldoSinRed = saldo, remaining = saldo.porPagar) }
                         tableSession.updateTotal(saldo.porPagar)
-                        "La cuenta cambió: ahora falta ${moneyEnTexto(saldo.porPagar)}. Revisa antes de cobrar."
+                        "La cuenta cambió: ahora falta ${pesos(saldo.porPagar)}. Revisa antes de cobrar."
                     } else {
                         _state.update { it.copy(saldoSinRed = saldo) }
                         null
@@ -1023,7 +1036,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
     }
 
-    private fun cuentaCambio(saldo: BigDecimal) = "La cuenta cambió: ahora falta ${moneyEnTexto(saldo)}. Revisa antes de cobrar."
+    private fun cuentaCambio(saldo: BigDecimal) = "La cuenta cambió: ahora falta ${pesos(saldo)}. Revisa antes de cobrar."
 
     /**
      * hz:80ad6cb1:D2 (Codex c-plan-b #4): en «Por artículo», lo elegido sigue en la cuenta recién leída, sin pagar, y suma lo mismo. Con el
@@ -1239,8 +1252,9 @@ class TableCheckoutViewModel @Inject constructor(
         }
     }
 
-    fun setTip(amount: BigDecimal) {
-        _state.update { it.copy(tipAmount = amount.coerceAtLeast(BigDecimal.ZERO)) }
+    /** Igual que [setCustomAmountInput]: se ve lo que se tecleó; si no son pesos con centavos, se marca y no se cobra nada. */
+    fun setTip(text: String) {
+        _state.update { it.copy(tipInput = text) }
     }
 
     /**
@@ -1250,7 +1264,8 @@ class TableCheckoutViewModel @Inject constructor(
      */
     fun chargeableAmount(s: TableCheckoutState = _state.value): BigDecimal {
         val remaining = s.remaining
-        if (remaining <= BigDecimal.ZERO) return BigDecimal.ZERO
+        // hz:9a3fa1e1:D4: con la propina mal escrita no sale ningún cobro: saldría sin ella y sin avisar.
+        if (remaining <= BigDecimal.ZERO || s.propinaMalEscrita) return BigDecimal.ZERO
         return when (s.splitType) {
             CheckoutSplitType.FULLPAYMENT -> remaining
 
@@ -1495,7 +1510,7 @@ class TableCheckoutViewModel @Inject constructor(
         propinaDeLaEntrega = null
         noSalioElCobro()
         entrega = null
-        _state.update { it.copy(tipAmount = if (it.tipAmount.signum() == 0) propina else it.tipAmount) }
+        _state.update { it.copy(tipInput = it.tipInput.ifBlank { propina }) }
     }
 
     /**
@@ -1507,10 +1522,10 @@ class TableCheckoutViewModel @Inject constructor(
         // D9 (encargo 49276c): desde aquí el saldo de esta pantalla puede ser el de ANTES de la tarjeta.
         marcaDeSaldo++
         alFrenteDesdeLaEntrega = false
-        propinaDeLaEntrega = _state.value.tipAmount
+        propinaDeLaEntrega = _state.value.tipInput
         entrega?.let { saleUnCobro(it.solicitud, it.cobrado, it.pagosAntes) }
         _state.update {
-            it.copy(isHandingOffToCard = false, tipAmount = BigDecimal.ZERO, saldoPorConfirmar = true, revisandoSaldo = false)
+            it.copy(isHandingOffToCard = false, tipInput = "", saldoPorConfirmar = true, revisandoSaldo = false)
         }
     }
 
@@ -1533,7 +1548,7 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** La propina que viajó con la última tarjeta entregada, por si «Cobrar» se cierra sin abrir «Método de Pago». */
-    private var propinaDeLaEntrega: BigDecimal? = null
+    private var propinaDeLaEntrega: String? = null
 
     /**
      * hz:80ad6cb1:D2 (Codex c-r8 #1, c-r9 #3): «Cobrar» se cerró sin mostrar «Método de Pago» (la PAX no estaba lista al llegar; desde
@@ -1551,7 +1566,7 @@ class TableCheckoutViewModel @Inject constructor(
         _state.update {
             it.copy(
                 isHandingOffToCard = false,
-                tipAmount = if (it.tipAmount.signum() == 0) propina else it.tipAmount,
+                tipInput = it.tipInput.ifBlank { propina },
                 saldoPorConfirmar = false,
                 revisandoSaldo = false,
                 avisoDelCobro = SISTEMA_DE_PAGOS_PREPARANDOSE,
@@ -1684,7 +1699,7 @@ class TableCheckoutViewModel @Inject constructor(
                                 it.pendienteSinSubir
                             },
                             // D9: la propina ya se cobró con ESTE pago; la siguiente parte de la cuenta no la repite.
-                            tipAmount = BigDecimal.ZERO,
+                            tipInput = "",
                             notice = when {
                                 outcome.queued -> "Sin conexión — cobro guardado; se sincronizará solo"
                                 else -> "Cobro registrado"
@@ -1703,6 +1718,7 @@ class TableCheckoutViewModel @Inject constructor(
                                 queued = outcome.queued,
                                 isSettlingPayment = willSettle,
                                 recibido = recibido,
+                                cuenta = cuentaDeLaPantalla ?: it.check,
                             ),
                         )
                     }
@@ -1748,7 +1764,7 @@ class TableCheckoutViewModel @Inject constructor(
                             isProcessingCash = false,
                             avisoDelCobro = aviso,
                             // D19 (Codex r1 #5): en la duda el cobro pudo entrar con su propina; no se ofrece otra vez.
-                            tipAmount = if (duda) BigDecimal.ZERO else it.tipAmount,
+                            tipInput = if (duda) "" else it.tipInput,
                             pendienteSinSubir = if (esperaLaCuenta) it.pendienteSinSubir ?: CUENTA_POR_CONFIRMAR else it.pendienteSinSubir,
                             saldoSinRed = if (releer && it.isProvisional) null else it.saldoSinRed,
                         )
@@ -1812,7 +1828,7 @@ class TableCheckoutViewModel @Inject constructor(
                         _state.update {
                             it.copy(
                                 isProcessingCash = false,
-                                tipAmount = BigDecimal.ZERO,
+                                tipInput = "",
                                 notice = "Cuenta cerrada",
                                 cashReceipt = CashReceiptSummary(
                                     amount = BigDecimal.ZERO,
@@ -1823,6 +1839,7 @@ class TableCheckoutViewModel @Inject constructor(
                                     autofacturaAvailable = outcome.autofacturaAvailable,
                                     queued = false,
                                     isSettlingPayment = true,
+                                    cuenta = cuentaDeLaPantalla ?: it.check,
                                 ),
                             )
                         }
@@ -2050,7 +2067,7 @@ class TableCheckoutViewModel @Inject constructor(
                     _discountsLoadError.value = if (esFallaDeRedEnMesas(e)) {
                         "Sin conexión: la lista de descuentos necesita internet."
                     } else {
-                        "No se pudieron cargar los descuentos. Cierra y vuelve a intentar."
+                        "No se pudieron cargar los descuentos."
                     }
                 },
             )
@@ -2204,7 +2221,7 @@ class TableCheckoutViewModel @Inject constructor(
                     _serviceChargesLoadError.value = if (esFallaDeRedEnMesas(e)) {
                         "Sin conexión: la lista de cargos por servicio necesita internet."
                     } else {
-                        "No se pudieron cargar los cargos por servicio. Cierra y vuelve a intentar."
+                        "No se pudieron cargar los cargos por servicio."
                     }
                 },
             )
@@ -2398,7 +2415,6 @@ private fun OrderDetail.cobradoSinPropina(): BigDecimal =
 private fun BigDecimal.enCentavos(): Long = movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
 
 /** Pesos con dos decimales y signo, para los avisos (`$45.00`). */
-private fun moneyEnTexto(monto: BigDecimal): String = "$" + monto.setScale(2, RoundingMode.HALF_UP).toPlainString()
 
 /** hz:518a5782:D1 «A»: el aviso de «atrás» con un descuento o un cargo de la cuenta todavía guardándose. */
 internal const val ESPERA_AL_GUARDAR = "Espera: se está guardando el cambio de la cuenta."

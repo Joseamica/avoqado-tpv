@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
@@ -57,12 +59,12 @@ fun AvoqadoButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .height(Size.ButtonHeight)
+            .heightIn(min = Size.ButtonHeight)
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier),
         enabled = enabled && !loading,
         contentPadding = PaddingValues(
             horizontal = Spacing.Space4,
-            vertical = Spacing.Space3
+            vertical = Spacing.Space1
         ),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -91,7 +93,8 @@ fun AvoqadoButton(
                 }
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -124,12 +127,12 @@ fun AvoqadoSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         modifier = modifier
-            .height(Size.ButtonHeight)
+            .heightIn(min = Size.ButtonHeight)
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier),
         enabled = enabled && !loading,
         contentPadding = PaddingValues(
             horizontal = Spacing.Space4,
-            vertical = Spacing.Space3
+            vertical = Spacing.Space1
         ),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.primary,
@@ -156,7 +159,8 @@ fun AvoqadoSecondaryButton(
                 }
                 Text(
                     text = text,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center
                 )
             }
         }

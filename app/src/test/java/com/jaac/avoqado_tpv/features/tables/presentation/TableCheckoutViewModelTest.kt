@@ -362,7 +362,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO, amountLeft = BigDecimal.ZERO, items = listOf(item)))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("50.00"))
+        viewModel.setTip("50.00")
         coEvery { repository.cerrarEnCero(venueId, "orden-1", any(), any()) } returns cierreRegistrado()
         coEvery { repository.clearTable(venueId, "mesa-1", "orden-1", false) } returns Result.success(Unit)
 
@@ -965,7 +965,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("150.00"), amountLeft = BigDecimal("150.00")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("150.00"), BigDecimal("20.00"), any()) } returns
             Result.success(
                 TablesRepository.PayCashOutcome(
@@ -1003,7 +1003,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("15.50"))
+        viewModel.setTip("15.50")
         coEvery { repository.payCash(any(), any(), any(), any(), any(), any()) } returns
             Result.success(TablesRepository.PayCashOutcome(paymentId = null, orderNumber = null, queued = true))
         // El monto paga el restante COMPLETO — onPaymentCompleted libera la
@@ -2054,6 +2054,71 @@ class TableCheckoutViewModelTest {
 
     // endregion
 
+    // region — hz:9a3fa1e1:D4 (22-dic): la propina tecleada es la que se cobra, con centavos
+
+    private fun mesaDe(total: String) = createViewModel().also {
+        assertThat(it.state.value.remaining).isEqualTo(BigDecimal(total))
+    }
+
+    private fun conMesaDe(total: String) {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal(total)))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", total = BigDecimal(total), amountLeft = BigDecimal(total)))
+    }
+
+    /**
+     * Teclea como la terminal: cada tecla manda al campo lo que el campo YA enseñaba más la tecla. Antes el campo pintaba el número ya
+     * convertido, el punto se perdía («12.» → «12») y $12.50 terminaba en $1,250.
+     */
+    private fun TableCheckoutViewModel.teclearPropina(teclas: String) = teclas.forEach { setTip(state.value.tipInput + it) }
+
+    @Test
+    fun D4_la_propina_con_centavos_se_queda_como_se_teclea() = runTest {
+        conMesaDe("71.50")
+        listOf("12.50" to "12.50", "0.50" to "0.50", "15.5" to "15.5", "10" to "10", ".5" to "0.5", "12." to "12").forEach { (teclas, propina) ->
+            val viewModel = mesaDe("71.50")
+            viewModel.teclearPropina(teclas)
+
+            assertThat(viewModel.state.value.tipInput).isEqualTo(teclas)
+            assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal(propina))
+            assertThat(viewModel.buildPaymentPayload(BigDecimal("71.50")).tipAmount).isEqualTo(BigDecimal(propina))
+        }
+    }
+
+    @Test
+    fun D4_una_propina_mal_escrita_no_se_cobra_en_silencio() = runTest {
+        conMesaDe("71.50")
+        val viewModel = mesaDe("71.50")
+        listOf("12.505", "12,50", "-5", "abc").forEach { mal ->
+            viewModel.setTip(mal)
+
+            // Se ve lo que se escribió, se marca y ni «Efectivo» ni «Tarjeta» salen: antes se cobraba sin propina y sin avisar.
+            assertThat(viewModel.state.value.tipInput).isEqualTo(mal)
+            assertThat(viewModel.state.value.propinaMalEscrita).isTrue()
+            assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal.ZERO)
+        }
+        viewModel.setTip("12.50")
+        assertThat(viewModel.state.value.propinaMalEscrita).isFalse()
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal("71.50"))
+    }
+
+    @Test
+    fun D4_la_propina_que_vuelve_de_la_tarjeta_se_ve_como_se_escribio() = runTest {
+        conMesaDe("71.50")
+        val viewModel = mesaDe("71.50")
+        viewModel.teclearPropina("12.50")
+
+        viewModel.prepararCobroConTarjeta(BigDecimal("71.50"))
+        viewModel.cobroConTarjetaEntregado()
+        assertThat(viewModel.state.value.tipInput).isEmpty()
+
+        viewModel.cobroConTarjetaNoSeIntento()
+        assertThat(viewModel.state.value.tipInput).isEqualTo("12.50")
+        assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("12.50"))
+    }
+
+    // endregion
+
     // region — D9 (12-nov): la propina que escribe el mesero viaja con el cobro con TARJETA, y se cobra UNA vez
 
     @Test
@@ -2062,7 +2127,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("845.50"), amountLeft = BigDecimal("845.50")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("50.00"))
+        viewModel.setTip("50.00")
 
         val payload = viewModel.buildPaymentPayload(BigDecimal("845.50"))
 
@@ -2076,7 +2141,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("845.50"), amountLeft = BigDecimal("845.50")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("50.00"))
+        viewModel.setTip("50.00")
 
         val payload = viewModel.prepararCobroConTarjeta(BigDecimal("400.00"))!!
         assertThat(payload.tipAmount).isEqualTo(BigDecimal("50.00"))
@@ -2098,7 +2163,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("845.50"), amountLeft = BigDecimal("845.50")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("50.00"))
+        viewModel.setTip("50.00")
 
         viewModel.prepararCobroConTarjeta(BigDecimal("845.50"))
         viewModel.cobroConTarjetaNoSalio()
@@ -2117,7 +2182,7 @@ class TableCheckoutViewModelTest {
         val respuesta = kotlinx.coroutines.CompletableDeferred<Result<TablesRepository.PayCashOutcome>>()
         coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } coAnswers { respuesta.await() }
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
 
         viewModel.payCash(BigDecimal("100.00"))
         assertThat(viewModel.state.value.isProcessingCash).isTrue()
@@ -2134,7 +2199,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("1000.00"), amountLeft = BigDecimal("1000.00")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
 
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("100.00"))).isNotNull()
         viewModel.payCash(BigDecimal("100.00"))
@@ -2178,7 +2243,7 @@ class TableCheckoutViewModelTest {
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("200.00"), amountLeft = BigDecimal("200.00") - cobrado))
         }
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         coEvery { repository.payCash(venueId, "orden-1", false, any(), any(), any()) } coAnswers {
             cobrado += arg<BigDecimal>(3)
             Result.success(TablesRepository.PayCashOutcome(paymentId = "p", orderNumber = null, queued = false))
@@ -2200,7 +2265,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns
             Result.success(OrderDetail(id = "orden-1", total = BigDecimal("150.00"), amountLeft = BigDecimal("150.00")))
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         coEvery { repository.payCash(venueId, "orden-1", false, BigDecimal("150.00"), BigDecimal("20.00"), any()) } returns
             Result.failure(TablesRepository.PayCashRejectedException("El cobro fue rechazado", "INVALID_PAYLOAD"))
 
@@ -3076,7 +3141,7 @@ class TableCheckoutViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD19("100.00")
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         val relectura = CompletableDeferred<Result<OrderDetail>>()
         // D49: la relectura antes de cobrar contesta; la de después de la duda es la que espera.
         var tras = 0
@@ -3105,7 +3170,7 @@ class TableCheckoutViewModelTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD19("100.00")
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("10.00"))
+        viewModel.setTip("10.00")
         coEvery { repository.payCash(any(), any(), any(), any(), any(), any()) } returns
             Result.failure(TablesRepository.PayCashNoGuardadoException("Abre la caja antes de iniciar otra venta."))
 
@@ -3530,7 +3595,7 @@ class TableCheckoutViewModelTest {
         var lecturas = 0
         coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas++; cuentaD2() }
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         val alAbrir = lecturas
 
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"), terminalLista = false)).isNull()
@@ -3549,7 +3614,7 @@ class TableCheckoutViewModelTest {
         colaD2(emptyList())
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
 
         viewModel.sistemaDePagosNoListo()
@@ -3570,7 +3635,7 @@ class TableCheckoutViewModelTest {
         colaD2(emptyList())
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaD2()
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal("115.00"))).isNotNull()
         viewModel.cobroConTarjetaEntregado()
         assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
@@ -3583,7 +3648,7 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.saldoPorConfirmar).isFalse()
         assertThat(viewModel.state.value.revisandoSaldo).isFalse()
         // Una segunda marca (sin otra entrega) ya no repite la propina sobre la que la cajera escriba.
-        viewModel.setTip(BigDecimal("5.00"))
+        viewModel.setTip("5.00")
         viewModel.cobroConTarjetaNoAbrio()
         assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("5.00"))
         // Y la cajera vuelve a tocar «Tarjeta»: sale con la propina que ve.
@@ -3667,7 +3732,7 @@ class TableCheckoutViewModelTest {
 
         val toque = async { viewModel.prepararCobroConTarjeta(BigDecimal("115.00")) }
         testScheduler.runCurrent()
-        viewModel.setTip(BigDecimal("20.00"))
+        viewModel.setTip("20.00")
         lectura.complete(cuentaD2())
 
         assertThat(toque.await()).isNull()
@@ -3996,7 +4061,7 @@ class TableCheckoutViewModelTest {
     /** La CAJERA escribió la propina y la tarjeta ya se entregó a «Cobrar»: lo que sigue es la puerta del lector. */
     private suspend fun entregada(propina: String = "0.00", importe: String = "115.00"): TableCheckoutViewModel {
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal(propina))
+        viewModel.setTip(propina)
         assertThat(viewModel.prepararCobroConTarjeta(BigDecimal(importe))).isNotNull()
         viewModel.cobroConTarjetaEntregado()
         return viewModel
@@ -4102,7 +4167,7 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.quedaDespuesDeLoEntregado()).isNull()
         viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
         viewModel.setCustomAmountInput("25")
-        viewModel.setTip(BigDecimal("10.00"))
+        viewModel.setTip("10.00")
         assertThat(viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())).isNotNull()
         viewModel.cobroConTarjetaEntregado()
 
@@ -4247,7 +4312,7 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.tipAmount).isEqualTo(BigDecimal("20.00"))
         assertThat(viewModel.state.value.saldoPorConfirmar).isTrue()
         assertThat(viewModel.state.value.avisoDelCobro).isNull()
-        viewModel.setTip(BigDecimal.ZERO)
+        viewModel.setTip("")
         viewModel.cobroConTarjetaNoSeIntento()
         assertThat(viewModel.state.value.tipAmount.signum()).isEqualTo(0)
         // Y con esa entrega deshecha ya no se abre ningún lector.
@@ -4501,7 +4566,7 @@ class TableCheckoutViewModelTest {
         coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaDe(null)
         cobroEnEfectivoOk()
         val viewModel = createViewModel()
-        viewModel.setTip(BigDecimal("10.00"))
+        viewModel.setTip("10.00")
 
         viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"), recibido = BigDecimal("200"))
 

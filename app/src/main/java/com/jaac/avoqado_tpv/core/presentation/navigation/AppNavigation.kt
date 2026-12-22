@@ -1847,8 +1847,10 @@ fun AppNavigation(
         // 🪑 Mesas — Plan C, Task 7. TableOrderScreen/TableMenuScreen: rondas.
         // Sin argumentos de ruta — leen la mesa activa de TableSession
         // (singleton), igual criterio que TablesScreen arriba.
-        composable(NavRoute.TableOrder.route) {
+        composable(NavRoute.TableOrder.route) { entradaDeLaCuenta ->
             TableOrderScreen(
+                enviarRonda = entradaDeLaCuenta.savedStateHandle.getStateFlow(CLAVE_ENVIAR_RONDA, false).collectAsStateWithLifecycle().value,
+                alAtenderEnviarRonda = { entradaDeLaCuenta.savedStateHandle[CLAVE_ENVIAR_RONDA] = false },
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
@@ -1861,10 +1863,17 @@ fun AppNavigation(
             )
         }
 
-        composable(NavRoute.TableMenu.route) {
+        composable(NavRoute.TableMenu.route) { entradaDelMenu ->
             TableMenuScreen(
                 onNavigateBack = {
                     navController.safePopBackStack()
+                },
+                // Se marca sólo si de verdad regresó a la cuenta: un segundo toque mientras el menú se va no manda nada ni sale de la mesa.
+                onEnviarRonda = {
+                    val cuenta = navController.previousBackStackEntry
+                    if (navController.currentBackStackEntry == entradaDelMenu && navController.safePopBackStack()) {
+                        cuenta?.savedStateHandle?.set(CLAVE_ENVIAR_RONDA, true)
+                    }
                 },
             )
         }
@@ -3999,6 +4008,9 @@ private const val MENSAJE_SISTEMA_DE_PAGOS_NO_INICIALIZADO = "Sistema de pagos n
 
 /** hz:80ad6cb1:D2 (Codex c-r8 #1): en la entrada de «Cobrar mesa», `true` = «Cobrar» se cerró sin mostrar «Método de Pago». */
 internal const val CLAVE_TARJETA_NO_ABRIO = "tarjetaDeMesaNoAbrio"
+
+/** hz:9a3fa1e1:D4: «Enviar ronda» se tocó en el menú de Mesas; «Ver cuenta» la manda. */
+internal const val CLAVE_ENVIAR_RONDA = "enviarRondaDeMesa"
 
 /** hz:80ad6cb1:D2 (Codex c-r9 #4): en la entrada de «Cobrar», `true` = su «Método de Pago» ya se mostró (sobrevive a recrear la pantalla). */
 internal const val CLAVE_PANTALLA_DE_PAGO_YA_MOSTRADA = "pantallaDePagoYaMostrada"

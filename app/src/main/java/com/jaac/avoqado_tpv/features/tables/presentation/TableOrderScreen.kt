@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.EventSeat
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -58,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
@@ -69,6 +71,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
@@ -79,12 +82,11 @@ import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
-import com.jaac.avoqado_tpv.features.tables.domain.model.ActiveStaffMember
-import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
@@ -105,6 +107,9 @@ fun TableOrderScreen(
     onAddProducts: () -> Unit,
     onNavigateToCheckout: () -> Unit,
     modifier: Modifier = Modifier,
+    /** «Enviar ronda» se tocó en el menú: se envía desde aquí, por el camino de siempre. */
+    enviarRonda: Boolean = false,
+    alAtenderEnviarRonda: () -> Unit = {},
     viewModel: TableOrderViewModel = hiltViewModel(),
 ) {
     val session by viewModel.tableSession.active.collectAsStateWithLifecycle()
@@ -132,6 +137,12 @@ fun TableOrderScreen(
         viewModel.alVolverAlFrente()
         onPauseOrDispose { viewModel.alDejarElFrente() }
     }
+    LaunchedEffect(enviarRonda) {
+        if (enviarRonda) {
+            alAtenderEnviarRonda()
+            viewModel.sendRound()
+        }
+    }
 
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER.
     val isSplitting by viewModel.isSplitting.collectAsStateWithLifecycle()
@@ -146,7 +157,7 @@ fun TableOrderScreen(
 
     // Fase 2 (2026-08-03) — MERGE_ORDERS · CANCEL_ORDER · ASSIGN_ORDER.
     val isMerging by viewModel.isMerging.collectAsStateWithLifecycle()
-    val mergeCandidateTables by viewModel.mergeCandidateTables.collectAsStateWithLifecycle()
+    val mergeCandidates by viewModel.mergeCandidates.collectAsStateWithLifecycle()
     val isLoadingMergeCandidates by viewModel.isLoadingMergeCandidates.collectAsStateWithLifecycle()
     val mergeCandidatesUnavailable by viewModel.mergeCandidatesUnavailable.collectAsStateWithLifecycle()
     val isCancelling by viewModel.isCancelling.collectAsStateWithLifecycle()
@@ -309,6 +320,7 @@ fun TableOrderScreen(
         onNavigateBack = intentarSalir,
         onAddProducts = onAddProducts,
         onSendRound = viewModel::sendRound,
+        onCantidad = viewModel::cambiarCantidad,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
         onNavigateToCheckout = {
@@ -323,7 +335,7 @@ fun TableOrderScreen(
         },
         onMergeClick = {
             showMergeSheet = true
-            viewModel.loadMergeCandidateTables()
+            viewModel.loadMergeCandidates()
         },
         onCancelClick = { showCancelDialog = true },
         onAssignClick = {
@@ -380,16 +392,16 @@ fun TableOrderScreen(
 
     if (showMergeSheet) {
         MergeOrdersSheet(
-            tables = mergeCandidateTables,
+            cuentas = mergeCandidates,
             isLoading = isLoadingMergeCandidates,
             isMerging = isMerging,
             unavailable = mergeCandidatesUnavailable,
             onDismiss = { if (!isMerging) showMergeSheet = false },
-            onSelect = { source ->
+            onSelect = { origen ->
                 mergeTriggered = true
-                viewModel.mergeOrders(source)
+                viewModel.mergeOrders(origen)
             },
-            onRetry = viewModel::loadMergeCandidateTables,
+            onRetry = viewModel::loadMergeCandidates,
         )
     }
 
@@ -417,6 +429,7 @@ fun TableOrderScreen(
     if (showAssignSheet) {
         AssignWaiterSheet(
             staff = activeStaff,
+            atiendeId = check?.servedBy?.id,
             isLoading = isLoadingActiveStaff,
             isAssigning = isAssigning,
             unavailable = activeStaffUnavailable,
@@ -520,6 +533,8 @@ private fun TableOrderScreenContent(
     esperaSaberDeQuienEs: Boolean = false,
     onAddProducts: () -> Unit,
     onSendRound: () -> Unit,
+    /** «−», «+» y «Quitar» de lo que falta por enviar: el renglón y cuántos quedan (0 = se quita). */
+    onCantidad: (String, Int) -> Unit = { _, _ -> },
     onRetryLoad: () -> Unit,
     onNavigateToCheckout: () -> Unit,
     /** D86 (Codex r6 #3): vuelve a leer la cuenta cuando hay rondas «Por sincronizar» de una mesa del SERVIDOR. */
@@ -565,25 +580,14 @@ private fun TableOrderScreenContent(
         regaladaCompleta = regaladaCompleta && isOnline,
         cerrada = !session.isProvisional && check?.let { it.anulada() || it.cobrada() } == true,
     )
-    // Separar/dar cortesía necesitan artículos YA enviados; mover mesa no
-    // (una mesa provisional recién abierta offline también se puede mover).
-    val hasSentItems = !check?.items.isNullOrEmpty()
-    // Fusionar necesita un cheque REAL de destino (mismo motivo que separar:
-    // la ruta online no resuelve un orderId local), pero no items YA enviados
-    // — se puede fusionar sobre una cuenta recién abierta y vacía. Cancelar y
-    // reasignar sí funcionan sobre una sesión provisional (mismo criterio que
-    // mover mesa: viajan siempre por intent, con localOrderId si hace falta).
-    val mergeEnabled = !readOnly && !session.isProvisional && !isSending
-    val cancelEnabled = !readOnly && !isSending
-    val assignEnabled = !readOnly
-    // Dividir por puesto necesita artículos YA enviados CON asiento asignado
-    // — ver KDoc de [splitBySeatEnabled] para el porqué (paridad Android
-    // 2026-08-06, Hallazgo #1).
-    val splitBySeatIsEnabled = splitBySeatEnabled(readOnly = readOnly, hasSentItems = hasSentItems, check = check)
-    // Editar detalles funciona incluso en sesión provisional (UPDATE_DETAILS
-    // siempre viaja por intent, con localOrderId si hace falta) — mismo
-    // criterio que cancelar/reasignar.
-    val editDetailsEnabled = !readOnly
+    // Mover, cancelar, cambiar de mesero y el nombre también valen en una mesa abierta sin red aquí: viajan por la cola con su id local.
+    val motivos = motivosDelMenu(
+        check = check,
+        ajenaDe = if (readOnly) lockOwnerName ?: OTRO_MESERO else null,
+        isProvisional = session.isProvisional,
+        enviando = isSending,
+    )
+    val puedeEditar = !readOnly && !esperaSaberDeQuienEs
 
     Scaffold(
         modifier = modifier,
@@ -591,18 +595,13 @@ private fun TableOrderScreenContent(
             Column {
                 AvoqadoTopBar(
                     title = session.label,
-                    subtitle = checkTotal?.let { moneyDisplay(it) } ?: if (session.isProvisional) "Sin conexión — abierta local" else null,
+                    subtitle = subtituloDeLaCuenta(check, session.isProvisional),
                     onNavigationClick = onNavigateBack,
                     actions = {
                         TableOrderOverflowMenu(
-                            editDetailsEnabled = editDetailsEnabled,
-                            splitEnabled = !readOnly && hasSentItems,
-                            splitBySeatEnabled = splitBySeatIsEnabled,
-                            compEnabled = !readOnly && hasSentItems,
-                            moveEnabled = !readOnly,
-                            mergeEnabled = mergeEnabled,
-                            cancelEnabled = cancelEnabled,
-                            assignEnabled = assignEnabled,
+                            motivos = motivos,
+                            // Una cuenta armada en la terminal no trae asientos: la opción nunca serviría (ver [splitBySeatEnabled]).
+                            conAsientos = splitBySeatEnabled(readOnly = readOnly, hasSentItems = !check?.items.isNullOrEmpty(), check = check),
                             onEditDetailsClick = onEditDetailsClick,
                             onSplitClick = onSplitClick,
                             onSplitBySeatClick = onSplitBySeatClick,
@@ -615,7 +614,7 @@ private fun TableOrderScreenContent(
                     },
                 )
                 if (readOnly) {
-                    OwnershipLockBanner(ownerName = lockOwnerName)
+                    OwnershipLockBanner(textoDeMesaAjena(lockOwnerName, sePuedeCobrar = canCheckout))
                 }
                 cuentaAparte?.let { CuentaAparteBanner(texto = it.texto, abriendo = abriendoCuentaAparte, onAbrir = onAbrirCuentaAparte) }
             }
@@ -627,8 +626,8 @@ private fun TableOrderScreenContent(
                 pendingTotal = pendingTotal,
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
-                readOnly = readOnly,
-                puedeEditar = !readOnly && !esperaSaberDeQuienEs,
+                puedeEditar = puedeEditar,
+                cargando = isLoadingCheck && check == null && !session.isProvisional,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -675,7 +674,7 @@ private fun TableOrderScreenContent(
                     if (pendingLines.isNotEmpty()) {
                         item(key = "pending-header") { SectionHeader("Por enviar") }
                         items(pendingLines, key = { "pending-${it.lineId}" }) { line ->
-                            PendingLineRow(line = line, readOnly = readOnly)
+                            PendingLineRow(line = line, seEdita = puedeEditar && !isSending, onCantidad = { onCantidad(line.lineId, it) })
                         }
                     }
 
@@ -727,7 +726,7 @@ private fun TableOrderScreenContent(
 
                     if (rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty()) {
                         item(key = "empty") {
-                            EmptyOrderState(onAddProducts = onAddProducts, readOnly = readOnly, mandadoSinVer = mandadoSinVer)
+                            EmptyOrderState(mandadoSinVer)
                         }
                     }
                 }
@@ -749,28 +748,14 @@ private fun SectionHeader(text: String) {
 private const val MANDADO_SIN_VER = "Lo que enviaste sin conexión está guardado en la terminal. Lo verás aquí en cuanto suba."
 
 @Composable
-private fun EmptyOrderState(onAddProducts: () -> Unit, readOnly: Boolean, mandadoSinVer: Boolean = false) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = Spacing.Space6),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = if (mandadoSinVer) {
-                MANDADO_SIN_VER
-            } else {
-                "Todavía no hay nada en esta cuenta."
-            },
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!readOnly) {
-            Spacer(Modifier.height(Spacing.Space3))
-            AvoqadoButton(text = "Agregar productos", onClick = onAddProducts, icon = Icons.Default.Add)
-        }
-    }
+private fun EmptyOrderState(mandadoSinVer: Boolean) {
+    Text(
+        text = if (mandadoSinVer) MANDADO_SIN_VER else "Todavía no hay nada en esta cuenta.",
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space6),
+    )
 }
 
 /**
@@ -809,15 +794,29 @@ private fun TableOrderLoadFailedState(onRetry: () -> Unit, modifier: Modifier = 
     }
 }
 
+/** Lo que falta por enviar. Mientras no se manda a cocina, la cantidad se corrige y el producto se quita aquí mismo. */
 @Composable
-private fun PendingLineRow(line: PendingRoundCart.Line, readOnly: Boolean) {
+internal fun PendingLineRow(line: PendingRoundCart.Line, seEdita: Boolean, onCantidad: (Int) -> Unit) {
     LineRowCard(
         name = line.name,
-        quantity = line.quantity,
+        // Con «− n +» debajo, la cantidad ya no se repite en el nombre.
+        quantity = line.quantity.takeIf { !seEdita },
         total = line.lineTotal,
         modifiersLabel = etiquetaDeExtras(line.modifiers.map { it.id to it.name }),
         trailingBadge = null,
+        controles = if (!seEdita) null else {
+            { CantidadPorEnviar(line.name, line.quantity, onCantidad) }
+        },
     )
+}
+
+@Composable
+private fun CantidadPorEnviar(nombre: String, cantidad: Int, onCantidad: (Int) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(top = Spacing.Space1), verticalAlignment = Alignment.CenterVertically) {
+        MasMenos(cantidad, onCantidad, menos = "Uno menos de $nombre", mas = "Uno más de $nombre", puedeMenos = cantidad > 1)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = { onCantidad(0) }) { Text("Quitar") }
+    }
 }
 
 @Composable
@@ -834,10 +833,12 @@ private fun QueuedLineRow(line: PendingRoundCart.Line) {
 @Composable
 private fun SentItemRow(item: OrderDetailItem) {
     LineRowCard(
-        name = item.productName ?: "Producto",
+        name = item.nombre,
         quantity = item.quantity,
-        total = item.total,
-        modifiersLabel = etiquetaDeExtrasEnviados(item.modifiers),
+        // Como en «Cobrar»: lo regalado va en $0.00.
+        total = if (item.isCortesia) BigDecimal.ZERO else item.total,
+        modifiersLabel = listOfNotNull(etiquetaDeExtrasEnviados(item.modifiers), item.notes?.trim()?.ifBlank { null }?.let { "Nota: $it" })
+            .joinToString("\n").ifBlank { null },
         trailingBadge = if (item.isCortesia) "Cortesía" to MaterialTheme.avoqadoColors.statusInfo else null,
     )
 }
@@ -845,74 +846,72 @@ private fun SentItemRow(item: OrderDetailItem) {
 @Composable
 private fun LineRowCard(
     name: String,
-    quantity: Int,
+    /** `null` cuando [controles] ya la enseña. */
+    quantity: Int?,
     total: BigDecimal,
     modifiersLabel: String?,
-    trailingBadge: Pair<String, androidx.compose.ui.graphics.Color>?,
+    trailingBadge: Pair<String, Color>?,
+    controles: (@Composable () -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${quantity}× $name",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                modifiersLabel?.let {
+        Column(Modifier.padding(horizontal = Spacing.Space4, vertical = if (controles == null) Spacing.Space3 else Spacing.Space2)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Space3)) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        text = if (quantity == null) name else "${quantity}× $name",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                // 🔴 Fix visual encontrado EN HARDWARE (NEXGO N86, portrait
-                // angosto): la etiqueta iba PEGADA al nombre en el mismo
-                // renglón — con un nombre largo ("Coca-Cola 600ml") + "Por
-                // sincronizar", el Row se quedaba sin ancho y el texto de la
-                // etiqueta partía la palabra a la mitad ("Por sincroni-zar").
-                // Su PROPIO renglón, debajo del nombre, nunca compite por
-                // ancho con nada.
-                trailingBadge?.let { (label, color) ->
-                    Spacer(Modifier.padding(top = 2.dp))
-                    Box(
-                        modifier = Modifier
-                            .background(color.copy(alpha = 0.16f), RoundedCornerShape(50)),
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = color,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = Spacing.Space2, vertical = 2.dp),
-                        )
+                    // Completos: aquí es donde el mesero revisa lo que pidió antes de mandarlo.
+                    modifiersLabel?.let {
+                        Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    // En su propio renglón: junto a un nombre largo, la etiqueta se partía a media palabra («Por sincroni-zar», N86).
+                    trailingBadge?.let { (label, color) ->
+                        Spacer(Modifier.padding(top = 2.dp))
+                        Box(modifier = Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(50))) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = color,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = Spacing.Space2, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
+                Text(text = pesos(total), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
             }
-            Text(
-                text = moneyDisplay(total),
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            controles?.invoke()
         }
     }
 }
 
+private const val OTRO_MESERO = "otro mesero"
+
+/** Lo que dice la cuenta de otro mesero: qué sí se puede hacer aquí. */
+internal fun textoDeMesaAjena(dueno: String?, sePuedeCobrar: Boolean): String =
+    "Cuenta de ${dueno ?: OTRO_MESERO}. " + if (sePuedeCobrar) "Puedes cobrarla, no cambiarla." else "Sólo puedes verla."
+
+/** Debajo del nombre de la mesa: el nombre de la cuenta, cuántos son y quién la atiende (lo que haya). */
+internal fun subtituloDeLaCuenta(check: OrderDetail?, isProvisional: Boolean): String? = when {
+    isProvisional -> "Abierta sin internet"
+    else -> listOfNotNull(
+        check?.customerName?.trim()?.ifBlank { null },
+        check?.covers?.takeIf { it > 0 }?.let { if (it == 1) "1 persona" else "$it personas" },
+        check?.servedBy?.firstName?.trim()?.ifBlank { null }?.let { "Atiende $it" },
+    ).joinToString(" · ").ifBlank { null }
+}
+
 @Composable
-private fun OwnershipLockBanner(ownerName: String?) {
+private fun OwnershipLockBanner(texto: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -928,7 +927,7 @@ private fun OwnershipLockBanner(ownerName: String?) {
         )
         Spacer(Modifier.padding(start = Spacing.Space2))
         Text(
-            text = if (ownerName != null) "Mesa de $ownerName — solo lectura" else "Mesa de otro mesero — solo lectura",
+            text = texto,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
@@ -960,29 +959,50 @@ private fun CuentaAparteBanner(texto: String, abriendo: Boolean, onAbrir: () -> 
     }
 }
 
+/** Por qué cada acción de ⋮ está apagada (`null` = se puede). Sale debajo de su nombre. */
+internal data class MotivosDelMenu(
+    /** Nombre y personas, mover a otra mesa y cambiar de mesero. */
+    val cambiar: String?,
+    val separar: String?,
+    val cortesia: String?,
+    val juntar: String?,
+    val cancelar: String?,
+)
+
+internal fun motivosDelMenu(check: OrderDetail?, ajenaDe: String?, isProvisional: Boolean, enviando: Boolean): MotivosDelMenu {
+    val ajena = ajenaDe?.let { "Cuenta de $it" }
+    val ronda = "La ronda se está enviando".takeIf { enviando }
+    val enviados = check?.items.orEmpty()
+    // Separar y regalar van contra productos que el SERVIDOR ya conoce.
+    val sinEnviados = when {
+        enviados.isNotEmpty() -> null
+        isProvisional -> NECESITA_INTERNET
+        check == null -> "La cuenta todavía no carga"
+        else -> "Primero envía la ronda a cocina"
+    }
+    // El SERVIDOR rechaza las dos con un abono: el dinero ya quedó amarrado a estos productos.
+    val conPago = "Ya tiene un pago".takeIf { (check?.tarjeta?.pagado ?: check?.paidAmount ?: BigDecimal.ZERO).signum() > 0 }
+    return MotivosDelMenu(
+        cambiar = ajena,
+        // Uno se va y otro se queda: con uno solo la hoja se abría y nunca dejaba confirmar.
+        separar = ajena ?: sinEnviados ?: "Necesita dos productos o más".takeIf { enviados.size < 2 },
+        cortesia = ajena ?: sinEnviados ?: conPago ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
+        // Juntar no resuelve una cuenta con id local (mesa abierta sin internet aquí).
+        juntar = ajena ?: NECESITA_INTERNET.takeIf { isProvisional } ?: conPago ?: ronda,
+        cancelar = ajena ?: ronda,
+    )
+}
+
+private const val NECESITA_INTERNET = "Necesita internet"
+
 /**
- * Menú de "más acciones" — Editar detalles / Separar cuenta / Dividir por
- * puesto / Cortesía / Mover mesa (Fase 1 + Fase 3) + Fusionar cuentas /
- * Reasignar mesero / Cancelar cuenta (Fase 2). Un solo ícono `MoreVert` en vez
- * de 8 íconos sueltos: en NEXGO 480×480 el topbar ya carga
- * título+subtítulo+flecha, y el propio `AvoqadoTopBar` establece este patrón
- * (ver su preview "With Actions").
- *
- * "Cancelar cuenta" va AL FINAL y separada por un divisor — es la única
- * acción destructiva del menú (riesgo explícito del founder: difícil de
- * hacer sin querer, pero encontrable bajo presión). Un tap aquí solo ABRE
- * [CancelOrderDialog], nunca cancela directo — ver su KDoc.
+ * Las demás acciones de la cuenta, en un solo ⋮. «Cancelar cuenta» va al final y aparte: es la única que destruye, y aquí sólo abre
+ * [CancelOrderDialog].
  */
 @Composable
 private fun TableOrderOverflowMenu(
-    editDetailsEnabled: Boolean,
-    splitEnabled: Boolean,
-    splitBySeatEnabled: Boolean,
-    compEnabled: Boolean,
-    moveEnabled: Boolean,
-    mergeEnabled: Boolean,
-    cancelEnabled: Boolean,
-    assignEnabled: Boolean,
+    motivos: MotivosDelMenu,
+    conAsientos: Boolean,
     onEditDetailsClick: () -> Unit,
     onSplitClick: () -> Unit,
     onSplitBySeatClick: () -> Unit,
@@ -993,162 +1013,140 @@ private fun TableOrderOverflowMenu(
     onAssignClick: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val alElegir = { accion: () -> Unit -> { expanded = false; accion() } }
     IconButton(onClick = { expanded = true }) {
         Icon(Icons.Default.MoreVert, contentDescription = "Más acciones")
     }
     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-        DropdownMenuItem(
-            text = { Text("Editar detalles") },
-            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-            enabled = editDetailsEnabled,
-            onClick = { expanded = false; onEditDetailsClick() },
-        )
-        DropdownMenuItem(
-            text = { Text("Separar cuenta") },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null) },
-            enabled = splitEnabled,
-            onClick = { expanded = false; onSplitClick() },
-        )
-        DropdownMenuItem(
-            text = { Text("Dividir por puesto") },
-            leadingIcon = { Icon(Icons.Default.EventSeat, contentDescription = null) },
-            enabled = splitBySeatEnabled,
-            onClick = { expanded = false; onSplitBySeatClick() },
-        )
-        DropdownMenuItem(
-            text = { Text("Cortesía") },
-            leadingIcon = { Icon(Icons.Default.CardGiftcard, contentDescription = null) },
-            enabled = compEnabled,
-            onClick = { expanded = false; onCompClick() },
-        )
-        DropdownMenuItem(
-            text = { Text("Mover mesa") },
-            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
-            enabled = moveEnabled,
-            onClick = { expanded = false; onMoveClick() },
-        )
-        DropdownMenuItem(
-            text = { Text("Fusionar cuentas") },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.CallMerge, contentDescription = null) },
-            enabled = mergeEnabled,
-            onClick = { expanded = false; onMergeClick() },
-        )
-        DropdownMenuItem(
-            text = { Text("Reasignar mesero") },
-            leadingIcon = { Icon(Icons.Default.AssignmentInd, contentDescription = null) },
-            enabled = assignEnabled,
-            onClick = { expanded = false; onAssignClick() },
-        )
+        OpcionDelMenu("Nombre y personas", Icons.Default.Edit, motivos.cambiar, alElegir(onEditDetailsClick))
+        OpcionDelMenu("Separar cuenta", Icons.AutoMirrored.Filled.CallSplit, motivos.separar, alElegir(onSplitClick))
+        if (conAsientos) OpcionDelMenu("Separar por asiento", Icons.Default.EventSeat, null, alElegir(onSplitBySeatClick))
+        OpcionDelMenu("Cortesía", Icons.Default.CardGiftcard, motivos.cortesia, alElegir(onCompClick))
+        OpcionDelMenu("Mover a otra mesa", Icons.Default.SwapHoriz, motivos.cambiar, alElegir(onMoveClick))
+        OpcionDelMenu("Juntar cuentas", Icons.AutoMirrored.Filled.CallMerge, motivos.juntar, alElegir(onMergeClick))
+        OpcionDelMenu("Cambiar mesero", Icons.Default.AssignmentInd, motivos.cambiar, alElegir(onAssignClick))
         HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text("Cancelar cuenta", color = MaterialTheme.colorScheme.error) },
-            leadingIcon = { Icon(Icons.Default.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            enabled = cancelEnabled,
-            onClick = { expanded = false; onCancelClick() },
-        )
+        OpcionDelMenu("Cancelar cuenta", Icons.Default.Cancel, motivos.cancelar, alElegir(onCancelClick), peligro = true)
     }
 }
 
+/** Una acción de ⋮: apagada dice por qué, y en rojo sólo si de verdad se puede tocar. */
+@Composable
+private fun OpcionDelMenu(texto: String, icono: ImageVector, motivo: String?, onClick: () -> Unit, peligro: Boolean = false) {
+    val color = if (peligro && motivo == null) MaterialTheme.colorScheme.error else LocalContentColor.current
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(texto, color = if (peligro && motivo == null) color else Color.Unspecified)
+                motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        leadingIcon = { Icon(icono, contentDescription = null, tint = if (peligro && motivo == null) color else LocalContentColor.current) },
+        enabled = motivo == null,
+        onClick = onClick,
+    )
+}
+
+/** El renglón de arriba de los botones: por qué todavía no se puede cobrar, o que el envío lento sigue vivo. */
+internal fun avisoDelPie(
+    hayPorEnviar: Boolean,
+    enviando: Boolean,
+    tarda: Boolean,
+    puedeEditar: Boolean,
+    sePuedeCobrar: Boolean,
+    motivoSinPagar: String?,
+): String? = when {
+    enviando -> "Sigue enviando la ronda… no vuelvas a tocar".takeIf { tarda }
+    !sePuedeCobrar -> motivoSinPagar
+    !hayPorEnviar -> null
+    puedeEditar -> "Para cobrar, primero envía o quita lo nuevo."
+    else -> "Otro mesero dejó productos sin enviar: todavía no se puede cobrar."
+}
+
+/**
+ * Un solo botón fuerte, el del paso que sigue: con algo nuevo, «Enviar ronda»; sin nada nuevo, «Cobrar»; en una cuenta vacía, «Agregar
+ * productos». En la de otro mesero que tampoco se cobra aquí no hay pie: el aviso de arriba ya dice que sólo se ve.
+ */
 @Composable
 private fun TableOrderBottomBar(
     pendingCount: Int,
     pendingTotal: BigDecimal,
     isSending: Boolean,
     sendTakingLong: Boolean,
-    readOnly: Boolean,
     puedeEditar: Boolean,
+    /** La cuenta todavía no llega: el lugar de «Cobrar» se aparta para que los botones no se muevan bajo el dedo. */
+    cargando: Boolean,
     canCheckout: Boolean,
     checkTotal: BigDecimal?,
-    /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí (en gris, con su razón). */
+    /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí. */
     motivoSinPagar: String? = null,
     onAddProducts: () -> Unit,
     onSendRound: () -> Unit,
     onNavigateToCheckout: () -> Unit,
 ) {
+    val aviso = avisoDelPie(pendingCount > 0, isSending, sendTakingLong, puedeEditar, canCheckout, motivoSinPagar)
+    if (!puedeEditar && !canCheckout && pendingCount == 0 && aviso == null) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface),
     ) {
         HorizontalDivider()
-        // 🔴 Hallazgo real (founder, PAX en vivo) — ver KDoc de
-        // `TableOrderViewModel._sendTakingLong`: un envío lento (ngrok/red
-        // real) dejaba el spinner mudo del botón indistinguible de
-        // "se congeló" hasta 25s. Este texto SOLO aparece pasado el umbral
-        // de reafirmación — nunca reemplaza al spinner del botón, nunca toca
-        // AvoqadoButton (compartido con "Cobrar", intocable).
-        if (isSending && sendTakingLong) {
-            Text(
-                text = "Sigue enviando la ronda… no vuelvas a tocar",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
+            verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
         ) {
-            FilledIconButton(
-                onClick = onAddProducts,
-                enabled = puedeEditar,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Agregar productos")
-            }
-
-            AvoqadoButton(
-                text = if (pendingCount > 0) "Enviar ronda · ${moneyDisplay(pendingTotal)}" else "Enviar ronda",
-                onClick = onSendRound,
-                enabled = puedeEditar && pendingCount > 0 && !isSending,
-                loading = isSending,
-                fullWidth = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // "Pagar" — Plan C, Task 8. Solo cuando hay algo YA enviado a cocina
-        // (canCheckout) y sin rondas pendientes de mandar primero (evita
-        // cobrar una cuenta que todavía no refleja lo que el mesero acaba de
-        // teclear).
-        if (!canCheckout && motivoSinPagar != null) {
-            Text(
-                text = motivoSinPagar,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.Space4, vertical = Spacing.Space2),
-            )
-        }
-        if (canCheckout) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.Space4, vertical = Spacing.Space2),
-            ) {
-                com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton(
-                    text = "Pagar · ${moneyDisplay(checkTotal ?: BigDecimal.ZERO)}",
-                    onClick = onNavigateToCheckout,
-                    enabled = pendingCount == 0 && !isSending,
-                    fullWidth = true,
+            aviso?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space3), verticalAlignment = Alignment.CenterVertically) {
+                if (pendingCount > 0) {
+                    FilledIconButton(
+                        onClick = onAddProducts,
+                        enabled = puedeEditar,
+                        modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Agregar productos")
+                    }
+                    AvoqadoButton(
+                        text = "Enviar ronda · ${pesos(pendingTotal)}",
+                        onClick = onSendRound,
+                        enabled = puedeEditar && !isSending,
+                        loading = isSending,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    if (puedeEditar && !canCheckout && !cargando) {
+                        AvoqadoButton(text = "Agregar productos", onClick = onAddProducts, icon = Icons.Default.Add, modifier = Modifier.weight(1f))
+                    } else if (puedeEditar) {
+                        AvoqadoSecondaryButton(text = "Agregar", onClick = onAddProducts, icon = Icons.Default.Add, modifier = Modifier.weight(1f))
+                    }
+                    if (canCheckout) {
+                        // En $0.00 sólo llega la cuenta regalada completa: ahí no se cobra, se cierra.
+                        val porCobrar = checkTotal ?: BigDecimal.ZERO
+                        AvoqadoButton(
+                            text = if (porCobrar.signum() > 0) "Cobrar ${pesos(porCobrar)}" else "Cerrar cuenta",
+                            onClick = onNavigateToCheckout,
+                            modifier = Modifier.weight(1.4f),
+                        )
+                    } else if (cargando) {
+                        AvoqadoButton(text = "Cobrar", onClick = {}, loading = true, modifier = Modifier.weight(1.4f))
+                    }
+                }
             }
         }
     }
 }
-
-private fun moneyDisplay(amount: BigDecimal): String = "$${amount.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
 
 /** "Ronda 3" (más reciente) → "Ronda 1" (primera) — o la hora si se puede parsear. */
 internal fun roundLabel(sentAt: String?, roundNumber: Int, zona: java.time.ZoneId): String {
@@ -1199,7 +1197,7 @@ internal fun resolveTableOrderBodyState(
 }
 
 /**
- * Si "Dividir por puesto" debe estar habilitado — extraído a función pura
+ * Si «Separar por asiento» sale en ⋮ — extraído a función pura
  * (`internal`, sin Compose) por el mismo motivo que [resolveTableOrderBodyState],
  * ver `TableOrderScreenStateTest`.
  *
@@ -1209,12 +1207,13 @@ internal fun resolveTableOrderBodyState(
  * `TablesRepository.splitOrderBySeat`), así que una cuenta armada
  * ÍNTEGRAMENTE en esta terminal SIEMPRE tiene 0 items con `seat` y el server
  * SIEMPRE rechazaría con "se necesitan al menos dos puestos" — un botón que
- * siempre falla es peor que no tenerlo. Solo se habilita si el cheque YA
- * trae asientos (típicamente porque llegó de Android/iOS, que SÍ los
- * asignan) — ahí la acción funciona de verdad hoy.
+ * siempre falla es peor que no tenerlo. Sólo sale si la cuenta YA trae
+ * productos de DOS asientos distintos (típicamente porque llegó de
+ * Android/iOS, que SÍ los asignan): con uno solo el server también la
+ * rechaza (hz:9a3fa1e1:D4).
  */
 internal fun splitBySeatEnabled(readOnly: Boolean, hasSentItems: Boolean, check: OrderDetail?): Boolean =
-    !readOnly && hasSentItems && check?.items?.any { it.seat != null } == true
+    !readOnly && hasSentItems && check?.items.orEmpty().mapNotNull { it.seat }.distinct().size >= 2
 
 /**
  * ¿Se PINTA el botón "Pagar"? — la condición literal del `if (canCheckout)` de
@@ -1274,7 +1273,7 @@ internal fun checkoutButtonVisible(
 // PREVIEWS
 // ══════════════════════════════════════════════════════════════════════
 
-@Preview(showBackground = true, widthDp = 480, heightDp = 480, name = "NEXGO 480×480 — vacía")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — vacía")
 @Composable
 private fun TableOrderScreenEmptyPreview() {
     AvoqadoTheme {
@@ -1300,7 +1299,7 @@ private fun TableOrderScreenEmptyPreview() {
     }
 }
 
-@Preview(showBackground = true, widthDp = 720, heightDp = 1280, name = "PAX A920 — con rondas + pendiente + solo lectura")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — de otro mesero, sólo para ver")
 @Composable
 private fun TableOrderScreenFullPreview() {
     AvoqadoTheme {
@@ -1324,6 +1323,49 @@ private fun TableOrderScreenFullPreview() {
             readOnly = true,
             readOnlyForPayment = true,
             lockOwnerName = "Fátima Flores",
+            snackbarHostState = remember { SnackbarHostState() },
+            onNavigateBack = {},
+            onAddProducts = {},
+            onSendRound = {},
+            onRetryLoad = {},
+            onNavigateToCheckout = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — con una ronda por enviar")
+@Composable
+private fun TableOrderScreenPorEnviarPreview() {
+    AvoqadoTheme {
+        TableOrderScreenContent(
+            session = TableSession.Active(tableId = "1", tableNumber = "M1", areaName = "Barra", orderId = "order-1", total = BigDecimal("129.00")),
+            check = OrderDetail(
+                id = "order-1",
+                subtotal = BigDecimal("129.00"),
+                total = BigDecimal("129.00"),
+                covers = 2,
+                servedBy = com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary(id = "w1", firstName = "María", lastName = "González"),
+                items = listOf(
+                    OrderDetailItem(id = "i1", productName = "Alitas Buffalo", quantity = 1, unitPrice = BigDecimal("129.00"), total = BigDecimal("129.00"), sentToKitchenAt = "2026-12-22T21:00:00Z"),
+                ),
+            ),
+            isLoadingCheck = false,
+            checkLoadFailed = false,
+            isSending = false,
+            sendTakingLong = false,
+            pendingLines = listOf(
+                PendingRoundCart.Line(productId = "p1", name = "Agua mineral", unitPrice = BigDecimal("30.00"), quantity = 2),
+                PendingRoundCart.Line(
+                    productId = "p2",
+                    name = "Hamburguesa Clásica con queso y tocino",
+                    unitPrice = BigDecimal("149.00"),
+                    modifiers = listOf(PendingRoundCart.Modifier("m1", "Término medio"), PendingRoundCart.Modifier("m2", "Papas a la francesa")),
+                ),
+            ),
+            queuedLines = emptyList(),
+            readOnly = false,
+            readOnlyForPayment = false,
+            lockOwnerName = null,
             snackbarHostState = remember { SnackbarHostState() },
             onNavigateBack = {},
             onAddProducts = {},
@@ -1382,7 +1424,7 @@ private fun TableOrderScreenConDescuentosPreview() {
  * `tables:pay-any`. Compárese con [TableOrderScreenFullPreview], que es el
  * MISMO estado para un mesero sin ese permiso y ahí sí lo esconde.
  */
-@Preview(showBackground = true, widthDp = 720, heightDp = 1280, name = "PAX A920 — CAJERO en mesa ajena: solo lectura PERO cobra")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — de otro mesero, y se puede cobrar")
 @Composable
 private fun TableOrderScreenCashierCanPayPreview() {
     AvoqadoTheme {
@@ -1455,7 +1497,7 @@ private fun TableOrderScreenCuentaApartePreview() {
  * [TableOrderScreenEmptyPreview] — nunca "Todavía no hay nada en esta
  * cuenta".
  */
-@Preview(showBackground = true, widthDp = 480, heightDp = 480, name = "NEXGO 480×480 — falló la carga inicial (Mesa M1)")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — falló la carga inicial (Mesa M1)")
 @Composable
 private fun TableOrderScreenLoadFailedPreview() {
     AvoqadoTheme {

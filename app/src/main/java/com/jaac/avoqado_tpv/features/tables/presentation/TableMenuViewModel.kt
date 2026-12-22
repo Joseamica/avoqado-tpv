@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.ProductoGuardado
+import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
@@ -40,7 +41,17 @@ data class TableMenuUiState(
     val avisoCatalogo: String? = null,
 ) {
     fun productsForSelectedCategory(): List<MenuProduct> =
-        if (selectedCategoryId == null) products else products.filter { it.categoryId == selectedCategoryId }
+        if (selectedCategoryId == null) enElOrdenDelMenu() else products.filter { it.categoryId == selectedCategoryId }
+
+    /** Lo que pinta la cuadrícula: la categoría elegida o, buscando, lo que coincida de TODO el menú. */
+    fun entradas(busqueda: String = ""): List<EntradaDeCatalogo<MenuProduct>> =
+        reglasDeMesas.entradasParaMostrar(if (busqueda.isBlank()) productsForSelectedCategory() else enElOrdenDelMenu(), familias, busqueda)
+
+    /** hz:9a3fa1e1:D4: por categoría, en el orden de los botones de arriba; el SERVIDOR los manda revueltos y el menú guardado traía otro orden. */
+    private fun enElOrdenDelMenu(): List<MenuProduct> {
+        val lugar = categories.withIndex().associate { (indice, categoria) -> categoria.id to indice }
+        return products.sortedBy { lugar[it.categoryId] ?: Int.MAX_VALUE }
+    }
 }
 
 /**

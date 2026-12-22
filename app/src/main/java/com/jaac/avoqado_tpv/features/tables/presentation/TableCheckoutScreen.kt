@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,25 +12,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,8 +35,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -61,10 +55,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +71,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.content.Intent
 import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
@@ -90,12 +85,13 @@ import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
-import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.RenglonDeLaTarjeta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderServiceChargeLine
+import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -241,6 +237,7 @@ fun TableCheckoutScreen(
     state.cashReceipt?.let { receipt ->
         CashReceiptDialog(
             receipt = receipt,
+            falta = if (receipt.isSettlingPayment) BigDecimal.ZERO else state.remaining,
             onDismiss = viewModel::consumeCashReceipt,
         )
     }
@@ -409,6 +406,7 @@ fun TableCheckoutScreen(
                 discountTriggered = true
                 viewModel.applyDiscount(discountId)
             },
+            onRetry = viewModel::loadAvailableDiscounts,
         )
     }
 
@@ -426,6 +424,7 @@ fun TableCheckoutScreen(
                 serviceChargeTriggered = true
                 viewModel.applyServiceCharge(serviceChargeId)
             },
+            onRetry = viewModel::loadAvailableServiceCharges,
         )
     }
 }
@@ -447,7 +446,7 @@ private fun TableCheckoutScreenContent(
     onEqualPartsChanged: (Int) -> Unit,
     onEqualPartsPayingForChanged: (Int) -> Unit,
     onToggleItem: (String) -> Unit,
-    onTipChanged: (BigDecimal) -> Unit,
+    onTipChanged: (String) -> Unit,
     onPayCash: () -> Unit,
     onPayCard: () -> Unit,
     onCalcularElCambio: () -> Unit = {},
@@ -461,7 +460,7 @@ private fun TableCheckoutScreenContent(
     val check = state.check
 
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.imePadding(),
         topBar = {
             AvoqadoTopBar(
                 title = "Cobrar · ${session.label}",
@@ -511,7 +510,7 @@ private fun TableCheckoutScreenContent(
                         .padding(padding)
                         .fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = Spacing.Space4, vertical = Spacing.Space3),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.Space4),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.Space3),
                 ) {
                     item(key = "summary") {
                         CheckSummaryCard(
@@ -534,24 +533,22 @@ private fun TableCheckoutScreenContent(
                     // sheet, `DiscountPickerSheet` simplemente se queda cargando
                     // y el error real (si lo hay) sale por el snackbar compartido.
                     if (check != null) {
-                        item(key = "add-discount") {
-                            AvoqadoSecondaryButton(
-                                text = "+ Agregar descuento",
-                                onClick = onAddDiscountClick,
-                                fullWidth = true,
-                            )
-                        }
-                        // "Cargo por servicio" (Fase 3, APPLY_SERVICE_CHARGE) — mismo
-                        // criterio que el descuento de arriba: solo con el cheque YA
-                        // cargado (el catálogo se lee del server). Manual override del
-                        // auto-apply por comensales, así que vive junto al descuento —
-                        // ambos afectan el TOTAL antes de cobrar.
-                        item(key = "add-service-charge") {
-                            AvoqadoSecondaryButton(
-                                text = "+ Agregar cargo por servicio",
-                                onClick = onAddServiceChargeClick,
-                                fullWidth = true,
-                            )
+                        // "Cargo por servicio" (Fase 3, APPLY_SERVICE_CHARGE): mismo criterio. Los dos cambian el TOTAL antes de cobrar.
+                        item(key = "descuento-y-cargo") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+                                AvoqadoSecondaryButton(
+                                    text = "Descuento",
+                                    onClick = onAddDiscountClick,
+                                    icon = Icons.Default.Add,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AvoqadoSecondaryButton(
+                                    text = "Cargo",
+                                    onClick = onAddServiceChargeClick,
+                                    icon = Icons.Default.Add,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
 
@@ -574,7 +571,8 @@ private fun TableCheckoutScreenContent(
                         item(key = "split-chips") {
                             SplitTypeChips(
                                 selected = state.splitType,
-                                itemsAvailable = !check?.items.isNullOrEmpty(),
+                                // hz:9a3fa1e1:D4: en la Nexgo ni el efectivo ni la tarjeta cobran «Por producto»: no se ofrece.
+                                itemsAvailable = BuildConfig.ENABLE_PAX_SDK && !check?.items.isNullOrEmpty(),
                                 onSelect = onSelectSplitType,
                             )
                         }
@@ -589,11 +587,7 @@ private fun TableCheckoutScreenContent(
                                     singleLine = true,
                                     // hz:80ad6cb1:D2: más de dos decimales no se cobra; se dice aquí, no en silencio.
                                     isError = !montoConCentavos(state.customAmountInput),
-                                    supportingText = if (montoConCentavos(state.customAmountInput)) {
-                                        null
-                                    } else {
-                                        { Text("Usa pesos con hasta dos decimales, por ejemplo 12.50") }
-                                    },
+                                    supportingText = if (montoConCentavos(state.customAmountInput)) null else { { Text(ESCRIBE_PESOS) } },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -644,20 +638,21 @@ private fun TableCheckoutScreenContent(
                     // hz:f0b1dac7:D1: el cierre en $0.00 no lleva propina (con ella sería un cobro): no se ofrece.
                     if (!state.cierraEnCero) item(key = "tip") {
                         OutlinedTextField(
-                            value = if (state.tipAmount == BigDecimal.ZERO) "" else state.tipAmount.toPlainString(),
-                            onValueChange = { text -> onTipChanged(text.toBigDecimalOrNull() ?: BigDecimal.ZERO) },
+                            value = state.tipInput,
+                            onValueChange = onTipChanged,
                             label = { Text("Propina (opcional)") },
                             prefix = { Text("$") },
                             singleLine = true,
+                            isError = state.propinaMalEscrita,
+                            supportingText = when {
+                                state.propinaMalEscrita -> { { Text(ESCRIBE_PESOS) } }
+                                state.tipAmount.signum() > 0 && chargeableAmount.signum() > 0 ->
+                                    { { Text("Se cobran ${pesos(conLaPropina(state, chargeableAmount))} con la propina") } }
+                                else -> null
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-
-                    if (!state.isOnline && !state.cierraEnCero) {
-                        item(key = "offline-banner") {
-                            OfflineCardNotice(reason = state.cardPaymentDisabledReason)
-                        }
                     }
                 }
             }
@@ -678,12 +673,12 @@ internal fun preguntaDeQuitar(pendiente: PorQuitar, check: OrderDetail?): Pregun
     check == null -> null
     pendiente.esCargo -> check.serviceCharges.firstOrNull { it.id == pendiente.id && !it.isAutomatic }?.let {
         val importe = renglonDelServidor(check, "CARGO", it.id)?.importe ?: it.amount
-        PreguntaDeQuitar("¿Quitar el cargo?", "${it.name.ifBlank { "Cobro por servicio" }} · ${moneyDisplay(importe)}")
+        PreguntaDeQuitar("¿Quitar el cargo?", "${it.name.ifBlank { "Cobro por servicio" }} · ${pesos(importe)}")
     }
     else -> check.orderDiscounts.firstOrNull { it.id == pendiente.id && quitarDeLaRebaja(it, quitandoOtra = false).activo }?.let {
         // hz:80ad6cb1:D2 (paso B): lo que ese descuento de verdad rebaja hoy (una cortesía sobre un fijo rebaja menos que su importe).
         val importe = renglonDelServidor(check, "DESCUENTO", it.id)?.importe ?: -it.amount
-        PreguntaDeQuitar("¿Quitar el descuento?", "${it.name.ifBlank { "Descuento" }} · ${moneyDisplay(importe)}")
+        PreguntaDeQuitar("¿Quitar el descuento?", "${it.name.ifBlank { "Descuento" }} · ${pesos(importe)}")
     }
 }
 
@@ -764,7 +759,7 @@ internal fun CheckSummaryCard(
                 )
                 if (sinCuenta == COBRO_CON_LO_DE_ESTA_TERMINAL) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
-                    SummaryRow(label = "Restante", amount = remaining, emphasized = true)
+                    SummaryRow(label = "Por cobrar", amount = remaining, emphasized = true)
                 }
                 return@Column
             }
@@ -978,7 +973,7 @@ private fun SummaryRow(
             }
         }
         Text(
-            text = moneyDisplay(amount),
+            text = pesos(amount),
             style = if (emphasized) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
             fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Normal,
             color = color ?: MaterialTheme.colorScheme.onSurface,
@@ -986,45 +981,31 @@ private fun SummaryRow(
     }
 }
 
+/** El orden en que se ofrecen; en 360 dp caben de dos en dos. */
+private val FORMAS_DE_DIVIDIR = listOf(
+    CheckoutSplitType.FULLPAYMENT,
+    CheckoutSplitType.EQUALPARTS,
+    CheckoutSplitType.PERPRODUCT,
+    CheckoutSplitType.CUSTOMAMOUNT,
+)
+
+/**
+ * hz:9a3fa1e1:D4 (22-dic): todas las formas de dividir a la vista. En una fila que se deslizaba, las últimas quedaban cortadas en la
+ * orilla (360 dp) y nada decía que había más.
+ */
 @Composable
 private fun SplitTypeChips(
     selected: CheckoutSplitType,
     itemsAvailable: Boolean,
     onSelect: (CheckoutSplitType) -> Unit,
 ) {
-    // 🔴 Bug real encontrado EN HARDWARE (PAX A910S, Task 8): con 4 chips en
-    // una Row sin scroll, "Partes iguales"/"Por artículo" quedaban fuera del
-    // ancho visible — NUNCA alcanzables, ni con scroll vertical (el Row no es
-    // parte del eje que se desplaza). Confirmado con uiautomator: el último
-    // chip visible ("Monto personalizado") terminaba en x=640 de 720dp de
-    // ancho, sin espacio para uno más. Horizontal scroll propio, igual
-    // patrón que un carrusel de categorías.
-    val tipos = CheckoutSplitType.entries.filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }
-    val lista = rememberLazyListState()
-    // hz:d0449812:D1 (PAX): la pantalla también elige sola (vuelve en «Partes iguales», acaba en «Cuenta completa»): sin esto, el elegido
-    // quedaba fuera de la vista y parecía que no había ninguno.
-    LaunchedEffect(selected, tipos.size) {
-        val elegido = tipos.indexOf(selected)
-        val visible = lista.layoutInfo.visibleItemsInfo.any {
-            it.index == elegido && it.offset >= 0 && it.offset + it.size <= lista.layoutInfo.viewportEndOffset
-        }
-        if (elegido >= 0 && !visible) lista.animateScrollToItem(elegido)
-    }
-    LazyRow(
-        state = lista,
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
-    ) {
-        items(tipos) { type ->
-            FilterChip(
-                selected = selected == type,
-                onClick = { onSelect(type) },
-                label = { Text(type.label) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+        FORMAS_DE_DIVIDIR.filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }.chunked(2).forEach { fila ->
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+                fila.forEach { forma ->
+                    OpcionDeTexto(forma.label, elegida = forma == selected, onClick = { onSelect(forma) }, modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 }
@@ -1072,7 +1053,7 @@ private fun EqualPartsPicker(
             }
             Spacer(Modifier.height(Spacing.Space2))
             Text(
-                text = "${moneyDisplay(perPart)} por parte",
+                text = "${pesos(perPart)} por parte",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1112,10 +1093,25 @@ private fun Stepper(value: Int, enabled: Boolean, onDecrement: () -> Unit, onInc
     }
 }
 
+/**
+ * Un producto de la cuenta que se puede elegir: «Por producto», «Separar cuenta» y «Cortesía» usan éste mismo. Todo el renglón responde
+ * (antes, sólo la casilla) y trae sus extras: dos iguales con distinta salsa no se confunden.
+ */
 @Composable
-internal fun SelectableItemRow(item: OrderDetailItem, precio: BigDecimal, selected: Boolean, onToggle: () -> Unit) {
+internal fun SelectableItemRow(
+    item: OrderDetailItem,
+    precio: BigDecimal,
+    selected: Boolean,
+    /** Lo regalado se puede mover a otra cuenta, pero no cobrarse ni regalarse otra vez. */
+    cortesiaSeElige: Boolean = false,
+    onToggle: () -> Unit,
+) {
+    val seElige = !item.isCortesia || cortesiaSeElige
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardDefaults.shape)
+            .then(if (seElige) Modifier.toggleable(value = selected, role = Role.Checkbox, onValueChange = { onToggle() }) else Modifier),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Row(
@@ -1123,30 +1119,30 @@ internal fun SelectableItemRow(item: OrderDetailItem, precio: BigDecimal, select
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
         ) {
             // hz:97eaf58b:D2: lo regalado se ve (el cliente lo busca en su cuenta), en $0.00 y sin casilla: nadie lo paga.
-            if (item.isCortesia) Spacer(Modifier.size(48.dp)) else Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            Box(Modifier.size(width = 24.dp, height = 40.dp), contentAlignment = Alignment.Center) {
+                if (seElige) Checkbox(checked = selected, onCheckedChange = null)
+            }
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "${item.quantity}× ${item.productName ?: "Producto"}",
+                    text = "${item.quantity}× ${item.nombre}",
                     style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                etiquetaDeExtrasEnviados(item.modifiers)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (item.isCortesia) {
                     Text("Cortesía", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.avoqadoColors.statusInfo)
                 }
             }
             Text(
-                text = moneyDisplay(if (item.isCortesia) BigDecimal.ZERO else precio),
+                text = pesos(if (item.isCortesia) BigDecimal.ZERO else precio),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-            )
-            if (item.isCortesia) Spacer(Modifier.width(Spacing.Space2 + 20.dp)) else Icon(
-                imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.padding(start = Spacing.Space2).size(20.dp),
             )
         }
     }
@@ -1160,32 +1156,13 @@ private fun ProductoRegalado(item: OrderDetailItem) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "${item.quantity}× ${item.productName ?: "Producto"}",
+            text = "${item.quantity}× ${item.nombre}",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(text = moneyDisplay(item.total), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun OfflineCardNotice(reason: String?) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.avoqadoColors.offlineOrange.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-            .padding(Spacing.Space3),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Default.WifiOff, contentDescription = null, tint = MaterialTheme.avoqadoColors.offlineOrange, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.padding(start = Spacing.Space2))
-        Text(
-            text = "Tarjeta no disponible — ${reason ?: "necesita conexión"}. La cuenta se queda abierta.",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Text(text = pesos(item.total), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -1196,7 +1173,9 @@ internal fun subtituloDelCobro(state: TableCheckoutState): String? = when {
     state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
     // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
     state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
-    else -> "Restante ${moneyDisplay(state.remaining)}"
+    // Sin la cuenta leída (mesa abierta sin internet) no hubo abono que restar.
+    state.check == null -> "Por cobrar ${pesos(state.remaining)}"
+    else -> "Restante ${pesos(state.remaining)}"
 }
 
 /** hz:d9cc7052:D2 (3b): «Efectivo» se puede tocar (sin contar un cobro en curso): ahí también se ofrece «Calcular el cambio». */
@@ -1215,7 +1194,7 @@ internal fun laHojaDelCambioSigue(foto: TableCheckoutState, ahora: TableCheckout
 /** hz:d9cc7052:D2 (3b): lo que el mesero entrega de cambio; `null` = cobró el efectivo exacto (no usó «Calcular el cambio»). */
 internal fun lineaDelCambio(receipt: CashReceiptSummary): String? = receipt.recibido?.let { recibido ->
     val cambio = recibido - totalEnEfectivo(receipt.amount, receipt.tipAmount)
-    "Recibió ${moneyDisplay(recibido)} · " + if (cambio.signum() > 0) "Cambio ${moneyDisplay(cambio)}" else "Sin cambio"
+    "Recibió ${pesos(recibido)} · " + if (cambio.signum() > 0) "Cambio ${pesos(cambio)}" else "Sin cambio"
 }
 
 /** hz:f0b1dac7:D1: el mismo texto que ANDROID (`CobroDeCuentaScreen.TEXTO_CERRAR_EN_CERO`). */
@@ -1230,7 +1209,18 @@ internal fun montoDelBotonEfectivo(
     state: TableCheckoutState,
     chargeableAmount: BigDecimal,
     cashSupportsThisSplit: Boolean,
-): BigDecimal? = chargeableAmount.takeIf { cashSupportsThisSplit && !(state.check == null && state.efectivoBloqueadoPor != null) }
+): BigDecimal? = conLaPropina(state, chargeableAmount)
+    // Sin monto escrito todavía no hay nada que cobrar: «$0.00» en el botón confunde.
+    .takeIf { cashSupportsThisSplit && it.signum() > 0 && !(state.check == null && state.efectivoBloqueadoPor != null) }
+
+/**
+ * hz:9a3fa1e1:D4 (22-dic): lo que hay que recibir: el [importe] más la propina escrita. Es lo que dicen los botones; antes decían la cuenta
+ * sola. Sin nada por cobrar, la propina sola no se cobra.
+ */
+internal fun conLaPropina(state: TableCheckoutState, importe: BigDecimal): BigDecimal =
+    if (importe.signum() > 0) importe + state.tipAmount else importe
+
+internal const val ESCRIBE_PESOS = "Usa pesos con hasta dos decimales, por ejemplo 12.50"
 
 /**
  * hz:f0b1dac7:D1 (Codex r3 #3): sin red, el pie ya dice «ciérrala cuando vuelva la conexión»; el aviso de que la red falló a medio
@@ -1370,11 +1360,15 @@ private fun CheckoutBottomBar(
                 }
             }
         }
-        val cardReason = pie.razonDeLaTarjeta
-        if (cardReason != null) {
+        val tarda = tardaEnGuardar(state.isProcessingCash)
+        listOfNotNull(
+            pie.razonDeLaTarjeta?.let { "Tarjeta: ${it.replaceFirstChar(Char::lowercase)}" },
+            "«Por producto» sólo se cobra con tarjeta.".takeIf { !cashSupportsThisSplit },
+            "Sigue guardando el cobro… no vuelvas a tocar".takeIf { tarda },
+        ).forEach { razon ->
             Text(
-                text = cardReason,
-                style = MaterialTheme.typography.labelSmall,
+                text = razon,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
             )
@@ -1396,8 +1390,8 @@ private fun CheckoutBottomBar(
                 )
             } else {
                 CheckoutChargeButton(
-                    label = if (!cashSupportsThisSplit) "Efectivo no disponible" else "Efectivo",
-                    amountText = montoDelBotonEfectivo(state, chargeableAmount, cashSupportsThisSplit)?.let(::moneyDisplay),
+                    label = "Efectivo",
+                    amountText = montoDelBotonEfectivo(state, chargeableAmount, cashSupportsThisSplit)?.let(::pesos),
                     onClick = onPayCash,
                     enabled = cashEnabled,
                     loading = state.isProcessingCash,
@@ -1405,8 +1399,8 @@ private fun CheckoutBottomBar(
                     modifier = Modifier.weight(1f),
                 )
                 CheckoutChargeButton(
-                    label = if (cardAvailable) "Tarjeta" else "Tarjeta no disponible",
-                    amountText = if (cardAvailable) moneyDisplay(chargeableAmount) else null,
+                    label = "Tarjeta",
+                    amountText = if (cardAvailable) pesos(conLaPropina(state, chargeableAmount)) else null,
                     onClick = onPayCard,
                     enabled = cardEnabled,
                     loading = state.isHandingOffToCard,
@@ -1422,6 +1416,20 @@ private fun CheckoutBottomBar(
             }
         }
     }
+}
+
+/** Pasados 4 s sin respuesta (internet lento, servidor sin contestar), el girador solo no dice nada: se dice que sigue. */
+@Composable
+private fun tardaEnGuardar(guardando: Boolean): Boolean {
+    var tarda by remember { mutableStateOf(false) }
+    LaunchedEffect(guardando) {
+        tarda = false
+        if (guardando) {
+            delay(TableOrderViewModel.SEND_ROUND_REASSURANCE_DELAY_MS)
+            tarda = true
+        }
+    }
+    return tarda
 }
 
 /**
@@ -1500,133 +1508,11 @@ private fun CheckoutChargeButton(
     }
 }
 
-/**
- * Confirmación de recibo tras un cobro en EFECTIVO — cierra la asimetría con
- * TARJETA descrita en el KDoc de [TableCheckoutViewModel]: TARJETA siempre
- * terminaba en la pantalla de éxito de "Cobrar" (con recibo); EFECTIVO se
- * quedaba mudo. Se muestra en TODO cobro (encolado o no) — ver KDoc de
- * [CashReceiptSummary].
- *
- * La invitación a calificar SOLO aparece cuando [CashReceiptSummary.isSettlingPayment]
- * es true — pedirla en cada pago de una cuenta dividida generaría un `Review`
- * por split para la MISMA visita y sesgaría el promedio del venue (regla dura
- * del founder, verificada contra `avoqado-server/prisma/schema.prisma:3716`:
- * `Review.venueId` promedia TODOS los reviews del venue). No hay picker de
- * estrellas aquí a propósito: `applyPayCash` (server) todavía no acepta un
- * campo `rating` en el payload de `PAY_CASH` — construir un selector que
- * capture un número y no lo mande a ningún lado sería peor que no tener uno
- * (el mesero/cliente creería que quedó guardado). En su lugar se apoya en el
- * canal que YA funciona hoy: la página del recibo digital (`receiptUrl`)
- * expone su propio formulario de review (`receiptReview.tpv.service.ts`,
- * ruta pública), así que EXISTE una forma real de calificar — esta pantalla
- * solo decide CUÁNDO invitar a usarla.
- */
-/** hz:f0b1dac7:D1: un cierre en $0.00 (cuenta regalada) no es un «cobro». */
-internal fun tituloDelRecibo(receipt: CashReceiptSummary): String {
-    val cierre = receipt.totalAmount.signum() == 0
-    return when {
-        cierre -> "Cuenta cerrada"
-        receipt.queued -> "Cobro guardado"
-        else -> "Cobro registrado"
-    }
-}
-
-@Composable
-private fun CashReceiptDialog(
-    receipt: CashReceiptSummary,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Payments, contentDescription = null) },
-        title = { Text(tituloDelRecibo(receipt)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
-                if (!receipt.orderNumber.isNullOrBlank()) {
-                    Text("Folio: ${receipt.orderNumber}", style = MaterialTheme.typography.bodyMedium)
-                }
-                Text("Cobrado: ${moneyDisplay(receipt.amount)}", style = MaterialTheme.typography.bodyMedium)
-                if (receipt.tipAmount > BigDecimal.ZERO) {
-                    Text("Propina: ${moneyDisplay(receipt.tipAmount)}", style = MaterialTheme.typography.bodyMedium)
-                }
-                Text(
-                    "Total: ${moneyDisplay(receipt.totalAmount)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                lineaDelCambio(receipt)?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-                Spacer(Modifier.height(Spacing.Space2))
-                when {
-                    receipt.queued -> Text(
-                        "Sin conexión — el ticket digital estará disponible en cuanto este cobro se sincronice.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    receipt.receiptUrl != null -> Text(
-                        if (receipt.autofacturaAvailable) "El ticket digital incluye acceso a autofactura." else "Ticket digital disponible para compartir.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> Text(
-                        "Este cobro no generó ticket digital.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (receipt.isSettlingPayment && receipt.receiptUrl != null) {
-                    Spacer(Modifier.height(Spacing.Space2))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.avoqadoColors.statusSuccess,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(Spacing.Space1))
-                        Text(
-                            "Cuenta saldada — comparte el ticket para que el cliente pueda calificar la visita.",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Cerrar") }
-        },
-        dismissButton = if (receipt.receiptUrl != null) {
-            {
-                TextButton(onClick = {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, receipt.receiptUrl)
-                    }
-                    context.startActivity(Intent.createChooser(shareIntent, "Compartir ticket"))
-                }) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(Spacing.Space1))
-                    Text("Compartir")
-                }
-            }
-        } else {
-            null
-        },
-    )
-}
-
-private fun moneyDisplay(amount: BigDecimal): String {
-    val scaled = amount.setScale(2, RoundingMode.HALF_UP)
-    return if (scaled < BigDecimal.ZERO) "-$${scaled.abs().toPlainString()}" else "$${scaled.toPlainString()}"
-}
-
 // ══════════════════════════════════════════════════════════════════════
 // PREVIEWS
 // ══════════════════════════════════════════════════════════════════════
 
-@Preview(showBackground = true, widthDp = 480, heightDp = 480, name = "NEXGO 480×480 — cuenta completa")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360x640 — cuenta completa")
 @Composable
 private fun TableCheckoutScreenNexgoPreview() {
     AvoqadoTheme {
@@ -1653,7 +1539,7 @@ private fun TableCheckoutScreenNexgoPreview() {
     }
 }
 
-@Preview(showBackground = true, widthDp = 720, heightDp = 1280, name = "PAX A920 — sin red + partes iguales")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360x640 — sin red + partes iguales")
 @Composable
 private fun TableCheckoutScreenPaxPreview() {
     AvoqadoTheme {

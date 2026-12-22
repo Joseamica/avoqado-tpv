@@ -66,7 +66,7 @@ class CalcularElCambioTest {
     fun la_hoja_se_cierra_si_cambia_lo_que_falta_o_el_efectivo_deja_de_poderse() {
         assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(check = porCobrar.check?.copy(version = 9)), cien)).isTrue()
         assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(remaining = pesos("60.00")), pesos("60.00"))).isFalse()
-        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(tipAmount = pesos("5")), cien)).isFalse()
+        assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(tipInput = "5"), cien)).isFalse()
         assertThat(laHojaDelCambioSigue(porCobrar, porCobrar.copy(pendienteSinSubir = "Un cobro…"), cien)).isFalse()
     }
 

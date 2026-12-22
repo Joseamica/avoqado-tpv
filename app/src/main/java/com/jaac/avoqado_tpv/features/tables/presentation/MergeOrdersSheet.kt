@@ -2,115 +2,113 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CallMerge
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
+import java.math.BigDecimal
 
 /**
- * "Fusionar cuentas" (Fase 2, `MERGE_ORDERS`) — un grupo crece o dos mesas se
- * juntan; elegir la mesa CORRECTA de la que viene el dinero tiene que ser
- * obvio, igual riesgo que [SplitOrderSheet] ("si lo hace mal o feo puede
- * enojar al cliente"). A diferencia de [MoveTableSheet] (mesas LIBRES), aquí
- * la lista son mesas OCUPADAS — cada fila muestra mesero + total de ESA
- * cuenta para que el tap sea una elección informada, no una lista de números
- * sin contexto (el mismo dinero que se está por fusionar).
- *
- * Un solo tap confirma — mismo lenguaje que [MoveTableSheet]: la fila YA es
- * el preview (mesa + mesero + monto exacto que se va a mover), un botón de
- * confirmación aparte solo agregaría un paso.
- *
- * 🔴 [unavailable] es DISTINTO de `tables.isEmpty()` — ver KDoc de
- * [MoveTableSheet.unavailable][MoveTableSheet]. Aquí el riesgo de servir una
- * lista caducada es TODAVÍA mayor: una fila vieja puede apuntar a una cuenta
- * que ya se COBRÓ hace un minuto — fusionarla movería dinero contra un cheque
- * cerrado. Por eso este picker tampoco sirve caché, nunca.
+ * Una cuenta abierta que se puede juntar con la de esta pantalla. Una mesa con dos cuentas son DOS renglones, como en el POS de ANDROID:
+ * antes salía un renglón por mesa, se juntaba sólo la primera y nada decía que había otra (hz:9a3fa1e1:D4).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary) {
+    /** Por qué el SERVIDOR no la juntaría; `null` = se puede. */
+    val motivo: String?
+        get() = when {
+            (cuenta.saldo?.pagado ?: BigDecimal.ZERO).signum() > 0 -> "Ya tiene un pago"
+            cuenta.itemCount == 0 -> "No tiene productos"
+            else -> null
+        }
+
+    /** «Cumpleaños de Ana · 3 productos · María». El nombre de la cuenta (o su folio) sólo si hace falta para distinguirla. */
+    val detalle: String
+        get() = listOfNotNull(
+            cuenta.etiqueta.takeIf { mesa.openChecks.size > 1 || !cuenta.name.isNullOrBlank() },
+            motivo ?: cuenta.productosDisplay,
+            cuenta.waiterName?.trim()?.ifBlank { null },
+        ).joinToString(" · ")
+}
+
+/** Todas las cuentas abiertas menos [laDeAqui], también la otra cuenta de esta misma mesa. */
+internal fun cuentasParaJuntar(mesas: List<DiningTable>, laDeAqui: String?): List<CuentaParaJuntar> =
+    mesas.sortedWith(compareBy(ordenDeMesas) { it.number })
+        .flatMap { mesa -> mesa.openChecks.map { CuentaParaJuntar(mesa, it) } }
+        .filter { it.cuenta.id != laDeAqui }
+
+/**
+ * «Juntar cuentas» (`MERGE_ORDERS`): la cuenta elegida se pasa a ésta y se cierra. Se elige y luego se confirma, y el botón dice de qué mesa
+ * y por cuánto: es dinero que cambia de cuenta.
+ *
+ * 🔴 [unavailable] es DISTINTO de `cuentas.isEmpty()`, y nunca se sirve una lista vieja: un renglón viejo puede ser una cuenta que ya se
+ * cobró hace un minuto.
+ */
 @Composable
 fun MergeOrdersSheet(
-    tables: List<DiningTable>,
+    cuentas: List<CuentaParaJuntar>,
     isLoading: Boolean,
     isMerging: Boolean,
     unavailable: Boolean,
     onDismiss: () -> Unit,
-    onSelect: (DiningTable) -> Unit,
+    onSelect: (CuentaParaJuntar) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = modifier) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space6)) {
-            Text(text = "Fusionar cuentas", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(Spacing.Space1))
-            Text(
-                text = "Elige la mesa cuya cuenta se junta con esta. La cuenta elegida se cierra y su mesa queda libre.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(Spacing.Space4))
-
-            when {
-                isLoading -> {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        CircularProgressIndicator(modifier = Modifier.height(32.dp))
-                    }
-                }
-
-                unavailable -> {
-                    PickerUnavailableState(
-                        message = "No se pudo verificar qué otras cuentas están abiertas — revisa tu conexión.",
-                        onRetry = onRetry,
+    var elegida by remember { mutableStateOf<String?>(null) }
+    val origen = cuentas.firstOrNull { it.cuenta.id == elegida && it.motivo == null }
+    HojaDeMesas(
+        titulo = "Juntar cuentas",
+        explicacion = if (isMerging) "Juntando las cuentas…" else "Los productos de la cuenta que elijas se pasan a ésta, y aquélla se cierra.",
+        onDismiss = onDismiss,
+        modifier = modifier,
+        ocupada = isMerging,
+        boton = if (cuentas.isEmpty()) null else {
+            {
+                AvoqadoButton(
+                    text = origen?.let { "Juntar con ${etiquetaDeMesa(it.mesa.number)} · ${it.cuenta.porCobrarDisplay}" } ?: "Elige una cuenta",
+                    onClick = { origen?.let(onSelect) },
+                    enabled = origen != null,
+                    loading = isMerging,
+                    fullWidth = true,
+                )
+            }
+        },
+    ) {
+        ListaDeLaHoja(
+            cargando = isLoading,
+            fallo = "No se pudo ver qué otras cuentas están abiertas. Revisa la conexión.".takeIf { unavailable },
+            vacio = "No hay otra cuenta abierta en este momento.".takeIf { cuentas.isEmpty() },
+            onRetry = onRetry,
+        ) {
+            LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+                items(cuentas, key = { it.cuenta.id }) { opcion ->
+                    RenglonParaJuntar(
+                        opcion = opcion,
+                        elegida = opcion.cuenta.id == elegida,
+                        enabled = !isMerging && opcion.motivo == null,
+                        onClick = { elegida = opcion.cuenta.id },
                     )
-                }
-
-                tables.isEmpty() -> {
-                    Text(
-                        text = "No hay otras mesas con cuenta abierta ahora mismo.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 420.dp),
-                        contentPadding = PaddingValues(vertical = Spacing.Space2),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                    ) {
-                        items(tables, key = { it.id }) { table ->
-                            MergeCandidateRow(table = table, enabled = !isMerging, onClick = { onSelect(table) })
-                        }
-                    }
                 }
             }
         }
@@ -118,52 +116,32 @@ fun MergeOrdersSheet(
 }
 
 @Composable
-private fun MergeCandidateRow(table: DiningTable, enabled: Boolean, onClick: () -> Unit) {
-    val check: OpenCheckSummary? = table.primaryCheck
-    Card(
-        onClick = onClick,
-        enabled = enabled && check != null,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
+private fun RenglonParaJuntar(opcion: CuentaParaJuntar, elegida: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    OpcionElegible(elegida = elegida, onClick = onClick, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.CallMerge,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.height(20.dp),
-            )
-            Spacer(Modifier.padding(start = Spacing.Space2))
+            val color = LocalContentColor.current.copy(alpha = if (opcion.motivo == null) 1f else 0.6f)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = etiquetaDeMesa(table.number),
+                    text = etiquetaDeMesa(opcion.mesa.number),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    color = color,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = listOfNotNull(
-                    table.areaName?.takeIf { it.isNotBlank() },
-                    check?.waiterName?.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    text = opcion.detalle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = color.copy(alpha = 0.7f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                text = check?.totalDisplay ?: "—",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Text(opcion.cuenta.porCobrarDisplay, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = color)
         }
     }
 }
@@ -172,24 +150,19 @@ private fun MergeCandidateRow(table: DiningTable, enabled: Boolean, onClick: () 
 // PREVIEWS
 // ══════════════════════════════════════════════════════════════════════
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Preview(showBackground = true, widthDp = 480, heightDp = 640, name = "NEXGO 480×480")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640")
 @Composable
 private fun MergeOrdersSheetPreview() {
+    val conDos = DiningTable(
+        id = "3", number = "M6", capacity = 6, areaName = "Salón", status = "OCCUPIED",
+        openOrders = listOf(
+            OpenCheckSummary(id = "o2", orderNumber = "ORD-202", itemCount = 2, waiterName = "Diego Ruiz", total = BigDecimal("120.50")),
+            OpenCheckSummary(id = "o3", orderNumber = "ORD-203", name = "Cumpleaños de Ana", itemCount = 1, total = BigDecimal("50.00")),
+        ),
+    )
     AvoqadoTheme {
         MergeOrdersSheet(
-            tables = listOf(
-                DiningTable(
-                    id = "2", number = "2", capacity = 4, areaName = "Terraza", status = "OCCUPIED",
-                    currentOrder = null,
-                    openOrders = listOf(OpenCheckSummary(id = "o1", orderNumber = "A-201", waiterName = "Fátima Flores", total = java.math.BigDecimal("340.00"))),
-                ),
-                DiningTable(
-                    id = "3", number = "7", capacity = 6, areaName = "Salón", status = "OCCUPIED",
-                    currentOrder = null,
-                    openOrders = listOf(OpenCheckSummary(id = "o2", orderNumber = "A-202", waiterName = "Diego Ruiz", total = java.math.BigDecimal("120.50"))),
-                ),
-            ),
+            cuentas = conDos.openChecks.map { CuentaParaJuntar(conDos, it) },
             isLoading = false,
             isMerging = false,
             unavailable = false,
@@ -200,33 +173,15 @@ private fun MergeOrdersSheetPreview() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Preview(showBackground = true, widthDp = 720, heightDp = 1280, name = "PAX A920 — sin candidatos")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — sin otra cuenta abierta")
 @Composable
 private fun MergeOrdersSheetEmptyPreview() {
     AvoqadoTheme {
         MergeOrdersSheet(
-            tables = emptyList(),
+            cuentas = emptyList(),
             isLoading = false,
             isMerging = false,
             unavailable = false,
-            onDismiss = {},
-            onSelect = {},
-            onRetry = {},
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Preview(showBackground = true, widthDp = 720, heightDp = 1280, name = "PAX A920 — sin conexión")
-@Composable
-private fun MergeOrdersSheetUnavailablePreview() {
-    AvoqadoTheme {
-        MergeOrdersSheet(
-            tables = emptyList(),
-            isLoading = false,
-            isMerging = false,
-            unavailable = true,
             onDismiss = {},
             onSelect = {},
             onRetry = {},

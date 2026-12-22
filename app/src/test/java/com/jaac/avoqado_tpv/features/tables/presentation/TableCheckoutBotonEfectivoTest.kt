@@ -81,4 +81,22 @@ class TableCheckoutBotonEfectivoTest {
 
         assertThat(montoDelBotonEfectivo(state, BigDecimal("30.00"), cashSupportsThisSplit = false)).isNull()
     }
+
+    /** hz:9a3fa1e1:D4 (22-dic): el botón decía la cuenta sin la propina y el mesero recibía de menos. */
+    @Test
+    fun D4_con_propina_escrita_los_botones_dicen_lo_que_hay_que_recibir() {
+        val state = TableCheckoutState(
+            isLoading = false,
+            check = OrderDetail(id = "orden-1", amountLeft = BigDecimal("71.50")),
+            remaining = BigDecimal("71.50"),
+            tipInput = "12.50",
+        )
+
+        assertThat(conLaPropina(state, BigDecimal("71.50"))).isEqualTo(BigDecimal("84.00"))
+        // Partes iguales: la parte más la propina.
+        assertThat(conLaPropina(state, BigDecimal("35.75"))).isEqualTo(BigDecimal("48.25"))
+        // Nada por cobrar: la propina sola no se cobra.
+        assertThat(conLaPropina(state, BigDecimal.ZERO)).isEqualTo(BigDecimal.ZERO)
+        assertThat(conLaPropina(state.copy(tipInput = ""), BigDecimal("71.50"))).isEqualTo(BigDecimal("71.50"))
+    }
 }

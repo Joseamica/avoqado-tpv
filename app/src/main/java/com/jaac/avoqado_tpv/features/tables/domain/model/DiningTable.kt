@@ -1,5 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
+import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -170,6 +172,10 @@ data class OpenCheckSummary(
 ) {
     val totalDisplay: String get() = pesos(total)
 
+    /** Cómo se llama la cuenta cuando hay que distinguirla: su nombre o, si nadie le puso, su folio corto (el del ticket). */
+    val etiqueta: String
+        get() = name?.trim()?.ifBlank { null } ?: "Cuenta ${OrderNumberFormatter.display(orderNumber).orEmpty()}".trim()
+
     /** Recién subida (ver [importeDesconocido]) tampoco se sabe cuántos productos trae: el renglón queda vacío. */
     val productosDisplay: String
         get() = if (importeDesconocido && !sinSubir) "" else "$itemCount producto${if (itemCount == 1) "" else "s"}"
@@ -210,4 +216,5 @@ data class SaldoDeLaCuenta(
 
 internal const val SIN_SUBIR = "Sin subir"
 
-internal fun pesos(monto: BigDecimal): String = "$${monto.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+/** Cómo escribe Mesas un importe, en todas sus pantallas: `$12,540.00`. */
+internal fun pesos(monto: BigDecimal): String = CurrencyFormatter.format(monto.setScale(2, RoundingMode.HALF_UP))

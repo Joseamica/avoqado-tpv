@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -257,7 +258,7 @@ class TableOrderViewModel @Inject constructor(
         ownership.isLockedForPayment(check?.servedBy?.id)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** Nombre del dueño para el banner "Mesa de {mesero} — solo lectura". */
+    /** Nombre del dueño para el aviso de arriba y las razones de ⋮. */
     val lockOwnerName: StateFlow<String?> = combine(_check, repository.ownership) { check, ownership ->
         if (!ownership.isLockedForMe(check?.servedBy?.id)) return@combine null
         val served = check?.servedBy ?: return@combine null
@@ -814,10 +815,7 @@ class TableOrderViewModel @Inject constructor(
             _error.value = "No hay mesa activa"
             return
         }
-        if (readOnly.value) {
-            _error.value = "Mesa de ${lockOwnerName.value ?: "otro mesero"} — solo lectura"
-            return
-        }
+        if (blockedByOwnership()) return
         if (pendingCart.enCamino.value.isNotEmpty() || _abriendoCuentaAparte.value || esperaSaberDeQuienEs.value) return // D16 (Codex r4): no mientras se abre la cuenta aparte
         if (pendingCart.lines.value.isEmpty()) {
             _error.value = "Agrega productos para enviar"
@@ -829,6 +827,12 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         envioDeRondas.enviar(vId, session)
+    }
+
+    /** «−», «+» y «Quitar» de «Por enviar» (0 = quitar). Lo que ya va en camino no está en el borrador: no se toca. */
+    fun cambiarCantidad(lineId: String, cantidad: Int) {
+        if (blockedByOwnership() || esperaSaberDeQuienEs.value) return
+        pendingCart.updateQuantity(lineId, cantidad)
     }
 
     /** Lo que se le dice al mesero si sigue viendo la cuenta de la ronda que acaba de terminar. */
@@ -848,7 +852,7 @@ class TableOrderViewModel @Inject constructor(
                 val e = desenlace.error
                 if (e is BackendHttpException && e.statusCode == 409) {
                     // Otro dispositivo cambió la cuenta: los productos siguen en «Por enviar» y se reintenta tras verla actualizada.
-                    _notice.value = "La cuenta cambió en otro dispositivo — se actualizó, revisa antes de reenviar"
+                    _notice.value = "La cuenta cambió en otro aparato y ya se actualizó. Revísala y envía otra vez."
                     loadCheck()
                 } else {
                     _error.value = (e as? BackendHttpException)?.message ?: (e as? RondaNoGuardadaException)?.message ?: "No se pudo enviar la ronda"
@@ -972,10 +976,10 @@ class TableOrderViewModel @Inject constructor(
     private val _targetTablesUnavailable = MutableStateFlow(false)
     val targetTablesUnavailable: StateFlow<Boolean> = _targetTablesUnavailable.asStateFlow()
 
-    /** Bloqueo compartido — mismo mensaje que [sendRound] cuando la mesa es de otro mesero. */
+    /** Bloqueo compartido de todo lo que cambia la cuenta: es de otro mesero. */
     private fun blockedByOwnership(): Boolean {
         if (!readOnly.value) return false
-        _error.value = "Mesa de ${lockOwnerName.value ?: "otro mesero"} — solo lectura"
+        _error.value = "Cuenta de ${lockOwnerName.value ?: "otro mesero"}: aquí no la puedes cambiar."
         return true
     }
 
@@ -1182,7 +1186,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     _isMoving.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? TablesRepository.MoveOrderRejectedException)?.message ?: "No se pudo mover la mesa"
+                    _error.value = (e as? TablesRepository.MoveOrderRejectedException)?.message ?: "No se pudo mover la cuenta"
                 },
             )
         }
@@ -1195,19 +1199,15 @@ class TableOrderViewModel @Inject constructor(
     private val _isMerging = MutableStateFlow(false)
     val isMerging: StateFlow<Boolean> = _isMerging.asStateFlow()
 
-    private val _mergeCandidateTables = MutableStateFlow<List<DiningTable>>(emptyList())
-    val mergeCandidateTables: StateFlow<List<DiningTable>> = _mergeCandidateTables.asStateFlow()
+    private val _mergeCandidates = MutableStateFlow<List<CuentaParaJuntar>>(emptyList())
+    val mergeCandidates: StateFlow<List<CuentaParaJuntar>> = _mergeCandidates.asStateFlow()
 
     private val _isLoadingMergeCandidates = MutableStateFlow(false)
     val isLoadingMergeCandidates: StateFlow<Boolean> = _isLoadingMergeCandidates.asStateFlow()
 
     /**
-     * Misma clase de bug que [targetTablesUnavailable], aquí para "Fusionar
-     * cuentas". El riesgo de servir una lista vieja es TODAVÍA mayor que en
-     * "Mover mesa": una fila caducada puede apuntar a una cuenta que ya se
-     * COBRÓ hace un minuto — fusionarla movería dinero contra un cheque
-     * cerrado. Por eso [loadMergeCandidateTables] también borra la lista en
-     * cada fallo, nunca sirve la del intento anterior.
+     * Como [targetTablesUnavailable], para «Juntar cuentas». Aquí una lista vieja es peor: un renglón viejo puede ser una cuenta que ya se
+     * cobró hace un minuto. Por eso [loadMergeCandidates] también borra la lista en cada fallo.
      */
     private val _mergeCandidatesUnavailable = MutableStateFlow(false)
     val mergeCandidatesUnavailable: StateFlow<Boolean> = _mergeCandidatesUnavailable.asStateFlow()
@@ -1268,23 +1268,15 @@ class TableOrderViewModel @Inject constructor(
     private val _activeStaffUnavailable = MutableStateFlow(false)
     val activeStaffUnavailable: StateFlow<Boolean> = _activeStaffUnavailable.asStateFlow()
 
-    /**
-     * Carga las mesas OCUPADAS del venue (excluyendo la actual) para el
-     * picker de [com.jaac.avoqado_tpv.features.tables.presentation.MergeOrdersSheet]
-     * — a diferencia de [loadAvailableTargetTables] (mesas LIBRES, para
-     * "Mover"), aquí se necesita lo opuesto: mesas con una cuenta abierta
-     * ([DiningTable.hasOpenCheck]) que se pueda absorber. Mismo criterio de
-     * lectura pura sin caché que `loadAvailableTargetTables`.
-     */
-    fun loadMergeCandidateTables() {
+    /** Las cuentas que ofrece [MergeOrdersSheet]: todas las abiertas menos ésta. Lectura pura sin caché, como [loadAvailableTargetTables]. */
+    fun loadMergeCandidates() {
         val vId = venueId ?: return
-        val currentTableId = tableSession.current()?.tableId
         viewModelScope.launch {
             _isLoadingMergeCandidates.value = true
             _mergeCandidatesUnavailable.value = false
             repository.getTables(vId).fold(
                 onSuccess = { tables ->
-                    _mergeCandidateTables.value = tables.filter { it.hasOpenCheck && it.id != currentTableId }
+                    _mergeCandidates.value = cuentasParaJuntar(tables, laDeAqui = tableSession.current()?.orderId)
                     _isLoadingMergeCandidates.value = false
                 },
                 onFailure = { e ->
@@ -1293,7 +1285,7 @@ class TableOrderViewModel @Inject constructor(
                     // Ver KDoc de [mergeCandidatesUnavailable]: nunca se deja
                     // una lista vieja en pantalla — podría apuntar a una
                     // cuenta que ya se cobró.
-                    _mergeCandidateTables.value = emptyList()
+                    _mergeCandidates.value = emptyList()
                     _mergeCandidatesUnavailable.value = true
                     _error.value = "No se pudo cargar la lista de mesas"
                 },
@@ -1325,20 +1317,11 @@ class TableOrderViewModel @Inject constructor(
         if (it) _error.value = "Espera a que termine de enviarse la ronda e intenta otra vez"
     }
 
-    /**
-     * "Fusionar cuentas" — la cuenta de ESTA mesa absorbe la de [source].
-     * Solo alcanzable con el cheque cargado ([check] real, ver KDoc de
-     * [TablesRepository.mergeOrders]) — [source] siempre trae una cuenta real
-     * también, porque viene de [loadMergeCandidateTables].
-     */
-    fun mergeOrders(source: DiningTable) {
+    /** «Juntar cuentas»: la cuenta de ESTA pantalla absorbe la de [origen]. Sólo con la cuenta cargada (ver [TablesRepository.mergeOrders]). */
+    fun mergeOrders(origen: CuentaParaJuntar) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        val sourceOrderId = source.primaryCheck?.id
-        if (sourceOrderId == null) {
-            _error.value = "${etiquetaDeMesa(source.number)} ya no tiene una cuenta abierta"
-            return
-        }
+        val sourceOrderId = origen.cuenta.id
         val vId = venueId ?: run { _error.value = "No hay sucursal configurada en esta terminal"; return }
         if (_isMerging.value || rondaEnCamino(session.orderId) || rondaEnCamino(sourceOrderId)) return
 
@@ -1349,18 +1332,18 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isMerging.value = false
                     _notice.value = if (detras) {
-                        "Fusión guardada: se hará en cuanto suba lo que falta"
+                        "Guardado: las cuentas se juntan en cuanto suba lo que falta"
                     } else if (outcome.queued) {
-                        "Sin conexión — fusión guardada; se sincronizará sola"
+                        "Sin conexión — guardado; las cuentas se juntan solas al volver"
                     } else {
-                        "Cuenta de ${etiquetaDeMesa(source.number)} fusionada" + (outcome.mergedOrderNumber?.let { " ($it)" } ?: "")
+                        "La cuenta de ${etiquetaDeMesa(origen.mesa.number)} se juntó con ésta"
                     }
                     if (!outcome.queued) loadCheck()
                 },
                 onFailure = { e ->
                     _isMerging.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo fusionar la cuenta"
+                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudieron juntar las cuentas"
                 },
             )
         }
@@ -1476,9 +1459,9 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isAssigning.value = false
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — reasignación a ${staff.name} guardada; se sincronizará sola"
+                        "Sin conexión — guardado; la cuenta pasa a ${staff.name} al volver"
                     } else {
-                        "Cuenta reasignada a ${staff.name}"
+                        "Ahora la atiende ${staff.name}"
                     }
                     // Refresca `check.servedBy` — si la propiedad de mesa está
                     // encendida, quien reasignó puede quedar en solo-lectura
@@ -1488,7 +1471,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     _isAssigning.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? TablesRepository.AssignOrderRejectedException)?.message ?: "No se pudo reasignar la cuenta"
+                    _error.value = (e as? TablesRepository.AssignOrderRejectedException)?.message ?: "No se pudo cambiar de mesero"
                 },
             )
         }
@@ -1528,16 +1511,16 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isSplittingBySeat.value = false
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — división guardada; se sincronizará sola"
+                        "Sin conexión — separación guardada; se sincronizará sola"
                     } else {
-                        "Cuenta dividida por puesto" + (outcome.createdCount?.let { " — $it ${if (it == 1) "cuenta nueva" else "cuentas nuevas"}" } ?: "")
+                        "Cuenta separada por asiento" + (outcome.createdCount?.let { " — $it ${if (it == 1) "cuenta nueva" else "cuentas nuevas"}" } ?: "")
                     }
                     if (!outcome.queued) loadCheck()
                 },
                 onFailure = { e ->
                     _isSplittingBySeat.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo dividir por puesto"
+                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo separar por asiento"
                 },
             )
         }
@@ -1585,8 +1568,8 @@ data class AvisoDeCuentaAparte(val orderId: String, val texto: String)
  * la manda ahí si otra caja juntó o separó la cuenta, no sólo si la cobró) ni la mesa: la de esta pantalla no es la de la cuenta aparte.
  */
 internal fun textoDeCuentaAparte(monto: java.math.BigDecimal?): String {
-    val pesos = monto?.let { " por $" + it.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() } ?: ""
-    return "Tu ronda no se perdió: quedó en otra cuenta$pesos."
+    val importe = monto?.let { " por ${pesos(it)}" }.orEmpty()
+    return "Tu ronda no se perdió: quedó en otra cuenta$importe."
 }
 
 /** Una ronda ya enviada — todas las líneas que comparten el mismo `sentToKitchenAt`. */

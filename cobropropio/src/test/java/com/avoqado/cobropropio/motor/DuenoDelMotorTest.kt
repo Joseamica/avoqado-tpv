@@ -432,6 +432,7 @@ internal class LectorDelDueno(private val ahora: () -> Long) : LectorDeTarjeta {
     val horasDeDejar: MutableList<Long> = Collections.synchronizedList(mutableListOf())
     val detenidos = mutableListOf<AttemptId>()
     val reservasConChip = mutableListOf<Boolean>()
+    val reservasSoloChip = mutableListOf<Boolean>()
     val evidencias = mutableMapOf<AttemptId, EvidenciaCapturada>()
     var chip: (AttemptId) -> Boolean = { false }
     var estaColgado = false
@@ -444,8 +445,9 @@ internal class LectorDelDueno(private val ahora: () -> Long) : LectorDeTarjeta {
     var alGuardarEvidencia: (AttemptId) -> Unit = {}
     var alPedirEvidencia: () -> Unit = {}
 
-    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean {
+    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean): Boolean {
         reservasConChip += chip
+        reservasSoloChip += soloChip
         return reservar(folio)
     }
 

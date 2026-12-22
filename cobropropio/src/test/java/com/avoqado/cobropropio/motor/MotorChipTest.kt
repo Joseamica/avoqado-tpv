@@ -33,6 +33,7 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.red.Respuesta
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -927,6 +928,56 @@ class MotorChipTest {
         for (abierto in listOf(true, false)) prueba(chipAbierto = abierto) {
             assertTrue(cobrar(solicitud()).last() is Aprobado)
             assertEquals(listOf(abierto), lector.reservasConChip)
+        }
+    }
+
+    // ───────────── Meses sin intereses (bloque 3): sólo por chip ─────────────
+
+    /** La reserva del lector va después de anotar: lo que se lee ahí es la fila tal como nació. */
+    @Test fun `msi7 cada plazo llega igual a la fila y al banco`() = prueba {
+        porChip()
+        var alAnotar: IntentoEntity? = null
+        lector.alReservar = { alAnotar = libreta.buscar(it); true }
+        for ((i, plazo) in SolicitudDeVenta.PLAZOS.withIndex()) {
+            val s = solicitud().copy(meses = plazo)
+            assertTrue("$plazo", cobrar(s).last() is Aprobado)
+            prueba.advanceUntilIdle()
+            assertEquals("$plazo: una sola venta", i + 1, blumon.ventas)
+            assertEquals("la fila al anotar", plazo, alAnotar?.meses)
+            val promotion = JsonParser.parseString(blumon.cuerpos.last()).asJsonObject.getAsJsonObject("promotion")
+            assertEquals("lo que salió al banco", plazo, promotion?.get("month")?.asInt)
+            assertEquals("la fila final", plazo, fila(s).meses)
+        }
+
+        val deContado = solicitud()
+        assertTrue(cobrar(deContado).last() is Aprobado)
+        assertFalse("promotion" in blumon.cuerpos.last())
+        assertNull(alAnotar?.meses)
+        assertNull(fila(deContado).meses)
+    }
+
+    /** El segundo filtro: aunque el lector entregue un toque, a meses no sale, y antes de gastar contador. */
+    @Test fun `msi8 a meses una lectura sin contacto no sale al banco`() = prueba {
+        val s = solicitud().copy(meses = 3)
+        assertEquals(NoSalioAlBanco(MotivoNoSalio.NO_ADMITIDA, null), cobrar(s).last())
+        prueba.advanceUntilIdle()
+        assertEquals(0, blumon.ventas)
+        val contadores = db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM contadores").use { it.moveToFirst(); it.getInt(0) }
+        assertEquals(0, contadores)
+        assertEquals(EstadoDelIntento.NO_SALIO, fila(s).estado)
+
+        assertTrue("la misma de contado sí sale", cobrar(solicitud()).last() is Aprobado)
+        assertEquals(1, blumon.ventas)
+    }
+
+    /** El primer filtro: con esto el lector ni prende la antena. También con el chip cerrado, donde su respuesta es «no». */
+    @Test fun `msi18 a meses el motor reserva solo chip y de contado no`() {
+        for (abierto in listOf(true, false)) prueba(chipAbierto = abierto) {
+            cobrar(solicitud().copy(meses = 3))
+            prueba.advanceUntilIdle()
+            cobrar(solicitud())
+            assertEquals("chip abierto $abierto", listOf(true, false), lector.reservasSoloChip)
+            assertEquals(listOf(abierto, abierto), lector.reservasConChip)
         }
     }
 

@@ -55,7 +55,9 @@ internal sealed interface Trabajo {
 /** Las órdenes de la pantalla; todas entran por [Laboratorio.orden]. `Guardar` no es `data`: su `toString` no lleva la identidad. */
 internal sealed interface Orden {
     class Guardar(val serie: String, val posId: String, val serieFisica: String) : Orden
-    data class Cobrar(val centavos: Long) : Orden
+
+    /** [meses]: el plazo sin intereses; `null` = de contado. */
+    data class Cobrar(val centavos: Long, val meses: Int? = null) : Orden
     data object Cancelar : Orden
     data object LecturaSeca : Orden
 
@@ -206,7 +208,7 @@ internal class Laboratorio(
         when (o) {
             is Orden.Aviso -> aviso(o.texto)
             is Orden.Guardar -> guardar(o)
-            is Orden.Cobrar -> if (estadoDelMotor == EstadoDelMotor.Armado && trabajo == null) cobrar(o.centavos) else rechazo("Cobrar")
+            is Orden.Cobrar -> if (estadoDelMotor == EstadoDelMotor.Armado && trabajo == null) cobrar(o.centavos, o.meses) else rechazo("Cobrar")
             Orden.Cancelar -> cancelar()
             Orden.LecturaSeca ->
                 if (trabajo == null) leerEnSeco(Trabajo.LecturaSeca, "Leyendo… (acerca la tarjeta)", lecturaSeca) else rechazo("Lectura seca")
@@ -284,9 +286,9 @@ internal class Laboratorio(
     }
 
     /** El intento existe desde aquí: un «Cancelar» que llegue antes del folio se recuerda en él. */
-    private fun cobrar(centavos: Long) {
+    private fun cobrar(centavos: Long, meses: Int?) {
         val m = motor ?: return
-        val i = Intento(SolicitudDeVenta(AttemptId.nuevo(), VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD, tocadoEn = ahora()))
+        val i = Intento(SolicitudDeVenta(AttemptId.nuevo(), VENUE, centavos, Origen.LOCAL_SIN_SOLICITUD, tocadoEn = ahora(), meses = meses))
         intento = i
         trabajo = Trabajo.Cobro(i.s.id)
         publicar()

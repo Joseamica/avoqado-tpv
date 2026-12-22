@@ -72,6 +72,18 @@ class PantallaTest {
         )
     }
 
+    /** De contado, el texto entero ya lo fijan `s7` y el de «sin fila guardada…». */
+    @Test fun `msi21 la fila dice a cuantos meses fue y de contado no dice nada`() {
+        fun texto(meses: Int?) = textoDeLaFila(
+            LecturaDeFila.Fila(base.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO, enviadoEnMs = 5, meses = meses)),
+        )
+        assertEquals(
+            "fila NO_SALIO (INTERRUMPIDO) · a 3 meses · reverso NINGUNO · reporte NO_APLICA · envío anotado en la libreta",
+            texto(3),
+        )
+        assertFalse(texto(null), "meses" in texto(null))
+    }
+
     @Test fun `el importe se lee en pesos y solo hasta cien`() {
         assertEquals(2_537L, centavosDe(" 25.37 "))
         assertEquals(10_000L, centavosDe("100.00"))

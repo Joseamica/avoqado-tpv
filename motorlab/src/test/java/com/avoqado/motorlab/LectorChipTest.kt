@@ -93,8 +93,8 @@ class LectorChipTest {
         LectorPax(pax, conRed, relojes, ahora, paradas, ranuraCerradaAlArrancar = !arranque)
     }
 
-    private fun LectorPax.reservarYa(folio: AttemptId, chip: Boolean = true, operacion: Operacion = Operacion.VENTA) =
-        runBlocking { withTimeout(TOPE) { reservar(folio, operacion, IMPORTE, chip) } }
+    private fun LectorPax.reservarYa(folio: AttemptId, chip: Boolean = true, operacion: Operacion = Operacion.VENTA, soloChip: Boolean = false) =
+        runBlocking { withTimeout(TOPE) { reservar(folio, operacion, IMPORTE, chip, soloChip) } }
 
     private fun LectorPax.leerYa() = runBlocking { withTimeout(TOPE) { leer(Operacion.VENTA, IMPORTE, ESPERA) } }
 
@@ -1117,6 +1117,121 @@ class LectorChipTest {
         pax.llamadas.clear()
         assertTrue(lector.reservarYa(a))
         assertEquals(ARRANQUE + CHIP_ARMADO, pax.pasosConChip())
+    }
+
+    // ───────────── A meses: sólo por chip, en todas las vueltas del folio (bloque 3) ─────────────
+
+    @Test fun `msi9 a meses sondea solo la ranura y entrega la Leida de chip`() {
+        val lector = lector(buzonCorto)
+        assertEquals(Entrada.CHIP, (lector.cobrarConChip(soloChip = true) as ResultadoDeLectura.Leida).lectura.entrada)
+        lector.alDia()
+        assertEquals(CHIP_ARMADO + "preparar 2550" + "chip:sondearRanura 30000" + "chip:leerChip", pax.pasosConChip().take(5))
+        assertEquals("ni la antena ni las dos", listOf("chip:sondearRanura 30000"), pax.sondeos())
+    }
+
+    /** Aquí nadie ha visto vacía la ranura. Al sacar esa tarjeta, el vigilante quita el aviso y la venta que sigue ya arma el chip. */
+    @Test fun `msi10 a meses con la olvidada la reserva dice no, avisa y deja libre el lector`() {
+        puesta.set(true)
+        pax.ranura = puesta::get
+        val lector = lector(vigilanteRapido)
+        assertFalse(lector.reservarYa(a, soloChip = true))
+        assertEquals(AvisoDelLector.RetiraLaAnterior(a), lector.aviso.value)
+        assertNull(lector.soloAntena.value)
+        assertEquals("soltar tras el «no» no hace nada", Cierre.NO_SE_ABRIO, lector.soltar(a))
+        puesta.set(false)
+        hasta(lector.aviso, AvisoDelLector.Nada)
+        assertTrue("sólo miró la ranura", pax.pasosConChip().all { it == "chip:ranura" })
+        pax.llamadas.clear()
+        assertTrue("la siguiente a meses sí arma", lector.reservarYa(b, soloChip = true))
+        assertEquals(CHIP_ARMADO, pax.pasosConChip())
+    }
+
+    /** Candado: el «no» es para la olvidada, no para toda ranura ocupada. */
+    @Test fun `msi11 a meses la tarjeta que entro con la ranura ya vista vacia se arma y se lee`() {
+        val lector = alistado()
+        puesta.set(true)
+        lector.laLeePorChip(a, soloChip = true)
+        lector.alDia()
+        assertEquals("una sola Leida", 1, lector.evidenciasSinTomar().size)
+    }
+
+    /**
+     * Los pasos exactos de la reserva por cada causa: ni un sondeo, y lo que alcanzó a preparar queda cerrado. En la última, el contacto que no
+     * cerró es el de la venta anterior.
+     */
+    @Test fun `msi12 a meses lo que no deja armar la ranura contesta no`() {
+        val preparadoYCerrado = ARRANQUE + CHIP_ARMADO + "chip:cerrarIcc"
+        val causas = listOf<Triple<String, LectorChipTest.(LectorPax) -> Unit, List<String>>>(
+            Triple("el arranque lanza", { pax.alIniciar = { error("sin PAX") } }, ARRANQUE.take(1)),
+            Triple("la consulta lanza", { pax.ranura = { error("sin ranura") } }, ARRANQUE + "chip:ranura"),
+            Triple("la consulta tarda 501 ms", { pax.ranura = { reloj.adelantar(501); false } }, ARRANQUE + "chip:ranura"),
+            Triple("el contacto contesta -1", { pax.codigoDeContacto = -1 }, preparadoYCerrado),
+            Triple("el contacto lanza", { pax.alPrepararContacto = { error("sin contacto") } }, preparadoYCerrado),
+            Triple(
+                "el cierre pendiente vuelve a fallar",
+                { l -> check(l.reservarYa(b)); pax.alCerrarIcc = { error("sin icc") }; l.soltar(b); l.alDia(); pax.llamadas.clear() },
+                listOf("chip:cerrarIcc"),
+            ),
+        )
+        for ((causa, arma, pasos) in causas) otraVuelta {
+            val lector = lector(arranque = true)
+            arma(lector)
+            assertFalse(causa, lector.reservarYa(a, soloChip = true))
+            assertNull(causa, lector.soloAntena.value)
+            assertEquals(causa, pasos, pax.pasosConChip())
+            assertTrue("$causa: el lector quedó libre", lector.siguienteFolio(AttemptId.nuevo()))
+        }
+    }
+
+    @Test fun `msi13 a meses sin chip o sin venta la reserva dice no sin tocar la PAX`() {
+        for ((chip, operacion) in listOf(false to Operacion.VENTA, true to Operacion.CANCELACION)) {
+            val lector = lector(arranque = true)
+            assertFalse("$operacion", lector.reservarYa(a, chip, operacion, soloChip = true))
+            lector.alDia()
+            assertEquals("$operacion", emptyList<String>(), pax.llamadas)
+            assertTrue("$operacion: el lector sigue libre", lector.siguienteFolio(b))
+        }
+    }
+
+    /** Como `l41`: la segunda vuelta de la misma venta tampoco mira la antena. */
+    @Test fun `msi14 a meses el chip que no contesto se sondea otra vez solo en la ranura y con lo que quedaba`() {
+        noContesta()
+        val lector = lector(vigilanteRapido.copy(buzonMs = 1))
+        assertEquals(Entrada.CHIP, (lector.cobrarConChip(soloChip = true) as ResultadoDeLectura.Leida).lectura.entrada)
+        lector.alDia()
+        assertEquals(listOf("chip:sondearRanura 30000", "chip:sondearRanura 27000"), pax.sondeos())
+        assertEquals("una sola Leida", 1, lector.evidenciasSinTomar().size)
+    }
+
+    /** La pareja de `l41k`, que de contado sigue por la antena: falla la segunda preparación, o el cierre de antes. */
+    @Test fun `msi15 a meses si no se puede preparar otra vez termina sin abrir la antena`() {
+        for (noCierra in listOf(false, true)) otraVuelta {
+            noContesta()
+            if (noCierra) {
+                pax.alCerrarIcc = { error("sin icc") }
+            } else {
+                pax.alPrepararContacto = { if (reloj.ahora() > 0) pax.codigoDeContacto = RetCode.ICC_CMD_ERR }
+            }
+            val lector = lector(vigilanteRapido)
+            var alCerrar: Pair<AttemptId?, AvisoDelLector>? = null
+            pax.alCerrar = { alCerrar = lector.soloAntena.value to lector.aviso.value }
+            val cierre = if (noCierra) Cierre.SIN_ACREDITAR else Cierre.ACREDITADO
+            assertEquals(ResultadoDeLectura.Cortada(RetCode.ICC_RESET_ERR, cierre), lector.cobrarConChip(soloChip = true))
+            assertEquals("ni anuncia la antena ni pide meterla otra vez", null to AvisoDelLector.Nada, alCerrar)
+            assertEquals("no cierra $noCierra", listOf("chip:sondearRanura 30000"), pax.sondeos())
+            assertFalse("kernel" in pax.pasos())
+            assertTrue("el lector quedó libre", lector.siguienteFolio(b))
+        }
+    }
+
+    /** Candado: la orden cae en la segunda preparación del contacto, que además falla, y manda ella (como en `l41g`). */
+    @Test fun `msi16 a meses detener mientras se prepara otra vez sale Cancelada`() {
+        noContesta()
+        val lector = lector(vigilanteRapido)
+        pax.alPrepararContacto = { if (reloj.ahora() > 0) { lector.detener(a); pax.codigoDeContacto = -1 } }
+        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), lector.cobrarConChip(soloChip = true))
+        assertEquals("un solo sondeo", 1, pax.sondeos().size)
+        assertTrue("el lector quedó libre", lector.siguienteFolio(b))
     }
 
     // ───────────── El chip: detener en cada fase ─────────────
@@ -2612,9 +2727,9 @@ class LectorChipTest {
     }
 
     /** [folio] se reserva con la tarjeta ya adentro y es suya: el chip se arma sin avisar nada, y la lee. */
-    private fun LectorPax.laLeePorChip(folio: AttemptId) {
+    private fun LectorPax.laLeePorChip(folio: AttemptId, soloChip: Boolean = false) {
         pax.llamadas.clear()
-        assertTrue(reservarYa(folio))
+        assertTrue(reservarYa(folio, soloChip = soloChip))
         assertEquals(CHIP_ARMADO, pax.pasosConChip())
         assertEquals(AvisoDelLector.Nada, aviso.value)
         assertNull(soloAntena.value)
@@ -2632,6 +2747,9 @@ class LectorChipTest {
 
     /** La espera con la que se pidió cada sondeo de las dos. */
     private fun PaxDeMentira.sondeosDeAmbos() = pasosConChip().filter { it.startsWith("chip:sondearAmbos ") }.map { it.substringAfter(' ').toLong() }
+
+    /** Todos los sondeos, con su espera: de la antena, de la ranura o de las dos. */
+    private fun PaxDeMentira.sondeos() = pasosConChip().filter { "sondear" in it }
 
     /** Espera a que el guion se quede detenido en el buzón: lo bloquea su `CountDownLatch`. */
     private fun LectorPax.enElBuzon() {
@@ -2661,8 +2779,8 @@ class LectorChipTest {
         it.cierraCon(RespuestaDelBanco.SinRespuesta, b)
     }
 
-    private fun LectorPax.cobrarConChip(folio: AttemptId = a): ResultadoDeLectura {
-        assertTrue(reservarYa(folio))
+    private fun LectorPax.cobrarConChip(folio: AttemptId = a, soloChip: Boolean = false): ResultadoDeLectura {
+        assertTrue(reservarYa(folio, soloChip = soloChip))
         return leerYa()
     }
 

@@ -1,6 +1,7 @@
 package com.avoqado.cobropropio.dominio
 
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,6 +18,30 @@ class TiposTest {
         }
         SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 1, Origen.VINCULADO_AL_POS, tocadoEn = 0)
         SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 999_999_999_999L, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+    }
+
+    /** Bloque 3: el plazo sale de la única lista; con otro no hay venta que anotar ni que mandar. */
+    @Test fun `msi1 los meses son de la lista o no se construye la venta`() {
+        fun con(meses: Int?) = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 100, Origen.VINCULADO_AL_POS, tocadoEn = 0, meses = meses)
+        for (bueno in listOf(null, 3, 6, 9, 12, 18, 24)) assertEquals(bueno, con(bueno).meses)
+        for (malo in listOf(0, 1, 5, -3, 36)) assertThrows("$malo", IllegalArgumentException::class.java) { con(malo) }
+    }
+
+    /** Bloque 3: el cuerpo por omisión de un lector que sólo tiene antena. Con `soloChip` ni siquiera aparta el lector. */
+    @Test fun `msi17 un lector que no sabe de chip contesta no a solo chip`() = runBlocking {
+        var libre = true
+        var apartados = 0
+        val lector = object : LectorDeTarjeta {
+            override suspend fun reservar(folio: AttemptId): Boolean = libre.also { apartados++ }
+            override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura = error("no lee")
+            override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
+        }
+        val id = AttemptId.nuevo()
+        for (chip in listOf(true, false)) assertFalse("chip $chip", lector.reservar(id, Operacion.VENTA, 100, chip, soloChip = true))
+        assertEquals(0, apartados)
+        assertTrue("sin él, lo de siempre", lector.reservar(id, Operacion.VENTA, 100, chip = true))
+        libre = false
+        assertFalse(lector.reservar(id, Operacion.VENTA, 100, chip = true))
     }
 
     private fun rechaza(valor: String) {

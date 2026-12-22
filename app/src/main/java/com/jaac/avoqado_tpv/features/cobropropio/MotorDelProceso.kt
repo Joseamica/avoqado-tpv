@@ -50,7 +50,8 @@ import kotlin.coroutines.ContinuationInterceptor
  * El motor propio del PROCESO (v4, Task 5). Una sola [Libreta] sobre la base de la app y un solo motor, que se arma la primera
  * vez que la bandera del SERVIDOR trae una afiliación. Su vuelta, con o sin motor, cierra lo que quedó abierto y entrega los
  * reportes, registra en `/fast` los aprobados del motor que `intentos` tiene sin registrar y anota quién usará el lector en el
- * siguiente arranque. Nunca vende: armar sólo construye el lector; qué venta va por el motor lo decide quien cobra.
+ * siguiente arranque. Nunca vende: armar construye el lector y, si en este arranque ya es del motor, mira la ranura; qué venta va
+ * por el motor lo decide quien cobra.
  */
 @Singleton
 class MotorDelProceso @Inject constructor(
@@ -93,6 +94,7 @@ class MotorDelProceso @Inject constructor(
         crearMotorDeCobro(
             contexto, identidad, lector, red, CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE), url,
             tokenDeLaTerminal, null, llaveDeHuellas(contexto.noBackupFilesDir), libreta,
+            abrirChipMastercard = true,
             perderLaRespuesta = qa::perderLaRespuesta.takeIf { qa.depurable },
         )
     }
@@ -177,6 +179,9 @@ class MotorDelProceso @Inject constructor(
             return null
         }
         armado = af to m
+        // P7 bis: así la tarjeta que entre antes de la primera venta ya es de ella. En el arranque en que se prende la bandera, el lector
+        // todavía es del SDK de Blumon: tocar la PAX chocaría con él.
+        if (lectorDelProceso.dueno == DuenoDelLector.MOTOR) lector.alistar()
         // Suscrito antes de regresar el motor. El colector no bloquea: sólo agenda.
         alcance.launch(start = CoroutineStart.UNDISPATCHED) {
             // Revisión final A5: el «Cobrado» tardío pide la pasada que registra desde `intentos`, de la sucursal de SU folio.

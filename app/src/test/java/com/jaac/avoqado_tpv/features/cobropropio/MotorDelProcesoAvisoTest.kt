@@ -54,7 +54,8 @@ class MotorDelProcesoAvisoTest {
     private fun TestScope.motorDelProceso() = MotorDelProceso(
         context, mockk<DeviceInfoManager> { every { getSerialNumber() } returns "AVQD-1234567890" },
         mockk<TerminalConfigRepository> { every { getCachedConfig() } returns null }, db, { mockk() },
-        TokenDeLaTerminal(mockk(relaxed = true)), mockk<LectorDelProceso>(), "https://qa.ejemplo.test/api/v1/",
+        TokenDeLaTerminal(mockk(relaxed = true)), mockk<LectorDelProceso> { every { dueno } returns DuenoDelLector.SDK },
+        "https://qa.ejemplo.test/api/v1/",
     ).apply {
         alcance = backgroundScope
         crearLector = { creados++; this@MotorDelProcesoAvisoTest.lector }

@@ -18,6 +18,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.motorlab.LectorPax
+import com.avoqado.motorlab.Pax
 import com.avoqado.motorlab.RelojesDelLector
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
@@ -32,6 +33,7 @@ import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerSweepScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_HOST_RESPONDIO
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity.Companion.STATE_KERNEL_ACTIVO
+import io.mockk.Called
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -43,6 +45,7 @@ import io.mockk.mockkObject
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
+import io.mockk.verifySequence
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -106,6 +109,7 @@ class MotorDelProcesoTest {
         every { config.getCachedConfig() } answers { cache }
         every { aparato.getSerialNumber() } returns "AVQD-1234567890"
         every { lector.anotarParaElSiguiente(any()) } returns true
+        every { lector.dueno } returns DuenoDelLector.SDK
         mockkObject(LedgerSweepScheduler)
         every { LedgerSweepScheduler.runApprovalFollowUp(any(), any()) } just Runs
         coEvery { aprobados.recoverDelMotor(any(), any(), any()) } returns 0
@@ -560,8 +564,8 @@ class MotorDelProcesoTest {
         assertEquals(5, anotadas.size)
         assertEquals(DuenoDelLector.MOTOR, anotadas.last())
 
-        // El dueño de ESTE proceso nunca se consulta ni cambia desde la vuelta.
-        verify(exactly = 0) { lector.dueno }
+        // El dueño de ESTE proceso se consulta una sola vez, al armar (T23), y no cambia: la vuelta sólo anota el del siguiente.
+        verify(exactly = 1) { lector.dueno }
     }
 
     @Test fun `u los reportes salen sin motor`() = runTest {
@@ -679,6 +683,44 @@ class MotorDelProcesoTest {
         assertEquals(RelojesDelLector(), relojes())
         File(context.noBackupFilesDir, "qa-vigia-corto").writeText("")
         assertEquals(RelojesDelLector(tramoDelKernelMs = 300), relojes())
+    }
+
+    // ---------------------------------------------------------------- bloque 2 · T23
+
+    private val pax = mockk<Pax>(relaxed = true)
+
+    /** El lector de verdad sobre una PAX de mentira con la ranura vacía. `sinVueltasPendientes` espera a que su hilo termine lo pedido. */
+    private fun TestScope.conElLectorDeVerdad(dueno: DuenoDelLector): MotorDelProceso {
+        every { lector.dueno } returns dueno
+        return motorDelProceso().apply { crearLector = { LectorPax(pax, mockk()) } }
+    }
+
+    /** Sin esa mirada, la primera venta tomaría por olvidada a la tarjeta que entra antes de «Cobrar» o mientras se conecta. */
+    @Test fun `p13b al armar el motor el lector mira la ranura una vez`() = runTest {
+        assumeElMotorSeOfrece()
+        cache = cfg(true)
+        val m = conElLectorDeVerdad(DuenoDelLector.MOTOR)
+
+        m.arrancar()
+        runCurrent()
+        assertTrue(m.lector.sinVueltasPendientes())
+        verifySequence { pax.iniciar(); pax.cerrarIcc(); pax.ranuraOcupada() }
+
+        // La segunda vuelta ya encuentra el motor armado.
+        advanceTimeBy(60_000)
+        runCurrent()
+        coVerify(exactly = 2) { motorDoble.recuperar() }
+        assertTrue(m.lector.sinVueltasPendientes())
+        verifySequence { pax.iniciar(); pax.cerrarIcc(); pax.ranuraOcupada() }
+    }
+
+    /** Al prender la bandera, el motor se arma en un arranque donde el lector todavía es del SDK de Blumon: tocar la PAX chocaría con él. */
+    @Test fun `p13c si el lector de este arranque es del SDK armar no lo toca`() = runTest {
+        val m = conElLectorDeVerdad(DuenoDelLector.SDK)
+
+        assertSame(motorDoble, m.motor(AF))
+        assertTrue(m.lector.sinVueltasPendientes())
+        verify { pax wasNot Called }
     }
 
     // ---------------------------------------------------------------- fixtures

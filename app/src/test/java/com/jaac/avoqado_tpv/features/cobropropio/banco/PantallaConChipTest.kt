@@ -118,7 +118,7 @@ class PantallaConChipTest {
             val reloj = StandardTestDispatcher(b.fondo.testScheduler)
             val pantalla = CoroutineScope(SupervisorJob() + reloj)
             val cobro = CobroConElMotor(b.motor, b.libreta, mockk(relaxed = true), pantalla, {}, b.reloj::ahora, reloj)
-            val cortes = mutableListOf<ResultadoDelCorte?>()
+            val cortes = mutableListOf<ResultadoDelCorte>()
             val final = pantalla.async {
                 salidaPorLaFilaDelMotor(
                     b.libreta, RelojDelCobro(Toque(s.id, s.tocadoEn)), false, b.motor.resolucionesTardias, pantalla, {}, b.reloj::ahora,

@@ -23,6 +23,7 @@
 - **Mesas: «Efectivo» de «Forma de pago» revisa la cuenta antes de preguntar (hz:2c97a6ba:D2)**: si otra caja abonó, agregó o canceló algo mientras el cliente elegía propina, la PAX y la Nexgo cobraban el importe de antes (la tarjeta sí lo revisaba). Ahora «Efectivo» dice «Revisando la cuenta…», 3 segundos a lo más, y luego pregunta «¿Confirmas que el cliente pagará $X en efectivo?» con lo que de verdad se debe; «Confirmar» registra en el acto, como siempre. Si la cuenta cambió, regresa a «Cobrar mesa» con «La cuenta cambió: ahora falta $65.00» y la propina escrita; si cambia con la pregunta abierta, se revisa otra vez. Sin red, o si el servidor no contesta, pregunta con lo último que se vio. Si la pantalla se apaga antes de «Confirmar», la pregunta se quita y no se cobra nada. «Cobrar en Efectivo» tras un error de la tarjeta de una mesa también revisa y pregunta. «Confirmar» se enciende al segundo, para que un toque de más no cobre. Fuera de Mesas no cambia.
 
 ---
+- **«Ver detalles de la venta» ya no le resta los extras al producto (hz:16b4e757:D2)**: en una cuenta de Mesas o un pedido en línea, una hamburguesa de $100 con tocino de $20 salía en $80 (se cobraban bien los $120). Ahora el producto y sus extras suman lo que costó el renglón; un producto por peso enseña lo que costó la pesada y no el precio del kilo, y una cortesía de «Cobrar» dice «Cortesía» en $0.00 aunque lleve extras de precio. Sólo cambia esa hoja: el cobro y el ticket ya estaban bien.
 
 ## [2.25.0] - 2026-12-17
 

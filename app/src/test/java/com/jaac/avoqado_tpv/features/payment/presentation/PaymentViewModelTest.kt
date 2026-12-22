@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.blumonpay.pax.shared.trans_process.domain.TransProcessRepository
 import com.blumonpay.pax.shared.trans_process.domain.use_case.set_select_app_code.SetSelectAppCodeUseCase
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.domain.models.Result as AppResult
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
@@ -347,6 +348,7 @@ class PaymentViewModelTest {
         despuesDeCobrarFolio: com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio? = null,
         orderSyncCoordinator: com.jaac.avoqado_tpv.features.ordering.domain.OrderSyncCoordinator = mockk(relaxed = true),
         printerManager: com.jaac.avoqado_tpv.core.printer.PrinterManager = mockk(relaxed = true),
+        attemptApi: com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService? = null,
     ): PaymentViewModel {
         com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyShiftFixture(mockShiftRepository)
         com.jaac.avoqado_tpv.features.shift.data.bridgeLegacyLedgerFixture(mockPaymentAttemptLedger)
@@ -406,6 +408,7 @@ class PaymentViewModelTest {
             proofOfSaleQueue = proofOfSaleQueue,
             proofOfSaleRemote = proofOfSaleRemote,
             despuesDeCobrarFolio = despuesDeCobrarFolio,
+            attemptApi = attemptApi,
         )
     }
 
@@ -1135,26 +1138,405 @@ class PaymentViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
-    @Test
-    fun `shift fetch failure with default flag blocks and skips cache fallback`() = runTest {
-        // Default flag (require backend): a failed shift fetch must NOT consult the cache.
+    // hz:6e9bf65f:D1 — el SERVIDOR callado no es «No hay caja abierta»: la tarjeta no se cobra, pero se dice por qué.
+    private fun servidorCallado() {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
         coEvery { mockShiftRepository.getCurrentShift(any()) } returns
-            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("offline")))
+            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("timeout")))
         every { mockTpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT
-        // Fully connected so the preflight passes and we actually reach the shift check.
+        // El latido todavía no se entera: el toque pasa la revisión de red y llega a la pregunta de la caja.
         every { mockConnectionStateManager.isFullyConnected() } returns true
+    }
 
+    private fun assertServidorCallado(state: PaymentState) {
+        val error = state as PaymentState.Error
+        assertThat(error.message).contains("Sin conexión con el servidor")
+        assertThat(error.message).contains("no se cobró")
+        assertThat(error.message).doesNotContain("No hay caja abierta")
+        assertThat(error.showOpenShiftButton).isFalse()
+        assertThat(error.canRetry).isTrue()
+        assertThat(error.context?.amount).isEqualTo("100.00")
+    }
+
+    @Test
+    fun `D1 tarjeta con el servidor callado dice que es la conexion y ofrece efectivo, sin leer la cache`() = runTest {
+        servidorCallado()
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertServidorCallado(viewModel.state.value)
+        assertThat((viewModel.state.value as PaymentState.Error).showCashFallback).isTrue()
+        assertThat(viewModel.isPaymentInProgress.value).isFalse()
+        // Sigue sin cobrarse con tarjeta: ni la última caja guardada la deja pasar, ni se abre la libreta.
+        coVerify(exactly = 0) { mockShiftRepository.getCachedOpenShift(any()) }
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.markKernelEntered(any()) }
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 tarjeta - si el servidor contesta un error de verdad sigue como antes`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(403, "Forbidden"))
         val viewModel = createViewModel()
         viewModel.startPayment("100.00")
         testDispatcher.scheduler.advanceUntilIdle()
 
-        val state = viewModel.state.value
-        assertThat(state).isInstanceOf(PaymentState.Error::class.java)
-        assertThat((state as PaymentState.Error).showOpenShiftButton).isTrue()
-        coVerify(exactly = 0) { mockShiftRepository.getCachedOpenShift(any()) }
+        assertThat((viewModel.state.value as PaymentState.Error).showOpenShiftButton).isTrue()
 
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 la terminal solo conoce una caja cerrada y no pudo confirmarla - es la conexion, no que falte abrir caja`() = runTest {
+        // Codex r1 #2: otro aparato cerró la caja, el negocio abrió otra y la red se cortó al preguntar.
+        servidorCallado()
+        val sinConfirmar = mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
+            every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.CLOSED
+            every { sinConfirmar } returns true
+        }
+        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(sinConfirmar)
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertServidorCallado(viewModel.state.value)
+
+            viewModel.processCashPaymentFromError((viewModel.state.value as PaymentState.Error).context)
+            testDispatcher.scheduler.advanceUntilIdle()
+            val efectivo = viewModel.state.value as PaymentState.Error
+            assertThat(efectivo.message).contains("Sin conexión con el servidor")
+            assertThat(efectivo.showOpenShiftButton).isFalse()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 del mismo aviso solo cuenta el primer toque - Reintentar y luego efectivo no cruzan folios`() = runTest {
+        // Codex r1 #3: los botones viejos siguen a la vista un instante después del primer toque.
+        servidorCallado()
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            val aviso = viewModel.state.value as PaymentState.Error
+            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+            viewModel.retryPayment(aviso.context)
+            testDispatcher.scheduler.runCurrent()
+            viewModel.processCashPaymentFromError(aviso.context)
+            testDispatcher.scheduler.runCurrent()
+
+            assertThat((viewModel.state.value as PaymentState.Processing).esEfectivo).isFalse()
+            assertThat(viewModel.isPaymentInProgress.value).isTrue()
+            coVerify(exactly = 0) { mockRecordPaymentUseCase(any(), any(), any(), any()) }
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 del mismo aviso solo cuenta el primer toque - efectivo y luego Reintentar no abre la tarjeta`() = runTest {
+        servidorCallado()
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            val aviso = viewModel.state.value as PaymentState.Error
+            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+            viewModel.processCashPaymentFromError(aviso.context)
+            testDispatcher.scheduler.runCurrent()
+            viewModel.retryPayment(aviso.context)
+            testDispatcher.scheduler.runCurrent()
+
+            assertThat((viewModel.state.value as PaymentState.Processing).esEfectivo).isTrue()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 cobro del POS con el servidor callado - contesta no se cobró y aqui ya no se reintenta`() = runTest {
+        // Medido en la PAX (22-dic): mientras tanto el servidor suelta la solicitud y la tablet puede cobrar otra vez.
+        servidorCallado()
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.setSocketPaymentSource("SOCKET", "req-d1")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.runCurrent()
+
+        val error = viewModel.state.value as PaymentState.Error
+        assertThat(error.message).isEqualTo(CobroRemotoDelPos.textoServidorCallado("SOCKET"))
+        assertThat(error.canRetry).isFalse()
+        assertThat(error.showOpenShiftButton).isFalse()
+        verify(exactly = 1) {
+            mockSocketManager.emitTerminalPaymentResult(
+                requestId = "req-d1", status = "failed", paymentId = any(), transactionId = any(), cardDetails = any(),
+                errorMessage = error.message, outcomeEvidence = "PRE_AUTHORIZATION", receiptUrl = any(), receiptAccessKey = any(),
+            )
+        }
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 la tarjeta espera por la caja a lo mas 12 s y el efectivo no se acorta`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceTimeBy(11_900)
+            assertThat(viewModel.state.value).isInstanceOf(PaymentState.Processing::class.java)
+            testDispatcher.scheduler.advanceTimeBy(200)
+            assertServidorCallado(viewModel.state.value)
+
+            // Codex r1 #1 y r2 #2: cortar la pregunta cambiaría con qué caja se acepta el efectivo.
+            viewModel.processCashPaymentFromError((viewModel.state.value as PaymentState.Error).context)
+            testDispatcher.scheduler.advanceTimeBy(20_000)
+            assertThat((viewModel.state.value as PaymentState.Processing).esEfectivo).isTrue()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 del mismo aviso solo cuenta el primer toque - Cancelar tardio no vuelve a ofrecer la tarjeta`() = runTest {
+        // Codex r2 #4: con el efectivo en camino, «Cancelar» regresaba a «Método de Pago».
+        servidorCallado()
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            val aviso = viewModel.state.value as PaymentState.Error
+            coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+            viewModel.processCashPaymentFromError(aviso.context)
+            testDispatcher.scheduler.runCurrent()
+            viewModel.returnToSelectingMerchantFromError(aviso.context)
+            testDispatcher.scheduler.runCurrent()
+
+            assertThat((viewModel.state.value as PaymentState.Processing).esEfectivo).isTrue()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    // hz:29b088b2:D1 — medido en la PAX (22-dic): sin internet, el servidor soltó el cobro y la tablet recibió «no se cobró»; al volver,
+    // «Reintentar» abría el lector antes de que la terminal se enterara.
+    private fun cobroDelPos(
+        estado: String? = null, codigo: Int = 200, falla: Exception? = null, ejecutable: Boolean? = null, delPos: Boolean = true,
+        trasLaCaida: String? = null, // la conexión se cae con el lector abierto y así contesta la segunda pregunta
+        conexion: List<String?> = listOf("s1", "s2"), // el id del socket antes del lector y al detectar la tarjeta
+        elPosCancela: Boolean = false, // la terminal acepta el cancel del POS con la pregunta en camino
+        comprobar: (estado: PaymentState, abrioElLector: Boolean, preguntas: Int) -> Unit,
+    ) {
+        servidorCallado()
+        val orden = java.util.Collections.synchronizedList(mutableListOf<String>())
+        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            orden += "caja"
+            AppResult.Success(
+                mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
+                    every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN
+                    every { sinConfirmar } returns false
+                },
+            )
+        }
+        lateinit var viewModel: PaymentViewModel
+        coEvery { mockPaymentAttemptLedger.markDiscardedBeforeCharge(any(), any()) } returns true
+        coEvery { mockMultiMerchantSDKManager.ensureEffectivelyActive(any(), any()) } coAnswers { orden += "cuenta"; Result.success(Unit) }
+        val api = mockk<com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService>()
+        coEvery { api.getRequestStatus(any(), "req-d1") } coAnswers {
+            orden += "solicitud"
+            if (elPosCancela) {
+                coEvery { mockPaymentAttemptLedger.markDiscardedBeforeCharge(any(), any()) } returns false // ya lo descartó el cancel
+                viewModel.manejarCancelacionRemota(
+                    com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalPaymentCancel("req-d1", "", "", "ACCEPTED"),
+                )
+            }
+            falla?.let { throw it }
+            if (codigo != 200) retrofit2.Response.error(codigo, okhttp3.ResponseBody.create(null, ""))
+            else retrofit2.Response.success(
+                com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalRequestStatusResponse(
+                    success = true, requestId = "req-d1",
+                    request = com.google.gson.JsonObject().apply {
+                        (if ("lector" in orden) trasLaCaida else estado)?.let { addProperty("status", it) }
+                    },
+                    ejecutable = ejecutable,
+                ),
+            )
+        }
+        val detect = mockk<com.blumonpay.pax.shared.neptune_polling.domain.use_case.start_detect_card.StartDetectCardUseCase>(relaxed = true)
+        val tarjeta = mockk<com.pax.dal.entity.PollingResult>(relaxed = true)
+        every { tarjeta.readerType } returns com.pax.dal.entity.EReaderType.PICC
+        every { mockSocketManager.idDeConexion() } returns conexion[0]
+        coEvery { detect.run(any()) } coAnswers {
+            orden += "lector"
+            if (trasLaCaida == null) kotlinx.coroutines.awaitCancellation()
+            every { mockSocketManager.idDeConexion() } returns conexion[1]
+            com.blumonpay.pax.utils.clean.Either.Right(
+                com.blumonpay.pax.shared.neptune_polling.domain.use_case.start_detect_card.StartDetectCardResponse(tarjeta),
+            )
+        }
+        viewModel = createViewModel(startDetectCardUseCase = detect, attemptApi = api)
+        try {
+            viewModel.selectMerchant(testMerchantA)
+            Thread.sleep(1000)
+            if (delPos) viewModel.setSocketPaymentSource("SOCKET", "req-d1")
+            viewModel.startPayment("100.00")
+            val tope = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < tope && viewModel.state.value !is PaymentState.Error &&
+                (trasLaCaida != null || "lector" !in orden)
+            ) {
+                testDispatcher.scheduler.runCurrent(); Thread.sleep(20)
+            }
+            testDispatcher.scheduler.runCurrent()
+            // La respuesta no puede envejecer: se pregunta después de la caja y de preparar la cuenta de cobro, justo antes del lector.
+            if ("solicitud" in orden) assertThat(orden.toList().take(3)).containsExactly("caja", "cuenta", "solicitud").inOrder()
+            comprobar(viewModel.state.value, "lector" in orden, orden.count { it == "solicitud" })
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 el servidor ya solto el cobro del POS - no se abre el lector y se dice que lo vuelvan a mandar`() = runTest {
+        for ((estado, texto) in listOf(
+            "FAILED" to CobroRemotoDelPos.SOLICITUD_CERRADA,
+            "UNKNOWN" to CobroRemotoDelPos.SOLICITUD_CERRADA,
+            "COMPLETED" to CobroRemotoDelPos.noEjecutable("COMPLETED", yaCobrada = true),
+        )) cobroDelPos(estado) { pantalla, abrioElLector, _ ->
+            assertWithMessage(estado).that(abrioElLector).isFalse()
+            assertWithMessage(estado).that((pantalla as PaymentState.Error).message).isEqualTo(texto)
+            assertWithMessage(estado).that(pantalla.canRetry).isFalse()
+        }
+    }
+
+    @Test
+    fun `D1 la conexion se cae con el lector abierto - se vuelve a preguntar antes de leer la tarjeta`() = runTest {
+        // Se cayó y volvió · se cayó y sigue caída · ya venía caída y el resto de la red funciona (Codex r3 #1).
+        for (conexion in listOf(listOf("s1", "s2"), listOf("s1", null), listOf(null, null))) {
+            cobroDelPos("SENT", trasLaCaida = "UNKNOWN", conexion = conexion) { pantalla, abrioElLector, preguntas ->
+                assertWithMessage("$conexion").that(abrioElLector to preguntas).isEqualTo(true to 2)
+                assertThat((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.SOLICITUD_CERRADA)
+                assertThat(pantalla.canRetry).isFalse()
+            }
+        }
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.markKernelEntered(any()) }
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.markAuthorizing(any()) }
+    }
+
+    @Test
+    fun `D1 el POS cancela con la pregunta en camino - manda el cancel y la respuesta tardia no lo pisa`() = runTest {
+        for (estado in listOf("UNKNOWN", "SENT")) cobroDelPos(estado, elPosCancela = true) { pantalla, abrioElLector, _ ->
+            assertWithMessage(estado).that(abrioElLector).isFalse()
+            assertWithMessage(estado).that((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.CANCELADO_POR_EL_POS)
+        }
+    }
+
+    @Test
+    fun `D1 caja abierta aqui que el servidor no pudo confirmar - no pasa la tarjeta y el efectivo si`() = runTest {
+        // Codex r3 #3: el servidor dijo «no hay caja abierta» y no contestó qué pasó con la guardada aquí.
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(
+            mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
+                every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN
+                every { sinConfirmar } returns true
+            },
+        )
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertServidorCallado(viewModel.state.value)
+
+            viewModel.processCashPaymentFromError((viewModel.state.value as PaymentState.Error).context)
+            testDispatcher.scheduler.advanceUntilIdle()
+            val mensaje = (viewModel.state.value as? PaymentState.Error)?.message.orEmpty()
+            assertThat(mensaje).doesNotContain("Sin conexión con el servidor")
+            assertThat(mensaje).doesNotContain("No hay caja abierta")
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `D1 el servidor lo esta soltando y todavia lo ensena en vuelo - manda ejecutable`() = runTest {
+        cobroDelPos("SENT", ejecutable = false) { pantalla, abrioElLector, _ ->
+            assertThat(abrioElLector).isFalse()
+            assertThat((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.SOLICITUD_CERRADA)
+        }
+    }
+
+    @Test
+    fun `D1 el servidor no contesta por el cobro del POS - es la conexion y no se abre el lector`() = runTest {
+        val comprobar = { pantalla: PaymentState, abrioElLector: Boolean, _: Int ->
+            assertThat(abrioElLector).isFalse()
+            assertThat((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.textoServidorCallado("SOCKET"))
+            assertThat(pantalla.canRetry).isFalse()
+        }
+        cobroDelPos(falla = java.io.IOException("timeout"), comprobar = comprobar)
+        cobroDelPos(codigo = 503, comprobar = comprobar)
+    }
+
+    @Test
+    fun `D1 con el cobro del POS vivo, o un servidor que no conoce la consulta, se cobra como siempre`() = runTest {
+        cobroDelPos("SENT", ejecutable = true) { _, abrioElLector, preguntas -> assertThat(abrioElLector to preguntas).isEqualTo(true to 1) }
+        cobroDelPos("PENDING") { _, abrioElLector, _ -> assertThat(abrioElLector).isTrue() }
+        cobroDelPos(codigo = 404) { _, abrioElLector, _ -> assertThat(abrioElLector).isTrue() }
+        // Un cobro de la propia terminal no pregunta nada.
+        cobroDelPos(delPos = false) { _, abrioElLector, preguntas -> assertThat(abrioElLector to preguntas).isEqualTo(true to 0) }
+    }
+
+    @Test
+    fun `D1 si la cajera sale mientras se pregunta por la caja, el aviso no llega a la pantalla siguiente`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            kotlinx.coroutines.delay(12_000)
+            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("timeout")))
+        }
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.advanceTimeBy(5_000)
+        viewModel.resetPayment()
+        testDispatcher.scheduler.advanceTimeBy(20_000)
+
+        assertThat(viewModel.state.value).isEqualTo(PaymentState.Idle)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 efectivo sin caja guardada y el latido sin enterarse tampoco dice que falta abrir caja`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCachedOpenShift(any()) } returns null
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.processCashPayment("100.00")
+            val state = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(2_000) {
+                    while (viewModel.state.value !is PaymentState.Error) kotlinx.coroutines.delay(10)
+                    viewModel.state.value as PaymentState.Error
+                }
+            }
+            assertThat(state.message).contains("Sin conexión con el servidor")
+            assertThat(state.showOpenShiftButton).isFalse()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
     }
 
     // Arranque SIN servidor (23-sep-2026): el efectivo no necesita al servidor —se encola y el

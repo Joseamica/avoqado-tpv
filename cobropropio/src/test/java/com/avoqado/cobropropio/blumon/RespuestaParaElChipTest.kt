@@ -102,20 +102,20 @@ class RespuestaParaElChipTest {
 
     /** Un rechazo definitivo no trae `dataResponse` (error puro): el código sale de lo que ya sacó el `Clasificador`. */
     @Test fun `r4 un rechazo definitivo siempre da COMPLETA con el codigo del Clasificador`() {
-        for ((crudo, codigo) in listOf("51" to "51", "51.0" to "51", "5.0" to "05", "N0" to "N0")) {
-            val d = Clasificador.venta(error(crudo), esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeVenta.Rechazada
+        for (codigo in listOf("51", "05", "N0")) {
+            val d = Clasificador.venta(http(noDelBanco(codigo)), esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeVenta.Rechazada
             val r = RespuestaParaElChip.rechazada(d.codigo)
-            assertEquals(crudo, Presente(codigo), r.codigoEmv)
-            assertEquals(crudo, EntregaAlChip.COMPLETA, r.entrega())
+            assertEquals(codigo, Presente(codigo), r.codigoEmv)
+            assertEquals(codigo, EntregaAlChip.COMPLETA, r.entrega())
         }
     }
 
-    /** La venta nunca sale `Rechazada` con un `TX_…` (no está en sus negativas): el único que llega del `Clasificador` es el de la cancelación. */
+    /** De una venta sólo llega un `TX_…`: el tope de la caja, `TX_001` (`TopeDeLaCajaTest`). Los demás son de la cancelación. */
     @Test fun `r4b un codigo que no es de dos caracteres es 05 la negativa generica`() {
-        assertEquals(DesenlaceDeVenta.NoSe, Clasificador.venta(error("TX_024"), esperado, CatalogoDeRechazos.BLUMON))
+        assertEquals(DesenlaceDeVenta.NoSe, Clasificador.venta(http(noDelBanco("TX_024")), esperado, CatalogoDeRechazos.BLUMON))
         val d = Clasificador.cancelacion(error("TX_024"), esperado, CatalogoDeRechazos.BLUMON) as DesenlaceDeCancelacion.Rechazada
         // «00» le diría a la tarjeta que se aprobó: un rechazo nunca lo lleva.
-        for (codigo in listOf(d.codigo, "00", "TX_051", "", "5", "n0", "051", "5１", "51\n")) {
+        for (codigo in listOf(d.codigo, "TX_001", "00", "TX_051", "", "5", "n0", "051", "5１", "51\n")) {
             val r = RespuestaParaElChip.rechazada(codigo)
             assertEquals(codigo, Presente("05"), r.codigoEmv)
             assertEquals(codigo, EntregaAlChip.COMPLETA, r.entrega())
@@ -135,7 +135,8 @@ class RespuestaParaElChipTest {
 
     @Test fun `r6 las rutas del sobre del chip solo viven en RespuestaParaElChip`() {
         val fuentes = File("src/main").walk().filter { it.extension == "kt" }.toList()
-        for (llave in listOf("\"emvResponseCode\"", "\"arpc\""))
+        // `error.emvResponseCode` es otra ruta: la del rechazo, que juzga el `Clasificador`.
+        for (llave in listOf("\"dataResponse\", \"emvResponseCode\"", "\"arpc\""))
             assertEquals(llave, listOf("RespuestaParaElChip.kt"), fuentes.filter { llave in it.readText() }.map { it.name })
     }
 

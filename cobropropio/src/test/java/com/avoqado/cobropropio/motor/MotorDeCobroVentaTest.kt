@@ -10,6 +10,7 @@ import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.blumon.TokenDeBlumon
+import com.avoqado.cobropropio.blumon.noDelBanco
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
@@ -408,6 +409,8 @@ class MotorDeCobroVentaTest {
 
         fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
         fun error(codigo: String) = """{"status":false,"error":{"code":"$codigo"}}"""
+
+        val SIN_FONDOS = noDelBanco("51", simulacion = true, folio = ECO)
         fun guardado(e: EstadoDelReversoEnServidor) = AcuseDelResultado.Guardado(e, "evt-1", null)
         fun noSalio(m: MotivoNoSalio, a: MotivoNoAdmitida? = null) = NoSalioAlBanco(m, a)
     }
@@ -435,12 +438,21 @@ class MotorDeCobroVentaTest {
     }
 
     @Test fun `tabla A Rechazada`() = prueba {
-        blumon.venta = { delay(1_000); http(200, error("51")) }
+        blumon.venta = { delay(1_000); http(200, SIN_FONDOS) }
         val s = solicitud()
         assertEquals(Rechazado("51", "FONDOS INSUFICIENTES"), terminal(s))
         esperarTodo()
         assertEquals(EstadoDelIntento.RECHAZADO, fila(s).estado)
         assertTrue(blumon.reversos.isEmpty())
+    }
+
+    /** hz:2de177a6:D3 (Codex r1): un error corto no trae el folio de este cobro, así que no prueba que no se cobró: se reversa. */
+    @Test fun `tabla A un error corto sin el folio se reversa`() = prueba {
+        blumon.venta = { delay(1_000); http(200, error("51")) }
+        val s = solicitud()
+        assertEquals(NoSeCobro, terminal(s))
+        esperarTodo()
+        assertEquals(1, blumon.reversos.size)
     }
 
     @Test fun `tabla A NoEnviada`() = prueba {

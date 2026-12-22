@@ -18,7 +18,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * hz:a5bfc2b4:D1: la alarma que despierta a esta terminal a la hora de la próxima salida. Con la pantalla apagada el sistema duerme al
+ * hz:a5bfc2b4:D1: la alarma que despierta a esta terminal para la próxima salida. Con la pantalla apagada el sistema duerme al
  * [VigiaDeFolios] (pregunta cada varios minutos) y el papel saldría tarde. Aquí sólo se pone, se cambia y se quita UNA; a qué hora, lo
  * decide el vigía.
  */
@@ -47,9 +47,10 @@ class Despertador @Inject constructor(@ApplicationContext private val context: C
 }
 
 /**
- * Sonó la alarma del [Despertador]: el vigía pregunta ya y la terminal se queda despierta [DESPIERTA_MS]. Alcanza: el SERVIDOR suelta el
- * pedido hasta 30 s después de su hora y el vigía pregunta cada 30 s. Con la app cerrada del todo Android revive el proceso sólo para
- * avisar aquí, sin vigía que saque el papel: no se prende nada y sale cuando alguien abra la app, como hoy.
+ * Sonó la alarma del [Despertador]: el vigía pregunta ya y la terminal se queda despierta [DESPIERTA_MS], por si hay que volver a
+ * preguntar. La primera pregunta es la que cuenta: desde Android 10, dormida y con bloqueo de pantalla, la terminal sólo recibe red unos
+ * 10 s al sonar; por eso suena [VigiaDeFolios.MARGEN_MS] después de la hora, con el pedido ya suelto. Con la app cerrada del todo Android
+ * revive el proceso sólo para avisar aquí, sin vigía que saque el papel: no se prende nada y sale cuando alguien abra la app, como hoy.
  */
 class ReceptorDelDespertador : BroadcastReceiver() {
 
@@ -72,7 +73,10 @@ class ReceptorDelDespertador : BroadcastReceiver() {
         }
     }
 
-    /** Con la pantalla prendida, que es lo que despierta también al WiFi; si no se puede, al menos la CPU. Se suelta sola. */
+    /**
+     * Con la pantalla prendida, que es lo que despierta también al WiFi (desde Android 10, con bloqueo de pantalla, sólo cuando alguien
+     * la desbloquea); si no se puede, al menos la CPU. Se suelta sola.
+     */
     @Suppress("DEPRECATION") // La alternativa (FLAG_KEEP_SCREEN_ON) la pide una pantalla de la app ya a la vista, y aquí está apagada.
     private fun mantenerDespierta(energia: PowerManager) {
         fun tomar(tipo: Int) = energia.newWakeLock(tipo, "avoqado:salida").acquire(DESPIERTA_MS)

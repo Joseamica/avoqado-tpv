@@ -63,7 +63,7 @@ import javax.inject.Singleton
  * sale aquí (sin impresora o el papel falló) se avisa hasta que salga en otra o la cajera lo descarte ([EstadoDeFolios.comandasSinSalir]).
  *
  * **hz:a5bfc2b4:D1 · la hora de la salida.** Con la pantalla apagada el sistema duerme este bucle y una vuelta tarda minutos. Mientras
- * algo pagado espere su salida, cada lectura buena deja puesta una alarma a esa hora en la terminal que imprime ([programarAlarma]).
+ * algo pagado espere su salida, cada lectura buena deja puesta la alarma de esa hora en la terminal que imprime ([programarAlarma]).
  *
  * Constructor primario `internal` (con reloj) para las pruebas; el que usa Hilt es el secundario (Dagger rechaza los defaults).
  */
@@ -457,15 +457,22 @@ class VigiaDeFolios internal constructor(
     }
 
     /**
-     * hz:a5bfc2b4:D1: deja la alarma a la hora de la próxima salida de [pagina] (null = sin sesión), a lo que falta según el SERVIDOR: el
-     * reloj de la terminal puede estar corrido. Sin nada esperando o sin impresora aquí, la quita. Y también con la hora ya pasada (el
-     * SERVIDOR todavía no lo suelta): sonaría en cada vuelta y la pantalla nunca se apagaría. Si truena, la vuelta sigue.
+     * hz:a5bfc2b4:D1: deja la alarma [MARGEN_MS] después de la próxima salida de [pagina] (null = sin sesión), a lo que falta según el
+     * SERVIDOR: el reloj de la terminal puede estar corrido. Sin nada esperando o sin impresora aquí, la quita. Con la hora y el margen ya
+     * pasados no la toca: ponerla sonaría en cada vuelta y la pantalla nunca se apagaría. Si truena, la vuelta sigue.
      */
-    private fun programarAlarma(pagina: PaginaDeFolios?) = try {
-        val faltan = pagina?.proximaSalida?.let { it.toEpochMilli() - (pagina.horaDelServidor?.toEpochMilli() ?: reloj()) }
-        ponerAlarma(faltan?.takeIf { it > 0 && comanda.puedeImprimir() })
-    } catch (e: Exception) {
-        Timber.w(e, "⏰ [Folios] No se pudo programar la hora de la próxima salida")
+    private fun programarAlarma(pagina: PaginaDeFolios?) {
+        try {
+            if (pagina?.proximaSalida == null || !comanda.puedeImprimir()) {
+                ponerAlarma(null)
+                return
+            }
+            // El margen se suma ANTES de comparar: una lectura entre la hora y la alarma la deja para el mismo momento.
+            val faltan = pagina.proximaSalida.toEpochMilli() + MARGEN_MS - (pagina.horaDelServidor?.toEpochMilli() ?: reloj())
+            if (faltan > 0) ponerAlarma(faltan)
+        } catch (e: Exception) {
+            Timber.w(e, "⏰ [Folios] No se pudo programar la hora de la próxima salida")
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -650,6 +657,11 @@ class VigiaDeFolios internal constructor(
     companion object {
         const val ESPERA_TRAS_FALLO_MS = 30_000L
         const val ESPERA_SIN_SESION_MS = 10_000L
+        /**
+         * hz:a5bfc2b4:D1: cuánto después de la hora de una salida suena la alarma. El SERVIDOR lo suelta en los segundos 10 y 40, y la
+         * única pregunta con red segura es la primera ([ReceptorDelDespertador]): así ya lo encuentra suelto.
+         */
+        const val MARGEN_MS = 45_000L
         /** D661: cada cuánto suena mientras haya un pagado en línea por abrir. */
         const val REPETIR_TIMBRE_MS = 4_000L
         /** D661 (Ruling 69): cuántos pedidos abiertos aquí se recuerdan para avisar si su comanda no sale (los más nuevos). */

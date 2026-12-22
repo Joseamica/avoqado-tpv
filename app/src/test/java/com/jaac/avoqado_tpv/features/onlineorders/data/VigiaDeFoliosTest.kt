@@ -1543,7 +1543,7 @@ class VigiaDeFoliosTest {
 
     // region — hz:a5bfc2b4:D1: a la hora de la próxima salida la terminal despierta sola (con la pantalla apagada el vigía no corre)
 
-    /** Las 8:45 del SERVIDOR: a esa hora se prepara lo que espera. */
+    /** Las 8:45 del SERVIDOR: a esa hora se prepara lo que espera. La alarma suena 45 s después, cuando ya lo soltó. */
     private val ocho45 = Instant.parse("2026-12-24T14:45:00Z")
 
     /** Una lectura con algo esperando su salida; según el SERVIDOR faltan [faltanMs] para las 8:45. */
@@ -1551,20 +1551,73 @@ class VigiaDeFoliosTest {
         Result.success(pagina(porPagar = emptyList(), serverTime = ocho45.minusMillis(faltanMs), comandas = comandas, proximaSalida = sale))
 
     @Test
-    fun laAlarmaSigueALaProximaSalida() = runTest {
+    fun laAlarmaSuena45SegundosDespuesDeLaProximaSalida() = runTest {
         conImpresora()
         respuesta = { esperando(faltanMs = 2_700_000) }
         conVigia {
-            assertThat(alarmas).containsExactly(2_700_000L)
+            assertThat(alarmas).containsExactly(2_745_000L)
 
             respuesta = { esperando(faltanMs = 2_670_000) }
             advanceTimeBy(30_001)
-            assertThat(alarmas.last()).isEqualTo(2_670_000L)
+            assertThat(alarmas.last()).isEqualTo(2_715_000L)
 
             // Pagan otro, de una clase que termina antes: ahora la próxima es a las 8:15.
             respuesta = { esperando(faltanMs = 2_640_000, sale = ocho45.minusSeconds(1_800)) }
             advanceTimeBy(30_000)
-            assertThat(alarmas.last()).isEqualTo(840_000L)
+            assertThat(alarmas.last()).isEqualTo(885_000L)
+        }
+    }
+
+    @Test
+    fun unaLecturaEntreLaHoraYLaAlarmaLaDejaParaElMismoMomento() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 10_000) }
+        conVigia { vigia ->
+            // El SERVIDOR lo suelta en los segundos 10 y 40: si una lectura de antes la quitara, el papel saldría tarde.
+            for ((pasados, faltan) in listOf(0L to 45_000L, 5_000L to 40_000L, 44_999L to 1L)) {
+                respuesta = { esperando(faltanMs = -pasados) }
+                vigia.sondearYa()
+                assertWithMessage("$pasados ms después de las 8:45, todavía sin soltarse").that(alarmas.last()).isEqualTo(faltan)
+            }
+        }
+    }
+
+    @Test
+    fun conLaHoraYElMargenYaPasadosNiLaPoneNiLaQuita() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 900_000) }
+        conVigia { vigia ->
+            for (pasados in listOf(45_000L, 45_001L, 3_600_000L)) {
+                respuesta = { esperando(faltanMs = -pasados) }
+                vigia.sondearYa()
+            }
+            assertThat(cabeceras).hasSize(4)
+            // Ponerla sonaría en cada vuelta y la pantalla nunca se apagaría.
+            assertThat(alarmas).containsExactly(945_000L)
+        }
+    }
+
+    @Test
+    fun yaSueltoSaleElPapelYLaAlarmaPasaALaSiguienteClaseOSeQuita() = runTest {
+        conImpresora()
+        coEvery { folios.leerPedido("v1", "x") } returns Result.success(cobrado("x"))
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "x") } returns Result.success(true)
+        respuesta = { esperando(faltanMs = -5_000) } // abren la app a las 8:45:05: nadie la había puesto
+        conVigia { vigia ->
+            assertThat(alarmas).containsExactly(40_000L)
+
+            // Suena a las 8:45:45, ya lo soltaron, y la siguiente clase sale a las 9:45.
+            respuesta = {
+                esperando(faltanMs = -45_000, sale = ocho45.plusSeconds(3_600), comandas = listOf(ComandaPorImprimir("x", "Wx")))
+            }
+            vigia.sondearYa()
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertThat(alarmas.last()).isEqualTo(3_600_000L)
+
+            respuesta = { esperando(faltanMs = -45_000, sale = null) }
+            vigia.sondearYa()
+            assertThat(alarmas.last()).isNull()
         }
     }
 
@@ -1576,26 +1629,27 @@ class VigiaDeFoliosTest {
                 conImpresora()
                 respuesta = { esperando(faltanMs = 900_000) }
                 vigia.sondearYa()
-                assertWithMessage("antes de: $caso").that(alarmas.last()).isEqualTo(900_000L)
+                assertWithMessage("antes de: $caso").that(alarmas.last()).isEqualTo(945_000L)
                 cambia()
                 vigia.sondearYa()
                 assertWithMessage(caso).that(alarmas.last()).isNull()
             }
             trasUnaPuesta("nada espera") { respuesta = { esperando(faltanMs = 900_000, sale = null) } }
-            // Sonaría en cada vuelta y la pantalla nunca se apagaría.
-            trasUnaPuesta("su hora ya pasó y el SERVIDOR todavía no lo suelta") { respuesta = { esperando(faltanMs = -1) } }
-            trasUnaPuesta("es justo su hora") { respuesta = { esperando(faltanMs = 0) } }
             trasUnaPuesta("esta terminal no tiene impresora") { every { impresora.isPrinterAvailable() } returns false }
+            trasUnaPuesta("no tiene impresora, con la hora y el margen ya pasados") {
+                respuesta = { esperando(faltanMs = -45_000) }
+                every { impresora.isPrinterAvailable() } returns false
+            }
             trasUnaPuesta("sin sesión") { sesion = false }
         }
     }
 
     @Test
-    fun conSuRelojVeinteMinutosAdelantadoSuenaALaHoraDelServidor() = runTest {
+    fun conSuRelojVeinteMinutosAdelantadoCuentaConLaHoraDelServidor() = runTest {
         conImpresora()
         hora = ocho45.toEpochMilli() + 5 * 60_000 // aquí son las 8:50; en el SERVIDOR, las 8:30
         respuesta = { esperando(faltanMs = 15 * 60_000) }
-        conVigia { assertThat(alarmas).containsExactly(15 * 60_000L) }
+        conVigia { assertThat(alarmas).containsExactly(945_000L) }
     }
 
     @Test
@@ -1603,7 +1657,7 @@ class VigiaDeFoliosTest {
         conImpresora()
         hora = ocho45.toEpochMilli() - 60_000
         respuesta = { Result.success(pagina(porPagar = emptyList(), serverTime = null, proximaSalida = ocho45)) }
-        conVigia { assertThat(alarmas).containsExactly(60_000L) }
+        conVigia { assertThat(alarmas).containsExactly(105_000L) }
     }
 
     @Test
@@ -1616,7 +1670,7 @@ class VigiaDeFoliosTest {
                 vigia.sondearYa()
             }
             assertThat(cabeceras).hasSize(4)
-            assertThat(alarmas).containsExactly(900_000L)
+            assertThat(alarmas).containsExactly(945_000L)
         }
     }
 
@@ -1629,12 +1683,12 @@ class VigiaDeFoliosTest {
         coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
         coEvery { folios.confirmarImpresion("v1", "x") } returns Result.success(true)
         conVigia { vigia ->
-            assertThat(alarmas).containsExactly(900_000L)
+            assertThat(alarmas).containsExactly(945_000L)
             verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
 
             sesion = false
             vigia.sondearYa()
-            assertThat(alarmas).containsExactly(900_000L, null).inOrder()
+            assertThat(alarmas).containsExactly(945_000L, null).inOrder()
             assertThat(vigia.estado.value.showTile).isFalse()
             advanceTimeBy(10_001) // sin sesión vuelve a mirar cada 10 s
             assertThat(alarmas).hasSize(3)

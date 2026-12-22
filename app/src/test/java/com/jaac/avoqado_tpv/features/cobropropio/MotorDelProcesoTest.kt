@@ -17,6 +17,8 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.motorlab.LectorPax
+import com.avoqado.motorlab.RelojesDelLector
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.entity.LocalShiftSessionEntity
@@ -666,6 +668,17 @@ class MotorDelProcesoTest {
         runCurrent()
 
         coVerify(exactly = 0) { motorDoble.calentar() }
+    }
+
+    // ---------------------------------------------------------------- bloque 2 · T22
+
+    /** Si se cruzaran, cada venta se daría por colgada a los 300 ms. Construir el lector de verdad no toca la PAX. */
+    @Test fun `q4 el lector lleva los relojes de siempre y el vigia corto solo con la compuerta de QA puesta`() = runTest {
+        fun relojes() = LectorPax::class.java.getDeclaredField("relojes").apply { isAccessible = true }.get(motorDelProceso().lector)
+
+        assertEquals(RelojesDelLector(), relojes())
+        File(context.noBackupFilesDir, "qa-vigia-corto").writeText("")
+        assertEquals(RelojesDelLector(tramoDelKernelMs = 300), relojes())
     }
 
     // ---------------------------------------------------------------- fixtures

@@ -17,6 +17,7 @@ import com.avoqado.motorlab.AvisoDelLector
 import com.avoqado.motorlab.LectorPax
 import com.avoqado.motorlab.PaxDeLaTerminal
 import com.avoqado.motorlab.RedDelLaboratorio
+import com.avoqado.motorlab.RelojesDelLector
 import com.avoqado.motorlab.llaveDeHuellas
 import com.example.clean_lib_services.shared_tools.constants.ApiConstants
 import com.jaac.avoqado_tpv.BuildConfig
@@ -65,7 +66,14 @@ class MotorDelProceso @Inject constructor(
     private val urlBase: String,
 ) {
     internal val red: Red by lazy { RedDelLaboratorio(contexto) }
-    internal var crearLector: () -> LectorPax = { LectorPax(PaxDeLaTerminal(contexto), red) }
+    /** Fallas a propósito, sólo en un APK depurable. Perezosa: la app no lee el disco al arrancar. */
+    private val qa by lazy { CompuertasDeQa(contexto.noBackupFilesDir) }
+    internal var crearLector: () -> LectorPax = {
+        LectorPax(
+            PaxDeLaTerminal(contexto), red,
+            relojes = if (qa.vigiaCorto) RelojesDelLector(tramoDelKernelMs = 300) else RelojesDelLector(),
+        )
+    }
     internal val lector: LectorPax by lazy {
         crearLector().also { nuevo ->
             alcance.launch { nuevo.aviso.collect { aviso.value = it } }
@@ -85,6 +93,7 @@ class MotorDelProceso @Inject constructor(
         crearMotorDeCobro(
             contexto, identidad, lector, red, CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE), url,
             tokenDeLaTerminal, null, llaveDeHuellas(contexto.noBackupFilesDir), libreta,
+            perderLaRespuesta = qa::perderLaRespuesta.takeIf { qa.depurable },
         )
     }
     /** Sin reportes pendientes no arma nada (ni la cola ni su cliente HTTP): la vuelta pasa por aquí en toda la flota. */

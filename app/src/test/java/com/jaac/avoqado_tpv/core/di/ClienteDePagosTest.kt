@@ -1,6 +1,12 @@
 package com.jaac.avoqado_tpv.core.di
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.network.interceptors.AuthInterceptor
+import com.jaac.avoqado_tpv.core.data.network.interceptors.SlowNetworkInterceptor
+import com.jaac.avoqado_tpv.core.data.network.interceptors.TenantInterceptor
+import com.jaac.avoqado_tpv.core.data.network.interceptors.VersionGateInterceptor
+import io.mockk.mockk
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -77,5 +83,27 @@ class ClienteDePagosTest {
         assertThat(listo.await(3, TimeUnit.SECONDS)).isTrue()
         assertThat(codigo).isEqualTo(200)
         deFondo.dispatcher.cancelAll()
+    }
+
+    @Test
+    fun `P1 D1 con las cinco de la entrada en camino la fila general conserva sus cinco lugares de siempre`() {
+        val almacen = mockk<SecureStorage>(relaxed = true)
+        val deVerdad = NetworkModule.provideOkHttpClient(
+            AuthInterceptor(almacen), TenantInterceptor(almacen), mockk(),
+            VersionGateInterceptor(dagger.Lazy { mockk(relaxed = true) }), null, SlowNetworkInterceptor(),
+        )
+        // Las cinco de la entrada con PIN y, al mismo tiempo, el arranque, el latido, la sonda, una venta guardada y la renovación.
+        repeat(10) { servidor.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)) }
+        repeat(10) {
+            deVerdad.newCall(Request.Builder().url(servidor.url("/api/v1/tpv/$it")).build()).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {}
+                override fun onResponse(call: Call, response: Response) { response.close() }
+            })
+        }
+
+        val enCamino = deVerdad.dispatcher.runningCallsCount()
+        val haciendoFila = deVerdad.dispatcher.queuedCallsCount()
+        deVerdad.dispatcher.cancelAll()
+        assertThat(enCamino to haciendoFila).isEqualTo(10 to 0) // con el tope de OkHttp serían 5 y 5
     }
 }

@@ -111,6 +111,14 @@ internal class Apariciones private constructor(
 
     private fun nombre(k: String) = if (NOMBRE.matches(k) && !RACHA.containsMatchIn(k)) k else "clave(${k.length})"
 
+    /**
+     * D2 (hz:2de177a6:D2): ¿el cuerpo es EXACTAMENTE esta tabla (ruta desde la raíz ⇒ lo que puede llevar)? Cada ruta una vez,
+     * ninguna de más y ninguna de menos. Una lista nunca pasa: sus elementos son rutas que ninguna tabla trae y, vacía, le
+     * faltan las de adentro.
+     */
+    fun esExactamente(tabla: Map<List<String>, (Escalar) -> Boolean>): Boolean =
+        !ambigua && todas.size == tabla.size && tabla.all { (claves, cumple) -> en(*claves.toTypedArray())?.let(cumple) == true }
+
     private fun ruta(claves: Array<out String>): List<Segmento> = claves.map(Segmento::Clave)
 
     override fun toString() = "Apariciones(ocultas)"

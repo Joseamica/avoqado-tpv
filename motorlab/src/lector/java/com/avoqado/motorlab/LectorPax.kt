@@ -411,6 +411,9 @@ internal class LectorPax(
     /** La vuelta periódica de [vigilarLaRanura]; null = apagada. Sólo en el hilo del lector. */
     private var vigilante: ScheduledFuture<*>? = null
 
+    /** La vuelta anterior del vigilante la vio vacía, y desde ahí nadie la vio ocupada ni empezó a leer. Sólo en el hilo del lector. */
+    private var vaciaUnaVez = false
+
     /** El informe de la última lectura (o del último intento sin folio). Se compara su `folio`. */
     val informes: StateFlow<Informe?> = ultimo.asStateFlow()
 
@@ -601,7 +604,9 @@ internal class LectorPax(
         return true
     }
 
-    private fun consultarLaRanura(t: Turno?): Boolean = nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() }
+    /** Todas las consultas de la ranura pasan por aquí: la que la ve ocupada reinicia [vaciaUnaVez]. */
+    private fun consultarLaRanura(t: Turno?): Boolean =
+        nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() }.also { if (it) vaciaUnaVez = false }
 
     /** `icc.close`, en el hilo del lector. `false` = falló, y queda en [contactoPendiente]. */
     private fun cerrarElContacto(t: Turno): Boolean =
@@ -616,15 +621,20 @@ internal class LectorPax(
     }
 
     /**
-     * Una vuelta: quita el aviso al ver la ranura vacía y se apaga; si lanza, sigue. Con una lectura ya pedida no consulta (comparte
-     * hilo con la antena, y la antena nunca espera a la ranura), ni con un dueño que usa la PAX en otro hilo. Retoma cuando ese dueño
-     * cierra o suelta. Uno que sólo reservó no la detiene. Con el lector colgado se apaga sin consultar.
+     * Una vuelta: al ver la ranura vacía en dos seguidas, quita el aviso y se apaga; si lanza, sigue. Una sola no basta: pregunta diez veces
+     * por segundo con la tarjeta adentro, y si la PAX se equivocara en una, la venta siguiente cobraría esa tarjeta. Con una lectura ya
+     * pedida no consulta (comparte hilo con la antena, y la antena nunca espera a la ranura), ni con un dueño que usa la PAX en otro hilo.
+     * Retoma cuando ese dueño cierra o suelta. Uno que sólo reservó no la detiene. Con el lector colgado se apaga sin consultar.
      */
     private fun vigilarLaRanura() {
         val visto = avisoVigente.value
         if (visto.esDeRanura() && !colgado()) {
+            val antes = vaciaUnaVez
+            vaciaUnaVez = false // si no la ve vacía, la cuenta empieza de nuevo
             if (synchronized(candado) { turno?.let { it.leyo || it.enOtroHilo } == true }) return
             if (runCatching { consultarLaRanura(null) }.getOrDefault(true)) return
+            vaciaUnaVez = true
+            if (!antes) return
             vistaVacia = true
             quitarElAvisoDeRanura(visto)
         }
@@ -862,6 +872,7 @@ internal class LectorPax(
     private fun correr(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long) {
         val h = Hoja()
         vistaVacia = false // hasta que [alCerrar], o alguien después, la vea vacía
+        vaciaUnaVez = false
         val leida = try {
             if (colgado()) throw RegresoTarde() // esperaba su turno detrás de la llamada que no regresó
             intentar(t, operacion, importeCentavos, espera, h)

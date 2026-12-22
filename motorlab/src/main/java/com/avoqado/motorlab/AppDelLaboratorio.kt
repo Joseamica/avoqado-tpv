@@ -65,7 +65,7 @@ class AppDelLaboratorio : Application() {
     override fun onCreate() {
         super.onCreate()
         val archivo = ArchivoDeIdentidad(noBackupFilesDir)
-        // Bloque P0: la serie desde el arranque en frío, ANTES del lector y de todo `AppManager.init` (que carga los parámetros
+        // Bloque P0: la serie desde el arranque en frío, sin esperar al lector ni a su `AppManager.init` (que carga los parámetros
         // EMV; el DAL no los necesita). En su propio hilo y cada vía con plazo: un DAL colgado no detiene la pantalla ni la vía
         // `Build`. El DAL directo, no `Sdk.getDal()`, que imprime la traza al fallar (`Sdk.java:40-47`): aquí sólo sale la clase.
         // Sin `READ_PHONE_STATE`: si `Build` no puede, eso es el dato.

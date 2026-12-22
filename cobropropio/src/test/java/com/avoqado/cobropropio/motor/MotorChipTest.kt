@@ -905,6 +905,17 @@ class MotorChipTest {
         assertEquals(1, blumon.ventas)
     }
 
+    /** El primer filtro: con esto el lector ni prende la antena. También con el chip cerrado, donde su respuesta es «no». */
+    @Test fun `msi18 a meses el motor reserva solo chip y de contado no`() {
+        for (abierto in listOf(true, false)) prueba(chipAbierto = abierto) {
+            cobrar(solicitud().copy(meses = 3))
+            prueba.advanceUntilIdle()
+            cobrar(solicitud())
+            assertEquals("chip abierto $abierto", listOf(true, false), lector.reservasSoloChip)
+            assertEquals(listOf(abierto, abierto), lector.reservasConChip)
+        }
+    }
+
     private companion object {
         const val ARPC = "AABBCCDDEEFF0011"
         const val APROBADA_CON_CHIP = """{"status":true,"id":12345,"dataResponse":{"authorization":"ABC123","batch":"@REF@",""" +

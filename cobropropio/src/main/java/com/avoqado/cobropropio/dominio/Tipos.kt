@@ -168,8 +168,13 @@ public interface LectorDeTarjeta {
 
     // Bloque 2 (chip con NIP). Todos con cuerpo por omisión: un lector sin chip no cambia.
 
-    /** La reserva sabiendo qué se va a cobrar y si el chip puede entrar; `chip = false` = sólo sin contacto. */
-    public suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean = reservar(folio)
+    /**
+     * La reserva sabiendo qué se va a cobrar y si el chip puede entrar; `chip = false` = sólo sin contacto. Con [soloChip] (a meses) esta venta
+     * no puede entrar por la antena: sin ranura armada, `false`.
+     */
+    public suspend fun reservar(
+        folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean = false,
+    ): Boolean = !soloChip && reservar(folio)
 
     /** Sin esperar: ese folio ya no lee ni entrega su lectura. A otro folio no le hace nada. */
     public fun detener(folio: AttemptId) {}

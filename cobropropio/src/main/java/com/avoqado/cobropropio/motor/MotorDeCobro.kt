@@ -891,7 +891,7 @@ public class MotorDeCobro internal constructor(
         // T7/H7: la reserva FÍSICA del lector, ya con la sesión; un corte cancela su espera ([cortar]) y no queda tomada (aunque la
         // confirmación haya llegado justo al cancelar: `soltar` es idempotente).
         val reservado = try {
-            lector.reservar(r.id, operacion, r.importeCentavos, chip = chipMastercard)
+            lector.reservar(r.id, operacion, r.importeCentavos, chip = chipMastercard, soloChip = meses != null)
         } catch (e: CancellationException) {
             lector.soltar(r.id)
             throw e

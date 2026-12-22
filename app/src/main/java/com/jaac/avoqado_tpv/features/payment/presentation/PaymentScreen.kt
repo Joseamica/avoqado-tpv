@@ -825,17 +825,19 @@ fun PaymentScreen(
                         }
                     }
                     val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()
+                    val soloAntena by viewModel.soloAntena.collectAsStateWithLifecycle()
                     // Dura lo que esta espera. No es el «WithLifecycle»: ése olvidaría lo leído si el teclado del NIP detiene la pantalla.
                     val conElChip by remember(viewModel) { viewModel.avisoDelLector.runningFold(false, ::sigueConElChip) }.collectAsState(false)
                     // Con el motor propio leyendo el chip, lo mismo que con el SDK. Sin el aviso rojo: el cliente puede estar tecleando su NIP.
-                    if (conElChip) PaymentLoadingContent(
+                    // Con `soloAntena` esta venta ya no lee chip, aunque la pantalla no haya alcanzado a ver el aviso de meterla otra vez.
+                    if (conElChip && !soloAntena) PaymentLoadingContent(
                         message = "Procesando chip...",
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     ) else PaymentDetectingCard(
                         amount = currentState.amount,
                         desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,
-                        soloAntena = viewModel.soloAntena.collectAsStateWithLifecycle().value,
+                        soloAntena = soloAntena,
                         aviso = aviso,
                         showTimeoutWarning = elapsedSeconds >= 30,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null

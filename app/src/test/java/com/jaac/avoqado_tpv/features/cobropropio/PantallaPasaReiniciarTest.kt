@@ -24,7 +24,7 @@ class PantallaPasaReiniciarTest {
 
     @Test fun `la espera pasa soloAntena y el aviso del viewModel y su texto sale de textoDeEspera`() {
         val llamada = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->").substringAfter("PaymentDetectingCard(")
-        assertTrue(llamada, "soloAntena = viewModel.soloAntena.collectAsStateWithLifecycle().value," in llamada)
+        assertTrue(llamada, "soloAntena = soloAntena," in llamada)
         assertTrue(llamada, "aviso = aviso," in llamada)
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)
@@ -35,10 +35,11 @@ class PantallaPasaReiniciarTest {
     @Test fun `con la tarjeta adentro DetectingCard dice Procesando chip sin el aviso rojo, y si no es la espera de siempre`() {
         val rama = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->")
         val elAviso = "val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()"
+        val laMarca = "val soloAntena by viewModel.soloAntena.collectAsStateWithLifecycle()"
         val leido = "val conElChip by remember(viewModel) { viewModel.avisoDelLector.runningFold(false, ::sigueConElChip) }.collectAsState(false)"
-        val siAdentro = "if (conElChip) PaymentLoadingContent("
+        val siAdentro = "if (conElChip && !soloAntena) PaymentLoadingContent("
         val siNo = ") else PaymentDetectingCard("
-        for (pieza in listOf(elAviso, leido, siAdentro, siNo)) assertEquals("«$pieza» sale una vez en $rama", 2, rama.split(pieza).size)
+        for (pieza in listOf(elAviso, laMarca, leido, siAdentro, siNo)) assertEquals("«$pieza» sale una vez en $rama", 2, rama.split(pieza).size)
         val adentro = rama.substringAfter(siAdentro).substringBefore(siNo)
         assertTrue(adentro, "message = \"Procesando chip...\"," in adentro)
         assertFalse(adentro, "showTimeoutWarning" in adentro)

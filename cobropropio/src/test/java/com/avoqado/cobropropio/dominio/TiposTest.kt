@@ -19,6 +19,13 @@ class TiposTest {
         SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 999_999_999_999L, Origen.VINCULADO_AL_POS, tocadoEn = 0)
     }
 
+    /** Bloque 3: el plazo sale de la única lista; con otro no hay venta que anotar ni que mandar. */
+    @Test fun `msi1 los meses son de la lista o no se construye la venta`() {
+        fun con(meses: Int?) = SolicitudDeVenta(AttemptId.nuevo(), "venue-1", 100, Origen.VINCULADO_AL_POS, tocadoEn = 0, meses = meses)
+        for (bueno in listOf(null, 3, 6, 9, 12, 18, 24)) assertEquals(bueno, con(bueno).meses)
+        for (malo in listOf(0, 1, 5, -3, 36)) assertThrows("$malo", IllegalArgumentException::class.java) { con(malo) }
+    }
+
     private fun rechaza(valor: String) {
         val error = runCatching { AttemptId(valor) }.exceptionOrNull()
         assertTrue("debió rechazar un id de largo ${valor.length}", error is IllegalArgumentException)

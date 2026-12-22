@@ -333,6 +333,49 @@ class LibretaTest {
         assertNull(l.buscar(v.id())!!.cierreDelChip)
     }
 
+    // ---- meses (bloque 3) ----
+
+    /** El plazo es parte de lo que se manda al banco: la fila nunca dice otro. Tampoco pasa de contado a un plazo. */
+    @Test fun `msi2 los meses se fijan al anotar y nadie los cambia despues`() {
+        val l = libreta()
+        for ((alAnotar, otros) in listOf(3 to listOf(6, null), null to listOf(3))) {
+            val v = enviada(l, venta().copy(meses = alAnotar))
+            for (otro in otros) {
+                val e = runCatching { l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(meses = otro) } }.exceptionOrNull()
+                assertTrue("de $alAnotar a $otro: $e", e is IllegalStateException && e.message == "meses se fija al anotar")
+            }
+            assertEquals(Arbitraje.Vigente, l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3"))
+            val f = l.buscar(v.id())!!
+            assertEquals(EstadoDelIntento.APROBADO, f.estado)
+            assertEquals(alAnotar, f.meses)
+        }
+    }
+
+    /** La última barrera para cualquier otro escritor: un plazo de la lista, y sólo en una venta. */
+    @Test fun `msi3 un plazo fuera de la lista o en una cancelacion ni se guarda ni se lee`() {
+        fun rechaza(bloque: () -> Unit) {
+            val e = runCatching(bloque).exceptionOrNull()
+            assertTrue("$e", e is IllegalArgumentException && e.message == "meses fuera de la lista")
+        }
+        val l = libreta()
+        val mala = venta().copy(meses = 5)
+        rechaza { l.anotar(mala) }
+        assertNull(l.buscar(mala.id()))
+
+        val original = aprobada(l)
+        val c = cancelacionDe(original)
+        rechaza { l.anotarCancelacion(c.copy(meses = 3), original.ambito()) }
+        assertNull(l.buscar(c.id()))
+        assertEquals(ResultadoDeAnotarCancelacion.Anotada, l.anotarCancelacion(c, original.ambito()))
+
+        l.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET meses = 5 WHERE attemptId = ?", arrayOf(original.attemptId))
+        val antes = cruda(l, original.attemptId)
+        reloj += 1 // una escritura cambiaría `actualizadoEnMs`
+        assertThrows(FilaIlegible::class.java) { l.buscar(original.id()) }
+        assertThrows(FilaIlegible::class.java) { l.transicionar(original.id(), EstadoDelIntento.APROBADO) { it.copy(estado = EstadoDelIntento.NO_SE) } }
+        assertEquals("la fila ilegible no se toca", antes, cruda(l, original.attemptId))
+    }
+
     // ---- contador ----
 
     @Test fun `reservar contador respeta ultimo de Blumon mas uno`() {

@@ -745,11 +745,11 @@ public class MotorDeCobro internal constructor(
         return if (intentos[s.id]?.pasoElPunto() == true) ResultadoDelCorte.YA_SALIO else ResultadoDelCorte.SIN_INTENTO_VIVO
     }
 
-    /** Una venta: su importe y su origen. Una cancelación: su original (el importe lo pone la original, no quien pide). */
+    /** Una venta: su importe, su origen y su plazo. Una cancelación: su original (el importe lo pone la original, no quien pide). */
     private fun mismoContrato(f: IntentoEntity, s: Solicitud) =
         f.venueId == s.venueId && f.ambito() == identidad.ambito() && when (s) {
             is SolicitudDeVenta -> f.operacion == Operacion.VENTA && f.importeCentavos == s.importeCentavos &&
-                f.vinculado == (s.origen == Origen.VINCULADO_AL_POS)
+                f.vinculado == (s.origen == Origen.VINCULADO_AL_POS) && f.meses == s.meses
             is SolicitudDeCancelacion -> f.operacion == Operacion.CANCELACION && f.operacionOriginal == s.original.valor
         }
 
@@ -885,6 +885,7 @@ public class MotorDeCobro internal constructor(
     private suspend fun antesDeSalir(r: Registro, folioOriginal: Long?): Salida? {
         val s = r.solicitud
         val operacion = if (s is SolicitudDeCancelacion) Operacion.CANCELACION else Operacion.VENTA
+        val meses = (s as? SolicitudDeVenta)?.meses
         if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
         val sesion = sesionLista(ahora() + relojes.esperaSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES) // DP5: NO_SE_ABRIO
         // T7/H7: la reserva FÍSICA del lector, ya con la sesión; un corte cancela su espera ([cortar]) y no queda tomada (aunque la
@@ -945,6 +946,8 @@ public class MotorDeCobro internal constructor(
                 is ResultadoDeLectura.Colgada -> return noSalio(r, MotivoNoSalio.LECTOR_COLGADO)
             }
             if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
+            // Bloque 3: a meses, sólo por chip. Aquí, aunque el lector entregue un toque, y antes de gastar contador.
+            if (meses != null && lectura.entrada != EntradaDeLaTarjeta.CHIP) return noSalio(r, MotivoNoSalio.NO_ADMITIDA)
             val combinacion = when (val a = TablaDeAdmision.evaluar(lectura, operacion, r.importeCentavos, perfiles)) {
                 is Admision.Admitida -> a.combinacion
                 is Admision.NoAdmitida -> return when {
@@ -969,7 +972,7 @@ public class MotorDeCobro internal constructor(
             }
             val cuerpo = try {
                 if (folioOriginal != null) armado.cancelacion(s.id, r.importeCentavos, lectura, material)
-                else armado.venta(s.id, r.importeCentavos, lectura, material)
+                else armado.venta(s.id, r.importeCentavos, lectura, material, meses)
             } finally {
                 material?.ipek?.fill(0)
                 material?.ksnBase?.fill(0)
@@ -1063,6 +1066,7 @@ public class MotorDeCobro internal constructor(
             venueId = s.venueId, importeCentavos = importeDe(s), vinculado = origen == Origen.VINCULADO_AL_POS,
             posId = identidad.posId, serieBlumon = identidad.serieBlumon, ambiente = identidad.ambiente,
             versionSdk = identidad.versionSdk, origen = origen, operacionOriginal = (s as? SolicitudDeCancelacion)?.original?.valor,
+            meses = (s as? SolicitudDeVenta)?.meses,
         ).let { f ->
             // DP3: la Caja del folio, congelada en su fila (la hora de pared la pone la libreta al anotar).
             val caja = (s as? SolicitudDeVenta)?.caja ?: return@let f

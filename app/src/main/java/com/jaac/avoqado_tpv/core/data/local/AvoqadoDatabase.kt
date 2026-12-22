@@ -228,7 +228,11 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // (MIGRATION_49_50); las filas de la 49 quedan en NULL.
     // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v50. Instalar encima uno con base v49 o
     // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
-    version = 50,
+    // ⭐ Version 51 (22-dic-2026, motor propio · meses sin intereses): `intentos.meses`, el plazo de la venta. Aditiva y nullable
+    // (MIGRATION_50_51); las filas de la 50 quedan en NULL = de contado.
+    // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v51. Instalar encima uno con base v50 o
+    // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
+    version = 51,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -2329,6 +2333,19 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                 for (columna in listOf("entrada", "cierreDelChip")) {
                     if (!columnaExiste(columna)) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `$columna` TEXT")
                 }
+            }
+        }
+
+        /**
+         * v51 (motor propio, meses sin intereses): `intentos.meses`, INTEGER nullable. Sólo ADICIÓN, sin backfill: una fila de la 50
+         * queda en NULL, que es de contado. Idempotente por `PRAGMA table_info`.
+         */
+        val MIGRATION_50_51 = object : Migration(50, 51) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columnas = db.query("PRAGMA table_info(intentos)").use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) }
+                }
+                if ("meses" !in columnas) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `meses` INTEGER")
             }
         }
 

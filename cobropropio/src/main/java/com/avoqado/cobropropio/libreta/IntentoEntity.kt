@@ -135,6 +135,9 @@ public data class IntentoEntity(
     val entrada: Entrada? = null,
     /** Cómo cerró el chip: el texto de `EvidenciaDelChip.aTexto()`, sólo hechos, sin datos de la tarjeta ni del banco. */
     val cierreDelChip: String? = null,
+    // Bloque 3 (libreta v4, Room 51). Nula en toda fila de antes.
+    /** El plazo a meses sin intereses de la venta, congelado al anotar; `null` = de contado. */
+    val meses: Int? = null,
 ) {
     /** El mismo formato que `Identidad.ambito()`. */
     public fun ambito(): String = "$posId|$serieBlumon|$ambiente"

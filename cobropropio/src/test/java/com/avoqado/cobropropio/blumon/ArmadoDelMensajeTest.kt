@@ -14,6 +14,7 @@ import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Operacion
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.google.gson.JsonObject
@@ -305,5 +306,40 @@ class ArmadoDelMensajeTest {
         assertEquals(Marca.MASTERCARD, (admision as Admision.Admitida).combinacion.marca)
         assertTrue(tags(l).contains("8414A0000000041010"))
         assertEquals("555555", venta(l).getAsJsonObject("presentCardData").get("bin").asString)
+    }
+
+    // ── Bloque 3: meses sin intereses ──
+
+    private fun texto(c: CuerpoDeBlumon): String = Buffer().also { c.comoRequestBody().writeTo(it) }.readUtf8()
+
+    /** El cuerpo entero de contado por chip, letra por letra, partido donde va el plazo (`k4` sólo congela el de sin contacto). */
+    private val hastaElNip = """{"idMembership":"","posId":12345,"amount":123.45,"reference":"0f8fad5bd9cb469fa165b0867728950e","currency":"484","entryMode":"chip","authentication":"pin","""
+    private val desdeLaTarjeta = """"presentCardData":{"track2Length":35,"cardholderName":"","emvTags":"9F2702809F2616A1B2C3D4E5F607189F3708A1B2C3D49F360400019C0200820420009F3306E0B8C89F34064403029A062612155F2A034849F02120000000123459F03120000000000009F3502225F3402019F101406010A03A000008414A00000000410109F090400029F1A03484951000000000009F1E203030303030303030303150044D43",""" +
+        """"bin":"555555","last4":"4444","data":"5555555555554444",""" +
+        """"encryptedData":"96EB1E213357E35CDDA400E5EC6425D219D1204E06C20C3390E6D5492EBE450B","track2":"59ECA95E85437393F3B953FD2E49EA8E7D939C25B1F83D51","track2Crc32":"2BF6B879"},""" +
+        """"dukptData":{"failedCounter":0,"realCounter":7,"serialKey":"FFFF9876543210E00007"}}"""
+
+    @Test fun `msi5 la venta a meses lleva promotion y todo lo demas igual`() {
+        assertEquals(hastaElNip + desdeLaTarjeta, texto(armado.venta(id, importe, chipCompleta, dukpt())))
+        for (meses in SolicitudDeVenta.PLAZOS) assertEquals(
+            """$hastaElNip"promotion":{"firstPayment":0,"month":$meses,"planType":"no_interest"},$desdeLaTarjeta""",
+            texto(armado.venta(id, importe, chipCompleta, dukpt(), meses)),
+        )
+    }
+
+    /** El reverso de una venta a meses es el mismo que el de esa venta de contado. En una Amex, con el contador que Blumon busca. */
+    @Test fun `msi6 ni el reverso ni la cancelacion llevan promotion`() {
+        val amexPorChip = LecturasDePrueba.mastercardChipVenta(importe).con(
+            kernel = Marca.AMEX, tags = mapOf(0x57 to LecturasDePrueba.banda(LecturasDePrueba.PAN_AMEX), 0x84 to "A000000025010801"),
+        )
+        for ((lectura, llaves) in listOf(chipCompleta to dukpt(), amexPorChip to null)) {
+            val aTres = armado.venta(id, importe, lectura, llaves, 3)
+            assertEquals(texto(armado.reverso(armado.venta(id, importe, lectura, llaves))), texto(armado.reverso(aTres)))
+            assertTrue("la venta congelada conserva la suya", json(aTres).has("promotion"))
+            assertFalse(json(armado.cancelacion(id, importe, lectura, llaves)).has("promotion"))
+        }
+        val reverso = json(armado.reverso(armado.venta(id, importe, amexPorChip, null, 3)))
+        assertFalse(reverso.has("promotion"))
+        assertEquals(JsonObject().apply { addProperty("realCounter", 1) }, reverso.get("plainData"))
     }
 }

@@ -7,6 +7,8 @@ import com.jaac.avoqado_tpv.core.data.network.dto.ReceiptInfoDto
 import com.jaac.avoqado_tpv.core.data.network.dto.VenueDetailsDto
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
+import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
+import com.jaac.avoqado_tpv.core.domain.repository.TerminalInfo
 import com.jaac.avoqado_tpv.features.authentication.data.dto.AuthResponseDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.RefreshTokenResponseDto
 import com.jaac.avoqado_tpv.features.authentication.data.dto.StaffMemberDto
@@ -16,8 +18,16 @@ import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import io.mockk.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -52,6 +62,7 @@ class AuthRepositoryTest {
     private lateinit var tpvSettingsRepository: TpvSettingsRepository
     private lateinit var permissionsRepository: PermissionsRepository
     private lateinit var modulesRepository: ModulesRepository
+    private lateinit var terminalConfigRepository: TerminalConfigRepository
     private lateinit var authRepository: AuthRepository
 
     // Test data
@@ -71,6 +82,7 @@ class AuthRepositoryTest {
         tpvSettingsRepository = mockk(relaxed = true)
         permissionsRepository = mockk(relaxed = true)
         modulesRepository = mockk(relaxed = true)
+        terminalConfigRepository = mockk(relaxed = true)
 
         // Default: Device is activated (has serial number)
         every { secureStorage.getSerialNumber() } returns testSerialNumber
@@ -81,7 +93,8 @@ class AuthRepositoryTest {
             secureStorage = secureStorage,
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
-            modulesRepository = modulesRepository
+            modulesRepository = modulesRepository,
+            terminalConfigRepository = terminalConfigRepository
         )
     }
 
@@ -253,6 +266,127 @@ class AuthRepositoryTest {
 
         // Then: Session was NOT saved
         verify(exactly = 0) { secureStorage.saveSessionTokens(any(), any()) }
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // hz:d4e88578:D1: al aceptar el PIN, lo que necesita Inicio se pide a la vez y no en fila
+    // ═════════════════════════════════════════════════════════════════════════
+
+    private val lasCinco = setOf("ajustes", "negocio", "permisos", "funciones", "configuración")
+    private val pedidas = mutableListOf<String>() // en orden, con «sesión» cuando se guarda
+    private val terminadas = mutableSetOf<String>()
+    private val canceladas = mutableSetOf<String>()
+
+    /** Red lenta: cada respuesta tarda 3 s, también la del PIN. [rota] falla antes que las demás: con una excepción o con un HTTP 500. */
+    private fun conRedLenta(rota: String? = null, con500: Boolean = false) {
+        suspend fun <T> contestar(cual: String, bien: T, mal: T): T {
+            pedidas += cual
+            try {
+                delay(if (cual == rota) 1_000 else 3_000)
+            } catch (e: CancellationException) {
+                canceladas += cual
+                throw e
+            }
+            if (cual == rota) return if (con500) mal else throw IllegalStateException("falló $cual")
+            terminadas += cual
+            return bien
+        }
+        val http500 = java.io.IOException("HTTP 500")
+        every { secureStorage.getVenueId() } returns testVenueId
+        every { secureStorage.saveSessionTokens(any(), any()) } answers { pedidas += "sesión" }
+        coEvery { apiService.loginWithPin(testVenueId, any()) } coAnswers { delay(3_000); Response.success(createAuthResponseDto()) }
+        coEvery { apiService.masterLogin(testVenueId, any()) } coAnswers { delay(3_000); Response.success(createAuthResponseDto(isMasterLogin = true)) }
+        coEvery { tpvSettingsRepository.refreshSettings(testVenueId) } coAnswers {
+            contestar("ajustes", kotlin.Result.success(mockk()), kotlin.Result.failure(http500))
+        }
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers {
+            contestar("negocio", Response.success(negocio()), Response.error(500, "".toResponseBody(null)))
+        }
+        coEvery { permissionsRepository.getPermissions(forceRefresh = true) } coAnswers {
+            contestar("permisos", kotlin.Result.success(emptySet()), kotlin.Result.failure(http500))
+        }
+        coEvery { modulesRepository.fetchAndCache() } coAnswers {
+            contestar("funciones", kotlin.Result.success(emptyList()), kotlin.Result.failure(http500))
+        }
+        coEvery { terminalConfigRepository.fetchConfig(testSerialNumber) } coAnswers {
+            contestar("configuración", kotlin.Result.success(mockk<TerminalInfo>() to emptyList()), kotlin.Result.failure(http500))
+        }
+    }
+
+    private suspend fun TestScope.entraConLasCincoALaVez(codigo: String) {
+        conRedLenta()
+        val entrada = async { authRepository.loginWithPin(codigo, testVenueId) }
+
+        advanceTimeBy(3_000) // el servidor todavía revisa el PIN
+        assertEquals("nada sale antes de que acepten el PIN", emptyList<String>(), pedidas)
+        runCurrent() // lo aceptó
+        assertEquals("primero se guarda la sesión nueva", "sesión", pedidas.first())
+        assertEquals("las cinco salen antes de que conteste la primera, y ninguna dos veces", lasCinco.sorted(), pedidas.drop(1).sorted())
+        assertEquals(emptySet<String>(), terminadas)
+
+        assertTrue(entrada.await() is Result.Success)
+        assertEquals("se entra cuando ya contestaron todas", lasCinco, terminadas)
+        assertEquals("dos esperas (el PIN y las cinco juntas), no seis", 6_000L, currentTime)
+    }
+
+    @Test
+    fun `P1 D1 al aceptar el PIN las cinco salen a la vez y la entrada tarda dos esperas, no seis`() = runTest {
+        entraConLasCincoALaVez(testPin)
+    }
+
+    @Test
+    fun `P1 D1 con el codigo maestro de 8 digitos tambien salen a la vez`() = runTest {
+        entraConLasCincoALaVez("12345678")
+    }
+
+    @Test
+    fun `P1 D1 no se entra mientras falte la lista de permisos aunque las otras cuatro ya contestaran`() = runTest {
+        conRedLenta()
+        val lista = CompletableDeferred<Unit>()
+        coEvery { permissionsRepository.getPermissions(forceRefresh = true) } coAnswers { lista.await(); kotlin.Result.success(emptySet()) }
+        val entrada = async { authRepository.loginWithPin(testPin, testVenueId) }
+
+        advanceTimeBy(60_000)
+        assertEquals("las otras cuatro ya contestaron", lasCinco - "permisos", terminadas)
+        assertFalse("sin la lista de esa persona no se entra", entrada.isCompleted)
+
+        lista.complete(Unit)
+        assertTrue(entrada.await() is Result.Success)
+    }
+
+    @Test
+    fun `P1 D1 si una falla se entra igual y las otras cuatro terminan`() = runTest {
+        for (rota in lasCinco) for (con500 in listOf(false, true)) {
+            val caso = "falla $rota con ${if (con500) "HTTP 500" else "una excepción"}"
+            pedidas.clear(); terminadas.clear()
+            conRedLenta(rota, con500)
+
+            assertTrue("$caso: se entra igual", authRepository.loginWithPin(testPin, testVenueId) is Result.Success)
+            assertEquals("$caso: las otras cuatro terminan", lasCinco - rota, terminadas)
+        }
+        assertEquals("ninguna falla cancela a otra", emptySet<String>(), canceladas)
+    }
+
+    @Test
+    fun `P1 D1 con el PIN equivocado no se pide ninguna de las cinco`() = runTest {
+        conRedLenta()
+        coEvery { apiService.loginWithPin(testVenueId, any()) } returns Response.error(401, "{}".toResponseBody(null))
+
+        assertTrue(authRepository.loginWithPin("9999", testVenueId) is Result.Error)
+        advanceUntilIdle()
+        assertEquals("ni sesión ni peticiones", emptyList<String>(), pedidas)
+    }
+
+    @Test
+    fun `P1 D1 cancelar la entrada cancela las que van en camino`() = runTest {
+        conRedLenta()
+        val entrada = launch { authRepository.loginWithPin(testPin, testVenueId) }
+        advanceTimeBy(4_000) // aceptó el PIN y las cinco van en camino
+
+        entrada.cancelAndJoin()
+        advanceUntilIdle()
+        assertEquals(lasCinco, canceladas)
+        assertEquals("ninguna siguió sola", emptySet<String>(), terminadas)
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -747,6 +881,7 @@ class AuthRepositoryTest {
             tpvSettingsRepository = tpvSettingsRepository,
             permissionsRepository = permissionsRepository,
             modulesRepository = modulesRepository,
+            terminalConfigRepository = terminalConfigRepository,
             apiDeFondo = apiDeFondo,
         )
         every { secureStorage.getToken() } returns testAccessToken

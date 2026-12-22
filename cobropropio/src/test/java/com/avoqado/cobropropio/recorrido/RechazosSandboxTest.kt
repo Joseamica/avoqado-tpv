@@ -76,7 +76,7 @@ class RechazosSandboxTest {
             val l = lectura(pan).toque(i + 2)
             val contador = sesion!!.ultimoContadorDeBlumon + 256 + i
             val cuerpo = sesion.material.usar { ipek, ksn ->
-                armado.venta(id, IMPORTE, l, if (armado.necesitaDukpt(l)) MaterialDukpt(ipek.copyOf(), ksn.copyOf(), contador) else null)
+                armado.venta(id, IMPORTE, l, if (armado.necesitaDukpt(l)) MaterialDukpt(ipek.copyOf(), ksn.copyOf(), contador) else null, meses = null)
             }!!
             val r = cliente.cobrar(sesion, cuerpo, 25.seconds, sinPrisa)
             notas.appendLine("\n## …${pan.takeLast(4)} · ${(r as? Respuesta.Http)?.codigo}")

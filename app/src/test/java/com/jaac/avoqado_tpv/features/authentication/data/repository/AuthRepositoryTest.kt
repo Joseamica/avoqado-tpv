@@ -299,7 +299,7 @@ class AuthRepositoryTest {
         coEvery { tpvSettingsRepository.refreshSettings(testVenueId) } coAnswers {
             contestar("ajustes", kotlin.Result.success(mockk()), kotlin.Result.failure(http500))
         }
-        coEvery { apiService.getVenueDetails(testVenueId, any()) } coAnswers {
+        coEvery { apiService.getVenueDetails(testVenueId, null) } coAnswers {
             contestar("negocio", Response.success(negocio()), Response.error(500, "".toResponseBody(null)))
         }
         coEvery { permissionsRepository.getPermissions(forceRefresh = true) } coAnswers {
@@ -321,7 +321,7 @@ class AuthRepositoryTest {
         assertEquals("nada sale antes de que acepten el PIN", emptyList<String>(), pedidas)
         runCurrent() // lo aceptó
         assertEquals("primero se guarda la sesión nueva", "sesión", pedidas.first())
-        assertEquals("las cinco salen antes de que conteste la primera", lasCinco, pedidas.drop(1).toSet())
+        assertEquals("las cinco salen antes de que conteste la primera, y ninguna dos veces", lasCinco.sorted(), pedidas.drop(1).sorted())
         assertEquals(emptySet<String>(), terminadas)
 
         assertTrue(entrada.await() is Result.Success)
@@ -337,28 +337,6 @@ class AuthRepositoryTest {
     @Test
     fun `P1 D1 con el codigo maestro de 8 digitos tambien salen a la vez`() = runTest {
         entraConLasCincoALaVez("12345678")
-    }
-
-    /** OkHttp deja 5 a la vez por servidor en cada fila (el tope lo prueba `ClienteDePagosTest`): en la general van cuatro de las cinco. */
-    @Test
-    fun `P1 D1 la entrada deja un lugar libre en la fila general para el latido y la renovacion de la sesion`() = runTest {
-        conRedLenta()
-        val apiDeFondo = mockk<ApiService>()
-        coEvery { apiDeFondo.getVenueDetails(testVenueId, "1") } returns Response.success(negocio())
-        val repo = AuthRepository(
-            apiService = apiService,
-            secureStorage = secureStorage,
-            tpvSettingsRepository = tpvSettingsRepository,
-            permissionsRepository = permissionsRepository,
-            modulesRepository = modulesRepository,
-            terminalConfigRepository = terminalConfigRepository,
-            apiDeFondo = apiDeFondo,
-        )
-
-        assertTrue(repo.loginWithPin(testPin, testVenueId) is Result.Success)
-
-        assertEquals("por la general sólo van las otras cuatro", lasCinco - "negocio", terminadas)
-        coVerify(exactly = 1) { apiDeFondo.getVenueDetails(testVenueId, "1") }
     }
 
     @Test
@@ -895,7 +873,7 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun `P1 D2 Codex r17 el ticket de fondo va por su propio carril, el del checador por el de siempre`() = runTest {
+    fun `P1 D2 Codex r17 el ticket de fondo va por su propio carril, el del PIN por el de siempre`() = runTest {
         val apiDeFondo = mockk<ApiService>()
         val repo = AuthRepository(
             apiService = apiService,

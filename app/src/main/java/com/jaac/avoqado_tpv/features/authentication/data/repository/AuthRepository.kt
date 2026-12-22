@@ -231,9 +231,7 @@ class AuthRepository @Inject constructor(
             }
         }
         cargar("los ajustes") { tpvSettingsRepository.refreshSettings(venueId) } // propina, reseña y recibo del cobro
-        // Por el carril de fondo: OkHttp deja 5 a la vez por servidor en cada fila. Con las cinco en la general, el latido y la renovación
-        // de la sesión esperaban turno (salía «Internet lento» por la fila, no por el internet). Si falla, Inicio lo pide otra vez.
-        cargar("los datos del ticket") { refrescarDatosDelNegocio(venueId, enSegundoPlano = true) }
+        cargar("los datos del ticket") { refrescarDatosDelNegocio(venueId) }
         cargar("los permisos") { permissionsRepository.getPermissions(forceRefresh = true) } // los botones que ve esta persona
         // Salir las borra, y sin ellas la bienvenida sale con otros botones.
         cargar("las funciones") { modulesRepository.fetchAndCache() }

@@ -124,6 +124,12 @@ internal class PaxDeMentira : Pax {
         return ambos()
     }
 
+    /** Contesta con el mismo guion que el sondeo de las dos: sólo cambia cómo se anota. */
+    override fun sondearRanura(esperaMs: Long): Gano {
+        llamadas += "chip:sondearRanura $esperaMs"
+        return ambos()
+    }
+
     override fun leerChip(oyente: IEmvTransProcessListener): Kernel {
         llamadas += "chip:leerChip"
         guion = Thread.currentThread()

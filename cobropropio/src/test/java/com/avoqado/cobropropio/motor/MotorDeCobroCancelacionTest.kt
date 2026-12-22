@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -297,7 +298,7 @@ class MotorDeCobroCancelacionTest {
         /** El «sí» sin bloque `error` (R14-1) y el «no» del piloto. */
         const val PREFLIGHT_SI = """{"status":true,"dataResponse":{"simulation":false}}"""
         const val PREFLIGHT_NO = """{"status":false,"error":{"code":"TX_024"}}"""
-        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484")
+        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484", Entrada.SIN_CONTACTO)
         val SILENCIO: suspend () -> Respuesta = { delay(600_000); http(200, CANCELADA) }
         const val CAJERA = 30_000L
         /** Un folio con el formato viejo (36): Room lo lee, la validación de hoy no lo pasa. */
@@ -335,6 +336,7 @@ class MotorDeCobroCancelacionTest {
         for (f in listOf(fila(v.id), fila(c.id))) {
             assertTrue("${f.operacion} huellaTarjeta", hmac.matches(requireNotNull(f.huellaTarjeta)))
             assertTrue("${f.operacion} huellaLectura", hmac.matches(requireNotNull(f.huellaLectura)))
+            assertEquals("${f.operacion} entrada, la de su lectura", Entrada.SIN_CONTACTO, f.entrada)
             val campos = IntentoEntity::class.java.declaredFields.filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
                 .map { it.isAccessible = true; it.get(f)?.toString().orEmpty() }
             for ((i, p) in prohibidos.withIndex()) assertTrue("${f.operacion}: dato prohibido #$i", campos.none { p in it })

@@ -134,6 +134,8 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
 
     override fun sondearAmbos(esperaMs: Long): Gano = sondearCon(EReaderType.ICC_PICC, esperaMs)
 
+    override fun sondearRanura(esperaMs: Long): Gano = sondearCon(EReaderType.ICC, esperaMs)
+
     /** Un sondeo con chip; la medición de chip también lo usa sólo con la ranura (`ICC`). */
     internal fun sondearCon(lectores: EReaderType, esperaMs: Long): Gano {
         val r = AppManager.dal.cardReaderHelper.polling(lectores, esperaMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())

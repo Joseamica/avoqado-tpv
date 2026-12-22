@@ -1,6 +1,7 @@
 package com.avoqado.cobropropio.motor
 
 import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
@@ -49,6 +50,23 @@ class ChipCerradoTest {
             assertEquals(1, m.lector.lecturas)
             assertEquals(0, m.blumon.ventas)
             assertEquals(EstadoDelIntento.NO_SALIO, m.libreta.buscar(s.id)?.estado)
+        } finally {
+            m.cerrar()
+        }
+    }
+
+    /** La pareja de `ab1`: la MISMA lectura y el mismo importe; lo único que cambia es el parámetro. */
+    @Test fun `ab1b con chipAbierto la misma lectura sale una vez con entryMode chip y authentication pin`() = runTest {
+        val m = MundoDelDueno(this, File(carpeta.root, "${UUID.randomUUID()}.db"), chipAbierto = true).also { abiertas += it.db }
+        m.motor.recuperar()
+        try {
+            m.lector.lectura = { ResultadoDeLectura.Leida(LecturasDePrueba.mastercardChipVenta(it), CierreDelLector.SIN_ACREDITAR) }
+            val eventos = m.cobrar(m.solicitud())
+            assertTrue("${eventos.last()}", eventos.last() is Aprobado)
+            assertEquals(1, m.blumon.ventas)
+            val cuerpo = m.blumon.cuerpos.single()
+            assertTrue("entryMode", "\"entryMode\":\"chip\"" in cuerpo)
+            assertTrue("authentication", "\"authentication\":\"pin\"" in cuerpo)
         } finally {
             m.cerrar()
         }

@@ -4,6 +4,7 @@ import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
+import com.avoqado.cobropropio.blumon.conRespuestaPerdida
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
@@ -60,6 +61,7 @@ import kotlin.time.Duration
  * [antesDeEscribir] y [alVaciar] (Task 6) son los ganchos del emisor de `EnvioUnico` (`ganchoAntesDeEscribir`, con los bytes ya
  * escritos, y `ganchoDelVaciado`): corren en el hilo de OkHttp para TODA petición, así que la prueba los arma sólo cuando los usa.
  * [bitacora] (Task 14, C7) ve `SESION`, `CAS_PASO` y `MARCAR_ENVIADO` en el orden en que el motor los hace.
+ * [abrirChipMastercard], [formaDelSobre] y [perderLaRespuesta] (bloque 2) son los de `crearMotorDeCobro`.
  */
 public fun crearMotorDeCobroParaPruebas(
     lector: LectorDeTarjeta,
@@ -74,6 +76,9 @@ public fun crearMotorDeCobroParaPruebas(
     antesDeEscribir: (bytesEscritos: Long) -> Unit = {},
     alVaciar: (cuerpoTerminado: Boolean, regreso: Boolean) -> Unit = { _, _ -> },
     bitacora: (String) -> Unit = {},
+    abrirChipMastercard: Boolean = false,
+    formaDelSobre: ((AttemptId, String) -> Unit)? = null,
+    perderLaRespuesta: (() -> Boolean)? = null,
     alResolver: (String) -> Unit = {},
 ): MotorDeCobro {
     val endpoints = Endpoints(urlDeBlumon + "oauth/token", urlDeBlumon)
@@ -94,10 +99,11 @@ public fun crearMotorDeCobroParaPruebas(
         ganchoAntesDeEscribir = antesDeEscribir
         ganchoDelVaciado = alVaciar
     }
-    val blumon = ClienteBlumon(
+    val cliente = ClienteBlumon(
         endpoints, envio, PilaDePrueba.CREDENCIAL,
         PilaDePrueba.IDENTIDAD, SecureRandom(), alTerminarReverso,
     )
+    val blumon = conRespuestaPerdida(cliente, perderLaRespuesta)
     // El reporte al SERVIDOR corre en un hilo de verdad con su plazo de pared (10 s), como en producción (`Dispatchers.Default`).
     // En el ejecutor de la prueba, su plazo sería virtual: un `advanceUntilIdle()` lo saltaba con el POST en vuelo y lo cancelaba.
     // ponytail: ese plazo no se vence con el reloj virtual; si una prueba lo necesita, quitar este `withContext`.
@@ -109,6 +115,7 @@ public fun crearMotorDeCobroParaPruebas(
     return MotorDeCobro(
         PilaDePrueba.IDENTIDAD, lector, red, blumon, libreta, ColaDeResultados(libreta, servidor), PilaDePrueba.HUELLA,
         CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, relojDePared,
+        chipMastercard = abrirChipMastercard, formaDelSobre = formaDelSobre,
     ).also { it.bitacora = bitacora }
 }
 

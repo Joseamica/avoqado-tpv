@@ -1,8 +1,12 @@
 package com.avoqado.cobropropio.libreta
 
 import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.EntregaAlChip
+import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.RegresoDelChip
+import com.avoqado.cobropropio.dominio.TipoDeCriptograma
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.servidor.ColaDeResultados
 import org.junit.Assert.assertEquals
@@ -44,7 +48,7 @@ class SuperficieTest {
      */
     @Test fun `el motor solo deja cobrar cancelar cortar recuperar y escuchar`() {
         assertEquals(
-            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion", "trabajaEn"), // Task 5: `ocupacion`; Task 16: `trabajaEn`
+            setOf("getResolucionesTardias", "cobrar", "cancelar", "recuperar", "cortar", "calentar", "getOcupacion", "trabajaEn", "limiteDelFolio"), // Task 5: `ocupacion`; Task 16: `trabajaEn`; bloque 2: `limiteDelFolio`
             publicas(MotorDeCobro::class.java),
         )
     }
@@ -95,6 +99,8 @@ class SuperficieTest {
             "EstadoDelRegistro" to listOf("PENDIENTE", "REGISTRADO"),
             "EvidenciaDelServidor" to listOf("APROBADO"),
             "CierreDelLector" to listOf("NO_SE_ABRIO", "ACREDITADO", "SIN_ACREDITAR"),
+            // Bloque 2 (chip con NIP).
+            "Entrada" to listOf("SIN_CONTACTO", "CHIP"),
         )
         val tipos = (IntentoEntity::class.java.declaredFields + ContadorEntity::class.java.declaredFields)
             .map { it.type }.filter { it.isEnum }.distinct()
@@ -104,6 +110,32 @@ class SuperficieTest {
             val antes = congelados.getValue(t.simpleName)
             for (n in antes - hoy.toSet()) fail("${t.simpleName}.$n se renombró o se quitó: las filas viejas la traen (se agrega, nunca se renombra)")
             for (n in hoy - antes.toSet()) fail("${t.simpleName}.$n es nueva: agrégala a esta lista")
+        }
+    }
+
+    /**
+     * Bloque 2: `cierreDelChip` guarda TEXTO (`<ENTREGA>|<REGRESO>`), así que la prueba de arriba no lo ve. Igual: una palabra nueva se
+     * agrega aquí; ninguna se renombra ni se quita, porque una fila vieja dejaría de leerse.
+     */
+    @Test fun `el vocabulario de cierreDelChip solo se agrega`() {
+        assertEquals(
+            listOf("COMPLETA", "SIN_ARPC", "DATO_INVALIDO", "CARGA_RECHAZADA", "SIN_RESPUESTA"),
+            EntregaAlChip.entries.map { it.name },
+        )
+        assertEquals(listOf("TC", "AAC"), TipoDeCriptograma.entries.map { it.name })
+        val regresos = mapOf(
+            RegresoDelChip.Ok(TipoDeCriptograma.TC) to "OK:TC",
+            RegresoDelChip.Codigo(-11) to "CODIGO:-11",
+            RegresoDelChip.Retirada to "RETIRADA",
+            RegresoDelChip.SinAcreditar to "SIN_ACREDITAR",
+            RegresoDelChip.OmitidoPorPlazo to "OMITIDO_POR_PLAZO",
+            RegresoDelChip.NoSeLlamo to "NO_SE_LLAMO",
+        )
+        assertEquals("cada regreso está aquí", RegresoDelChip::class.java.declaredClasses.toSet(), regresos.keys.map { it.javaClass }.toSet())
+        for ((regreso, texto) in regresos) for (entrega in EntregaAlChip.entries) {
+            val evidencia = EvidenciaDelChip(entrega, regreso)
+            assertEquals("${entrega.name}|$texto", evidencia.aTexto())
+            assertEquals(evidencia, EvidenciaDelChip.deTexto("${entrega.name}|$texto"))
         }
     }
 

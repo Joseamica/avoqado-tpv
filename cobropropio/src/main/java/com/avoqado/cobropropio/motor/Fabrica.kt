@@ -5,7 +5,9 @@ import android.os.SystemClock
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.blumon.ClienteBlumon
 import com.avoqado.cobropropio.blumon.CredencialDelCliente
+import com.avoqado.cobropropio.blumon.conRespuestaPerdida
 import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.Red
@@ -34,6 +36,9 @@ import javax.crypto.SecretKey
  * en PRODUCCION; [pinDelServidor] opcional (hoy la app lo tiene apagado a propósito, `NetworkModule.provideCertificatePinner`),
  * pero si trae pines, alguno aplica al host y la URL es `https://` (OkHttp sólo revisa el pin en TLS).
  * Una segunda llamada sobre la misma libreta truena.
+ * [abrirChipMastercard] (bloque 2): la venta Mastercard por chip con NIP. Sólo lo pasa el laboratorio; la app lo deja cerrado.
+ * También sólo del laboratorio: [formaDelSobre] recibe, una vez por venta por chip con respuesta, las rutas, tipos y largos del sobre del
+ * banco (nunca un valor); y [perderLaRespuesta], que se pregunta en cada cobro, con `true` tira la respuesta que llegó a ESE cobro.
  */
 public fun crearMotorDeCobro(
     context: Context,
@@ -48,6 +53,9 @@ public fun crearMotorDeCobro(
     // Anulable y no `= Libreta.abrir(context)`: ese valor por defecto se evaluaría ANTES del cuerpo y abriría la libreta con un
     // SERVIDOR que se va a rechazar (FabricaTest, C2).
     libreta: Libreta? = null,
+    abrirChipMastercard: Boolean = false,
+    formaDelSobre: ((AttemptId, String) -> Unit)? = null,
+    perderLaRespuesta: (() -> Boolean)? = null,
 ): MotorDeCobro {
     // Lo inválido del SERVIDOR truena ANTES de abrir la libreta; una identidad sin forma truena en el constructor del motor, que
     // así no toma el dueño. Una llamada fallida nunca deja la libreta tomada.
@@ -55,12 +63,14 @@ public fun crearMotorDeCobro(
 
     val ahora: () -> Long = SystemClock::elapsedRealtime
     val endpoints = endpointsDe(identidad.ambiente)
-    val blumon = ClienteBlumon(endpoints, EnvioUnico(endpoints, ahora), credencialBlumon, identidad, SecureRandom())
+    val cliente = ClienteBlumon(endpoints, EnvioUnico(endpoints, ahora), credencialBlumon, identidad, SecureRandom())
+    val blumon = conRespuestaPerdida(cliente, perderLaRespuesta)
     val servidor = ReversoDelServidorHttp(urlDelServidor, credencialDelServidor, pinDelServidor)
     val laLibreta = libreta ?: Libreta.abrir(context)
     return MotorDeCobro(
         identidad, lector, red, blumon, laLibreta, ColaDeResultados(laLibreta, servidor), HuellaHmac(llaveDeHuellas),
         CatalogoDeRechazos.BLUMON, Relojes(), CoroutineScope(SupervisorJob() + Dispatchers.Default), ahora, Instant::now,
+        chipMastercard = abrirChipMastercard, formaDelSobre = formaDelSobre,
     )
 }
 

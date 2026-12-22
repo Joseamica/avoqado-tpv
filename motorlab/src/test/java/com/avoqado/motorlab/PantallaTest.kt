@@ -60,6 +60,30 @@ class PantallaTest {
         )
     }
 
+    @Test fun `s7 la fila ensena entrada, cierreDelChip y lectorCierre sin valores`() {
+        val fila = base.copy(
+            estado = EstadoDelIntento.APROBADO, enviadoEnMs = 5, entrada = Entrada.CHIP, cierreDelChip = "COMPLETA|OK:TC",
+            lectorCierre = Cierre.ACREDITADO, bin = "987654", ultimos4 = "4321",
+        )
+        assertEquals(
+            "fila APROBADO · reverso NINGUNO · reporte NO_APLICA · entrada CHIP · cierre del chip COMPLETA|OK:TC · " +
+                "cierre del lector ACREDITADO · envío anotado en la libreta",
+            textoDeLaFila(LecturaDeFila.Fila(fila)),
+        )
+    }
+
+    /** De contado, el texto entero ya lo fijan `s7` y el de «sin fila guardada…». */
+    @Test fun `msi21 la fila dice a cuantos meses fue y de contado no dice nada`() {
+        fun texto(meses: Int?) = textoDeLaFila(
+            LecturaDeFila.Fila(base.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO, enviadoEnMs = 5, meses = meses)),
+        )
+        assertEquals(
+            "fila NO_SALIO (INTERRUMPIDO) · a 3 meses · reverso NINGUNO · reporte NO_APLICA · envío anotado en la libreta",
+            texto(3),
+        )
+        assertFalse(texto(null), "meses" in texto(null))
+    }
+
     @Test fun `el importe se lee en pesos y solo hasta cien`() {
         assertEquals(2_537L, centavosDe(" 25.37 "))
         assertEquals(10_000L, centavosDe("100.00"))
@@ -154,6 +178,7 @@ class PantallaTest {
             AvisoDelLector.Nada to "Nada",
             AvisoDelLector.PideNip(folio, 2) to "PideNip 2",
             AvisoDelLector.NoRetiresLaTarjeta(folio) to "NoRetiresLaTarjeta",
+            AvisoDelLector.MeteOtraVez(folio) to "No se leyó el chip. Saca la tarjeta y métela otra vez.",
             AvisoDelLector.RetiraLaTarjeta(folio) to "RetiraLaTarjeta",
             AvisoDelLector.RetiraLaAnterior(folio) to "RetiraLaAnterior",
         )

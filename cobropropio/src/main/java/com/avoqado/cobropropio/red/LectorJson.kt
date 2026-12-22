@@ -93,6 +93,32 @@ internal class Apariciones private constructor(
     /** El valor en [ruta] sólo si ésa es la ÚNICA ruta donde aparece su última clave en todo el cuerpo. */
     fun unica(vararg ruta: String): Escalar? = if (soloEn(*ruta)) en(*ruta) else null
 
+    /**
+     * Sólo la FORMA del cuerpo, para el laboratorio: una línea `ruta:tipo:largo` por aparición, separadas por `"; "`. La ruta son las
+     * claves unidas con `.` (`[]` por elemento de lista); el largo sólo va en `texto` y `numero`. Nunca un valor: una clave que no
+     * parece un nombre (o trae 6 dígitos u 8 caracteres hexadecimales seguidos) podría ser un dato, y sale como `clave(<largo>)`.
+     * Lo que sí pasa: rachas más cortas dentro de una clave con forma de nombre (`tagA1B2C3D` sale tal cual).
+     */
+    fun forma(): String = todas.joinToString("; ") { (r, v) ->
+        r.joinToString(".") { if (it is Segmento.Clave) nombre(it.k) else "[]" } + when (v) {
+            is Escalar.Texto -> ":texto:${v.v.length}"
+            is Escalar.Numero -> ":numero:${v.crudo.length}"
+            is Escalar.Booleano -> ":booleano"
+            Escalar.Nulo -> ":nulo"
+            Escalar.Compuesto -> ":compuesto"
+        }
+    }
+
+    private fun nombre(k: String) = if (NOMBRE.matches(k) && !RACHA.containsMatchIn(k)) k else "clave(${k.length})"
+
+    /**
+     * D2 (hz:2de177a6:D2): ¿el cuerpo es EXACTAMENTE esta tabla (ruta desde la raíz ⇒ lo que puede llevar)? Cada ruta una vez,
+     * ninguna de más y ninguna de menos. Una lista nunca pasa: sus elementos son rutas que ninguna tabla trae y, vacía, le
+     * faltan las de adentro.
+     */
+    fun esExactamente(tabla: Map<List<String>, (Escalar) -> Boolean>): Boolean =
+        !ambigua && todas.size == tabla.size && tabla.all { (claves, cumple) -> en(*claves.toTypedArray())?.let(cumple) == true }
+
     private fun ruta(claves: Array<out String>): List<Segmento> = claves.map(Segmento::Clave)
 
     override fun toString() = "Apariciones(ocultas)"
@@ -100,6 +126,8 @@ internal class Apariciones private constructor(
     companion object {
         private const val PROFUNDIDAD_MAXIMA = 32
         private const val VALORES_MAXIMOS = 4_096
+        private val NOMBRE = Regex("^[A-Za-z_][A-Za-z0-9_]{0,39}$")
+        private val RACHA = Regex("[0-9]{6,}|[0-9A-Fa-f]{8,}")
 
         /** `null` = no es UN objeto JSON estricto, o se pasa de los topes. Nunca lanza. */
         fun leer(cuerpo: String): Apariciones? = try {

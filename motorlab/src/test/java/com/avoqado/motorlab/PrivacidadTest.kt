@@ -9,8 +9,8 @@ import java.io.File
 
 /**
  * Bloque 4-L · L-c: una GUARDIA DE PATRONES sobre los `.kt` y `.java` propios de `:motorlab` (`src/main`). El laboratorio maneja la banda
- * (57, con el PAN) y el criptograma, y este código no escribe al log (tampoco con el `LogUtils` de las bibliotecas de PAX; la única
- * excepción es la línea de la compuerta, Task 10, abajo) ni a
+ * (57, con el PAN) y el criptograma, y este código no escribe al log (tampoco con el `LogUtils` de las bibliotecas de PAX; la
+ * excepción son las tres escrituras de [permitidas], abajo) ni a
  * la consola, no enseña el mensaje ni la traza de una excepción, no usa lo que `Lectura` deja ver hacia afuera (bin, últimos 4,
  * país) ni las huellas ni el KSN de la libreta, ni toca la banda 2 del kernel. Lee los fuentes como texto. No prueba que las bibliotecas de PAX o de Blumon no escriban:
  * ésas sí escriben en `debug`.
@@ -30,8 +30,9 @@ class PrivacidadTest {
     )
 
     /**
-     * Task 10 (§8.4): la ÚNICA escritura al log, línea exacta: la de la compuerta del laboratorio, que sólo recibe
-     * `COMPUERTA <op>-<compuerta>` (nombres fijos, nada de la tarjeta) para que el script de la PAX sepa cuándo matar la app.
+     * Task 10 (§8.4): la única LÍNEA que puede escribir al log, exacta. Con ella hay tres escrituras, todas en `AppDelLaboratorio.kt` y con
+     * textos fijos, nada de la tarjeta: la compuerta que se detiene (`COMPUERTA <op>-<compuerta>`, para que el script de la PAX sepa cuándo
+     * matar la app), la que pasa de largo (`PASA <compuerta>`) y la respuesta que se pierde a propósito.
      */
     private val permitidas = setOf("AppDelLaboratorio.kt" to """escribir = { Log.i("motorlab", it) },""")
 

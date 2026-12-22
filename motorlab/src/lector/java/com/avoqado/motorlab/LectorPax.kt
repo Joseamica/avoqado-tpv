@@ -128,7 +128,7 @@ internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED
  * Cómo quedó el lector tras un intento (tres desenlaces, no dos): `NO_SE_ABRIO` = este intento no abrió el lector;
  * `ACREDITADO` = se cerró y cada paso salió bien («lector cerrado»); `SIN_ACREDITAR` = algún paso falló, y el siguiente
  * intento lo reintenta antes de preparar. DP5 (Task 13): es el `CierreDelLector` del motor; el nombre corto queda para el
- * informe y E4, que se van en la Task 16.
+ * informe.
  */
 internal typealias Cierre = CierreDelLector
 
@@ -340,7 +340,7 @@ internal class LectorPax(
         /** Quien espera en `reservar` con chip a que [prepararElChip] termine. */
         var lista: CompletableDeferred<Boolean>? = null
 
-        /** El de la llamada a la PAX en curso de este turno: el aviso de NIP le da más plazo. */
+        /** El de la última llamada de este turno (desarmado si ya regresó): el aviso de NIP le da más plazo al que siga armado. */
         var vigia: Vigia? = null
     }
 
@@ -808,7 +808,7 @@ internal class LectorPax(
                 !seColgo
             }
             if (sigue) {
-                // El motor deja de esperar (su reloj de lectura o el fin de su `fondo`): igual que detener ese folio.
+                // El motor deja de esperar (un corte o el fin de su `fondo`): igual que detener ese folio.
                 c.invokeOnCancellation { detener(t.folio) }
                 hilo.execute {
                     try {

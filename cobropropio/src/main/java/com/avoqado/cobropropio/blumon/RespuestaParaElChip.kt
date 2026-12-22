@@ -14,8 +14,8 @@ import com.avoqado.cobropropio.red.Respuesta
  */
 internal object RespuestaParaElChip {
 
-    // Vistas en sobres reales de chip (`docs/AUDIT_AMEX_CHIP_FAILURE_SECOND_GENERATE.md`). En la PAX: `arpc` confirmada; `emvResponseCode` no vino (vale `00`).
-    // Único lugar donde viven.
+    // Vistas en sobres reales de chip (`docs/AUDIT_AMEX_CHIP_FAILURE_SECOND_GENERATE.md`). En la PAX: `arpc` confirmada; `emvResponseCode`
+    // no vino (en un aprobado vale `00`). Único lugar donde viven.
     val RUTA_CODIGO_EMV: Array<String> = arrayOf("dataResponse", "emvResponseCode")
     val RUTA_ARPC: Array<String> = arrayOf("dataResponse", "arpc")
 

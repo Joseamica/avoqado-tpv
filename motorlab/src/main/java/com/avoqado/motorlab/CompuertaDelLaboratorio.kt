@@ -25,7 +25,7 @@ internal fun compuertaDelLaboratorio(
  * El archivo de la [compuertaDelLaboratorio]: vacío, detiene en todas; con el nombre de una (`marcarEnviado-ANTES_DE_ABRIR`), sólo en ésa.
  * Por chip hace falta nombrarla: las dos paradas de `reservarContador` suman 20 s y el cobro vencería (`margenDelChip`, 15 s) antes de
  * llegar a `marcarEnviado`. Con un nombre, cada compuerta que no es ésa escribe `PASA <compuerta>: el archivo pide otra`: un nombre mal
- * escrito no detiene nada y así se ve, con los nombres que sí existen. No empieza con `COMPUERTA` para que el script no la tome por una
+ * escrito no detiene nada y así se ve, con los nombres por los que pasó. No empieza con `COMPUERTA` para que el script no la tome por una
  * parada, y nunca repite lo que trae el archivo.
  */
 internal fun detieneEn(archivo: File, compuerta: String, escribir: (String) -> Unit): Boolean {

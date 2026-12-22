@@ -157,12 +157,12 @@ public interface LectorDeTarjeta {
      */
     public suspend fun reservar(folio: AttemptId): Boolean = true
 
-    /** `espera` en milisegundos; al vencer regresa `Vencida`. */
+    /** `espera` en milisegundos desde esta llamada; al vencer regresa `Vencida`. El lector es el único reloj de la lectura. */
     public suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura
 
     /**
      * Suelta la reserva de [folio] que no llegó a leer (después de leer, el lector se suelta solo). Idempotente. DP5: contesta el
-     * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (venció su reloj, lo cortaron o lanzó).
+     * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (lo cortaron o lanzó).
      */
     public fun soltar(folio: AttemptId): CierreDelLector
 

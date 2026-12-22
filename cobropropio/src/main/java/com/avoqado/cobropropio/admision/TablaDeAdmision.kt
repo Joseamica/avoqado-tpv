@@ -34,7 +34,8 @@ public enum class MotivoNoAdmitida {
 
 /**
  * ¿Esta lectura puede ir al banco? Primero las reglas comunes (generalizan `lectorlab/PilotCardPolicy.kt` con el importe
- * real); luego tiene que encajar en exactamente UNA combinación medida (`Perfiles.MEDIDOS`).
+ * real); luego tiene que encajar en exactamente UNA combinación medida (`Perfiles.MEDIDOS`, más `PERFIL_MC_CHIP` si quien
+ * llama abre el chip).
  */
 internal object TablaDeAdmision {
 

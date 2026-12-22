@@ -257,8 +257,10 @@ class DespertadorTest {
 
     @Test
     fun `su tiempo alcanza para la comanda que apartó otra terminal sin papel, y no llega al fin que pone Android 14`() {
-        // El SERVIDOR la esconde lo que dura el apartado; ésta la ve en su siguiente vuelta y todavía la tiene que imprimir.
-        assertThat(SALIDA_MS).isGreaterThan(VigiaDeFolios.RECLAMO_DEL_SERVIDOR_MS + VigiaDeFolios.SONDEO_CON_TARJETAS_S * 1_000L)
+        // El SERVIDOR la esconde lo que dura el apartado y manda la siguiente vuelta a los 30 s (`pollSeconds`); luego hay que imprimirla.
+        val vuelta = 30_000L
+        val imprimirla = 30_000L
+        assertThat(SALIDA_MS).isAtLeast(VigiaDeFolios.RECLAMO_DEL_SERVIDOR_MS + vuelta + imprimirla)
         assertThat(SALIDA_MS).isLessThan(3 * 60_000L)
     }
 

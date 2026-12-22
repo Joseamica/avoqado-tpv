@@ -119,8 +119,8 @@ class ReceptorDelDespertador : BroadcastReceiver() {
 /**
  * Cuánto se queda despierta la terminal en cada salida: lo que tardan en llegar los pedidos y salir sus comandas, con respuesta. Alcanza
  * para la que apartó otra terminal sin papel: el SERVIDOR la esconde 90 s ([VigiaDeFolios.RECLAMO_DEL_SERVIDOR_MS]), ésta la ve en su
- * siguiente vuelta, a los 30 s o menos ([VigiaDeFolios.SONDEO_CON_TARJETAS_S]), y quedan 45 para imprimirla. No llega a 3 minutos: ahí
- * Android 14 le pone fin al servicio.
+ * siguiente vuelta, a los 30 s o menos (los manda el SERVIDOR en `pollSeconds` mientras haya pedidos por entregar), y quedan 45 para
+ * imprimirla. No llega a 3 minutos: ahí Android 14 le pone fin al servicio.
  */
 internal const val SALIDA_MS = 165_000L
 

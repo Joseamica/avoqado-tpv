@@ -797,7 +797,7 @@ public class MotorDeCobro internal constructor(
     }
 
     /**
-     * Con el dueño: de la reserva del lector al final del intento. Task 6 (§4, paso 8): desde el punto sin retorno la VENTA corre en
+     * Con el dueño: de la sesión al final del intento. Task 6 (§4, paso 8): desde el punto sin retorno la VENTA corre en
      * `NonCancellable` hasta su final (la respuesta, el compromiso, cada vuelta y `alPlazo`): una cancelación de [fondo] ya no
      * deja una venta salida a medias. La cajera no espera: `onCancelling` le publica `PorConfirmar` desde la memoria ([arrancar]).
      * La cancelación (T9) se queda como estaba.
@@ -886,9 +886,9 @@ public class MotorDeCobro internal constructor(
         val s = r.solicitud
         val operacion = if (s is SolicitudDeCancelacion) Operacion.CANCELACION else Operacion.VENTA
         if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
-        // T7/H7: la reserva FÍSICA del lector, ANTES de la sesión, que puede tardar segundos: la ranura se mira aquí, y la tarjeta que entre
-        // mientras tanto ya es de esta venta (P7 bis). Un corte cancela su espera ([cortar]) y no queda tomada (aunque la confirmación
-        // haya llegado justo al cancelar: `soltar` es idempotente).
+        val sesion = sesionLista(ahora() + relojes.esperaSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES) // DP5: NO_SE_ABRIO
+        // T7/H7: la reserva FÍSICA del lector, ya con la sesión; un corte cancela su espera ([cortar]) y no queda tomada (aunque la
+        // confirmación haya llegado justo al cancelar: `soltar` es idempotente).
         val reservado = try {
             lector.reservar(r.id, operacion, r.importeCentavos, chip = chipMastercard)
         } catch (e: CancellationException) {
@@ -905,9 +905,6 @@ public class MotorDeCobro internal constructor(
             return noSalio(r, motivo, cierre = cierre)
         }
         try {
-            val sesion = sesionLista(ahora() + relojes.esperaSesion)
-                ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES, cierre = lector.soltar(r.id)) // DP5: reservado sin leer = NO_SE_ABRIO
-            if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO, cierre = lector.soltar(r.id))
             // T9, paso 4 (r1 A): ¿Blumon deja cancelar esa venta? ANTES de pedir la tarjeta (no usa nada de ella) y de gastar
             // contador. Un «sí» no autoriza: lo decide el CAS de envío. Sin respuesta (r1 B) es «sin conexión», no un «no».
             if (folioOriginal != null) {

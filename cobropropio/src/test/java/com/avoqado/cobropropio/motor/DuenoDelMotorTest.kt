@@ -501,15 +501,12 @@ internal class BlumonDelDueno : PuertoBlumon {
     var reversos = 0
     /** Task 13: Blumon no da sesión (el paso 2 sale `SIN_LLAVES`). */
     var sinSesion = false
-    /** Corre dentro de cada `iniciarSesion`, antes de que conteste. */
-    var alIniciarSesion: suspend () -> Unit = {}
     /** Blumon tampoco renueva el token. */
     var sinToken = false
     var venta: suspend (referencia: String) -> Respuesta = { delay(1_000); Respuesta.Http(200, APROBADA.replace(ECO, it), true) }
 
     override suspend fun iniciarSesion(espera: Duration): SesionBlumon? {
         inits++
-        alIniciarSesion()
         if (sinSesion) return null
         return SesionBlumon("token-del-dueno", ByteArray(16) { (it + 1).toByte() }, "FFFF9876543210E00000".hexABytes(), 10)
     }

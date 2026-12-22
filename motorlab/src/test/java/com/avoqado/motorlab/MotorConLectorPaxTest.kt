@@ -33,9 +33,9 @@ import java.util.Collections
 import java.util.UUID
 
 /**
- * Bloque 2 · T14 (N1, P3): el motor ya no le pone reloj a la lectura, así que los 30 s de la antena los cuida el lector. Y P7 bis: la
- * ranura se mira al empezar la venta. El motor y el [LectorPax] de verdad, con la PAX de mentira, el MISMO reloj falso y el Blumon
- * simulado por HTTPS.
+ * Bloque 2 · T14 (N1, P3): el motor ya no le pone reloj a la lectura, así que los 30 s de la antena los cuida el lector. Y P7 bis: de
+ * quién es la tarjeta que ya está en la ranura. El motor y el [LectorPax] de verdad, con la PAX de mentira, el MISMO reloj falso y el
+ * Blumon simulado por HTTPS.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
@@ -55,15 +55,6 @@ class MotorConLectorPaxTest {
     }
 
     // ───────────── Con el chip abierto: de quién es la tarjeta que está en la ranura (P7 bis) ─────────────
-
-    /** Inyecta la ranura: vacía al tocar «Cobrar» y ocupada en cuanto Blumon recibe la primera petición de la sesión. */
-    @Test(timeout = 60_000) fun `la tarjeta que entra mientras se conecta es de esta venta`() {
-        val c = cobrar(chip = true) { blumon -> ranura = { blumon.simulador.pedidas(BlumonSimuladoDispatcher.TOKEN).isNotEmpty() } }
-        assertTrue("${c.final}", c.final is EventoDeCobro.Aprobado)
-        assertEquals("ganó el chip", 1, c.llamadas.count { it == "chip:leerChip" })
-        assertTrue("${c.avisos}", c.avisos.none { it is AvisoDelLector.RetiraLaAnterior })
-        assertEquals(1, c.ventas)
-    }
 
     @Test(timeout = 60_000) fun `la que ya estaba al tocar Cobrar sigue siendo la olvidada`() {
         val c = cobrar(chip = true) { ranura = { true } }

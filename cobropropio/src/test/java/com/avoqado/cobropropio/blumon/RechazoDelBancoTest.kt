@@ -58,7 +58,7 @@ class RechazoDelBancoTest {
     @Test fun `un codigo que no es un no definitivo sigue en duda`() {
         val noSabe = listOf("68", "09", "94", "90", "91", "92", "96", "R9", "RQ_006", "TX_033", "TX_035")
         // Sin leyenda en el catálogo (`07`, `59`), o que nadie ha medido con esta forma.
-        val sinMedir = listOf("07", "59", "30", "82", "89", "N7", "00", "TX_001", "TX_002", "TX_012", "ZZ")
+        val sinMedir = listOf("07", "59", "30", "82", "89", "N7", "00", "11", "TX_001", "TX_002", "TX_007", "TX_012", "TX_024", "RQ_004", "NF_001", "DV_002", "ZZ")
         for (codigo in noSabe + sinMedir) {
             nuncaRechazada(codigo, sobre(codigo))
             nuncaRechazada("$codigo con el motivo de otro", sobre(codigo, leyenda = "FONDOS INSUFICIENTES"))

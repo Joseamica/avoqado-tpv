@@ -89,13 +89,13 @@ class ClasificadorTest {
     @Test fun `401 403 y 429 son NoSe`() {
         for (codigo in listOf(401, 403, 429)) {
             assertEquals("$codigo", DesenlaceDeVenta.NoSe, venta(http(codigo, VENTA_APROBADA)))
-            assertEquals("$codigo", DesenlaceDeVenta.NoSe, venta(http(codigo, error("51"))))
+            assertEquals("$codigo", DesenlaceDeCancelacion.NoSe, negativa(http(codigo, error("51"))))
         }
     }
 
     @Test fun `500 con codigo del catalogo es NoSe`() {
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(500, error("51"))))
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(500, error("TX_024"))))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(500, error("51"))))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(500, error("TX_024"))))
     }
 
     @Test fun `venta paso 3 cuerpo que no parsea es NoSe`() {
@@ -149,13 +149,13 @@ class ClasificadorTest {
         for (codigo in listOf("68", "9", "94", "90", "91", "92", "96", "R9", "RQ_006", "TX_033", "TX_035")) {
             val aprobadoConCodigo = """{"status":true,"id":12345,"codeResponse":"$codigo","dataResponse":{"authorization":"ABC123","simulation":false}}"""
             assertEquals(codigo, DesenlaceDeVenta.NoSe, venta(http(200, aprobadoConCodigo)))
-            assertEquals(codigo, DesenlaceDeVenta.NoSe, venta(http(200, error(codigo))))
+            assertEquals(codigo, DesenlaceDeCancelacion.NoSe, negativa(http(200, error(codigo))))
         }
     }
 
     @Test fun `68 es NoSe`() {
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, error("68"))))
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, error("68.0"))))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, error("68"))))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, error("68.0"))))
     }
 
     @Test fun `status true con iso 91 es NoSe`() {
@@ -229,7 +229,9 @@ class ClasificadorTest {
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, raiz)))
         // Un rechazo de otro intento tampoco es definitivo.
         val rechazoAjeno = """{"status":false,"reference":"1111aaaa2222bbbb3333cccc4444dddd","error":{"code":"51"}}"""
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, rechazoAjeno)))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, rechazoAjeno)))
+        assertEquals(DesenlaceDeCancelacion.Rechazada("51", "FONDOS INSUFICIENTES"),
+            negativa(http(200, rechazoAjeno.replace("1111aaaa2222bbbb3333cccc4444dddd", intento.valor))))
     }
 
     @Test fun `pan en campos permitidos se rechaza`() {
@@ -238,11 +240,11 @@ class ClasificadorTest {
         val codigoConPan = error(pan.take(12))
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, folioPan)))
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, autorizacionPan)))
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, codigoConPan)))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, codigoConPan)))
         // Lo que coincide con la tarjeta de la lectura nunca sale, aunque tenga la forma: autorización «411111» sí puede ser
         // (6 dígitos del BIN), pero una referencia con 12 dígitos del PAN no.
         val referenciaConPan = """{"status":false,"reference":"x$pan","error":{"code":"51"}}"""
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, referenciaConPan)))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, referenciaConPan)))
     }
 
     @Test fun `cancelacion paso 8 rechazo definitivo en 2xx o 4xx de negocio`() {
@@ -259,10 +261,8 @@ class ClasificadorTest {
         assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(405, error("51"))))
     }
 
-    @Test fun `venta paso 9 un codigo del catalogo fuera de la lista es NoSe`() {
-        for (codigo in listOf("RQ_004", "NF_001", "TX_007", "TX_024", "00", "11", "DV_002")) {
-            assertEquals(codigo, DesenlaceDeVenta.NoSe, venta(http(200, error(codigo))))
-        }
+    /** Un código del catálogo fuera de la lista, con el sobre completo: `RechazoDelBancoTest`. */
+    @Test fun `venta paso 9 un sobre que no es ni exito ni el rechazo medido es NoSe`() {
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, VENTA_RECHAZADA_PILOTO)))
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, """{"status":false}""")))
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, """{"dataResponse":{}}""")))
@@ -449,7 +449,7 @@ class ClasificadorTest {
             assertEquals(v, DesenlaceDeCancelacion.NoSe, cancelacion(http(200, conError(CANCELACION_OK, v))))
             assertTrue(v, Clasificador.reverso(http(200, conError(reversadaDelSandbox, v)), enSandbox, catalogo) { hora } is ClaseDelReverso.Reintentar)
             assertEquals(v, false, Clasificador.preflightDeCancelacion(http(200, conError(PREFLIGHT_SI, v)), Ambiente.SANDBOX))
-            assertEquals(v, DesenlaceDeVenta.NoSe, venta(sinEco(200, """{"status":false,"error":{"code":"51"},"dataResponse":$v}""")))
+            assertEquals(v, DesenlaceDeCancelacion.NoSe, negativa(sinEco(200, """{"status":false,"error":{"code":"51"},"dataResponse":$v}""")))
             assertEquals(v, DesenlaceDeCancelacion.NoSe, cancelacion(sinEco(200, """{"status":false,"error":{"code":"TX_024"},"dataResponse":$v}""")))
             assertEquals(v, ClaseDelReverso.Reintentar("TX_014", false, hora), reverso(sinEco(200, """{"status":false,"error":{"code":"TX_014"},"dataResponse":$v}""")))
         }
@@ -495,9 +495,10 @@ class ClasificadorTest {
     @Test fun `V el error de un definitivo de error es plano y su httpStatusCode de negocio`() {
         val escondido = """{"status":false,"error":{"code":"TX_014","httpStatusCode":409,"detalle":[{"httpStatusCode":504}]}}"""
         assertEquals(ClaseDelReverso.Reintentar("TX_014", false, hora), reverso(sinEco(200, escondido)))
+        // Bajo una clave permitida (`description`): con otra, la regla X lo detendría antes y ésta no se probaría (Codex r2 de hz:2de177a6:D3).
         for (adentro in listOf("{}", "[]", "{\"a\":1}", "[504]")) {
-            assertEquals(adentro, DesenlaceDeCancelacion.NoSe, negativa(sinEco(200, """{"status":false,"error":{"code":"05","x":$adentro}}""")))
-            assertEquals(adentro, ClaseDelReverso.Reintentar("TX_013", false, hora), reverso(sinEco(200, """{"status":false,"error":{"code":"TX_013","x":$adentro}}""")))
+            assertEquals(adentro, DesenlaceDeCancelacion.NoSe, negativa(sinEco(200, """{"status":false,"error":{"code":"05","description":$adentro}}""")))
+            assertEquals(adentro, ClaseDelReverso.Reintentar("TX_013", false, hora), reverso(sinEco(200, """{"status":false,"error":{"code":"TX_013","description":$adentro}}""")))
         }
         // El TX_024 medido en el sandbox (plano, 409; textos inventados con su forma) sigue siendo un rechazo de la cancelación.
         val medido = """{"status":false,"requestId":"a1234567-1a23-1a23-1a23-12a1a1a12a12","date":"2026-11-20","time":"07:57:43",""" +
@@ -737,7 +738,7 @@ class ClasificadorTest {
         // Venta: un aprobado o una negativa con la marca en la raíz ⇒ NoSe.
         val aprobadaSimulada = """{"status":true,"simulation":true,"id":12345,"dataResponse":{"authorization":"ABC123","simulation":false}}"""
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, aprobadaSimulada)))
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, """{"status":false,"error":{"code":"51","simulation":true}}""")))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, """{"status":false,"error":{"code":"51","simulation":true}}""")))
         // Cancelación igual.
         assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(http(200, """{"status":true,"simulation":true,"id":12346,"dataResponse":{"simulation":false}}""")))
         assertEquals(DesenlaceDeCancelacion.NoSe, cancelacion(http(200, """{"status":false,"error":{"code":"TX_024","simulation":true}}""")))
@@ -799,7 +800,7 @@ class ClasificadorTest {
         val hondo = """{"status":true,"id":12345,"dataResponse":{"authorization":"ABC123","simulation":false,"x":[{"a":1,"a":1}]}}"""
         assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, hondo)))
         val rechazo = """{"status":false,"error":{"code":"51","code":"51"}}"""
-        assertEquals(DesenlaceDeVenta.NoSe, venta(http(200, rechazo)))
+        assertEquals(DesenlaceDeCancelacion.NoSe, negativa(http(200, rechazo)))
         assertEquals(ClaseDelReverso.Reintentar("TX_014", false, hora), reverso(http(200, """{"status":false,"error":{"code":"TX_014","code":"TX_014"}}""")))
         val parcial = """{"status":true,"id":12345,"dataResponse":{"simulation":false,"codeResponse":"10","amount":"0.60","amount":"0.60"}}"""
         assertEquals(DesenlaceDeVenta.DebeReversar(null, null), venta(http(200, parcial)))

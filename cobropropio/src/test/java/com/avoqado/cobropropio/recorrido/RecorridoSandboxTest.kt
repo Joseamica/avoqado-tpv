@@ -87,7 +87,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Tarea 8: el MOTOR completo contra el SANDBOX de Blumon (método §2). `ClienteBlumon` real sobre `Endpoints.SANDBOX`, una
- * libreta de archivo, un SERVIDOR falso que acusa lo reportado, y la lectura sintética de Mastercard de las pruebas.
+ * libreta de archivo, un SERVIDOR falso que acusa lo reportado, y las lecturas sintéticas de Mastercard y de Amex de las pruebas.
  *
  * Se salta sin `COBRO_PROPIO_SANDBOX_FILE` (el mismo archivo de `SesionSandboxTest`). Con `COBRO_PROPIO_EVIDENCIA` escribe
  * ahí (600) lo medido, porque avq-verify sólo conserva los totales. Lo que imprime o guarda nunca lleva PAN, banda, llaves,
@@ -96,8 +96,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Pasos: (1) venta normal; (2) venta cuya respuesta un envoltorio retiene más allá de `esperaRespuesta`, para que el
  * MOTOR la reverse por el arbitraje, el reclamo durable, el techo y el cierre; (3) otra venta después del
- * reverso; (4) la cancelación de la venta 3 por el motor, con la misma tarjeta sintética y una lectura nueva (T9: el
- * preflight y el sobre real de la cancelación); (5) cinco `iniciarSesion` seguidos para ver si alguna base KSN se repite.
+ * reverso; (4) lo mismo que la 2 con una Amex, que viaja con `plainData` en vez de `dukptData`; (5) la cancelación de la
+ * venta 3 por el motor, con la misma tarjeta sintética y una lectura nueva (T9: el preflight y el sobre real de la
+ * cancelación); (6) cinco `iniciarSesion` seguidos para ver si alguna base KSN se repite.
  *
  * El sandbox rechaza una `reference` de 36 caracteres (`E_000`, `DataIntegrityViolationException`) y acepta 32: por eso el
  * `AttemptId` mide 32 (ruling T8, arreglos 1) y el motor lo manda tal cual.
@@ -278,6 +279,7 @@ class RecorridoSandboxTest {
             nota("reference: el AttemptId, ${s.id.valor.length} caracteres, tal cual")
             val antes = blumon.ventas.size
             blumon.retenerLaSiguiente.set(retener)
+            blumon.retenidaDevuelta.set(false)
             val inicio = mono()
             val eventos = withTimeout(120_000) { motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
             nota("eventos: ${eventos.joinToString(" → ") { ev(it) }} (terminal a los ${mono() - inicio} ms)")
@@ -293,41 +295,65 @@ class RecorridoSandboxTest {
             return Venta(s, eventos, medida, esperado)
         }
 
+        /** Una venta cuya respuesta se retiene: el reverso lo hace el MOTOR. */
+        suspend fun venderRetenida(paso: String, lectura: (Long) -> Lectura, pan: String): Retenida {
+            val v = vender(paso, lectura, pan, retener = true)
+            val f = esperarResultadoDelReverso(libreta, v.s.id)
+            nota("fila tras esperar el resultado del reverso: ${fila(f)}")
+            servidor.reportados.filter { it.first == v.s.id }.forEach { (_, r) ->
+                nota("reportado al SERVIDOR falso: descripción ${r.descripcion?.let(::estadoOTexto)} · código ${r.codigo?.let(::codigoOForma)} · op ${r.operationNumber}")
+            }
+            val reversos = blumon.reversos.filter { it.inicioMs >= (v.medida?.inicioMs ?: Long.MAX_VALUE) }
+            reversos.forEachIndexed { i, r ->
+                val desdeLaVenta = v.medida?.let { r.inicioMs - it.inicioMs }
+                nota(
+                    "reverso vuelta ${i + 1}: ${describir(r.respuesta, v.s.id.valor)} · latencia ${r.latenciaMs} ms · ${desdeLaVenta} ms desde " +
+                        "el POST de la venta · bytes escritos ${r.bytesEscritos} · alLeer = lo devuelto: ${r.leidaEsLaDevuelta} · " +
+                        "REVERSADA con nuestro eco: ${reversadaConEco(r.respuesta, v.s.id)}",
+                )
+                nota("  clasificador del reverso (sin el motor): ${claseDelReverso(Clasificador.reverso(r.respuesta, v.esperado))}")
+                diagnostico(r.respuesta, v.esperado)
+            }
+            withTimeout(60_000) { while (!blumon.retenidaDevuelta.get()) delay(200) }
+            delay(2_000) // guardarRespuestaTardia
+            nota("fila tras soltar la respuesta retenida: ${fila(libreta.buscar(v.s.id))}")
+            nota("resolucionesTardias de esta venta: ${tardias.filter { it.first == v.s.id }.joinToString { ev(it.second) }}")
+            return Retenida(v, f, reversos)
+        }
+
+        /** Lo que vio la cajera, UNA vuelta escrita y leída que confirma, y la fila con lo reportado. */
+        fun seReverso(cual: String, r: Retenida) {
+            val id = r.venta.s.id
+            assertEquals("la cajera de $cual", listOf("RevisandoConElBanco", "NoSeCobro"), r.venta.eventos.takeLast(2).map(::ev))
+            val vuelta = r.reversos.firstOrNull { it.bytesEscritos > 0 && it.respuesta is Respuesta.Http && it.leidaEsLaDevuelta }
+            assertTrue("$cual: ningún POST de reverso escrito con respuesta leída", vuelta != null)
+            assertTrue("$cual: la última vuelta no confirma", Clasificador.reverso(r.reversos.last().respuesta, r.venta.esperado) is ClaseDelReverso.Confirmado)
+            // Codex r13 (R13-3): una sola vuelta, y la confirmó un `REVERSADA` con nuestro eco (no un TX_013/TX_014).
+            assertEquals("vueltas del reverso de $cual", 1, r.reversos.size)
+            assertTrue("$cual: la confirmación no vino de un REVERSADA con nuestro eco", reversadaConEco(r.reversos.single().respuesta, id))
+            assertEquals(cual, EstadoDelReverso.CONFIRMADO, r.fila?.reverso)
+            assertEquals(cual, EstadoDelReversoEnServidor.REVERSED, r.fila?.estadoEnServidor)
+            assertEquals(cual, listOf("«REVERSADA»"), servidor.reportados.filter { it.first == id }.map { it.second.descripcion?.let(::estadoOTexto) })
+        }
+
         // 1 · Venta normal: el lector estricto tiene que aceptar lo que Blumon manda de verdad.
         val a = vender("1 · Venta normal (Mastercard sintética)", { LecturasDePrueba.mastercardPlasticoVenta(it) }, LecturasDePrueba.PAN_MASTERCARD)
         esperarFilaQuieta(libreta, a.s.id)
         nota("fila: ${fila(libreta.buscar(a.s.id))}")
 
         // 2 · Venta retenida: el reverso lo hace el MOTOR.
-        val b = vender("2 · Venta retenida ⇒ reverso del motor", { LecturasDePrueba.mastercardPlasticoVenta(it).toque(2) }, LecturasDePrueba.PAN_MASTERCARD, retener = true)
-        val fb = esperarResultadoDelReverso(libreta, b.s.id)
-        nota("fila tras esperar el resultado del reverso: ${fila(fb)}")
-        servidor.reportados.filter { it.first == b.s.id }.forEach { (_, r) ->
-            nota("reportado al SERVIDOR falso: descripción ${r.descripcion?.let(::estadoOTexto)} · código ${r.codigo?.let(::codigoOForma)} · op ${r.operationNumber}")
-        }
-        val reversosB = blumon.reversos.filter { it.inicioMs >= (b.medida?.inicioMs ?: Long.MAX_VALUE) }
-        reversosB.forEachIndexed { i, r ->
-            val desdeLaVenta = b.medida?.let { r.inicioMs - it.inicioMs }
-            nota(
-                "reverso vuelta ${i + 1}: ${describir(r.respuesta, b.s.id.valor)} · latencia ${r.latenciaMs} ms · ${desdeLaVenta} ms desde " +
-                    "el POST de la venta · bytes escritos ${r.bytesEscritos} · alLeer = lo devuelto: ${r.leidaEsLaDevuelta} · " +
-                    "REVERSADA con nuestro eco: ${reversadaConEco(r.respuesta, b.s.id)}",
-            )
-            nota("  clasificador del reverso (sin el motor): ${claseDelReverso(Clasificador.reverso(r.respuesta, b.esperado))}")
-            diagnostico(r.respuesta, b.esperado)
-        }
-        withTimeout(60_000) { while (!blumon.retenidaDevuelta.get()) delay(200) }
-        delay(2_000) // guardarRespuestaTardia
-        nota("fila tras soltar la respuesta retenida: ${fila(libreta.buscar(b.s.id))}")
-        nota("resolucionesTardias de la venta 2: ${tardias.filter { it.first == b.s.id }.joinToString { ev(it.second) }}")
+        val b = venderRetenida("2 · Venta retenida ⇒ reverso del motor", { LecturasDePrueba.mastercardPlasticoVenta(it).toque(2) }, LecturasDePrueba.PAN_MASTERCARD)
 
         // 3 · Otra venta después del reverso (en producción la siguiente salió N0 dos veces).
         val c = vender("3 · Venta después del reverso", { LecturasDePrueba.mastercardPlasticoVenta(it).toque(3) }, LecturasDePrueba.PAN_MASTERCARD)
         esperarFilaQuieta(libreta, c.s.id)
         nota("fila: ${fila(libreta.buscar(c.s.id))}")
 
-        // 4 · T9: la cancelación de la venta 3, enseguida, por el motor: la misma tarjeta sintética con una lectura nueva.
-        nota("\n## 4 · Cancelación de la venta 3 (la misma Mastercard sintética, lectura nueva: otro 9F26 y 9F36)")
+        // 4 · Como la 2, con una Amex.
+        val amex = venderRetenida("4 · Venta retenida con Amex ⇒ reverso del motor", { LecturasDePrueba.amexPlasticoVenta(it) }, LecturasDePrueba.PAN_AMEX)
+
+        // 5 · T9: la cancelación de la venta 3, por el motor: la misma tarjeta sintética con una lectura nueva.
+        nota("\n## 5 · Cancelación de la venta 3 (la misma Mastercard sintética, lectura nueva: otro 9F26 y 9F36)")
         lector.lectura = { LecturasDePrueba.mastercardPlasticoCancelacion(it).con(tags = mapOf(0x9F36 to "0002", 0x9F26 to "B1B2C3D4E5F60719")) }
         val cancelacion = SolicitudDeCancelacion(AttemptId.nuevo(), "venue-recorrido", c.s.id)
         val refs = mapOf(cancelacion.id.valor to "el AttemptId de la CANCELACIÓN", c.s.id.valor to "el AttemptId de la VENTA original")
@@ -351,8 +377,8 @@ class RecorridoSandboxTest {
         nota("fila de la cancelación: ${fila(libreta.buscar(cancelacion.id))}")
         nota("fila de la venta 3 tras cancelarla: ${fila(libreta.buscar(c.s.id))}")
 
-        // 5 · Las bases KSN: cinco sesiones seguidas (y la del motor, por la fila de la venta 1).
-        nota("\n## 5 · Cinco iniciarSesion seguidos")
+        // 6 · Las bases KSN: cinco sesiones seguidas (y la del motor, por la fila de la venta 1).
+        nota("\n## 6 · Cinco iniciarSesion seguidos")
         val bases = mutableListOf<String?>()
         val contadores = mutableListOf<Int?>()
         repeat(5) {
@@ -363,7 +389,7 @@ class RecorridoSandboxTest {
             contadores += ses?.ultimoContadorDeBlumon
             ses?.material?.close()
         }
-        val delMotor = listOf(a, b, c).mapNotNull { libreta.buscar(it.s.id)?.ksnBase }.distinct()
+        val delMotor = listOf(a, b.venta, c).mapNotNull { libreta.buscar(it.s.id)?.ksnBase }.distinct()
         val todas = delMotor + bases.filterNotNull()
         nota("bases del motor (filas de las ventas): ${delMotor.size} distinta(s)")
         nota("bases: ${todas.size} medidas, ${todas.distinct().size} distintas · repetidas: ${todas.size - todas.distinct().size}")
@@ -377,9 +403,10 @@ class RecorridoSandboxTest {
         // Lo que decide si el recorrido pasó: lo que vio la cajera, el reverso escrito y leído, y la fila con lo reportado.
         nota("venta 1 terminó: ${ev(a.eventos.last())}")
         assertTrue("la venta 1 no es Aprobado: ${ev(a.eventos.last())}", a.eventos.last() is EventoDeCobro.Aprobado)
-        assertEquals("la cajera de la venta 2", listOf("RevisandoConElBanco", "NoSeCobro"), b.eventos.takeLast(2).map(::ev))
+        seReverso("la venta 2", b)
+        seReverso("la venta 4 (Amex)", amex)
         assertTrue("la venta 3 no es Aprobado: ${ev(c.eventos.last())}", c.eventos.last() is EventoDeCobro.Aprobado)
-        // 4 · La cancelación: lo que vio la cajera es lo que dice el sobre de Blumon, y la venta 3 sigue APROBADO.
+        // 5 · La cancelación: lo que vio la cajera es lo que dice el sobre de Blumon, y la venta 3 sigue APROBADO.
         assertTrue("el motor no pidió el preflight", preflight != null)
         val preflightSi = Clasificador.preflightDeCancelacion(preflight!!.respuesta, Ambiente.SANDBOX)
         if (preflightSi != true) {
@@ -398,15 +425,6 @@ class RecorridoSandboxTest {
             assertEquals(visto, eventosC.last())
         }
         assertEquals(EstadoDelIntento.APROBADO, libreta.buscar(c.s.id)?.estado)
-        val vueltaB = reversosB.firstOrNull { it.bytesEscritos > 0 && it.respuesta is Respuesta.Http && it.leidaEsLaDevuelta }
-        assertTrue("ningún POST de reverso escrito con respuesta leída", vueltaB != null)
-        assertTrue("la última vuelta no confirma", Clasificador.reverso(reversosB.last().respuesta, b.esperado) is ClaseDelReverso.Confirmado)
-        // Codex r13 (R13-3): una sola vuelta, y la confirmó un `REVERSADA` con nuestro eco (no un TX_013/TX_014).
-        assertEquals("vueltas del reverso de la venta 2", 1, reversosB.size)
-        assertTrue("la confirmación no vino de un REVERSADA con nuestro eco", reversadaConEco(reversosB.single().respuesta, b.s.id))
-        assertEquals(EstadoDelReverso.CONFIRMADO, fb?.reverso)
-        assertEquals(EstadoDelReversoEnServidor.REVERSED, fb?.estadoEnServidor)
-        assertEquals(listOf("«REVERSADA»"), servidor.reportados.filter { it.first == b.s.id }.map { it.second.descripcion?.let(::estadoOTexto) })
     }
 
     private class Venta(
@@ -415,6 +433,8 @@ class RecorridoSandboxTest {
         val medida: MedidaDeVenta?,
         val esperado: Clasificador.Esperado,
     )
+
+    private class Retenida(val venta: Venta, val fila: IntentoEntity?, val reversos: List<MedidaDeReverso>)
 
     /**
      * Hasta 60 s: la fila sale de ENVIADO y su reverso ya no está en curso; si es un reverso confirmado, también su reporte, que

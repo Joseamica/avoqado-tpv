@@ -16,6 +16,8 @@ import com.jaac.avoqado_tpv.features.authentication.domain.models.RefreshTokenRe
 import com.jaac.avoqado_tpv.features.authentication.domain.models.StaffRole
 import com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import timber.log.Timber
 import javax.inject.Inject
@@ -152,24 +154,7 @@ class AuthRepository @Inject constructor(
                 // Save session to SecureStorage
                 saveSession(authResponse)
 
-                // Refresh TPV settings from backend (Square/Toast pattern)
-                // Settings control payment flow screens (tip, review, receipt options)
-                tpvSettingsRepository.refreshSettings(authResponse.venueId)
-
-                // Cache venue details for receipt/header printing (non-blocking)
-                refrescarDatosDelNegocio(authResponse.venueId)
-
-                // 🔐 Fetch permissions from backend and cache (for permission-based UI)
-                try {
-                    permissionsRepository.getPermissions(forceRefresh = true)
-                    Timber.d("✅ Permissions fetched and cached")
-                } catch (e: Exception) {
-                    Timber.w(e, "⚠️ Failed to fetch permissions - will retry on demand")
-                    // Don't block login on permission fetch failure
-                }
-
-                // NOTE: Modules are now fetched at app startup (SplashScreen) instead of at login
-                // This ensures features are available from the beginning, before login
+                cargarAntesDeInicio(authResponse.venueId, serialNumber)
 
                 // 🛡️ Tag every Crashlytics report (fatal + non-fatal) with the active
                 // session context so Operations can filter "all errors at venue X" or
@@ -230,6 +215,29 @@ class AuthRepository @Inject constructor(
             Timber.w(e, "❌ Login failed")
             Result.Error(ApiException.NetworkError(e))
         }
+    }
+
+    /**
+     * hz:d4e88578:D1: lo que necesita Inicio, pedido a la vez y ya con la sesión nueva guardada; regresa cuando terminó la última. En
+     * fila eran cinco esperas (~20 s con 3 s por respuesta). Cada una atrapa su falla: ni tumba la entrada ni corta a las otras cuatro.
+     */
+    private suspend fun cargarAntesDeInicio(venueId: String, serialNumber: String): Unit = coroutineScope {
+        fun cargar(que: String, pedir: suspend () -> Unit) = launch {
+            try {
+                pedir()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Timber.w(e, "⚠️ Entrada: no se pudo traer $que; se entra sin eso")
+            }
+        }
+        cargar("los ajustes") { tpvSettingsRepository.refreshSettings(venueId) } // propina, reseña y recibo del cobro
+        cargar("los datos del ticket") { refrescarDatosDelNegocio(venueId) }
+        cargar("los permisos") { permissionsRepository.getPermissions(forceRefresh = true) } // los botones que ve esta persona
+        // Salir las borra, y sin ellas la bienvenida sale con otros botones.
+        cargar("las funciones") { modulesRepository.fetchAndCache() }
+        // El servidor sólo manda `angelpayAuth` con la sesión de una persona: la que se pidió al abrir la app no la trae y, sin ella, el
+        // primer cobro de AngelPay falla con «AngelPay requiere autenticación».
+        cargar("la configuración") { terminalConfigRepository.fetchConfig(serialNumber) }
     }
 
     /**

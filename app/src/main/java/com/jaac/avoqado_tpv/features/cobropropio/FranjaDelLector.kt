@@ -122,6 +122,10 @@ private fun FranjaAltaClara() = SobreElCobro(AvisoDelLector.RetiraLaAnterior(Att
 
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
+private fun FranjaAltaConDosTextos() = SobreElCobro(AvisoDelLector.MeteOtraVez(AttemptId.nuevo()), oscuro = false)
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
 private fun FranjaNormalOscura() = SobreElCobro(AvisoDelLector.PideNip(AttemptId.nuevo(), n = 1), oscuro = true)
 
 @Preview(widthDp = 360, heightDp = 640)

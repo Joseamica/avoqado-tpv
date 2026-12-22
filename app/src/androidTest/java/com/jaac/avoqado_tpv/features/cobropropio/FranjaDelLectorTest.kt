@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -66,6 +67,13 @@ class FranjaDelLectorTest {
         franja.assertTopPositionInRootIsEqualTo(0.dp)
         compose.mainClock.advanceTimeBy(2_000)
         franja.assertTopPositionInRootIsEqualTo(48.dp)
+    }
+
+    /** La única alta con dos textos. Cada uno se busca sin juntar: el nodo de la franja trae los dos aunque uno no se vea. */
+    @Test fun la_alta_de_meterla_otra_vez_ensena_sus_dos_textos() {
+        pintar(AvisoDelLector.MeteOtraVez(folio))
+        compose.onNodeWithText("Saca la tarjeta y métela otra vez", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("No se leyó el chip", useUnmergedTree = true).assertIsDisplayed()
     }
 
     private companion object {

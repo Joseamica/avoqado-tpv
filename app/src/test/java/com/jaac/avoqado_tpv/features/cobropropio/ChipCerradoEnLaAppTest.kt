@@ -43,4 +43,10 @@ class ChipCerradoEnLaAppTest {
             llamadas.single().split(',').map { it.trim() }.takeLast(3),
         )
     }
+
+    /** Con otro valor, un archivo en el APK de los negocios tiraría la respuesta de un cobro, y todo lo demás seguiría verde. */
+    @Test fun `la compuerta de QA solo nace de BuildConfig DEBUG`() = assertEquals(
+        listOf("CompuertasDeQa.kt: val depurable: Boolean = BuildConfig.DEBUG", "MotorDelProceso.kt: CompuertasDeQa(contexto.noBackupFilesDir)"),
+        enLaApp(Regex("""val depurable\b[^,)]*""")) + enLaApp(Regex("""(?<!class )\bCompuertasDeQa\([^)]*\)""")),
+    )
 }

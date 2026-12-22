@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.features.giftcards.data.CobroConSaldoRepository
 import com.jaac.avoqado_tpv.features.giftcards.data.ConsultaDeSaldo
 import com.jaac.avoqado_tpv.features.giftcards.data.DesenlaceDeSaldo
 import com.jaac.avoqado_tpv.features.giftcards.data.FalloDeSaldo
+import com.jaac.avoqado_tpv.features.giftcards.data.FolioCerrado
 import com.jaac.avoqado_tpv.features.giftcards.data.PruebaDeSaldo
 import com.jaac.avoqado_tpv.features.giftcards.data.TextosDeSaldo
 import com.jaac.avoqado_tpv.features.onlineorders.data.DespuesDeCobrarFolio
@@ -232,7 +233,11 @@ class SaldoDeRegaloViewModel @Inject constructor(
             is DesenlaceDeSaldo.NoSalio -> {
                 // Full-testing H4: vencido o ya pagado: el texto del mockup, «Cobrar» en gris y no se vuelve a leer el saldo.
                 if (d.motivo != null) {
-                    _ui.update { it.copy(enDuda = false, error = d.texto, consulta = null, folioCerrado = true) }
+                    _ui.update {
+                        val deSalida = d.motivo == FolioCerrado.PAGADO && it.folio?.esDeSalida == true
+                        val texto = if (deSalida) TextosDeSaldo.FOLIO_DE_SALIDA_YA_PAGADO else d.texto
+                        it.copy(enDuda = false, error = texto, consulta = null, folioCerrado = true)
+                    }
                     return
                 }
                 _ui.update { it.copy(enDuda = false, error = d.texto, consulta = null) }

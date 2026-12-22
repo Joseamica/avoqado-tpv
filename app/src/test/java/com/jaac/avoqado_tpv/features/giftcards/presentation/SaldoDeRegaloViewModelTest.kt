@@ -310,4 +310,53 @@ class SaldoDeRegaloViewModelTest {
     }
 
     // endregion
+
+    // region hz:a5bfc2b4:D1 — un folio para la salida de su clase: se prepara solo a su hora
+
+    private val deSalida = apertura.copy(folio = comanda.copy(esDeSalida = true))
+
+    @Test
+    fun `uno de salida que ya cobro otra caja no la manda a Por entregar`() = runTest {
+        // Pagado y esperando su hora no está en «Por entregar»: se dice que ya se pagó y nada más.
+        saldo(35000)
+        coEvery { repo.cobrar(any(), any(), any(), any()) } returns DesenlaceDeSaldo.NoSalio(TextosDeSaldo.FOLIO_YA_PAGADO, FolioCerrado.PAGADO)
+        val vm = SaldoDeRegaloViewModel(repo, despues).also { it.iniciar(deSalida) }
+        vm.teclear(valido)
+
+        vm.cobrar()
+
+        assertThat(vm.ui.value.error).isEqualTo("Este folio ya se pagó. Lo cobró otra caja.")
+        assertThat(vm.ui.value.folioCerrado).isTrue()
+        assertThat(vm.ui.value.puedeCobrar).isFalse()
+    }
+
+    @Test
+    fun `uno de salida que vencio y uno normal ya pagado dicen lo de hoy`() = runTest {
+        saldo(35000)
+        for ((donde, cerrado) in listOf(
+            deSalida to DesenlaceDeSaldo.NoSalio(TextosDeSaldo.FOLIO_VENCIDO, FolioCerrado.VENCIDO),
+            apertura to DesenlaceDeSaldo.NoSalio(TextosDeSaldo.FOLIO_YA_PAGADO, FolioCerrado.PAGADO),
+        )) {
+            coEvery { repo.cobrar(any(), any(), any(), any()) } returns cerrado
+            val vm = SaldoDeRegaloViewModel(repo, despues).also { it.iniciar(donde) }
+            vm.teclear(valido)
+            vm.cobrar()
+            assertThat(vm.ui.value.error).isEqualTo(cerrado.texto)
+            assertThat(vm.ui.value.folioCerrado).isTrue()
+        }
+    }
+
+    @Test
+    fun `uno de salida pagado todo con saldo se confirma con su marca`() = runTest {
+        saldo(35000)
+        coEvery { repo.cobrar(any(), any(), any(), any()) } returns DesenlaceDeSaldo.Cobrado(0, 13400, "HB7T", 21600)
+        val vm = SaldoDeRegaloViewModel(repo, despues).also { it.iniciar(deSalida) }
+        vm.teclear(valido)
+
+        vm.cobrar()
+
+        verify(exactly = 1) { despues.alConfirmarse(match { it.orderId == "cord1" && it.esDeSalida }) }
+    }
+
+    // endregion
 }

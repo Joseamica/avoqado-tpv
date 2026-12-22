@@ -488,6 +488,9 @@ class VigiaDeFolios internal constructor(
     /** orderId → cuándo (reloj) no salió aquí su papel o no se pudo leer. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val descansos = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    /** Si aquí falló un papel hace menos de [DESCANSO_DE_COMANDA_MS]. Por tiempo: el descanso del que sacó otra terminal nadie lo quita. */
+    val hayPapelPendiente: Boolean get() = descansos.values.any { reloj() - it < DESCANSO_DE_COMANDA_MS }
+
     /** Una vuelta a la vez; la lista que llega mientras tanto no se pierde. Nunca bloquea al sondeo (corre en su propio trabajo). */
     private fun imprimirComandas(venueId: String, pagina: PaginaDeFolios) {
         val scope = alcance ?: return

@@ -57,11 +57,11 @@
     <!-- La alarma a la hora exacta, desde Android 13: no se le pregunta a nadie. Google Play la limita a alarmas y calendarios; esta app
          no se publica ahí -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
-    <!-- Quedarse despierta dos minutos, lo que tarda en llegar el pedido y salir el papel -->
+    <!-- Quedarse despierta lo que tarda en llegar el pedido y salir el papel: de dos minutos a media hora (ServicioDeSalida.kt) -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Prender la pantalla apagada: Android 14 pide declararlo -->
     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
-    <!-- Conservar la red esos dos minutos con la terminal en reposo (ServicioDeSalida.kt) -->
+    <!-- Conservar la red ese rato con la terminal en reposo -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <application
@@ -127,8 +127,8 @@
         <receiver
             android:name=".features.onlineorders.data.ReceptorDelDespertador"
             android:exported="false" />
-        <!-- Los dos minutos en que saca las comandas de esa salida. shortService: Android 14 exige un tipo, y éste dura hasta 3 minutos y
-             no pide otro permiso -->
+        <!-- El rato en que saca las comandas de esa salida. shortService: Android 14 exige un tipo y éste no pide otro permiso, pero desde
+             esa versión lo corta a los 3 minutos -->
         <service
             android:name=".features.onlineorders.data.ServicioDeSalida"
             android:exported="false"

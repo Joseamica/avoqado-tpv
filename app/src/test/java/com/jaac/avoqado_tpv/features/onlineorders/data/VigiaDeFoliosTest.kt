@@ -1706,5 +1706,59 @@ class VigiaDeFoliosTest {
         assertThat(elDeLaApp.corriendo).isFalse() // la actividad se fue
     }
 
+    @Test
+    fun hayPapelPendienteMientrasDescansaElQueFallo() = runTest {
+        conImpresora()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.failure(Exception("La impresora no tiene papel"))
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        var comandas = emptyList<ComandaPorImprimir>()
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        conVigia { vigia ->
+            assertThat(vigia.hayPapelPendiente).isFalse()
+            comandas = listOf(ComandaPorImprimir("x", "Wx"))
+            vigia.sondearYa()
+            assertThat(vigia.hayPapelPendiente).isTrue()
+
+            // La saca otra terminal: el SERVIDOR ya no la lista y aquí nadie vuelve a preguntar por ella. Su descanso se acaba solo.
+            comandas = emptyList()
+            hora += 179_999
+            vigia.sondearYa()
+            assertThat(vigia.hayPapelPendiente).isTrue()
+            hora += 1
+            assertThat(vigia.hayPapelPendiente).isFalse()
+        }
+    }
+
+    @Test
+    fun conLaImpresoraArregladaSaleTrasSuDescansoYYaNoHayPapelPendiente() = runTest {
+        conImpresora()
+        var papel = Result.failure<Unit>(Exception("La impresora no tiene papel"))
+        var impresa = false
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers { papel }
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "x") } answers { impresa = true; Result.success(true) }
+        respuesta = {
+            val comandas = if (impresa) emptyList() else listOf(ComandaPorImprimir("x", "Wx"))
+            Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas))
+        }
+        conVigia { vigia ->
+            papel = Result.success(Unit) // le pusieron papel
+
+            // Falló hace menos de 3 minutos: las vueltas de cada 30 s no la intentan.
+            hora += 170_000
+            advanceTimeBy(170_000)
+            assertThat(impresa).isFalse()
+            assertThat(vigia.hayPapelPendiente).isTrue()
+
+            // Cumplidos, sale en la vuelta que sigue.
+            hora += 30_000
+            advanceTimeBy(30_000)
+            verify(exactly = 2) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertThat(impresa).isTrue()
+            assertThat(vigia.hayPapelPendiente).isFalse()
+        }
+    }
+
     // endregion
 }

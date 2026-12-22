@@ -273,8 +273,8 @@ object TextosPorPagar {
     /** hz:a5bfc2b4:D1: los que son para la salida de su clase. */
     const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
     /** hz:a5bfc2b4:D1: el aviso de Android mientras la terminal saca las comandas de una salida (`ServicioDeSalida`). */
-    const val TITULO_IMPRIMIENDO_SALIDA = "Pedidos de la salida"
-    const val IMPRIMIENDO_SALIDA = "Imprimiendo sus comandas."
+    const val TITULO_AVISO_DE_SALIDA = "Pedidos de la salida"
+    const val AVISO_DE_SALIDA = "Al pendiente de sus comandas."
     /** hz:a5bfc2b4:D1: pagado y esperando su hora; el SERVIDOR lo manda a preparar solo. [cuando] null = la hora no se pudo leer. */
     fun saleSola(cuando: String?) = "Pagado · sale sola ${cuando ?: "a su hora"}"
     const val YA_LLEGO = "Ya llegó"

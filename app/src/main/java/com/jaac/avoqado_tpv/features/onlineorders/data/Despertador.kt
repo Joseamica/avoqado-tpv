@@ -72,9 +72,9 @@ class Despertador internal constructor(private val context: Context, private val
 }
 
 /**
- * Sonó la alarma del [Despertador]: arranca los dos minutos de [ServicioDeSalida], que es quien pregunta y prende la pantalla. Si Android
- * no lo deja arrancar, se hace aquí sin él: con bloqueo de pantalla la red dura unos 10 s y las últimas comandas pueden esperar a que
- * alguien la desbloquee. Con la app cerrada del todo Android revive el proceso sólo para avisar aquí, sin vigía que saque el papel: no se
+ * Sonó la alarma del [Despertador]: arranca [ServicioDeSalida], que es quien pregunta y prende la pantalla. Si Android no lo deja
+ * arrancar, se hace aquí sin él y sólo [SALIDA_MS]: con bloqueo de pantalla la red dura unos 10 s y las últimas comandas pueden esperar a
+ * que alguien la desbloquee. Con la app cerrada del todo Android revive el proceso sólo para avisar aquí, sin vigía que saque el papel: no se
  * arranca ni se prende nada, y sale cuando alguien abra la app, como hoy.
  */
 class ReceptorDelDespertador : BroadcastReceiver() {
@@ -92,7 +92,7 @@ class ReceptorDelDespertador : BroadcastReceiver() {
             if (!vigia.corriendo || arrancaElServicio(context)) return
             // Primero pregunta: si la pantalla no se deja prender, el papel sale igual.
             vigia.sondearYa()
-            mantenerDespierta(context)
+            mantenerDespierta(context, SALIDA_MS)
         } catch (e: Exception) {
             Timber.w(e, "⏰ [Folios] La terminal no se pudo despertar para la salida")
         }
@@ -102,10 +102,12 @@ class ReceptorDelDespertador : BroadcastReceiver() {
     private fun arrancaElServicio(context: Context): Boolean = try {
         // La terminal se puede dormir entre que esto termina y que el servicio arranca.
         context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, CANDADO).acquire(LO_QUE_TARDA_MS)
+        // Antes de arrancarlo: un servicio que no puede armar su aviso no llega a primer plano, y Android cierra la app.
+        avisoDeLaSalida(context)
         checkNotNull(context.startForegroundService(Intent(context, ServicioDeSalida::class.java))) // null: lo negó sin tronar
         true
     } catch (e: Exception) {
-        Timber.w(e, "⏰ [Folios] Android no dejó arrancar el servicio de la salida")
+        Timber.w(e, "⏰ [Folios] No se pudo arrancar el servicio de la salida")
         false
     }
 
@@ -114,7 +116,7 @@ class ReceptorDelDespertador : BroadcastReceiver() {
     }
 }
 
-/** Cuánto se queda despierta la terminal en cada salida, por si hay que volver a preguntar. */
+/** Cuánto se queda despierta la terminal en cada salida: lo que tardan en llegar los pedidos y salir sus comandas, con respuesta. */
 internal const val SALIDA_MS = 2 * 60_000L
 
 private const val CANDADO = "avoqado:salida"
@@ -122,18 +124,20 @@ private const val CANDADO = "avoqado:salida"
 internal fun vigiaDe(contexto: Context): VigiaDeFolios =
     EntryPointAccessors.fromApplication(contexto.applicationContext, ReceptorDelDespertador.Entrada::class.java).vigia()
 
-/** Prende la pantalla [SALIDA_MS] o, si no se puede, deja despierta al menos la CPU. Se suelta sola; null = ninguna de las dos se dejó. */
+/**
+ * Prende la pantalla y deja despierta la CPU, [ms] cada una; el candado que no se deja no viene en la lista. Los dos: si alguien apaga la
+ * pantalla con el botón, el de ella ya no detiene a la CPU y las comandas que faltan se quedan a medias.
+ */
 @Suppress("DEPRECATION") // La alternativa (FLAG_KEEP_SCREEN_ON) la pide una pantalla de la app ya a la vista, y aquí está apagada.
-internal fun mantenerDespierta(contexto: Context): PowerManager.WakeLock? {
-    for (tipo in listOf(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, PowerManager.PARTIAL_WAKE_LOCK)) {
+internal fun mantenerDespierta(contexto: Context, ms: Long): List<PowerManager.WakeLock> =
+    listOf(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, PowerManager.PARTIAL_WAKE_LOCK).mapNotNull { tipo ->
         try {
-            return contexto.getSystemService(PowerManager::class.java).newWakeLock(tipo, CANDADO).apply { acquire(SALIDA_MS) }
+            contexto.getSystemService(PowerManager::class.java).newWakeLock(tipo, CANDADO).apply { acquire(ms) }
         } catch (e: Exception) {
             Timber.w(e, "⏰ [Folios] No se pudo mantener despierta la terminal (candado %d)", tipo)
+            null
         }
     }
-    return null
-}
 
 /** Abre la app igual que su ícono: si ya estaba abierta, `MainActivity` regresa a la que hay en vez de apilar otra. */
 internal fun abreLaApp(contexto: Context): PendingIntent = PendingIntent.getActivity(

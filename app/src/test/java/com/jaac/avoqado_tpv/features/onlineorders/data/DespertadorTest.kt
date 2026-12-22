@@ -36,6 +36,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowContextWrapper
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
@@ -53,7 +54,10 @@ class DespertadorTest {
     class AppConVigia : Application(), GeneratedComponentManager<Any> {
         /** Lo que el vigía sabe de su última pregunta. */
         val sabe = MutableStateFlow(EstadoDeFolios())
-        val elVigia = mockk<VigiaDeFolios>(relaxed = true) { every { estado } returns sabe }
+        val elVigia = mockk<VigiaDeFolios>(relaxed = true) {
+            every { estado } returns sabe
+            every { corriendo } returns true
+        }
 
         override fun generatedComponent(): Any = object : GeneratedComponent, ReceptorDelDespertador.Entrada {
             override fun vigia() = elVigia
@@ -209,22 +213,24 @@ class DespertadorTest {
         quedoLaDeReloj(840_000)
     }
 
-    /** El de Robolectric, que además apunta qué le piden y puede negarlo. */
+    /** El de Robolectric, que además apunta qué candados le piden y cuáles dio, y puede negarlos. */
     @Implements(PowerManager::class)
     class EnergiaQueApunta : ShadowPowerManager() {
         val pedidos = mutableListOf<Int>()
+        val tomados = mutableListOf<PowerManager.WakeLock>()
         var niega: (Int) -> Boolean = { false }
 
         @Implementation
         override fun newWakeLock(flags: Int, tag: String): PowerManager.WakeLock {
             pedidos += flags
             if (niega(flags)) throw SecurityException("no se deja")
-            return super.newWakeLock(flags, tag)
+            return super.newWakeLock(flags, tag).also { tomados += it }
         }
     }
 
     private val energia = Shadow.extract<EnergiaQueApunta>(app.getSystemService(PowerManager::class.java))
     private val pantalla = PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP
+    private val cpu = PowerManager.PARTIAL_WAKE_LOCK
 
     /** Lo que el receptor le pidió arrancar a Android, y lo que Android contesta: null o tronar es que no lo dejó. */
     private val arranques = mutableListOf<Intent>()
@@ -246,31 +252,31 @@ class DespertadorTest {
 
     private fun preguntas(cuantas: Int) = verify(exactly = cuantas) { app.elVigia.sondearYa() }
 
+    /** El respaldo del receptor: los dos últimos candados, la pantalla y la CPU. */
     private fun seQuedaDespiertaDosMinutosNoMas() {
-        val candado = ShadowPowerManager.getLatestWakeLock()
-        assertThat(candado.isHeld).isTrue()
+        val candados = energia.tomados.takeLast(2)
         pasan(119.0)
-        assertThat(candado.isHeld).isTrue()
+        assertThat(candados.map { it.isHeld }).containsExactly(true, true)
         pasan(2.0)
-        assertThat(candado.isHeld).isFalse()
+        assertThat(candados.map { it.isHeld }).containsExactly(false, false)
     }
 
     @Test
     fun `al sonar arranca el servicio, con la CPU despierta mientras llega`() {
         contesta = {
-            assertThat(energia.pedidos).containsExactly(PowerManager.PARTIAL_WAKE_LOCK)
-            assertThat(ShadowPowerManager.getLatestWakeLock().isHeld).isTrue()
+            assertThat(energia.pedidos).containsExactly(cpu)
+            assertThat(energia.tomados.single().isHeld).isTrue()
             ComponentName(app, ServicioDeSalida::class.java)
         }
 
         suena()
 
         assertThat(arranques.single().component).isEqualTo(ComponentName(app, ServicioDeSalida::class.java))
-        // Preguntar y prender la pantalla le toca al servicio, ya en primer plano.
+        // Preguntar y quedarse despierta le toca al servicio, ya en primer plano.
         preguntas(0)
-        assertThat(energia.pedidos).containsExactly(PowerManager.PARTIAL_WAKE_LOCK)
+        assertThat(energia.pedidos).containsExactly(cpu)
         pasan(11.0)
-        assertThat(ShadowPowerManager.getLatestWakeLock().isHeld).isFalse()
+        assertThat(energia.tomados.single().isHeld).isFalse()
     }
 
     @Test
@@ -278,14 +284,28 @@ class DespertadorTest {
         for (niega in listOf<() -> ComponentName?>({ throw IllegalStateException("desde el fondo no") }, { null })) {
             contesta = niega
             energia.pedidos.clear()
+            energia.tomados.clear()
             clearMocks(app.elVigia, answers = false)
 
             suena()
 
             preguntas(1)
-            assertThat(energia.pedidos).containsExactly(PowerManager.PARTIAL_WAKE_LOCK, pantalla).inOrder()
+            assertThat(energia.pedidos).containsExactly(cpu, pantalla, cpu).inOrder()
             seQuedaDespiertaDosMinutosNoMas()
         }
+    }
+
+    @Test
+    fun `si el aviso no se puede armar no arranca el servicio, pregunta y prende la pantalla dos minutos`() {
+        // Arrancado sin aviso, nunca llamaría a startForeground y Android cerraría la app.
+        shadowOf(app).removeSystemService(Context.NOTIFICATION_SERVICE)
+
+        suena()
+
+        assertThat(arranques).isEmpty()
+        preguntas(1)
+        assertThat(energia.pedidos).containsExactly(cpu, pantalla, cpu).inOrder()
+        seQuedaDespiertaDosMinutosNoMas()
     }
 
     @Test
@@ -302,64 +322,99 @@ class DespertadorTest {
 
     private fun arranca(vez: Int = 1): Int = servicio.onStartCommand(Intent(), 0, vez)
 
-    private fun seQuitoSolo(vez: Int) {
+    private fun sinRespuesta(si: Boolean) {
+        app.sabe.value = EstadoDeFolios(sinConexion = si)
+    }
+
+    /** Si aquí falló un papel y espera su siguiente intento. */
+    private fun papelPendiente(si: Boolean) = every { app.elVigia.hayPapelPendiente } returns si
+
+    private fun sigueConLaPantallaYLaCpu() {
+        assertThat(shadowOf(servicio).isStoppedBySelf).isFalse()
+        assertThat(energia.tomados.takeLast(2).map { it.isHeld }).containsExactly(true, true)
+    }
+
+    /** Dura [segundos] más, ni uno menos, con los candados que tomó al arrancar; al quitarse los suelta. */
+    private fun seQuitaEn(segundos: Double, vez: Int = 1) {
+        pasan(segundos - 1)
+        sigueConLaPantallaYLaCpu()
+        pasan(1.0)
         assertThat(shadowOf(servicio).isStoppedBySelf).isTrue()
         assertThat(shadowOf(servicio).stopSelfId).isEqualTo(vez)
+        // Una sola vez por arranque: volver a tomar el de la pantalla la prendería después de que alguien la apagó con el botón.
+        assertThat(energia.tomados.map { shadowOf(it).timesHeld }).isEqualTo(List(2 * vez) { 1 })
+        controlDelServicio.destroy()
+        assertThat(energia.tomados.none { it.isHeld }).isTrue()
     }
 
     @Test
-    fun `entra en primer plano, prende la pantalla y entonces pregunta, una vez`() {
+    fun `entra en primer plano, se queda despierta y entonces pregunta, una vez`() {
         val orden = mutableListOf<String>()
         fun anota(que: String) {
             orden += if (shadowOf(servicio).lastForegroundNotification == null) "$que sin primer plano" else que
         }
-        energia.niega = { anota("pantalla"); false }
+        energia.niega = { anota(if (it == pantalla) "pantalla" else "CPU"); false }
         every { app.elVigia.sondearYa() } answers { anota("pregunta") }
 
         assertThat(arranca()).isEqualTo(Service.START_NOT_STICKY)
 
-        assertThat(orden).containsExactly("pantalla", "pregunta").inOrder()
-        assertThat(energia.pedidos).containsExactly(pantalla)
-        seQuedaDespiertaDosMinutosNoMas()
+        assertThat(orden).containsExactly("pantalla", "CPU", "pregunta").inOrder()
+        assertThat(energia.pedidos).containsExactly(pantalla, cpu).inOrder()
     }
 
-    @Test
-    fun `si no se puede poner en primer plano pregunta y prende la pantalla igual`() {
-        shadowOf(app).removeSystemService(Context.NOTIFICATION_SERVICE)
+    /** Un Android que recibe el `startForeground` del servicio y lo niega. */
+    @Implements(Service::class)
+    class PrimerPlanoNegado : ShadowContextWrapper() {
+        var negados = 0
 
+        @Implementation
+        fun startForeground(id: Int, aviso: Notification) {
+            negados++
+            throw IllegalStateException("desde el fondo no")
+        }
+    }
+
+    private fun niegaElPrimerPlano() = assertThat(Shadow.extract<PrimerPlanoNegado>(servicio).negados).isEqualTo(1)
+
+    @Test
+    @Config(shadows = [PrimerPlanoNegado::class])
+    fun `si no se puede poner en primer plano pregunta y se queda despierta igual`() {
         arranca()
 
-        assertThat(shadowOf(servicio).lastForegroundNotification).isNull()
+        niegaElPrimerPlano()
         preguntas(1)
-        assertThat(energia.pedidos).containsExactly(pantalla)
+        assertThat(energia.tomados.map { it.isHeld }).containsExactly(true, true)
     }
 
     @Test
+    @Config(shadows = [PrimerPlanoNegado::class])
     fun `si no se deja nada, el receptor y el servicio preguntan igual y no truenan`() {
-        shadowOf(app).removeSystemService(Context.NOTIFICATION_SERVICE)
         energia.niega = { true }
 
         suena()
         preguntas(1)
 
         arranca()
+        niegaElPrimerPlano()
         preguntas(2)
     }
 
     @Test
-    fun `si la pantalla no se deja prender se queda despierta la CPU, con el mismo tope`() {
-        energia.niega = { it == pantalla }
+    fun `si un candado no se deja, toma el otro`() {
+        for ((vez, negado) in listOf(pantalla, cpu).withIndex()) {
+            energia.niega = { it == negado }
 
-        arranca()
+            arranca(vez + 1)
 
-        preguntas(1)
-        assertThat(energia.pedidos).containsExactly(pantalla, PowerManager.PARTIAL_WAKE_LOCK).inOrder()
-        seQuedaDespiertaDosMinutosNoMas()
+            preguntas(vez + 1)
+            assertThat(energia.tomados).hasSize(vez + 1)
+            assertThat(energia.tomados.last().isHeld).isTrue()
+        }
     }
 
     @Test
     fun `sin respuesta vuelve a preguntar a los 5 s, y con respuesta ya no`() {
-        app.sabe.value = EstadoDeFolios(sinConexion = true)
+        sinRespuesta(true)
         arranca()
 
         pasan(4.9)
@@ -369,60 +424,144 @@ class DespertadorTest {
         pasan(5.0)
         preguntas(3)
 
-        app.sabe.value = EstadoDeFolios()
+        sinRespuesta(false)
         pasan(30.0)
         preguntas(3)
 
         // Se volvió a caer a media impresión.
-        app.sabe.value = EstadoDeFolios(sinConexion = true)
+        sinRespuesta(true)
         pasan(5.0)
         preguntas(4)
     }
 
     @Test
-    fun `a los dos minutos se quita solo`() {
+    fun `con respuesta y sin papeles pendientes se quita a los dos minutos`() {
         arranca()
 
-        pasan(119.0)
-        assertThat(shadowOf(servicio).isStoppedBySelf).isFalse()
-        pasan(1.0)
-        seQuitoSolo(vez = 1)
+        seQuitaEn(120.0)
     }
 
     @Test
-    fun `al quitarse suelta la pantalla y deja de preguntar`() {
-        app.sabe.value = EstadoDeFolios(sinConexion = true)
+    fun `sin respuesta sigue vivo, y se quita dos minutos después de que vuelve`() {
+        sinRespuesta(true)
         arranca()
-        val candado = ShadowPowerManager.getLatestWakeLock()
+        pasan(121.0)
+        sigueConLaPantallaYLaCpu()
+
+        pasan(479.0) // vuelve en el minuto 10
+        sinRespuesta(false)
+
+        seQuitaEn(120.0)
+    }
+
+    @Test
+    fun `si la respuesta vuelve casi a los dos minutos, las comandas tienen otros dos completos`() {
+        sinRespuesta(true)
+        arranca()
+        pasan(115.0)
+        sinRespuesta(false)
+
+        seQuitaEn(120.0)
+    }
+
+    @Test
+    fun `si la respuesta no vuelve nunca se rinde a la media hora`() {
+        sinRespuesta(true)
+        arranca()
+
+        seQuitaEn(1_800.0)
+    }
+
+    @Test
+    fun `si falla un papel sigue vivo, y se quita dos minutos después de que ya no descansa ninguno`() {
+        arranca()
+        pasan(3.0)
+        papelPendiente(true)
+        pasan(118.0)
+        // Con la pantalla prendida: ahí dice que no salió.
+        sigueConLaPantallaYLaCpu()
+
+        pasan(59.0) // a los 3 minutos
+        papelPendiente(false)
+
+        seQuitaEn(120.0)
+        // Al papel lo vuelve a intentar el vigía en su vuelta: preguntar cada 5 s no lo adelanta.
+        preguntas(1)
+    }
+
+    @Test
+    fun `si el papel no se arregla nunca se rinde a la media hora`() {
+        papelPendiente(true)
+        arranca()
+
+        seQuitaEn(1_800.0)
+        preguntas(1)
+    }
+
+    @Test
+    fun `si cierran la app ya nadie pregunta ni imprime, y se quita a los dos minutos`() {
+        sinRespuesta(true)
+        papelPendiente(true)
+        arranca()
+        // El vigía se va con la pantalla, y lo último que supo se queda.
+        every { app.elVigia.corriendo } returns false
+
+        seQuitaEn(120.0)
+    }
+
+    @Test
+    fun `al quitarse suelta los candados y deja de preguntar`() {
+        sinRespuesta(true)
+        arranca()
 
         controlDelServicio.destroy()
 
-        assertThat(candado.isHeld).isFalse()
+        assertThat(energia.tomados.map { it.isHeld }).containsExactly(false, false)
         pasan(30.0)
         preguntas(1)
     }
 
     @Test
-    fun `otra salida mientras dura lo alarga, no lo duplica`() {
-        app.sabe.value = EstadoDeFolios(sinConexion = true)
+    fun `otra salida mientras dura no lo duplica`() {
         arranca(vez = 1)
-        val primero = ShadowPowerManager.getLatestWakeLock()
+        val primeros = energia.tomados.toList()
+        val primerAviso = shadowOf(servicio).lastForegroundNotification
         pasan(110.0)
         clearMocks(app.elVigia, answers = false)
-        // La pantalla de la primera se suelta cuando ya está tomada la otra: al revés, parpadea.
-        energia.niega = { assertThat(primero.isHeld).isTrue(); false }
+        sinRespuesta(true)
+        // Los de la primera se sueltan cuando ya están tomados los otros: al revés, la pantalla parpadea.
+        energia.niega = { assertThat(primeros.map { it.isHeld }).containsExactly(true, true); false }
 
         arranca(vez = 2)
 
-        assertThat(primero.isHeld).isFalse()
+        // Otra vez en primer plano: así Android 14 vuelve a contar sus 3 minutos, y si la primera vez no se dejó, sin esto cerraría la app.
+        assertThat(primerAviso).isNotNull()
+        assertThat(shadowOf(servicio).lastForegroundNotification).isNotSameInstanceAs(primerAviso)
+        assertThat(primeros.map { it.isHeld }).containsExactly(false, false)
         // Pregunta al empezar y sigue UN solo bucle: a los 5 y a los 10 s.
         pasan(10.5)
         preguntas(3)
-        pasan(108.5)
-        assertThat(shadowOf(servicio).isStoppedBySelf).isFalse()
-        assertThat(ShadowPowerManager.getLatestWakeLock().isHeld).isTrue()
-        pasan(1.0)
-        seQuitoSolo(vez = 2)
+    }
+
+    @Test
+    fun `otra salida mientras dura tiene sus dos minutos completos`() {
+        arranca(vez = 1)
+        pasan(110.0)
+
+        arranca(vez = 2)
+
+        seQuitaEn(120.0, vez = 2)
+    }
+
+    @Test
+    fun `otra salida a la mitad empieza de nuevo, también la media hora`() {
+        sinRespuesta(true)
+        arranca(vez = 1)
+        pasan(1_200.0)
+
+        arranca(vez = 2)
+
+        seQuitaEn(1_800.0, vez = 2)
     }
 
     @Test
@@ -443,7 +582,7 @@ class DespertadorTest {
 
         val aviso = shadowOf(servicio).lastForegroundNotification
         assertThat(aviso.extras.getCharSequence(Notification.EXTRA_TITLE)).isEqualTo("Pedidos de la salida")
-        assertThat(aviso.extras.getCharSequence(Notification.EXTRA_TEXT)).isEqualTo("Imprimiendo sus comandas.")
+        assertThat(aviso.extras.getCharSequence(Notification.EXTRA_TEXT)).isEqualTo("Al pendiente de sus comandas.")
         assertThat(aviso.smallIcon).isNotNull()
         abreLaAppComoSuIcono(aviso.contentIntent)
         val canal = app.getSystemService(NotificationManager::class.java).getNotificationChannel(aviso.channelId)

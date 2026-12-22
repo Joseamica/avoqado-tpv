@@ -335,6 +335,7 @@ internal object Clasificador {
             return if (exito) DesenlaceDeVenta.Aprobada(folio!!, autorizacion!!) else DesenlaceDeVenta.NoSe
         }
         rechazo(http, s, confiable, NEGATIVAS_DE_VENTA)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8
+        if (confiable && esElTope(http, s, esperado, catalogo)) return DesenlaceDeVenta.Rechazada(TOPE, leyenda(catalogo, TOPE)) // 8 (D2)
         return DesenlaceDeVenta.NoSe // 9
     }
 
@@ -418,6 +419,53 @@ internal object Clasificador {
         if (s.status != false || !(es2xx(http.codigo) || http.codigo in NEGOCIO_4XX) || !confiable || !errorPuro(s)) return null
         val c = s.codigoDeError ?: return null
         return c.takeIf { it in negativas && s.codigos.all { otro -> otro in negativas } }
+    }
+
+    /**
+     * hz:4583764e:D2 · hz:2de177a6:D2: el tope de la caja («excede el monto permitido»). Lo rechaza Blumon mismo: en su portal sale
+     * sin autorización y sin respuesta del banco. Los otros topes (`TX_002`, `TX_003`, `TX_015`) siguen en duda hasta medirlos.
+     */
+    private const val TOPE = "TX_001"
+
+    /**
+     * Una «Rechazada» no manda reverso, así que el tope sólo lo es con el sobre EXACTO que manda producción (founder «c», 14-dic;
+     * medido en la PAX el 21-dic: `docs/audit/2026-12-14-tope-de-blumon/diagtope-2026-12-21-1320.txt`): HTTP 200 y esta tabla, ni una
+     * ruta de más, ni una de menos, ni un valor con otra forma. `batch` es el eco de ESTE intento. Cualquier otra cosa: duda, con
+     * su reverso. Los nombres son los del SDK de Blumon para un cobro fallido (`MomentumFailureDTO`, `BinInformationDTO`).
+     */
+    private fun esElTope(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): Boolean {
+        if (http.codigo != 200 || s.codigoDeError != TOPE) return false
+        fun texto(forma: String): (Escalar) -> Boolean = { it is Escalar.Texto && Regex(forma).matches(it.v) }
+        fun igual(v: String?): (Escalar) -> Boolean = { it is Escalar.Texto && it.v == v }
+        val no: (Escalar) -> Boolean = { it is Escalar.Booleano && !it.v }
+        val objeto: (Escalar) -> Boolean = { it == Escalar.Compuesto }
+        // El banco y su producto son descriptivos: un texto con letras, que no sea la palabra de un éxito ni un código de Blumon.
+        val nombre: (Escalar) -> Boolean = {
+            it is Escalar.Texto && it.v.any(Char::isLetter) &&
+                it.v.trim().uppercase().let { n -> n !in setOf("APROBADA", "REVERSADA", "CANCELADA") && !catalogo.contiene(n) }
+        }
+        return http.apariciones()?.esExactamente(
+            mapOf(
+                listOf("status") to no,
+                listOf("requestId") to texto("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"),
+                listOf("id") to texto("[1-9][0-9]{7,9}"),
+                listOf("date") to texto("[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+                listOf("time") to texto("[0-9]{2}:[0-9]{2}:[0-9]{2}"),
+                listOf("error") to objeto,
+                listOf("error", "httpStatusCode") to { it is Escalar.Numero && it.crudo == "400" },
+                listOf("error", "code") to igual(TOPE),
+                listOf("error", "description") to igual(catalogo.leyenda(TOPE)),
+                listOf("error", "membership") to texto("[0-9]{7,10}"), // 7 en Visa y Mastercard, 10 en American Express
+                listOf("error", "binInformation") to objeto,
+                listOf("error", "binInformation", "bin") to texto("[0-9]{6}"),
+                listOf("error", "binInformation", "bank") to nombre,
+                listOf("error", "binInformation", "product") to nombre,
+                listOf("error", "binInformation", "type") to nombre,
+                listOf("error", "binInformation", "brand") to nombre,
+                listOf("error", "batch") to igual(e.reference.valor),
+                listOf("error", "simulation") to no,
+            ),
+        ) == true
     }
 
     private fun leyenda(catalogo: CatalogoDeRechazos, codigo: String) = catalogo.leyenda(codigo) ?: LEYENDA_GENERICA

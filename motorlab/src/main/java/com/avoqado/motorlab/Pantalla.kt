@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
 import java.util.Locale
 
-/** Cuándo se pinta: en cada cambio del carril o de los folios, y en cada latido. La cabeza lee la red AL PINTAR (T5 de L-d2). */
+/**
+ * Cuándo se pinta: en cada cambio del carril o de los folios, y en cada latido. La red de la cabeza sólo se ve al repintar
+ * (T5 de L-d2).
+ */
 internal fun momentosDePintar(situacion: Flow<*>, folios: Flow<*>, latido: Flow<Unit>): Flow<Unit> =
     merge(combine(situacion, folios) { _, _ -> }, latido)
 

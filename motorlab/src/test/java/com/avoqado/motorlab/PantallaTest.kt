@@ -23,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** Bloque 4-L · L-d1: los textos, sin traducir y sin datos de la tarjeta ni de la identidad. */
 class PantallaTest {
@@ -184,5 +185,16 @@ class PantallaTest {
     @Test fun `cada latido repinta aunque el carril no publique`() = runBlocking {
         val veces = momentosDePintar(flowOf(Situacion()), flowOf("Libreta: sin leer"), flowOf(Unit, Unit)).toList()
         assertEquals(3, veces.size) // una por el carril y una por cada latido
+    }
+
+    /** La cabeza se pinta en el hilo de la pantalla: si Android dejara de contestar por la red, no se vería el lector colgado. */
+    @Test fun `la cabeza no le pregunta la red a Android`() {
+        val fuente = File("src/main/java/com/avoqado/motorlab/AppDelLaboratorio.kt").readText()
+        val cuerpo = fuente.substringAfter("fun cabecera()").substringBefore("\n}")
+        assertTrue(cuerpo, "textoDelLector(" in cuerpo) // se recortó el cuerpo de verdad
+        assertFalse(cuerpo, "hayRed()" in cuerpo)
+        // Y alguien sí la pregunta: sin el bucle de `onCreate`, la cabeza diría «sin leer» para siempre.
+        val arranque = fuente.substringAfter("override fun onCreate()").substringBefore("\n    }")
+        assertTrue(arranque, "preguntar()" in arranque)
     }
 }

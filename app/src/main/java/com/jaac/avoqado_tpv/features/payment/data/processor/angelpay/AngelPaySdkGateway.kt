@@ -69,6 +69,10 @@ class AngelPaySdkGateway() {
                     .getDeviceEngine(checkNotNull(receiptContext) { "Impresora no inicializada" }).printer
                 checkPrinterResult(printer.status)
                 checkPrinterResult(printer.initPrinter())
+                // initPrinter() deja la letra de fábrica y LEVEL_1 (tenue). Lo mismo que pone AngelPaySDK.printTicket en la copia.
+                printer.setTypeface(android.graphics.Typeface.DEFAULT)
+                printer.setLetterSpacing(2)
+                printer.setGray(com.nexgo.oaf.apiv3.device.printer.GrayLevelEnum.LEVEL_2)
                 for (row in rows) row(printer)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!sigueVigente()) return@withContext Result.failure(ImpresionNoEmpezada())

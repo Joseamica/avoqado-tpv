@@ -6,6 +6,7 @@ import com.avoqado.cobropropio.dominio.CierreDelLector.NO_SE_ABRIO
 import com.avoqado.cobropropio.dominio.CierreDelLector.SIN_ACREDITAR
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
+import com.avoqado.cobropropio.dominio.EventoDeCobro.PideTarjeta
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
@@ -14,6 +15,7 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
@@ -21,8 +23,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +41,8 @@ import java.util.UUID
 /**
  * Task 13 (DP5, invariante 11): el lector le contesta al motor POR FOLIO. `leer` trae el cierre de su folio; si `leer` no regresó
  * (se colgó y lo cortó el reloj de lectura, o lanzó), el cierre es el que da `soltar(folio)`. El motor lo guarda en la fila de ESE
- * folio (`lectorCierre`); un folio que ni reservó (sin llaves en el paso 2) queda `NO_SE_ABRIO`. Reloj virtual, la libreta real.
+ * folio (`lectorCierre`); un folio que reservó y no llegó a leer (sin llaves en el paso 2) queda con lo que dijo su `soltar`. Reloj
+ * virtual, la libreta real.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [28])
@@ -159,14 +164,57 @@ class LectorPorFolioTest {
         }
     }
 
-    @Test fun `SIN_LLAVES antes de reservar deja NO_SE_ABRIO`() = prueba {
-        blumon.sinSesion = true
+    /** La ranura se mira al reservar: lo que entre mientras la terminal se conecta ya es de esta venta. La tarjeta se pide con la sesión. */
+    @Test fun `el lector se reserva antes de pedir la sesion`() = prueba {
         val s = solicitud()
-        assertEquals(NoSalioAlBanco(MotivoNoSalio.SIN_LLAVES, null), cobrar(s).last())
-        assertTrue("no reservó", lector.reservados.isEmpty())
-        val f = requireNotNull(libreta.buscar(s.id))
-        assertEquals(EstadoDelIntento.NO_SALIO, f.estado)
-        assertEquals(NO_SE_ABRIO, f.lectorCierre)
+        val pasos = mutableListOf<String>()
+        fun paso(p: String) = pasos.add(p + if (PideTarjeta in motor.intentos.getValue(s.id).historia.value) " con la tarjeta pedida" else "")
+        lector.alReservar = { paso("reservar") }
+        blumon.alIniciarSesion = { paso("sesion") }
+        val leer = lector.lectura
+        lector.lectura = { paso("leer"); leer(it) }
+        assertTrue(cobrar(s).last() is Aprobado)
+        assertEquals(listOf("reservar", "sesion", "leer con la tarjeta pedida"), pasos)
+    }
+
+    /** Dos cortes: el que cancela la espera, y el que cae cuando la sesión ya viene de regreso. Al siguiente se le reserva sólo si A ya se soltó. */
+    @Test fun `un corte mientras espera la sesion suelta el lector`() {
+        for (laSesionLlega in listOf(false, true)) prueba {
+            lector.alReservar = { lector.soltados.containsAll(lector.reservados.dropLast(1)) }
+            val a = solicitud()
+            val sigue = CompletableDeferred<Unit>()
+            blumon.alIniciarSesion = {
+                if (blumon.inits == 1) { if (laSesionLlega) withContext(NonCancellable) { sigue.await() } else sigue.await() }
+            }
+            val enCurso = prueba.async { cobrar(a) }
+            prueba.runCurrent()
+            assertEquals("ya reservó", listOf(a.id), lector.reservados)
+            assertEquals(ResultadoDelCorte.CORTADO, motor.cortar(a))
+            sigue.complete(Unit)
+            val eventos = enCurso.await()
+            assertEquals(NoSalioAlBanco(MotivoNoSalio.INTERRUMPIDO, null), eventos.last())
+            assertFalse("$eventos", PideTarjeta in eventos)
+            motor.ocupacion.first { it == Ocupacion.LIBRE }
+            assertEquals(MotivoNoSalio.INTERRUMPIDO, libreta.buscar(a.id)?.motivoNoSalio)
+            assertEquals("nunca leyó", 0, lector.lecturas)
+            assertTrue(cobrar(solicitud()).last() is Aprobado)
+        }
+    }
+
+    /** El cierre lo contesta `soltar`: en la segunda vuelta dice otra cosa, y la fila la repite. */
+    @Test fun `SIN_LLAVES con el lector ya reservado lo suelta y guarda su cierre`() {
+        for (cierre in listOf(NO_SE_ABRIO, SIN_ACREDITAR)) prueba {
+            blumon.sinSesion = true
+            lector.alSoltar = { cierre }
+            val s = solicitud()
+            assertEquals(NoSalioAlBanco(MotivoNoSalio.SIN_LLAVES, null), cobrar(s).last())
+            assertEquals(listOf(s.id), lector.reservados)
+            assertTrue("lo soltó", s.id in lector.soltados)
+            assertEquals(0, lector.lecturas)
+            val f = requireNotNull(libreta.buscar(s.id))
+            assertEquals(EstadoDelIntento.NO_SALIO, f.estado)
+            assertEquals(cierre, f.lectorCierre)
+        }
     }
 
     @Test fun `una lectura cerrada sin acreditar guarda SIN_ACREDITAR y el siguiente folio espera su cerrarPendiente`() = prueba {

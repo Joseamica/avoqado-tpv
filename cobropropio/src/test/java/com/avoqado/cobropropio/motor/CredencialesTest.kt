@@ -187,7 +187,7 @@ class CredencialesTest {
         bitacora.clear()
         assertEquals(APROBADO, terminal(solicitud()).javaClass)
         assertEquals(1, blumon.renovaciones)
-        assertEquals(listOf("SESION", "RESERVAR"), bitacora.take(2)) // se renueva ANTES de reservar el lector
+        assertEquals(listOf("RESERVAR", "SESION"), bitacora.take(2)) // P7 bis: con el lector ya apartado
         assertEquals("token-1", blumon.tokensDeVenta.last())
     }
 
@@ -201,7 +201,7 @@ class CredencialesTest {
         assertEquals(NoSalioAlBanco(MotivoNoSalio.SIN_LLAVES, null), terminal(s))
         assertEquals(lecturas, lector.lecturas)
         assertEquals(CierreDelLector.NO_SE_ABRIO, fila(s).lectorCierre)
-        assertFalse("ni reservó el lector: $bitacora", "RESERVAR" in bitacora) // revisión final D3 (Task 14 m2)
+        assertEquals(listOf("RESERVAR", "SESION"), bitacora) // P7 bis: apartó el lector y ahí acabó
         assertEquals(1, blumon.tokensDeVenta.size)
     }
 
@@ -213,7 +213,7 @@ class CredencialesTest {
         bitacora.clear()
         assertEquals(NoSalioAlBanco(MotivoNoSalio.SIN_LLAVES, null), terminal(s))
         assertEquals(CierreDelLector.NO_SE_ABRIO, fila(s).lectorCierre)
-        assertFalse("ni reservó el lector: $bitacora", "RESERVAR" in bitacora) // revisión final D3 (Task 14 m3)
+        assertEquals(listOf("RESERVAR", "SESION"), bitacora) // P7 bis: apartó el lector y ahí acabó
         assertEquals(1, lector.lecturas)
         assertEquals(1, blumon.tokensDeVenta.size) // sólo la primera venta salió
     }

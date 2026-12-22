@@ -1207,7 +1207,8 @@ class PaymentViewModelTest {
     }
 
     @Test
-    fun `D1 cobro del POS con el servidor callado - no ofrece efectivo en el texto ni contesta mientras se pueda reintentar`() = runTest {
+    fun `D1 cobro del POS con el servidor callado - contesta no se cobró y aqui ya no se reintenta`() = runTest {
+        // Medido en la PAX (22-dic): mientras tanto el servidor suelta la solicitud y la tablet puede cobrar otra vez.
         servidorCallado()
         val viewModel = createViewModel()
         viewModel.submitAmountDirectToMerchant("100.00")
@@ -1215,10 +1216,15 @@ class PaymentViewModelTest {
         viewModel.startPayment("100.00")
         testDispatcher.scheduler.runCurrent()
 
-        assertServidorCallado(viewModel.state.value)
-        assertThat((viewModel.state.value as PaymentState.Error).message).doesNotContain("efectivo")
-        verify(exactly = 0) {
-            mockSocketManager.emitTerminalPaymentResult(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        val error = viewModel.state.value as PaymentState.Error
+        assertThat(error.message).isEqualTo(CobroRemotoDelPos.textoServidorCallado("SOCKET"))
+        assertThat(error.canRetry).isFalse()
+        assertThat(error.showOpenShiftButton).isFalse()
+        verify(exactly = 1) {
+            mockSocketManager.emitTerminalPaymentResult(
+                requestId = "req-d1", status = "failed", paymentId = any(), transactionId = any(), cardDetails = any(),
+                errorMessage = error.message, outcomeEvidence = "PRE_AUTHORIZATION", receiptUrl = any(), receiptAccessKey = any(),
+            )
         }
 
         viewModel.viewModelScope.cancel()

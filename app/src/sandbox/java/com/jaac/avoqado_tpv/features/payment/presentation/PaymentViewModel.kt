@@ -3897,7 +3897,7 @@ class PaymentViewModel @Inject constructor(
                 _state.value = PaymentState.Error(
                     message = CobroRemotoDelPos.textoServidorCallado(_paymentSource),
                     context = createPaymentContext(),
-                    canRetry = true,
+                    canRetry = !CobroRemotoDelPos.esCobroDelPos(_paymentSource),
                     showCashFallback = true,
                 )
                 return@launch

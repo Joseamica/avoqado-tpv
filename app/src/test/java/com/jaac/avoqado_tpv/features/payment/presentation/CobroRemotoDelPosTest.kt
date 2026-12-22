@@ -147,7 +147,7 @@ class CobroRemotoDelPosTest {
         assertThat(CobroRemotoDelPos.textoServidorCallado(null))
             .isEqualTo("Sin conexión con el servidor: no se cobró.\n\n¿Cobrar en efectivo?")
         assertThat(CobroRemotoDelPos.textoServidorCallado("SOCKET"))
-            .isEqualTo("Sin conexión con el servidor: no se cobró.\n\nReintenta cuando vuelva la conexión.")
+            .isEqualTo("Sin conexión con el servidor: no se cobró.\n\nVuelve a mandar el cobro cuando regrese la conexión.")
     }
 
     // Las pruebas del ViewModel sólo corren `sandbox`: `production` se fija leyendo su fuente.

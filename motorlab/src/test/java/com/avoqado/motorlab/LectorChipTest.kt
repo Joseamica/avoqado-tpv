@@ -727,6 +727,7 @@ class LectorChipTest {
         assertEquals(emptyList<EvidenciaCapturada>(), lector.evidenciasSinTomar())
     }
 
+    /** Inyecta el reloj: la consulta lo adelanta con la tarjeta siempre adentro, hasta que se acaba la espera. */
     @Test fun `l41c un chip que no contesta con la tarjeta siempre adentro sale Cortada al acabarse la espera`() {
         noContesta(consultas = Int.MAX_VALUE)
         var alCerrar = 0L
@@ -773,6 +774,7 @@ class LectorChipTest {
         }
     }
 
+    /** Detiene con un latch el segundo sondeo, ya esperando tarjeta: la orden corre contra él. */
     @Test fun `l41f detener mientras sondea otra vez sale Cancelada`() {
         for (i in ordenes.indices) otraVuelta {
             val enSondeo = CountDownLatch(1)
@@ -817,6 +819,7 @@ class LectorChipTest {
 
     @Test fun `l41i un chip que no contesta despues de un aviso de NIP termina como hoy`() = corta(RetCode.ICC_RESET_ERR, null)
 
+    /** Inyecta el reloj: cada chip que no contesta y cada consulta lo adelantan, y cada sondeo pide lo que queda. */
     @Test fun `l41j dos veces sin contestar y a la tercera entrega una sola Leida`() {
         noContesta(veces = 2)
         val lector = lector(vigilanteRapido.copy(buzonMs = 1))

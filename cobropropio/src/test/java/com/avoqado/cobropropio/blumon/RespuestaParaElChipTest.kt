@@ -83,7 +83,7 @@ class RespuestaParaElChipTest {
     }
 
     @Test fun `r3 arpc mal formado da DATO_INVALIDO`() {
-        for (malo in listOf("", "XYZ", "AABBCC", arpc + "A")) {
+        for (malo in listOf("", "XYZ", "AABBCC", arpc + "A", "ZZZZZZZZZZZZZZZZ")) {
             val r = RespuestaParaElChip.aprobada(sobre(""""emvResponseCode":"00","arpc":"$malo""""), autorizacion)
             assertEquals(Presente(malo), r.arpc)
             assertEquals(EntregaAlChip.DATO_INVALIDO, r.entrega())
@@ -137,6 +137,34 @@ class RespuestaParaElChipTest {
         val fuentes = File("src/main").walk().filter { it.extension == "kt" }.toList()
         for (llave in listOf("\"emvResponseCode\"", "\"arpc\""))
             assertEquals(llave, listOf("RespuestaParaElChip.kt"), fuentes.filter { llave in it.readText() }.map { it.name })
+    }
+
+    /** El sobre de un aprobado por chip como lo midió la PAX: las mismas llaves, tipos y largos, con valores inventados. */
+    @Test fun `r7 el sobre con la forma confirmada en la PAX da COMPLETA`() {
+        val cuerpo = """{"status":true,"requestId":"00000000-0000-0000-0000-000000000000","id":"12345","date":"2000-01-01","time":"00:00:00",
+            "dataResponse":{"amountInfo":{"taxAmount":"0.00","subtotal":"11.11","total":"11.11","taxes":null,"tipAmount":null},
+            "authorization":"$autorizacion","arpc":"$arpc","renewKey":false,"description":"APROBADA","membership":"0000000",
+            "binInformation":{"bin":"411111","bank":"PRUEBAS","product":"PRODUCTOPRUEBAS","type":"CREDITO","brand":"MASTERCARD"},
+            "reference":"000000000000","batch":"${intento.valor}","simulation":false}}"""
+        assertEquals(
+            "status:booleano; requestId:texto:36; id:texto:5; date:texto:10; time:texto:8; dataResponse:compuesto; " +
+                "dataResponse.amountInfo:compuesto; dataResponse.amountInfo.taxAmount:texto:4; dataResponse.amountInfo.subtotal:texto:5; " +
+                "dataResponse.amountInfo.total:texto:5; dataResponse.amountInfo.taxes:nulo; dataResponse.amountInfo.tipAmount:nulo; " +
+                "dataResponse.authorization:texto:6; dataResponse.arpc:texto:16; dataResponse.renewKey:booleano; " +
+                "dataResponse.description:texto:8; dataResponse.membership:texto:7; dataResponse.binInformation:compuesto; " +
+                "dataResponse.binInformation.bin:texto:6; dataResponse.binInformation.bank:texto:7; " +
+                "dataResponse.binInformation.product:texto:15; dataResponse.binInformation.type:texto:7; " +
+                "dataResponse.binInformation.brand:texto:10; dataResponse.reference:texto:12; dataResponse.batch:texto:32; " +
+                "dataResponse.simulation:booleano",
+            RespuestaParaElChip.forma(http(cuerpo)),
+        )
+        val esperadoDelSobre = Clasificador.Esperado(intento, 1111, "4111111111111111")
+        val d = Clasificador.venta(http(cuerpo), esperadoDelSobre, CatalogoDeRechazos.BLUMON) as DesenlaceDeVenta.Aprobada
+        val r = RespuestaParaElChip.aprobada(http(cuerpo), d.autorizacion)
+        assertEquals(Presente("00"), r.codigoEmv) // `emvResponseCode` no vino
+        assertEquals(Presente(autorizacion), r.autorizacion)
+        assertEquals(Presente(arpc), r.arpc)
+        assertEquals(EntregaAlChip.COMPLETA, r.entrega())
     }
 
     @Test fun `r9 la forma del sobre solo trae rutas, tipos y largos`() {

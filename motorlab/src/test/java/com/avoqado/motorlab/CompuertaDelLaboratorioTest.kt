@@ -75,7 +75,7 @@ class CompuertaDelLaboratorioTest {
     @Test fun `con el nombre de una compuerta en el archivo solo se detiene en esa`() {
         val archivo = File(carpeta.root, "compuertas")
         val pasos = mutableListOf<String>()
-        val compuerta = compuertaDelLaboratorio(bandera = { detieneEn(archivo, it) }, escribir = { pasos += it }, dormir = {})
+        val compuerta = compuertaDelLaboratorio(bandera = { detieneEn(archivo, it) {} }, escribir = { pasos += it }, dormir = {})
         fun escrituras() {
             pasos.clear()
             for (op in listOf("reservarContador", "marcarEnviado")) for (cuando in Compuerta.entries) compuerta(cuando, op)
@@ -89,6 +89,26 @@ class CompuertaDelLaboratorioTest {
         archivo.writeText("")
         escrituras()
         assertEquals("vacío: en todas", 4, pasos.size)
+    }
+
+    @Test fun `con un nombre mal escrito dice por cuales pasa sin detener ni repetir el archivo`() {
+        val archivo = File(carpeta.root, "compuertas")
+        archivo.writeText("marcarEnvaido-ANTES_DE_ABRIR")
+        val lineas = mutableListOf<String>()
+        val compuerta = compuertaDelLaboratorio(
+            bandera = { detieneEn(archivo, it) { linea -> lineas += linea } }, escribir = { lineas += it }, dormir = { lineas += "duerme" },
+        )
+
+        compuerta(Compuerta.ANTES_DE_ABRIR, "marcarEnviado")
+        compuerta(Compuerta.DESPUES_DEL_COMMIT, "marcarEnviado")
+
+        assertEquals(
+            listOf(
+                "PASA marcarEnviado-ANTES_DE_ABRIR: el archivo pide otra",
+                "PASA marcarEnviado-DESPUES_DEL_COMMIT: el archivo pide otra",
+            ),
+            lineas,
+        )
     }
 
     /** Como texto: la fábrica habla con el sandbox de Blumon y no se puede armar una venta aquí. Lo que hace cada pieza lo prueba `:cobropropio`. */

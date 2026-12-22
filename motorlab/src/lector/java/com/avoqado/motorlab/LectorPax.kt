@@ -340,7 +340,7 @@ internal class LectorPax(
         /** Quien espera en `reservar` con chip a que [prepararElChip] termine. */
         var lista: CompletableDeferred<Boolean>? = null
 
-        /** El de la llamada a la PAX en curso (o la última) de este turno: el aviso de NIP le da más plazo. */
+        /** El de la llamada a la PAX en curso de este turno: el aviso de NIP le da más plazo. */
         var vigia: Vigia? = null
     }
 

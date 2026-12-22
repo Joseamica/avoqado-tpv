@@ -1,0 +1,124 @@
+package com.jaac.avoqado_tpv.features.cobropropio
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.motorlab.AvisoDelLector
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
+import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.Size
+import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+
+/** Lo más que un mismo aviso de retirar se queda alto y sonando: con el sensor trabado, la pantalla de abajo vuelve a verse. */
+private const val TOPE_MS = 60_000L
+private const val CADA_PITIDO_MS = 2_000L
+
+/**
+ * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. Los avisos de retirar la tarjeta salen ALTOS (el tercio de
+ * arriba) su primer minuto; los demás, y ésos después, en una franja debajo de la barra, que se sigue viendo y tocando. Nunca cubre la
+ * pantalla completa ni se queda con los toques de lo que no tapa.
+ */
+@Composable
+internal fun FranjaDelLector(aviso: AvisoDelLector) {
+    val texto = textoDeLaFranja(aviso) ?: return
+    var alta by remember(aviso) { mutableStateOf(saleAlta(aviso)) }
+    LaunchedEffect(aviso) {
+        delay(TOPE_MS)
+        alta = false
+    }
+    Surface(
+        // 48 dp: el `expandedHeight` de `AvoqadoTopBar`.
+        modifier = (if (alta) Modifier.fillMaxHeight(0.33f) else Modifier.padding(top = 48.dp))
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.inverseSurface,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = if (alta) Spacing.Space4 else Spacing.Space2),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (alta) Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(Size.IconExtraLarge))
+            Text(
+                text = texto.grande,
+                style = if (alta) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            texto.chica?.let { Text(text = it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
+        }
+    }
+}
+
+private fun saleAlta(aviso: AvisoDelLector): Boolean = when (aviso) {
+    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior -> true
+    is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> false
+}
+
+/** Aparte de [saleAlta] a propósito: un aviso puede pedir una cosa sin la otra. */
+private fun suena(aviso: AvisoDelLector): Boolean = when (aviso) {
+    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior -> true
+    is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> false
+}
+
+/** Pide un pitido al aparecer un aviso de retirar la tarjeta y otro cada 2 s, a lo más un minuto por aviso; se calla en cuanto cambia. */
+internal suspend fun pitarMientrasPidaRetirar(aviso: Flow<AvisoDelLector>, sonar: () -> Unit) = aviso.collectLatest {
+    if (suena(it)) repeat((TOPE_MS / CADA_PITIDO_MS).toInt()) {
+        sonar()
+        delay(CADA_PITIDO_MS)
+    }
+}
+
+@Composable
+private fun SobreElCobro(aviso: AvisoDelLector, oscuro: Boolean) = AvoqadoTheme(darkTheme = oscuro) {
+    Box(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize()) { Column { AvoqadoTopBar("Pago con Tarjeta", onNavigationClick = {}) } }
+        FranjaDelLector(aviso)
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun FranjaAltaOscura() = SobreElCobro(AvisoDelLector.RetiraLaTarjeta(AttemptId.nuevo()), oscuro = true)
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun FranjaAltaClara() = SobreElCobro(AvisoDelLector.RetiraLaAnterior(AttemptId.nuevo()), oscuro = false)
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun FranjaNormalOscura() = SobreElCobro(AvisoDelLector.PideNip(AttemptId.nuevo(), n = 1), oscuro = true)
+
+@Preview(widthDp = 360, heightDp = 640)
+@Composable
+private fun FranjaNormalClara() = SobreElCobro(AvisoDelLector.NoRetiresLaTarjeta(AttemptId.nuevo()), oscuro = false)

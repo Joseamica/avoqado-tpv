@@ -41,6 +41,10 @@ import com.jaac.avoqado_tpv.core.util.EstadoDelProceso
 import com.jaac.avoqado_tpv.core.util.ForegroundRecoveryGate
 import com.jaac.avoqado_tpv.core.util.HeartbeatScheduler
 import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
+import com.jaac.avoqado_tpv.features.cobropropio.FranjaDelLector
+import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
+import com.jaac.avoqado_tpv.features.cobropropio.pitarMientrasPidaRetirar
+import com.jaac.avoqado_tpv.features.onlineorders.data.Timbre
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.repository.MerchantRepository
 import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
@@ -101,6 +105,12 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var maintenanceManager: MaintenanceManager
+
+    @Inject
+    lateinit var motorDelProceso: MotorDelProceso
+
+    @Inject
+    lateinit var timbre: Timbre
 
     /**
      * Injected so we can evict stale HTTP/2 connections when the activity comes
@@ -248,6 +258,12 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+
+                    // 💳 Bloque 2: lo que pide el lector va encima de cualquier pantalla (sigue tras «Nuevo pago») y debajo del
+                    // mantenimiento y del bloqueo, que sí la tapan.
+                    val avisoDelLector by motorDelProceso.avisoDelLector.collectAsStateWithLifecycle()
+                    FranjaDelLector(avisoDelLector)
+                    LaunchedEffect(Unit) { pitarMientrasPidaRetirar(motorDelProceso.avisoDelLector, timbre::sonar) }
 
                     // 🛠️ Maintenance Overlay - ROOT LEVEL (covers ALL screens)
                     // Shows when admin sends MAINTENANCE_MODE command

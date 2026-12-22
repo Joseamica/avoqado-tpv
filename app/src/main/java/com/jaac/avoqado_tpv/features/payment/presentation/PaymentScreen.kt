@@ -70,6 +70,9 @@ import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
+import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
+import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
@@ -822,6 +825,7 @@ fun PaymentScreen(
                         amount = currentState.amount,
                         desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,
+                        soloAntena = viewModel.soloAntena.collectAsStateWithLifecycle().value,
                         showTimeoutWarning = elapsedSeconds >= 30,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     )
@@ -1094,6 +1098,8 @@ fun PaymentScreen(
                         showCashFallback = currentState.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
+                        showRestartButton = currentState.showRestartButton,
+                        onRestart = { reiniciarLaApp(context) },
                         onRetry = {
                             // 🔄 Smart Retry: Restore context if available, otherwise reset
                             val contexto = currentState.context
@@ -1468,6 +1474,7 @@ private fun PaymentDetectingCard(
     amount: String,
     desglose: String? = null,
     isRefund: Boolean = false,
+    soloAntena: Boolean = false,
     showTimeoutWarning: Boolean = false,
     onCancel: (() -> Unit)? = null
 ) {
@@ -1531,7 +1538,7 @@ private fun PaymentDetectingCard(
 
             // Instructions (smaller, below amount)
             Text(
-                text = if (isRefund) "Acerca o inserta la tarjeta para reembolso" else "Acerca o inserta la tarjeta",
+                text = textoDeEspera(soloAntena, isRefund),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center
@@ -2906,6 +2913,8 @@ private fun PaymentErrorContent(
     showOpenShiftButton: Boolean = false,  // 🆕 Show "Abrir caja" instead of "Reintentar"
     showCashFallback: Boolean = false,
     isRefund: Boolean = false,  // 💸 Show "Error en el Reembolso" instead of "Error en el Pago"
+    showRestartButton: Boolean = false,
+    onRestart: () -> Unit = {},
     title: String? = null,  // 🖨️ Errores que NO son del cobro (impresora): no decir «Error en el Pago»
     /** D13 (Codex r11): el aviso de «no se pudo guardar», en el mismo ámbar que el éxito, debajo del mensaje. */
     aviso: String? = null,
@@ -2994,6 +3003,7 @@ private fun PaymentErrorContent(
                     .padding(top = 24.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                BotonReiniciar(visible = showRestartButton, onRestart = onRestart)
                 // ⭐ SHIFT VALIDATION: Show "Abrir caja" button when no shift is open
                 if (showOpenShiftButton) {
                     AvoqadoButton(

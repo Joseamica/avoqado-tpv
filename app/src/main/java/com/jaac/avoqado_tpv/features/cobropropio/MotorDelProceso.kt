@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.crearMotorDeCobro
 import com.avoqado.cobropropio.motor.entregarReportesSinMotor
+import com.avoqado.motorlab.AvisoDelLector
 import com.avoqado.motorlab.LectorPax
 import com.avoqado.motorlab.PaxDeLaTerminal
 import com.avoqado.motorlab.RedDelLaboratorio
@@ -30,6 +31,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -61,7 +65,20 @@ class MotorDelProceso @Inject constructor(
     private val urlBase: String,
 ) {
     internal val red: Red by lazy { RedDelLaboratorio(contexto) }
-    internal val lector: LectorPax by lazy { LectorPax(PaxDeLaTerminal(contexto), red) }
+    internal var crearLector: () -> LectorPax = { LectorPax(PaxDeLaTerminal(contexto), red) }
+    internal val lector: LectorPax by lazy {
+        crearLector().also { nuevo ->
+            alcance.launch { nuevo.aviso.collect { aviso.value = it } }
+            alcance.launch { nuevo.soloAntena.collect { sinChip.value = it != null } }
+        }
+    }
+
+    private val aviso = MutableStateFlow<AvisoDelLector>(AvisoDelLector.Nada)
+    private val sinChip = MutableStateFlow(false)
+    /** Bloque 2 (P11): lo que pide [lector]. Copia del proceso, como [soloAntena]: mirarla no lo crea. */
+    internal val avisoDelLector: StateFlow<AvisoDelLector> = aviso.asStateFlow()
+    /** La venta viva quedó sin chip: sólo se puede acercar la tarjeta. */
+    internal val soloAntena: StateFlow<Boolean> = sinChip.asStateFlow()
 
     internal var alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var fabrica: (Identidad, Libreta, String) -> MotorDeCobro = { identidad, libreta, url ->

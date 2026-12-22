@@ -650,6 +650,21 @@ class SinSdkConMotorTest {
         }
     }
 
+    /** Bloque 2 · T21: al lector colgado sólo lo suelta un proceso nuevo: con él, «Reiniciar» en vez de «Reintentar»; con lo demás, no. */
+    @Test fun `k el estado que pinta un lector colgado trae el boton Reiniciar`() {
+        assumeElMotorSeOfrece()
+        for (causa in CausaDelNoSeCobro.entries) conArmado {
+            coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobroPor(causa)
+            metodoDePago()
+            vm.startPayment("100.00")
+
+            val error = esperarError()
+            assertEquals(textoDeLaCausa(causa), error.message)
+            assertEquals("$causa", causa == CausaDelNoSeCobro.REINICIAR, error.showRestartButton)
+            assertEquals("$causa", causa != CausaDelNoSeCobro.REINICIAR, error.canRetry)
+        }
+    }
+
     // ───────────── C14 (Task 16): la venta espera a que el motor quede libre ─────────────
 
     /** El cobro con el motor que pide la tarjeta y se queda ahí hasta que alguien lo corta. */

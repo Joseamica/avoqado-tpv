@@ -19,6 +19,7 @@ import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.cobropropio.AprobadoDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.CausaDelNoSeCobro
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
 import com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.FinalDelMotor
@@ -388,6 +389,8 @@ class PaymentViewModel @Inject constructor(
         val recuperacion = recuperacionDeAprobados?.get()
         if (delProceso == null || recuperacion == null) null else RegistradorDelMotor(delProceso.libreta(), recuperacion).registrarYa(folio)
     }
+    /** Bloque 2: la venta del motor quedó sólo por antena y la espera lo dice. El camino del SDK nunca lo pone. */
+    val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)
 
     // hz:b0c28cec:D20: con su resultado a la vista («Aprobado», error, recibo) una sesión que muere no saca a la cajera al PIN
     // hasta que sale de él. Se avisa en cada escritura (no en un colector, que se salta los intermedios).
@@ -5100,7 +5103,14 @@ class PaymentViewModel @Inject constructor(
             }
             FinalDelMotor.NoSeCobro, is FinalDelMotor.NoSeCobroPor -> {
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"
-                _state.value = PaymentState.Error(message = checkNotNull(mensajeDelFinal(final)), context = createPaymentContext())
+                // El lector colgado sólo lo suelta un proceso nuevo: reintentar aquí terminaría igual.
+                val reiniciar = (final as? FinalDelMotor.NoSeCobroPor)?.causa == CausaDelNoSeCobro.REINICIAR
+                _state.value = PaymentState.Error(
+                    message = checkNotNull(mensajeDelFinal(final)),
+                    context = createPaymentContext(),
+                    canRetry = !reiniciar,
+                    showRestartButton = reiniciar,
+                )
             }
             is FinalDelMotor.NoSePudo -> _state.value = PaymentState.Error(
                 message = checkNotNull(mensajeDelFinal(final)),

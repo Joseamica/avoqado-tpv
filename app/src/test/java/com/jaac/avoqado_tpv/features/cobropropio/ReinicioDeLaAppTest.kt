@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,5 +35,12 @@ class ReinicioDeLaAppTest {
         assertEquals(arranque, abierta!!.component)
         val banderas = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
         assertEquals(banderas, abierta.flags and banderas)
+    }
+
+    /** Matar sin tener qué abrir dejaría la terminal sin la app. */
+    @Test fun `si Android no da la actividad de arranque no mata el proceso`() {
+        var murio = false
+        reiniciarLaApp(ApplicationProvider.getApplicationContext()) { murio = true }
+        assertFalse("murió sin haber abierto nada", murio)
     }
 }

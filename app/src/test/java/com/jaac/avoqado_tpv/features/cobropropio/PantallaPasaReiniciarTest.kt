@@ -56,4 +56,19 @@ class PantallaPasaReiniciarTest {
             )) assertEquals("$sabor: $linea", 2, vm.split(linea).size)
         }
     }
+
+    /** `MainActivity` no se arma aquí (Hilt): se lee, como en `EstadoDelProcesoTest`. En su `Box`, lo de después tapa a lo de antes. */
+    @Test fun `MainActivity pone la franja y el pitido encima de la app y debajo del mantenimiento y del bloqueo`() {
+        val fuente = File("src/main/java/com/jaac/avoqado_tpv/MainActivity.kt").readText()
+        val enOrden = listOf(
+            "AppNavigation(",
+            "val avisoDelLector by motorDelProceso.avisoDelLector.collectAsStateWithLifecycle()",
+            "FranjaDelLector(avisoDelLector)",
+            "LaunchedEffect(Unit) { pitarMientrasPidaRetirar(motorDelProceso.avisoDelLector, timbre::sonar) }",
+            "MaintenanceOverlay(",
+            "LockScreenOverlay(",
+        )
+        for (pieza in enOrden) assertEquals("«$pieza» sale una vez", 2, fuente.split(pieza).size)
+        assertEquals(enOrden, enOrden.sortedBy { fuente.indexOf(it) })
+    }
 }

@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.motorlab.AvisoDelLector
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
@@ -39,7 +38,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
-/** Lo más que un mismo aviso de retirar se queda alto y sonando: con el sensor trabado, la pantalla de abajo vuelve a verse. */
+/**
+ * Lo más que un mismo aviso de retirar se queda alto y sonando: con el sensor trabado, la pantalla de abajo vuelve a verse. Se cuenta en la
+ * actividad: si Android la recrea con el aviso puesto, la franja alta y el pitido empiezan otro minuto.
+ */
 private const val TOPE_MS = 60_000L
 private const val CADA_PITIDO_MS = 2_000L
 
@@ -57,8 +59,7 @@ internal fun FranjaDelLector(aviso: AvisoDelLector) {
         alta = false
     }
     Surface(
-        // 48 dp: el `expandedHeight` de `AvoqadoTopBar`.
-        modifier = (if (alta) Modifier.fillMaxHeight(0.33f) else Modifier.padding(top = 48.dp))
+        modifier = (if (alta) Modifier.fillMaxHeight(0.33f) else Modifier.padding(top = Size.TopBarHeight))
             .fillMaxWidth()
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         color = MaterialTheme.colorScheme.inverseSurface,

@@ -886,6 +886,15 @@ class LectorChipTest {
         )
     }
 
+    /** Inyecta el reloj: quedan 100 ms de la espera, y la consulta que ve la ranura vacía tarda 200 en regresar. */
+    @Test fun `l41n una vacia que regresa con la espera ya acabada no prepara otra vez`() {
+        pax.lecturaDelChip = { reloj.adelantar(ESPERA - 100); codigo(RetCode.ICC_RESET_ERR) }
+        pax.ambos = { pax.ranura = { reloj.adelantar(200); false }; Gano.CHIP }
+        val r = lector(vigilanteRapido).cobrarConChip()
+        assertEquals("la de la reserva, y ninguna más", 1, pax.pasosConChip().count { it == "chip:prepararContacto 2550" })
+        assertEquals(ResultadoDeLectura.Cortada(RetCode.ICC_RESET_ERR, Cierre.ACREDITADO), r)
+    }
+
     // ───────────── De quién es la tarjeta que ya está en la ranura (P7 bis) ─────────────
 
     /** Sacan la de A al cerrar, y el cierre ve la ranura vacía. */
@@ -1027,6 +1036,32 @@ class LectorChipTest {
         Thread.sleep(2 * vigilanteRapido.consultaDeRanuraMs)
         lector.alDia() // la vuelta que tocaba ya corrió
         lector.soltar(b)
+        lector.contestaTodo()
+        assertEquals(AvisoDelLector.RetiraLaTarjeta(a), lector.aviso.value)
+    }
+
+    /** Inyecta la falla en la consulta de B, que se reserva dentro de la vuelta de la primera «vacía» y se suelta sin leer. */
+    @Test fun `l42m una vacia antes y otra despues de una reserva cuya consulta lanza no son seguidas`() = runBlocking {
+        val lector = conLaDeAAdentro()
+        val reservaB = { launch(Dispatchers.Unconfined) { lector.reservar(b, Operacion.VENTA, IMPORTE, true); lector.soltar(b) }; false }
+        dice.addAll(listOf(reservaB, { error("sin ranura") }, { false }))
+        lector.contestaTodo()
+        assertEquals(AvisoDelLector.RetiraLaTarjeta(a), lector.aviso.value)
+    }
+
+    /** Como la medición del laboratorio: lee en su propio hilo y deja la tarjeta adentro. */
+    @Test fun `l42n la tarjeta que dejo quien uso la PAX en otro hilo es la olvidada`() {
+        val lector = alistado()
+        assertTrue(lector.siguienteFolio(a, enOtroHilo = true))
+        puesta.set(true)
+        lector.soltar(a)
+        lector.laDaPorOlvidada(b)
+    }
+
+    /** B usa la PAX en su propio hilo y la suelta entre una y otra, sin que en ese rato toque ninguna vuelta. */
+    @Test fun `l42o una vacia antes y otra despues de prestar la PAX no son seguidas`() {
+        val lector = conLaDeAAdentro()
+        dice.addAll(listOf({ check(lector.siguienteFolio(b, enOtroHilo = true)); lector.soltar(b); false }, { false }))
         lector.contestaTodo()
         assertEquals(AvisoDelLector.RetiraLaTarjeta(a), lector.aviso.value)
     }
@@ -1174,13 +1209,17 @@ class LectorChipTest {
         assertEquals(Cierre.ACREDITADO, lector.soltar(a))
     }
 
-    /** Inyecta la cancelación de quien espera dentro del cierre de la ranura, con la `Leida` ya entregada y su corrutina sin correr. */
+    /**
+     * Inyecta la cancelación de quien espera dentro del cierre de la ranura, con la `Leida` ya entregada y su corrutina sin correr. La lectura
+     * se detiene hasta que `leer` ya se suspendió: si entregara antes, el `async` terminaría normal y no habría qué cancelar.
+     */
     @Test fun `l14c el motor que se cancela durante el cierre de una Leida no cambia su informe`() = runBlocking {
         val lector = lector(buzonCorto)
         assertTrue(lector.reservar(a, Operacion.VENTA, IMPORTE, true))
         val espera = AtomicReference<Deferred<ResultadoDeLectura>?>(null)
         val lista = CountDownLatch(1)
-        pax.alCerrarIcc = { aguanta(lista); espera.get()!!.cancel() }
+        pax.lecturaDelChip = { aguanta(lista); PIDE_BANCO }
+        pax.alCerrarIcc = { espera.get()!!.cancel() }
         espera.set(async(start = CoroutineStart.UNDISPATCHED) { lector.leer(Operacion.VENTA, IMPORTE, ESPERA) })
         lista.countDown()
         lector.alDia()
@@ -1316,7 +1355,7 @@ class LectorChipTest {
 
     // ───────────── El tope de la antena ─────────────
 
-    /** Inyecta el reloj: la preparación lo adelanta de más (no cuenta) y el kernel lo deja justo antes del tope, y justo en él. */
+    /** Inyecta el reloj: el kernel lo deja justo antes del tope, y justo en él. */
     @Test fun `l35a antena que termina justo antes de sus 30 s entrega Leida`() = conElKernelTardando(ESPERA - 1, ESPERA) { r, causa ->
         assertTrue(r is ResultadoDeLectura.Leida)
         assertEquals(Causa.LEIDA, causa)
@@ -1387,6 +1426,63 @@ class LectorChipTest {
     @Test fun `l35c el tope de la antena no corta un chip`() {
         pax.lecturaDelChip = { reloj.adelantar(2 * ESPERA); PIDE_BANCO }
         assertTrue(lector(buzonCorto).cobrarConChip() is ResultadoDeLectura.Leida)
+    }
+
+    /** Inyecta el reloj: preparar tarda 2 s, y la tarjeta llega a los 29 s del sondeo (31 desde que se pidió la lectura) o a los 28, los 30 justos. */
+    @Test fun `l35g los 30 s de la antena corren desde que se pide la lectura y la preparacion cuenta`() {
+        pax.alPreparar = { reloj.adelantar(2_000) }
+        for ((ms, causa) in listOf(29_000L to Causa.VENCIDA, 28_000L to Causa.LEIDA)) for (chip in listOf(true, false)) {
+            val caso = "$ms ms, chip $chip"
+            pax.ambos = { reloj.adelantar(ms); Gano.ANTENA }
+            pax.sondeo = { reloj.adelantar(ms); Sondeo.TARJETA }
+            val lector = lector()
+            assertTrue(lector.reservarYa(a, chip))
+            val r = lector.leerYa()
+            assertEquals(caso, causa, lector.informes.value!!.causa)
+            if (causa == Causa.LEIDA) assertTrue(caso, r is ResultadoDeLectura.Leida) else assertEquals(caso, ResultadoDeLectura.Vencida(Cierre.ACREDITADO), r)
+        }
+    }
+
+    /** Inyecta el reloj: preparar tarda 2 s. */
+    @Test fun `l35h el primer sondeo pide lo que queda de la espera`() {
+        pax.alPreparar = { reloj.adelantar(2_000) }
+        pax.ambos = { Gano.ANTENA }
+        for ((chip, sondeo) in listOf(true to "chip:sondearAmbos 28000", false to "sondear 28000")) {
+            pax.llamadas.clear()
+            val lector = lector()
+            assertTrue(lector.reservarYa(a, chip))
+            assertTrue(lector.leerYa() is ResultadoDeLectura.Leida)
+            assertEquals(sondeo, pax.pasosConChip().single { "sondear" in it })
+        }
+    }
+
+    /** Inyecta el reloj: preparar se come toda la espera, y con 0 un sondeo no tiene plazo. */
+    @Test fun `l35i una preparacion que se acaba la espera sale Vencida sin sondear`() {
+        pax.alPreparar = { reloj.adelantar(ESPERA) }
+        pax.ambos = { Gano.ANTENA }
+        for ((chip, pasos) in listOf(true to CHIP_ARMADO + "preparar 2550" + "chip:cerrarIcc" + "chip:ranura", false to listOf("preparar 2550"))) {
+            pax.llamadas.clear()
+            val lector = lector()
+            assertTrue(lector.reservarYa(a, chip))
+            assertEquals("chip $chip", ResultadoDeLectura.Vencida(Cierre.NO_SE_ABRIO), lector.leerYa())
+            lector.alDia()
+            assertEquals("chip $chip", Causa.VENCIDA, lector.informes.value!!.causa)
+            assertEquals("chip $chip", pasos, pax.pasosConChip())
+        }
+    }
+
+    /** Inyecta el reloj: el kernel termina (bien, o con su código) un milisegundo antes del tope, y el cierre físico lo deja justo en él o uno después. */
+    @Test fun `l35j una antena a tiempo cuyo cierre pasa de los 30 s regresa Vencida`() {
+        for ((kernel, aTiempo) in listOf(pax.kernel to Causa.LEIDA, codigo(RetCode.EMV_DENIAL) to Causa.KERNEL)) {
+            pax.kernel = kernel
+            for ((ms, sale) in listOf(1L to aTiempo, 2L to Causa.VENCIDA)) {
+                pax.alCerrar = { reloj.adelantar(ms) }
+                conElKernelTardando(ESPERA - 1) { r, causa ->
+                    assertEquals("un cierre de $ms ms", sale, causa)
+                    assertEquals("$r", sale == Causa.VENCIDA, r == ResultadoDeLectura.Vencida(Cierre.ACREDITADO))
+                }
+            }
+        }
     }
 
     // ───────────── El chip: el buzón y la segunda generación ─────────────
@@ -2617,10 +2713,9 @@ class LectorChipTest {
         }
     }
 
-    /** Una antena por cada tiempo (con el chip armado y sin chip) cuyo kernel termina a esos milisegundos de empezar el sondeo. */
+    /** Una antena por cada tiempo (con el chip armado y sin chip) cuyo kernel termina a esos milisegundos de pedir la lectura. */
     private fun conElKernelTardando(vararg tiempos: Long, afirma: (ResultadoDeLectura, Causa) -> Unit) {
         pax.ambos = { Gano.ANTENA }
-        pax.alPreparar = { reloj.adelantar(ESPERA) }
         for (ms in tiempos) for (chip in listOf(true, false)) {
             pax.alLeer = { reloj.adelantar(ms) }
             val lector = lector()

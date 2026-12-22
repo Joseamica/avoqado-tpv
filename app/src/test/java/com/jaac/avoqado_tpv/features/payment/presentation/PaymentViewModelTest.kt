@@ -1135,26 +1135,130 @@ class PaymentViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
-    @Test
-    fun `shift fetch failure with default flag blocks and skips cache fallback`() = runTest {
-        // Default flag (require backend): a failed shift fetch must NOT consult the cache.
+    // hz:6e9bf65f:D1 — el SERVIDOR callado no es «No hay caja abierta»: la tarjeta no se cobra, pero se dice por qué.
+    private fun servidorCallado() {
         every { mockShiftRepository.isShiftSystemEnabled() } returns true
         coEvery { mockShiftRepository.getCurrentShift(any()) } returns
-            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("offline")))
+            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(RuntimeException("timeout")))
         every { mockTpvSettingsRepository.getCurrentSettings() } returns TpvSettings.DEFAULT
-        // Fully connected so the preflight passes and we actually reach the shift check.
+        // El latido todavía no se entera: el toque pasa la revisión de red y llega a la pregunta de la caja.
         every { mockConnectionStateManager.isFullyConnected() } returns true
+    }
 
+    private fun assertServidorCallado(state: PaymentState) {
+        val error = state as PaymentState.Error
+        assertThat(error.message).contains("Sin conexión con el servidor")
+        assertThat(error.message).contains("no se cobró")
+        assertThat(error.message).doesNotContain("No hay caja abierta")
+        assertThat(error.showOpenShiftButton).isFalse()
+        assertThat(error.canRetry).isTrue()
+        assertThat(error.context?.amount).isEqualTo("100.00")
+    }
+
+    @Test
+    fun `D1 tarjeta con el servidor callado dice que es la conexion y ofrece efectivo, sin leer la cache`() = runTest {
+        servidorCallado()
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertServidorCallado(viewModel.state.value)
+        assertThat((viewModel.state.value as PaymentState.Error).showCashFallback).isTrue()
+        assertThat(viewModel.isPaymentInProgress.value).isFalse()
+        // Sigue sin cobrarse con tarjeta: ni la última caja guardada la deja pasar, ni se abre la libreta.
+        coVerify(exactly = 0) { mockShiftRepository.getCachedOpenShift(any()) }
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.markKernelEntered(any()) }
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 tarjeta - si el servidor contesta un error de verdad sigue como antes`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } returns
+            AppResult.Error(com.jaac.avoqado_tpv.core.domain.models.ApiException.HttpError(403, "Forbidden"))
         val viewModel = createViewModel()
         viewModel.startPayment("100.00")
         testDispatcher.scheduler.advanceUntilIdle()
 
-        val state = viewModel.state.value
-        assertThat(state).isInstanceOf(PaymentState.Error::class.java)
-        assertThat((state as PaymentState.Error).showOpenShiftButton).isTrue()
-        coVerify(exactly = 0) { mockShiftRepository.getCachedOpenShift(any()) }
+        assertThat((viewModel.state.value as PaymentState.Error).showOpenShiftButton).isTrue()
 
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 tarjeta - la pregunta de la caja espera 12 s, no los 25 de la red`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers {
+            kotlinx.coroutines.delay(25_000)
+            AppResult.Success(null)
+        }
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.advanceTimeBy(11_900)
+        assertThat(viewModel.state.value).isInstanceOf(PaymentState.Processing::class.java)
+        testDispatcher.scheduler.advanceTimeBy(200)
+
+        assertServidorCallado(viewModel.state.value)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 cobro del POS con el servidor callado - no ofrece efectivo en el texto ni contesta mientras se pueda reintentar`() = runTest {
+        servidorCallado()
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.setSocketPaymentSource("SOCKET", "req-d1")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.runCurrent()
+
+        assertServidorCallado(viewModel.state.value)
+        assertThat((viewModel.state.value as PaymentState.Error).message).doesNotContain("efectivo")
+        verify(exactly = 0) {
+            mockSocketManager.emitTerminalPaymentResult(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 si la cajera sale mientras se pregunta por la caja, el aviso no llega a la pantalla siguiente`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val viewModel = createViewModel()
+        viewModel.submitAmountDirectToMerchant("100.00")
+        viewModel.startPayment("100.00")
+        testDispatcher.scheduler.advanceTimeBy(5_000)
+        viewModel.resetPayment()
+        testDispatcher.scheduler.advanceTimeBy(20_000)
+
+        assertThat(viewModel.state.value).isEqualTo(PaymentState.Idle)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `D1 efectivo sin caja guardada y el latido sin enterarse tampoco dice que falta abrir caja`() = runTest {
+        servidorCallado()
+        coEvery { mockShiftRepository.getCachedOpenShift(any()) } returns null
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.processCashPayment("100.00")
+            val state = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(2_000) {
+                    while (viewModel.state.value !is PaymentState.Error) kotlinx.coroutines.delay(10)
+                    viewModel.state.value as PaymentState.Error
+                }
+            }
+            assertThat(state.message).contains("Sin conexión con el servidor")
+            assertThat(state.showOpenShiftButton).isFalse()
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
     }
 
     // Arranque SIN servidor (23-sep-2026): el efectivo no necesita al servidor —se encola y el

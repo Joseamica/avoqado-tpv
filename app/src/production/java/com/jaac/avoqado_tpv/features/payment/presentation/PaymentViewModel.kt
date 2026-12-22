@@ -2450,11 +2450,14 @@ class PaymentViewModel @Inject constructor(
      * venues can still charge offline. On the flag's default (true), or when the backend
      * authoritatively returns no open shift (Success(null)), this behaves exactly as the previous
      * `getCurrentShift(...).getOrNull()`. Gating mirrors [cardPreflightBlocked].
+     *
+     * hz:6e9bf65f:D1: que el servidor NO conteste no es «no hay caja»: va aparte en [CajaParaCobrar.sinRespuesta]. No cambia si se
+     * cobra o no, sólo lo que se dice.
      */
     private suspend fun resolveCurrentShiftForPayment(
         venueId: String,
         esEfectivo: Boolean = false,
-    ): com.jaac.avoqado_tpv.features.shift.domain.Shift? {
+    ): CajaParaCobrar {
         val settings = tpvSettingsRepository.getCurrentSettings()
         val isCobro = getOrderIdForFlow() == null &&
             !shouldSkipLocalValidation() &&
@@ -2469,27 +2472,32 @@ class PaymentViewModel @Inject constructor(
         // (the cashier reads that delay as "the terminal is broken") before falling back anyway.
         // Go straight to the cached OPEN shift. Only this exact offline-cobro case is short-circuited.
         if (permiteUltimoConocido && !connectionStateManager.isFullyConnected()) {
-            return shiftRepository.getCachedOpenShift(venueId)?.also {
-                Timber.w("⚠️ [Payment] Backend known-unreachable — offline shift fallback (skipped live fetch) to cached OPEN shift ${it.id}")
-            }
+            val ultima = shiftRepository.getCachedOpenShift(venueId)
+            Timber.w("⚠️ [Payment] Backend known-unreachable — offline shift fallback (skipped live fetch) to cached OPEN shift ${ultima?.id}")
+            return CajaParaCobrar(ultima, sinRespuesta = ultima == null)
         }
         // Normal path: live fetch first, with fallback to the cache only on a network error.
-        return when (val result = shiftRepository.getCurrentShift(venueId)) {
-            is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> result.data
+        val result = withTimeoutOrNull(ESPERA_DE_LA_CAJA_MS) { shiftRepository.getCurrentShift(venueId) }
+            ?: com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+                com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.net.SocketTimeoutException("caja: $ESPERA_DE_LA_CAJA_MS ms")),
+            )
+        return when (result) {
+            is com.jaac.avoqado_tpv.core.domain.models.Result.Success -> CajaParaCobrar(result.data)
             is com.jaac.avoqado_tpv.core.domain.models.Result.Error -> {
-                if (esEfectivo && result.exception.servidorNoContesto) {
+                val ultima = if (esEfectivo && result.exception.servidorNoContesto) {
                     shiftRepository.getCachedOpenShift(venueId)?.also {
                         Timber.w("⚠️ [Payment] Servidor sin contestar — efectivo con el último turno abierto guardado ${it.id}")
                     }
                 } else if (settings.requireAvoqadoServerForCardPayment || !isCobro ||
                     connectionStateManager.isFullyConnected()
                 ) {
-                    null // legacy behavior: a failed fetch is treated as "no shift" → block
+                    null // a failed fetch blocks the charge
                 } else {
                     shiftRepository.getCachedOpenShift(venueId)?.also {
                         Timber.w("⚠️ [Payment] Backend unreachable — offline shift fallback to cached OPEN shift ${it.id}")
                     }
                 }
+                CajaParaCobrar(ultima, sinRespuesta = ultima == null && result.exception.servidorNoContesto)
             }
         }
     }
@@ -3867,7 +3875,25 @@ class PaymentViewModel @Inject constructor(
             // isShiftSystemEnabled() y un socket medio muerto congelo "iniciar pago"
             // 22s EN SILENCIO (bug real 2026-08-08) — esta fase no tiene vigilante.
             // AngelPay hace el gate desde 2026-05-20; paridad nunca portada a Blumon.
-            val currentShift = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId) else null
+            val intento = sessionSnapshot.paymentAttemptId
+            val caja = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId) else null
+            val currentShift = caja?.shift
+
+            // hz:6e9bf65f:D1: el servidor no contestó. La caja puede estar abierta: se dice que es la conexión, como la salida sin red de arriba.
+            if (caja?.sinRespuesta == true) {
+                // Durante la espera la cajera pudo salir o el POS cancelar: ese aviso ya está en pantalla y no se pisa.
+                if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != intento) return@launch
+                Timber.w("⚠️ [Payment] El servidor no contestó por la caja: no se pide tarjeta")
+                negativeOutcomeEvidence = "PRE_AUTHORIZATION"  // no se llegó al lector: «Cobrar en Efectivo» estrena folio (el del motor no sirve)
+                _isPaymentInProgress.value = false  // 🚦 Release guard
+                _state.value = PaymentState.Error(
+                    message = CobroRemotoDelPos.textoServidorCallado(_paymentSource),
+                    context = createPaymentContext(),
+                    canRetry = true,
+                    showCashFallback = true,
+                )
+                return@launch
+            }
 
             // ⭐ CRITICAL: Shift System Validation
             // - If enabled (default): Block payment if no shift is open
@@ -6634,7 +6660,8 @@ class PaymentViewModel @Inject constructor(
                 // isShiftSystemEnabled() y un socket medio muerto congelo "iniciar pago"
                 // 22s EN SILENCIO (bug real 2026-08-08) — esta fase no tiene vigilante.
                 // AngelPay hace el gate desde 2026-05-20; paridad nunca portada a Blumon.
-                val currentShift = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId!!, esEfectivo = true) else null
+                val caja = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId!!, esEfectivo = true) else null
+                val currentShift = caja?.shift
 
                 if (shiftRepository.isShiftSystemEnabled()) {
                     if (currentShift == null || currentShift.status != com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN) {
@@ -6642,7 +6669,7 @@ class PaymentViewModel @Inject constructor(
                         Timber.w("   → Cash payments REQUIRE shift for reconciliation (starting cash + payments = expected cash)")
                         // Sin servidor, «no hay turno» no es un hecho: es no poder confirmarlo (y abrir
                         // la caja también necesita al servidor, así que no se ofrece el botón).
-                        val sinConexion = !connectionStateManager.isFullyConnected()
+                        val sinConexion = caja?.sinRespuesta == true
                         _state.value = PaymentState.Error(
                             message = if (sinConexion) {
                                 "Sin conexión con el servidor.\n\n" +
@@ -6983,7 +7010,7 @@ class PaymentViewModel @Inject constructor(
                 // isShiftSystemEnabled() y un socket medio muerto congelo "iniciar pago"
                 // 22s EN SILENCIO (bug real 2026-08-08) — esta fase no tiene vigilante.
                 // AngelPay hace el gate desde 2026-05-20; paridad nunca portada a Blumon.
-                val currentShift = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId!!) else null
+                val currentShift = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId!!).shift else null
 
                 if (shiftRepository.isShiftSystemEnabled()) {
                     if (currentShift == null || currentShift.status != com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN) {

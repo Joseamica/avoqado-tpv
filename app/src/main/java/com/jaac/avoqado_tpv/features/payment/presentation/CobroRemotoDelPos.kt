@@ -171,5 +171,10 @@ internal object CobroRemotoDelPos {
         if (permiteEfectivoYCripto(paymentSource)) "Sin conexión a internet.\n\n¿Cobrar en efectivo?"
         else "Sin conexión a internet: no se cobró.\n\nReintenta cuando vuelva la red."
 
+    /** hz:6e9bf65f:D1: hay red, pero Avoqado no contestó antes de tocar el lector. Misma certeza y mismas salidas que sin red. */
+    fun textoServidorCallado(paymentSource: String?): String =
+        "Sin conexión con el servidor: no se cobró.\n\n" +
+            if (permiteEfectivoYCripto(paymentSource)) "¿Cobrar en efectivo?" else "Reintenta cuando vuelva la conexión."
+
     const val FUENTE_SOCKET = "SOCKET"
 }

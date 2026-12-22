@@ -70,8 +70,8 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
      */
     fun necesitaDukpt(lectura: Lectura): Boolean = lectura.kernel != Marca.AMEX
 
-    /** [meses]: el plazo sin intereses, en `promotion`; `null` = de contado, sin el campo. */
-    fun venta(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, meses: Int? = null): CuerpoDeBlumon =
+    /** [meses]: el plazo sin intereses, en `promotion`; `null` = de contado, sin el campo. Sin valor por omisión: quien lo olvide no compila. */
+    fun venta(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, meses: Int?): CuerpoDeBlumon =
         cuerpo(id, importeCentavos, lectura, dukpt, esVenta = true, meses = meses)
 
     /**

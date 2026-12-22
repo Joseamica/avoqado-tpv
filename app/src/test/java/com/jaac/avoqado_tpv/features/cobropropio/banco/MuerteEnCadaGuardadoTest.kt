@@ -162,7 +162,7 @@ class MuerteEnCadaGuardadoTest {
 
     private fun muere(r: Recorrido, op: String, cuando: Compuerta, queda: Queda, pasada: Int = 1) = banco { p1 ->
         val copia = p1.copiarEn(op, cuando, pasada)
-        val s = venta(p1, r.centavos)
+        val s = ventaConCaja(p1, r.centavos)
         terminar(p1, s, r)
         assertEquals("el original mandó UNA venta", 1, p1.ventas)
         val aBlumon = p1.blumon.simulador.registro.value.size
@@ -174,7 +174,7 @@ class MuerteEnCadaGuardadoTest {
             afirmar(queda, recuperada)
             if (queda == Queda.APROBADO) assertTrue("el aprobado sin registrar retiene la caja", obligaAlCierre(recuperada!!))
 
-            val registrados = registrar(p2)
+            val registrados = registrarAprobados(p2)
 
             assertEquals("p2 no le manda nada a Blumon: ni venta, ni reverso", aBlumon, p2.blumon.simulador.registro.value.size)
             assertEquals("ni un byte de reverso del lado emisor", vueltas, p2.reversos.size)
@@ -277,36 +277,9 @@ class MuerteEnCadaGuardadoTest {
         assertEquals("tres vueltas en el original", 3, b.blumon.simulador.pedidas(REVERSO, s.id).size)
     }
 
-    /** Una venta con su Caja sin turno, para que el registrador tenga el contexto del `/fast` (como `RegistroPorFolioTest`). */
-    private fun venta(b: BancoSobreLaBase, centavos: Int): SolicitudDeVenta {
-        val id = AttemptId.nuevo()
-        val importe = 10_000L + centavos
-        val contexto = Gson().toJson(
-            PaymentContext.FastPayment(
-                venueId = VENUE, staffId = "staff-prueba", amount = BigDecimal(importe).movePointLeft(2),
-                merchantAccountId = "cuenta-prueba", deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor,
-                shiftMembership = "NO_SHIFT_SYSTEM",
-            ),
-        )
-        val caja = CajaDelFolio("NO_SHIFT_SYSTEM", null, null, null, contexto)
-        return SolicitudDeVenta(id, VENUE, importe, Origen.VINCULADO_AL_POS, tocadoEn = b.reloj.ahora(), caja = caja)
-    }
-
-    /** `recoverDelMotor` de ESTE proceso, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado y el reloj de pared del banco. */
-    private fun registrar(b: BancoSobreLaBase): Int {
-        val api = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/").addConverterFactory(GsonConverterFactory.create()).build()
-            .create(PaymentApiService::class.java)
-        val recuperacion = LedgerApprovalRecovery(
-            b.db.paymentAttemptDao(), FastPaymentRecorder(api), mockk(), puedeRegistrar = { true },
-            libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = { b.reloj.pared().toEpochMilli() },
-        )
-        return runBlocking { recuperacion.recoverDelMotor(VENUE, b.reloj.pared().toEpochMilli()) }
-    }
-
     private companion object {
         const val T = 60_000L
         const val DOS_SEGUNDOS = 2_000L
-        const val VENUE = "venue-1"
         const val ANOTAR = "anotar"
         const val MARCAR = "marcarEnviado"
         const val APROBACION = "guardarAprobacion"
@@ -314,4 +287,34 @@ class MuerteEnCadaGuardadoTest {
         const val RECLAMO = "reclamarReverso"
         const val CIERRE = "cerrarVuelta"
     }
+}
+
+// ───────────── Lo que comparte con `MuerteConChipTest` ─────────────
+
+private const val VENUE = "venue-1"
+
+/** Una venta con su Caja sin turno, para que el registrador tenga el contexto del `/fast` (como `RegistroPorFolioTest`). */
+internal fun ventaConCaja(b: BancoSobreLaBase, centavos: Int): SolicitudDeVenta {
+    val id = AttemptId.nuevo()
+    val importe = 10_000L + centavos
+    val contexto = Gson().toJson(
+        PaymentContext.FastPayment(
+            venueId = VENUE, staffId = "staff-prueba", amount = BigDecimal(importe).movePointLeft(2),
+            merchantAccountId = "cuenta-prueba", deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor,
+            shiftMembership = "NO_SHIFT_SYSTEM",
+        ),
+    )
+    val caja = CajaDelFolio("NO_SHIFT_SYSTEM", null, null, null, contexto)
+    return SolicitudDeVenta(id, VENUE, importe, Origen.VINCULADO_AL_POS, tocadoEn = b.reloj.ahora(), caja = caja)
+}
+
+/** `recoverDelMotor` de ESTE proceso, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado y el reloj de pared del banco. */
+internal fun registrarAprobados(b: BancoSobreLaBase): Int {
+    val api = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/").addConverterFactory(GsonConverterFactory.create()).build()
+        .create(PaymentApiService::class.java)
+    val recuperacion = LedgerApprovalRecovery(
+        b.db.paymentAttemptDao(), FastPaymentRecorder(api), mockk(), puedeRegistrar = { true },
+        libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = { b.reloj.pared().toEpochMilli() },
+    )
+    return runBlocking { recuperacion.recoverDelMotor(VENUE, b.reloj.pared().toEpochMilli()) }
 }

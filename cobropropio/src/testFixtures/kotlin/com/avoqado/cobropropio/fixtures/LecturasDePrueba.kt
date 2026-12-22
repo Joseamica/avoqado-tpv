@@ -89,7 +89,7 @@ object LecturasDePrueba {
      */
     fun mastercardChipVenta(importe: Long = PESO) = Lectura(
         Marca.MASTERCARD, Entrada.CHIP, ResultadoKernel.PIDE_BANCO, 0, Cvm.PIN,
-        mc(importe, false, true, "440302") + (0x84 to "A0000000041010"),
+        mc(importe, false, true, "440302") - 0x9F03 + (0x84 to "A0000000041010"), // el kernel de contacto no lo devuelve (PAX, 21-dic)
     )
 
     // ── Amex: ARQC en venta y en cancelación, sin 9F03; el plástico trae 9F67 y el celular trae 9F71 sin 9F67 ──

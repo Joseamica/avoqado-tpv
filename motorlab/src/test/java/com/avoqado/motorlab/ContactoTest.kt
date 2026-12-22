@@ -105,6 +105,7 @@ class ContactoTest {
         val medicion = Medicion(1, ModoDeSondeo.CHIP, ModoDeCierre.BANCO_NO_CONTESTO, t0 = 0, tope = 1)
         listOf<() -> Any?>(
             { pax.sondearAmbos(1) },
+            { pax.sondearRanura(1) },
             { pax.leerChip(OyenteDeMedicion(medicion, { 0L }) { _, _ -> }) },
             { pax.tagDelChip(0x95) },
             { pax.cargarRespuesta(IssuerRspData()) },
@@ -117,6 +118,12 @@ class ContactoTest {
         val nombres = Pax::class.java.declaredMethods.map { it.name }.filter { '$' !in it }
         assertTrue(nombres.toString(), "segundaGeneracion" in nombres && "ranuraOcupada" in nombres)
         nombres.forEach { metodo(it) }
+    }
+
+    /** Lo nativo no corre aquí: si pidiera `ICC_PICC`, la antena se prendería a meses y nadie más lo notaría. */
+    @Test fun `msi24 a meses PaxDeLaTerminal sondea solo la ranura`() {
+        val cuerpo = metodo("sondearRanura")
+        assertTrue(cuerpo, "EReaderType.ICC," in cuerpo)
     }
 
     @Test fun `p3c la segunda generacion usa el onlineResult y el script de la rsp que recibe`() {

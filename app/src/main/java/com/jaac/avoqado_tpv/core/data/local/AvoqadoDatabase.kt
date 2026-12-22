@@ -224,7 +224,15 @@ import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
     // Aditiva, con default 0 = ya (MIGRATION_48_49). La rama del motor (chip y NIP) traía otra v49: se renumera a 50 (acordado).
     // 🔴 Cruza versión de esquema: instalar encima un APK con base v48 o anterior es un downgrade DESTRUCTIVO
     // (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, también las ventas por subir. El retroceso exige un APK con v49.
-    version = 49,
+    // ⭐ Version 50 (21-dic-2026, motor propio · chip con NIP): `intentos.entrada` y `intentos.cierreDelChip`. Aditiva y nullable
+    // (MIGRATION_49_50); las filas de la 49 quedan en NULL.
+    // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v50. Instalar encima uno con base v49 o
+    // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
+    // ⭐ Version 51 (22-dic-2026, motor propio · meses sin intereses): `intentos.meses`, el plazo de la venta. Aditiva y nullable
+    // (MIGRATION_50_51); las filas de la 50 quedan en NULL = de contado.
+    // 🔴 Cruza versión de esquema: para retroceder hace falta un APK que YA traiga la v51. Instalar encima uno con base v50 o
+    // anterior es un downgrade DESTRUCTIVO (`fallbackToDestructiveMigrationOnDowngrade`) que BORRA la base local, cobros incluidos.
+    version = 51,
     exportSchema = true // Schema JSONs in app/schemas/ — canonical DDL for writing migrations
 )
 @TypeConverters(ProductTypeConverters::class)  // Add ProductTypeConverters for ModifierGroups
@@ -2303,6 +2311,41 @@ abstract class AvoqadoDatabase : RoomDatabase() {
                     generateSequence { if (cursor.moveToNext()) cursor.getString(nombre) else null }.any { it == "proximo_intento_en" }
                 }
                 if (!existe) db.execSQL("ALTER TABLE pending_payments ADD COLUMN proximo_intento_en INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v50 (motor propio, chip con NIP): `intentos.entrada` (por dónde entró la tarjeta) e `intentos.cierreDelChip` (cómo cerró el
+         * chip), TEXT nullable. Sólo ADICIÓN, sin backfill: una fila de la 49 queda en NULL. Idempotente por `PRAGMA table_info`.
+         */
+        val MIGRATION_49_50 = object : Migration(49, 50) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun columnaExiste(columna: String): Boolean {
+                    db.query("PRAGMA table_info(intentos)").use { cursor ->
+                        val indiceNombre = cursor.getColumnIndex("name")
+                        while (cursor.moveToNext()) {
+                            if (cursor.getString(indiceNombre) == columna) return true
+                        }
+                    }
+                    return false
+                }
+
+                for (columna in listOf("entrada", "cierreDelChip")) {
+                    if (!columnaExiste(columna)) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `$columna` TEXT")
+                }
+            }
+        }
+
+        /**
+         * v51 (motor propio, meses sin intereses): `intentos.meses`, INTEGER nullable. Sólo ADICIÓN, sin backfill: una fila de la 50
+         * queda en NULL, que es de contado. Idempotente por `PRAGMA table_info`.
+         */
+        val MIGRATION_50_51 = object : Migration(50, 51) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columnas = db.query("PRAGMA table_info(intentos)").use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) }
+                }
+                if ("meses" !in columnas) db.execSQL("ALTER TABLE `intentos` ADD COLUMN `meses` INTEGER")
             }
         }
 

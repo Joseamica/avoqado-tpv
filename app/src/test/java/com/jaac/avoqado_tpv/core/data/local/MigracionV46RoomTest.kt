@@ -46,7 +46,7 @@ class MigracionV46RoomTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(49) // la cadena sigue hasta la v49 (D5, motor propio)
+            assertThat(sql.version).isEqualTo(51) // la cadena sigue hasta la v51 (D5, motor propio, la cita de cada venta)
             assertThat(tablas(db)).containsAtLeast("proof_of_sale_queue", "actionable_sale_cache", "pending_refunds")
             assertThat(tablas(db)).doesNotContain("verification_queue")
 
@@ -73,14 +73,14 @@ class MigracionV46RoomTest {
         } finally { db.close() }
 
         val reabierta = DatabaseModule.provideDatabase(context)
-        try { assertThat(reabierta.openHelper.readableDatabase.version).isEqualTo(49) } finally { reabierta.close() }
+        try { assertThat(reabierta.openHelper.readableDatabase.version).isEqualTo(51) } finally { reabierta.close() }
     }
 
     @Test fun `cadena 44 a 45 a 46 por DatabaseModule conserva pending_refunds`() {
         crearBase("44.json") { old -> old.execSQL(filaGenerica(old, "pending_refunds", "idempotency_key")!!) }
         val db = DatabaseModule.provideDatabase(context)
         try {
-            assertThat(db.openHelper.readableDatabase.version).isEqualTo(49)
+            assertThat(db.openHelper.readableDatabase.version).isEqualTo(51)
             assertThat(tablas(db)).containsAtLeast("proof_of_sale_queue", "actionable_sale_cache", "pending_refunds")
             assertThat(tablas(db)).doesNotContain("verification_queue")
             db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM pending_refunds WHERE idempotency_key = 'k1'").use { c ->

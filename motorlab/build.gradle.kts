@@ -54,6 +54,9 @@ dependencies {
     // Task 10: la libreta de verdad (Room) en CompuertaDelLaboratorioTest; las mismas versiones que :cobropropio y :app.
     testImplementation("org.robolectric:robolectric:4.11.1")
     testImplementation("androidx.test:core:1.5.0")
+    // Bloque 2 · T14: el motor de prueba y el Blumon simulado, para MotorConLectorPaxTest.
+    testImplementation(testFixtures(project(":cobropropio")))
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 
 // PrivacidadTest lee los fuentes como TEXTO: sin declararlos, un cambio que no mueve el bytecode saldría verde del caché.

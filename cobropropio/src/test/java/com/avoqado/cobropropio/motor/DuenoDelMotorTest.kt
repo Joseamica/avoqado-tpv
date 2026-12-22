@@ -17,12 +17,14 @@ import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Cortado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.EventoDeCobro.TerminalOcupada
+import com.avoqado.cobropropio.dominio.EvidenciaCapturada
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
@@ -77,6 +79,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import java.time.Instant
+import java.util.Collections
 import java.util.UUID
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration
@@ -412,6 +415,7 @@ class DuenoDelMotorTest {
 /**
  * El lector: 1 s por lectura, o [demora]. DP5 (Task 13): `leer` cierra con [cierreDeLeer] (por número de lectura) y `soltar` de
  * cada folio contesta [alSoltar]; [lectura] cambia lo que `leer` hace después de su demora (colgarse, lanzar).
+ * Bloque 2: [chip] = el chip ganó el sondeo de ese folio; [dejados], lo que el motor le contestó a cada folio, en orden.
  */
 internal class LectorDelDueno : LectorDeTarjeta {
     var lecturas = 0
@@ -423,6 +427,54 @@ internal class LectorDelDueno : LectorDeTarjeta {
         { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).toque(lecturas), cierreDeLeer(lecturas)) }
     val reservados = mutableListOf<AttemptId>()
     val soltados = mutableListOf<AttemptId>()
+    val dejados: MutableList<Pair<AttemptId, RespuestaDelBanco>> = Collections.synchronizedList(mutableListOf())
+    val detenidos = mutableListOf<AttemptId>()
+    val reservasConChip = mutableListOf<Boolean>()
+    val reservasSoloChip = mutableListOf<Boolean>()
+    val evidencias = mutableMapOf<AttemptId, EvidenciaCapturada>()
+    var chip: (AttemptId) -> Boolean = { false }
+    var estaColgado = false
+
+    /** Lo pone el mundo: anota cada `dejar` en su `orden`. */
+    var alDejar: () -> Unit = {}
+
+    /** Los folios de cada `evidenciaGuardada`, en orden; y lo que corre en ese momento, y al pedir una evidencia. */
+    val guardadas = mutableListOf<AttemptId>()
+    var alGuardarEvidencia: (AttemptId) -> Unit = {}
+    var alPedirEvidencia: () -> Unit = {}
+
+    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean): Boolean {
+        reservasConChip += chip
+        reservasSoloChip += soloChip
+        return reservar(folio)
+    }
+
+    override fun detener(folio: AttemptId) {
+        detenidos += folio
+    }
+
+    override fun dejar(folio: AttemptId, respuesta: RespuestaDelBanco) {
+        dejados += folio to respuesta
+        alDejar()
+    }
+
+    override fun sesionDeChip(folio: AttemptId): Boolean = chip(folio)
+
+    override fun colgado(): Boolean = estaColgado
+
+    override suspend fun evidencia(folio: AttemptId, esperaMs: Long): EvidenciaCapturada? {
+        alPedirEvidencia()
+        if (folio !in evidencias) delay(esperaMs) // como el de verdad: sin evidencia, la espera se gasta entera
+        return evidencias[folio]
+    }
+
+    override fun evidenciasSinTomar(): List<EvidenciaCapturada> = evidencias.values.toList()
+
+    override fun evidenciaGuardada(folio: AttemptId) {
+        evidencias.remove(folio)
+        guardadas += folio
+        alGuardarEvidencia(folio)
+    }
 
     override suspend fun reservar(folio: AttemptId): Boolean {
         reservados += folio
@@ -446,8 +498,13 @@ internal class BlumonDelDueno : PuertoBlumon {
     var inits = 0
     var ventas = 0
     var cancelaciones = 0
+    /** Lo que salió en cada venta, y cuántos reversos salieron. */
+    val cuerpos = mutableListOf<String>()
+    var reversos = 0
     /** Task 13: Blumon no da sesión (el paso 2 sale `SIN_LLAVES`). */
     var sinSesion = false
+    /** Blumon tampoco renueva el token. */
+    var sinToken = false
     var venta: suspend (referencia: String) -> Respuesta = { delay(1_000); Respuesta.Http(200, APROBADA.replace(ECO, it), true) }
 
     override suspend fun iniciarSesion(espera: Duration): SesionBlumon? {
@@ -456,14 +513,16 @@ internal class BlumonDelDueno : PuertoBlumon {
         return SesionBlumon("token-del-dueno", ByteArray(16) { (it + 1).toByte() }, "FFFF9876543210E00000".hexABytes(), 10)
     }
 
-    override suspend fun renovarToken(espera: Duration) = TokenDeBlumon("token-renovado")
+    override suspend fun renovarToken(espera: Duration) = if (sinToken) null else TokenDeBlumon("token-renovado")
 
     override suspend fun cobrar(sesion: SesionBlumon, cuerpo: CuerpoDeBlumon, espera: Duration, limites: LimitesDelEnvio): Respuesta {
         ventas++
+        cuerpos += texto(cuerpo)
         return venta(referenciaDe(cuerpo))
     }
 
     override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
+        reversos++
         delay(1_000)
         return Respuesta.Http(200, REVERSADA.replace(ECO, referenciaDe(congelado.cuerpo)), true)
     }
@@ -480,10 +539,11 @@ internal class BlumonDelDueno : PuertoBlumon {
         throw UnsupportedOperationException("no debe ejecutarse")
     }
 
-    private fun referenciaDe(cuerpo: CuerpoDeBlumon): String =
-        JsonParser.parseString(Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readUtf8()).asJsonObject.get("reference").asString
+    private fun texto(cuerpo: CuerpoDeBlumon): String = Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readUtf8()
 
-    private companion object {
+    private fun referenciaDe(cuerpo: CuerpoDeBlumon): String = JsonParser.parseString(texto(cuerpo)).asJsonObject.get("reference").asString
+
+    companion object {
         const val ECO = "@REF@"
         const val APROBADA = """{"status":true,"id":12345,"dataResponse":{"authorization":"ABC123","batch":"$ECO","simulation":false}}"""
         const val REVERSADA = """{"status":true,"id":12347,"dataResponse":{"description":"REVERSADA","batch":"$ECO","simulation":false}}"""
@@ -505,6 +565,7 @@ internal class MundoDelDueno(
     val prueba: TestScope,
     archivo: File,
     proceso: String = Libreta.PROCESO_ID,
+    chipAbierto: Boolean = false,
     alAnotar: (IntentoEntity) -> Boolean = { true },
 ) {
     val pared: Instant = Instant.parse("2026-12-04T18:00:00Z")
@@ -519,13 +580,17 @@ internal class MundoDelDueno(
         db = db, dao = db.dao(), ahora = ahora, antesDelCommit = { alCommit(it) }, procesoId = proceso, relojDePared = { pared },
         alAnotar = alAnotar,
     )
-    val lector = LectorDelDueno()
+    var formaDelSobre: (AttemptId, String) -> Unit = { _, _ -> }
+    /** Lo que el motor hizo con la tarjeta y con Room, en orden: `dejar`, `room+` (por `sinCobro`) y `room-`. */
+    val orden: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val lector = LectorDelDueno().also { it.alDejar = { orden += "dejar" } }
+    var hayRed = true
     val blumon = BlumonDelDueno()
     val servidor = ServidorDelDueno()
     val motor = MotorDeCobro(
-        IDENTIDAD, lector, object : Red { override fun hayRed() = true }, blumon, libreta, ColaDeResultados(libreta, servidor, io), HUELLA,
-        CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, { pared }, io,
-    )
+        IDENTIDAD, lector, object : Red { override fun hayRed() = hayRed }, blumon, libreta, ColaDeResultados(libreta, servidor, io), HUELLA,
+        CatalogoDeRechazos.BLUMON, Relojes(), fondo, ahora, { pared }, io, chipAbierto, { id, forma -> formaDelSobre(id, forma) },
+    ).also { it.antesDeRoom = { porSinCobro -> orden += if (porSinCobro) "room+" else "room-" } }
 
     fun solicitud(caja: CajaDelFolio? = null) =
         SolicitudDeVenta(AttemptId.nuevo(), DuenoDelMotorTest.VENUE, 10_000, Origen.VINCULADO_AL_POS, ahora(), caja)

@@ -389,6 +389,21 @@ class AngelPayPublicPrinterTest {
         io.mockk.verify(exactly = 0) { AngelPaySDK.printTicket(any()) }
     }
 
+    // El ticket del cobro salía tenue y la copia (por el SDK) no: initPrinter() deja letra null y LEVEL_1.
+    @Test fun `el ticket del cobro usa la letra y la oscuridad de la copia, puestas despues de initPrinter`() = runTest {
+        gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
+        val pending = async { gateway.printTicket(ticket()) }
+        runCurrent()
+        callbacks.single().onPrintResult(0)
+        assertTrue(pending.await().isSuccess)
+        io.mockk.verifyOrder {
+            printer.initPrinter()
+            printer.setTypeface(android.graphics.Typeface.DEFAULT)
+            printer.setGray(com.nexgo.oaf.apiv3.device.printer.GrayLevelEnum.LEVEL_2)
+            printer.startPrint(any(), any())
+        }
+    }
+
     @Test fun `public printer blank spacer paragraph and post spacing preserve row order and style`() = runTest {
         gateway.receiptPrintDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
         rejectSdkEmptyText()

@@ -42,7 +42,10 @@ internal object TablaDeAdmision {
     private val LARGOS = mapOf(0x9F27 to 2, 0x9F26 to 16, 0x9F36 to 4, 0x9F37 to 8, 0x9F02 to 12, 0x9F03 to 12,
         0x5F2A to 4, 0x9F1A to 4, 0x9C to 2, 0x82 to 4, 0x95 to 10, 0x9F34 to 6)
 
-    /** Los kernels de Visa y Amex no devuelven el 9F03 (medido): falta = cero. El armado del mensaje lo manda en ceros. */
+    /**
+     * Los kernels de Visa y Amex sin contacto no devuelven el 9F03, y el de contacto (chip) con ninguna marca (medido): falta = cero.
+     * El armado del mensaje lo manda en ceros.
+     */
     private val SIN_9F03 = setOf(Marca.VISA, Marca.AMEX)
 
     /** Métodos del CVM (9F34) que el chip admite. */
@@ -73,7 +76,7 @@ internal object TablaDeAdmision {
         val tags = lectura.tags
         if (lectura.entrada == Entrada.CHIP) reglaDelChip(lectura, operacion, perfiles)?.let { return it }
 
-        val faltaCero = lectura.kernel in SIN_9F03 && 0x9F03 !in tags
+        val faltaCero = (lectura.entrada == Entrada.CHIP || lectura.kernel in SIN_9F03) && 0x9F03 !in tags
         val bienFormados = LARGOS.all { (tag, largo) ->
             (tag == 0x9F03 && faltaCero) || tags[tag]?.matches(Regex("[0-9A-F]{$largo}")) == true
         }

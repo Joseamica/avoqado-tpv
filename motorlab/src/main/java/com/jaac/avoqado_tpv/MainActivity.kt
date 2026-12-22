@@ -141,9 +141,10 @@ class MainActivity : Activity() {
     /**
      * Pinta en cada cambio del carril o de los folios y en cada latido (cada segundo) mientras se ve; al dejar de verse se
      * suelta, y el latido con él. La fila del motor puede cambiar sin evento (un reverso tras «por confirmar»): al verse y en
-     * cada latido el laboratorio la relee. La cabeza lee la red al pintar, así que el latido la mantiene al día aunque el carril
-     * no publique. `pintar()` no toca los campos de la identidad ni el importe: repintar no borra lo que se teclea. Es sólo la
-     * vista: no toca el carril ni retrasa ninguna orden. El latido revisa cada segundo, pero sólo escribe el texto que cambió.
+     * cada latido el laboratorio la relee. La cabeza escribe la última red que contestó Android (la pregunta la app, fuera de
+     * este hilo), así que el latido la mantiene al día aunque el carril no publique. `pintar()` no toca los campos de la identidad
+     * ni el importe: repintar no borra lo que se teclea. Es sólo la vista: no toca el carril ni retrasa ninguna orden. El latido
+     * revisa cada segundo, pero sólo escribe el texto que cambió.
      */
     override fun onStart() {
         super.onStart()

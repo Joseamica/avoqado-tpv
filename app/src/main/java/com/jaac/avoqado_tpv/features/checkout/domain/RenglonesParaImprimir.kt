@@ -35,6 +35,7 @@ fun renglonesParaImprimir(venta: VentaLocal): List<OrderItem> = venta.renglones.
             )
         },
         notes = r.nota,
+        isCortesia = r.totalCents == 0 && r.brutoCents > 0,
         kitchenStatus = KitchenStatus.PENDING,
         createdAt = Instant.ofEpochMilli(venta.createdAtLocal),
         sentToKitchenAt = null,

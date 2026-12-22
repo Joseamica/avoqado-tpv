@@ -232,6 +232,7 @@ class ArmadoDelMensajeTest {
             "8414A0000000041010", "9F09040002", "9F1A03484", "95100000000000", SERIE_9F1E, "50044D43",
         )
         assertEquals(21, esperados.size)
+        assertFalse("la lectura por chip no trae 9F03: va en ceros", 0x9F03 in chipCompleta.tags)
         assertEquals(esperados.joinToString(""), tags(chipCompleta))
         // uno que falta se omite, como sin contacto
         assertEquals((esperados - "9F3306E0B8C8" - "50044D43").joinToString(""), tags(chipCompleta.con(sin = setOf(0x9F33, 0x50))))
@@ -251,7 +252,7 @@ class ArmadoDelMensajeTest {
 
     /** El cuerpo entero, letra por letra, que salía antes de que existiera el chip. */
     @Test fun `k4 la misma lectura sin contacto arma el mismo cuerpo que hoy`() {
-        val cuerpo = armado.venta(id, importe, chipCompleta.con(entrada = Entrada.SIN_CONTACTO), dukpt())
+        val cuerpo = armado.venta(id, importe, chipCompleta.con(entrada = Entrada.SIN_CONTACTO, tags = mapOf(0x9F03 to "000000000000")), dukpt())
         val deHoy = """{"idMembership":"","posId":12345,"amount":123.45,"reference":"0f8fad5bd9cb469fa165b0867728950e","currency":"484","entryMode":"contactless","authentication":"signature",""" +
             """"presentCardData":{"track2Length":35,"cardholderName":"","emvTags":"9F2702809F2616A1B2C3D4E5F607189F3708A1B2C3D49F360400019C0200820420009F3306E0B8C89F34064403029A062612155F2A034849F02120000000123459F03120000000000009F3502225F3402019F101406010A03A000008414A00000000410109F090400029F1A03484951000000000009F1E20303030303030303030319F6E082070000050044D43",""" +
             """"bin":"555555","last4":"4444","data":"5555555555554444",""" +

@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
 import java.util.Locale
 
-/** Cuándo se pinta: en cada cambio del carril o de los folios, y en cada latido. La cabeza lee la red AL PINTAR (T5 de L-d2). */
+/**
+ * Cuándo se pinta: en cada cambio del carril o de los folios, y en cada latido. La red de la cabeza sólo se ve al repintar
+ * (T5 de L-d2).
+ */
 internal fun momentosDePintar(situacion: Flow<*>, folios: Flow<*>, latido: Flow<Unit>): Flow<Unit> =
     merge(combine(situacion, folios) { _, _ -> }, latido)
 
@@ -62,6 +65,7 @@ internal fun textoDelLector(aviso: AvisoDelLector, soloAntena: Boolean, colgado:
         AvisoDelLector.Nada -> "Nada"
         is AvisoDelLector.PideNip -> "PideNip ${aviso.n}"
         is AvisoDelLector.NoRetiresLaTarjeta -> "NoRetiresLaTarjeta"
+        is AvisoDelLector.MeteOtraVez -> "No se leyó el chip. Saca la tarjeta y métela otra vez."
         is AvisoDelLector.RetiraLaTarjeta -> "RetiraLaTarjeta"
         is AvisoDelLector.RetiraLaAnterior -> "RetiraLaAnterior"
     } + " · sólo antena: ${siONo(soloAntena)} · colgado: ${siONo(colgado)}" + if (vigiaCorto) " · vigía corto" else ""

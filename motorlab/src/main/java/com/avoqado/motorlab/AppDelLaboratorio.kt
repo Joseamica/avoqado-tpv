@@ -36,6 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
 import kotlin.concurrent.thread
@@ -60,12 +61,13 @@ class AppDelLaboratorio : Application() {
 
     /** La serie medida al arrancar (bloque P0): «midiendo…» hasta que su hilo termina. */
     @Volatile private var serie: String = "Serie del aparato: midiendo…"
+    private lateinit var redDeLaCabeza: RedParaLaCabeza
     private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         val archivo = ArchivoDeIdentidad(noBackupFilesDir)
-        // Bloque P0: la serie desde el arranque en frío, ANTES del lector y de todo `AppManager.init` (que carga los parámetros
+        // Bloque P0: la serie desde el arranque en frío, sin esperar al lector ni a su `AppManager.init` (que carga los parámetros
         // EMV; el DAL no los necesita). En su propio hilo y cada vía con plazo: un DAL colgado no detiene la pantalla ni la vía
         // `Build`. El DAL directo, no `Sdk.getDal()`, que imprime la traza al fallar (`Sdk.java:40-47`): aquí sólo sale la clase.
         // Sin `READ_PHONE_STATE`: si `Build` no puede, eso es el dato.
@@ -82,6 +84,8 @@ class AppDelLaboratorio : Application() {
         }
         respondedor = RespondedorLocal(ahora = SystemClock::elapsedRealtime) // el reloj de las notas de los folios
         red = RedDelLaboratorio(this)
+        redDeLaCabeza = RedParaLaCabeza(red, SystemClock::elapsedRealtime)
+        alcance.launch { while (true) { redDeLaCabeza.preguntar(); delay(1_000) } }
         val pax = PaxDeLaTerminal(this)
         val relojes = relojesDelLaboratorio(noBackupFilesDir)
         vigiaCorto = relojes != RelojesDelLector()
@@ -99,7 +103,7 @@ class AppDelLaboratorio : Application() {
             fabrica = fabricaDelLaboratorio(
                 this, lector, red, "http://127.0.0.1:${respondedor.puerto}/",
                 compuertaDelLaboratorio(
-                    bandera = { File(noBackupFilesDir, "compuertas").exists() },
+                    bandera = { detieneEn(File(noBackupFilesDir, "compuertas"), it) },
                     escribir = { Log.i("motorlab", it) },
                     dormir = Thread::sleep,
                 ),
@@ -126,13 +130,14 @@ class AppDelLaboratorio : Application() {
      * debajo, la serie medida al arrancar y lo del lector ([textoDelLector]).
      */
     internal fun cabecera(): String =
-        "Proceso ${Process.myPid()} · red: ${if (red.hayRed()) "sí" else "no"} · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
+        "Proceso ${Process.myPid()} · red: ${redDeLaCabeza.texto()} · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
             (if (respondedor.mudo) " (mudo)" else "") + (respondedor.retencion()?.let { " · $it" } ?: "") + "\n" + serie + "\n" +
             textoDelLector(lector.aviso.value, lector.soloAntena.value != null, lector.colgado(), vigiaCorto)
 }
 
 /**
- * El vigía corto: con el archivo `no_backup/vigia-corto` al arrancar, TODA llamada a la PAX que pase de 300 ms deja el lector colgado.
+ * El vigía corto: con el archivo `no_backup/vigia-corto` al arrancar, TODA llamada del lector que pase de 300 ms (a la PAX, o la consulta
+ * de la red) lo deja colgado.
  * Para ver en el aparato un lector colgado sin esperar 20 s. Como `compuertas`, sólo vive en `:motorlab`.
  */
 internal fun relojesDelLaboratorio(carpeta: File): RelojesDelLector =
@@ -140,7 +145,7 @@ internal fun relojesDelLaboratorio(carpeta: File): RelojesDelLector =
 
 private const val IMPORTE = 2_550L // $25.50: distinto de $1 y dentro del tope de la tarjeta del laboratorio ($100)
 private const val ESPERA = 30_000L // la misma espera de lectura que el motor
-private const val PLAZO_DE_SERIE_MS = 3_000L // por vía: lo que pase de esto sale «ilegible (SinRespuesta)»
+internal const val PLAZO_DE_SERIE_MS = 3_000L // por vía de la serie y para la red: lo que pase de esto sale «ilegible (SinRespuesta)»
 
 /** La lectura seca de L-c, tal cual: no cobra; sólo lo permitido del informe. */
 private suspend fun leerEnSeco(lector: LectorPax): String {
@@ -189,7 +194,7 @@ internal suspend fun leerEnSecoConChip(
     }
 }
 
-private const val NO_REGRESO = "una llamada a la PAX no regresó; cierra y abre la app"
+private const val NO_REGRESO = "una llamada del lector no regresó; cierra y abre la app"
 
 private fun respuestaDeLaSeca(cierre: ModoDeCierre): RespuestaDelBanco = when (cierre) {
     ModoDeCierre.BANCO_NO_CONTESTO -> RespuestaDelBanco.SinRespuesta
@@ -235,8 +240,8 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
 
 /**
  * Task 10 (C4, §8.4): abre UNA libreta, con la [compuerta], ANTES de armar el motor, y la MISMA va al motor y al visor: lo que la
- * PAX corta en una compuerta es la escritura del motor. Bloque 2 (2b): abre el chip, y [formaDelSobre] y [perderLaRespuesta] van tal cual
- * al motor. [abrir] sólo lo cambia la prueba.
+ * PAX corta en una compuerta es la escritura del motor. Bloque 2 (2b): abre el chip, así que también alista el lector
+ * ([LectorPax.alistar]), y [formaDelSobre] y [perderLaRespuesta] van tal cual al motor. [abrir] sólo lo cambia la prueba.
  */
 internal fun fabricaDelLaboratorio(
     context: Context,
@@ -258,6 +263,7 @@ internal fun fabricaDelLaboratorio(
         formaDelSobre = formaDelSobre,
         perderLaRespuesta = perderLaRespuesta,
     )
+    lector.alistar()
     MotorDelProceso(motor) to FilasDeLaLibreta(libreta)
 }
 

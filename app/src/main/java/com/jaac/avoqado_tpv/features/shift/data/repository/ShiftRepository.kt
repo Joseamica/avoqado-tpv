@@ -601,7 +601,7 @@ class ShiftRepository(
                     val original = saved.getOrThrow()
                     // La foto remota vieja no deshace un cierre local de ESA caja.
                     if (original.localStatus != "OPEN" || original.serverShiftId != shiftDto.id)
-                        return Result.Success(proyectar(original))
+                        return Result.Success(proyectar(original).copy(sinConfirmar = sinConfirmar))
                 }
                 val shift = shiftDto?.toDomain()?.copy(localShiftSessionId = database.localShiftSessionDao().abierta(venueId)?.localSessionId)
 

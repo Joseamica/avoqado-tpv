@@ -193,6 +193,11 @@ class CajaDelNegocioTrasCierreRemotoRoomTest {
         }
         coEvery { api.getKnownShiftState(venue, vieja) } returns Response.success(KnownShiftState(vieja, venue, "OPEN"))
         assertThat(leida().con("abierta")).isEqualTo(false.con("abierta"))
+
+        // Codex r4 #1: lo mismo si el servidor contesta que hay OTRA abierta y no qué pasó con la de aquí.
+        coEvery { api.getCurrentShift(venue) } returns Response.success(CurrentShiftResponse(caja(nueva)))
+        coEvery { api.getKnownShiftState(venue, vieja) } throws IOException("sin red")
+        assertThat(leida().con("otra abierta")).isEqualTo(true.con("otra abierta"))
     }
 
     // Codex r2 #2: una respuesta lenta que confirma el cierre sigue valiendo; no se acorta la espera de quien decide si se cobra.

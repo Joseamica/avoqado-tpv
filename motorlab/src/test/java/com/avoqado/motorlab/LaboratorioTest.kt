@@ -14,7 +14,9 @@ import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.SaludDeLaLibreta
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
+import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.KernType
+import com.pax.jemv.clcommon.RetCode
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
 import kotlinx.coroutines.CompletableDeferred
@@ -172,6 +174,106 @@ class LaboratorioTest {
         } finally {
             lento.cancel()
             hilo.shutdownNow()
+        }
+    }
+
+    /** La PAX con un chip adentro; sin dinero: ni el motor ni su libreta se enteran. */
+    private fun conChip(relojes: RelojesDelLector = RelojesDelLector(), arma: PaxDeMentira.() -> Unit = {}): PaxDeMentira {
+        val pax = PaxDeMentira().apply {
+            codigoDeContacto = 0
+            ambos = { ranura = { true }; Gano.CHIP }
+            arma()
+        }
+        lector = LectorPax(pax, red, relojes)
+        lab = nuevo()
+        return pax
+    }
+    private fun lecturaConChip(cierre: ModoDeCierre = ModoDeCierre.BANCO_NO_CONTESTO, espera: Long = 0): String {
+        lab.orden(Orden.LecturaSecaConChip(cierre, espera))
+        carrilVacio()
+        return esperar { it.trabajo == null }.lecturaSeca!!
+    }
+
+    /** La tarjeta de mentira aprueba sólo si le cargaron el ARPC: así cada modo deja una evidencia distinta. */
+    @Test fun `s1 la lectura seca con chip deja la respuesta del modo elegido y ensena la evidencia`() {
+        val modos = listOf(
+            ModoDeCierre.BANCO_NO_CONTESTO to "SIN_RESPUESTA|OK:AAC",
+            ModoDeCierre.APROBADO_DE_MENTIRA to "COMPLETA|OK:TC",
+            ModoDeCierre.RECHAZO_DE_MENTIRA to "COMPLETA|OK:AAC",
+        )
+        for ((cierre, evidencia) in modos) {
+            conChip { segunda = { rsp -> completadoDe(RetCode.EMV_OK, if (rsp.authData.isEmpty()) ACType.AC_AAC else ACType.AC_TC, null) } }
+            val t0 = System.nanoTime()
+            val texto = lecturaConChip(cierre, espera = 300)
+            assertTrue("esperó al banco", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0) >= 300)
+            assertTrue(texto, texto.startsWith("Lectura n.º 1\nCon chip · cierre: ${cierre.texto} · espera del banco: 300 ms\n"))
+            assertTrue(texto, "Resultado: Leída" in texto && "Entrada: CHIP" in texto && "\nEvidencia: $evidencia\n" in texto)
+            assertEquals("guardada", emptyList<Any>(), lector.evidenciasSinTomar())
+            assertTrue(libre())
+        }
+        assertEquals(emptyList<String>(), motor.llamadas)
+        assertEquals(emptyList<FolioDelHistorial>(), historial.leer())
+    }
+
+    /** El sondeo de mentira sólo termina si lo paran: sin `detener`, la lectura no acaba. Mientras, no se acepta otro trabajo. */
+    @Test fun `s2 cancelar con una lectura seca con chip detiene su folio`() {
+        val enSondeo = CountDownLatch(1)
+        conChip { ambos = { enSondeo.countDown(); aguanta(parado); Gano.PARADO } }
+        armado()
+        lab.orden(Orden.LecturaSecaConChip(ModoDeCierre.BANCO_NO_CONTESTO, 0))
+        aguanta(enSondeo)
+        lab.orden(Orden.Cobrar(2_537))
+        lab.orden(Orden.LecturaSecaConChip(ModoDeCierre.BANCO_NO_CONTESTO, 0))
+        lab.orden(Orden.Cancelar)
+        val s = esperar { it.trabajo == null }
+        assertTrue(s.lecturaSeca!!, "Resultado: Cancelada" in s.lecturaSeca!!)
+        for (que in listOf("Cobrar", "Lectura seca con chip")) {
+            assertTrue(s.avisos.any { "no se acepta «$que»: hay una lectura seca con chip en curso" in it })
+        }
+        assertTrue(s.avisos.any { "se pidió cancelar la lectura seca con chip" in it })
+        assertEquals(0, motor.cuantas("cobrar") + motor.cuantas("cortar"))
+        assertTrue(libre())
+    }
+
+    /** Con otro dueño no espera: lo dice en el momento. */
+    @Test fun `la lectura seca con chip con el lector ocupado lo dice`() {
+        conChip()
+        val otro = AttemptId.nuevo()
+        assertTrue(lector.siguienteFolio(otro))
+        assertEquals("Lectura n.º 1\nEl lector está ocupado o colgado", lecturaConChip())
+        assertTrue(lector.soltarFolio(otro))
+    }
+
+    /**
+     * La bandera es el archivo. Cuelga el arranque (la reserva), el kernel (la lectura) y la segunda generación: cada texto dice dónde. Los
+     * 300 ms, sólo en la reserva: los otros dos necesitan una reserva sana, y en una máquina lenta ella misma vencería.
+     */
+    @Test fun `s4 con la bandera vigia-corto el lector del laboratorio usa el tramo de 300 ms`() {
+        assertEquals(RelojesDelLector(), relojesDelLaboratorio(carpeta.root))
+        carpeta.newFile("vigia-corto")
+        val relojes = relojesDelLaboratorio(carpeta.root)
+        assertEquals(RelojesDelLector(tramoDelKernelMs = 300), relojes)
+        val holgados = RelojesDelLector(tramoDelKernelMs = 2_000)
+        val nunca = CountDownLatch(1)
+        fun cuelga() { nunca.await() }
+        try {
+            val noRegreso = "una llamada del lector no regresó; cierra y abre la app"
+            val casos = listOf<Triple<String, PaxDeMentira.() -> Unit, String>>(
+                Triple("reserva", { alIniciar = ::cuelga }, "Colgado al reservar: $noRegreso"),
+                Triple("lectura", { lecturaDelChip = { cuelga(); kernel } }, "Resultado: Colgada: $noRegreso"),
+            )
+            for ((caso, arma, texto) in casos) {
+                conChip(if (caso == "reserva") relojes else holgados, arma)
+                val salio = lecturaConChip()
+                assertTrue("$caso: $salio", texto in salio)
+                assertTrue(caso, lector.colgado())
+                assertEquals("Lectura n.º 2\nEl lector está ocupado o colgado", lecturaConChip())
+            }
+            conChip(holgados) { segunda = { cuelga(); null } }
+            val salio = espera { leerEnSecoConChip(lector, AttemptId.nuevo(), ModoDeCierre.BANCO_NO_CONTESTO, 0, plazoDeLaEvidenciaMs = 4_000) }
+            assertTrue(salio, "Resultado: Leída" in salio && salio.endsWith("Sin evidencia en 4000 ms: se colgó después de leer; $noRegreso"))
+        } finally {
+            nunca.countDown()
         }
     }
 
@@ -333,7 +435,8 @@ class LaboratorioTest {
         motor.alCobrar = leyendo()
         val vioLaParada = AtomicBoolean(false)
         val sueltaCorte = CompletableDeferred<Unit>()
-        motor.alCortar = { vioLaParada.set("pararSondeo" in synchronized(pax.pasos) { pax.pasos.toList() }); sueltaCorte.await() }
+        // La parada va en un ayudante: aquí sólo llega si `detener` ya se llamó, porque el corte no regresa hasta verla.
+        motor.alCortar = { vioLaParada.set(pax.parado.await(5, TimeUnit.SECONDS)); sueltaCorte.await() }
         l.orden(Orden.Cobrar(2_537))
         aguanta(pax.enSondeo)
         l.orden(Orden.Cancelar)

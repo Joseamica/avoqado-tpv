@@ -25,6 +25,11 @@ public enum class MotivoNoAdmitida {
     MARCA_Y_BIN_NO_COINCIDEN,
     CRIPTOGRAMA,
     CHIP_TODAVIA_NO,
+
+    // Bloque 2 (chip con NIP).
+    NIP_NO_TECLEADO,
+    NIP_FALLIDO,
+    NIP_NO_PERMITIDO,
 }
 
 /**

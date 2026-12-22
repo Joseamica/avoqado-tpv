@@ -1,20 +1,16 @@
 package com.avoqado.motorlab
 
+import com.avoqado.cobropropio.admision.veredictoDelNip
 import com.avoqado.cobropropio.dominio.AttemptId
-import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.OnlineResult
 import com.pax.jemv.clcommon.RetCode
 import com.paxsz.module.emv.process.contact.CandidateAID
-import com.paxsz.module.emv.process.contact.EmvProcess
 import com.paxsz.module.emv.process.contact.IEmvTransProcessListener
 import com.paxsz.module.emv.process.entity.IssuerRspData
-import com.paxsz.module.emv.process.enums.AidsEnum
-import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.lang.reflect.Method
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -38,26 +34,6 @@ internal enum class ModoDeCierre(val texto: String) {
     APROBADO_DE_MENTIRA("aprobado con datos de mentira"),
     RECHAZO_DE_MENTIRA("rechazo con datos de mentira"),
 }
-
-/** Qué lector ganó el sondeo. */
-internal enum class Gano { CHIP, ANTENA, VENCIO, PARADO, OTRO }
-
-/**
- * La segunda generación: lo que regresó, el retorno nativo de `EMVCompleteTrans`, el tipo de criptograma (TC/AAC; null si la
- * llamada falló: el `ACType` sería el inicial), si la regla cargó el 91 al kernel (null = no había 91) y cada `EMVSetTLVData`
- * (8A, 89, 91) que regresó ≠ 0, como «8A (código N)».
- */
-internal class Completado(
-    val kernel: Kernel,
-    val ac: String?,
-    val entrego91: Boolean?,
-    val retNativo: Int,
-    val cargasFallidas: List<String> = emptyList(),
-)
-
-/** Como lo arma [ChipDeLaTerminal]: sin `EMV_OK` no hay criptograma que valga. */
-internal fun completadoDe(ret: Int, ac: Int, entrego91: Boolean?, cargasFallidas: List<String> = emptyList()) =
-    Completado(resultadoDeLaSegunda(ret, ac), if (ret == RetCode.EMV_OK) tipoDeAc(ac) else null, entrego91, ret, cargasFallidas)
 
 /**
  * Lo nativo de la medición; lo de verdad es [ChipDeLaTerminal]. Todo corre en el hilo del kernel de la medición, salvo
@@ -136,37 +112,6 @@ internal fun respuestaDeMentira(c: ModoDeCierre): IssuerRspData = IssuerRspData(
             respCode = "05".toByteArray(Charsets.US_ASCII)
         }
     }
-}
-
-/**
- * La regla con la que `EmvProcess.completeTransProcess` decide si le entrega el 91 a la tarjeta (por el AIP según la marca, o
- * porque el CDOL2 lo pide): sus métodos privados, por reflexión, para usar LA MISMA regla y poder decir si se entregó.
- * ponytail: si `:emv` les cambia el nombre, el paso sale «falló» y `MedicionDeChipTest` lo avisa antes.
- */
-internal object ReglaDel91 {
-    private fun privado(nombre: String, vararg tipos: Class<*>): Method =
-        EmvProcess::class.java.getDeclaredMethod(nombre, *tipos).apply { isAccessible = true }
-
-    private val tipoDeAid = privado("getAidType")
-    private val porAip = privado("validateIsArpcSupportedByAIP", AidsEnum::class.java)
-    private val porCdol2 = privado("isArpcSupportedByCDOL2")
-
-    fun pide(emv: EmvProcess): Boolean = porAip.invoke(emv, tipoDeAid.invoke(emv)) == true || porCdol2.invoke(emv) == true
-}
-
-/** El resultado tal como lo arma `completeTransProcess`: ret ≠ 0 ⇒ rechazada con ese código; TC ⇒ aprobada; AAC ⇒ rechazada con 1. */
-internal fun resultadoDeLaSegunda(ret: Int, ac: Int): Kernel {
-    val aprobada = ret == RetCode.EMV_OK && ac == ACType.AC_TC
-    val codigo = if (ret == RetCode.EMV_OK && ac == ACType.AC_AAC) 1 else ret
-    val r = if (aprobada) TransResultEnum.RESULT_ONLINE_APPROVED else TransResultEnum.RESULT_ONLINE_CARD_DENIED
-    return Kernel(null, codigo, r, CvmResultEnum.CVM_NO_CVM)
-}
-
-internal fun tipoDeAc(ac: Int): String = when (ac) {
-    ACType.AC_TC -> "TC"
-    ACType.AC_AAC -> "AAC"
-    ACType.AC_ARQC -> "ARQC"
-    else -> "otro ($ac)"
 }
 
 /** «Abrió» sólo si el sondeo regresó algo que lo prueba: vencido sin tarjeta, o una tarjeta. PARADO y OTRO, tal cual. */
@@ -508,8 +453,13 @@ internal class MedidorDeChip(
 
     private fun correr(sondeo: ModoDeSondeo, cierre: ModoDeCierre, esperaDelBancoMs: Long) {
         val m = Medicion(medidas + 1, sondeo, cierre, ahora(), tope, esperaDelBancoMs)
-        if (!lector.siguienteFolio(m.folio)) {
+        if (!lector.siguienteFolio(m.folio, enOtroHilo = true)) {
             return avisar("no se acepta «Medir»: el lector tiene otro dueño (un cobro, una lectura seca o una medición sin cerrar)")
+        }
+        // La tarjeta de la lectura anterior puede seguir puesta, con el lector consultando la ranura en su hilo.
+        if (!lector.sinVueltasPendientes()) {
+            lector.soltarFolio(m.folio)
+            return avisar("no se acepta «Medir»: la consulta de la ranura no ha regresado; si se repite, cierra y abre la app")
         }
         medidas++
         avisoDeLaPantalla = null

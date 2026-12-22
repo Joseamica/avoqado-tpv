@@ -24,7 +24,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -34,60 +33,6 @@ import java.util.concurrent.atomic.AtomicReference
  * valores inventados, con la forma de `cobropropio/.../fixtures/LecturasDePrueba.kt`; nunca una captura de una tarjeta.
  */
 class LectorPaxTest {
-
-    /** La PAX de mentira: anota cada llamada y deja guionizar lo que contesta. */
-    private class PaxDeMentira : Pax {
-        val llamadas: MutableList<String> = Collections.synchronizedList(mutableListOf())
-        var codigoDePreparacion = 0
-        var alPreparar: () -> Unit = {}
-        var sondeo: () -> Sondeo = { Sondeo.TARJETA }
-        var kernel = Kernel(KernType.KERNTYPE_VIS, 0, TransResultEnum.RESULT_REQ_ONLINE, CvmResultEnum.CVM_NO_CVM)
-        var alLeer: () -> Unit = {}
-        var tags: Map<Int, ByteArray> = VISA
-        var fallaAlParar = false
-        var fallaAlCerrar = false
-        var alCerrar: () -> Unit = {}
-
-        /** Se abre con el primer `pararSondeo`: así un sondeo «activo» de mentira sabe que lo pararon. */
-        val parado = CountDownLatch(1)
-
-        override fun preparar(importeCentavos: Long): Int {
-            llamadas += "preparar $importeCentavos"
-            alPreparar()
-            return codigoDePreparacion
-        }
-
-        override fun sondear(esperaMs: Long): Sondeo {
-            llamadas += "sondear $esperaMs"
-            return sondeo()
-        }
-
-        override fun pararSondeo() {
-            llamadas += "pararSondeo"
-            parado.countDown()
-            check(!fallaAlParar)
-        }
-
-        override fun leerConElKernel(): Kernel {
-            llamadas += "kernel"
-            alLeer()
-            return kernel
-        }
-
-        override fun tag(tag: Int): ByteArray? {
-            llamadas += "tag"
-            return tags[tag]
-        }
-
-        override fun cerrarPicc() {
-            llamadas += "cerrarPicc"
-            alCerrar()
-            check(!fallaAlCerrar)
-        }
-
-        /** Las llamadas sin las de los tags: el orden de la secuencia. */
-        fun pasos(): List<String> = synchronized(llamadas) { llamadas.filter { it != "tag" } }
-    }
 
     private val folio = AttemptId.nuevo()
     private val conRed = object : Red { override fun hayRed() = true }
@@ -210,7 +155,7 @@ class LectorPaxTest {
         }
         assertEquals(
             mapOf(0x57 to "378282246310005D291210100000000000", 0x9F26 to "A1B2C3D4E5F60718", 0x9F71 to "010203", 0x9F34 to "1F0002"),
-            leerTags(pax),
+            leerTags(pax::tag),
         )
         assertEquals(TAGS.size, pax.llamadas.count { it == "tag" }) // se pide cada tag una vez
         assertEquals(TAGS.size, TAGS.toSet().size)
@@ -697,14 +642,5 @@ class LectorPaxTest {
     private companion object {
         const val IMPORTE = 2_550L
         const val ESPERA = 30_000L
-
-        fun hex(s: String) = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
-
-        /** Una Visa de plástico como la mide la PAX: el 9F34 relleno 1E0302 y sin 9F03. PAN de prueba público. */
-        val VISA: Map<Int, ByteArray> = mapOf(
-            0x57 to "4111111111111111D291210100000000000F", 0x5F28 to "0484", 0x9F27 to "80", 0x9F26 to "A1B2C3D4E5F60718",
-            0x9F37 to "A1B2C3D4", 0x9F36 to "0001", 0x9C to "00", 0x82 to "2000", 0x9F34 to "1E0302", 0x5F2A to "0484",
-            0x9F02 to "000000002550", 0x9F1A to "0484", 0x95 to "0000000000", 0x9F10 to "06010A03A00000",
-        ).mapValues { hex(it.value) }
     }
 }

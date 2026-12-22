@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.merge
 import java.util.Locale
 
-/** Cuándo se pinta: en cada cambio del carril o de los folios, y en cada latido. La cabeza lee la red AL PINTAR (T5 de L-d2). */
+/**
+ * Cuándo se pinta: en cada cambio del carril o de los folios, y en cada latido. La red de la cabeza sólo se ve al repintar
+ * (T5 de L-d2).
+ */
 internal fun momentosDePintar(situacion: Flow<*>, folios: Flow<*>, latido: Flow<Unit>): Flow<Unit> =
     merge(combine(situacion, folios) { _, _ -> }, latido)
 
@@ -52,6 +55,27 @@ internal fun textoDelInforme(i: Informe): String = buildString {
         },
     )
     i.error?.let { append(" · error $it") }
+    i.evidencia?.let { append(" · evidencia $it") }
+    i.tiempos?.let { append(" · " + textoDeLosTiempos(it)) }
+}
+
+/** Lo del lector para la cabeza de la pantalla, sin folios. [vigiaCorto] = el de prueba ([relojesDelLaboratorio]). */
+internal fun textoDelLector(aviso: AvisoDelLector, soloAntena: Boolean, colgado: Boolean, vigiaCorto: Boolean): String =
+    "Lector · aviso: " + when (aviso) {
+        AvisoDelLector.Nada -> "Nada"
+        is AvisoDelLector.PideNip -> "PideNip ${aviso.n}"
+        is AvisoDelLector.NoRetiresLaTarjeta -> "NoRetiresLaTarjeta"
+        is AvisoDelLector.RetiraLaTarjeta -> "RetiraLaTarjeta"
+        is AvisoDelLector.RetiraLaAnterior -> "RetiraLaAnterior"
+    } + " · sólo antena: ${siONo(soloAntena)} · colgado: ${siONo(colgado)}" + if (vigiaCorto) " · vigía corto" else ""
+
+private fun siONo(b: Boolean) = if (b) "sí" else "no"
+
+internal fun textoDeLosTiempos(t: TiemposDelChip): String {
+    fun ms(n: Long?) = n?.let { "$it ms" } ?: "—"
+    return "Tiempos: reserva ${ms(t.reservaMs)} (arranque ${ms(t.arranqueMs)} · consulta ${ms(t.consultaInicialMs)} · preparación " +
+        "${ms(t.preparacionMs)}) · desde la lectura: ${t.consultas} consultas · hueco máximo ${ms(t.huecoMaximoMs)} · cargas " +
+        "${ms(t.cargasMs)} · hasta la segunda generación ${ms(t.hastaLaSegundaMs)}"
 }
 
 /** Lo que dio leer la libreta para un folio. `Ilegible` = `buscar` lanzó: por confirmar, nunca un desenlace. */

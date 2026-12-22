@@ -160,6 +160,7 @@ class MotorChipTest {
                 bancoAprueba()
                 alCommit = { if (it == "guardarAprobacion") throw IllegalStateException("no se guardó") }
             },
+            Triple("aprobación con la base ocupada más de 30 s", EstadoDelIntento.APROBADO) { bancoAprueba(); baseOcupadaAlAprobar(35_000) },
             Triple("cero bytes", EstadoDelIntento.NO_SALIO) { blumon.venta = { Respuesta.NoEnviada } },
             Triple("chip no admitido", EstadoDelIntento.NO_SALIO) {
                 lector.lectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).con(entrada = Entrada.CHIP), SIN_ACREDITAR) }

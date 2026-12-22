@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import timber.log.Timber
+import com.avoqado.motorlab.AvisoDelLector
 import com.jaac.avoqado_tpv.R
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoCard
@@ -822,8 +823,9 @@ fun PaymentScreen(
                             elapsedSeconds++
                         }
                     }
+                    val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()
                     // Con el motor propio leyendo el chip, lo mismo que con el SDK. Sin el aviso rojo: el cliente puede estar tecleando su NIP.
-                    if (tarjetaAdentro(viewModel.avisoDelLector.collectAsStateWithLifecycle().value)) PaymentLoadingContent(
+                    if (tarjetaAdentro(aviso)) PaymentLoadingContent(
                         message = "Procesando chip...",
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     ) else PaymentDetectingCard(
@@ -831,6 +833,7 @@ fun PaymentScreen(
                         desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,
                         soloAntena = viewModel.soloAntena.collectAsStateWithLifecycle().value,
+                        aviso = aviso,
                         showTimeoutWarning = elapsedSeconds >= 30,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     )
@@ -1480,6 +1483,7 @@ private fun PaymentDetectingCard(
     desglose: String? = null,
     isRefund: Boolean = false,
     soloAntena: Boolean = false,
+    aviso: AvisoDelLector = AvisoDelLector.Nada,
     showTimeoutWarning: Boolean = false,
     onCancel: (() -> Unit)? = null
 ) {
@@ -1543,7 +1547,7 @@ private fun PaymentDetectingCard(
 
             // Instructions (smaller, below amount)
             Text(
-                text = textoDeEspera(soloAntena, isRefund),
+                text = textoDeEspera(soloAntena, isRefund, aviso),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center

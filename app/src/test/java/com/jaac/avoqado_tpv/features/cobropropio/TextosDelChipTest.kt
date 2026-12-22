@@ -30,7 +30,8 @@ class TextosDelChipTest {
         assertEquals(Franja("No retires la tarjeta"), textoDeLaFranja(AvisoDelLector.NoRetiresLaTarjeta(folio)))
         assertEquals(Franja("Retira la tarjeta"), textoDeLaFranja(AvisoDelLector.RetiraLaTarjeta(folio)))
         assertEquals(
-            Franja("Retira la tarjeta anterior. Para insertar, vuelve a cobrar"), textoDeLaFranja(AvisoDelLector.RetiraLaAnterior(folio)),
+            Franja("Si hay una tarjeta en la ranura, sácala", "Para insertar, vuelve a cobrar"),
+            textoDeLaFranja(AvisoDelLector.RetiraLaAnterior(folio)),
         )
         assertEquals(Franja("Saca la tarjeta y métela otra vez", "No se leyó el chip"), textoDeLaFranja(AvisoDelLector.MeteOtraVez(folio)))
         assertNull(textoDeLaFranja(AvisoDelLector.Nada))
@@ -51,11 +52,22 @@ class TextosDelChipTest {
         assertEquals(listOf(CausaDelNoSeCobro.NIP_INCORRECTO), CausaDelNoSeCobro.entries.filter { "NIP incorrecto" in textoDeLaCausa(it) })
     }
 
-    @Test fun `p11h la espera con soloAntena dice Acerca la tarjeta, sin el y el reembolso como hoy`() {
-        assertEquals("Acerca la tarjeta", textoDeEspera(soloAntena = true, isRefund = false))
-        assertEquals("Acerca o inserta la tarjeta", textoDeEspera(soloAntena = false, isRefund = false))
+    /** Con `MeteOtraVez` la antena está apagada hasta que saquen la tarjeta: el centro pide lo mismo que la franja. */
+    @Test fun `p11h la espera con soloAntena dice Acerca la tarjeta, con MeteOtraVez lo de la franja, y el reembolso como hoy`() {
+        val otraVez = AvisoDelLector.MeteOtraVez(folio)
+        val losDemas = listOf(
+            AvisoDelLector.Nada, AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio),
+            AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio),
+        )
+        for (aviso in losDemas) {
+            assertEquals("$aviso", "Acerca la tarjeta", textoDeEspera(soloAntena = true, isRefund = false, aviso = aviso))
+            assertEquals("$aviso", "Acerca o inserta la tarjeta", textoDeEspera(soloAntena = false, isRefund = false, aviso = aviso))
+        }
         for (soloAntena in listOf(true, false)) {
-            assertEquals("Acerca o inserta la tarjeta para reembolso", textoDeEspera(soloAntena, isRefund = true))
+            assertEquals("Saca la tarjeta y métela otra vez", textoDeEspera(soloAntena, isRefund = false, aviso = otraVez))
+            for (aviso in losDemas + otraVez) {
+                assertEquals("$aviso", "Acerca o inserta la tarjeta para reembolso", textoDeEspera(soloAntena, isRefund = true, aviso = aviso))
+            }
         }
     }
 

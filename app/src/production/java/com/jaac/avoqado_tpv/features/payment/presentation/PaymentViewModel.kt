@@ -842,7 +842,8 @@ class PaymentViewModel @Inject constructor(
                     s is PaymentState.Error ||
                     s is PaymentState.PrintError
                 if (resolved) {
-                    paymentStateHolder.setChargeAttemptActive(false)
+                    // Al lector colgado sólo lo suelta «Reiniciar»: mientras se vea ese botón, un cobro del POS no puede quitar la pantalla.
+                    paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)
                     paymentStateHolder.setCharging(false)
                 } else if (s !is PaymentState.Success) {
                     // Working (entering amount, rating, tip, merchant, detecting card, processing…)

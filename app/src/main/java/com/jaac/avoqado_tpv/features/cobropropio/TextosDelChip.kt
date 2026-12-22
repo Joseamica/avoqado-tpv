@@ -13,7 +13,10 @@ internal object TextosDelChip {
     /** La ranura no quedó lista: esta venta sólo se puede cobrar acercando la tarjeta. */
     const val ESPERA_SOLO_ANTENA = "Acerca la tarjeta"
     const val RETIRA_LA_TARJETA = "Retira la tarjeta"
-    const val RETIRA_LA_ANTERIOR = "Retira la tarjeta anterior. Para insertar, vuelve a cobrar"
+
+    /** Mientras la antena escucha, el lector no mira la ranura: el aviso sigue puesto aunque ya sacaran la tarjeta, y no afirma que hay una. */
+    const val SI_HAY_UNA_TARJETA_SACALA = "Si hay una tarjeta en la ranura, sácala"
+    const val PARA_INSERTAR_VUELVE_A_COBRAR = "Para insertar, vuelve a cobrar"
 
     /** El chip no contestó: se vuelve a intentar en la misma venta. */
     const val METELA_OTRA_VEZ = "Saca la tarjeta y métela otra vez"
@@ -44,20 +47,24 @@ internal fun textoDeLaFranja(aviso: AvisoDelLector): Franja? = when (aviso) {
         Franja(TextosDelChip.NO_RETIRES_LA_TARJETA, if (aviso.n >= 2) TextosDelChip.VUELVE_A_TECLEAR_TU_NIP else TextosDelChip.TECLEA_TU_NIP)
     is AvisoDelLector.NoRetiresLaTarjeta -> Franja(TextosDelChip.NO_RETIRES_LA_TARJETA)
     is AvisoDelLector.RetiraLaTarjeta -> Franja(TextosDelChip.RETIRA_LA_TARJETA)
-    is AvisoDelLector.RetiraLaAnterior -> Franja(TextosDelChip.RETIRA_LA_ANTERIOR)
+    is AvisoDelLector.RetiraLaAnterior -> Franja(TextosDelChip.SI_HAY_UNA_TARJETA_SACALA, TextosDelChip.PARA_INSERTAR_VUELVE_A_COBRAR)
     is AvisoDelLector.MeteOtraVez -> Franja(TextosDelChip.METELA_OTRA_VEZ, TextosDelChip.NO_SE_LEYO_EL_CHIP)
     AvisoDelLector.Nada -> null
 }
 
-/** El lector está leyendo el chip: la espera deja de pedir la tarjeta. En los de retirarla también hay una en la ranura, pero nadie la lee. */
+/** El lector está leyendo el chip: la espera deja de pedir la tarjeta. En los de retirarla puede haber una en la ranura, pero nadie la lee. */
 internal fun tarjetaAdentro(aviso: AvisoDelLector): Boolean = when (aviso) {
     is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta -> true
     is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.MeteOtraVez, AvisoDelLector.Nada -> false
 }
 
-/** El texto de la espera de la tarjeta. El reembolso va por el SDK de siempre: su texto no cambia. */
-internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean): String = when {
+/**
+ * El texto de la espera de la tarjeta. El reembolso va por el SDK de siempre: su texto no cambia. Con `MeteOtraVez` la antena está apagada
+ * hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría.
+ */
+internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean, aviso: AvisoDelLector): String = when {
     isRefund -> "Acerca o inserta la tarjeta para reembolso"
+    aviso is AvisoDelLector.MeteOtraVez -> TextosDelChip.METELA_OTRA_VEZ
     soloAntena -> TextosDelChip.ESPERA_SOLO_ANTENA
     else -> "Acerca o inserta la tarjeta"
 }

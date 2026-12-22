@@ -46,10 +46,10 @@ private const val TOPE_MS = 60_000L
 private const val CADA_PITIDO_MS = 2_000L
 
 /**
- * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. Los avisos de sacar la tarjeta salen ALTOS su primer minuto;
- * los demás, y ésos después, en la franja normal, debajo de la barra, que se sigue viendo y tocando. La alta tapa a propósito lo que haya en
- * el tercio de arriba, también la barra, y en el recibo «Inicio» y «Nuevo Pago»: ahí se sale con «atrás» o sacando la tarjeta. Ninguna cubre
- * la pantalla completa ni se queda con los toques de lo que no tapa.
+ * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. El de retirar la tarjeta y el de meterla otra vez salen ALTOS
+ * su primer minuto; los demás, y ésos después, en la franja normal, debajo de la barra, que se sigue viendo y tocando. La alta tapa a
+ * propósito lo que haya en el tercio de arriba, también la barra, y en el recibo «Inicio» y «Nuevo Pago»: ahí se sale con «atrás» o sacando
+ * la tarjeta. Ninguna cubre la pantalla completa ni se queda con los toques de lo que no tapa.
  */
 @Composable
 internal fun FranjaDelLector(aviso: AvisoDelLector) {
@@ -83,17 +83,17 @@ internal fun FranjaDelLector(aviso: AvisoDelLector) {
 }
 
 internal fun saleAlta(aviso: AvisoDelLector): Boolean = when (aviso) {
-    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.MeteOtraVez -> true
-    is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> false
+    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.MeteOtraVez -> true
+    is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> false
 }
 
 /**
- * Cuántas veces suena cada aviso. Los de retirar, su minuto entero. El de meterla otra vez, sólo una: sigue puesto después de sacar la
- * tarjeta, y repetir el pitido diría que sigue adentro.
+ * Cuántas veces suena cada aviso. El de retirar la tarjeta, su minuto entero. El de la anterior y el de meterla otra vez, sólo una: siguen
+ * puestos después de sacarla, y repetir el pitido diría que sigue adentro.
  */
 private fun pitidos(aviso: AvisoDelLector): Int = when (aviso) {
-    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior -> (TOPE_MS / CADA_PITIDO_MS).toInt()
-    is AvisoDelLector.MeteOtraVez -> 1
+    is AvisoDelLector.RetiraLaTarjeta -> (TOPE_MS / CADA_PITIDO_MS).toInt()
+    is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.MeteOtraVez -> 1
     is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> 0
 }
 
@@ -119,7 +119,7 @@ private fun FranjaAltaOscura() = SobreElCobro(AvisoDelLector.RetiraLaTarjeta(Att
 
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
-private fun FranjaAltaClara() = SobreElCobro(AvisoDelLector.RetiraLaAnterior(AttemptId.nuevo()), oscuro = false)
+private fun FranjaAltaClara() = SobreElCobro(AvisoDelLector.RetiraLaTarjeta(AttemptId.nuevo()), oscuro = false)
 
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
@@ -131,4 +131,4 @@ private fun FranjaNormalOscura() = SobreElCobro(AvisoDelLector.PideNip(AttemptId
 
 @Preview(widthDp = 360, heightDp = 640)
 @Composable
-private fun FranjaNormalClara() = SobreElCobro(AvisoDelLector.NoRetiresLaTarjeta(AttemptId.nuevo()), oscuro = false)
+private fun FranjaNormalClara() = SobreElCobro(AvisoDelLector.RetiraLaAnterior(AttemptId.nuevo()), oscuro = false)

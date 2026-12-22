@@ -61,8 +61,8 @@ class FranjaDelLectorTest {
     }
 
     @Test fun la_alta_baja_a_la_normal_a_los_60_s_y_ahi_se_queda() {
-        pintar(AvisoDelLector.RetiraLaAnterior(folio))
-        val franja = compose.onNodeWithText("Retira la tarjeta anterior. Para insertar, vuelve a cobrar")
+        pintar(AvisoDelLector.RetiraLaTarjeta(folio))
+        val franja = compose.onNodeWithText("Retira la tarjeta")
         compose.mainClock.advanceTimeBy(59_000)
         franja.assertTopPositionInRootIsEqualTo(0.dp)
         compose.mainClock.advanceTimeBy(2_000)

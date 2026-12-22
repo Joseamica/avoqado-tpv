@@ -650,11 +650,17 @@ class SinSdkConMotorTest {
         }
     }
 
-    /** Bloque 2 · T21: al lector colgado sólo lo suelta un proceso nuevo: con él, «Reiniciar» en vez de «Reintentar»; con lo demás, no. */
-    @Test fun `k el estado que pinta un lector colgado trae el boton Reiniciar`() {
+    /**
+     * Bloque 2 · T21: al lector colgado sólo lo suelta un proceso nuevo: con él, «Reiniciar» en vez de «Reintentar»; con lo demás, no. Y
+     * sólo con ese botón en pantalla la terminal sigue apartada: un cobro de la tablet se la llevaría. El dinero se suelta con todas.
+     */
+    @Test fun `k el estado que pinta un lector colgado trae el boton Reiniciar y ningun cobro del POS se lo lleva`() {
         assumeElMotorSeOfrece()
         for (causa in CausaDelNoSeCobro.entries) conArmado {
-            coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobroPor(causa)
+            coEvery { cobro.cobrar(any(), any(), any()) } coAnswers {
+                estadoDelCobro.setCharging(true) // la ventana del dinero, abierta: la cierra el final
+                FinalDelMotor.NoSeCobroPor(causa)
+            }
             metodoDePago()
             vm.startPayment("100.00")
 
@@ -662,6 +668,30 @@ class SinSdkConMotorTest {
             assertEquals(textoDeLaCausa(causa), error.message)
             assertEquals("$causa", causa == CausaDelNoSeCobro.REINICIAR, error.showRestartButton)
             assertEquals("$causa", causa != CausaDelNoSeCobro.REINICIAR, error.canRetry)
+            esperar("el flujo terminó") { flujo()?.isCompleted == true }
+            assertEquals("$causa", causa == CausaDelNoSeCobro.REINICIAR, estadoDelCobro.isChargeAttemptActive())
+            assertFalse("$causa", estadoDelCobro.isCharging())
+        }
+    }
+
+    /** Si la marca se quedara arriba sin esa pantalla, la terminal rechazaría los cobros de la tablet hasta reiniciar la app. */
+    @Test fun `k2 al salir de la pantalla con Reiniciar la terminal deja de estar apartada`() {
+        assumeElMotorSeOfrece()
+        val salidas: List<Pair<String, ArmadoDelMotor.() -> Unit>> = listOf(
+            "la flecha" to { vm.resetPayment() },
+            "la pantalla se va" to { morir() },
+        )
+        for ((nombre, salir) in salidas) conArmado {
+            coEvery { cobro.cobrar(any(), any(), any()) } returns FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.REINICIAR)
+            metodoDePago()
+            vm.startPayment("100.00")
+            assertTrue(nombre, esperarError().showRestartButton)
+            esperar("el flujo terminó") { flujo()?.isCompleted == true }
+            assertTrue(nombre, estadoDelCobro.isChargeAttemptActive())
+
+            salir()
+
+            assertFalse(nombre, estadoDelCobro.isChargeAttemptActive())
         }
     }
 

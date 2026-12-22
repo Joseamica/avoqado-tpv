@@ -27,10 +27,10 @@ class PitidoDelLectorTest {
     private fun TestScope.escuchar() = backgroundScope.launch { pitarMientrasPidaRetirar(aviso) { pitidos += currentTime } }
 
     /** El aviso aparece a los 500 ms y se quita entre un pitido y el siguiente: lo que se detiene es la espera, no un pitido. */
-    private fun pitaYSeCalla(retira: AvisoDelLector) = runTest {
+    @Test fun `n37a RetiraLaTarjeta pita al aparecer y cada 2 s y se calla con Nada`() = runTest {
         escuchar()
         advanceTimeBy(500)
-        aviso.value = retira
+        aviso.value = AvisoDelLector.RetiraLaTarjeta(folio)
         advanceTimeBy(5_000)
         assertEquals(listOf(500L, 2_500L, 4_500L), pitidos)
         aviso.value = AvisoDelLector.Nada
@@ -38,9 +38,14 @@ class PitidoDelLectorTest {
         assertEquals(3, pitidos.size)
     }
 
-    @Test fun `n37a RetiraLaTarjeta pita al aparecer y cada 2 s y se calla con Nada`() = pitaYSeCalla(AvisoDelLector.RetiraLaTarjeta(folio))
-
-    @Test fun `n37b lo mismo con RetiraLaAnterior`() = pitaYSeCalla(AvisoDelLector.RetiraLaAnterior(folio))
+    /** El aviso sigue puesto 70 s, como cuando ya sacaron la tarjeta: mientras la antena escucha, el lector no mira la ranura. */
+    @Test fun `n37b RetiraLaAnterior suena una vez y se calla`() = runTest {
+        escuchar()
+        advanceTimeBy(500)
+        aviso.value = AvisoDelLector.RetiraLaAnterior(folio)
+        advanceTimeBy(70_000)
+        assertEquals(listOf(500L), pitidos)
+    }
 
     /** El sensor trabado: el aviso no se quita en 10 min. El tope es de cada aviso: el siguiente trae su propio minuto. */
     @Test fun `n37c nunca pasa de 60 s`() = runTest {
@@ -48,7 +53,7 @@ class PitidoDelLectorTest {
         aviso.value = AvisoDelLector.RetiraLaTarjeta(folio)
         advanceTimeBy(600_000)
         assertEquals((0L until 60_000L step 2_000L).toList(), pitidos)
-        aviso.value = AvisoDelLector.RetiraLaAnterior(folio)
+        aviso.value = AvisoDelLector.RetiraLaTarjeta(AttemptId.nuevo())
         advanceTimeBy(600_000)
         assertEquals((600_000L until 660_000L step 2_000L).toList(), pitidos.drop(30))
     }
@@ -81,12 +86,12 @@ class PitidoDelLectorTest {
         assertEquals(listOf(500L, 73_500L), pitidos)
     }
 
-    @Test fun `n37f los avisos de sacar la tarjeta salen altos y los demas no`() {
-        for (alto in listOf(AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.MeteOtraVez(folio))) {
+    @Test fun `n37f salen altos RetiraLaTarjeta y MeteOtraVez y ningun otro`() {
+        for (alto in listOf(AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.MeteOtraVez(folio))) {
             assertTrue("$alto", saleAlta(alto))
         }
-        for (bajo in listOf(AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.Nada)) {
-            assertFalse("$bajo", saleAlta(bajo))
-        }
+        for (bajo in listOf(
+            AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.Nada,
+        )) assertFalse("$bajo", saleAlta(bajo))
     }
 }

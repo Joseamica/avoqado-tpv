@@ -40,7 +40,8 @@ fun recuadroPorPagar(
     // «Pedir sin caja prendida»: también con guardados («Se prepara al llegar»; nunca suenan), y al arrancar sin red en un negocio que
     // ya lo había visto (marca del vigía): sin lista no se sabe si hay pedidos, y el recuadro dice «Sin conexión».
     val sinListaPeroVisto = estado.actualizadoEnMs == null && estado.sinConexion && estado.recuadroVistoAntes
-    if (!estado.showTile && porAbrir == 0 && !hayAlLlegar(estado) && !sinListaPeroVisto) return null
+    // hz:a5bfc2b4:D1: también mientras uno pagado espere la hora de su salida, aunque abajo no cuente como «por entregar».
+    if (!estado.showTile && porAbrir == 0 && !hayAlLlegar(estado) && !sinListaPeroVisto && estado.counts.enEspera == 0) return null
     if (!canWork) return RecuadroPorPagar(false, "Registra tu entrada", pagadosEnLinea, false)
     // Ruling 67: sin turno sigue apagado (el turno se abre primero) y, si suena uno pagado en línea, dice por dónde se entra.
     if (!canOperate) {
@@ -57,11 +58,11 @@ fun recuadroPorPagar(
         estado.desactualizado -> RecuadroPorPagar(true, null, "Sin actualizar", true)
         pagadosEnLinea != null -> RecuadroPorPagar(true, badge, pagadosEnLinea, false)
         // Decisión 4: con los dos, el renglón dice los dos («1 por entregar · 2 se preparan al llegar»).
-        estado.counts.porEntregar > 0 || estado.counts.alLlegar > 0 -> RecuadroPorPagar(
+        estado.counts.yaTocaEntregar > 0 || estado.counts.alLlegar > 0 -> RecuadroPorPagar(
             true,
             badge,
             listOfNotNull(
-                "${estado.counts.porEntregar} por entregar".takeIf { estado.counts.porEntregar > 0 },
+                "${estado.counts.yaTocaEntregar} por entregar".takeIf { estado.counts.yaTocaEntregar > 0 },
                 TextosPorPagar.alLlegar(estado.counts.alLlegar).takeIf { estado.counts.alLlegar > 0 },
             ).joinToString(" · "),
             false,

@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
@@ -1704,6 +1705,25 @@ class VigiaDeFoliosTest {
             assertThat(vigia.corriendo).isTrue()
         }
         assertThat(elDeLaApp.corriendo).isFalse() // la actividad se fue
+    }
+
+    @Test
+    fun elQueEsperaSuHoraSeVeYNoSuenaNiSaleEnPapel() = runTest {
+        conImpresora()
+        val espera = folio("s", falta = "0.00")
+            .copy(estado = "ACCEPTED", esDeSalida = true, salida = Salida(ocho45.plusSeconds(900), "Yoga", sale = ocho45))
+        respuesta = {
+            Result.success(
+                pagina(porPagar = emptyList(), porEntregar = listOf(espera), serverTime = ocho45.minusSeconds(3_600), proximaSalida = ocho45),
+            )
+        }
+        conVigia { vigia ->
+            advanceTimeBy(61_000)
+            assertThat(vigia.estado.value.porEntregar).containsExactly(espera)
+            assertThat(timbres).isEqualTo(0)
+            coVerify(exactly = 0) { folios.leerPedido(any(), any()) }
+            coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+        }
     }
 
     // endregion

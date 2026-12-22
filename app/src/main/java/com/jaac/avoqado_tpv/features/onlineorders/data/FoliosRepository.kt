@@ -130,6 +130,20 @@ class FoliosRepository @Inject constructor(
         llamar { api.cancel(venueId, orderId, conAutorizacion(autorizacion)) }.mapCatching { siguioOtroEstado(it?.data) { e -> e.startsWith("CANCELLED") } }
 
     /**
+     * hz:a5bfc2b4:D1: «Preparar ya»: adelanta uno pagado que espera su hora (su comanda la saca el vigía de una lectura fresca, nunca de
+     * esta respuesta). Que otra caja o su propia hora ya lo hayan mandado es «hecho»; con `refundedAt` la venta se devolvió: no se prepara.
+     */
+    suspend fun prepararYa(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
+        llamar { api.prepararYa(venueId, orderId, conAutorizacion(autorizacion)) }.mapCatching {
+            if (!it?.data?.refundedAt.isNullOrBlank()) {
+                throw PedidoYaCambio(it?.data?.status, MarcaDeCierre.DEVUELTO, "Reembolsado: este pedido ya no se prepara.")
+            }
+            siguioOtroEstado(it?.data) { e -> e == "ACCEPTED" }
+        }.recoverCatching { e ->
+            if (e !is PedidoYaCambio || e.cerradoSinEntregar || (e.estado != null && e.estado != "ACCEPTED")) throw e
+        }
+
+    /**
      * Codex código r1 #2: el reenvío con el MISMO PIN que ya lo había hecho (`aplicadoAqui`) trae el estado de HOY; si ya no es el de la
      * acción (otra caja lo entregó o lo canceló después), no es «hecho»: es [PedidoYaCambio], como el 409 de siempre.
      */
@@ -222,15 +236,18 @@ private fun ToPayEnvelope?.aPagina(): PaginaDeFolios {
     val d = this?.data ?: throw IllegalStateException("Respuesta de folios sin datos")
     val porPagar = d.toPay.orEmpty().mapNotNull { it?.aFolio() }
     val porEntregar = d.toDeliver.orEmpty().mapNotNull { it?.aFolio() }
+    val deEntregar = d.counts?.toDeliver ?: porEntregar.size
     return PaginaDeFolios(
         horaDelServidor = d.serverTime.aInstante(),
         showTile = d.showTile == true,
         pollSeconds = d.pollSeconds,
         conteo = ConteoDeFolios(
             d.counts?.toPay ?: porPagar.size,
-            d.counts?.toDeliver ?: porEntregar.size,
+            deEntregar,
             alLlegar = d.counts?.alLlegar ?: 0,
             alLlegarCoincidencias = d.counts?.alLlegarCoincidencias,
+            // hz:a5bfc2b4:D1: sin el conteo (o si no se lee), los que esperan de esta página.
+            enEspera = (d.counts?.enEspera.aTexto()?.toIntOrNull() ?: porEntregar.count { it.esperaSuHora }).coerceAtMost(deEntregar).coerceAtLeast(0),
         ),
         porPagar = porPagar,
         porEntregar = porEntregar,

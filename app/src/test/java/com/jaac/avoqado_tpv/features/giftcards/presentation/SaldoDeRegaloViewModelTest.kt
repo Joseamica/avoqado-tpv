@@ -316,8 +316,8 @@ class SaldoDeRegaloViewModelTest {
     private val deSalida = apertura.copy(folio = comanda.copy(esDeSalida = true))
 
     @Test
-    fun `uno de salida que ya cobro otra caja no la manda a Por entregar`() = runTest {
-        // Pagado y esperando su hora no está en «Por entregar»: se dice que ya se pagó y nada más.
+    fun `uno de salida que ya cobro otra caja dice lo de siempre`() = runTest {
+        // Pagado y esperando su hora también está en «Por entregar», con los que salen solos.
         saldo(35000)
         coEvery { repo.cobrar(any(), any(), any(), any()) } returns DesenlaceDeSaldo.NoSalio(TextosDeSaldo.FOLIO_YA_PAGADO, FolioCerrado.PAGADO)
         val vm = SaldoDeRegaloViewModel(repo, despues).also { it.iniciar(deSalida) }
@@ -325,7 +325,7 @@ class SaldoDeRegaloViewModelTest {
 
         vm.cobrar()
 
-        assertThat(vm.ui.value.error).isEqualTo("Este folio ya se pagó. Lo cobró otra caja.")
+        assertThat(vm.ui.value.error).isEqualTo(TextosDeSaldo.FOLIO_YA_PAGADO)
         assertThat(vm.ui.value.folioCerrado).isTrue()
         assertThat(vm.ui.value.puedeCobrar).isFalse()
     }

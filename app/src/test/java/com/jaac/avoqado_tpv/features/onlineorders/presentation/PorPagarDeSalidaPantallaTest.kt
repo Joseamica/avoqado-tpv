@@ -7,6 +7,7 @@ import android.content.res.Resources
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -30,6 +32,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneOffset
@@ -63,27 +66,54 @@ class PorPagarDeSalidaPantallaTest {
 
     private fun lista(porPagar: List<Folio> = emptyList(), porEntregar: List<Folio> = emptyList(), alLlegar: List<Guardado> = emptyList()) = PorPagarUi(
         folios = EstadoDeFolios(showTile = true, porPagar = porPagar, porEntregar = porEntregar, alLlegar = alLlegar, actualizadoEnMs = ahora.toEpochMilli()),
-        porPagar = porPagar, porEntregar = porEntregar, numeroPorPagar = porPagar.size, numeroPorEntregar = porEntregar.size,
+        porPagar = porPagar, porEntregar = porEntregar, numeroPorPagar = porPagar.size,
+        numeroPorEntregar = porEntregar.count { !it.esperaSuHora }, numeroEnEspera = porEntregar.count { it.esperaSuHora },
         puedeEntregar = true, alLlegar = alLlegar, numeroAlLlegar = alLlegar.size, seccionAlLlegar = alLlegar.isNotEmpty(),
     )
 
-    private fun textos(ui: PorPagarUi, relojDelAparato: Instant = ahora): List<String> {
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+    /** Pagado y esperando su hora: sale mañana a las 08:45 si no se dice otra. */
+    private fun espera(folio: String, sale: Instant = Instant.parse("2026-11-07T14:45:00Z"), nota: String? = null) =
+        pagado(folio, deManana.copy(sale = sale)).copy(nota = nota)
+
+    /** Se devolvió completa mientras esperaba: sigue con su salida y sin hora de salir hasta que el SERVIDOR la cierra. */
+    private fun devuelta(folio: String) = pagado(folio, deManana).copy(marca = MarcaDeCierre.DEVUELTO)
+
+    /** Los folios que la cajera mandó a preparar, ya confirmados. */
+    private val adelantados = mutableListOf<String>()
+
+    private fun textos(ui: PorPagarUi, relojDelAparato: Instant = ahora): List<String> = nodos(pantalla(ui, relojDelAparato).window).textos()
+
+    private fun pantalla(
+        ui: PorPagarUi,
+        relojDelAparato: Instant = ahora,
+        activity: ComponentActivity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get(),
+    ): ComponentActivity {
         activity.setContent {
             CompositionLocalProvider(LocalContext provides sinRecursos(activity)) {
                 MaterialTheme {
                     PorPagarContenido(
                         ui, relojDelAparato.toEpochMilli(), ZoneOffset.ofHours(-6), {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
                         onAbrirYCobrar = {}, onYaLlego = {}, onCancelarGuardado = {}, onCargarMasAlLlegar = {},
-                        onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {},
+                        onCobrarConElTotalNuevo = { _ -> }, onNoCobrarElTotalNuevo = {}, onPrepararYa = { adelantados += it.folio },
                     )
                 }
             }
         }
         shadowOf(Looper.getMainLooper()).idle()
+        return activity
+    }
+
+    private fun nodos(ventana: Window): List<SemanticsNode> {
         fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
-        return aplanar((vistaDeCompose(activity.window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
-            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        return aplanar((vistaDeCompose(ventana.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
+    }
+
+    private fun List<SemanticsNode>.textos() = flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+
+    private fun tocar(ventana: Window, texto: String) {
+        nodos(ventana).single { SemanticsActions.OnClick in it.config && listOf(it).textos() == listOf(texto) }
+            .config[SemanticsActions.OnClick].action!!.invoke()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
     }
 
     /** Con `Config.NONE` faltan los textos de las librerías y el buscador le pide a Material el suyo de error, que aquí no se ve. */
@@ -117,7 +147,10 @@ class PorPagarDeSalidaPantallaTest {
         val textos = textos(
             lista(
                 porPagar = listOf(porPagar("W1P2G", minutos = 45, salida = deManana)),
-                porEntregar = listOf(pagado("W2E3N", Salida(Instant.parse("2026-11-06T18:00:00Z"), "Pilates"))),
+                porEntregar = listOf(
+                    pagado("W2E3N", Salida(Instant.parse("2026-11-06T18:00:00Z"), "Pilates", sale = Instant.parse("2026-11-06T17:45:00Z"))),
+                    pagado("W4F5H"),
+                ),
                 alLlegar = listOf(guardado("W3G4D", Salida(Instant.parse("2026-12-24T15:00:00Z"), null))),
             ),
         )
@@ -125,7 +158,7 @@ class PorPagarDeSalidaPantallaTest {
             "Para la salida de mañana, 09:00 · Yoga", "Para la salida de hoy, 12:00 · Pilates", "Para la salida del 24 dic, 09:00",
         )
         assertThat(textos.filter { it.startsWith("Vence") }).isEmpty()
-        // Ya salió: se entrega como cualquiera.
+        // El que ya soltaron llega sin su salida: se entrega como cualquiera.
         assertThat(textos).containsAtLeast("Listo", "Entregado")
     }
 
@@ -147,16 +180,134 @@ class PorPagarDeSalidaPantallaTest {
     }
 
     @Test
-    fun `el folio pagado que espera su hora dice cuando sale y no ofrece entregarlo`() {
-        // Abierto cuando esta u otra caja lo cobró: ya no viene en las listas y el detalle se releyó por id.
-        val espera = pagado("W1P2G", deManana.copy(sale = Instant.parse("2026-11-07T14:45:00Z")))
-        val textos = textos(lista().copy(seleccionado = espera))
-        assertThat(textos).contains("Pagado · sale sola mañana a las 08:45")
+    fun `el folio pagado que espera su hora dice cuando sale y solo ofrece adelantarlo`() {
+        val textos = detalle(espera("W1P2G", nota = "sin hielo"))
+        assertThat(textos).containsAtLeast("Pagado · sale sola mañana a las 08:45", "Para la salida de mañana, 09:00 · Yoga", "Preparar ya")
+        assertThat(textos.filter { "sin hielo" in it }).isNotEmpty()
         assertThat(textos).containsNoneOf("Listo", "Entregado")
+    }
 
-        // Si mientras espera se pide su reembolso, eso es lo que se dice: ya no va a salir.
-        val devolviendo = textos(lista().copy(seleccionado = espera.copy(marca = MarcaDeCierre.DEVOLVIENDO)))
-        assertThat(devolviendo).contains("Reembolsando…")
-        assertThat(devolviendo.filter { "sale sola" in it }).isEmpty()
+    private fun detalle(f: Folio) = textos(lista(porEntregar = listOf(f)).copy(seleccionado = f))
+
+    @Test
+    fun `el que se devolvio o se esta devolviendo mientras esperaba lo dice y no se puede adelantar`() {
+        for ((f, marca) in listOf(espera("W1P2G").copy(marca = MarcaDeCierre.DEVOLVIENDO) to "Reembolsando…", devuelta("W1P2G") to "Reembolsado")) {
+            val cerrado = detalle(f)
+            assertThat(cerrado).contains(marca)
+            assertThat(cerrado.filter { "sale sola" in it }).isEmpty()
+            assertThat(cerrado).containsNoneOf("Preparar ya", "Listo", "Entregado")
+        }
+    }
+
+    @Test
+    fun `Por entregar va en dos grupos y cada uno dice solo lo suyo`() {
+        val textos = textos(
+            lista(porEntregar = listOf(espera("W1P2G", sale = Instant.parse("2026-11-07T15:15:00Z")), pagado("W2E3N"), devuelta("W5H6J"), espera("W3G4D"))),
+        )
+        assertThat(textos).containsAtLeast(
+            "Por entregar · 1", "W2E3N", "Listo", "Entregado", "Salen solos a su hora · 3", "W3G4D", "W5H6J", "Reembolsado", "W1P2G",
+        ).inOrder()
+        assertThat(listOf("Preparar ya", "Listo", "Entregado", "Reembolsado").map { t -> textos.count { it == t } }).containsExactly(2, 1, 1, 1).inOrder()
+        assertThat(textos.filter { "sale sola" in it }).hasSize(2)
+        assertThat(textos).doesNotContain(TextosPorPagar.NADA_POR_ENTREGAR)
+    }
+
+    @Test
+    fun `el renglon que espera dice cuando sale, para que salida es y su nota`() {
+        assertThat(textos(lista(porEntregar = listOf(espera("W1P2G", nota = "Clase cancelada · sin hielo"))))).containsExactly(
+            TextosPorPagar.TITULO, "Folio o nombre", "Por pagar · 0", TextosPorPagar.VACIO, "Por entregar · 0", TextosPorPagar.NADA_POR_ENTREGAR,
+            "Salen solos a su hora · 1", "W1P2G", "Ana", "$134.00", "1 producto", "Pagado · sale sola mañana a las 08:45",
+            "Para la salida de mañana, 09:00 · Yoga", "Nota: Clase cancelada · sin hielo", "Preparar ya",
+        )
+    }
+
+    @Test
+    fun `con la pagina llena de los que esperan no dice que no hay nada por entregar`() {
+        val textos = textos(lista(porEntregar = listOf(espera("W1P2G"))).copy(numeroPorEntregar = 3))
+        assertThat(textos).containsAtLeast("Por entregar · 3", "Salen solos a su hora · 1")
+        assertThat(textos).doesNotContain(TextosPorPagar.NADA_POR_ENTREGAR)
+    }
+
+    @Test
+    fun `buscando se ven los dos grupos`() {
+        val textos = textos(lista(porEntregar = listOf(espera("W1P2G"), pagado("W2E3N"))).copy(busqueda = "ana", buscando = true))
+        assertThat(textos).containsAtLeast("W2E3N", "Listo", "Salen solos a su hora · 1", "W1P2G", "Preparar ya").inOrder()
+    }
+
+    private val preparalo = "Ya es su hora y no hay conexión: prepáralo. Su comanda sale cuando vuelva."
+
+    /** Uno que espera y una devuelta, [segundos] después (o antes) de su hora según el SERVIDOR; el reloj del aparato va [corrido] segundos. */
+    private fun aSuHora(segundos: Long, corrido: Long = 0, estado: (EstadoDeFolios) -> EstadoDeFolios): List<String> {
+        val ui = lista(porEntregar = listOf(espera("W1P2G"), devuelta("W5H6J")))
+        return textos(
+            ui.copy(folios = estado(ui.folios.copy(desfaseDelServidorMs = -corrido * 1_000))),
+            relojDelAparato = Instant.parse("2026-11-07T14:45:00Z").plusSeconds(segundos + corrido),
+        )
+    }
+
+    @Test
+    fun `sin conexion y ya a su hora dice que se prepare`() {
+        val vuelve = "«Preparar ya» vuelve con la conexión"
+        for (corrido in listOf(-1_200L, 1_200L)) {
+            val antes = aSuHora(-60, corrido) { it.copy(sinConexion = true) }
+            assertThat(antes).containsAtLeast("Pagado · sale sola a las 08:45", vuelve, "Reembolsado")
+            assertThat(antes).containsNoneOf(preparalo, "Preparar ya")
+
+            val despues = aSuHora(60, corrido) { it.copy(sinConexion = true) }
+            // Una sola vez: a la devuelta nunca se le dice que la preparen.
+            assertThat(despues.count { it == preparalo }).isEqualTo(1)
+            assertThat(despues).contains("Reembolsado")
+            assertThat(despues).containsNoneOf("Preparar ya", vuelve)
+            assertThat(despues.filter { "sale sola" in it }).isEmpty()
+        }
+    }
+
+    @Test
+    fun `con conexion o al volver ya no dice que se prepare`() {
+        // Un 4xx no dejó leer la lista: tampoco va a salir sola, y el botón sigue por si el SERVIDOR ya contesta.
+        assertThat(aSuHora(60) { it.copy(desactualizado = true) }).containsAtLeast(preparalo, "Preparar ya")
+        // Con red la suelta en segundos: lo de siempre.
+        val conRed = aSuHora(60) { it }
+        assertThat(conRed).containsAtLeast("Pagado · sale sola a las 08:45", "Preparar ya")
+        assertThat(conRed).doesNotContain(preparalo)
+    }
+
+    @Test
+    fun `sin nadie esperando el grupo no se pinta`() {
+        // Un SERVIDOR viejo, o el que ya se soltó: «Listo» y «Entregado», como hoy.
+        val suelto = textos(lista(porEntregar = listOf(pagado("W1P2G"))))
+        assertThat(suelto).containsAtLeast("Por entregar · 1", "Listo", "Entregado")
+        assertThat(suelto.filter { it.startsWith("Salen solos") }).isEmpty()
+    }
+
+    /** El diálogo de Material pide sus textos al contexto de su propia ventana, y con `Config.NONE` no están. */
+    class SinTextosDeLibrerias : ComponentActivity() {
+        private val vacios by lazy {
+            val r = baseContext.resources
+            object : Resources(r.assets, r.displayMetrics, r.configuration) {
+                override fun getText(id: Int): CharSequence = ""
+            }
+        }
+
+        override fun getResources(): Resources = vacios
+    }
+
+    @Test
+    fun `Preparar ya pregunta antes de mandarlo`() {
+        val activity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get()
+        val ventana = pantalla(lista(porEntregar = listOf(espera("W1P2G"))), activity = activity).window
+        fun dialogo() = ShadowDialog.getLatestDialog().window!!
+
+        tocar(ventana, "Preparar ya")
+        assertThat(adelantados).isEmpty()
+        assertThat(nodos(dialogo()).textos()).containsExactly(
+            "¿Preparar W1P2G ya?", "Es para la salida de mañana, 09:00. Si lo mandas ahora, sale su comanda en este momento.", "No", "Sí, preparar",
+        )
+        tocar(dialogo(), "No")
+        assertThat(adelantados).isEmpty()
+
+        tocar(ventana, "Preparar ya")
+        tocar(dialogo(), "Sí, preparar")
+        assertThat(adelantados).containsExactly("W1P2G")
     }
 }

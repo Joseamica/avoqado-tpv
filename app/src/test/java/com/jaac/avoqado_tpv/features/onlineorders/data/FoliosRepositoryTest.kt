@@ -966,23 +966,143 @@ class FoliosRepositoryTest {
         }
     }
 
-    /** Parte A: sin esa cabecera la tienda no le ofrece a nadie un pedido para la salida; se manda hasta la parte B. */
+    /** Con ella la tienda empieza a ofrecer pedidos para la salida: va en TODA lectura de la lista y en nada más. */
     @Test
-    fun `ninguna lectura dice todavia que esta caja entiende los pedidos de salida`() = runTest {
+    fun `toda lectura de la lista dice que esta caja entiende los pedidos de salida`() = runTest {
         repeat(4) { server.enqueue(json(respuesta)) }
         server.enqueue(json("""{"success":true,"data":${folioJson("")}}"""))
         server.enqueue(yaLlegoJson("""{"outcome":"VENCIDO"}"""))
-        server.enqueue(json("""{"success":true,"data":{"status":"ACCEPTED"}}"""))
+        repeat(2) { server.enqueue(json("""{"success":true,"data":{"status":"ACCEPTED"}}""")) }
 
         repo.listar("v1", puedeCobrar = true, avisaTarjetas = true)
         repo.listar("v1", puedeCobrar = false)
-        repo.cargarMas("v1", SeccionDeFolios.POR_PAGAR, "c1")
+        repo.cargarMas("v1", SeccionDeFolios.POR_ENTREGAR, "c1")
         repo.cargarMasAlLlegar("v1", "c2")
         repo.leerPedido("v1", "cord1")
         repo.yaLlego("v1", "g1")
         repo.aceptar("v1", "cord1")
+        repo.prepararYa("v1", "cord1")
 
-        repeat(7) { assertThat(server.takeRequest().headers.names().filter { it.contains("salida") }).isEmpty() }
+        val peticiones = List(8) { server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS) }
+        assertThat(peticiones.map { it?.getHeader("x-online-orders-salida") }).containsExactly("1", "1", "1", "1", null, null, null, null).inOrder()
+        // Ésa es de otra función que esta versión todavía no sabe atender.
+        assertThat(peticiones.mapNotNull { it?.getHeader("x-online-orders-pagados-al-llegar") }).isEmpty()
+    }
+
+    private val espera =
+        ""","esDeSalida":true,"note":"Clase cancelada · sin azúcar","salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","sale":"2026-12-24T14:45:00.000Z"}"""
+
+    private fun conConteo(conteo: String, vararg porEntregar: String) = json(
+        """{"success":true,"data":{"showTile":true,"counts":{"toPay":0$conteo},"toPay":[],"toDeliver":[${porEntregar.joinToString()}]}}""",
+    )
+
+    @Test
+    fun `los que esperan su hora vienen en Por entregar con su nota y su conteo`() = runTest {
+        server.enqueue(conConteo(""","toDeliver":120,"enEspera":100""", folioJson(""), folioJson(espera)))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        assertThat(lista.porEntregar.map { it.esperaSuHora }).containsExactly(false, true).inOrder()
+        assertThat(lista.porEntregar.last().salida).isEqualTo(Salida(hora, "Yoga", sale))
+        assertThat(lista.porEntregar.last().nota).isEqualTo("Clase cancelada · sin azúcar")
+        assertThat(lista.conteo.porEntregar).isEqualTo(120)
+        assertThat(lista.conteo.enEspera).isEqualTo(100)
+        assertThat(lista.conteo.yaTocaEntregar).isEqualTo(20)
+    }
+
+    @Test
+    fun `sin el conteo de los que esperan o ilegible se cuentan los de la pagina`() = runTest {
+        val casos = listOf(
+            ""","toDeliver":5""" to 1, ""","toDeliver":5,"enEspera":null""" to 1, ""","toDeliver":5,"enEspera":"dos"""" to 1,
+            ""","toDeliver":5,"enEspera":{}""" to 1, ""","toDeliver":5,"enEspera":[2]""" to 1, ""","toDeliver":5,"enEspera":true""" to 1,
+            ""","toDeliver":5,"enEspera":2""" to 2, ""","toDeliver":5,"enEspera":"2"""" to 2, ""","toDeliver":5,"enEspera":0""" to 0,
+            // Nunca más de los que hay, ni menos que cero.
+            ""","toDeliver":3,"enEspera":99""" to 3, ""","toDeliver":5,"enEspera":-4""" to 0, ""","toDeliver":-1""" to 0, "" to 1,
+        )
+        val leidos = casos.map { (conteo, _) ->
+            server.enqueue(conConteo(conteo, folioJson(""), folioJson(espera)))
+            conteo to repo.listar("v1", puedeCobrar = true).getOrThrow().conteo.enEspera
+        }
+        assertThat(leidos).isEqualTo(casos)
+    }
+
+    /** Sigue entre las que esperan los segundos que tarda el SERVIDOR en cerrarla, ya sin hora de salir. */
+    @Test
+    fun `la que se devolvio mientras esperaba llega sin hora de salir y sigue contando`() = runTest {
+        val devuelta = ""","esDeSalida":true,"refundedAt":"2026-12-24T13:00:00.000Z","salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga"}"""
+        server.enqueue(conConteo(""","toDeliver":2""", folioJson(""), folioJson(devuelta)))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        val f = lista.porEntregar.last()
+        assertThat(f.esperaSuHora).isTrue()
+        assertThat(f.salida).isEqualTo(Salida(hora, "Yoga", null))
+        assertThat(f.marca).isEqualTo(MarcaDeCierre.DEVUELTO)
+        assertThat(lista.conteo.enEspera).isEqualTo(1)
+        assertThat(lista.conteo.yaTocaEntregar).isEqualTo(1)
+    }
+
+    @Test
+    fun `con un SERVIDOR viejo nadie espera y los numeros son los de hoy`() = runTest {
+        server.enqueue(json(respuesta))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        assertThat(lista.porEntregar.filter { it.esperaSuHora }).isEmpty()
+        assertThat(lista.conteo.enEspera).isEqualTo(0)
+        assertThat(lista.conteo.yaTocaEntregar).isEqualTo(1)
+    }
+
+    @Test
+    fun `Preparar ya manda su ruta y el PIN solo si lo hay`() = runTest {
+        repeat(2) { server.enqueue(json("""{"success":true,"data":{"status":"ACCEPTED"}}""")) }
+
+        assertThat(repo.prepararYa("v1", "cord1").isSuccess).isTrue()
+        assertThat(repo.prepararYa("v1", "cord1", "tok").isSuccess).isTrue()
+
+        val (sinPin, conPin) = List(2) { server.takeRequest() }
+        assertThat("${sinPin.method} ${sinPin.path}").isEqualTo("POST /api/v1/tpv/venues/v1/online-orders/cord1/preparar-ya")
+        assertThat(sinPin.body.readUtf8()).isEqualTo("{}")
+        assertThat(conPin.body.readUtf8()).isEqualTo("""{"autorizacion":"tok"}""")
+    }
+
+    private fun conflicto(extra: String, codigo: String = "ORDER_STATE_CHANGED") = MockResponse().setResponseCode(409)
+        .setHeader("Content-Type", "application/json").setBody("""{"success":false,"code":"$codigo","error":"El pedido ya cambió."$extra}""")
+
+    /** Otra caja, o su propia hora, ya lo mandó: lo que la cajera quería ya pasó. */
+    @Test
+    fun `Preparar ya de uno que ya se habia mandado es hecho`() = runTest {
+        val respuestas = listOf(
+            conflicto(""","status":"ACCEPTED""""), conflicto(""),
+            json("""{"success":true,"data":{"status":"ACCEPTED","aplicadoAqui":true}}"""), json("""{"success":true,"data":{}}"""),
+        )
+        val hecho = respuestas.map { server.enqueue(it); repo.prepararYa("v1", "cord1").isSuccess }
+        assertThat(hecho).containsExactly(true, true, true, true)
+    }
+
+    @Test
+    fun `Preparar ya de uno que siguio a otro estado no es hecho`() = runTest {
+        for (estado in listOf("READY", "COMPLETED", "CANCELLED_BY_STAFF")) {
+            for (r in listOf(conflicto(""","status":"$estado""""), json("""{"success":true,"data":{"status":"$estado","aplicadoAqui":true}}"""))) {
+                server.enqueue(r)
+                val e = repo.prepararYa("v1", "cord1").exceptionOrNull() as PedidoYaCambio
+                assertThat(e.estado to e.cerradoSinEntregar).isEqualTo(estado to false)
+            }
+        }
+    }
+
+    @Test
+    fun `Preparar ya de una devuelta no es hecho y dice su marca`() = runTest {
+        val casos = listOf(
+            json("""{"success":true,"data":{"status":"COMPLETED","refundedAt":"2026-12-24T13:00:00.000Z"}}""") to MarcaDeCierre.DEVUELTO,
+            conflicto(""","status":"ACCEPTED","refundRequestedAt":"2026-12-24T13:00:00.000Z"""") to MarcaDeCierre.DEVOLVIENDO,
+            conflicto(""","status":"COMPLETED","notPickedUpAt":"2026-12-24T13:00:00.000Z"""", "ORDER_CLOSED_NOT_DELIVERED") to MarcaDeCierre.NO_LO_RECOGIO,
+        )
+        for ((r, marca) in casos) {
+            server.enqueue(r)
+            val e = repo.prepararYa("v1", "cord1").exceptionOrNull() as PedidoYaCambio
+            assertThat(e.marca to e.cerradoSinEntregar).isEqualTo(marca to true)
+        }
     }
 
     // endregion

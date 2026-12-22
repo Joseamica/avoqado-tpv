@@ -335,7 +335,7 @@ internal object Clasificador {
             return if (exito) DesenlaceDeVenta.Aprobada(folio!!, autorizacion!!) else DesenlaceDeVenta.NoSe
         }
         rechazo(http, s, confiable, NEGATIVAS_DE_VENTA)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8
-        if (confiable && esElTope(http, s, esperado, catalogo)) return DesenlaceDeVenta.Rechazada(TOPE, leyenda(catalogo, TOPE)) // 8 (D2)
+        rechazoMedido(http, s, esperado, catalogo)?.let { return DesenlaceDeVenta.Rechazada(it, leyenda(catalogo, it)) } // 8 (D2 y D3)
         return DesenlaceDeVenta.NoSe // 9
     }
 
@@ -428,44 +428,56 @@ internal object Clasificador {
     private const val TOPE = "TX_001"
 
     /**
-     * Una «Rechazada» no manda reverso, así que el tope sólo lo es con el sobre EXACTO que manda producción (founder «c», 14-dic;
-     * medido en la PAX el 21-dic: `docs/audit/2026-12-14-tope-de-blumon/diagtope-2026-12-21-1320.txt`): HTTP 200 y esta tabla, ni una
-     * ruta de más, ni una de menos, ni un valor con otra forma. `batch` es el eco de ESTE intento. Cualquier otra cosa: duda, con
-     * su reverso. Los nombres son los del SDK de Blumon para un cobro fallido (`MomentumFailureDTO`, `BinInformationDTO`).
+     * hz:2de177a6:D3: los «no» definitivos del BANCO en una venta. Los de siempre, más `56` («tarjeta inválida»: con una tarjeta real
+     * el 3-nov y en el sandbox el 22-dic) y `1A` («inserte tarjeta», visto en producción). Sólo con el sobre de [rechazoMedido].
      */
-    private fun esElTope(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): Boolean {
-        if (http.codigo != 200 || s.codigoDeError != TOPE) return false
-        fun texto(forma: String): (Escalar) -> Boolean = { it is Escalar.Texto && Regex(forma).matches(it.v) }
-        fun igual(v: String?): (Escalar) -> Boolean = { it is Escalar.Texto && it.v == v }
+    private val NEGATIVAS_DEL_BANCO = NEGATIVAS_DE_VENTA + lista("56", "1A")
+
+    /**
+     * Una «Rechazada» no manda reverso, así que sólo lo es con el sobre EXACTO que manda Blumon (founder «c», 14-dic): HTTP 200 y esta
+     * tabla, ni una ruta de más, ni una de menos, ni un valor con otra forma. `batch` es el eco de ESTE intento y el motivo es el de SU
+     * código. Cualquier otra cosa: duda, con su reverso. Son dos formas, y sólo se distinguen en tres datos:
+     * - el tope lo pone Blumon: 400 por dentro (medido en producción el 21-dic, `docs/audit/2026-12-14-tope-de-blumon/`);
+     * - lo demás lo contesta el banco: trae además `error.reference`, la referencia de Blumon (12 dígitos), y por dentro 200 o un 4xx de
+     *   negocio (medido en el sandbox el 22-dic, donde todo dice `simulation: true`; `docs/audit/2026-12-21-rechazos-del-banco/`).
+     * Los nombres son los del SDK de Blumon para un cobro fallido (`MomentumFailureDTO`, `BinInformationDTO`).
+     */
+    private fun rechazoMedido(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): String? {
+        val codigo = s.codigoDeError ?: return null
+        val delBanco = codigo in NEGATIVAS_DEL_BANCO
+        if (http.codigo != 200 || !(delBanco || codigo == TOPE)) return null
+        fun texto(vale: (String) -> Boolean): (Escalar) -> Boolean = { it is Escalar.Texto && vale(it.v) && !e.contieneDatoDeLaTarjeta(it.v) }
+        fun forma(r: String) = texto(Regex(r)::matches)
+        fun igual(v: String?) = texto { it == v }
         val no: (Escalar) -> Boolean = { it is Escalar.Booleano && !it.v }
         val objeto: (Escalar) -> Boolean = { it == Escalar.Compuesto }
+        val httpDeAdentro = if (delBanco) NEGOCIO_4XX + 200 else setOf(400)
+        val simulado = delBanco && e.ambiente == Ambiente.SANDBOX
         // El banco y su producto son descriptivos: un texto con letras, que no sea la palabra de un éxito ni un código de Blumon.
-        val nombre: (Escalar) -> Boolean = {
-            it is Escalar.Texto && it.v.any(Char::isLetter) &&
-                it.v.trim().uppercase().let { n -> n !in setOf("APROBADA", "REVERSADA", "CANCELADA") && !catalogo.contiene(n) }
+        val nombre = texto { v ->
+            v.any(Char::isLetter) && v.trim().uppercase().let { it !in setOf("APROBADA", "REVERSADA", "CANCELADA") && !catalogo.contiene(it) }
         }
-        return http.apariciones()?.esExactamente(
-            mapOf(
-                listOf("status") to no,
-                listOf("requestId") to texto("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"),
-                listOf("id") to texto("[1-9][0-9]{7,9}"),
-                listOf("date") to texto("[0-9]{4}-[0-9]{2}-[0-9]{2}"),
-                listOf("time") to texto("[0-9]{2}:[0-9]{2}:[0-9]{2}"),
-                listOf("error") to objeto,
-                listOf("error", "httpStatusCode") to { it is Escalar.Numero && it.crudo == "400" },
-                listOf("error", "code") to igual(TOPE),
-                listOf("error", "description") to igual(catalogo.leyenda(TOPE)),
-                listOf("error", "membership") to texto("[0-9]{7,10}"), // 7 en Visa y Mastercard, 10 en American Express
-                listOf("error", "binInformation") to objeto,
-                listOf("error", "binInformation", "bin") to texto("[0-9]{6}"),
-                listOf("error", "binInformation", "bank") to nombre,
-                listOf("error", "binInformation", "product") to nombre,
-                listOf("error", "binInformation", "type") to nombre,
-                listOf("error", "binInformation", "brand") to nombre,
-                listOf("error", "batch") to igual(e.reference.valor),
-                listOf("error", "simulation") to no,
-            ),
-        ) == true
+        val tabla = mapOf<List<String>, (Escalar) -> Boolean>(
+            listOf("status") to no,
+            listOf("requestId") to forma("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"),
+            listOf("id") to forma("[1-9][0-9]{4,9}"), // 5 dígitos en el sandbox, 8 en producción
+            listOf("date") to forma("[0-9]{4}-[0-9]{2}-[0-9]{2}"),
+            listOf("time") to forma("[0-9]{2}:[0-9]{2}:[0-9]{2}"),
+            listOf("error") to objeto,
+            listOf("error", "httpStatusCode") to { it is Escalar.Numero && it.crudo.toIntOrNull() in httpDeAdentro },
+            listOf("error", "code") to igual(codigo),
+            listOf("error", "description") to igual(catalogo.leyenda(codigo)),
+            listOf("error", "membership") to forma("[0-9]{7,10}"), // 7 en Visa y Mastercard, 10 en American Express
+            listOf("error", "binInformation") to objeto,
+            listOf("error", "binInformation", "bin") to forma("[0-9]{6}"),
+            listOf("error", "binInformation", "bank") to nombre,
+            listOf("error", "binInformation", "product") to nombre,
+            listOf("error", "binInformation", "type") to nombre,
+            listOf("error", "binInformation", "brand") to nombre,
+            listOf("error", "batch") to igual(e.reference.valor),
+            listOf("error", "simulation") to { it is Escalar.Booleano && it.v == simulado },
+        ) + if (delBanco) mapOf(listOf("error", "reference") to forma("[0-9]{12}")) else emptyMap()
+        return codigo.takeIf { http.apariciones()?.esExactamente(tabla) == true }
     }
 
     private fun leyenda(catalogo: CatalogoDeRechazos, codigo: String) = catalogo.leyenda(codigo) ?: LEYENDA_GENERICA

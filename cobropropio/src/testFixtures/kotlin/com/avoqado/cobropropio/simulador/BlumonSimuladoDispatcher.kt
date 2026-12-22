@@ -1,5 +1,6 @@
 package com.avoqado.cobropropio.simulador
 
+import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.cripto.hexABytes
@@ -180,10 +181,10 @@ public class BlumonSimuladoDispatcher(
     private fun venta(ref: String, centavos: Long, e: EscenarioDeBlumon): MockResponse {
         fun aprobada(eco: String? = ref) = exito(nuevoFolio(ref, e), eco, centavos, "APROBADA", autorizacion = true, e == SIMULATION_TRUE)
         return when (e) {
-            RECHAZO_05 -> json(error("05"))
-            RECHAZO_CON_DATOS -> json(error("05").apply { add("dataResponse", JsonObject().apply { addProperty("description", "RECHAZADA") }) })
-            RECHAZO_CON_HTTP_DE_TRANSPORTE -> json(error("05", http = 504))
-            CODIGO_68 -> json(error("68"))
+            RECHAZO_05 -> json(rechazo(ref, "05"))
+            RECHAZO_CON_DATOS -> json(rechazo(ref, "05").apply { add("dataResponse", JsonObject().apply { addProperty("description", "RECHAZADA") }) })
+            RECHAZO_CON_HTTP_DE_TRANSPORTE -> json(rechazo(ref, "05", http = 504))
+            CODIGO_68 -> json(rechazo(ref, "68"))
             APROBADO_SIN_ECO -> json(aprobada(eco = null))
             APROBADO_CON_ERROR -> json(aprobada().apply { add("error", JsonObject().apply { addProperty("httpStatusCode", 400) }) })
             APROBADO_CON_ERROR_SUELTO -> json(aprobada().apply { addProperty("error", "x") })
@@ -287,7 +288,35 @@ public class BlumonSimuladoDispatcher(
             })
         }
 
-    /** El error medido: plano, con las cuatro claves y un texto libre del banco que nada debe repetir. */
+    /**
+     * hz:2de177a6:D3: lo que contesta el banco a una VENTA, como lo manda Blumon (medido en el sandbox el 22-dic, 19 rutas): el motivo
+     * del catálogo, los datos de la tarjeta, nuestro folio en `batch` y la referencia de Blumon. El nombre del banco es texto libre.
+     */
+    private fun rechazo(ref: String, codigo: String, http: Int = 200) = JsonObject().apply {
+        addProperty("status", false)
+        addProperty("requestId", "a1234567-1a23-1a23-1a23-12a1a1a12a12")
+        addProperty("id", "12345678")
+        addProperty("date", "2026-12-22")
+        addProperty("time", "12:00:00")
+        add("error", JsonObject().apply {
+            addProperty("httpStatusCode", http)
+            addProperty("code", codigo)
+            addProperty("description", CatalogoDeRechazos.BLUMON.leyenda(codigo))
+            addProperty("membership", "1234567")
+            add("binInformation", JsonObject().apply {
+                addProperty("bin", "411111")
+                addProperty("bank", TEXTO_DEL_BANCO)
+                addProperty("product", "PRODUCTO DE PRUEBA")
+                addProperty("type", "CREDITO")
+                addProperty("brand", "VISA")
+            })
+            addProperty("batch", ref)
+            addProperty("reference", "612345678901")
+            addProperty("simulation", false)
+        })
+    }
+
+    /** El error de un preflight o de un reverso: plano, con las cuatro claves y un texto libre del banco que nada debe repetir. */
     private fun error(codigo: String, http: Int = 409) = JsonObject().apply {
         addProperty("status", false)
         add("error", JsonObject().apply {

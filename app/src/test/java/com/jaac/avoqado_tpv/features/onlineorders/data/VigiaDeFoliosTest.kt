@@ -1445,6 +1445,47 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** Lo que avisa la banda tras cobrar uno de salida en esta terminal y llegar su hora, según la impresora y el reclamo. */
+    private suspend fun kotlinx.coroutines.test.TestScope.sinSalirTrasSuHora(papel: Result<Unit>, reclamado: Boolean = true): List<ComandaPorImprimir> {
+        conImpresora()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns papel
+        var esSuHora = false
+        var impresa = false
+        respuesta = {
+            Result.success(pagina(porPagar = emptyList(), comandas = if (esSuHora && !impresa) listOf(ComandaPorImprimir("s", "Ws")) else emptyList()))
+        }
+        coEvery { folios.aceptar("v1", "s", any()) } returns Result.success(Unit)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s"))
+        coEvery { folios.reclamarImpresion("v1", "s") } returns Result.success(ReclamoDeComanda(reclamado))
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
+        var avisadas = emptyList<ComandaPorImprimir>()
+        conVigia { vigia ->
+            trasCobrar(vigia).alConfirmarse(deSalida)
+            assertThat(vigia.estado.value.comandasSinSalir).isEmpty()
+            esSuHora = true
+            advanceTimeBy(31_000)
+            coVerify(exactly = 1) { folios.reclamarImpresion("v1", "s") }
+            avisadas = vigia.estado.value.comandasSinSalir
+        }
+        return avisadas
+    }
+
+    @Test
+    fun siElPapelDeSalidaFallaASuHoraLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.failure(IOException("sin papel")))).containsExactly(ComandaPorImprimir("s", "Ws"))
+    }
+
+    @Test
+    fun siElPapelDeSalidaSaleNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit))).isEmpty()
+    }
+
+    @Test
+    fun siElPapelDeSalidaLoSacaOtraCajaNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), reclamado = false)).isEmpty()
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
     @Test
     fun `P1 de salida con la impresora detenida 100 s y otra caja sale un solo papel`() = runTest {
         // Al cobrarlo ya era su hora: el SERVIDOR lo pide en cuanto se acepta.

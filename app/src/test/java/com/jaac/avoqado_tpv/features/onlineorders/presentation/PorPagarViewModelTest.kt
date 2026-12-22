@@ -2867,17 +2867,49 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun deSalidaSinSaberSiSePagoDiceLoDeHoy() = runTest {
-        // Fuera de las dos listas: pudo vencer o cancelarse. Sin poder leerlo, o leído y sin hora de salir, nadie dice que se pagó.
+    fun deSalidaFueraDeLasListasYSinHoraDeSalirDiceLoDeHoy() = runTest {
+        // Leído por id: venció, se canceló o ya se entregó. Nadie dice que se pagó.
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina())
+        coEvery { folios.leerPedido("v1", "a") } returns Result.success(ana.copy(estado = "CANCELLED"))
+        val vm = vm()
+
+        assertThat(vm.cobrar(ana)).isNull()
+
+        assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Este folio ya no está por pagar")
+    }
+
+    @Test
+    fun deSalidaFueraDeLasListasYSinPoderLeerloNoInventaQuePaso() = runTest {
+        // Puede estar pagado y esperando su hora: «venció, se canceló o ya se entregó» sería falso. No se sabe, y se dice.
         val ana = folioDeSalida()
         cargado(porPagar = listOf(ana))
         coEvery { folios.listar("v1", false) } returns Result.success(pagina())
         val vm = vm()
-        for (porId in listOf(Result.failure(IOException("sin respuesta")), Result.success(ana.copy(estado = "CANCELLED")))) {
-            coEvery { folios.leerPedido("v1", "a") } returns porId
+        val textos = mapOf(
+            IOException("sin respuesta") to "Sin conexión: este folio se cobra cuando vuelva la conexión.",
+            BackendHttpException(503, "Servicio no disponible") to "Inténtalo de nuevo.",
+        )
+        for ((error, cuerpo) in textos) {
+            coEvery { folios.leerPedido("v1", "a") } returns Result.failure(error)
             assertThat(vm.cobrar(ana)).isNull()
-            assertThat(vm.ui.value.aviso!!.titulo).isEqualTo("Este folio ya no está por pagar")
+            assertThat(vm.avisoALaVista()).isEqualTo(conEntendido("No se pudo revisar el folio", cuerpo))
         }
+    }
+
+    @Test
+    fun sinHoraEnLaListaElDiaSeCuentaConLaDelServidor() = runTest {
+        val ana = folioDeSalida()
+        cargado(porPagar = listOf(ana))
+        relojDelServidor(ahora)
+        coEvery { folios.listar("v1", false) } returns Result.success(pagina().copy(horaDelServidor = null))
+        coEvery { folios.leerPedido("v1", "a") } returns Result.success(ana.cobrado(enEspera))
+        val vm = vm()
+
+        assertThat(vm.cobrar(ana)).isNull()
+
+        assertThat(vm.avisoALaVista().cuerpo).isEqualTo("Lo cobró otra caja a las 10:21. Sale sola mañana a las 08:45.")
     }
 
     @Test

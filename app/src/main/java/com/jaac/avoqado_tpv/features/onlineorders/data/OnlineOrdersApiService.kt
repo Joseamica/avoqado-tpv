@@ -232,8 +232,8 @@ data class FolioDto(
     @SerializedName("notPickedUpAt") val notPickedUpAt: String? = null,
     @SerializedName("refundRequestedAt") val refundRequestedAt: String? = null,
     @SerializedName("refundedAt") val refundedAt: String? = null,
-    // hz:a5bfc2b4:D1, opcionales: un pedido para la salida de su clase; `salida` = `{ hora, clase, sale? }`, crudo como los montos.
-    @SerializedName("esDeSalida") val esDeSalida: Boolean? = null,
+    // hz:a5bfc2b4:D1, opcionales: un pedido para la salida de su clase; `salida` = `{ hora, clase, sale? }`. Crudos, como los montos.
+    @SerializedName("esDeSalida") val esDeSalida: JsonElement? = null,
     @SerializedName("salida") val salida: JsonElement? = null,
 )
 

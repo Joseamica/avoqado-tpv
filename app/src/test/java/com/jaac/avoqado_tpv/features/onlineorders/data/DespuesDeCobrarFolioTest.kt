@@ -18,8 +18,8 @@ import java.io.IOException
 
 /**
  * P4 (tienda híbrida): con el cobro de un folio YA registrado, la terminal lo acepta (T2/T9) y después intenta la comanda de apoyo.
- * Nada de esto se encola: si «aceptar» falla o la app muere, la sincronización del SERVIDOR (`syncPaidFolios`) pasa el folio a
- * «Por entregar» la próxima vez que alguien lee la lista.
+ * Nada de esto se encola: si «aceptar» falla o la app muere, la sincronización del SERVIDOR (`syncPaidFolios`) acepta el folio la
+ * próxima vez que alguien lee la lista.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DespuesDeCobrarFolioTest {
@@ -97,7 +97,9 @@ class DespuesDeCobrarFolioTest {
         despues.alConfirmarse(deSalida)
         advanceUntilIdle()
 
+        // Se apunta como suyo ANTES de aceptarlo: aceptado y a su hora, el vigía ya puede estar sacando su papel.
         coVerifyOrder {
+            vigia.abiertoAqui("ord-1", "W7K3P")
             folios.aceptar("v1", "ord-1")
             vigia.sondearYa()
         }
@@ -116,6 +118,7 @@ class DespuesDeCobrarFolioTest {
         despues.alConfirmarse(deSalida)
         advanceUntilIdle()
 
+        verify(exactly = 1) { vigia.abiertoAqui("ord-1", "W7K3P") }
         verify(exactly = 1) { vigia.sondearYa() }
         coVerify(exactly = 0) { comanda.intentar(any(), any(), any()) }
         coVerify(exactly = 1) { folios.aceptar("v1", "ord-1") }
@@ -132,5 +135,6 @@ class DespuesDeCobrarFolioTest {
 
         coVerify(exactly = 1) { comanda.intentar("v1", folio) }
         verify(exactly = 0) { vigia.sondearYa() }
+        verify(exactly = 0) { vigia.abiertoAqui(any(), any()) }
     }
 }

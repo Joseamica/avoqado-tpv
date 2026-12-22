@@ -911,6 +911,19 @@ class FoliosRepositoryTest {
     }
 
     @Test
+    fun `un esDeSalida que no se entiende se queda como sin el y no tumba la lista`() = runTest {
+        val raros = listOf("1", "\"si\"", "{}", "[true]", "null")
+        val folios = (raros + "true").mapIndexed { i, v -> """{"orderId":"c$i","orderNumber":"W$i","total":1,"remaining":1,"items":[],"esDeSalida":$v}""" }
+        server.enqueue(listaJson(porPagar = folios.joinToString(), porEntregar = folios.joinToString()))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        val esperado = raros.map { false } + true
+        assertThat(lista.porPagar.map { it.esDeSalida }).isEqualTo(esperado)
+        assertThat(lista.porEntregar.map { it.esDeSalida }).isEqualTo(esperado)
+    }
+
+    @Test
     fun `una clase en blanco o un sale ilegible no tiran la hora de la salida`() = runTest {
         server.enqueue(json("""{"success":true,"data":${folioJson(""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"  ","sale":"luego"}""")}}"""))
         server.enqueue(json("""{"success":true,"data":${folioJson(""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":null,"sale":5}""")}}"""))

@@ -660,7 +660,7 @@ class PorPagarViewModel @Inject constructor(
     fun toastMostrado() = local.update { it.copy(toast = null) }
     fun reintentar() = vigia.sondearYa()
 
-    /** Volvió de un cobro que terminó: a la lista, y que el vigía pregunte ya (el folio pasa a «Por entregar»). */
+    /** Volvió de un cobro que terminó: a la lista, y que el vigía pregunte ya (el folio deja de estar por pagar). */
     fun cobroTerminado() {
         cerrarFolio()
         vigia.sondearYa()
@@ -1183,7 +1183,7 @@ class PorPagarViewModel @Inject constructor(
         di: (AvisoDeFolio) -> AperturaDeCobro? = { avisar(it) },
     ): AperturaDeCobro? {
         val primera = folios.listar(venueId, puedeCobrar = false).getOrElse { return di(TextosPorPagar.noSePudoRevisar(sinRed(it))) }
-        val ahora = primera.horaDelServidor ?: Instant.now()
+        val ahora = primera.horaDelServidor ?: ahoraDelServidor()
         val vivo = buscarEn(venueId, primera, SeccionDeFolios.POR_PAGAR, folio.orderId)
             .getOrElse { return di(TextosPorPagar.noSePudoRevisar(sinRed(it))) }
         if (vivo != null && vivo.falta.signum() > 0) {
@@ -1214,6 +1214,8 @@ class PorPagarViewModel @Inject constructor(
             val pagadoALas = pagado.pagadoEn?.let { hora(it, zona) }
             return di(if (porId?.isFailure == true) TextosPorPagar.yaPagadoDeSalida(pagadoALas, cuando = null) else TextosPorPagar.yaPagado(pagadoALas))
         }
+        // Uno de salida que tampoco se pudo leer por id puede estar pagado y esperando su hora: no se sabe, y se dice.
+        porId?.onFailure { return di(TextosPorPagar.noSePudoRevisar(sinRed(it))) }
         // Codex r4 #1: fuera de las dos listas no se sabe si venció, se canceló o se entregó (pagado): la hora guardada no basta para
         // invitar a «venta normal». VENCIDO sólo con el folio todavía en la lista del SERVIDOR y su hora pasada (arriba).
         return di(TextosPorPagar.YA_NO_ESTA)

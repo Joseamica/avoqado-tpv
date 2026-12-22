@@ -379,7 +379,7 @@ private fun FolioDto.aFolio(): Folio? {
         beneficiosTotal = beneficiosTotal ?: 0,
         // Ruling 36: una fecha que no se lee cuenta como ausente (igual que el POS).
         marca = marcaDeCierre(notPickedUpAt.aInstante() != null, refundRequestedAt.aInstante() != null, refundedAt.aInstante() != null),
-        esDeSalida = esDeSalida == true,
+        esDeSalida = esDeSalida.aTexto().toBoolean(),
         salida = salida.aSalida(),
     )
 }
@@ -392,9 +392,12 @@ private fun JsonElement?.aPesos(): BigDecimal? =
 
 private fun String?.aInstante(): Instant? = this?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
+/** El texto de un valor suelto; null si falta, es null o viene con otra forma (un objeto, una lista). */
+private fun JsonElement?.aTexto(): String? = this?.takeIf { it.isJsonPrimitive }?.asString
+
 /** hz:a5bfc2b4:D1: sin una hora legible no hay salida (el renglón sigue, como uno sin ella); lo demás que no se lea se omite. */
 private fun JsonElement?.aSalida(): Salida? {
     val s = this?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
-    fun texto(llave: String) = s.get(llave)?.takeIf { it.isJsonPrimitive }?.asString
-    return texto("hora").aInstante()?.let { Salida(it, texto("clase")?.takeIf { c -> c.isNotBlank() }, texto("sale").aInstante()) }
+    return s.get("hora").aTexto().aInstante()
+        ?.let { Salida(it, s.get("clase").aTexto()?.takeIf { c -> c.isNotBlank() }, s.get("sale").aTexto().aInstante()) }
 }

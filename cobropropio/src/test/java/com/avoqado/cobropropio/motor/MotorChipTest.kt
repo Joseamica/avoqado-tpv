@@ -31,6 +31,7 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.LibretaDatabase
+import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.red.Respuesta
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -144,6 +145,44 @@ class MotorChipTest {
         }
     }
 
+    /**
+     * Lo que dice el lector no puede contradecir a la pantalla: cuando ésta recibe el final de una venta por chip, la tarjeta ya tiene su
+     * respuesta o la recibe en ese instante. Una salida nueva de la venta va en esta lista.
+     */
+    @Test fun `a0b ninguna venta por chip da su final antes de contestarle a la tarjeta`() {
+        val salidas = listOf<Triple<String, EstadoDelIntento, MundoDelDueno.(SolicitudDeVenta) -> Unit>>(
+            Triple("aprobada", EstadoDelIntento.APROBADO) { bancoAprueba() },
+            Triple("rechazada", EstadoDelIntento.RECHAZADO) { blumon.venta = { http(200, RECHAZADA) } },
+            Triple("parcial", EstadoDelIntento.NO_SE_COBRO) { blumon.venta = { http(200, PARCIAL) } },
+            Triple("sin respuesta, reverso confirmado", EstadoDelIntento.NO_SE_COBRO) { blumon.venta = { SIN_RESPUESTA } },
+            Triple("sin respuesta, reverso mudo", EstadoDelIntento.NO_SE) { bancoMudo() },
+            Triple("aprobación que no se puede guardar", EstadoDelIntento.NO_SE) {
+                bancoAprueba()
+                alCommit = { if (it == "guardarAprobacion") throw IllegalStateException("no se guardó") }
+            },
+            Triple("cero bytes", EstadoDelIntento.NO_SALIO) { blumon.venta = { Respuesta.NoEnviada } },
+            Triple("chip no admitido", EstadoDelIntento.NO_SALIO) {
+                lector.lectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).con(entrada = Entrada.CHIP), SIN_ACREDITAR) }
+            },
+            Triple("corte antes de salir", EstadoDelIntento.NO_SALIO) { s ->
+                motor.antesDelPuntoSinRetorno = { withContext(NonCancellable) { motor.cortar(s) } }
+            },
+        )
+        val tarde = mutableListOf<String>()
+        for ((caso, estado, arma) in salidas) prueba {
+            porChip()
+            val s = solicitud()
+            arma(s)
+            cobrar(s)
+            val final = prueba.currentTime
+            prueba.advanceUntilIdle()
+            assertEquals(caso, estado, fila(s).estado)
+            val tarjeta = lector.horasDeDejar.first()
+            if (tarjeta > final) tarde += "$caso: el final a los $final ms y la tarjeta a los $tarjeta"
+        }
+        assertEquals(emptyList<String>(), tarde)
+    }
+
     @Test fun `a1 NIP bien y banco aprueba deja Aprobada una vez justo despues de guardarla y la fila queda APROBADO`() = prueba {
         porChip()
         blumon.venta = { http(200, APROBADA_CON_CHIP.replace("@REF@", it)) }
@@ -193,6 +232,31 @@ class MotorChipTest {
         assertEquals(1, blumon.reversos)
         assertEquals("la lectura (1 s) y el reverso (1 s), nada más; y el chip todavía sin respuesta", 2_000L to 0, alReversar)
         soloSinRespuesta("reverso", s)
+    }
+
+    /** Blumon recibe la venta y cada vuelta del reverso y no contesta: el transporte las corta a los 15 y a los 10 s. */
+    private fun MundoDelDueno.bancoMudo(alReversar: () -> Unit = {}) {
+        blumon.venta = { delay(15_000); SIN_RESPUESTA }
+        blumon.reverso = { alReversar(); delay(10_000); SIN_RESPUESTA }
+    }
+
+    /** La hora de la tarjeta se comprueba al último: todo lo de antes ya era así. */
+    @Test fun `a4d sin respuesta ni del reverso el chip recibe SIN_RESPUESTA a los 30 s, con el final de la pantalla`() = prueba {
+        porChip()
+        val vueltas = mutableListOf<Long>()
+        bancoMudo { vueltas += prueba.currentTime }
+        val s = solicitud()
+        assertEquals(PorConfirmar(10_000), cobrar(s).last())
+        assertEquals("la lectura (1 s) y los 30 s de la cajera", 31_000L, prueba.currentTime)
+        assertTrue("la corrida sigue con el reverso", motor.trabajaEn(s.id))
+        prueba.advanceUntilIdle()
+        assertEquals("ninguna vuelta esperó a la tarjeta", listOf(16_000L, 27_000L, 38_000L), vueltas)
+        val f = fila(s)
+        assertEquals(EstadoDelIntento.NO_SE, f.estado)
+        assertTrue(f.reversoSalio)
+        assertEquals(ResultadoParaReportar.PUDO_ENTRAR, f.resultadoParaReportar)
+        soloSinRespuesta("reverso mudo", s)
+        assertEquals("la tarjeta puede salir cuando la pantalla da su final", 31_000L, lector.horasDeDejar.first())
     }
 
     /** Lo que se leyó del banco no se pudo guardar: al chip nunca se le dice «aprobada» ni «rechazada» con la fila sin decirlo. */

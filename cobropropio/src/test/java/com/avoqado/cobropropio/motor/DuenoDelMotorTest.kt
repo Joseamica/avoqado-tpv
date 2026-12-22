@@ -415,9 +415,10 @@ class DuenoDelMotorTest {
 /**
  * El lector: 1 s por lectura, o [demora]. DP5 (Task 13): `leer` cierra con [cierreDeLeer] (por número de lectura) y `soltar` de
  * cada folio contesta [alSoltar]; [lectura] cambia lo que `leer` hace después de su demora (colgarse, lanzar).
- * Bloque 2: [chip] = el chip ganó el sondeo de ese folio; [dejados], lo que el motor le contestó a cada folio, en orden.
+ * Bloque 2: [chip] = el chip ganó el sondeo de ese folio; [dejados], lo que el motor le contestó a cada folio, en orden, y
+ * [horasDeDejar], a qué hora ([ahora]) dejó cada una.
  */
-internal class LectorDelDueno : LectorDeTarjeta {
+internal class LectorDelDueno(private val ahora: () -> Long) : LectorDeTarjeta {
     var lecturas = 0
     var demora = 1_000L
     var cierreDeLeer: (Int) -> CierreDelLector = { CierreDelLector.ACREDITADO }
@@ -428,6 +429,7 @@ internal class LectorDelDueno : LectorDeTarjeta {
     val reservados = mutableListOf<AttemptId>()
     val soltados = mutableListOf<AttemptId>()
     val dejados: MutableList<Pair<AttemptId, RespuestaDelBanco>> = Collections.synchronizedList(mutableListOf())
+    val horasDeDejar: MutableList<Long> = Collections.synchronizedList(mutableListOf())
     val detenidos = mutableListOf<AttemptId>()
     val reservasConChip = mutableListOf<Boolean>()
     val evidencias = mutableMapOf<AttemptId, EvidenciaCapturada>()
@@ -453,6 +455,7 @@ internal class LectorDelDueno : LectorDeTarjeta {
 
     override fun dejar(folio: AttemptId, respuesta: RespuestaDelBanco) {
         dejados += folio to respuesta
+        horasDeDejar += ahora()
         alDejar()
     }
 
@@ -504,6 +507,8 @@ internal class BlumonDelDueno : PuertoBlumon {
     /** Blumon tampoco renueva el token. */
     var sinToken = false
     var venta: suspend (referencia: String) -> Respuesta = { delay(1_000); Respuesta.Http(200, APROBADA.replace(ECO, it), true) }
+    /** Lo que contesta cada vuelta del reverso: sin tocarla, `REVERSADA` en 1 s. */
+    var reverso: suspend (referencia: String) -> Respuesta = { delay(1_000); Respuesta.Http(200, REVERSADA.replace(ECO, it), true) }
 
     override suspend fun iniciarSesion(espera: Duration): SesionBlumon? {
         inits++
@@ -521,8 +526,7 @@ internal class BlumonDelDueno : PuertoBlumon {
 
     override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
         reversos++
-        delay(1_000)
-        return Respuesta.Http(200, REVERSADA.replace(ECO, referenciaDe(congelado.cuerpo)), true)
+        return reverso(referenciaDe(congelado.cuerpo))
     }
 
     override suspend fun validarCancelacion(sesion: SesionBlumon, operationNumber: Long, espera: Duration, alLeer: (Respuesta) -> Unit): Respuesta {
@@ -581,7 +585,7 @@ internal class MundoDelDueno(
     var formaDelSobre: (AttemptId, String) -> Unit = { _, _ -> }
     /** Lo que el motor hizo con la tarjeta y con Room, en orden: `dejar`, `room+` (por `sinCobro`) y `room-`. */
     val orden: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    val lector = LectorDelDueno().also { it.alDejar = { orden += "dejar" } }
+    val lector = LectorDelDueno(ahora).also { it.alDejar = { orden += "dejar" } }
     var hayRed = true
     val blumon = BlumonDelDueno()
     val servidor = ServidorDelDueno()

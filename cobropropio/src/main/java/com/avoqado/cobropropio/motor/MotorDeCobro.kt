@@ -1227,7 +1227,7 @@ public class MotorDeCobro internal constructor(
                 }
                 DesenlaceDeVenta.NoSe -> {
                     // A: sin respuesta (o una que no sirve) a los 15 s. El reverso nunca espera a la tarjeta (R1): el chip recibe su
-                    // `SinRespuesta` al terminar ([arrancar]).
+                    // `SinRespuesta` con lo que pase primero, los 30 s ([soltarALaCajera]) o el final de la corrida ([arrancar]).
                     r.emitir(EventoDeCobro.RevisandoConElBanco)
                     caminoDelReverso(r, salida, t0)
                 }
@@ -1322,9 +1322,12 @@ public class MotorDeCobro internal constructor(
      * final, quien escucha recibe `PorConfirmar`, publicado desde la memoria. Task 6 (§4): el reloj de pantalla SÓLO LEE: no
      * escribe la fila (antes la pasaba a `NO_SE`); la cierra el propio intento (su final o `alPlazo`) o un `recuperar`. Qué ve la
      * cajera lo decide quien usa el motor con la fila (`textoDeLaCajera`).
+     * Si la venta leyó un chip, antes le contesta `SinRespuesta`: con el final en la pantalla, la tarjeta ya puede salir. Si la corrida
+     * acaba primero, le contesta ella ([arrancar]); la primera respuesta manda, así que un aprobado que se guarde después no la cambia.
      */
     private fun soltarALaCajera(r: Registro) {
         if (r.terminado) return
+        if (r.leidaDeChipEn != null) runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }
         r.emitir(PorConfirmar(r.importeCentavos))
     }
 

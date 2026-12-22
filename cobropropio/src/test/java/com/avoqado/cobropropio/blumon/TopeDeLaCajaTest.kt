@@ -4,8 +4,6 @@ import com.avoqado.cobropropio.blumon.Clasificador.Esperado
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.red.Respuesta
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,23 +28,10 @@ class TopeDeLaCajaTest {
             """"membership":"1234567890","binInformation":{"bin":"555555","bank":"BANCO DE PRUEBAS","product":"PRODUCTO PRUEBA",""" +
             """"type":"CRED","brand":"MARCA"},"batch":"${intento.valor}","simulation":false}}"""
 
-    /** Lo que se pone en lugar de cada dato, o de más: vacíos, otros tipos, listas, objetos y lo que se lee como un éxito. */
-    private val ajenos = listOf(
-        "null", "true", "false", "0", "1", "\"\"", "\" \"", "\"APROBADA\"", "\" Aprobada \"", "\"REVERSADA\"", "\"00\"", "\"10\"", "\"51\"", "\"N0\"", "\"TX_002\"",
-        "{}", "[]", "[null]", "[{}]", "[\"APROBADA\"]", "{\"description\":\"APROBADA\"}", "{\"authorization\":\"ABC123\"}",
-    ).mapNotNull { runCatching { JsonParser.parseString(it) }.getOrNull() }
-
     private fun venta(cuerpo: String, http: Int = 200, e: Esperado = esperado) = Clasificador.venta(Respuesta.Http(http, cuerpo, true), e, catalogo)
 
     private fun nuncaRechazada(porque: String, cuerpo: String, http: Int = 200) =
         assertFalse("$porque: $cuerpo", venta(cuerpo, http) is DesenlaceDeVenta.Rechazada)
-
-    /** Cada objeto del sobre, con el camino para llegar a él en una copia. */
-    private val objetos = listOf(emptyList(), listOf("error"), listOf("error", "binInformation"))
-    private fun copia() = JsonParser.parseString(medido).asJsonObject
-    private fun JsonObject.bajar(ruta: List<String>) = ruta.fold(this) { o, k -> o.getAsJsonObject(k) }
-
-    private fun alterado(ruta: List<String>, cambio: (JsonObject) -> Unit) = copia().also { cambio(it.bajar(ruta)) }.toString()
 
     @Test fun `el sobre medido en produccion es el rechazo del tope`() {
         assertEquals(rechazada, venta(medido))
@@ -56,32 +41,18 @@ class TopeDeLaCajaTest {
         }
     }
 
-    @Test fun `quitar cualquier dato lo deja en duda`() {
-        for (ruta in objetos) for (clave in copia().bajar(ruta).keySet()) {
-            nuncaRechazada("sin ${ruta + clave}", alterado(ruta) { it.remove(clave) })
-        }
-    }
+    @Test fun `quitar cualquier dato lo deja en duda`() = Alteraciones(medido).quitando().forEach { (que, cuerpo) -> nuncaRechazada(que, cuerpo) }
 
     @Test fun `cambiar cualquier dato por otra cosa lo deja en duda`() {
-        var probados = 0
-        for (ruta in objetos) for ((clave, valor) in copia().bajar(ruta).entrySet()) for (ajeno in ajenos) {
-            if (ajeno == valor) continue
-            nuncaRechazada("${ruta + clave} = $ajeno", alterado(ruta) { it.add(clave, ajeno) })
-            probados++
-        }
-        assertTrue("probados=$probados", probados > 300)
+        val cambios = Alteraciones(medido).cambiando()
+        assertTrue("probados=${cambios.size}", cambios.size > 300)
+        cambios.forEach { (que, cuerpo) -> nuncaRechazada(que, cuerpo) }
     }
 
     @Test fun `agregar cualquier dato en cualquier nivel lo deja en duda`() {
-        val claves = listOf("otra", "dataResponse", "authorization", "codeResponse", "responseCode", "reference", "amount", "batch", "id", "Status")
-        for (ruta in objetos) for (clave in claves) for (ajeno in ajenos) {
-            if (copia().bajar(ruta).has(clave)) continue
-            nuncaRechazada("${ruta + clave} de más = $ajeno", alterado(ruta) { it.add(clave, ajeno) })
-        }
-        // Una clave repetida: Gson se queda con la última, así que va en el texto.
-        nuncaRechazada("status repetido", medido.replaceFirst("{", """{"status":true,"""))
-        nuncaRechazada("code repetido", medido.replaceFirst(""""code":"TX_001"""", """"code":"TX_001","code":"00""""))
-        nuncaRechazada("basura al final", "$medido{}")
+        Alteraciones(medido).agregando().forEach { (que, cuerpo) -> nuncaRechazada(que, cuerpo) }
+        // La referencia de 12 dígitos es de un rechazo del BANCO (hz:2de177a6:D3): el tope lo pone Blumon y no la trae.
+        nuncaRechazada("con la referencia del banco", medido.replace(""""simulation":false""", """"reference":"612345678901","simulation":false"""))
     }
 
     @Test fun `solo con el eco de este intento y con el HTTP medido`() {

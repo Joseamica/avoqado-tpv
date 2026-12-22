@@ -23,7 +23,7 @@ public enum class EscenarioDeBlumon(val centavos: Int) {
     /** Regla de pureza: la venta aprobada, con eco, más un `"error": "x"` suelto. */
     APROBADO_CON_ERROR_SUELTO(3),
 
-    /** El rechazo `05`, con un error plano y `httpStatusCode` de negocio. */
+    /** El rechazo `05` del banco, con el sobre que manda Blumon. */
     RECHAZO_05(5),
 
     /** Regla de pureza: el rechazo `05` más un `dataResponse` con datos. */

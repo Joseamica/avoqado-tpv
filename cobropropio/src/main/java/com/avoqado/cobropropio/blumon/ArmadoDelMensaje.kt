@@ -62,19 +62,22 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
     private val tag9F1E = identidad.serieFisica.also { require(SERIE_FISICA.matches(it)) { "serie física sin forma" } }
         .toByteArray(Charsets.US_ASCII).aHex()
 
-    /** Amex viaja sin DUKPT (la banda en claro dentro del TLS, como `SaleCtlsUseCase` de Blumon) y no gasta contador. */
+    /**
+     * Amex viaja sin DUKPT (la banda en claro dentro del TLS, como `SaleCtlsUseCase` de Blumon) y no gasta contador: el de su venta va fijo
+     * en `plainData`.
+     */
     fun necesitaDukpt(lectura: Lectura): Boolean = lectura.kernel != Marca.AMEX
 
     fun venta(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt)
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = true)
 
-    /** La cancelación lleva el mismo cuerpo; la operación va en la ruta (`retail/present/cancel/{op}`). */
+    /** La cancelación lleva el mismo cuerpo, sin el `plainData` de Amex; la operación va en la ruta (`retail/present/cancel/{op}`). */
     fun cancelacion(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt)
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = false)
 
     fun reverso(cuerpoDeLaVenta: CuerpoDeBlumon): CuerpoDeBlumon = cuerpoDeLaVenta.conMotivoDeReverso()
 
-    private fun cuerpo(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon {
+    private fun cuerpo(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, esVenta: Boolean): CuerpoDeBlumon {
         val marca = requireNotNull(lectura.kernel) { "lectura sin marca del kernel" }
         require(importeCentavos > 0) { "importe inválido" }
         require((dukpt != null) == necesitaDukpt(lectura)) { "material DUKPT que no corresponde a la marca" }
@@ -139,6 +142,10 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
                             addProperty("serialKey", serialKey)
                         },
                     )
+                } else if (esVenta) {
+                    // Blumon encuentra por folio y contador la venta que se reversa: sin él, el reverso de una Amex truena (`E_000`). Nunca va
+                    // sólo en el reverso, que lo copia de aquí: así contesta `TX_008` sobre una venta aprobada (medido el 22-dic en el sandbox).
+                    add("plainData", JsonObject().apply { addProperty("realCounter", 1) })
                 }
             },
         )

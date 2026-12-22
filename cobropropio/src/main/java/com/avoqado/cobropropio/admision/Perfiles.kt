@@ -10,7 +10,8 @@ import com.avoqado.cobropropio.dominio.ResultadoKernel
 internal data class Combinacion(val marca: Marca, val medio: Medio, val entrada: Entrada, val operacion: Operacion)
 
 /**
- * La forma exacta en que llegó una lectura medida con $1 real. Una lectura entra si encaja en TODO:
+ * La forma exacta en que llegó una lectura medida: las de [Perfiles.MEDIDOS] con $1 real, y la del chip en el sandbox. Una
+ * lectura entra si encaja en TODO:
  * - `tag9F34`: null = el 9F34 tiene que decir «sin CVM» (primer byte & 3F = 1F, último 00 o 02); un conjunto = sólo esos;
  * - `exigeTags` / `prohibeTags`: tags que tienen que venir o no venir (así se separa la Amex del celular del plástico);
  * - `emisorExtranjero`: el 5F28 tiene que venir y no ser 0484 (la Visa extranjera que pide banco al cancelar);

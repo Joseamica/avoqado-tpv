@@ -128,7 +128,7 @@ internal enum class Causa { LEIDA, SIN_BANDA, KERNEL, VENCIDA, DETENIDA, SIN_RED
  * Cómo quedó el lector tras un intento (tres desenlaces, no dos): `NO_SE_ABRIO` = este intento no abrió el lector;
  * `ACREDITADO` = se cerró y cada paso salió bien («lector cerrado»); `SIN_ACREDITAR` = algún paso falló, y el siguiente
  * intento lo reintenta antes de preparar. DP5 (Task 13): es el `CierreDelLector` del motor; el nombre corto queda para el
- * informe y E4, que se van en la Task 16.
+ * informe.
  */
 internal typealias Cierre = CierreDelLector
 
@@ -308,8 +308,8 @@ internal class LectorPax(
         /** Una por orden de detener con [parada]: el guion las espera TODAS antes de su cierre. */
         val encargadas = mutableListOf<FutureTask<*>>()
 
-        /** Con el reloj del lector: de aquí cuenta el tope de la antena. */
-        var inicioDelSondeo = 0L
+        /** Cuándo llamó el motor a [leer], con el reloj del lector: de aquí corre toda su espera, también la preparación. */
+        var pedidaEn = 0L
 
         /** El chip ganó el sondeo; regresa a `false` si no contestó y la venta sigue sin él. */
         var chip = false
@@ -340,7 +340,7 @@ internal class LectorPax(
         /** Quien espera en `reservar` con chip a que [prepararElChip] termine. */
         var lista: CompletableDeferred<Boolean>? = null
 
-        /** El de la llamada a la PAX en curso (o la última) de este turno: el aviso de NIP le da más plazo. */
+        /** El de la última llamada de este turno (desarmado si ya regresó): el aviso de NIP le da más plazo al que siga armado. */
         var vigia: Vigia? = null
     }
 
@@ -394,9 +394,9 @@ internal class LectorPax(
     private var contactoPendiente = false
 
     /**
-     * La ranura se vio vacía después de la última venta que empezó a leer: la tarjeta que esté adentro es de la que sigue. `false` = no se ha
-     * visto, tampoco desde que arrancó el proceso: es la olvidada. Soltar o cortar una reserva sin leer no lo cambia, porque a esa tarjeta no
-     * la leyó nadie. Sólo en el hilo del lector.
+     * La ranura se vio vacía después de la última venta que empezó a leer, o del último préstamo de la PAX a otro hilo: la tarjeta que esté
+     * adentro es de la que sigue. `false` = no se ha visto, tampoco desde que arrancó el proceso: es la olvidada. Soltar o cortar una reserva
+     * sin leer no lo cambia, porque a esa tarjeta no la leyó nadie. Sólo en el hilo del lector.
      */
     private var vistaVacia = false
 
@@ -414,7 +414,7 @@ internal class LectorPax(
     /** La vuelta periódica de [vigilarLaRanura]; null = apagada. Sólo en el hilo del lector. */
     private var vigilante: ScheduledFuture<*>? = null
 
-    /** La vuelta anterior del vigilante la vio vacía, y desde ahí nadie la vio ocupada ni empezó a leer. Sólo en el hilo del lector. */
+    /** La vuelta anterior del vigilante la vio vacía, y desde ahí toda consulta la vio igual y nadie leyó. Sólo en el hilo del lector. */
     private var vaciaUnaVez = false
 
     /** El informe de la última lectura (o del último intento sin folio). Se compara su `folio`. */
@@ -432,11 +432,12 @@ internal class LectorPax(
      * Apunta el folio de la siguiente `leer` y lo hace DUEÑO del lector. Si otro folio sigue siendo dueño (esperando su `leer`
      * o leyendo), se rechaza (`false`) y nada cambia: el laboratorio cobra uno a la vez (pre-plan §5). Quien cobra lo llama DENTRO
      * de la corrutina dueña del intento, justo antes de `cobrar`. [enOtroHilo] = quien lo pide usará la PAX en su propio hilo: mientras sea
-     * dueño, [vigilarLaRanura] no consulta.
+     * dueño, [vigilarLaRanura] no consulta, y lo que se había visto de la ranura se olvida (puede dejar una tarjeta adentro).
      */
     fun siguienteFolio(folio: AttemptId, enOtroHilo: Boolean = false): Boolean = synchronized(candado) {
         if (seColgo || turno != null) return false
         turno = Turno(folio).also { it.enOtroHilo = enOtroHilo }
+        if (enOtroHilo) hilo.execute { vistaVacia = false; vaciaUnaVez = false }
         true
     }
 
@@ -607,9 +608,10 @@ internal class LectorPax(
         return true
     }
 
-    /** Todas las consultas de la ranura pasan por aquí: la que la ve ocupada reinicia [vaciaUnaVez]. */
+    /** Todas las consultas de la ranura pasan por aquí: la que la ve ocupada, o lanza, reinicia [vaciaUnaVez]. */
     private fun consultarLaRanura(t: Turno?): Boolean =
-        nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() }.also { if (it) vaciaUnaVez = false }
+        runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() } }
+            .also { if (it.getOrDefault(true)) vaciaUnaVez = false }.getOrThrow()
 
     /** `icc.close`, en el hilo del lector. `false` = falló, y queda en [contactoPendiente]. */
     private fun cerrarElContacto(t: Turno): Boolean =
@@ -792,6 +794,7 @@ internal class LectorPax(
             if (seColgo) return ResultadoDeLectura.Colgada(Cierre.SIN_ACREDITAR)
             turno?.takeIf { it.sinLeer() }?.also {
                 it.leyo = true
+                it.pedidaEn = ahoraMs()
                 pasar(it, setOf(Fase.APUNTADO), Fase.PREPARANDO) // uno ya detenido sigue `DETENIDA`: prepara, no sondea y se suelta
             }
         }
@@ -805,7 +808,7 @@ internal class LectorPax(
                 !seColgo
             }
             if (sigue) {
-                // El motor deja de esperar (su reloj de lectura o el fin de su `fondo`): igual que detener ese folio.
+                // El motor deja de esperar (un corte o el fin de su `fondo`): igual que detener ese folio.
                 c.invokeOnCancellation { detener(t.folio) }
                 hilo.execute {
                     try {
@@ -878,7 +881,7 @@ internal class LectorPax(
         val h = Hoja()
         vistaVacia = false // hasta que [alCerrar], o alguien después, la vea vacía
         vaciaUnaVez = false
-        val leida = try {
+        var leida = try {
             if (colgado()) throw RegresoTarde() // esperaba su turno detrás de la llamada que no regresó
             intentar(t, operacion, importeCentavos, espera, h)
         } catch (e: Throwable) {
@@ -908,6 +911,10 @@ internal class LectorPax(
         } else if (t.chipArmado && !cerrarElContacto(t)) {
             h.fallasDelCierre += ICC
             h.cierre = Cierre.SIN_ACREDITAR
+        }
+        if (pasoSuTope(t, espera, h)) { // otra vez: el cierre también cuenta
+            h.causa = Causa.VENCIDA
+            leida = ResultadoDeLectura::Vencida
         }
         val resultado = synchronized(candado) {
             if (seColgo) return
@@ -956,7 +963,7 @@ internal class LectorPax(
 
     /** El tope de la antena (N1): lo que termina después de su espera, bien, mal o lanzando, sale `Vencida`. Al chip no le toca. */
     private fun pasoSuTope(t: Turno, espera: Long, h: Hoja): Boolean =
-        (h.antena && ahoraMs() - t.inicioDelSondeo > espera).also { h.tarde = it }
+        (h.antena && ahoraMs() - t.pedidaEn > espera).also { h.tarde = it }
 
     /** Lo que sale del intento, todavía sin el cierre de su folio: se le pone en [correr], ya cerrado el lector. */
     private fun intentar(t: Turno, operacion: Operacion, importeCentavos: Long, espera: Long, h: Hoja): (Cierre) -> ResultadoDeLectura {
@@ -972,7 +979,6 @@ internal class LectorPax(
             if (h.cierre == Cierre.SIN_ACREDITAR) return sale(Causa.CIERRE_PENDIENTE) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
         }
         var conChip = t.chipArmado
-        var queda = espera
         while (true) { // más de una vuelta sólo si el chip no contestó: la misma venta, con lo que queda de su espera
             h.sondeoEstaVuelta = false
             val preparado = nativa(t, relojes.tramoDelKernelMs) { pax.preparar(importeCentavos) }
@@ -982,15 +988,14 @@ internal class LectorPax(
             }
             // Otra vez justo antes de sondear: el motor la miró antes de la sesión, que puede tardar.
             if (!nativa(t, relojes.tramoDelKernelMs) { red.hayRed() }) return sale(Causa.SIN_RED) { ResultadoDeLectura.Cortada(SIN_CODIGO, it) }
+            val queda = loQueQueda(t, espera)
+            if (queda <= 0L) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida) // con 0 no tendría plazo, como arriba
             if (!h.sondeo) {
                 if (!pasar(t, setOf(Fase.PREPARANDO), Fase.SONDEANDO)) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
                 h.sondeo = true
-                synchronized(candado) { t.inicioDelSondeo = ahoraMs() }
             } else {
                 // Una orden que cayó mientras esperaba o preparaba ya gastó su parada: este sondeo nacería sin quien lo pare.
                 if (synchronized(candado) { t.detenido }) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
-                queda = loQueQueda(t, espera)
-                if (queda <= 0L) return sale(Causa.VENCIDA, ResultadoDeLectura::Vencida) // con 0 no tendría plazo, como arriba
             }
             h.sondeoEstaVuelta = true
             val plazo = queda + relojes.vigiaDelSondeoExtraMs
@@ -1122,7 +1127,7 @@ internal class LectorPax(
 
     /**
      * El chip no contestó: pide sacar la tarjeta, cierra el contacto y mira la ranura hasta verla vacía; si una consulta lanza no se sabe, y
-     * cuenta como ocupada. `false` = se acabó la espera de la venta con la tarjeta adentro, o la detuvieron.
+     * cuenta como ocupada. `false` = se acabó la espera de la venta (una vacía que regresa después ya no cuenta), o la detuvieron.
      */
     private fun esperarQueLaSaquen(t: Turno, espera: Long): Boolean {
         avisoVigente.value = AvisoDelLector.MeteOtraVez(t.folio)
@@ -1130,7 +1135,7 @@ internal class LectorPax(
         synchronized(candado) { t.chipArmado = !cerro } // el que no cerró todavía le toca a esta venta
         while (!synchronized(candado) { t.detenido } && loQueQueda(t, espera) > 0L) {
             if (colgado()) throw RegresoTarde()
-            if (!runCatching { consultarLaRanura(t) }.getOrDefault(true)) return true
+            if (!runCatching { consultarLaRanura(t) }.getOrDefault(true)) return loQueQueda(t, espera) > 0L
             Thread.sleep(relojes.consultaDeRanuraMs)
         }
         return false
@@ -1156,8 +1161,8 @@ internal class LectorPax(
         return listo
     }
 
-    /** De la espera de esta venta, desde su primer sondeo. */
-    private fun loQueQueda(t: Turno, espera: Long): Long = espera - (ahoraMs() - t.inicioDelSondeo)
+    /** De la espera de esta venta, desde que el motor la pidió. */
+    private fun loQueQueda(t: Turno, espera: Long): Long = espera - (ahoraMs() - t.pedidaEn)
 
     /**
      * Desde `LEIDA`: espera el buzón sin dejar de mirar la ranura y, con la respuesta del banco, corre la segunda generación. Sólo si la

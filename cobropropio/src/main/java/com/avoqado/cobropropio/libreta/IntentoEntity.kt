@@ -130,7 +130,7 @@ public data class IntentoEntity(
      * lee la app). 🔴 Lleva la llave de acceso del recibo: nunca se loguea y [toString] no lo muestra.
      */
     val registroRecibo: String? = null,
-    // Bloque 2, chip con NIP (libreta v3, Room 49). Nulas en toda fila de antes.
+    // Bloque 2, chip con NIP (libreta v3, Room 50). Nulas en toda fila de antes.
     /** Por dónde entró la tarjeta. La congela el CAS de envío: es un hecho de ESA lectura. */
     val entrada: Entrada? = null,
     /** Cómo cerró el chip: el texto de `EvidenciaDelChip.aTexto()`, sólo hechos, sin datos de la tarjeta ni del banco. */

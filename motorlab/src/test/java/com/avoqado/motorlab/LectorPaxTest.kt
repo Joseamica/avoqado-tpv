@@ -37,7 +37,8 @@ class LectorPaxTest {
     private val folio = AttemptId.nuevo()
     private val conRed = object : Red { override fun hayRed() = true }
 
-    private fun lector(pax: PaxDeMentira, red: Red = conRed) = LectorPax(pax, red).apply { assertTrue(siguienteFolio(folio)) }
+    /** Con el reloj quieto: el sondeo pide lo que queda de la espera. */
+    private fun lector(pax: PaxDeMentira, red: Red = conRed) = LectorPax(pax, red, ahoraMs = { 0 }).apply { assertTrue(siguienteFolio(folio)) }
 
     private fun LectorPax.leerYa(operacion: Operacion = Operacion.VENTA) = runBlocking { leer(operacion, IMPORTE, ESPERA) }
 
@@ -224,7 +225,7 @@ class LectorPaxTest {
     @Test fun `un cierre fallido se conserva y el siguiente intento lo reintenta antes de preparar`() {
         val pax = PaxDeMentira().apply { fallaAlCerrar = true }
         var conRedAhora = true
-        val lector = LectorPax(pax, object : Red { override fun hayRed() = conRedAhora })
+        val lector = LectorPax(pax, object : Red { override fun hayRed() = conRedAhora }, ahoraMs = { 0 })
         val a = AttemptId.nuevo()
         val b = AttemptId.nuevo()
         val c = AttemptId.nuevo()

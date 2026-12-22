@@ -14,8 +14,8 @@ import com.avoqado.cobropropio.red.Respuesta
  */
 internal object RespuestaParaElChip {
 
-    // Vistas en sobres reales de chip (`docs/AUDIT_AMEX_CHIP_FAILURE_SECOND_GENERATE.md`); T18 las confirma para este motor.
-    // Único lugar donde viven.
+    // Vistas en sobres reales de chip (`docs/AUDIT_AMEX_CHIP_FAILURE_SECOND_GENERATE.md`). En la PAX: `arpc` confirmada; `emvResponseCode`
+    // no vino (en un aprobado vale `00`). Único lugar donde viven.
     val RUTA_CODIGO_EMV: Array<String> = arrayOf("dataResponse", "emvResponseCode")
     val RUTA_ARPC: Array<String> = arrayOf("dataResponse", "arpc")
 
@@ -48,7 +48,7 @@ internal object RespuestaParaElChip {
     /**
      * La forma del sobre para el laboratorio: rutas, tipos y largos. Los valores no salen, y una clave que podría ser un dato (no parece un
      * nombre, o trae 6 dígitos u 8 caracteres hexadecimales seguidos) sale como `clave(<largo>)`. `null` = no trae un cuerpo que se pueda leer.
- * Lo que sí pasa: rachas más cortas dentro de una clave con forma de nombre (`tagA1B2C3D` sale tal cual).
+     * Lo que sí pasa: rachas más cortas dentro de una clave con forma de nombre (`tagA1B2C3D` sale tal cual).
      */
     fun forma(respuesta: Respuesta): String? = apariciones(respuesta)?.forma()
 

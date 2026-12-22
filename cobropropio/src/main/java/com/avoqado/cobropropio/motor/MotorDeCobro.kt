@@ -1352,8 +1352,9 @@ public class MotorDeCobro internal constructor(
     }
 
     /**
-     * Bloque 2: la puerta de toda venta que no salió (o que salió con cero bytes): le contesta `SinRespuesta` a la tarjeta ANTES de
-     * tocar Room, que puede tardar; si nadie le contesta, la ranura se queda tomada hasta 120 s. Repetirla no hace nada, y sin chip tampoco.
+     * Bloque 2: la puerta de toda venta que termina sin una respuesta del banco para la tarjeta (no salió, salió con cero bytes o quedó
+     * huérfana): le contesta `SinRespuesta` ANTES de tocar Room, que puede tardar; si nadie le contesta, la ranura se queda tomada hasta
+     * 120 s. Repetirla no hace nada, y sin chip tampoco.
      */
     internal suspend fun <T> sinCobro(r: Registro, bloque: () -> T): T {
         runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }

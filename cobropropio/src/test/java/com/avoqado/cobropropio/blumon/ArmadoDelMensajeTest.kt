@@ -128,6 +128,38 @@ class ArmadoDelMensajeTest {
         assertThrows(IllegalArgumentException::class.java) { armado.venta(id, importe, LecturasDePrueba.visaPlasticoVenta().con(kernel = null), dukpt()) }
     }
 
+    /** Blumon busca por folio y contador la venta que se reversa: sin él, el reverso de una Amex contesta `E_000` y nunca se confirma. */
+    @Test fun `amex lleva plainData con contador 1 en la venta y su reverso, no en la cancelación`() {
+        val contador = JsonObject().apply { addProperty("realCounter", 1) }
+        val amexPorChip = LecturasDePrueba.mastercardChipVenta(importe).con(
+            kernel = Marca.AMEX, tags = mapOf(0x57 to LecturasDePrueba.banda(LecturasDePrueba.PAN_AMEX), 0x84 to "A000000025010801"),
+        )
+        for (l in listOf(LecturasDePrueba.amexPlasticoVenta(importe), LecturasDePrueba.amexCelularVenta(importe), amexPorChip)) {
+            val c = armado.venta(id, importe, l, null)
+            assertEquals(contador, json(c).get("plainData"))
+            assertEquals(contador, json(armado.reverso(c)).get("plainData"))
+            assertFalse(json(armado.cancelacion(id, importe, l, null)).has("plainData"))
+        }
+        val conDukpt = listOf(
+            LecturasDePrueba.visaPlasticoVenta(importe), LecturasDePrueba.visaCelularVenta(importe), LecturasDePrueba.mastercardPlasticoVenta(importe),
+            LecturasDePrueba.mastercardCelularVenta(importe), LecturasDePrueba.mastercardChipVenta(importe),
+        )
+        for (l in conDukpt) {
+            val c = armado.venta(id, importe, l, dukpt())
+            for (cuerpo in listOf(c, armado.reverso(c), armado.cancelacion(id, importe, l, dukpt()))) assertFalse(json(cuerpo).has("plainData"))
+        }
+    }
+
+    /** El cuerpo entero, letra por letra: el que salía antes del `plainData`, más él. */
+    @Test fun `la venta de una amex de plastico arma el mismo cuerpo que antes mas plainData`() {
+        val cuerpo = armado.venta(id, importe, LecturasDePrueba.amexPlasticoVenta(importe), null)
+        val deAntes = """{"idMembership":"","posId":12345,"amount":123.45,"reference":"0f8fad5bd9cb469fa165b0867728950e","currency":"484","entryMode":"contactless","authentication":"signature",""" +
+            """"presentCardData":{"track2Length":34,"cardholderName":"","emvTags":"9F2702809F2616A1B2C3D4E5F607189F3708A1B2C3D49F360400019C0200820420009F33009F71009A005F2A034849F02120000000123459F03120000000000009F35005F34009F101406010A03A000009F09009F1A03484951000000000009F1E20303030303030303030319F67060102035000",""" +
+            """"bin":"378282","last4":"0005","data":"378282246310005",""" +
+            """"encryptedData":"CF0D185E93B8B9C6B556D91D34E1B3A3A5B899E39F10568FD73A06CFBEF00F3B","track2":"378282246310005D291210100000000000"}"""
+        assertEquals("""$deAntes,"plainData":{"realCounter":1}}""", Buffer().also { cuerpo.comoRequestBody().writeTo(it) }.readUtf8())
+    }
+
     @Test fun `visa viaja cifrada con crc y dukptData del contador`() {
         val b = venta(LecturasDePrueba.visaPlasticoVenta(importe))
         val card = b.getAsJsonObject("presentCardData")
@@ -208,7 +240,7 @@ class ArmadoDelMensajeTest {
         for (l in listOf(LecturasDePrueba.visaPlasticoVenta(importe), LecturasDePrueba.amexPlasticoVenta(importe))) {
             val c = armado.venta(id, importe, l, if (armado.necesitaDukpt(l)) dukpt() else null)
             val v = json(c); val r = json(armado.reverso(c))
-            for (campo in listOf("reference", "dukptData", "presentCardData", "posId", "currency")) assertEquals(campo, v.get(campo), r.get(campo))
+            for (campo in listOf("reference", "dukptData", "plainData", "presentCardData", "posId", "currency")) assertEquals(campo, v.get(campo), r.get(campo))
         }
     }
 

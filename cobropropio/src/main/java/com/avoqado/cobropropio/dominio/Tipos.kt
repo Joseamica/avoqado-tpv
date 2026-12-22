@@ -152,17 +152,17 @@ public enum class CierreDelLector { NO_SE_ABRIO, ACREDITADO, SIN_ACREDITAR }
 public interface LectorDeTarjeta {
     /**
      * T7/H7: la reserva FÍSICA del lector para [folio], que el motor pide ya con el turno del banco tomado y antes de [leer]. Suspende
-     * hasta que quien maneja el lector la confirma; `false` = no se puede (está ocupado o ese folio ya se cortó). Si el motor
+     * hasta que quien maneja el lector la confirma; `false` = no se puede (está ocupado o ese folio ya se cortó o se soltó). Si el motor
      * cancela esta espera (un corte), la reserva no queda tomada: una confirmación tardía de un folio cortado se suelta sola.
      */
     public suspend fun reservar(folio: AttemptId): Boolean = true
 
-    /** `espera` en milisegundos; al vencer regresa `Vencida`. */
+    /** `espera` en milisegundos desde esta llamada; al vencer regresa `Vencida`. El lector es el único reloj de la lectura. */
     public suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura
 
     /**
      * Suelta la reserva de [folio] que no llegó a leer (después de leer, el lector se suelta solo). Idempotente. DP5: contesta el
-     * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (venció su reloj, lo cortaron o lanzó).
+     * cierre de ESE folio; el motor lo usa cuando `leer` no regresó (lo cortaron o lanzó).
      */
     public fun soltar(folio: AttemptId): CierreDelLector
 

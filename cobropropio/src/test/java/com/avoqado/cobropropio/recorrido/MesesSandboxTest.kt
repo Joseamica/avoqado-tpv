@@ -1,0 +1,136 @@
+package com.avoqado.cobropropio.recorrido
+
+import com.avoqado.cobropropio.blumon.ArmadoDelMensaje
+import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
+import com.avoqado.cobropropio.blumon.ClaseDelReverso
+import com.avoqado.cobropropio.blumon.Clasificador
+import com.avoqado.cobropropio.blumon.ClienteBlumon
+import com.avoqado.cobropropio.blumon.CredencialDelCliente
+import com.avoqado.cobropropio.blumon.CuerpoCongelado
+import com.avoqado.cobropropio.blumon.DesenlaceDeVenta
+import com.avoqado.cobropropio.blumon.MaterialDukpt
+import com.avoqado.cobropropio.dominio.Ambiente
+import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Identidad
+import com.avoqado.cobropropio.dominio.Marca
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
+import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
+import com.avoqado.cobropropio.red.Endpoints
+import com.avoqado.cobropropio.red.EnvioUnico
+import com.avoqado.cobropropio.red.Escalar
+import com.avoqado.cobropropio.red.Respuesta
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.security.SecureRandom
+import java.util.Properties
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Bloque 3 (hz:4583764e:D3): la venta a meses contra el SANDBOX de Blumon TPV, sin tarjeta y sin dinero, con el mensaje que arma el motor,
+ * una lectura de chip y números de prueba PUBLICADOS. Mide lo que no se puede suponer: que lo aprobado a meses venga con la forma de lo de
+ * contado (con otra, el clasificador podría dudar y el motor reversaría una venta buena) y que su reverso, que va sin `promotion`, se confirme.
+ *
+ * Se salta sin `COBRO_PROPIO_SANDBOX_FILE` (el archivo de `SesionSandboxTest`; cada corrida pide llaves nuevas para SU cuenta). En
+ * `COBRO_PROPIO_EVIDENCIA` escribe la forma de cada sobre: rutas, tipos y largos, nunca valores. Mientras la cuenta no tenga planes truena
+ * diciendo `TX_005`: es el aviso de que Blumon no los ha activado.
+ */
+class MesesSandboxTest {
+
+    private class Tarjeta(val marca: Marca, val pan: String, val aid: String, val plazos: List<Int>)
+
+    private val tarjetas = listOf(
+        Tarjeta(Marca.MASTERCARD, LecturasDePrueba.PAN_MASTERCARD, "A0000000041010", SolicitudDeVenta.PLAZOS),
+        Tarjeta(Marca.VISA, "4242424242424242", "A0000000031010", listOf(3)),
+        Tarjeta(Marca.AMEX, LecturasDePrueba.PAN_AMEX, "A000000025010801", listOf(3)),
+    )
+
+    private val notas = StringBuilder()
+    private val problemas = mutableListOf<String>()
+
+    @Test fun `msi25 a meses Blumon aprueba con la misma forma que de contado y confirma el reverso`() {
+        val ruta = System.getenv("COBRO_PROPIO_SANDBOX_FILE")
+        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank() && File(ruta).isFile)
+        try {
+            medir(Properties().apply { File(ruta!!).inputStream().use { load(it) } })
+        } finally {
+            System.getenv("COBRO_PROPIO_EVIDENCIA")?.takeIf { it.isNotBlank() }?.let { File(it).writeText(notas.toString()) }
+        }
+        assertTrue(problemas.joinToString("\n"), problemas.isEmpty())
+    }
+
+    private fun medir(p: Properties) = runBlocking {
+        fun dato(k: String) = p.getProperty(k).orEmpty()
+        val identidad = Identidad(dato("comercio"), dato("posId"), dato("serie"), dato("serie"), "A910S", "cobropropio", Ambiente.SANDBOX)
+        val envio = EnvioUnico(Endpoints.SANDBOX) { System.nanoTime() / 1_000_000 }
+        val cliente = ClienteBlumon(Endpoints.SANDBOX, envio, CredencialDelCliente(dato("usuario"), dato("contrasena")), identidad, SecureRandom())
+        val armado = ArmadoDelMensaje(identidad)
+        val sesion = checkNotNull(cliente.iniciarSesion(20.seconds)) { "sin sesión en el sandbox (no se imprime por qué)" }
+        var n = 0
+
+        /** Vende y, si se aprobó, reversa. Regresa la forma de lo aprobado, sin largos; `null` si no se aprobó. */
+        suspend fun vender(t: Tarjeta, meses: Int?): Set<String>? {
+            val nombre = "${t.marca} ${meses?.let { "a $it meses" } ?: "de contado"}"
+            val id = AttemptId.nuevo()
+            val i = n++
+            val lectura = LecturasDePrueba.mastercardChipVenta(IMPORTE)
+                .con(kernel = t.marca, tags = mapOf(0x57 to LecturasDePrueba.banda(t.pan), 0x84 to t.aid)).toque(i + 2)
+            val cuerpo = sesion.material.usar { ipek, ksn ->
+                val contador = sesion.ultimoContadorDeBlumon + 256 + i
+                armado.venta(id, IMPORTE, lectura, if (armado.necesitaDukpt(lectura)) MaterialDukpt(ipek.copyOf(), ksn.copyOf(), contador) else null, meses)
+            }!!
+            val esperado = Clasificador.Esperado(id, IMPORTE, t.pan, Ambiente.SANDBOX)
+
+            val venta = cliente.cobrar(sesion, cuerpo, ESPERA, envio.hastaSuEspera(ESPERA))
+            anotar(nombre, venta)
+            val desenlace = Clasificador.venta(venta, esperado, CatalogoDeRechazos.BLUMON)
+            if (desenlace !is DesenlaceDeVenta.Aprobada) {
+                problemas += "$nombre: ${desenlace::class.simpleName} · ${dijo(venta)}"
+                return null
+            }
+            val reverso = cliente.reversar(CuerpoCongelado(cuerpo, sesion.token), ESPERA, envio.hastaSuEspera(ESPERA)) {}
+            anotar("reverso de $nombre", reverso)
+            val clase = Clasificador.reverso(reverso, esperado)
+            if (clase !is ClaseDelReverso.Confirmado) problemas += "reverso de $nombre: ${clase::class.simpleName} · ${dijo(reverso)}"
+            return forma(venta).mapTo(HashSet()) { it.replace(LARGO, "") }
+        }
+
+        sesion.material.use {
+            for (t in tarjetas) {
+                val deContado = vender(t, null)
+                for (m in t.plazos) {
+                    val aMeses = vender(t, m)
+                    if (deContado == null || aMeses == null || aMeses == deContado) continue
+                    problemas += "${t.marca} a $m meses: otra forma que de contado · de más ${aMeses - deContado} · de menos ${deContado - aMeses}"
+                }
+            }
+        }
+    }
+
+    private fun anotar(nombre: String, r: Respuesta) {
+        notas.appendLine("\n## $nombre · ${dijo(r)}")
+        forma(r).forEach(notas::appendLine)
+    }
+
+    /** `ruta:tipo:largo` de cada campo, como lo da el lector del motor: nunca un valor. */
+    private fun forma(r: Respuesta): List<String> = (r as? Respuesta.Http)?.apariciones()?.forma()?.split("; ").orEmpty()
+
+    /** Lo que contestó Blumon: su código y su texto, y éste sólo si son puras letras (con dígitos podría traer un dato de la tarjeta). */
+    private fun dijo(r: Respuesta): String {
+        if (r !is Respuesta.Http) return r.toString()
+        val texto = (r.apariciones()?.en("error", "description") as? Escalar.Texto)?.v?.takeIf(SOLO_LETRAS::matches)
+        return listOfNotNull("HTTP ${r.codigo}", r.sobre()?.codigoDeError, texto).joinToString(" ")
+    }
+
+    private companion object {
+        /** De prueba, y grande a propósito: un plan puede pedir un mínimo, y ese «no» se confundiría con el de una cuenta sin planes. */
+        const val IMPORTE = 300_000L
+        val ESPERA = 25.seconds
+        val LARGO = Regex(":[0-9]+$")
+        val SOLO_LETRAS = Regex("^[\\p{L} ,.]{1,80}$")
+    }
+}

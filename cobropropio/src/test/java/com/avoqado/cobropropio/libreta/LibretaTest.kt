@@ -362,11 +362,12 @@ class LibretaTest {
         rechaza { l.anotar(mala) }
         assertNull(l.buscar(mala.id()))
 
-        val original = aprobada(l)
+        val original = aprobada(l, venta().copy(meses = 3))
         val c = cancelacionDe(original)
         rechaza { l.anotarCancelacion(c.copy(meses = 3), original.ambito()) }
         assertNull(l.buscar(c.id()))
         assertEquals(ResultadoDeAnotarCancelacion.Anotada, l.anotarCancelacion(c, original.ambito()))
+        assertNull("la de una venta a meses se anota sin plazo", l.buscar(c.id())!!.meses)
 
         l.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET meses = 5 WHERE attemptId = ?", arrayOf(original.attemptId))
         val antes = cruda(l, original.attemptId)

@@ -79,12 +79,12 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
      * (`retail/present/cancel/{op}`).
      */
     fun cancelacion(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = false)
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = false, meses = null)
 
     fun reverso(cuerpoDeLaVenta: CuerpoDeBlumon): CuerpoDeBlumon = cuerpoDeLaVenta.conMotivoDeReverso()
 
     private fun cuerpo(
-        id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, esVenta: Boolean, meses: Int? = null,
+        id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, esVenta: Boolean, meses: Int?,
     ): CuerpoDeBlumon {
         val marca = requireNotNull(lectura.kernel) { "lectura sin marca del kernel" }
         require(importeCentavos > 0) { "importe inválido" }

@@ -2,20 +2,33 @@ package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import android.app.AlarmManager
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import com.jaac.avoqado_tpv.MainActivity
+import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import dagger.hilt.internal.GeneratedComponent
 import dagger.hilt.internal.GeneratedComponentManager
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -36,9 +49,11 @@ import java.time.Duration
 )
 class DespertadorTest {
 
-    /** Le da el vigía al receptor, como la app con Hilt. */
+    /** Le da el vigía al receptor y al servicio, como la app con Hilt. */
     class AppConVigia : Application(), GeneratedComponentManager<Any> {
-        val elVigia = mockk<VigiaDeFolios>(relaxed = true)
+        /** Lo que el vigía sabe de su última pregunta. */
+        val sabe = MutableStateFlow(EstadoDeFolios())
+        val elVigia = mockk<VigiaDeFolios>(relaxed = true) { every { estado } returns sabe }
 
         override fun generatedComponent(): Any = object : GeneratedComponent, ReceptorDelDespertador.Entrada {
             override fun vigia() = elVigia
@@ -69,24 +84,36 @@ class DespertadorTest {
         }
     }
 
-    /** La única puesta es de reloj y suena dentro de [faltan]. */
+    /** La única puesta es de reloj, suena dentro de [faltan] y tocarla en la barra del sistema abre la app. */
     private fun quedoLaDeReloj(faltan: Long) {
         val alarma = alarmas.single()
         assertThat(alarma.alarmClockInfo?.triggerTime).isEqualTo(reloj + faltan)
         assertThat(alarma.type).isEqualTo(AlarmManager.RTC_WAKEUP)
+        abreLaAppComoSuIcono(alarma.alarmClockInfo?.showIntent)
     }
 
-    /** La única puesta cuenta tiempo, con esa [ventana] (exacta o no), y suena dentro de [faltan]. */
-    private fun quedoLaQueCuentaTiempo(faltan: Long, ventana: Long) {
+    /** Igual que su ícono: es lo que `MainActivity` reconoce para no quedarse apilada dos veces. */
+    private fun abreLaAppComoSuIcono(alTocar: PendingIntent?) {
+        assertThat(alTocar).isNotNull()
+        assertThat(shadowOf(alTocar).isActivity).isTrue()
+        assertThat(shadowOf(alTocar).isImmutable).isTrue()
+        val abre = shadowOf(alTocar).savedIntent
+        assertThat(abre.component).isEqualTo(ComponentName(app, MainActivity::class.java))
+        assertThat(abre.action).isEqualTo(Intent.ACTION_MAIN)
+        assertThat(abre.categories).containsExactly(Intent.CATEGORY_LAUNCHER)
+        assertThat(abre.flags).isEqualTo(Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertThat(abre.`package`).isNull()
+    }
+
+    /** La única puesta es la inexacta y suena dentro de [faltan]. */
+    private fun quedoLaInexacta(faltan: Long) {
         val alarma = alarmas.single()
         assertThat(alarma.alarmClockInfo).isNull()
-        assertThat(alarma.windowLengthMs).isEqualTo(ventana)
+        assertThat(alarma.windowLengthMs).isEqualTo(ShadowAlarmManager.WINDOW_HEURISTIC)
         assertThat(alarma.triggerAtMs).isEqualTo(SystemClock.elapsedRealtime() + faltan)
         assertThat(alarma.type).isEqualTo(AlarmManager.ELAPSED_REALTIME_WAKEUP)
         assertThat(alarma.isAllowWhileIdle).isTrue()
     }
-
-    private fun quedoLaExacta(faltan: Long) = quedoLaQueCuentaTiempo(faltan, ShadowAlarmManager.WINDOW_EXACT)
 
     @Test
     fun `cambia la hora y queda una sola alarma, la nueva`() {
@@ -112,63 +139,49 @@ class DespertadorTest {
     }
 
     @Test
-    fun `Android 9 lleva la de reloj`() = enAndroid(28) {
-        despertador().poner(840_000)
-        quedoLaDeReloj(840_000)
-    }
-
-    @Test
-    fun `Android 10 lleva la exacta, que al sonar trae red aunque la pantalla esté bloqueada`() = enAndroid(29) {
-        despertador().poner(840_000)
-        quedoLaExacta(840_000)
-    }
-
-    @Test
-    fun `Android 11 lleva la exacta, como Android 10`() = enAndroid(30) {
-        despertador().poner(840_000)
-        quedoLaExacta(840_000)
+    @Config(sdk = [34])
+    fun `es de reloj de Android 8_1 a 14`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        for (sdk in 27..34) enAndroid(sdk) {
+            despertador().poner(840_000L + sdk)
+            quedoLaDeReloj(840_000L + sdk)
+        }
     }
 
     @Test
     @Config(sdk = [34])
-    fun `Android 12 o más lleva la de reloj, y sin permiso de alarma exacta la inexacta, sin tronar`() {
-        for (sdk in listOf(31, 34)) enAndroid(sdk) {
-            ShadowAlarmManager.setCanScheduleExactAlarms(false)
-            val sinPermiso = despertador()
-            sinPermiso.poner(840_000)
-            quedoLaQueCuentaTiempo(840_000, ShadowAlarmManager.WINDOW_HEURISTIC)
+    fun `sin permiso de alarma exacta, que se pide desde Android 12, es la inexacta y no truena`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        for (sdk in 31..34) enAndroid(sdk) {
+            val despertador = despertador()
+            despertador.poner(840_000)
+            quedoLaInexacta(840_000)
             // Ésta tampoco se vuelve a poner para la misma hora.
-            val inexacta = alarmas.single()
+            val puesta = alarmas.single()
             pasaUnaVuelta()
-            sinPermiso.poner(810_000)
-            assertThat(alarmas.single()).isSameInstanceAs(inexacta)
-
-            ShadowAlarmManager.setCanScheduleExactAlarms(true)
-            despertador().poner(840_000)
-            quedoLaDeReloj(840_000)
+            despertador.poner(810_000)
+            assertThat(alarmas.single()).isSameInstanceAs(puesta)
         }
     }
 
     @Test
     fun `la misma hora no se vuelve a poner, y con más de 5 s de diferencia sí`() {
-        for ((sdk, quedo) in listOf(28 to ::quedoLaDeReloj, 29 to ::quedoLaExacta)) enAndroid(sdk) {
-            val despertador = despertador()
-            despertador.poner(840_000)
-            val puesta = alarmas.single()
+        val despertador = despertador()
+        despertador.poner(840_000)
+        val puesta = alarmas.single()
 
-            // La siguiente vuelta pide la misma hora, con la diferencia de lo que tardó la respuesta.
-            pasaUnaVuelta()
-            for (diferencia in listOf(0L, 40L, -40L, 5_000L, -5_000L)) {
-                despertador.poner(810_000 + diferencia)
-                assertWithMessage("Android $sdk, $diferencia ms").that(alarmas.single()).isSameInstanceAs(puesta)
-            }
-
-            despertador.poner(815_001)
-            quedo(815_001)
-            // Contra la última que puso, no contra la primera.
-            despertador.poner(810_000)
-            quedo(810_000)
+        // La siguiente vuelta pide la misma hora, con la diferencia de lo que tardó la respuesta.
+        pasaUnaVuelta()
+        for (diferencia in listOf(0L, 40L, -40L, 5_000L, -5_000L)) {
+            despertador.poner(810_000 + diferencia)
+            assertWithMessage("$diferencia ms").that(alarmas.single()).isSameInstanceAs(puesta)
         }
+
+        despertador.poner(815_001)
+        quedoLaDeReloj(815_001)
+        // Contra la última que puso, no contra la primera.
+        despertador.poner(810_000)
+        quedoLaDeReloj(810_000)
     }
 
     @Test
@@ -186,16 +199,14 @@ class DespertadorTest {
 
     @Test
     fun `al quitarla se olvida, y pedirla para la misma hora la vuelve a poner`() {
-        for ((sdk, quedo) in listOf(28 to ::quedoLaDeReloj, 29 to ::quedoLaExacta)) enAndroid(sdk) {
-            val despertador = despertador()
-            despertador.poner(840_000)
-            despertador.poner(null)
-            assertThat(alarmas).isEmpty()
+        val despertador = despertador()
+        despertador.poner(840_000)
+        despertador.poner(null)
+        assertThat(alarmas).isEmpty()
 
-            despertador.poner(840_000)
+        despertador.poner(840_000)
 
-            quedo(840_000)
-        }
+        quedoLaDeReloj(840_000)
     }
 
     /** El de Robolectric, que además apunta qué le piden y puede negarlo. */
@@ -215,65 +226,244 @@ class DespertadorTest {
     private val energia = Shadow.extract<EnergiaQueApunta>(app.getSystemService(PowerManager::class.java))
     private val pantalla = PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP
 
+    /** Lo que el receptor le pidió arrancar a Android, y lo que Android contesta: null o tronar es que no lo dejó. */
+    private val arranques = mutableListOf<Intent>()
+    private var contesta: () -> ComponentName? = { ComponentName(app, ServicioDeSalida::class.java) }
+
     private fun suena(conLaAppAbierta: Boolean = true) {
         every { app.elVigia.corriendo } returns conLaAppAbierta
-        ReceptorDelDespertador().onReceive(app, Intent())
+        val terminal = object : ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): ComponentName? {
+                arranques += service
+                return contesta()
+            }
+        }
+        ReceptorDelDespertador().onReceive(terminal, Intent())
     }
+
+    /** Pasa el tiempo y corre lo que estaba programado para ese rato. */
+    private fun pasan(segundos: Double) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis((segundos * 1000).toLong()))
+
+    private fun preguntas(cuantas: Int) = verify(exactly = cuantas) { app.elVigia.sondearYa() }
 
     private fun seQuedaDespiertaDosMinutosNoMas() {
         val candado = ShadowPowerManager.getLatestWakeLock()
         assertThat(candado.isHeld).isTrue()
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(119))
+        pasan(119.0)
         assertThat(candado.isHeld).isTrue()
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+        pasan(2.0)
         assertThat(candado.isHeld).isFalse()
     }
 
     @Test
-    fun `al sonar pregunta y prende la pantalla dos minutos`() {
+    fun `al sonar arranca el servicio, con la CPU despierta mientras llega`() {
+        contesta = {
+            assertThat(energia.pedidos).containsExactly(PowerManager.PARTIAL_WAKE_LOCK)
+            assertThat(ShadowPowerManager.getLatestWakeLock().isHeld).isTrue()
+            ComponentName(app, ServicioDeSalida::class.java)
+        }
+
         suena()
 
-        verify(exactly = 1) { app.elVigia.sondearYa() }
+        assertThat(arranques.single().component).isEqualTo(ComponentName(app, ServicioDeSalida::class.java))
+        // Preguntar y prender la pantalla le toca al servicio, ya en primer plano.
+        preguntas(0)
+        assertThat(energia.pedidos).containsExactly(PowerManager.PARTIAL_WAKE_LOCK)
+        pasan(11.0)
+        assertThat(ShadowPowerManager.getLatestWakeLock().isHeld).isFalse()
+    }
+
+    @Test
+    fun `si Android no deja arrancar el servicio, pregunta y prende la pantalla dos minutos`() {
+        for (niega in listOf<() -> ComponentName?>({ throw IllegalStateException("desde el fondo no") }, { null })) {
+            contesta = niega
+            energia.pedidos.clear()
+            clearMocks(app.elVigia, answers = false)
+
+            suena()
+
+            preguntas(1)
+            assertThat(energia.pedidos).containsExactly(PowerManager.PARTIAL_WAKE_LOCK, pantalla).inOrder()
+            seQuedaDespiertaDosMinutosNoMas()
+        }
+    }
+
+    @Test
+    fun `con la app cerrada no arranca nada, no prende la pantalla ni pregunta`() {
+        suena(conLaAppAbierta = false)
+
+        assertThat(arranques).isEmpty()
+        preguntas(0)
+        assertThat(energia.pedidos).isEmpty()
+    }
+
+    private val controlDelServicio by lazy { Robolectric.buildService(ServicioDeSalida::class.java).create() }
+    private val servicio get() = controlDelServicio.get()
+
+    private fun arranca(vez: Int = 1): Int = servicio.onStartCommand(Intent(), 0, vez)
+
+    private fun seQuitoSolo(vez: Int) {
+        assertThat(shadowOf(servicio).isStoppedBySelf).isTrue()
+        assertThat(shadowOf(servicio).stopSelfId).isEqualTo(vez)
+    }
+
+    @Test
+    fun `entra en primer plano, prende la pantalla y entonces pregunta, una vez`() {
+        val orden = mutableListOf<String>()
+        fun anota(que: String) {
+            orden += if (shadowOf(servicio).lastForegroundNotification == null) "$que sin primer plano" else que
+        }
+        energia.niega = { anota("pantalla"); false }
+        every { app.elVigia.sondearYa() } answers { anota("pregunta") }
+
+        assertThat(arranca()).isEqualTo(Service.START_NOT_STICKY)
+
+        assertThat(orden).containsExactly("pantalla", "pregunta").inOrder()
         assertThat(energia.pedidos).containsExactly(pantalla)
         seQuedaDespiertaDosMinutosNoMas()
+    }
+
+    @Test
+    fun `si no se puede poner en primer plano pregunta y prende la pantalla igual`() {
+        shadowOf(app).removeSystemService(Context.NOTIFICATION_SERVICE)
+
+        arranca()
+
+        assertThat(shadowOf(servicio).lastForegroundNotification).isNull()
+        preguntas(1)
+        assertThat(energia.pedidos).containsExactly(pantalla)
+    }
+
+    @Test
+    fun `si no se deja nada, el receptor y el servicio preguntan igual y no truenan`() {
+        shadowOf(app).removeSystemService(Context.NOTIFICATION_SERVICE)
+        energia.niega = { true }
+
+        suena()
+        preguntas(1)
+
+        arranca()
+        preguntas(2)
     }
 
     @Test
     fun `si la pantalla no se deja prender se queda despierta la CPU, con el mismo tope`() {
         energia.niega = { it == pantalla }
 
-        suena()
+        arranca()
 
-        verify(exactly = 1) { app.elVigia.sondearYa() }
+        preguntas(1)
         assertThat(energia.pedidos).containsExactly(pantalla, PowerManager.PARTIAL_WAKE_LOCK).inOrder()
         seQuedaDespiertaDosMinutosNoMas()
     }
 
     @Test
-    fun `si no se deja nada pregunta igual y no truena`() {
-        energia.niega = { true }
+    fun `sin respuesta vuelve a preguntar a los 5 s, y con respuesta ya no`() {
+        app.sabe.value = EstadoDeFolios(sinConexion = true)
+        arranca()
 
-        suena()
+        pasan(4.9)
+        preguntas(1)
+        pasan(0.2)
+        preguntas(2)
+        pasan(5.0)
+        preguntas(3)
 
-        verify(exactly = 1) { app.elVigia.sondearYa() }
+        app.sabe.value = EstadoDeFolios()
+        pasan(30.0)
+        preguntas(3)
+
+        // Se volvió a caer a media impresión.
+        app.sabe.value = EstadoDeFolios(sinConexion = true)
+        pasan(5.0)
+        preguntas(4)
     }
 
     @Test
-    fun `con la app cerrada no prende la pantalla ni pregunta`() {
-        suena(conLaAppAbierta = false)
+    fun `a los dos minutos se quita solo`() {
+        arranca()
 
-        verify(exactly = 0) { app.elVigia.sondearYa() }
-        assertThat(energia.pedidos).isEmpty()
+        pasan(119.0)
+        assertThat(shadowOf(servicio).isStoppedBySelf).isFalse()
+        pasan(1.0)
+        seQuitoSolo(vez = 1)
     }
 
     @Test
-    fun `el manifiesto trae el receptor, cerrado a otras apps, y los permisos para despertar`() {
+    fun `al quitarse suelta la pantalla y deja de preguntar`() {
+        app.sabe.value = EstadoDeFolios(sinConexion = true)
+        arranca()
+        val candado = ShadowPowerManager.getLatestWakeLock()
+
+        controlDelServicio.destroy()
+
+        assertThat(candado.isHeld).isFalse()
+        pasan(30.0)
+        preguntas(1)
+    }
+
+    @Test
+    fun `otra salida mientras dura lo alarga, no lo duplica`() {
+        app.sabe.value = EstadoDeFolios(sinConexion = true)
+        arranca(vez = 1)
+        val primero = ShadowPowerManager.getLatestWakeLock()
+        pasan(110.0)
+        clearMocks(app.elVigia, answers = false)
+        // La pantalla de la primera se suelta cuando ya está tomada la otra: al revés, parpadea.
+        energia.niega = { assertThat(primero.isHeld).isTrue(); false }
+
+        arranca(vez = 2)
+
+        assertThat(primero.isHeld).isFalse()
+        // Pregunta al empezar y sigue UN solo bucle: a los 5 y a los 10 s.
+        pasan(10.5)
+        preguntas(3)
+        pasan(108.5)
+        assertThat(shadowOf(servicio).isStoppedBySelf).isFalse()
+        assertThat(ShadowPowerManager.getLatestWakeLock().isHeld).isTrue()
+        pasan(1.0)
+        seQuitoSolo(vez = 2)
+    }
+
+    @Test
+    fun `si Android le pone fin antes, se quita aunque hable de un arranque anterior`() {
+        arranca(vez = 1)
+        arranca(vez = 2)
+
+        servicio.onTimeout(1)
+
+        assertThat(shadowOf(servicio).isStoppedBySelf).isTrue()
+        // Sin número: con el 1, Android no lo quitaría.
+        assertThat(shadowOf(servicio).stopSelfId).isEqualTo(0)
+    }
+
+    @Test
+    fun `el aviso dice qué hace, no suena ni vibra, y tocarlo abre la app`() {
+        arranca()
+
+        val aviso = shadowOf(servicio).lastForegroundNotification
+        assertThat(aviso.extras.getCharSequence(Notification.EXTRA_TITLE)).isEqualTo("Pedidos de la salida")
+        assertThat(aviso.extras.getCharSequence(Notification.EXTRA_TEXT)).isEqualTo("Imprimiendo sus comandas.")
+        assertThat(aviso.smallIcon).isNotNull()
+        abreLaAppComoSuIcono(aviso.contentIntent)
+        val canal = app.getSystemService(NotificationManager::class.java).getNotificationChannel(aviso.channelId)
+        assertThat(canal.importance).isEqualTo(NotificationManager.IMPORTANCE_LOW)
+        assertThat(canal.sound).isNull()
+        assertThat(canal.shouldVibrate()).isFalse()
+    }
+
+    @Test
+    fun `el manifiesto trae el receptor y el servicio, cerrados a otras apps, y los permisos para despertar`() {
         val manifiesto = File("src/main/AndroidManifest.xml").readText()
 
-        for (permiso in listOf("WAKE_LOCK", "SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM", "TURN_SCREEN_ON")) {
+        for (permiso in listOf("WAKE_LOCK", "SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM", "TURN_SCREEN_ON", "FOREGROUND_SERVICE")) {
             assertThat(manifiesto).contains("""<uses-permission android:name="android.permission.$permiso"""")
         }
-        val receptor = Regex.escape(ReceptorDelDespertador::class.java.name.removePrefix("com.jaac.avoqado_tpv"))
-        assertThat(manifiesto).containsMatch("""<receiver\s+android:name="$receptor"\s+android:exported="false"""")
+        fun cerrado(etiqueta: String, clase: Class<*>): String {
+            val nombre = Regex.escape(clase.name.removePrefix("com.jaac.avoqado_tpv"))
+            return """<$etiqueta\s+android:name="$nombre"\s+android:exported="false""""
+        }
+        assertThat(manifiesto).containsMatch(cerrado("receiver", ReceptorDelDespertador::class.java))
+        assertThat(manifiesto).containsMatch(cerrado("service", ServicioDeSalida::class.java) + """\s+android:foregroundServiceType="shortService"""")
     }
 }

@@ -658,8 +658,8 @@ class VigiaDeFolios internal constructor(
         const val ESPERA_TRAS_FALLO_MS = 30_000L
         const val ESPERA_SIN_SESION_MS = 10_000L
         /**
-         * hz:a5bfc2b4:D1: cuánto después de la hora de una salida suena la alarma. El SERVIDOR lo suelta en los segundos 10 y 40, y la
-         * única pregunta con red segura es la primera ([ReceptorDelDespertador]): así ya lo encuentra suelto.
+         * hz:a5bfc2b4:D1: cuánto después de la hora de una salida suena la alarma. El SERVIDOR lo suelta en los segundos 10 y 40: así la
+         * primera pregunta ya lo encuentra suelto.
          */
         const val MARGEN_MS = 45_000L
         /** D661: cada cuánto suena mientras haya un pagado en línea por abrir. */

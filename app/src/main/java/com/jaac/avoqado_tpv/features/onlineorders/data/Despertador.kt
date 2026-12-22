@@ -3,11 +3,13 @@ package com.jaac.avoqado_tpv.features.onlineorders.data
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import com.jaac.avoqado_tpv.MainActivity
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -25,7 +27,7 @@ import kotlin.math.abs
  *
  * Es de reloj, como la de un despertador: medido en la N86 (Android 9), su ahorro de batería recorre a la siguiente marca de 5 minutos la
  * alarma exacta de una app que la pone seguido (pedida para las 13:46:45, sonó a las 13:50:00), y la de reloj no la mueve. A cambio,
- * arriba se ve un relojito mientras haya un pedido esperando su salida. Android 10 y 11 llevan la exacta ([poner]).
+ * arriba se ve un relojito mientras haya un pedido esperando su salida.
  */
 @Singleton
 class Despertador internal constructor(private val context: Context, private val reloj: () -> Long) {
@@ -54,15 +56,12 @@ class Despertador internal constructor(private val context: Context, private val
         val hora = reloj() + faltanMs
         // El vigía la pide cada 30 s con unos milisegundos de diferencia, y cada cambio de una alarma de reloj se avisa a todo el sistema.
         if (puestaPara?.let { abs(hora - it) <= MISMA_HORA_MS } == true) return
-        val cuando = SystemClock.elapsedRealtime() + faltanMs
-        when {
-            // Sin permiso de alarma exacta las otras dos truenan. Ésta también despierta, pero el sistema la puede atrasar.
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmas.canScheduleExactAlarms() ->
-                alarmas.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, cuando, alSonar)
-            // Android 10 y 11: dormida y con bloqueo de pantalla, la de reloj suena sin red; ésta trae los 10 s que usa el receptor.
-            Build.VERSION.SDK_INT in Build.VERSION_CODES.Q..Build.VERSION_CODES.R ->
-                alarmas.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, cuando, alSonar)
-            else -> alarmas.setAlarmClock(AlarmManager.AlarmClockInfo(hora, null), alSonar)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmas.canScheduleExactAlarms()) {
+            // Sin permiso de alarma exacta la de reloj truena. Ésta también despierta, pero el sistema la puede atrasar.
+            alarmas.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + faltanMs, alSonar)
+        } else {
+            // Con a dónde ir: sin eso, tocar la fecha en la barra del sistema de Android 8.1 la tumba.
+            alarmas.setAlarmClock(AlarmManager.AlarmClockInfo(hora, abreLaApp(context)), alSonar)
         }
         puestaPara = hora
     }
@@ -73,10 +72,10 @@ class Despertador internal constructor(private val context: Context, private val
 }
 
 /**
- * Sonó la alarma del [Despertador]: el vigía pregunta ya y la terminal se queda despierta [DESPIERTA_MS], por si hay que volver a
- * preguntar. La primera pregunta es la que cuenta: desde Android 10, dormida y con bloqueo de pantalla, la terminal sólo recibe red unos
- * 10 s al sonar; por eso suena [VigiaDeFolios.MARGEN_MS] después de la hora, con el pedido ya suelto. Con la app cerrada del todo Android
- * revive el proceso sólo para avisar aquí, sin vigía que saque el papel: no se prende nada y sale cuando alguien abra la app, como hoy.
+ * Sonó la alarma del [Despertador]: arranca los dos minutos de [ServicioDeSalida], que es quien pregunta y prende la pantalla. Si Android
+ * no lo deja arrancar, se hace aquí sin él: con bloqueo de pantalla la red dura unos 10 s y las últimas comandas pueden esperar a que
+ * alguien la desbloquee. Con la app cerrada del todo Android revive el proceso sólo para avisar aquí, sin vigía que saque el papel: no se
+ * arranca ni se prende nada, y sale cuando alguien abra la app, como hoy.
  */
 class ReceptorDelDespertador : BroadcastReceiver() {
 
@@ -88,33 +87,56 @@ class ReceptorDelDespertador : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         try {
-            val vigia = EntryPointAccessors.fromApplication(context.applicationContext, Entrada::class.java).vigia()
+            val vigia = vigiaDe(context)
             Timber.i("⏰ [Folios] Es la hora de una salida (app abierta: %s)", vigia.corriendo)
-            if (!vigia.corriendo) return
+            if (!vigia.corriendo || arrancaElServicio(context)) return
             // Primero pregunta: si la pantalla no se deja prender, el papel sale igual.
             vigia.sondearYa()
-            mantenerDespierta(context.getSystemService(PowerManager::class.java))
+            mantenerDespierta(context)
         } catch (e: Exception) {
             Timber.w(e, "⏰ [Folios] La terminal no se pudo despertar para la salida")
         }
     }
 
-    /**
-     * Con la pantalla prendida, que es lo que despierta también al WiFi (desde Android 10, con bloqueo de pantalla, sólo cuando alguien
-     * la desbloquea); si no se puede, al menos la CPU. Se suelta sola.
-     */
-    @Suppress("DEPRECATION") // La alternativa (FLAG_KEEP_SCREEN_ON) la pide una pantalla de la app ya a la vista, y aquí está apagada.
-    private fun mantenerDespierta(energia: PowerManager) {
-        fun tomar(tipo: Int) = energia.newWakeLock(tipo, "avoqado:salida").acquire(DESPIERTA_MS)
-        try {
-            tomar(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP)
-        } catch (e: Exception) {
-            Timber.w(e, "⏰ [Folios] No se pudo prender la pantalla")
-            tomar(PowerManager.PARTIAL_WAKE_LOCK)
-        }
+    /** false = no se dejó. Desde Android 12 pasa si la alarma fue la inexacta y la app no está a la vista. */
+    private fun arrancaElServicio(context: Context): Boolean = try {
+        // La terminal se puede dormir entre que esto termina y que el servicio arranca.
+        context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, CANDADO).acquire(LO_QUE_TARDA_MS)
+        checkNotNull(context.startForegroundService(Intent(context, ServicioDeSalida::class.java))) // null: lo negó sin tronar
+        true
+    } catch (e: Exception) {
+        Timber.w(e, "⏰ [Folios] Android no dejó arrancar el servicio de la salida")
+        false
     }
 
     private companion object {
-        const val DESPIERTA_MS = 2 * 60_000L
+        const val LO_QUE_TARDA_MS = 10_000L
     }
 }
+
+/** Cuánto se queda despierta la terminal en cada salida, por si hay que volver a preguntar. */
+internal const val SALIDA_MS = 2 * 60_000L
+
+private const val CANDADO = "avoqado:salida"
+
+internal fun vigiaDe(contexto: Context): VigiaDeFolios =
+    EntryPointAccessors.fromApplication(contexto.applicationContext, ReceptorDelDespertador.Entrada::class.java).vigia()
+
+/** Prende la pantalla [SALIDA_MS] o, si no se puede, deja despierta al menos la CPU. Se suelta sola; null = ninguna de las dos se dejó. */
+@Suppress("DEPRECATION") // La alternativa (FLAG_KEEP_SCREEN_ON) la pide una pantalla de la app ya a la vista, y aquí está apagada.
+internal fun mantenerDespierta(contexto: Context): PowerManager.WakeLock? {
+    for (tipo in listOf(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, PowerManager.PARTIAL_WAKE_LOCK)) {
+        try {
+            return contexto.getSystemService(PowerManager::class.java).newWakeLock(tipo, CANDADO).apply { acquire(SALIDA_MS) }
+        } catch (e: Exception) {
+            Timber.w(e, "⏰ [Folios] No se pudo mantener despierta la terminal (candado %d)", tipo)
+        }
+    }
+    return null
+}
+
+/** Abre la app igual que su ícono: si ya estaba abierta, `MainActivity` regresa a la que hay en vez de apilar otra. */
+internal fun abreLaApp(contexto: Context): PendingIntent = PendingIntent.getActivity(
+    contexto, 0, Intent.makeMainActivity(ComponentName(contexto, MainActivity::class.java)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    PendingIntent.FLAG_IMMUTABLE,
+)

@@ -57,7 +57,7 @@
     <!-- La alarma a la hora exacta, desde Android 13: no se le pregunta a nadie. Google Play la limita a alarmas y calendarios; esta app
          no se publica ahí -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
-    <!-- Quedarse despierta lo que tarda en llegar el pedido y salir el papel: de dos minutos a media hora (ServicioDeSalida.kt) -->
+    <!-- Quedarse despierta lo que tarda en llegar el pedido y salir el papel: de 2 min 45 s a media hora (ServicioDeSalida.kt) -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Prender la pantalla apagada: Android 14 pide declararlo -->
     <uses-permission android:name="android.permission.TURN_SCREEN_ON" />

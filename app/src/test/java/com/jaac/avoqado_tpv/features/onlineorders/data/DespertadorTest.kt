@@ -252,10 +252,20 @@ class DespertadorTest {
 
     private fun preguntas(cuantas: Int) = verify(exactly = cuantas) { app.elVigia.sondearYa() }
 
+    /** Lo que se queda despierta en cada salida, en segundos. */
+    private val suTiempo = SALIDA_MS / 1_000.0
+
+    @Test
+    fun `su tiempo alcanza para la comanda que apartó otra terminal sin papel, y no llega al fin que pone Android 14`() {
+        // El SERVIDOR la esconde lo que dura el apartado; ésta la ve en su siguiente vuelta y todavía la tiene que imprimir.
+        assertThat(SALIDA_MS).isGreaterThan(VigiaDeFolios.RECLAMO_DEL_SERVIDOR_MS + VigiaDeFolios.SONDEO_CON_TARJETAS_S * 1_000L)
+        assertThat(SALIDA_MS).isLessThan(3 * 60_000L)
+    }
+
     /** El respaldo del receptor: los dos últimos candados, la pantalla y la CPU. */
-    private fun seQuedaDespiertaDosMinutosNoMas() {
+    private fun seQuedaDespiertaSuTiempoNoMas() {
         val candados = energia.tomados.takeLast(2)
-        pasan(119.0)
+        pasan(suTiempo - 1)
         assertThat(candados.map { it.isHeld }).containsExactly(true, true)
         pasan(2.0)
         assertThat(candados.map { it.isHeld }).containsExactly(false, false)
@@ -280,7 +290,7 @@ class DespertadorTest {
     }
 
     @Test
-    fun `si Android no deja arrancar el servicio, pregunta y prende la pantalla dos minutos`() {
+    fun `si Android no deja arrancar el servicio, pregunta y prende la pantalla su tiempo`() {
         for (niega in listOf<() -> ComponentName?>({ throw IllegalStateException("desde el fondo no") }, { null })) {
             contesta = niega
             energia.pedidos.clear()
@@ -291,12 +301,12 @@ class DespertadorTest {
 
             preguntas(1)
             assertThat(energia.pedidos).containsExactly(cpu, pantalla, cpu).inOrder()
-            seQuedaDespiertaDosMinutosNoMas()
+            seQuedaDespiertaSuTiempoNoMas()
         }
     }
 
     @Test
-    fun `si el aviso no se puede armar no arranca el servicio, pregunta y prende la pantalla dos minutos`() {
+    fun `si el aviso no se puede armar no arranca el servicio, pregunta y prende la pantalla su tiempo`() {
         // Arrancado sin aviso, nunca llamaría a startForeground y Android cerraría la app.
         shadowOf(app).removeSystemService(Context.NOTIFICATION_SERVICE)
 
@@ -305,7 +315,7 @@ class DespertadorTest {
         assertThat(arranques).isEmpty()
         preguntas(1)
         assertThat(energia.pedidos).containsExactly(cpu, pantalla, cpu).inOrder()
-        seQuedaDespiertaDosMinutosNoMas()
+        seQuedaDespiertaSuTiempoNoMas()
     }
 
     @Test
@@ -435,33 +445,33 @@ class DespertadorTest {
     }
 
     @Test
-    fun `con respuesta y sin papeles pendientes se quita a los dos minutos`() {
+    fun `con respuesta y sin papeles pendientes se quita al cumplir su tiempo`() {
         arranca()
 
-        seQuitaEn(120.0)
+        seQuitaEn(suTiempo)
     }
 
     @Test
-    fun `sin respuesta sigue vivo, y se quita dos minutos después de que vuelve`() {
+    fun `sin respuesta sigue vivo, y cuando vuelve su tiempo empieza de nuevo`() {
         sinRespuesta(true)
         arranca()
-        pasan(121.0)
+        pasan(suTiempo + 1)
         sigueConLaPantallaYLaCpu()
 
-        pasan(479.0) // vuelve en el minuto 10
+        pasan(599 - suTiempo) // vuelve en el minuto 10
         sinRespuesta(false)
 
-        seQuitaEn(120.0)
+        seQuitaEn(suTiempo)
     }
 
     @Test
-    fun `si la respuesta vuelve casi a los dos minutos, las comandas tienen otros dos completos`() {
+    fun `si la respuesta vuelve casi al final, las comandas tienen su tiempo completo`() {
         sinRespuesta(true)
         arranca()
-        pasan(115.0)
+        pasan(suTiempo - 5)
         sinRespuesta(false)
 
-        seQuitaEn(120.0)
+        seQuitaEn(suTiempo)
     }
 
     @Test
@@ -473,18 +483,18 @@ class DespertadorTest {
     }
 
     @Test
-    fun `si falla un papel sigue vivo, y se quita dos minutos después de que ya no descansa ninguno`() {
+    fun `si falla un papel sigue vivo, y cuando ya no descansa ninguno su tiempo empieza de nuevo`() {
         arranca()
         pasan(3.0)
         papelPendiente(true)
-        pasan(118.0)
+        pasan(suTiempo - 2)
         // Con la pantalla prendida: ahí dice que no salió.
         sigueConLaPantallaYLaCpu()
 
-        pasan(59.0) // a los 3 minutos
+        pasan(179 - suTiempo) // a los 3 minutos
         papelPendiente(false)
 
-        seQuitaEn(120.0)
+        seQuitaEn(suTiempo)
         // Al papel lo vuelve a intentar el vigía en su vuelta: preguntar cada 5 s no lo adelanta.
         preguntas(1)
     }
@@ -499,14 +509,14 @@ class DespertadorTest {
     }
 
     @Test
-    fun `si cierran la app ya nadie pregunta ni imprime, y se quita a los dos minutos`() {
+    fun `si cierran la app ya nadie pregunta ni imprime, y se quita al cumplir su tiempo`() {
         sinRespuesta(true)
         papelPendiente(true)
         arranca()
         // El vigía se va con la pantalla, y lo último que supo se queda.
         every { app.elVigia.corriendo } returns false
 
-        seQuitaEn(120.0)
+        seQuitaEn(suTiempo)
     }
 
     @Test
@@ -544,13 +554,13 @@ class DespertadorTest {
     }
 
     @Test
-    fun `otra salida mientras dura tiene sus dos minutos completos`() {
+    fun `otra salida mientras dura tiene su tiempo completo`() {
         arranca(vez = 1)
         pasan(110.0)
 
         arranca(vez = 2)
 
-        seQuitaEn(120.0, vez = 2)
+        seQuitaEn(suTiempo, vez = 2)
     }
 
     @Test

@@ -60,7 +60,7 @@ class LectorChipTest {
 
     private val a = AttemptId.nuevo()
     private val b = AttemptId.nuevo()
-    private val conRed = object : Red { override fun hayRed() = true }
+    private val conRed = object : Red { var hay = true; override fun hayRed() = hay }
     private val reloj = RelojFalso()
     private val pax = PaxDeMentira().apply { codigoDeContacto = 0 }
 
@@ -114,10 +114,13 @@ class LectorChipTest {
         assertEquals(listOf("chip:ranura") + ANTENA + "chip:ranura", pax.pasosConChip())
     }
 
-    /** Inyecta la ranura: ocupada en la reserva, vacía cuando el folio ya se soltó sin leer. La segunda vuelta vigila que se vuelva a encender. */
+    /**
+     * Inyecta la ranura: ocupada en la reserva, vacía cuando el folio ya se soltó sin leer. La segunda vuelta vigila que se vuelva a encender. La
+     * consulta que ve la tarjeta tarda de más: a tiempo, la de la segunda vuelta sería de esa venta y no habría aviso (`l42`).
+     */
     @Test fun `l9b el aviso que nace en la reserva tiene vigilante`() {
         val ocupada = AtomicBoolean()
-        pax.ranura = ocupada::get
+        pax.ranura = { ocupada.get().also { if (it) reloj.adelantar(600) } }
         val lector = lector(vigilanteRapido)
         for (folio in listOf(a, b)) {
             ocupada.set(true)
@@ -780,15 +783,26 @@ class LectorChipTest {
         }
     }
 
-    /** La orden cae en la segunda preparación, antes de que haya qué parar: el segundo sondeo nacería sin quien lo pare. */
+    /**
+     * La orden cae en la segunda preparación, antes de que haya qué parar: el segundo sondeo nacería sin quien lo pare. Manda también si esa
+     * preparación falla o se va la red, como en la primera.
+     */
     @Test fun `l41g detener mientras prepara otra vez no sondea`() {
-        noContesta()
-        val lector = lector(vigilanteRapido)
-        pax.alPreparar = { if (reloj.ahora() > 0) lector.detener(a) }
-        assertEquals(ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), lector.cobrarConChip())
-        assertEquals(1, pax.sondeosDeAmbos().size)
-        lector.alDia()
-        assertTrue(lector.siguienteFolio(b))
+        val fallas = listOf<Pair<String, LectorChipTest.() -> Unit>>(
+            "nada falla" to {},
+            "código -1" to { pax.codigoDePreparacion = -1 },
+            "lanza" to { error("sin kernel") },
+            "sin red" to { conRed.hay = false },
+        )
+        for ((caso, falla) in fallas) otraVuelta {
+            noContesta()
+            val lector = lector(vigilanteRapido)
+            pax.alPreparar = { if (reloj.ahora() > 0) { lector.detener(a); falla() } }
+            assertEquals(caso, ResultadoDeLectura.Cancelada(Cierre.ACREDITADO), lector.cobrarConChip())
+            assertEquals(caso, 1, pax.sondeosDeAmbos().size)
+            lector.alDia()
+            assertTrue(caso, lector.siguienteFolio(b))
+        }
     }
 
     /** La orden cae mientras el kernel lee: manda ella, no hay segundo intento, y lo que contesta `sesionDeChip` ya es definitivo. */
@@ -812,20 +826,26 @@ class LectorChipTest {
         assertEquals(1, lector.evidenciasSinTomar().size)
     }
 
-    /** Falla la preparación, o el cierre de antes (se reintenta una vez, sin preparar encima): la venta sigue, como cuando falla en la reserva. */
+    /**
+     * Falla la preparación, o el cierre de antes (se reintenta una vez, sin preparar encima): la venta sigue, como cuando falla en la reserva. Ya no
+     * pide meter la tarjeta otra vez, porque nadie la leería; la que metieron por hacerle caso al aviso se ve al cerrar.
+     */
     @Test fun `l41k si el contacto no se puede preparar otra vez la venta sigue solo por la antena`() {
         for (noCierra in listOf(false, true)) otraVuelta {
             noContesta()
             if (noCierra) pax.alCerrarIcc = { error("sin icc") } else pax.alPrepararContacto = { if (reloj.ahora() > 0) pax.codigoDeContacto = -1 }
             val lector = lector(vigilanteRapido)
-            var sinChip: AttemptId? = null
-            pax.sondeo = { sinChip = lector.soloAntena.value; Sondeo.TARJETA }
+            var alSondear: Pair<AttemptId?, AvisoDelLector>? = null
+            pax.sondeo = { alSondear = lector.soloAntena.value to lector.aviso.value; adentro.set(Int.MAX_VALUE); Sondeo.TARJETA }
             val r = lector.cobrarConChip() as ResultadoDeLectura.Leida
             assertEquals(Entrada.SIN_CONTACTO, r.lectura.entrada)
             assertEquals(if (noCierra) Cierre.SIN_ACREDITAR else Cierre.ACREDITADO, r.cierre)
-            assertEquals(a, sinChip)
+            assertEquals(a to AvisoDelLector.Nada, alSondear)
             assertTrue("sondear 27000" in pax.pasos())
             assertEquals("preparó encima", if (noCierra) 1 else 2, pax.pasosConChip().count { it == "chip:prepararContacto 2550" })
+            hasta(lector.aviso, AvisoDelLector.RetiraLaTarjeta(a))
+            adentro.set(0)
+            hasta(lector.aviso, AvisoDelLector.Nada)
         }
     }
 
@@ -849,6 +869,153 @@ class LectorChipTest {
             lector.sigueCercado()
             assertEquals(1, pax.sondeosDeAmbos().size)
         }
+    }
+
+    /** Inyecta dos consultas que lanzan y una que ve la ranura vacía: mientras no se sepa, no se prepara ni se sondea otra vez. */
+    @Test fun `l41m una consulta que lanza cuenta como ocupada al esperar a que saquen la tarjeta`() {
+        noContesta()
+        pax.ranura = { check(adentro.getAndDecrement() <= 0); false }
+        val lector = lector(vigilanteRapido)
+        assertEquals(Entrada.CHIP, (lector.cobrarConChip() as ResultadoDeLectura.Leida).lectura.entrada)
+        assertEquals(
+            listOf("chip:cerrarIcc") + List(3) { "chip:ranura" } + "chip:prepararContacto 2550" + "preparar 2550" + "chip:sondearAmbos 29000",
+            pax.pasosSinTags().drop(5).take(7),
+        )
+    }
+
+    // ───────────── De quién es la tarjeta que ya está en la ranura (P7 bis) ─────────────
+
+    /** Sacan la de A al cerrar, y el cierre ve la ranura vacía. */
+    @Test fun `l42 la tarjeta que entra despues de ver vacia la ranura es de la venta siguiente`() {
+        val lector = alistado()
+        pax.ambos = { puesta.set(true); Gano.CHIP }
+        pax.alCerrarIcc = { puesta.set(false) }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.alDia()
+        puesta.set(true)
+        lector.laLeePorChip(b)
+    }
+
+    /** B se suelta sin leer; el vigilante ve salir la de A, y la que entra después es de la venta que sigue. */
+    @Test fun `l42b la que dejo la venta anterior es la olvidada hasta que el vigilante la ve salir`() {
+        val lector = alistado(vigilanteRapido.copy(buzonMs = 1))
+        pax.ambos = { puesta.set(true); Gano.CHIP }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.laDaPorOlvidada(b)
+        lector.soltar(b)
+        puesta.set(false)
+        hasta(lector.aviso, AvisoDelLector.Nada)
+        puesta.set(true)
+        lector.laLeePorChip(AttemptId.nuevo())
+    }
+
+    /** La meten mientras gana la antena. En la otra vuelta esa venta no pidió chip: al cerrar ni se consulta la ranura, así que no se sabe. */
+    @Test fun `l42c una venta por la antena que acaba con una tarjeta en la ranura la deja como olvidada`() {
+        for (chip in listOf(true, false)) otraVuelta {
+            val lector = alistado()
+            pax.ambos = { puesta.set(true); Gano.ANTENA }
+            pax.sondeo = { puesta.set(true); Sondeo.TARJETA }
+            assertTrue(lector.reservarYa(a, chip))
+            assertEquals(Entrada.SIN_CONTACTO, (lector.leerYa() as ResultadoDeLectura.Leida).lectura.entrada)
+            lector.laDaPorOlvidada(b)
+        }
+    }
+
+    /** Inyecta la consulta del cierre: si lanza, nadie vio salir la de A. */
+    @Test fun `l42d si la consulta del cierre lanza la tarjeta que haya es la olvidada`() {
+        val lector = alistado()
+        pax.ambos = { puesta.set(true); Gano.CHIP }
+        pax.alCerrarIcc = { pax.ranura = { error("sin ranura") } }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        lector.alDia()
+        pax.ranura = puesta::get
+        lector.laDaPorOlvidada(b)
+    }
+
+    /** A se suelta con la tarjeta recién metida, y B se corta mientras prepara, ya con ella adentro: a ésa no la leyó nadie. */
+    @Test fun `l42e una reserva que no llega a leer no cambia de quien es la tarjeta`() {
+        val lector = alistado()
+        assertTrue(lector.reservarYa(a))
+        puesta.set(true)
+        lector.soltar(a)
+        pax.alPrepararContacto = { lector.detener(b) }
+        assertFalse(lector.reservarYa(b))
+        pax.alPrepararContacto = {}
+        lector.laLeePorChip(AttemptId.nuevo())
+    }
+
+    /** Inyecta el reloj: la consulta lo adelanta. La misma tarjeta, vista a tiempo por la reserva que sigue, es de esa venta y el aviso se va. */
+    @Test fun `l42f una consulta de mas de 500 ms con una tarjeta nueva sondea solo la antena y avisa`() {
+        val lector = alistado()
+        puesta.set(true)
+        pax.ranura = { reloj.adelantar(501); puesta.get() }
+        lector.laDaPorOlvidada(a)
+        lector.soltar(a)
+        pax.ranura = { reloj.adelantar(500); puesta.get() }
+        lector.laLeePorChip(b)
+    }
+
+    /** El contacto falla con la tarjeta de esta venta adentro: va por la antena, y al cerrar se mira la ranura aunque el chip no se armó. */
+    @Test fun `l42g la tarjeta de esta venta que no se pudo leer por chip se pide de regreso al cerrar`() {
+        val lector = alistado()
+        puesta.set(true)
+        pax.codigoDeContacto = -1
+        assertTrue(lector.reservarYa(a))
+        assertEquals(AvisoDelLector.Nada, lector.aviso.value)
+        assertEquals(Entrada.SIN_CONTACTO, (lector.leerYa() as ResultadoDeLectura.Leida).lectura.entrada)
+        lector.alDia()
+        assertEquals(AvisoDelLector.RetiraLaTarjeta(a), lector.aviso.value)
+    }
+
+    /** Sin `alistar`, la primera venta del proceso no sabe de quién es y la da por olvidada (`l9`). Lo del arranque ya no se repite en la reserva. */
+    @Test fun `l43 con el lector alistado la tarjeta que entra antes de la primera venta es de esa venta`() {
+        pax.ranura = puesta::get
+        val lector = lector(buzonCorto, arranque = true)
+        lector.alistar()
+        lector.alDia()
+        assertEquals(ARRANQUE + "chip:ranura", pax.pasosConChip())
+        puesta.set(true)
+        lector.laLeePorChip(a)
+    }
+
+    @Test fun `l43b alistar con una tarjeta adentro no avisa y la primera venta la da por olvidada`() {
+        puesta.set(true)
+        val lector = alistado()
+        assertEquals(AvisoDelLector.Nada, lector.aviso.value)
+        lector.laDaPorOlvidada(a)
+    }
+
+    /** En la otra vuelta el arranque no regresa: `alistar` no espera, y cuando la llamada por fin vuelve, otro `alistar` ya no hace nada. */
+    @Test fun `l43c con un dueno o con el lector colgado alistar no llama a la PAX`() {
+        for (colgado in listOf(false, true)) otraVuelta { seCuelga ->
+            val lector = lector(cortos, arranque = true)
+            if (colgado) {
+                pax.alIniciar = seCuelga
+                lector.alistar()
+                assertTrue(lector.quedoColgado())
+                regresaTarde.countDown()
+                lector.alDia()
+                pax.llamadas.clear()
+            } else {
+                assertTrue(lector.siguienteFolio(a))
+            }
+            lector.alistar()
+            lector.alDia()
+            assertEquals("colgado $colgado", emptyList<String>(), pax.pasosConChip())
+        }
+    }
+
+    /** Inyecta la falla del arranque: no se sabe si la ranura quedó cerrada, así que ni se consulta, y la primera reserva lo reintenta (`l21c`). */
+    @Test fun `l43d un arranque que falla al alistar lo reintenta la primera reserva con chip`() {
+        pax.alIniciar = { error("sin PAX") }
+        val lector = lector(arranque = true)
+        lector.alistar()
+        lector.alDia()
+        assertEquals(ARRANQUE.take(1), pax.pasosConChip())
+        pax.alIniciar = {}
+        pax.llamadas.clear()
+        assertTrue(lector.reservarYa(a))
+        assertEquals(ARRANQUE + CHIP_ARMADO, pax.pasosConChip())
     }
 
     // ───────────── El chip: detener en cada fase ─────────────
@@ -2203,6 +2370,34 @@ class LectorChipTest {
         pax.ranura = { (adentro.getAndDecrement() > 0).also { if (it) reloj.adelantar(1_000) } }
         pax.ambos = { if (fallas < veces) Gano.CHIP.also { adentro.set(consultas) } else despues() }
         pax.lecturaDelChip = { o -> if (fallas++ < veces) codigo(RetCode.ICC_RESET_ERR).also { reloj.adelantar(1_000) } else contesta(o) }
+    }
+
+    /** La tarjeta en la ranura, como la mete y la saca la prueba. */
+    private val puesta = AtomicBoolean()
+
+    /** Un lector que ya miró la ranura al abrir la app; desde ahí la tarjeta entra y sale con [puesta]. */
+    private fun alistado(relojes: RelojesDelLector = buzonCorto): LectorPax {
+        pax.ranura = puesta::get
+        return lector(relojes).also { it.alistar(); it.alDia() }
+    }
+
+    /** [folio] se reserva con la tarjeta ya adentro y es suya: el chip se arma sin avisar nada, y la lee. */
+    private fun LectorPax.laLeePorChip(folio: AttemptId) {
+        pax.llamadas.clear()
+        assertTrue(reservarYa(folio))
+        assertEquals(CHIP_ARMADO, pax.pasosConChip())
+        assertEquals(AvisoDelLector.Nada, aviso.value)
+        assertNull(soloAntena.value)
+        assertEquals(Entrada.CHIP, (leerYa() as ResultadoDeLectura.Leida).lectura.entrada)
+    }
+
+    /** [folio] se reserva con la tarjeta ya adentro y no es suya: pide que la retiren y va sólo por antena. */
+    private fun LectorPax.laDaPorOlvidada(folio: AttemptId) {
+        pax.llamadas.clear()
+        assertTrue(reservarYa(folio))
+        assertFalse("chip:prepararContacto 2550" in pax.pasosConChip())
+        assertEquals(AvisoDelLector.RetiraLaAnterior(folio), aviso.value)
+        assertEquals(folio, soloAntena.value)
     }
 
     /** La espera con la que se pidió cada sondeo de las dos. */

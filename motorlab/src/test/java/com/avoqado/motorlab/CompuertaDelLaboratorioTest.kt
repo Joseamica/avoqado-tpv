@@ -103,6 +103,16 @@ class CompuertaDelLaboratorioTest {
         assertTrue("el archivo", "File(noBackupFilesDir, \"respuesta-perdida\")" in fuente)
     }
 
+    /** Sin esto, la primera venta después de abrir la app daría por olvidada a la tarjeta que entra mientras se conecta. */
+    @Test(timeout = 60_000) fun `al armar el motor el lector queda alistado`() {
+        val pax = PaxDeMentira()
+        val lector = LectorPax(pax, SIN_RED)
+        val fabrica = fabricaDelLaboratorio(RuntimeEnvironment.getApplication(), lector, SIN_RED, "http://127.0.0.1:1/", { _, _ -> })
+        fueraDelPrincipal { fabrica(IdentidadTecleada.de("SERIE0099", "4321", "").identidad()) }
+        assertTrue(lector.sinVueltasPendientes())
+        assertEquals(listOf("chip:iniciar", "chip:cerrarIcc", "chip:ranura"), pax.pasosConChip())
+    }
+
     @Test fun `s6 la respuesta perdida se consume una vez y escribe su linea`() {
         val archivo = File(carpeta.root, "respuesta-perdida")
         val lineas = mutableListOf<String>()

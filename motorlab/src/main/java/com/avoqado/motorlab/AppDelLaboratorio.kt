@@ -235,8 +235,8 @@ internal fun describir(r: ResultadoDeLectura, i: Informe?): String = buildString
 
 /**
  * Task 10 (C4, §8.4): abre UNA libreta, con la [compuerta], ANTES de armar el motor, y la MISMA va al motor y al visor: lo que la
- * PAX corta en una compuerta es la escritura del motor. Bloque 2 (2b): abre el chip, y [formaDelSobre] y [perderLaRespuesta] van tal cual
- * al motor. [abrir] sólo lo cambia la prueba.
+ * PAX corta en una compuerta es la escritura del motor. Bloque 2 (2b): abre el chip, así que también alista el lector
+ * ([LectorPax.alistar]), y [formaDelSobre] y [perderLaRespuesta] van tal cual al motor. [abrir] sólo lo cambia la prueba.
  */
 internal fun fabricaDelLaboratorio(
     context: Context,
@@ -258,6 +258,7 @@ internal fun fabricaDelLaboratorio(
         formaDelSobre = formaDelSobre,
         perderLaRespuesta = perderLaRespuesta,
     )
+    lector.alistar()
     MotorDelProceso(motor) to FilasDeLaLibreta(libreta)
 }
 

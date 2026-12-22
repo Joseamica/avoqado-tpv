@@ -56,6 +56,14 @@ class MotorConLectorPaxTest {
 
     // ───────────── Con el chip abierto: de quién es la tarjeta que está en la ranura (P7 bis) ─────────────
 
+    /** La mete mientras la cajera teclea el importe. */
+    @Test(timeout = 60_000) fun `la tarjeta que entra antes de tocar Cobrar es de esta venta`() = seLeePorChip { ranura = { true } }
+
+    /** Inyecta la ranura: ocupada en cuanto Blumon recibe la primera petición de la sesión. */
+    @Test(timeout = 60_000) fun `la tarjeta que entra mientras se conecta es de esta venta`() =
+        seLeePorChip { blumon -> ranura = { blumon.simulador.pedidas(BlumonSimuladoDispatcher.TOKEN).isNotEmpty() } }
+
+    /** Aquí nadie alistó el lector: no se sabe si la de adentro es de un cliente anterior. */
     @Test(timeout = 60_000) fun `la que ya estaba al tocar Cobrar sigue siendo la olvidada`() {
         val c = cobrar(chip = true) { ranura = { true } }
         assertTrue("${c.final}", c.final is EventoDeCobro.Aprobado)
@@ -81,6 +89,15 @@ class MotorConLectorPaxTest {
         assertEquals(1, c.ventas)
     }
 
+    /** El lector se alistó con la ranura vacía: la tarjeta que entra después, como dice [arma], sale una vez al banco y por chip. */
+    private fun seLeePorChip(arma: PaxDeMentira.(BlumonDePrueba) -> Unit) {
+        val c = cobrar(chip = true, alistado = true, arma = arma)
+        assertTrue("${c.final}", c.final is EventoDeCobro.Aprobado)
+        assertEquals("${c.llamadas}", 1, c.llamadas.count { it == "chip:leerChip" })
+        assertTrue("${c.avisos}", c.avisos.none { it is AvisoDelLector.RetiraLaAnterior })
+        assertEquals(1, c.ventas)
+    }
+
     /** Una venta sin chip cuya lectura por la antena termina a los [acabaEnMs]: el reloj se adelanta dentro del kernel. */
     private fun antena(acabaEnMs: Long): Pair<EventoDeCobro, Int> {
         val reloj = RelojFalso()
@@ -90,8 +107,10 @@ class MotorConLectorPaxTest {
     /** Cómo terminó una venta, cuántas llegaron al banco, las llamadas a la PAX y los avisos que vio el cliente. */
     private class Corrida(val final: EventoDeCobro, val ventas: Int, val llamadas: List<String>, val avisos: List<AvisoDelLector>)
 
-    /** Una venta de $25.00 con el motor y el lector de verdad; [arma] le pone el guion a la PAX. */
-    private fun cobrar(chip: Boolean = false, reloj: RelojFalso = RelojFalso(), arma: PaxDeMentira.(BlumonDePrueba) -> Unit): Corrida = runBlocking {
+    /** Una venta de $25.00 con el motor y el lector de verdad; [arma] le pone el guion a la PAX, ya [alistado] el lector. */
+    private fun cobrar(
+        chip: Boolean = false, alistado: Boolean = false, reloj: RelojFalso = RelojFalso(), arma: PaxDeMentira.(BlumonDePrueba) -> Unit,
+    ): Corrida = runBlocking {
         val red = object : Red { override fun hayRed() = true }
         val pax = PaxDeMentira().apply {
             tags = VISA + (0x9F02 to hex("000000002500"))
@@ -101,8 +120,12 @@ class MotorConLectorPaxTest {
         val fondo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val libreta = Libreta.abrir(RuntimeEnvironment.getApplication(), "motor-con-lector-${UUID.randomUUID()}.db") { _, _ -> }
         BlumonDePrueba().use { blumon ->
-            pax.arma(blumon)
             val lector = LectorPax(pax, red, ahoraMs = reloj::ahora)
+            if (alistado) {
+                lector.alistar()
+                check(lector.sinVueltasPendientes())
+            }
+            pax.arma(blumon)
             val avisos = Collections.synchronizedList(mutableListOf<AvisoDelLector>())
             val viendo = launch(Dispatchers.Unconfined) { lector.aviso.collect { avisos += it } }
             try {

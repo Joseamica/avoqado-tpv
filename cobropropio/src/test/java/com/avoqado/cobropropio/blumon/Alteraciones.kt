@@ -5,6 +5,24 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 /**
+ * El «no» del BANCO a una venta (hz:2de177a6:D3): los nombres y las formas son los medidos el 22-dic; los valores son inventados. Con
+ * [simulacion], el del sandbox; sin ella, el de producción. [emv] va crudo, como en el JSON; `null` = no viene. [folio]: el de este cobro.
+ */
+internal fun noDelBanco(
+    codigo: String,
+    simulacion: Boolean = false,
+    http: Int = 200,
+    leyenda: String = CatalogoDeRechazos.BLUMON.leyenda(codigo).orEmpty(),
+    emv: String? = if (simulacion) null else codigo.toByteArray().joinToString("", "\"", "\"") { "%02X".format(it) },
+    folio: String = "0f8fad5bd9cb469fa165b0867728950e",
+): String =
+    """{"status":false,"requestId":"a1234567-1a23-1a23-1a23-12a1a1a12a12","id":"12345678","date":"2026-12-22","time":"00:05:56",""" +
+        """"error":{"httpStatusCode":$http,"code":"$codigo","description":"$leyenda","membership":"1234567",""" +
+        """"binInformation":{"bin":"555555","bank":"BANCO DE PRUEBAS","product":"PRODUCTO PRUEBA","type":"DEBITO","brand":"MARCA"},""" +
+        emv?.let { """"emvResponseCode":$it,""" }.orEmpty() +
+        """"batch":"$folio","reference":"612345678901","simulation":$simulacion}}"""
+
+/**
  * Todas las copias de un sobre medido con UN dato quitado, cambiado o de más, en cualquier nivel: `qué se alteró` a `cuerpo`. Una
  * «Rechazada» no manda reverso, así que con cualquiera de ellas la regla tiene que seguir en duda.
  */

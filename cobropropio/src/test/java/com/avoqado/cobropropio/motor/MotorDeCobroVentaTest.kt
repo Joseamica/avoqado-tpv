@@ -10,6 +10,7 @@ import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.blumon.TokenDeBlumon
+import com.avoqado.cobropropio.blumon.noDelBanco
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
@@ -409,11 +410,7 @@ class MotorDeCobroVentaTest {
         fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
         fun error(codigo: String) = """{"status":false,"error":{"code":"$codigo"}}"""
 
-        /** hz:2de177a6:D3: el rechazo del banco a una venta, con la forma medida en el sandbox (valores inventados). */
-        val SIN_FONDOS = """{"status":false,"requestId":"a1234567-1a23-1a23-1a23-12a1a1a12a12","id":"12345","date":"2026-12-22","time":"00:05:56",""" +
-            """"error":{"httpStatusCode":200,"code":"51","description":"FONDOS INSUFICIENTES","membership":"1234567","binInformation":{""" +
-            """"bin":"411111","bank":"BANCO DE PRUEBAS","product":"PRODUCTO PRUEBA","type":"DEBITO","brand":"MARCA"},"batch":"$ECO",""" +
-            """"reference":"612345678901","simulation":true}}"""
+        val SIN_FONDOS = noDelBanco("51", simulacion = true, folio = ECO)
         fun guardado(e: EstadoDelReversoEnServidor) = AcuseDelResultado.Guardado(e, "evt-1", null)
         fun noSalio(m: MotivoNoSalio, a: MotivoNoAdmitida? = null) = NoSalioAlBanco(m, a)
     }

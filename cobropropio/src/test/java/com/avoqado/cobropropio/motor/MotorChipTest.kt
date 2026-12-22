@@ -2,6 +2,7 @@ package com.avoqado.cobropropio.motor
 
 import android.database.sqlite.SQLiteException
 import com.avoqado.cobropropio.admision.MotivoNoAdmitida
+import com.avoqado.cobropropio.blumon.noDelBanco
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CampoDelBanco.Presente
 import com.avoqado.cobropropio.dominio.CausaDelChip
@@ -122,12 +123,15 @@ class MotorChipTest {
 
     private fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
 
+    /** El `51` del banco a este cobro, con el sobre medido: uno corto, sin su folio, es una duda y se reversa (hz:2de177a6:D3). */
+    private fun sinFondos(folio: String) = http(200, noDelBanco("51", simulacion = true, folio = folio))
+
     // ───────────── El lector siempre recibe una respuesta ─────────────
 
     @Test fun `a0 cada corrida deja SinRespuesta y la primera va antes del primer room+`() {
         val corridas = listOf<Pair<String, MundoDelDueno.() -> Unit>>(
             "aprobada" to {},
-            "rechazada" to { blumon.venta = { http(200, RECHAZADA) } },
+            "rechazada" to { blumon.venta = { sinFondos(it) } },
             "sin respuesta" to { blumon.venta = { SIN_RESPUESTA } },
             "cero bytes" to { blumon.venta = { Respuesta.NoEnviada } },
             "sin red" to { hayRed = false },
@@ -168,7 +172,7 @@ class MotorChipTest {
 
     @Test fun `a3 rechazo deja Rechazada y la fila queda RECHAZADO`() = prueba {
         porChip()
-        blumon.venta = { http(200, RECHAZADA) }
+        blumon.venta = { sinFondos(it) }
         alCommit = { if (it == "guardarRechazo") orden += it }
         val s = solicitud()
         assertTrue(cobrar(s).last() is EventoDeCobro.Rechazado)
@@ -201,7 +205,7 @@ class MotorChipTest {
         sinPoderGuardar("guardarAprobacion") { http(200, APROBADA_CON_CHIP.replace("@REF@", it)) }
 
     @Test fun `a5b rechazo que no se puede guardar deja SIN_RESPUESTA y nunca Rechazada`() =
-        sinPoderGuardar("guardarRechazo") { http(200, RECHAZADA) }
+        sinPoderGuardar("guardarRechazo") { sinFondos(it) }
 
     /** Lo que se le autorizó a medias no se pudo guardar: no hay reverso que esperar y la fila se cierra como huérfana. */
     @Test fun `a5c parcial que no se puede guardar deja SIN_RESPUESTA`() = sinPoderGuardar("transicionar") { http(200, PARCIAL) }
@@ -212,7 +216,7 @@ class MotorChipTest {
      */
     @Test fun `a5d el chip solo oye lo que la fila dice`() {
         val aprobada: (String) -> Respuesta = { http(200, APROBADA_CON_CHIP.replace("@REF@", it)) }
-        val rechazada: (String) -> Respuesta = { http(200, RECHAZADA) }
+        val rechazada: (String) -> Respuesta = ::sinFondos
         val aprueba: MundoDelDueno.(AttemptId) -> Unit = { libreta.guardarAprobacion(it, 12345, "ABC123") }
         val rechaza: MundoDelDueno.(AttemptId) -> Unit = { libreta.guardarRechazo(it, "51", "FONDOS") }
         val enDuda: MundoDelDueno.(AttemptId) -> Unit = { motor.ponerNoSe(it) }
@@ -382,7 +386,7 @@ class MotorChipTest {
         conEvidencia(RegresoDelChip.Codigo(-11), EstadoDelIntento.APROBADO, "COMPLETA|CODIGO:-11")
 
     @Test fun `a3b rechazo deja su evidencia de segunda generacion`() =
-        conEvidencia(RegresoDelChip.Ok(TipoDeCriptograma.AAC), EstadoDelIntento.RECHAZADO, "COMPLETA|OK:AAC") { blumon.venta = { http(200, RECHAZADA) } }
+        conEvidencia(RegresoDelChip.Ok(TipoDeCriptograma.AAC), EstadoDelIntento.RECHAZADO, "COMPLETA|OK:AAC") { blumon.venta = { sinFondos(it) } }
 
     private fun conEvidencia(regreso: RegresoDelChip, estado: EstadoDelIntento, texto: String, arma: MundoDelDueno.() -> Unit = {}) = prueba {
         porChip()
@@ -691,7 +695,7 @@ class MotorChipTest {
         val aprobada = solicitud()
         assertTrue(cobrar(aprobada).last() is Aprobado)
         prueba.advanceUntilIdle()
-        blumon.venta = { http(200, RECHAZADA) }
+        blumon.venta = { sinFondos(it) }
         val rechazada = solicitud()
         assertTrue(cobrar(rechazada).last() is EventoDeCobro.Rechazado)
         prueba.advanceUntilIdle()
@@ -920,7 +924,6 @@ class MotorChipTest {
         const val ARPC = "AABBCCDDEEFF0011"
         const val APROBADA_CON_CHIP = """{"status":true,"id":12345,"dataResponse":{"authorization":"ABC123","batch":"@REF@",""" +
             """"simulation":false,"emvResponseCode":"3030","arpc":"$ARPC"}}"""
-        const val RECHAZADA = """{"status":false,"error":{"code":"51"}}"""
         const val PARCIAL = """{"status":true,"id":777,"dataResponse":{"codeResponse":"10","amount":"0.50","simulation":false}}"""
         val SIN_RESPUESTA = Respuesta.SinRespuesta("TIEMPO", true)
     }

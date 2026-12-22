@@ -75,7 +75,8 @@ class MesesSandboxTest {
 
         /**
          * Vende y reversa, también si quedó en duda. Regresa la forma de lo que contestó Blumon, sin largos; `null` si no hay qué comparar: dijo
-         * que no, tronó, no contestó o la venta no salió.
+         * que no, tronó, no contestó o la venta no salió. Límite: un código «no sé» (68, 91, 96) con `status` en `false` cuenta aquí como un
+         * «no» y se queda sin reverso; el motor sí lo reversa.
          */
         suspend fun vender(t: Tarjeta, meses: Int?): Set<String>? {
             val nombre = "${t.marca} ${meses?.let { "a $it meses" } ?: "de contado"}"

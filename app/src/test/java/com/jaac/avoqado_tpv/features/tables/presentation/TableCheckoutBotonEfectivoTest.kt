@@ -82,6 +82,22 @@ class TableCheckoutBotonEfectivoTest {
         assertThat(montoDelBotonEfectivo(state, BigDecimal("30.00"), cashSupportsThisSplit = false)).isNull()
     }
 
+    /** hz:9a3fa1e1:D4: «Importe personalizado» sin escribir nada enseñaba «Efectivo $0.00». */
+    @Test
+    fun D4_sin_nada_que_cobrar_el_efectivo_no_dice_cero() {
+        val state = TableCheckoutState(isLoading = false, check = OrderDetail(id = "orden-1", amountLeft = BigDecimal("78.00")), remaining = BigDecimal("78.00"))
+
+        assertThat(montoDelBotonEfectivo(state, BigDecimal.ZERO, cashSupportsThisSplit = true)).isNull()
+    }
+
+    /** hz:9a3fa1e1:D4: una mesa abierta sin internet no tuvo abonos: «Restante» no quería decir nada. */
+    @Test
+    fun D4_una_mesa_abierta_sin_internet_dice_lo_que_hay_por_cobrar() {
+        val state = TableCheckoutState(isLoading = false, isOnline = false, isProvisional = true, saldoSinRed = SaldoSinRed.Conocido(rondas = BigDecimal("12540.00"), cobrado = BigDecimal.ZERO), remaining = BigDecimal("12540.00"))
+
+        assertThat(subtituloDelCobro(state)).isEqualTo("Por cobrar $12,540.00")
+    }
+
     /** hz:9a3fa1e1:D4 (22-dic): el botón decía la cuenta sin la propina y el mesero recibía de menos. */
     @Test
     fun D4_con_propina_escrita_los_botones_dicen_lo_que_hay_que_recibir() {

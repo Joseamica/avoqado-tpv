@@ -149,6 +149,38 @@ class TableMenuViewModelTest {
         assertThat(viewModel.uiState.value.productsForSelectedCategory().first().id).isEqualTo("p1")
     }
 
+    /** hz:9a3fa1e1:D4: el SERVIDOR los ordena todos juntos por su número, sin importar la categoría: «Todos» salía revuelto. */
+    @Test
+    fun D4_Todos_va_por_categoria_en_el_orden_de_los_botones() {
+        val estado = TableMenuUiState(
+            products = listOf(producto("pay", "postres"), producto("agua", "bebidas"), producto("suelto", null), producto("flan", "postres"), producto("te", "bebidas")),
+            categories = listOf(MenuCategory(id = "bebidas", name = "Bebidas"), MenuCategory(id = "postres", name = "Postres")),
+        )
+
+        assertThat(estado.enPantalla()).containsExactly("agua", "te", "pay", "flan", "suelto").inOrder()
+        assertThat(estado.copy(selectedCategoryId = "postres").enPantalla()).containsExactly("pay", "flan").inOrder()
+    }
+
+    @Test
+    fun D4_se_busca_en_todo_el_menu_y_sin_acentos_aunque_haya_una_categoria_elegida() {
+        val estado = TableMenuUiState(
+            products = listOf(producto("Café de olla", "bebidas"), producto("Pay de limón", "postres"), producto("CAFÉ helado", "bebidas")),
+            categories = listOf(MenuCategory(id = "bebidas", name = "Bebidas"), MenuCategory(id = "postres", name = "Postres")),
+            selectedCategoryId = "postres",
+        )
+
+        assertThat(estado.enPantalla("cafe")).containsExactly("Café de olla", "CAFÉ helado").inOrder()
+        assertThat(estado.enPantalla(" LIMON ")).containsExactly("Pay de limón")
+        assertThat(estado.enPantalla("pizza")).isEmpty()
+        // Todavía no escribe nada: se queda en su categoría.
+        assertThat(estado.enPantalla("  ")).containsExactly("Pay de limón")
+    }
+
+    private fun producto(nombre: String, categoria: String?) = MenuProduct(id = nombre, name = nombre, price = BigDecimal("45.00"), categoryId = categoria)
+
+    private fun TableMenuUiState.enPantalla(busqueda: String = "") =
+        entradas(busqueda).map { (it as com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo.Suelto).producto.name }
+
     @Test
     fun addSimple_escribe_en_el_carrito_compartido() = runTest {
         coEvery { repository.getProducts(venueId) } returns Result.success(emptyList())

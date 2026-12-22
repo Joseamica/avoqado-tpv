@@ -907,6 +907,39 @@ class TableOrderViewModelTest {
         assertThat(viewModel.pendingLines.value).hasSize(1)
     }
 
+    /** hz:9a3fa1e1:D4 (22-dic): un producto de más en «Por enviar» sólo se quitaba saliéndose de la mesa y perdiendo toda la ronda. */
+    @Test
+    fun D4_lo_que_falta_por_enviar_se_corrige_y_se_quita() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        val viewModel = createViewModel()
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("45.00"))
+        pendingCart.addSimple(productId = "pan", name = "Pan", unitPrice = BigDecimal("20.00"))
+        val (cafe, pan) = viewModel.pendingLines.value.map { it.lineId }
+
+        viewModel.cambiarCantidad(cafe, 3)
+        viewModel.cambiarCantidad(pan, 0)
+
+        assertThat(viewModel.pendingLines.value.map { it.name to it.quantity }).containsExactly("Café" to 3)
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun D4_lo_capturado_en_la_mesa_de_otro_mesero_no_se_cambia() = runTest {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", version = 1))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(
+            OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "otro-mesero", firstName = "Fátima", lastName = "Flores")),
+        )
+        val viewModel = createViewModel()
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("45.00"))
+
+        viewModel.cambiarCantidad(viewModel.pendingLines.value.single().lineId, 0)
+
+        assertThat(viewModel.pendingLines.value).hasSize(1)
+        assertThat(viewModel.error.value).contains("Fátima Flores")
+    }
+
     // MARK: - El CAJERO cobra la mesa ajena (`tables:pay-any`)
 
     @Test

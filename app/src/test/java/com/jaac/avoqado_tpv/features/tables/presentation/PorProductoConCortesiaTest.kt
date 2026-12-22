@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -28,9 +29,9 @@ import java.math.BigDecimal
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
 class PorProductoConCortesiaTest {
 
-    private fun nodos(item: OrderDetailItem, precio: BigDecimal = item.total): List<SemanticsNode> {
+    private fun nodos(item: OrderDetailItem, precio: BigDecimal = item.total, cortesiaSeElige: Boolean = false): List<SemanticsNode> {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { MaterialTheme { SelectableItemRow(item = item, precio = precio, selected = false, onToggle = {}) } }
+        activity.setContent { MaterialTheme { SelectableItemRow(item, precio, selected = false, cortesiaSeElige = cortesiaSeElige, onToggle = {}) } }
         shadowOf(Looper.getMainLooper()).idle()
         fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
         return aplanar((vistaDeCompose(activity.window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
@@ -65,5 +66,19 @@ class PorProductoConCortesiaTest {
     @Test
     fun con_descuento_sale_lo_que_paga_y_no_su_precio_de_lista() {
         assertThat(nodos(pan, precio = BigDecimal("9.00")).textos()).containsExactly("1× Pan", "$9.00")
+    }
+
+    /** hz:9a3fa1e1:D4: es el mismo renglón de «Separar cuenta»: ahí lo regalado sí se puede pasar a otra cuenta, y sigue sin cobrarse. */
+    @Test
+    fun D4_al_separar_la_cuenta_lo_regalado_si_se_elige() {
+        val fila = nodos(pan.copy(isCortesia = true), cortesiaSeElige = true)
+        assertThat(fila.textos()).containsExactly("1× Pan", "Cortesía", "$0.00")
+        assertThat(fila.seTocan()).isEqualTo(1)
+    }
+
+    @Test
+    fun D4_lo_vendido_por_peso_dice_sus_kilos_y_los_extras_van_debajo() {
+        val queso = pan.copy(productName = "Queso", weightQuantity = 0.350, modifiers = listOf(OrderDetailModifier(id = "m", name = "Rebanado")))
+        assertThat(nodos(queso).textos()).containsExactly("1× Queso · 0.35 kg", "Rebanado", "$10.00")
     }
 }

@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.Gson
+import com.jaac.avoqado_tpv.core.data.local.entities.ProductCategoryEntity
 import com.jaac.avoqado_tpv.core.data.local.mappers.toDomain
 import com.jaac.avoqado_tpv.core.data.local.mappers.toEntity
 import com.jaac.avoqado_tpv.core.domain.variantes.DatosDeFamilia
@@ -223,6 +224,20 @@ class CatalogoGuardadoTest {
         "category":{"id":"cat1","name":"Bebidas","venueId":"v1","displayOrder":1,"active":true},
         "inventory":null,"modifierGroups":[],"availableQuantity":null
     }"""
+
+    /** hz:9a3fa1e1:D4: por el id de la categoría salían en el orden en que se crearon, y sin internet el menú de Mesas cambiaba de orden. */
+    @Test fun `D4 sin red el menu sale en el orden de sus categorias`() = runTest {
+        fun de(id: String, categoria: String, lugar: Int) =
+            playera(id, "x").copy(id = id, name = id, categoryId = categoria, categoryName = categoria, displayOrder = lugar, familia = null)
+        fun categoria(id: String, lugar: Int) =
+            ProductCategoryEntity(categoryId = id, venueId = "v1", name = id, displayOrder = lugar, productCount = 0, emoji = "", cachedAt = 100L)
+        guardar("v1", de("tacos", "a-comida", 1), de("agua", "z-bebidas", 2), de("te", "z-bebidas", 1), de("nueva", "m-sin-guardar", 0))
+        db.productCategoryDao().upsertCategories(listOf(categoria("z-bebidas", 0), categoria("a-comida", 1)))
+        // La misma categoría en otro negocio no cuenta.
+        db.productCategoryDao().upsertCategories(listOf(categoria("m-sin-guardar", 0).copy(venueId = "v2")))
+
+        assertThat(catalogo.disponibles("v1").map { it.id }).containsExactly("te", "agua", "tacos", "nueva").inOrder()
+    }
 
     private suspend fun guardar(venueId: String, vararg productos: Product) {
         db.productDao().upsertProducts(productos.map { it.toEntity(venueId, 100L) })

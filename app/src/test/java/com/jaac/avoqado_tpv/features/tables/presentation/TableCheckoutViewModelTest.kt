@@ -1659,7 +1659,7 @@ class TableCheckoutViewModelTest {
 
         viewModel.loadAvailableDiscounts()
 
-        assertThat(viewModel.discountsLoadError.value).isEqualTo("No se pudieron cargar los descuentos. Cierra y vuelve a intentar.")
+        assertThat(viewModel.discountsLoadError.value).isEqualTo("No se pudieron cargar los descuentos.")
     }
 
     @Test

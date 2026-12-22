@@ -16,6 +16,35 @@ import java.math.BigDecimal
  */
 class DiningTableTest {
 
+    // region — hz:9a3fa1e1:D4 (22-dic): cómo se leen los importes y las cuentas
+
+    @Test
+    fun D4_los_importes_llevan_coma_y_dos_decimales() {
+        assertThat(pesos(BigDecimal("12540"))).isEqualTo("$12,540.00")
+        assertThat(pesos(BigDecimal("71.5"))).isEqualTo("$71.50")
+        assertThat(pesos(BigDecimal.ZERO)).isEqualTo("$0.00")
+    }
+
+    @Test
+    fun D4_la_cuenta_se_llama_por_su_nombre_o_por_el_folio_corto_del_ticket() {
+        assertThat(check(id = "c", orderNumber = "ORD-1700000000193").etiqueta).isEqualTo("Cuenta 000193")
+        assertThat(check(id = "c", orderNumber = "ORD-1700000000193").copy(name = " Cumpleaños de Ana ").etiqueta).isEqualTo("Cumpleaños de Ana")
+        assertThat(check(id = "c", orderNumber = "ORD-1700000000193").copy(name = "  ").etiqueta).isEqualTo("Cuenta 000193")
+        assertThat(check(id = "c").etiqueta).isEqualTo("Cuenta")
+    }
+
+    /** 12.5 % se leía «13%», y se cobraba 12.5. */
+    @Test
+    fun D4_el_porcentaje_no_se_redondea() {
+        fun descuento(valor: String) = AvailableDiscount("d", "Promo", "PERCENTAGE", BigDecimal(valor), requiresApproval = false, estimatedSavings = BigDecimal.ZERO)
+        fun cargo(valor: String) = AvailableServiceCharge("c", "Servicio", "PERCENTAGE", BigDecimal(valor), taxable = true, autoApplyMinCovers = null)
+
+        assertThat(listOf("12.5", "10.00", "100").map { descuento(it).valueDisplay }).containsExactly("12.5%", "10%", "100%").inOrder()
+        assertThat(listOf("12.5", "10.00", "100").map { cargo(it).valueDisplay }).containsExactly("12.5%", "10%", "100%").inOrder()
+    }
+
+    // endregion
+
     private fun order(
         id: String = "order-1",
         orderNumber: String = "A-100",

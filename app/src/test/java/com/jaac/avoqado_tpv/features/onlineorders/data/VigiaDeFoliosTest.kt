@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.core.presentation.screens.avisoDePagadosEnLinea
 import com.jaac.avoqado_tpv.core.presentation.screens.recuadroPorPagar
 import com.jaac.avoqado_tpv.core.printer.ComandaNoEmpezada
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
@@ -43,6 +44,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -1398,6 +1400,94 @@ class VigiaDeFoliosTest {
         recuadroVisto = false
         conVigia { vigia ->
             assertThat(recuadroPorPagar(vigia.estado.value, canOperate = true, canWork = true, motivoSinTurno = null)).isNull()
+        }
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: un pedido para la salida de su clase cobrado en esta caja; su papel lo saca el vigía a su hora
+
+    private val deSalida = ComandaDeFolio("s", "Ws", "Ana", "la nota de cuando se cobró", listOf(latte), esDeSalida = true)
+
+    /** Lo que pasa al cobrar en esta terminal, con el vigía y la comanda de verdad (sólo el SERVIDOR y la impresora son falsos). */
+    private fun kotlinx.coroutines.test.TestScope.trasCobrar(vigia: VigiaDeFolios) =
+        DespuesDeCobrarFolio(folios, ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico }, storage, vigia)
+            .also { it.alcance = CoroutineScope(UnconfinedTestDispatcher(testScheduler)) }
+
+    @Test
+    fun cobrarUnoDeSalidaNoSacaPapelHastaSuHora() = runTest {
+        conImpresora()
+        var esSuHora = false
+        var impresa = false
+        respuesta = {
+            Result.success(pagina(porPagar = emptyList(), comandas = if (esSuHora && !impresa) listOf(ComandaPorImprimir("s", "Ws")) else emptyList()))
+        }
+        coEvery { folios.aceptar("v1", "s", any()) } returns Result.success(Unit)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s").copy(nota = "la nota de su hora"))
+        coEvery { folios.reclamarImpresion("v1", "s") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
+        conVigia { vigia ->
+            val sondeos = cabeceras.size
+
+            trasCobrar(vigia).alConfirmarse(deSalida)
+
+            // Se aceptó y se le preguntó al SERVIDOR en ese momento; todavía espera su hora: ni reclamo ni papel.
+            coVerify(exactly = 1) { folios.aceptar("v1", "s", any()) }
+            assertThat(cabeceras).hasSize(sondeos + 1)
+            coVerify(exactly = 0) { folios.reclamarImpresion(any(), any()) }
+            verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            // Llega su hora: sale UN papel, con lo que dice el pedido en ese momento y no con lo que decía al cobrarlo.
+            esSuHora = true
+            advanceTimeBy(61_000)
+            verify(exactly = 1) { impresora.printKitchenTicket("Ws", any(), any(), any(), any(), "la nota de su hora", true, any(), any()) }
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `P1 de salida con la impresora detenida 100 s y otra caja sale un solo papel`() = runTest {
+        // Al cobrarlo ya era su hora: el SERVIDOR lo pide en cuanto se acepta.
+        var aceptado = false
+        var impresa = false
+        coEvery { folios.aceptar("v1", "s", any()) } answers { aceptado = true; Result.success(Unit) }
+        respuesta = {
+            Result.success(pagina(porPagar = emptyList(), comandas = if (aceptado && !impresa) listOf(ComandaPorImprimir("s", "Ws")) else emptyList()))
+        }
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s"))
+        // Como el SERVIDOR de verdad: un reclamo dura 90 s, y lo concede si nadie la imprimió y no hay otro vivo.
+        var reclamadaEn: Long? = null
+        coEvery { folios.reclamarImpresion("v1", "s") } answers {
+            val libre = !impresa && reclamadaEn.let { it == null || monotonico - it >= VigiaDeFolios.RECLAMO_DEL_SERVIDOR_MS }
+            if (libre) reclamadaEn = monotonico
+            Result.success(ReclamoDeComanda(libre))
+        }
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
+        val papeles = mutableListOf<String>()
+        val impresoraDeLaOtra = mockk<PrinterManager>()
+        every { impresoraDeLaOtra.isPrinterAvailable() } returns true
+        every { impresoraDeLaOtra.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            papeles += "la otra caja"
+            Result.success(Unit)
+        }
+        val otraCaja = ComandaDeApoyo(folios, impresoraDeLaOtra, EmptyCoroutineContext) { monotonico }
+        every { impresora.isPrinterAvailable() } returns true
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            // Ganó el reclamo y la impresora la detuvo 100 s: su reclamo venció y la otra caja, con la suya libre, la sacó.
+            monotonico += 100_000
+            runBlocking { otraCaja.intentar("v1", deSalida, ComandaDeApoyo.EDAD_MAXIMA_DEL_RECLAMO_MS) }
+            if (arg<(() -> Boolean)?>(8)?.invoke() == false) {
+                Result.failure(ComandaNoEmpezada())
+            } else {
+                papeles += "esta caja"
+                Result.success(Unit)
+            }
+        }
+        conVigia { vigia ->
+            trasCobrar(vigia).alConfirmarse(deSalida)
+            advanceTimeBy(61_000)
+
+            assertThat(papeles).containsExactly("la otra caja")
         }
     }
 

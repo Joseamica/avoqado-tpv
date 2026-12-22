@@ -17,6 +17,7 @@ import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
+import com.avoqado.motorlab.AvisoDelLector
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.cobropropio.AprobadoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.CausaDelNoSeCobro
@@ -391,6 +392,8 @@ class PaymentViewModel @Inject constructor(
     }
     /** Bloque 2: la venta del motor quedó sólo por antena y la espera lo dice. El camino del SDK nunca lo pone. */
     val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)
+    /** Bloque 2: lo que pide el lector del motor; mientras lee el chip, la espera cambia. Sin motor vale `Nada`. */
+    internal val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)
 
     // hz:b0c28cec:D20: con su resultado a la vista («Aprobado», error, recibo) una sesión que muere no saca a la cajera al PIN
     // hasta que sale de él. Se avisa en cada escritura (no en un colector, que se salta los intermedios).

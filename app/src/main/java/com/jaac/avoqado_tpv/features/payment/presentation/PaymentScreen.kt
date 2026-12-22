@@ -72,6 +72,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
+import com.jaac.avoqado_tpv.features.cobropropio.tarjetaAdentro
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
@@ -821,7 +822,11 @@ fun PaymentScreen(
                             elapsedSeconds++
                         }
                     }
-                    PaymentDetectingCard(
+                    // Con el motor propio leyendo el chip, lo mismo que con el SDK. Sin el aviso rojo: el cliente puede estar tecleando su NIP.
+                    if (tarjetaAdentro(viewModel.avisoDelLector.collectAsStateWithLifecycle().value)) PaymentLoadingContent(
+                        message = "Procesando chip...",
+                        onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
+                    ) else PaymentDetectingCard(
                         amount = currentState.amount,
                         desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,

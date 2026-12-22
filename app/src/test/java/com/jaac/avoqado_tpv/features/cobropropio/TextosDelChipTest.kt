@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.cobropropio
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.motorlab.AvisoDelLector
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,6 +61,15 @@ class TextosDelChipTest {
         for (soloAntena in listOf(true, false)) {
             assertEquals("Acerca o inserta la tarjeta para reembolso", textoDeEspera(soloAntena, isRefund = true))
         }
+    }
+
+    @Test fun `p11l la tarjeta esta adentro con PideNip y NoRetiresLaTarjeta y con ningun otro aviso`() {
+        for (aviso in (1..3).map { AvisoDelLector.PideNip(folio, it) } + AvisoDelLector.NoRetiresLaTarjeta(folio)) {
+            assertTrue("$aviso", tarjetaAdentro(aviso))
+        }
+        for (aviso in listOf(
+            AvisoDelLector.Nada, AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.MeteOtraVez(folio),
+        )) assertFalse("$aviso", tarjetaAdentro(aviso))
     }
 
     @Test fun `z10 los textos de por que no se cobro se titulan como No se cobro`() {

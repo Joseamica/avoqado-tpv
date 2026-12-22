@@ -49,6 +49,12 @@ internal fun textoDeLaFranja(aviso: AvisoDelLector): Franja? = when (aviso) {
     AvisoDelLector.Nada -> null
 }
 
+/** El lector está leyendo el chip: la espera deja de pedir la tarjeta. En los de retirarla también hay una en la ranura, pero nadie la lee. */
+internal fun tarjetaAdentro(aviso: AvisoDelLector): Boolean = when (aviso) {
+    is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta -> true
+    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.MeteOtraVez, AvisoDelLector.Nada -> false
+}
+
 /** El texto de la espera de la tarjeta. El reembolso va por el SDK de siempre: su texto no cambia. */
 internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean): String = when {
     isRefund -> "Acerca o inserta la tarjeta para reembolso"

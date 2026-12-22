@@ -30,6 +30,21 @@ class PantallaPasaReiniciarTest {
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
     }
 
+    /** Con el cliente tecleando su NIP, «Verifica tu conexión a internet» sería falso: con la tarjeta adentro ese aviso ni se pasa. */
+    @Test fun `con la tarjeta adentro DetectingCard dice Procesando chip sin el aviso rojo, y si no es la espera de siempre`() {
+        val rama = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->")
+        val siAdentro = "if (tarjetaAdentro(viewModel.avisoDelLector.collectAsStateWithLifecycle().value)) PaymentLoadingContent("
+        val siNo = ") else PaymentDetectingCard("
+        for (pieza in listOf(siAdentro, siNo)) assertEquals("«$pieza» sale una vez en $rama", 2, rama.split(pieza).size)
+        val adentro = rama.substringAfter(siAdentro).substringBefore(siNo)
+        assertTrue(adentro, "message = \"Procesando chip...\"," in adentro)
+        assertFalse(adentro, "showTimeoutWarning" in adentro)
+        for (llamada in listOf(adentro, rama.substringAfter(siNo))) {
+            assertTrue(llamada, "onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null" in llamada)
+        }
+        assertTrue("la de siempre lo conserva", "showTimeoutWarning = elapsedSeconds >= 30," in rama.substringAfter(siNo))
+    }
+
     @Test fun `la llamada a PaymentErrorContent del error del cobro pasa showRestartButton del estado y onRestart`() {
         val llamada = trozo("} else PaymentErrorContent(", "is PaymentState.Printing ->")
         assertTrue(llamada, "message = currentState.message," in llamada)
@@ -53,6 +68,7 @@ class PantallaPasaReiniciarTest {
                 "canRetry = !reiniciar,",
                 "showRestartButton = reiniciar,",
                 "val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)",
+                "val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)",
             )) assertEquals("$sabor: $linea", 2, vm.split(linea).size)
         }
     }

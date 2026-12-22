@@ -456,6 +456,40 @@ class SinSdkConMotorTest {
         }
     }
 
+    /** hz:6e9bf65f:D1: el SERVIDOR callado con el folio del motor ya puesto: el efectivo estrena el suyo (un UUID), nunca el del motor. */
+    @Test fun `el servidor callado ofrece efectivo y ese efectivo no lleva el folio del motor`() {
+        assumeElMotorSeOfrece()
+        val callado = legacyShiftBoundaryFixture().also { repo ->
+            every { repo.isShiftSystemEnabled() } returns true
+            coEvery { repo.getCurrentShift(any()) } returns com.jaac.avoqado_tpv.core.domain.models.Result.Error(
+                com.jaac.avoqado_tpv.core.domain.models.ApiException.NetworkError(java.net.SocketTimeoutException("timeout")),
+            )
+            coEvery { repo.getCachedOpenShift(any()) } returns mockk(relaxed = true) {
+                every { id } returns "caja-1"
+                every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN
+            }
+        }
+        conArmado(ArmadoDelMotor(turnos = callado)) {
+            metodoDePago()
+            vm.startPayment("100.00")
+
+            val error = esperarError()
+            assertTrue(error.message, error.message.contains("Sin conexión con el servidor"))
+            assertFalse(error.showOpenShiftButton)
+            assertTrue(esFolioDelMotor(folio()))
+            coVerify(exactly = 0) { cobro.cobrar(any(), any(), any()) }
+
+            val contexto = slot<PaymentContext>()
+            vm.processCashPaymentFromError(error.context)
+            coVerify(timeout = 5_000) {
+                registrarPago(context = capture(contexto), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
+            }
+            UUID.fromString(contexto.captured.idempotencyKey)
+            assertEquals(0, BigDecimal("100.00").compareTo(contexto.captured.amount))
+            verify { delSdk wasNot Called }
+        }
+    }
+
     @Test fun `l una excepcion antes de cobrar no se pudo preparar`() = conArmado {
         vm.fabricaDelCobro = { throw IllegalStateException("prueba") }
         metodoDePago()

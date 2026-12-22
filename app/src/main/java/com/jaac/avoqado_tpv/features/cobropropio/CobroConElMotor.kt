@@ -106,7 +106,10 @@ internal class RelojDelCobro(val toque: Toque) {
     @Volatile var conChip = false
         private set
 
-    /** Hasta cuándo se prepara el folio antes de cortarlo, en el reloj del motor. `null` = la tarjeta manda: se vuelve a preguntar. */
+    /**
+     * Hasta cuándo se prepara el folio antes de cortarlo, en el reloj del motor. `null` = la tarjeta manda: se vuelve a preguntar. No es
+     * sólo una pregunta: un límite que no es el del toque enciende [conChip], y sin esa marca un corte nunca dice «No se cobró» a secas.
+     */
     fun plazoDePreparacion(limite: LimiteDelFolio): Long? {
         if (limite != LimiteDelFolio.DelToque) conChip = true
         return when (limite) {
@@ -387,6 +390,8 @@ private suspend fun cortarConTope(
  * El final de un `CORTADO`: «No se pudo preparar el cobro.». Pero a un folio que ya había terminado sin salir el motor también le
  * contesta `CORTADO`, y ya sin límite propio (vuelve el del toque, vencido si tecleó el NIP): si su fila dice por qué, ése es el final. Sin
  * porqué (la tecla roja), «No se cobró» sólo si entró el chip ([RelojDelCobro.conChip]): sin contacto se queda el texto de hoy.
+ * Cuando la propia pantalla corta un chip ya leído (su `Leida` + 15 s) también es «No se cobró»: ese veto deja la fila en
+ * `NO_SALIO(INTERRUMPIDO)`, sin porqué, y ya no puede salir.
  */
 private suspend fun finalDelCorte(
     libreta: Libreta, reloj: RelojDelCobro, alcanceDeLaApp: CoroutineScope, io: CoroutineDispatcher,

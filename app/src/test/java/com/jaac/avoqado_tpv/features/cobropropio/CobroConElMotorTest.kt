@@ -761,8 +761,14 @@ class CobroConElMotorTest {
         assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
     }
 
+    /** El corte como lo hace el motor de verdad: sólo contesta `CORTADO` con la fila ya vetada, y ese veto no dice por qué. */
+    private fun elCorteVeta() {
+        coEvery { motor.cortar(solicitud) } coAnswers { noSalio(MotivoNoSalio.INTERRUMPIDO); ResultadoDelCorte.CORTADO }
+    }
+
     /** Reloj falso: el chip gana a los 50 s y se lee a los 80 s; el motor nunca contesta y la pantalla corta a los 95. */
     @Test fun `z3 con chip leido corta a Leida mas 15 s por cortarFolio`() = runTest(prueba) {
+        elCorteVeta()
         limite = {
             when {
                 ahora() < 50_000 -> LimiteDelFolio.DelToque
@@ -771,7 +777,7 @@ class CobroConElMotorTest {
             }
         }
         guion { anotar(); emit(EventoDeCobro.PideTarjeta); awaitCancellation() }
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
+        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
         assertEquals(95_000L, ahora())
         coVerifyOrder { lector.detener(solicitud.id); motor.cortar(solicitud) }
         coVerify(exactly = 1) { motor.cortar(solicitud) }
@@ -801,9 +807,10 @@ class CobroConElMotorTest {
 
     /** Reloj falso: el flujo del motor se cae y manda la fila; el chip se leyó a los 70 s, así que corta a los 85. */
     @Test fun `z4b por la fila con Hasta corta a Leida mas 15 s por cortarFolio y no a los 60 s`() = runTest(prueba) {
+        elCorteVeta()
         limite = { LimiteDelFolio.Hasta(85_000) }
         guion { anotar(); emit(EventoDeCobro.PideTarjeta); throw IllegalStateException("prueba") }
-        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true), enMarcha().await())
+        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
         assertEquals(85_000L, ahora())
         coVerifyOrder { lector.detener(solicitud.id); motor.cortar(solicitud) }
         coVerify(exactly = 1) { motor.cortar(solicitud) }

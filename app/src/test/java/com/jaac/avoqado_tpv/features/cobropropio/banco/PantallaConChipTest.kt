@@ -4,10 +4,14 @@ import android.app.Application
 import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
+import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
+import com.avoqado.cobropropio.libreta.Compuerta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.motor.LimiteDelFolio
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.jaac.avoqado_tpv.features.cobropropio.CausaDelNoSeCobro
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
@@ -23,6 +27,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -30,6 +35,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Bloque 2 · T20: la pantalla, por la fila, contra el motor REAL cuando el NIP sigue abierto pasados los 60 s del toque. Mientras el chip
@@ -51,6 +58,42 @@ class PantallaConChipTest {
 
     @Test(timeout = 60_000L) fun `z12b la tecla roja a los 75 s dice No se cobro aunque la pantalla corte`() =
         assertEquals(FinalDelMotor.NoSeCobro, elNipTermina(ResultadoDeLectura.Cancelada(CierreDelLector.SIN_ACREDITAR)))
+
+    /** En vivo: el motor se atora entre leer el chip y enviar, y a los 15 s corta la propia pantalla. «Reintentar» es otro folio. */
+    @Test(timeout = 60_000L) fun `z12c una venta por chip que corta la propia pantalla no llega al banco y Reintentar cobra una vez`() =
+        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChipMastercard = true).use { b ->
+            val detenido = CountDownLatch(1)
+            val sigue = CountDownLatch(1)
+            b.enCompuerta = { cuando, operacion ->
+                if (operacion == "reservarContador" && cuando == Compuerta.ANTES_DE_ABRIR) {
+                    detenido.countDown()
+                    sigue.await(60, TimeUnit.SECONDS)
+                }
+            }
+            val reloj = StandardTestDispatcher(b.fondo.testScheduler)
+            val pantalla = CoroutineScope(SupervisorJob() + reloj)
+            val cobro = CobroConElMotor(b.motor, b.libreta, mockk(relaxed = true), pantalla, {}, b.reloj::ahora, reloj)
+            fun cobrar(s: SolicitudDeVenta) = pantalla.async { cobro.cobrar(s, RelojDelCobro(Toque(s.id, s.tocadoEn))) {} }
+
+            val s = ventaConCaja(b, 0)
+            val final = cobrar(s)
+            b.bombearHasta("el motor se atoró antes de enviar") { detenido.count == 0L }
+            assertEquals("el chip ya se leyó", LimiteDelFolio.Hasta(s.tocadoEn + 15_000), b.motor.limiteDelFolio(s.id))
+            b.reloj.avanzar(14_999)
+            assertFalse("cortó antes de los 15 s", final.isCompleted)
+            b.reloj.avanzar(1)
+            assertEquals(FinalDelMotor.NoSeCobro, b.esperar(final))
+            val fila = b.fila(s.id)!!
+            assertEquals(EstadoDelIntento.NO_SALIO to MotivoNoSalio.INTERRUMPIDO, fila.estado to fila.motivoNoSalio)
+            assertEquals(0, b.ventas)
+
+            sigue.countDown()
+            b.bombearHasta("el motor soltó el folio") { !b.motor.trabajaEn(s.id) }
+            assertEquals("el motor, ya suelto, no la manda", 0, b.ventas)
+
+            assertTrue(b.esperar(cobrar(ventaConCaja(b, 0))) is FinalDelMotor.Cobrado)
+            assertEquals(1, b.ventas)
+        }
 
     /** El teclado del NIP abierto: `leer` no regresa hasta que la prueba diga con qué. */
     private class NipAbierto(chip: LectorDeChipDePrueba = LectorDeChipDePrueba()) : LectorDeTarjeta by chip {

@@ -558,7 +558,7 @@ class ShiftRepository(
         return try {
             Timber.d("🔍 Fetching current shift for venue: $venueId")
 
-            val response = conTope { apiService.getCurrentShift(venueId) }
+            val response = apiService.getCurrentShift(venueId)
             // D24: sin `shifts:read` (Cocina) el servidor no enseña la caja con cifras; la terminal igual se pasa a la abierta.
             if (response.code() == 403) cajaDelNegocioSinVerTurnos(venueId, local)?.let { return it }
 
@@ -578,7 +578,7 @@ class ShiftRepository(
                     local.closeOperationId == null && local.serverShiftId != null && shiftDto?.id != local.serverShiftId) {
                     val authority = autoridadLocal(venueId, "shifts:read")
                     val stateResponse = try {
-                        conTope { apiService.getKnownShiftState(venueId, local.serverShiftId) }
+                        apiService.getKnownShiftState(venueId, local.serverShiftId)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                       catch (error: Exception) {
                         Timber.w(error, "No se pudo confirmar el estado de la caja identificada; se conserva la captura local.")
@@ -681,31 +681,29 @@ class ShiftRepository(
         val evidencia: String get() = localGson.toJson(completa ?: abierta)
     }
 
-    /**
-     * hz:6e9bf65f:D1: con la cajera enfrente se espera por la caja lo mismo que por un cobro (`@PaymentClient`), no los 25 s del
-     * cliente general. Va por pregunta: si la segunda vence, vale lo que ya contestó la primera.
-     */
-    private suspend fun <T : Any> conTope(pregunta: suspend () -> T): T =
-        kotlinx.coroutines.withTimeoutOrNull(12_000L) { pregunta() } ?: throw java.net.SocketTimeoutException("caja: 12 s sin respuesta")
+    /** hz:6e9bf65f:D1: un 502-504 o 520-527 lo contesta el borde, no Avoqado: es lo mismo que no tener respuesta. */
+    private fun siContesto(respuesta: retrofit2.Response<*>) {
+        if (ApiException.HttpError(respuesta.code(), "").servidorNoContesto) throw java.io.IOException("HTTP ${respuesta.code()}")
+    }
 
     private fun cajaApagada() = secureStorage.contains("enable_shifts") && !secureStorage.getBoolean("enable_shifts", true)
 
     /** D24: la ruta sin cifras (permiso de cobrar). null = no se supo (sin red, 403, o un SERVIDOR sin la ruta: 404). */
-    private suspend fun cajaSinCifras(venueId: String, conocida: String?): CajaDelNegocio? =
-        conTope { apiService.getShiftIdentity(venueId, conocida) }.takeIf { it.isSuccessful }?.body()?.let { CajaDelNegocio(it.shift, it.known, null) }
+    private suspend fun cajaSinCifras(venueId: String, conocida: String?, exigeRespuesta: Boolean = false): CajaDelNegocio? =
+        apiService.getShiftIdentity(venueId, conocida).also { if (exigeRespuesta) siContesto(it) }.takeIf { it.isSuccessful }?.body()?.let { CajaDelNegocio(it.shift, it.known, null) }
 
     /**
      * D65/D24: cuál caja del negocio está abierta y, con [conocida], cómo está esa. Primero lo de siempre (GET /shift y el estado
      * de la conocida, con `shifts:read`); si el servidor contesta 403, la ruta sin cifras. null = no se supo.
      */
     private suspend fun preguntarCajaDelNegocio(venueId: String, conocida: String?): CajaDelNegocio? {
-        val actual = conTope { apiService.getCurrentShift(venueId) }
+        val actual = apiService.getCurrentShift(venueId).also(::siContesto)
         // D24: con Caja apagada no se pregunta por la caja sin cifras (Codex r1 #9 y r2 #6: también tras un cierre observado).
-        if (actual.code() == 403) return if (cajaApagada()) null else cajaSinCifras(venueId, conocida)
+        if (actual.code() == 403) return if (cajaApagada()) null else cajaSinCifras(venueId, conocida, exigeRespuesta = true)
         if (!actual.isSuccessful) return null
         val completa = actual.body()?.shift
         val estado = if (conocida != null && completa?.status == "OPEN" && completa.id != conocida)
-            conTope { apiService.getKnownShiftState(venueId, conocida) }.takeIf { it.isSuccessful }?.body() else null
+            apiService.getKnownShiftState(venueId, conocida).takeIf { it.isSuccessful }?.body() else null
         return CajaDelNegocio(completa?.comoIdentidad(), estado, completa)
     }
 

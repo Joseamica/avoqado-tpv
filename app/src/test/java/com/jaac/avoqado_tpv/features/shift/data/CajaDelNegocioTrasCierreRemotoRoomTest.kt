@@ -161,20 +161,33 @@ class CajaDelNegocioTrasCierreRemotoRoomTest {
         assertThat(runCatching { repo.guardarNuevaObligacionDeCaja(venue) { it } }.isFailure).isTrue()
     }
 
-    // hz:6e9bf65f:D1 — el tope va en CADA pregunta: vencer la segunda no borra lo que ya contestó la primera (Codex r1 #1).
-    @Test fun `el servidor callado se suelta a los 12 s y cuenta como que no contesto`() = runTest {
-        coEvery { api.getCurrentShift(venue) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        val error = repo.getCurrentShift(venue) as com.jaac.avoqado_tpv.core.domain.models.Result.Error
-        assertThat(error.exception.servidorNoContesto).isTrue()
-        assertThat(testScheduler.currentTime).isEqualTo(12_000)
+    // hz:6e9bf65f:D1, Codex r2 #3: 502-504 y 520-527 los contesta el borde, no Avoqado: tampoco se sabe si hay otra caja abierta.
+    @Test fun `un 503 tampoco confirma que siga cerrada, un 500 si es respuesta`() = runTest {
+        val a = repo.registrarCajaRemotaConocida(venue, caja(vieja)).getOrThrow()
+        actual(caja(vieja, status = "CLOSED"))
+        repo.getCurrentShift(venue).getOrThrow()
+        fun cuerpo() = okhttp3.ResponseBody.create(null, "{}")
+        for ((codigo, sinConfirmar) in listOf(503 to true, 522 to true, 500 to false)) {
+            coEvery { api.getCurrentShift(venue) } returns Response.error(codigo, cuerpo())
+            val caja = repo.getCurrentShift(venue).getOrThrow()!!
+            assertThat(caja.localShiftSessionId).isEqualTo(a.localSessionId)
+            assertThat(codigo to caja.sinConfirmar).isEqualTo(codigo to sinConfirmar)
+        }
+        // Cocina: GET /shift da 403 y la ruta sin cifras no contesta.
+        coEvery { api.getCurrentShift(venue) } returns Response.error(403, cuerpo())
+        coEvery { api.getShiftIdentity(venue, any()) } returns Response.error(503, cuerpo())
+        assertThat(repo.getCurrentShift(venue).getOrThrow()!!.sinConfirmar).isTrue()
     }
 
-    @Test fun `un 403 con la ruta sin cifras callada sigue siendo un 403`() = runTest {
-        coEvery { api.getCurrentShift(venue) } returns Response.error(403, okhttp3.ResponseBody.create(null, "{}"))
-        coEvery { api.getShiftIdentity(venue, any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        val error = repo.getCurrentShift(venue) as com.jaac.avoqado_tpv.core.domain.models.Result.Error
-        assertThat(error.exception.servidorNoContesto).isFalse()
-        assertThat(testScheduler.currentTime).isEqualTo(12_000)
+    // Codex r2 #2: una respuesta lenta que confirma el cierre sigue valiendo; no se acorta la espera de quien decide si se cobra.
+    @Test fun `el cierre confirmado a los 13 s cuenta`() = runTest {
+        repo.registrarCajaRemotaConocida(venue, caja(vieja)).getOrThrow()
+        coEvery { api.getCurrentShift(venue) } returns Response.success(CurrentShiftResponse(null))
+        coEvery { api.getKnownShiftState(venue, vieja) } coAnswers {
+            kotlinx.coroutines.delay(13_000)
+            Response.success(KnownShiftState(vieja, venue, "CLOSED"))
+        }
+        assertThat(repo.getCurrentShift(venue).getOrThrow()?.status?.name).isNotEqualTo("OPEN")
     }
 
     @Test fun `un cierre capturado en ESTE aparato sigue mandando y no se cambia por la caja de otro`() = runTest {

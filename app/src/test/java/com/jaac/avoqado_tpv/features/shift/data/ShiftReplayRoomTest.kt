@@ -168,10 +168,6 @@ class ShiftReplayRoomTest {
         assertThat(db.localShiftSessionDao().leer(venue, a.localSessionId)).isEqualTo(original)
     }
 
-    /** La respuesta simulada escribe en Room: con el reloj virtual de `runTest`, el tope de 12 s de cada pregunta se cumple al instante. */
-    private suspend fun <T> conRelojReal(bloque: suspend () -> T): T =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { bloque() }
-
     @Test fun `estado exacto tardio no cambia conteo comprometido ni cierra B`() = runTest {
         val a = local()
         repo.registrarResultadoAperturaLocal(venue, a.localSessionId, remote(local = a.localSessionId)).getOrThrow()
@@ -183,7 +179,7 @@ class ShiftReplayRoomTest {
             Response.success(KnownShiftState(remote, venue, "CLOSED"))
         }
 
-        val visible = conRelojReal { repo.getCurrentShift(venue) }.getOrThrow()!!
+        val visible = repo.getCurrentShift(venue).getOrThrow()!!
 
         assertThat(b).isNotNull()
         assertThat(visible.localShiftSessionId).isEqualTo(b!!.localSessionId)
@@ -1080,7 +1076,7 @@ class ShiftReplayRoomTest {
             b = local()
             Response.success(CurrentShiftResponse(remote(local = a.localSessionId).copy(status = "CLOSING")))
         }
-        val result = conRelojReal { repo.getCurrentShift(venue) }.getOrThrow()!!
+        val result = repo.getCurrentShift(venue).getOrThrow()!!
         assertThat(b).isNotNull()
         assertThat(result.localShiftSessionId).isEqualTo(b!!.localSessionId)
         assertThat(result.status.name).isEqualTo("OPEN")

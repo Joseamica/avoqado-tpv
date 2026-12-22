@@ -2467,6 +2467,7 @@ class PaymentViewModel @Inject constructor(
     private suspend fun resolveCurrentShiftForPayment(
         venueId: String,
         esEfectivo: Boolean = false,
+        esTarjeta: Boolean = false,
     ): CajaParaCobrar {
         val settings = tpvSettingsRepository.getCurrentSettings()
         val isCobro = getOrderIdForFlow() == null &&
@@ -2488,7 +2489,11 @@ class PaymentViewModel @Inject constructor(
             return CajaParaCobrar(ultima, sinRespuesta = ultima == null)
         }
         // Normal path: live fetch first, with fallback to the cache only on a network error.
-        return when (val result = shiftRepository.getCurrentShift(venueId)) {
+        // hz:6e9bf65f:D1: la tarjeta que sin servidor no se cobra espera 12 s y no 25. A nadie más se le acorta: ahí la respuesta tardía
+        // cambiaría con qué caja se acepta el cobro (Codex r1 #1 y r2 #2).
+        val result = if (!esTarjeta || permiteUltimoConocido) shiftRepository.getCurrentShift(venueId)
+            else withTimeoutOrNull(12_000L) { shiftRepository.getCurrentShift(venueId) } ?: return CajaParaCobrar(null, sinRespuesta = true)
+        return when (result) {
             is com.jaac.avoqado_tpv.core.domain.models.Result.Success ->
                 CajaParaCobrar(result.data, sinRespuesta = result.data?.sinConfirmar == true)
             is com.jaac.avoqado_tpv.core.domain.models.Result.Error -> {
@@ -3884,25 +3889,19 @@ class PaymentViewModel @Inject constructor(
             // 22s EN SILENCIO (bug real 2026-08-08) — esta fase no tiene vigilante.
             // AngelPay hace el gate desde 2026-05-20; paridad nunca portada a Blumon.
             val intento = sessionSnapshot.paymentAttemptId
-            // hz:29b088b2:D1: a la vez que la caja, para no sumar espera.
-            val solicitudDelPos = _socketRequestId?.takeIf { CobroRemotoDelPos.esCobroDelPos(_paymentSource) }
-            val cobroDelPosCerrado = attemptApi?.let { api ->
-                solicitudDelPos?.let { async { CobroRemotoDelPos.motivoParaNoAbrirElLector(api, currentVenueId, it) } }
-            }
-            val caja = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId) else null
+            val caja = if (shiftRepository.isShiftSystemEnabled()) resolveCurrentShiftForPayment(currentVenueId, esTarjeta = true) else null
             val currentShift = caja?.shift
-            // hz:6e9bf65f:D1: el servidor no contestó. La caja puede estar abierta: se dice que es la conexión, como la salida sin red de arriba.
-            val noSePideTarjeta = if (caja?.sinRespuesta == true) CobroRemotoDelPos.textoServidorCallado(_paymentSource) else cobroDelPosCerrado?.await()
 
             // Durante la espera la cajera pudo salir o el POS cancelar: lo que ya está en pantalla no se pisa ni se pide tarjeta.
             if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != intento) return@launch
 
-            if (noSePideTarjeta != null) {
-                Timber.w("⚠️ [Payment] No se pide tarjeta | cajaSinRespuesta=${caja?.sinRespuesta} | $noSePideTarjeta")
+            // hz:6e9bf65f:D1: el servidor no contestó. La caja puede estar abierta: se dice que es la conexión, como la salida sin red de arriba.
+            if (caja?.sinRespuesta == true) {
+                Timber.w("⚠️ [Payment] El servidor no contestó por la caja: no se pide tarjeta")
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"  // no se llegó al lector: «Cobrar en Efectivo» estrena folio (el del motor no sirve)
                 _isPaymentInProgress.value = false  // 🚦 Release guard
                 _state.value = PaymentState.Error(
-                    message = noSePideTarjeta,
+                    message = CobroRemotoDelPos.textoServidorCallado(_paymentSource),
                     context = createPaymentContext(),
                     canRetry = !CobroRemotoDelPos.esCobroDelPos(_paymentSource),
                     showCashFallback = true,
@@ -4197,6 +4196,20 @@ class PaymentViewModel @Inject constructor(
                     ))
                     return@launch
                 }
+                // 📡 hz:29b088b2:D1: lo último antes del lector, para que la respuesta no envejezca mientras se prepara el cobro.
+                val solicitudDelPos = _socketRequestId?.takeIf {
+                    CobroRemotoDelPos.esCobroDelPos(_paymentSource) && sessionSnapshot.mode != PaymentMode.REFUND
+                }
+                val caidasAntes = socketManager.desconexiones
+                suspend fun yaNoSeCobra(): Boolean {
+                    val motivo = attemptApi?.let { api ->
+                        solicitudDelPos?.let { CobroRemotoDelPos.motivoParaNoAbrirElLector(api, currentVenueId, it) }
+                    } ?: return false
+                    Timber.w("📡 [Socket-Payment] No se pide tarjeta para $solicitudDelPos: $motivo")
+                    showPreparationError(preparationAttemptId, PaymentState.Error(motivo, context = createPaymentContext(), canRetry = false))
+                    return true
+                }
+                if (yaNoSeCobra()) return@launch
                 // Sincronizar la orden o reparar la cuenta puede terminar cuando la venta ya se canceló
                 // o cambió: esa venta ya no pide tarjeta, y su reserva no se queda apartando la terminal.
                 if (sessionSnapshot.paymentAttemptId != preparationAttemptId) {
@@ -4276,6 +4289,8 @@ class PaymentViewModel @Inject constructor(
                 val detectResult = startDetectCardUseCase.run(detectParams)
                 paymentPhaseTracker.exitPhase(PaymentSdkPhase.DETECT_CARD, if (detectResult.isRight) PhaseOutcome.OK else PhaseOutcome.FAILED)
 
+                // Con el lector abierto se cayó la conexión: el servidor pudo soltar el cobro sin que la terminal se enterara.
+                if (detectResult.isRight && socketManager.desconexiones != caidasAntes && yaNoSeCobra()) return@launch
                 if (sessionSnapshot.paymentAttemptId != preparationAttemptId ||
                     !_isPaymentInProgress.value || _state.value !is PaymentState.DetectingCard) {
                     Timber.d("⬅️  [Payment Flow] Detect card result ignored - payment cancelled/back")
@@ -8725,6 +8740,7 @@ class PaymentViewModel @Inject constructor(
 
     fun returnToSelectingMerchantFromError(context: RetryContext?) {
         if (authorizationUnresolved || authorizationApproved) { showUnresolvedAuthorization(); return }
+        if (yaNoEsElAviso(context)) return
         Timber.i("↩️ [Error Cancel] Returning to SelectingMerchant | context=$context")
 
         _isPaymentInProgress.value = false

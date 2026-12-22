@@ -143,8 +143,9 @@ data class OrderItem(
     val productName: String,
     val productSku: String?,
     val quantity: Int,
-    val unitPrice: BigDecimal,  // Base price + modifiers price (per unit)
-    val totalPrice: BigDecimal,  // unitPrice * quantity
+    /** Del SERVIDOR viene SIN extras (y por kilo si se pesa); de una venta guardada, CON extras. Para enseñar dinero, [totalPrice]. */
+    val unitPrice: BigDecimal,
+    val totalPrice: BigDecimal,  // El renglón completo, con extras y por cantidad
     val modifiers: List<ProductModifier> = emptyList(),  // Selected modifiers
     val notes: String?,  // "Sin aceitunas", "Punto medio"
     /** Regalado en la cuenta (cortesía): se ve, pero nadie lo paga (hz:ee23ca90:D2). */
@@ -157,6 +158,14 @@ data class OrderItem(
     /** Un paquete de clases: se cobra, pero no se prepara (hz:3a184f5b:D7). */
     val esPaquete: Boolean = false
 ) {
+    /** Lo que costó el producto sin sus extras, por toda la cantidad. Sale de [totalPrice], que vale igual venga de donde venga. */
+    val importeSinExtras: BigDecimal
+        get() = if (isCortesia) {
+            BigDecimal.ZERO
+        } else {
+            (totalPrice - modifiers.sumOf { it.priceAdjustment } * quantity.toBigDecimal()).coerceAtLeast(BigDecimal.ZERO)
+        }
+
     /**
      * Convenience property: Display price per unit
      * Used in item card: "$180.00 c/u"

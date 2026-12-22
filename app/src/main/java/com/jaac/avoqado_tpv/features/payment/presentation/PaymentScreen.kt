@@ -2732,12 +2732,7 @@ private fun PaymentSuccessContent(
 
                 // Items list
                 orderItems.forEach { item ->
-                    // Calculate base product price (without modifiers)
-                    val modifiersUnitPrice = item.modifiers.sumOf { it.priceAdjustment }
-                    val baseUnitPrice = item.unitPrice - modifiersUnitPrice
                     // hz:ee23ca90:D2: la cortesía se ve, dice «Cortesía» y va en $0.00, como en la cuenta de la mesa.
-                    val baseTotalPrice = if (item.isCortesia) java.math.BigDecimal.ZERO else baseUnitPrice * item.quantity.toBigDecimal()
-
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2765,7 +2760,7 @@ private fun PaymentSuccessContent(
                             }
 
                             Text(
-                                text = String.format(java.util.Locale.US, "$%.2f", baseTotalPrice),
+                                text = String.format(java.util.Locale.US, "$%.2f", item.importeSinExtras),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Medium

@@ -26,6 +26,8 @@ internal data class Relojes(
     val guardadoHasta: Long = 60_000,
     val pausaDelGuardado: Long = 1_000,
     val plazoToque: Long = 60_000,
+    /** Bloque 2: una venta por chip pasa el punto sin retorno antes de esto desde su `Leida` (el NIP se tardó lo que se tardó). */
+    val margenDelChip: Long = 15_000,
 ) {
     /**
      * r2 familia E: una vuelta del reverso que empezó antes del techo puede seguir escribiendo hasta `esperaReverso` después.

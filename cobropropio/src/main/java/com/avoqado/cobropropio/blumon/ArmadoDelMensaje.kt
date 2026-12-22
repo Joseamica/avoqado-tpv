@@ -3,6 +3,7 @@ package com.avoqado.cobropropio.blumon
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
@@ -61,25 +62,29 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
     private val tag9F1E = identidad.serieFisica.also { require(SERIE_FISICA.matches(it)) { "serie física sin forma" } }
         .toByteArray(Charsets.US_ASCII).aHex()
 
-    /** Amex viaja sin DUKPT (la banda en claro dentro del TLS, como `SaleCtlsUseCase` de Blumon) y no gasta contador. */
+    /**
+     * Amex viaja sin DUKPT (la banda en claro dentro del TLS, como `SaleCtlsUseCase` de Blumon) y no gasta contador: el de su venta va fijo
+     * en `plainData`.
+     */
     fun necesitaDukpt(lectura: Lectura): Boolean = lectura.kernel != Marca.AMEX
 
     fun venta(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt)
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = true)
 
-    /** La cancelación lleva el mismo cuerpo; la operación va en la ruta (`retail/present/cancel/{op}`). */
+    /** La cancelación lleva el mismo cuerpo, sin el `plainData` de Amex; la operación va en la ruta (`retail/present/cancel/{op}`). */
     fun cancelacion(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon =
-        cuerpo(id, importeCentavos, lectura, dukpt)
+        cuerpo(id, importeCentavos, lectura, dukpt, esVenta = false)
 
     fun reverso(cuerpoDeLaVenta: CuerpoDeBlumon): CuerpoDeBlumon = cuerpoDeLaVenta.conMotivoDeReverso()
 
-    private fun cuerpo(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?): CuerpoDeBlumon {
+    private fun cuerpo(id: AttemptId, importeCentavos: Long, lectura: Lectura, dukpt: MaterialDukpt?, esVenta: Boolean): CuerpoDeBlumon {
         val marca = requireNotNull(lectura.kernel) { "lectura sin marca del kernel" }
         require(importeCentavos > 0) { "importe inválido" }
         require((dukpt != null) == necesitaDukpt(lectura)) { "material DUKPT que no corresponde a la marca" }
         val pan = requireNotNull(lectura.pan()) { "banda sin forma" }
         val banda = lectura.tags.getValue(0x57)
         val amex = marca == Marca.AMEX
+        val chip = lectura.entrada == Entrada.CHIP
 
         var cifrada: String? = null
         var serialKey: String? = null
@@ -91,12 +96,12 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
         }
 
         val tags = buildString {
-            for (tag in if (amex) TAGS_AMEX else TAGS_VISA_MC) {
-                // Visa y Amex: su kernel no devuelve el 9F03; va en ceros sólo si falta (un 9F03 que vino nunca se pisa).
+            for (tag in if (chip) TAGS_CHIP else if (amex) TAGS_AMEX else TAGS_VISA_MC) {
+                // Visa, Amex y todo chip: su kernel no devuelve el 9F03; va en ceros sólo si falta (un 9F03 que vino nunca se pisa).
                 // Tag faltante: Amex lo manda con largo 00, como `GetEmvTagTlvUseCase` de Blumon; Visa y Mastercard lo omiten.
                 // 9F1E nunca viene de la lectura: es la serie física de la identidad.
                 var valor = (if (tag == 0x9F1E) tag9F1E else lectura.tags[tag])
-                    ?: (if (tag == 0x9F03 && (marca == Marca.VISA || marca == Marca.AMEX)) "000000000000" else null)
+                    ?: (if (tag == 0x9F03 && (chip || marca == Marca.VISA || marca == Marca.AMEX)) "000000000000" else null)
                     ?: if (amex) "" else continue
                 require(valor.isEmpty() || TAG_VALIDO.matches(valor)) { "tag no válido" }
                 if (tag == 0x5F2A || tag == 0x9F1A) valor = valor.drop(1)
@@ -112,8 +117,8 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
                 addProperty("amount", BigDecimal.valueOf(importeCentavos, 2))
                 addProperty("reference", id.valor)
                 addProperty("currency", "484")
-                addProperty("entryMode", "contactless")
-                addProperty("authentication", "signature")
+                addProperty("entryMode", if (chip) "chip" else "contactless")
+                addProperty("authentication", if (chip) "pin" else "signature")
                 add(
                     "presentCardData",
                     JsonObject().apply {
@@ -137,6 +142,10 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
                             addProperty("serialKey", serialKey)
                         },
                     )
+                } else if (esVenta) {
+                    // Blumon encuentra por folio y contador la venta que se reversa: sin él, el reverso de una Amex truena (`E_000`). Nunca va
+                    // sólo en el reverso, que lo copia de aquí: así contesta `TX_008` sobre una venta aprobada (medido el 22-dic en el sandbox).
+                    add("plainData", JsonObject().apply { addProperty("realCounter", 1) })
                 }
             },
         )
@@ -155,6 +164,9 @@ internal class ArmadoDelMensaje(identidad: Identidad) {
             0x9F27, 0x9F26, 0x9F37, 0x9F36, 0x9C, 0x82, 0x9F33, 0x9F34, 0x9A, 0x5F2A, 0x9F02, 0x9F03,
             0x9F35, 0x5F34, 0x9F10, 0x84, 0x9F09, 0x9F1A, 0x95, 0x9F1E, 0x9F6E, 0x50,
         )
+
+        /** Por chip, 21: los de Visa y Mastercard sin el 9F6E, que sólo existe sin contacto. */
+        val TAGS_CHIP = TAGS_VISA_MC - 0x9F6E
 
         /** La lista Amex K4 de Blumon: 9F71 en vez de 9F34, sin 84, y 9F67 en vez de 9F6E. */
         val TAGS_AMEX = listOf(

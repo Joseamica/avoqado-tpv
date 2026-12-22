@@ -9,6 +9,8 @@ import com.avoqado.cobropropio.blumon.ClaseDelReverso
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.Entrada
+import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
@@ -86,6 +88,7 @@ internal data class DatosDelEnvio(
     val paisEmisor: String?,
     val huellaTarjeta: String?,
     val huellaLectura: String?,
+    val entrada: Entrada? = null,
 )
 
 /**
@@ -306,6 +309,20 @@ public class Libreta private constructor(
     internal fun guardarCierreDelLector(id: AttemptId, cierre: CierreDelLector): Unit = escribir("guardarCierreDelLector") {
         fila(id)?.takeIf { it.lectorCierre == null }?.let { guardar(it, it.copy(lectorCierre = cierre)) }
     }
+
+    /**
+     * Bloque 2: lo que el chip de ESTE folio dejó, en el estado y el reverso que tenga la fila, sin tocar nada más (R6). Lo ya escrito
+     * no se pisa. `evidencia = null`: sólo el cierre del lector. Una evidencia que no cabe en su `FORMA` (un código del kernel de más de
+     * 5 dígitos) se omite y NO lanza: con [validar] lanzaría en cada reintento, para siempre.
+     */
+    internal fun guardarCierreDelChip(id: AttemptId, evidencia: EvidenciaDelChip?, cierre: CierreDelLector): Unit =
+        escribir("guardarCierreDelChip") {
+            val texto = evidencia?.aTexto()?.takeIf(EvidenciaDelChip.FORMA::matches)
+            fila(id)?.let {
+                val n = it.copy(cierreDelChip = it.cierreDelChip ?: texto, lectorCierre = it.lectorCierre ?: cierre)
+                if (n != it) guardar(it, n)
+            }
+        }
 
     /** CAS genérico: aplica `cambio` sólo si la fila sigue en `desde`. Regresa la fila nueva, o null si no aplicó. */
     internal fun transicionar(id: AttemptId, desde: EstadoDelIntento, cambio: (IntentoEntity) -> IntentoEntity): IntentoEntity? =
@@ -754,6 +771,7 @@ public class Libreta private constructor(
         estado = EstadoDelIntento.ENVIADO, enviadoEnMs = t0, procesoId = procesoId,
         ksnBase = d.ksnBase, contadorUsado = d.contadorUsado, marca = d.marca, medio = d.medio, bin = d.bin,
         ultimos4 = d.ultimos4, paisEmisor = d.paisEmisor, huellaTarjeta = d.huellaTarjeta, huellaLectura = d.huellaLectura,
+        entrada = d.entrada,
     )
 
     /**
@@ -773,6 +791,7 @@ public class Libreta private constructor(
         check(previa.ksnBase == null || previa.ksnBase == n.ksnBase) { "ksnBase se fija una vez" }
         check(previa.contadorUsado == null || previa.contadorUsado == n.contadorUsado) { "contadorUsado se fija una vez" }
         check(previa.huellaLectura == null || previa.huellaLectura == n.huellaLectura) { "huellaLectura se fija una vez" }
+        check(previa.entrada == null || previa.entrada == n.entrada) { "entrada se fija una vez" }
         check(dao.actualizar(n) == 1) { "la fila no existe" }
         return n
     }
@@ -798,6 +817,7 @@ public class Libreta private constructor(
         forma(i.paymentId, PAYMENT_ID, "paymentId")
         forma(i.servidorPagoId, PAYMENT_ID, "servidorPagoId")
         forma(i.ksnBase, KSN, "ksnBase")
+        forma(i.cierreDelChip, EvidenciaDelChip.FORMA, "cierreDelChip")
         for (op in listOf(i.operationNumber, i.evidenciaTardiaOperacion, i.parcialOperacion)) {
             require(op == null || op in 1..OPERACION_MAXIMA) { "operación fuera de forma" }
         }

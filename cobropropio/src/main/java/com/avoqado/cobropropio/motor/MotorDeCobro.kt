@@ -2,6 +2,8 @@ package com.avoqado.cobropropio.motor
 
 import com.avoqado.cobropropio.admision.Admision
 import com.avoqado.cobropropio.admision.MotivoNoAdmitida
+import com.avoqado.cobropropio.admision.PerfilMedido
+import com.avoqado.cobropropio.admision.Perfiles
 import com.avoqado.cobropropio.admision.TablaDeAdmision
 import com.avoqado.cobropropio.blumon.ArmadoDelMensaje
 import com.avoqado.cobropropio.blumon.CatalogoDeRechazos
@@ -12,24 +14,30 @@ import com.avoqado.cobropropio.blumon.DesenlaceDeCancelacion
 import com.avoqado.cobropropio.blumon.DesenlaceDeVenta
 import com.avoqado.cobropropio.blumon.MaterialDukpt
 import com.avoqado.cobropropio.blumon.PuertoBlumon
+import com.avoqado.cobropropio.blumon.RespuestaParaElChip
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CausaDelChip
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
 import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
+import com.avoqado.cobropropio.dominio.EvidenciaCapturada
+import com.avoqado.cobropropio.dominio.Entrada as EntradaDeLaTarjeta
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
+import com.avoqado.cobropropio.dominio.RespuestaDelBanco
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.dominio.Solicitud
 import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
+import com.avoqado.cobropropio.libreta.Arbitraje
 import com.avoqado.cobropropio.libreta.DatosDelEnvio
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
@@ -90,6 +98,18 @@ public enum class ResultadoDelCorte { CORTADO, YA_SALIO, SIN_CONFIRMAR, SIN_INTE
  */
 public enum class Ocupacion { LIBRE, PREPARANDO_TERMINAL, COBRANDO, TERMINANDO_ANTERIOR }
 
+/** Bloque 2: hasta cuándo puede esperar la pantalla a un folio antes de cortarlo ([MotorDeCobro.limiteDelFolio]). */
+public sealed interface LimiteDelFolio {
+    /** Sin contacto, o sin folio vivo: la pantalla usa su reloj de hoy, el del toque de «Cobrar». */
+    public data object DelToque : LimiteDelFolio
+
+    /** El chip ganó (o el lector se colgó) y el motor todavía no publica: nadie corta por tiempo. */
+    public data object MientrasLeeElChip : LimiteDelFolio
+
+    /** La venta por chip ya se leyó y sale al banco antes de [ms] (el reloj `ahora` del motor), o ya no sale. */
+    public data class Hasta(val ms: Long) : LimiteDelFolio
+}
+
 /**
  * El motor de la venta: cobra, espera y reversa, EXACTAMENTE según la tabla de decisiones (secciones
  * A-H, rediseño v3 y parada 2). A los 30 s de t0 termina la transmisión en vivo del intento (`PorConfirmar` si el motor todavía
@@ -136,7 +156,14 @@ public class MotorDeCobro internal constructor(
     internal val relojDePared: () -> Instant,
     /** Sólo las pruebas lo cambian, para que el tiempo virtual espere a la libreta. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Bloque 2: la venta Mastercard por chip con NIP. Sólo el laboratorio la abre; la app real, nunca (`ChipCerradoEnLaAppTest`). */
+    private val chipMastercard: Boolean = false,
+    /** Sólo el laboratorio: la forma (nunca un valor) de lo que contestó el banco a una venta por chip. */
+    private val formaDelSobre: ((AttemptId, String) -> Unit)? = null,
 ) {
+    /** Las combinaciones que pueden ir al banco: las medidas y, con el chip abierto, la suya. */
+    internal val perfiles: List<PerfilMedido> = if (chipMastercard) Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP else Perfiles.MEDIDOS
+
     /** Sólo las pruebas lo usan: corre en `recuperar` justo antes de esperar a Room (R7-3). */
     internal var antesDeRecuperar: suspend () -> Unit = {}
 
@@ -152,6 +179,9 @@ public class MotorDeCobro internal constructor(
 
     /** Sólo las pruebas lo usan (Task 14, C7): `SESION` (cada pedido de sesión o token a Blumon), `CAS_PASO` y `MARCAR_ENVIADO`, en orden. */
     internal var bitacora: (String) -> Unit = {}
+
+    /** Sólo las pruebas lo usan: corre en [enLibreta], antes de tocar Room; `true` si se llegó por [sinCobro]. */
+    internal var antesDeRoom: (porSinCobro: Boolean) -> Unit = {}
 
     private val armado = ArmadoDelMensaje(identidad)
 
@@ -196,6 +226,16 @@ public class MotorDeCobro internal constructor(
      * dueño se suelta después del commit del final, así que quien lo lee ANTES que la fila nunca ve un final sin fila.
      */
     public fun trabajaEn(id: AttemptId): Boolean = synchronized(candadoDelDueno) { (dueno as? Dueno.Folio)?.s?.id == id }
+
+    /**
+     * Bloque 2: hasta cuándo puede esperar la pantalla a [folio] antes de cortarlo. El NIP puede tardar más que los 60 s del toque, así
+     * que una venta por chip cuenta desde su `Leida`. Sólo lee memoria; un folio que no está vivo da `DelToque`.
+     */
+    public fun limiteDelFolio(folio: AttemptId): LimiteDelFolio {
+        val r = intentos[folio]?.takeIf { !it.retirado } ?: return LimiteDelFolio.DelToque
+        r.leidaDeChipEn?.let { return LimiteDelFolio.Hasta(it + relojes.margenDelChip) }
+        return if (lector.sesionDeChip(folio) || lector.colgado()) LimiteDelFolio.MientrasLeeElChip else LimiteDelFolio.DelToque
+    }
 
     /** `true` si [d] tomó el motor libre. */
     private fun tomar(d: Dueno, o: Ocupacion): Boolean {
@@ -282,6 +322,9 @@ public class MotorDeCobro internal constructor(
         @Volatile var importeCentavos: Long = (solicitud as? SolicitudDeVenta)?.importeCentavos ?: 0
         val historia = MutableStateFlow<List<EventoDeCobro>>(emptyList())
         @Volatile var enviado = false
+
+        /** Bloque 2: cuándo (reloj `ahora`) entregó el lector la `Leida` de un chip; `null` = sin contacto, o todavía no lee. */
+        @Volatile var leidaDeChipEn: Long? = null
 
         /** Su `trabajo` en [fondo]; [cortar] lo cancela (§4, «Cancelar»). Lo pone el propio trabajo antes de anotar. */
         @Volatile var trabajo: Job? = null
@@ -557,9 +600,19 @@ public class MotorDeCobro internal constructor(
                 correr(r)
             } finally {
                 try {
-                    withContext(NonCancellable) { cerrarSinFinal(r) }
-                    retirar(r)
+                    withContext(NonCancellable) {
+                        // La red de seguridad del chip: la tarjeta SIEMPRE recibe una respuesta. Va aquí porque [cerrarSinFinal] no
+                        // hace nada si ya hubo final (sin respuesta, un parcial, un guardado que falló). La primera que se dejó manda.
+                        runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }
+                        cerrarSinFinal(r)
+                        // Punto seguro (a): la fila ya está cerrada, pero el folio sigue vivo hasta 2 s más. Con `NO_SE` sin reverso la app sigue
+                        // diciendo «Autorizando» ese rato. Lo que no llegue a tiempo se queda en el lector para (b), en [correr].
+                        runCatching {
+                            if (lector.sesionDeChip(r.id)) lector.evidencia(r.id, ESPERA_DE_LA_EVIDENCIA)?.let { escribirEvidencia(it) }
+                        }
+                    }
                 } finally {
+                    retirar(r)
                     soltar(mio) // §4, paso 13: lo que sigue (el reporte, el aviso de +30) ya corre aparte en `fondo`
                 }
             }
@@ -596,6 +649,8 @@ public class MotorDeCobro internal constructor(
         // todavía no anotó su fila (anotar es una escritura, que espera a que esta transacción termine).
         antesDeRecuperar()
         val cerrados = enLibreta { libreta.recuperarAlArrancar(::idsVivos) }
+        // Sólo la primera vuelta es dueña: las demás corren con ventas vivas y no tocan la evidencia de nadie.
+        if (synchronized(candadoDelDueno) { dueno == Dueno.Recuperando }) escribirEvidenciasSinTomar()
         soltar(Dueno.Recuperando) // C3: Room ya cerró las filas sin final; las ventas entran aunque la entrega siga colgada
         // Con `fondo` ya terminado (el motor murió) no hay venta que esperar: se entrega aquí mismo, como antes de C3.
         val entregados = (if (fondo.isActive) enFondo { cola.entregarPendientes() } else cola.entregarPendientes()).keys
@@ -629,7 +684,7 @@ public class MotorDeCobro internal constructor(
     private suspend fun cerrarSinFinal(r: Registro) {
         if (!r.soltarDesdeMemoria()) return
         val f = intentar {
-            enLibreta {
+            sinCobro(r) {
                 if (!r.pasoElPunto() && !libreta.vetarPorCorte(nuevaFila(r.solicitud)) && !r.anotado) r.ajeno = true
                 libreta.buscar(r.id)
             }
@@ -711,6 +766,7 @@ public class MotorDeCobro internal constructor(
 
     private suspend fun correr(r: Registro) {
         try {
+            escribirEvidenciasSinTomar() // punto seguro (b): con el dueño y antes de que ESTE folio tenga fila
             val anotada = anotarLaFila(r) ?: return
             if (!red.hayRed()) return noSalio(r, MotivoNoSalio.SIN_RED).let {}
             // §4: el folio ya tiene el dueño; un corte que llegó antes de anotar se ve aquí (ver [cortar]). Lo que sigue al final
@@ -726,7 +782,7 @@ public class MotorDeCobro internal constructor(
             // también falla, la fila queda para `recuperar()`.
             r.soltarDesdeMemoria()
             val f = intentar {
-                enLibreta {
+                sinCobro(r) {
                     if (r.enviado) {
                         libreta.cerrarHuerfana(r.id)
                     } else {
@@ -754,19 +810,18 @@ public class MotorDeCobro internal constructor(
 
     /** Pasos 8 en adelante: el CAS `paso` y, sin nada entre los dos, la escritura de `ENVIADO` (+ `PENDIENTE` en la venta). */
     private suspend fun sinRetorno(r: Registro, salida: Salida) {
-        // Revisión final C3: el plazo del toque otra vez, pegado al CAS y con el lector ya suelto (lo que corra entre el paso 7 y
-        // aquí no estira los 60 s). Antes del CAS, así que nada sale.
-        val v = r.solicitud
-        if (v is SolicitudDeVenta && ahora() >= v.tocadoEn + relojes.plazoToque) { noSalio(r, MotivoNoSalio.PLAZO); return }
+        // Revisión final C3: el plazo ([limiteDeEnvio]) otra vez, pegado al CAS y con el lector ya suelto (lo que corra entre el paso 7 y
+        // aquí no lo estira). Antes del CAS, así que nada sale.
+        if (ahora() >= limiteDeEnvio(r)) { noSalio(r, MotivoNoSalio.PLAZO); return }
         // R4-2: el punto de no retorno vive en memoria (un CAS). Un corte que ganó antes gana siempre, con su veto durable.
         if (!r.pasarElPuntoSinRetorno()) {
-            enLibreta { libreta.vetarPorCorte(nuevaFila(r.solicitud)) }
-            return emitirFila(r)
+            sinCobro(r) { libreta.vetarPorCorte(nuevaFila(r.solicitud)) }
+            return emitirFila(r, porSinCobro = true)
         }
         val t0 = ahora()
         bitacora("CAS_PASO")
         if (r.solicitud is SolicitudDeVenta) {
-            if (!enLibreta { libreta.marcarEnviado(r.id, t0, salida.datos) }) return emitirFila(r) // no salió: corte, fila en otro estado o lectura repetida
+            if (!enLibreta { libreta.marcarEnviado(r.id, t0, salida.datos) }) return emitirFila(r, porSinCobro = true) // no salió: corte, fila en otro estado o lectura repetida
             bitacora("MARCAR_ENVIADO")
         } else {
             // T9: preflight válido no es cancelación autorizada: este CAS vuelve a revisar original, venue, ámbito y huellas.
@@ -784,6 +839,13 @@ public class MotorDeCobro internal constructor(
         r.enviado = true
         if (r.solicitud is SolicitudDeVenta) despuesDeSalir(r, salida, t0) else despuesDeCancelar(r, salida, t0)
     }
+
+    /**
+     * Hasta cuándo (reloj `ahora`) puede salir al banco una venta: 60 s desde el toque de «Cobrar», o, por chip, `margenDelChip` desde
+     * su `Leida` (el NIP se toma su tiempo, y la tarjeta está adentro esperando). Una cancelación no tiene plazo.
+     */
+    private fun limiteDeEnvio(r: Registro): Long =
+        r.leidaDeChipEn?.plus(relojes.margenDelChip) ?: (r.solicitud as? SolicitudDeVenta)?.let { it.tocadoEn + relojes.plazoToque } ?: Long.MAX_VALUE
 
     /** La fila de este folio y su folio original (sólo la cancelación). */
     private class Anotada(val folioOriginal: Long?)
@@ -827,10 +889,20 @@ public class MotorDeCobro internal constructor(
         val sesion = sesionLista(ahora() + relojes.esperaSesion) ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES) // DP5: NO_SE_ABRIO
         // T7/H7: la reserva FÍSICA del lector, ya con la sesión; un corte cancela su espera ([cortar]) y no queda tomada (aunque la
         // confirmación haya llegado justo al cancelar: `soltar` es idempotente).
-        val reservado = try { lector.reservar(r.id) } catch (e: CancellationException) { lector.soltar(r.id); throw e }
+        val reservado = try {
+            lector.reservar(r.id, operacion, r.importeCentavos, chip = chipMastercard)
+        } catch (e: CancellationException) {
+            lector.soltar(r.id)
+            throw e
+        }
         if (!reservado || r.cortado()) {
             val cierre = if (reservado) lector.soltar(r.id) else CierreDelLector.NO_SE_ABRIO
-            return noSalio(r, if (r.cortado()) MotivoNoSalio.INTERRUMPIDO else MotivoNoSalio.TERMINAL_OCUPADA, cierre = cierre)
+            val motivo = when {
+                r.cortado() -> MotivoNoSalio.INTERRUMPIDO
+                lector.colgado() -> MotivoNoSalio.LECTOR_COLGADO
+                else -> MotivoNoSalio.TERMINAL_OCUPADA
+            }
+            return noSalio(r, motivo, cierre = cierre)
         }
         try {
             // T9, paso 4 (r1 A): ¿Blumon deja cancelar esa venta? ANTES de pedir la tarjeta (no usa nada de ella) y de gastar
@@ -845,31 +917,43 @@ public class MotorDeCobro internal constructor(
                 }
             }
             r.emitir(EventoDeCobro.PideTarjeta)
+            // Bloque 2 (P3): la espera la cuida el lector, no un reloj de aquí: con chip, el NIP puede pasar de los 30 s, y los de la antena
+            // los hace cumplir él (`Vencida`).
             val leida = try {
-                withTimeoutOrNull(relojes.esperaLectura) {
-                    lector.leer(operacion, r.importeCentavos, relojes.esperaLectura)
-                }
+                lector.leer(operacion, r.importeCentavos, relojes.esperaLectura)
             } catch (e: Exception) {
                 // DP5: `leer` lanzó o la cortaron ([cortar] cancela el trabajo): el cierre de este folio lo dice `soltar`; si ni eso
-                // se guarda, manda la falla de `leer` (o el corte).
-                withContext(NonCancellable) { intentar { enLibreta { libreta.guardarCierreDelLector(r.id, lector.soltar(r.id)) } } }
+                // se guarda, manda la falla de `leer` (o el corte). Primero `detener`: después de él ya no puede ganar el chip, así que lo
+                // que conteste `sesionDeChip` es definitivo.
+                withContext(NonCancellable) {
+                    intentar {
+                        lector.detener(r.id)
+                        if (!lector.sesionDeChip(r.id)) sinCobro(r) { libreta.guardarCierreDelLector(r.id, lector.soltar(r.id)) }
+                    }
+                }
                 throw e
             }
-            // DP5 (invariante 11): el cierre de ESTE folio, el de su `leer`; si no regresó (venció o la cortaron), el de `soltar`.
+            if (leida is ResultadoDeLectura.Leida && leida.lectura.entrada == EntradaDeLaTarjeta.CHIP) r.leidaDeChipEn = ahora()
+            // DP5 (invariante 11): el cierre de ESTE folio, el de su `leer`. Por chip no: la ranura sigue abierta ([noSalio]).
             // Task 16 (rutas A8, M3): un corte que llega justo al regresar `leer` no tira el cierre que ya se tiene.
-            withContext(NonCancellable) { enLibreta { libreta.guardarCierreDelLector(r.id, leida?.cierre ?: lector.soltar(r.id)) } }
+            if (!lector.sesionDeChip(r.id)) withContext(NonCancellable) { enLibreta { libreta.guardarCierreDelLector(r.id, leida.cierre) } }
             val lectura = when (leida) {
-                null -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
                 is ResultadoDeLectura.Leida -> leida.lectura
-                is ResultadoDeLectura.Cortada -> return noSalio(r, MotivoNoSalio.LECTURA_CORTADA)
+                is ResultadoDeLectura.Cortada -> return noSalio(r, motivoDe(leida.causa))
                 is ResultadoDeLectura.Cancelada -> return noSalio(r, MotivoNoSalio.CANCELADA_EN_LECTOR)
                 is ResultadoDeLectura.Vencida -> return noSalio(r, MotivoNoSalio.LECTURA_VENCIDA)
                 is ResultadoDeLectura.Colgada -> return noSalio(r, MotivoNoSalio.LECTOR_COLGADO)
             }
             if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
-            val combinacion = when (val a = TablaDeAdmision.evaluar(lectura, operacion, r.importeCentavos)) {
+            val combinacion = when (val a = TablaDeAdmision.evaluar(lectura, operacion, r.importeCentavos, perfiles)) {
                 is Admision.Admitida -> a.combinacion
-                is Admision.NoAdmitida -> return noSalio(r, MotivoNoSalio.NO_ADMITIDA, a.motivo)
+                is Admision.NoAdmitida -> return when {
+                    lectura.entrada != EntradaDeLaTarjeta.CHIP -> noSalio(r, MotivoNoSalio.NO_ADMITIDA, a.motivo)
+                    // El NIP que falló y aun así llegó como `Leida`: el mismo motivo que si el lector la hubiera cortado.
+                    a.motivo == MotivoNoAdmitida.NIP_NO_TECLEADO -> noSalio(r, MotivoNoSalio.NIP_NO_TECLEADO)
+                    a.motivo == MotivoNoAdmitida.NIP_FALLIDO -> noSalio(r, MotivoNoSalio.NIP_INCORRECTO)
+                    else -> noSalio(r, MotivoNoSalio.CHIP_NO_ADMITIDO, a.motivo)
+                }
             }
             // Amex no gasta contador; las demás lo reservan durable ANTES de cifrar.
             var contador: Long? = null
@@ -895,7 +979,7 @@ public class MotorDeCobro internal constructor(
                 ksnBase = material?.let { sesion.ksnBaseCanonica }, contadorUsado = contador,
                 marca = combinacion.marca, medio = combinacion.medio, bin = lectura.bin(), ultimos4 = lectura.ultimos4(),
                 paisEmisor = lectura.paisEmisor(), huellaTarjeta = pan?.let(huella::de),
-                huellaLectura = lectura.huellaDeLectura()?.let(huella::de),
+                huellaLectura = lectura.huellaDeLectura()?.let(huella::de), entrada = lectura.entrada,
             )
             // Paso 7 (§4, #4), todavía cortable: si el token vale menos de `ahora() + 60 s`, se renueva con las reglas del paso 2
             // (sólo el token, las mismas llaves; el nuevo vale ≥ 120 s y no está en `tokensMalos`). Después del CAS ya no se renueva.
@@ -904,8 +988,8 @@ public class MotorDeCobro internal constructor(
                 if (!tokenSirve(MARGEN_DEL_TOKEN)) return noSalio(r, MotivoNoSalio.SIN_LLAVES)
             }
             val vigente = this.sesion?.takeIf { it.material === sesion.material } ?: return noSalio(r, MotivoNoSalio.SIN_LLAVES)
-            // Luego, 60 s desde el toque de «Cobrar»: la venta ya no sale.
-            if (s is SolicitudDeVenta && ahora() >= s.tocadoEn + relojes.plazoToque) return noSalio(r, MotivoNoSalio.PLAZO)
+            // Luego, el plazo de la venta ([limiteDeEnvio]): vencido, ya no sale.
+            if (ahora() >= limiteDeEnvio(r)) return noSalio(r, MotivoNoSalio.PLAZO)
             return Salida(vigente, cuerpo, Clasificador.Esperado(s.id, r.importeCentavos, pan, identidad.ambiente), datos, folioOriginal)
         } finally {
             lector.soltar(r.id) // paso 10: idempotente; sólo suelta una reserva que no llegó a leer
@@ -914,14 +998,16 @@ public class MotorDeCobro internal constructor(
 
     /**
      * DP5, en la misma escritura: si la lectura ya guardó su cierre, ése manda; si este folio sale antes de leer, [cierre]
-     * (nunca abrió la antena, o lo que dijo `soltar` de su reserva).
+     * (nunca abrió la antena, o lo que dijo `soltar` de su reserva). Si ganó el chip, el cierre queda `null`: la ranura sigue abierta
+     * hasta que la tarjeta reciba su respuesta, y lo escribe su evidencia ([escribirEvidencia]).
      */
     private suspend fun noSalio(
         r: Registro, motivo: MotivoNoSalio, admision: MotivoNoAdmitida? = null, cierre: CierreDelLector = CierreDelLector.NO_SE_ABRIO,
     ): Salida? {
-        val f = enLibreta {
+        val delLector = cierre.takeUnless { lector.sesionDeChip(r.id) }
+        val f = sinCobro(r) {
             libreta.transicionar(r.id, EstadoDelIntento.ANOTADO) {
-                it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo, lectorCierre = it.lectorCierre ?: cierre)
+                it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo, lectorCierre = it.lectorCierre ?: delLector)
             } ?: libreta.buscar(r.id)
         }
         // Regla N: el «no salió» sólo con su fila; si la fila dice otra cosa, manda la fila.
@@ -949,6 +1035,14 @@ public class MotorDeCobro internal constructor(
         if (anotada == ResultadoDeAnotarCancelacion.FolioUsado) r.ajeno = true else r.anotado = true
         r.emitir(f?.let { contestarDesdeLaFila(it, s) } ?: PorConfirmar(r.importeCentavos))
         return null
+    }
+
+    /** Por qué el lector cortó la lectura; sin causa del chip, el motivo de siempre. */
+    private fun motivoDe(causa: CausaDelChip?): MotivoNoSalio = when (causa) {
+        null -> MotivoNoSalio.LECTURA_CORTADA
+        CausaDelChip.NIP_NO_TECLEADO -> MotivoNoSalio.NIP_NO_TECLEADO
+        CausaDelChip.NIP_INCORRECTO -> MotivoNoSalio.NIP_INCORRECTO
+        CausaDelChip.TARJETA_RETIRADA -> MotivoNoSalio.TARJETA_RETIRADA
     }
 
     /** `null`: la propia fila ya no aplica (no está, no es cancelación, ya no está `ANOTADO` o la cortaron): contesta la fila. */
@@ -1111,26 +1205,29 @@ public class MotorDeCobro internal constructor(
             // Task 9 (§4, paso 10): lo leído ya está en `d`; si su guardado falla, sólo se repite el guardado ([guardarLeido]).
             when (val d = Clasificador.venta(respuesta, salida.esperado, catalogo)) {
                 is DesenlaceDeVenta.Aprobada -> {
-                    guardarLeido(t0) { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
+                    val quedo = guardarLeido(t0) { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
+                    if (quedo.quedoEn(EstadoDelIntento.APROBADO)) contestarleAlChip(r) { RespuestaParaElChip.aprobada(respuesta, d.autorizacion) }
                     emitirFila(r)
                 }
                 is DesenlaceDeVenta.Rechazada -> {
-                    guardarLeido(t0) { libreta.guardarRechazo(r.id, d.codigo, d.leyenda) }
+                    val quedo = guardarLeido(t0) { libreta.guardarRechazo(r.id, d.codigo, d.leyenda) }
+                    if (quedo.quedoEn(EstadoDelIntento.RECHAZADO)) contestarleAlChip(r) { RespuestaParaElChip.rechazada(d.codigo) }
                     emitirFila(r)
                 }
                 DesenlaceDeVenta.NoEnviada -> {
                     // Cero bytes: el pendiente se cierra sin reverso.
-                    guardarLeido(t0) {
+                    guardarLeido(t0, r) {
                         libreta.transicionar(r.id, EstadoDelIntento.ENVIADO) {
                             it.copy(
                                 estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.INTERRUMPIDO, reverso = EstadoDelReverso.NINGUNO,
                             )
                         }
                     }
-                    emitirFila(r)
+                    emitirFila(r, porSinCobro = true)
                 }
                 DesenlaceDeVenta.NoSe -> {
-                    // A: sin respuesta (o una que no sirve) a los 15 s.
+                    // A: sin respuesta (o una que no sirve) a los 15 s. El reverso nunca espera a la tarjeta (R1): el chip recibe su
+                    // `SinRespuesta` al terminar ([arrancar]).
                     r.emitir(EventoDeCobro.RevisandoConElBanco)
                     caminoDelReverso(r, salida, t0)
                 }
@@ -1146,9 +1243,41 @@ public class MotorDeCobro internal constructor(
                     caminoDelReverso(r, salida, t0)
                 }
             }
+            // Al final: lo que enseña el laboratorio nunca retrasa el guardado, la tarjeta ni el reverso, y si lanza no cambia nada.
+            if (r.leidaDeChipEn != null) formaDelSobre?.let { avisar ->
+                runCatching { RespuestaParaElChip.forma(respuesta)?.let { avisar(r.id, it) } }
+            }
         } finally {
             cajera.cancel()
         }
+    }
+
+    /**
+     * Bloque 2: lo que contestó el banco, para la segunda generación del chip. Sólo DESPUÉS de guardarlo: la tarjeta nunca sabe algo que la
+     * fila no diga. Lo que pase con la tarjeta no cambia el intento (R6). Sin chip no se llama.
+     */
+    private fun contestarleAlChip(r: Registro, respuesta: () -> RespuestaDelBanco) {
+        if (r.leidaDeChipEn != null) runCatching { lector.dejar(r.id, respuesta()) }
+    }
+
+    /** La fila dice [estado]: lo acaba de escribir este guardado, o ya estaba así. Si no, al chip le contesta el `finally` de [arrancar]. */
+    private fun Arbitraje.quedoEn(estado: EstadoDelIntento): Boolean =
+        this == Arbitraje.Vigente || (this as? Arbitraje.YaResuelta)?.fila?.estado == estado
+
+    /**
+     * Bloque 2: lo que dejó el chip, a la fila de SU folio y sin cambiarle el estado (R6). El lector la olvida sólo después del commit: si el
+     * guardado falla, la conserva para el siguiente punto seguro, y repetirlo no pisa nada. Nunca lanza.
+     */
+    private suspend fun escribirEvidencia(e: EvidenciaCapturada) = withContext(NonCancellable) {
+        intentar {
+            enLibreta { libreta.guardarCierreDelChip(e.folio, e.evidencia, e.cierre) }
+            lector.evidenciaGuardada(e.folio)
+        }
+    }
+
+    /** Las que llegaron después de los 2 s de su corrida, o que no se pudieron guardar. Sólo con el dueño y sin una venta a medias. */
+    private suspend fun escribirEvidenciasSinTomar() {
+        intentar { for (e in lector.evidenciasSinTomar()) escribirEvidencia(e) }
     }
 
     /**
@@ -1208,8 +1337,8 @@ public class MotorDeCobro internal constructor(
         }
     }
 
-    internal suspend fun emitirFila(r: Registro) {
-        val f = enLibreta { libreta.buscar(r.id) }
+    internal suspend fun emitirFila(r: Registro, porSinCobro: Boolean = false) {
+        val f = if (porSinCobro) sinCobro(r) { libreta.buscar(r.id) } else enLibreta { libreta.buscar(r.id) }
         r.emitir(f?.let(::desdeLaFila) ?: PorConfirmar(r.importeCentavos))
     }
 
@@ -1217,7 +1346,20 @@ public class MotorDeCobro internal constructor(
         tardias.tryEmit(id to e)
     }
 
-    internal suspend fun <T> enLibreta(bloque: () -> T): T = withContext(io) { bloque() }
+    internal suspend fun <T> enLibreta(porSinCobro: Boolean = false, bloque: () -> T): T {
+        antesDeRoom(porSinCobro)
+        return withContext(io) { bloque() }
+    }
+
+    /**
+     * Bloque 2: la puerta de toda venta que termina sin una respuesta del banco para la tarjeta (no salió, salió con cero bytes o quedó
+     * huérfana): le contesta `SinRespuesta` ANTES de tocar Room, que puede tardar; si nadie le contesta, la ranura se queda tomada hasta
+     * 120 s. Repetirla no hace nada, y sin chip tampoco.
+     */
+    internal suspend fun <T> sinCobro(r: Registro, bloque: () -> T): T {
+        runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }
+        return enLibreta(porSinCobro = true, bloque)
+    }
 
     /** Lo que falla se vuelve `null`; la cancelación siempre sigue su camino. */
     internal suspend fun <T> intentar(bloque: suspend () -> T): T? = try {
@@ -1245,11 +1387,13 @@ public class MotorDeCobro internal constructor(
         /** Paso 2: un token sin `expires_in` vale 23 h. */
         private const val VIGENCIA_SIN_EXPIRES_IN = 23 * 3_600_000L
         private const val LEYENDA_GENERICA = "RECHAZADA"
+        /** Cuánto espera una corrida la evidencia de su chip, con el resultado ya publicado, antes de soltar el turno. */
+        private const val ESPERA_DE_LA_EVIDENCIA = 2_000L
 
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */
         fun desdeLaFila(f: IntentoEntity): EventoDeCobro = when (f.estado) {
             EstadoDelIntento.APROBADO -> EventoDeCobro.Aprobado(
-                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor,
+                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor, f.entrada,
             )
             EstadoDelIntento.RECHAZADO -> EventoDeCobro.Rechazado(f.codigo ?: Clasificador.DESCONOCIDO, f.leyenda ?: LEYENDA_GENERICA)
             EstadoDelIntento.NO_SALIO -> NoSalioAlBanco(f.motivoNoSalio ?: MotivoNoSalio.INTERRUMPIDO, null)

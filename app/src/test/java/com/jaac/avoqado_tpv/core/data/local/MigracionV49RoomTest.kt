@@ -36,7 +36,7 @@ class MigracionV49RoomTest {
 
         val db = DatabaseModule.provideDatabase(context)
         try {
-            assertThat(db.openHelper.readableDatabase.version).isEqualTo(49)
+            assertThat(db.openHelper.readableDatabase.version).isEqualTo(50)
             val dao = db.pendingPaymentDao()
             val filas = listOf("PENDIENTE", "SUBIENDO", "REVISADA").map { checkNotNull(dao.findByReference(it, "v1")) }
             assertThat(filas.map { listOf(it.syncStatus, it.retryCount, it.claimToken, it.acknowledged, it.idempotencyKey) }).isEqualTo(listOf(

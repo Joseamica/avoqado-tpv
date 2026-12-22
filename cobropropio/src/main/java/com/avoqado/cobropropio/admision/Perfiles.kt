@@ -10,10 +10,13 @@ import com.avoqado.cobropropio.dominio.ResultadoKernel
 internal data class Combinacion(val marca: Marca, val medio: Medio, val entrada: Entrada, val operacion: Operacion)
 
 /**
- * La forma exacta en que llegó una lectura medida con $1 real. Una lectura entra si encaja en TODO:
+ * La forma exacta en que llegó una lectura medida: las de [Perfiles.MEDIDOS] con $1 real, y la del chip en el sandbox. Una
+ * lectura entra si encaja en TODO:
  * - `tag9F34`: null = el 9F34 tiene que decir «sin CVM» (primer byte & 3F = 1F, último 00 o 02); un conjunto = sólo esos;
  * - `exigeTags` / `prohibeTags`: tags que tienen que venir o no venir (así se separa la Amex del celular del plástico);
- * - `emisorExtranjero`: el 5F28 tiene que venir y no ser 0484 (la Visa extranjera que pide banco al cancelar).
+ * - `emisorExtranjero`: el 5F28 tiene que venir y no ser 0484 (la Visa extranjera que pide banco al cancelar);
+ * - `nipFueraDeLinea`: sólo chip; en vez de `tag9F34`, el 9F34 tiene que decir NIP fuera de línea sin firma (método 01 o 04) y
+ *   verificado (resultado 02).
  */
 internal data class PerfilMedido(
     val combinacion: Combinacion,
@@ -24,6 +27,7 @@ internal data class PerfilMedido(
     val exigeTags: Set<String>,
     val prohibeTags: Set<String>,
     val emisorExtranjero: Boolean = false,
+    val nipFueraDeLinea: Boolean = false,
 )
 
 internal object Perfiles {
@@ -45,9 +49,16 @@ internal object Perfiles {
         marca: Marca, medio: Medio, operacion: Operacion,
         resultado: Set<ResultadoKernel> = PIDE_BANCO, codigo: Set<Int> = CERO, cvm: Set<Cvm> = SIN_CVM,
         tag9F34: Set<String>? = null, exige: Set<String> = emptySet(), prohibe: Set<String> = emptySet(),
-        extranjero: Boolean = false,
-    ) = PerfilMedido(Combinacion(marca, medio, Entrada.SIN_CONTACTO, operacion), resultado, codigo, cvm, tag9F34, exige, prohibe,
-        extranjero)
+        extranjero: Boolean = false, entrada: Entrada = Entrada.SIN_CONTACTO, nipFueraDeLinea: Boolean = false,
+    ) = PerfilMedido(Combinacion(marca, medio, entrada, operacion), resultado, codigo, cvm, tag9F34, exige, prohibe, extranjero,
+        nipFueraDeLinea)
+
+    /**
+     * Bloque 2: la venta Mastercard por chip con NIP fuera de línea. NUNCA entra a [MEDIDOS]: mientras nadie lo agregue a la lista
+     * que recibe `TablaDeAdmision.evaluar`, toda lectura por chip es CHIP_TODAVIA_NO (lo vigila `ChipCerradoTest`).
+     */
+    val PERFIL_MC_CHIP: PerfilMedido = perfil(Marca.MASTERCARD, Medio.PLASTICO, Operacion.VENTA, cvm = setOf(Cvm.PIN),
+        entrada = Entrada.CHIP, nipFueraDeLinea = true)
 
     /**
      * Las 13 filas medidas con $1 real, sin contacto y sin NIP (9 y 10-nov, cruzadas en ELEMENT; DEC §4 y LAB §4 5 y 7).
@@ -80,9 +91,10 @@ internal object Perfiles {
     val PENDIENTES: List<String> = listOf(
         "Google Pay: hoy entra como CELULAR si presenta el perfil de Apple Pay (el kernel no lo distingue); " +
             "se mide con \$1 real en la fase 4, antes de prender cualquier terminal",
-        "Chip de cualquier marca (ARPC y segunda generación): sin \$1 real por chip no se admite",
+        "Chip: sólo la venta Mastercard con NIP fuera de línea tiene perfil (PERFIL_MC_CHIP), y vive fuera de MEDIDOS; " +
+            "Visa, Amex, NIP en línea, NIP más firma y cancelaciones por chip no se admiten",
         "Carnet: falta saber qué kernel lo lee y medirlo con \$1 real",
         "Vales (Visa, Mastercard o Carnet de débito): \$1 real con un vale",
-        "NIP, banda, meses sin intereses y montos arriba del límite sin CVM",
+        "NIP sin contacto, banda, meses sin intereses y montos arriba del límite sin CVM",
     )
 }

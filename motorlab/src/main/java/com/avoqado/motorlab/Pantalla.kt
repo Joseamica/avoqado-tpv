@@ -65,6 +65,7 @@ internal fun textoDelLector(aviso: AvisoDelLector, soloAntena: Boolean, colgado:
         AvisoDelLector.Nada -> "Nada"
         is AvisoDelLector.PideNip -> "PideNip ${aviso.n}"
         is AvisoDelLector.NoRetiresLaTarjeta -> "NoRetiresLaTarjeta"
+        is AvisoDelLector.MeteOtraVez -> "No se leyó el chip. Saca la tarjeta y métela otra vez."
         is AvisoDelLector.RetiraLaTarjeta -> "RetiraLaTarjeta"
         is AvisoDelLector.RetiraLaAnterior -> "RetiraLaAnterior"
     } + " · sólo antena: ${siONo(soloAntena)} · colgado: ${siONo(colgado)}" + if (vigiaCorto) " · vigía corto" else ""
@@ -109,6 +110,9 @@ internal fun textoDeLaFila(l: LecturaDeFila): String = when (l) {
             leyenda?.let { append(" · $it") }
             marca?.let { append(" · $it") }
             medio?.let { append(" $it") }
+            entrada?.let { append(" · entrada $it") }
+            cierreDelChip?.let { append(" · cierre del chip $it") }
+            lectorCierre?.let { append(" · cierre del lector $it") }
             append(if (enviadoEnMs != null) " · envío anotado en la libreta" else " · sin envío anotado")
         }
     }

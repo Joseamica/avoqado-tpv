@@ -72,7 +72,7 @@ class LectorPorFolioTest {
     }
 
     @Test fun `soltar devuelve el cierre cuando leer no regreso`() = prueba {
-        // B se corta a media lectura: el lector se cuelga, la cajera corta y el reloj de lectura del motor deja de esperar.
+        // B se corta a media lectura: el lector se cuelga, la cajera corta, y el corte cancela la espera de `leer` (el motor no le pone reloj).
         lector.lectura = { awaitCancellation() }
         lector.alSoltar = { SIN_ACREDITAR }
         val b = solicitud()

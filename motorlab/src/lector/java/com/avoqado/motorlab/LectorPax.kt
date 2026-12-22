@@ -206,7 +206,7 @@ internal sealed interface AvisoDelLector {
     data object Nada : AvisoDelLector
     data class PideNip(val folio: AttemptId, val n: Int) : AvisoDelLector
 
-    /** La sesión de chip, fuera del teclado. */
+    /** La sesión de chip, fuera del teclado. Ya leída, se quita al ver la ranura vacía. */
     data class NoRetiresLaTarjeta(val folio: AttemptId) : AvisoDelLector
 
     /**
@@ -223,7 +223,7 @@ internal sealed interface AvisoDelLector {
 /** Los dos que dicen que la ranura está ocupada: los pone [LectorPax] en un solo lugar y los quita al verla vacía. */
 private fun AvisoDelLector.esDeRanura() = this is AvisoDelLector.RetiraLaTarjeta || this is AvisoDelLector.RetiraLaAnterior
 
-/** Los de la sesión de chip de [folio]: los pone su guion y los quita [LectorPax] al cerrarlo. */
+/** Los de la sesión de chip de [folio]: los pone su guion y los quita [LectorPax], a más tardar al cerrarlo. */
 private fun AvisoDelLector.esDeLaSesionDe(folio: AttemptId) =
     this == AvisoDelLector.NoRetiresLaTarjeta(folio) || this == AvisoDelLector.MeteOtraVez(folio) ||
         (this is AvisoDelLector.PideNip && this.folio == folio)
@@ -1184,6 +1184,8 @@ internal class LectorPax(
                 ocupada == null || hueco > relojes.ventanaDeContinuidadMs -> RegresoDelChip.SinAcreditar
                 else -> null
             }
+            // Ya la sacaron: no se puede pedir que no la retiren. Con `SinAcreditar` no se sabe, y el aviso se queda.
+            if (falta == RegresoDelChip.Retirada) avisoVigente.compareAndSet(AvisoDelLector.NoRetiresLaTarjeta(t.folio), AvisoDelLector.Nada)
             ultimoPositivo = ahora
             return falta == null
         }

@@ -708,7 +708,9 @@ class LectorChipTest {
             pax.pasosSinTags(),
         )
         assertEquals(
-            listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.MeteOtraVez(a), noRetires, AvisoDelLector.PideNip(a, 1), noRetires), vistos,
+            "ya leída, la ranura se ve vacía",
+            listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.MeteOtraVez(a), noRetires, AvisoDelLector.PideNip(a, 1), noRetires, AvisoDelLector.Nada),
+            vistos,
         )
         assertTrue(lector.sesionDeChip(a))
     }
@@ -1260,6 +1262,7 @@ class LectorChipTest {
 
     /** Un colector directo ve cada valor en el mismo hilo que lo pone: entre que gana el chip y la `Leida` nunca hay `Nada`. */
     @Test fun `l37 desde que gana el chip el aviso es NoRetiresLaTarjeta, con el NIP pasa por PideNip y vuelve al regresar leerChip`() {
+        tarjetaAdentro()
         val lector = lector()
         val noRetires = AvisoDelLector.NoRetiresLaTarjeta(a)
         val vistos = lector.avisosDurante {
@@ -1268,7 +1271,7 @@ class LectorChipTest {
             lector.dejar(a, RespuestaDelBanco.SinRespuesta)
             lector.alDia()
         }
-        assertEquals(listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.PideNip(a, 1), noRetires, AvisoDelLector.Nada), vistos)
+        assertEquals(listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.PideNip(a, 1), noRetires, AvisoDelLector.RetiraLaTarjeta(a)), vistos)
     }
 
     @Test fun `l37b antena con el chip armado nunca publica PideNip ni NoRetiresLaTarjeta`() {
@@ -1528,7 +1531,10 @@ class LectorChipTest {
         }
     }
 
-    /** Inyecta la ranura (adentro, vacía, adentro) y espera una tercera consulta que no debe llegar: con la marca ya no se mira. */
+    /**
+     * Inyecta la ranura (adentro, vacía, adentro) y espera una tercera consulta que no debe llegar: con la marca ya no se mira. El aviso se
+     * quita al verla vacía, sin esperar al banco; al cerrar se pide la que volvió a entrar.
+     */
     @Test fun `l2 ranura vacia una vez tras LEIDA omite la segunda generacion con RETIRADA aunque vuelva a estar puesta`() {
         val consultas = AtomicInteger()
         val segunda = CountDownLatch(1)
@@ -1542,19 +1548,25 @@ class LectorChipTest {
         val lector = lector(vigilanteRapido)
         assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
         aguanta(segunda)
+        lector.enElBuzon()
+        assertEquals("el banco no ha contestado", AvisoDelLector.Nada, lector.aviso.value)
         assertFalse(tercera.await(200, TimeUnit.MILLISECONDS))
         assertEquals(2, consultas.get())
         lector.dejar(a, APROBADA)
         assertEquals("COMPLETA|RETIRADA", lector.textoDe(a))
+        hasta(lector.aviso, AvisoDelLector.RetiraLaTarjeta(a))
         pax.ranura = { false }
+        assertEquals(Triple(Causa.LEIDA, Cierre.ACREDITADO, "COMPLETA|RETIRADA"), lector.informes.value!!.run { Triple(causa, cierre, evidencia) })
         assertEquals(0, pax.cargadas.size + pax.completadas.size)
     }
 
-    /** Inyecta la consulta: lanza una vez y después vuelve a ver la tarjeta. */
+    /** Inyecta la consulta: lanza una vez y después vuelve a ver la tarjeta. No se sabe si la sacaron: el aviso se queda hasta el cierre. */
     @Test fun `l2b consulta que lanza tras LEIDA omite con SIN_ACREDITAR`() {
         val primera = AtomicBoolean(true)
         tarjetaAdentro { check(!primera.getAndSet(false)); true }
-        assertEquals("COMPLETA|SIN_ACREDITAR", lector().cierraCon(APROBADA))
+        val lector = lector()
+        val vistos = lector.avisosDurante { assertEquals("COMPLETA|SIN_ACREDITAR", lector.cierraCon(APROBADA)) }
+        assertEquals(listOf(AvisoDelLector.NoRetiresLaTarjeta(a), AvisoDelLector.RetiraLaTarjeta(a)), vistos.takeLast(2))
         assertEquals(0, pax.cargadas.size + pax.completadas.size)
     }
 
@@ -1820,7 +1832,7 @@ class LectorChipTest {
     }
 
     /** El aviso se mira dentro de cada llamada; la tarjeta sale, o no, dentro de la segunda generación. */
-    @Test fun `l22c NoRetiresLaTarjeta se queda mientras espera al banco y durante la segunda generacion y solo alCerrar lo cambia`() {
+    @Test fun `l22c con la tarjeta adentro NoRetiresLaTarjeta se queda mientras espera al banco y durante la segunda generacion y solo alCerrar lo cambia`() {
         for ((puesta, final) in listOf(true to AvisoDelLector.RetiraLaTarjeta(a), false to AvisoDelLector.Nada)) {
             tarjetaAdentro()
             val lector = lector()

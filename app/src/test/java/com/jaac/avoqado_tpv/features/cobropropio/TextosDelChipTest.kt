@@ -18,7 +18,7 @@ class TextosDelChipTest {
             CausaDelNoSeCobro.NIP_NO_TECLEADO to "No se cobró: no se tecleó el NIP",
             CausaDelNoSeCobro.NIP_INCORRECTO to "No se cobró: NIP incorrecto",
             CausaDelNoSeCobro.TARJETA_RETIRADA to "No se cobró: se retiró la tarjeta",
-            CausaDelNoSeCobro.ACERCA_LA_TARJETA to "No se cobró: acerca la tarjeta",
+            CausaDelNoSeCobro.ACERCA_LA_TARJETA to "No se cobró: toca «Reintentar» y acerca la tarjeta",
             CausaDelNoSeCobro.REINICIAR to "No se cobró: la terminal necesita reiniciarse",
         )
         assertEquals(textos, CausaDelNoSeCobro.entries.associateWith(::textoDeLaCausa))

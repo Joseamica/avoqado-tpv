@@ -25,7 +25,7 @@ internal object TextosDelChip {
     const val NO_SE_TECLEO_EL_NIP = "No se cobró: no se tecleó el NIP"
     const val NIP_INCORRECTO = "No se cobró: NIP incorrecto"
     const val SE_RETIRO_LA_TARJETA = "No se cobró: se retiró la tarjeta"
-    const val ACERCA_LA_TARJETA = "No se cobró: acerca la tarjeta"
+    const val ACERCA_LA_TARJETA = "No se cobró: toca «Reintentar» y acerca la tarjeta"
     const val NECESITA_REINICIARSE = "No se cobró: la terminal necesita reiniciarse"
     const val REINICIAR = "Reiniciar"
 }

@@ -6,10 +6,10 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Bloque 2 · T23: la app abre el chip del motor propio, y en un solo lugar (el nombre de la clase es de cuando estaba cerrado). Lo demás sigue
- * igual: `formaDelSobre` es sólo del laboratorio y la respuesta de un cobro sólo se tira por la compuerta de QA.
+ * Bloque 2 · T23: la app abre el chip del motor propio, y en un solo lugar. Lo demás sigue igual: `formaDelSobre` es sólo del laboratorio y
+ * la respuesta de un cobro sólo se tira por la compuerta de QA.
  */
-class ChipCerradoEnLaAppTest {
+class QuienAbreElChipTest {
 
     // Todos los sabores, no sólo `main`: cada uno puede traer su propio armado. Las pruebas no cuentan. `app/build.gradle.kts` los
     // declara como entrada de las pruebas: sin eso, un cambio aquí podría salir verde del caché.
@@ -26,9 +26,8 @@ class ChipCerradoEnLaAppTest {
         assertEquals(listOf("MotorDelProceso.kt: abrirChipMastercard = true"), enLaApp(Regex("""\babrirChipMastercard\b[^,\n]*""")))
 
     /** T22: `perderLaRespuesta` llega sólo por la compuerta de QA, que en el APK de los negocios contesta que no (`CompuertasDeQaTest`). */
-    @Test fun `solo MotorDelProceso nombra abrirChipMastercard, nadie formaDelSobre, y perderLaRespuesta solo por la compuerta de QA`() {
+    @Test fun `nadie nombra formaDelSobre, y perderLaRespuesta solo por la compuerta de QA`() {
         assertTrue("no leyó la fábrica de la app", fuentes.any { "crearMotorDeCobro(" in it.readText() })
-        assertEquals(listOf("MotorDelProceso.kt"), quienNombra("abrirChipMastercard"))
         assertEquals(emptyList<String>(), quienNombra("formaDelSobre"))
         assertEquals(listOf("CompuertasDeQa.kt", "MotorDelProceso.kt"), quienNombra("perderLaRespuesta"))
     }

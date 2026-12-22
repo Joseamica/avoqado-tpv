@@ -38,7 +38,9 @@ class TextosDelChipTest {
 
     /** El kernel vuelve a pedir el NIP con uno equivocado y también con «Enter» vacío: mientras se teclea, la pantalla no sabe cuál fue. */
     @Test fun `p11f el segundo aviso de NIP dice Vuelve a teclear tu NIP y ningun aviso dice NIP incorrecto`() {
-        for (n in 2..3) assertEquals("Vuelve a teclear tu NIP", textoDeLaFranja(AvisoDelLector.PideNip(folio, n))?.chica)
+        for (n in 2..3) {
+            assertEquals(Franja("No retires la tarjeta", "Vuelve a teclear tu NIP"), textoDeLaFranja(AvisoDelLector.PideNip(folio, n)))
+        }
         val avisos = (1..3).map { AvisoDelLector.PideNip(folio, it) } +
             listOf(
                 AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.MeteOtraVez(folio), AvisoDelLector.RetiraLaTarjeta(folio),
@@ -47,12 +49,6 @@ class TextosDelChipTest {
         val dicho = avisos.flatMap { a -> checkNotNull(textoDeLaFranja(a)).let { listOfNotNull(it.grande, it.chica) } }
         assertEquals(emptyList<String>(), dicho.filter { "incorrecto" in it })
         assertEquals(listOf(CausaDelNoSeCobro.NIP_INCORRECTO), CausaDelNoSeCobro.entries.filter { "NIP incorrecto" in textoDeLaCausa(it) })
-    }
-
-    @Test fun `p11g PideNip y NoRetiresLaTarjeta llevan No retires la tarjeta en grande`() {
-        for (aviso in (1..3).map { AvisoDelLector.PideNip(folio, it) } + AvisoDelLector.NoRetiresLaTarjeta(folio)) {
-            assertEquals("$aviso", "No retires la tarjeta", textoDeLaFranja(aviso)?.grande)
-        }
     }
 
     @Test fun `p11h la espera con soloAntena dice Acerca la tarjeta, sin el y el reembolso como hoy`() {

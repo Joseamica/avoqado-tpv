@@ -46,9 +46,10 @@ private const val TOPE_MS = 60_000L
 private const val CADA_PITIDO_MS = 2_000L
 
 /**
- * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. Los avisos de sacar la tarjeta salen ALTOS (el tercio de
- * arriba) su primer minuto; los demás, y ésos después, en una franja debajo de la barra, que se sigue viendo y tocando. Nunca cubre la
- * pantalla completa ni se queda con los toques de lo que no tapa.
+ * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. Los avisos de sacar la tarjeta salen ALTOS su primer minuto;
+ * los demás, y ésos después, en la franja normal, debajo de la barra, que se sigue viendo y tocando. La alta tapa a propósito lo que haya en
+ * el tercio de arriba, también la barra, y en el recibo «Inicio» y «Nuevo Pago»: ahí se sale con «atrás» o sacando la tarjeta. Ninguna cubre
+ * la pantalla completa ni se queda con los toques de lo que no tapa.
  */
 @Composable
 internal fun FranjaDelLector(aviso: AvisoDelLector) {

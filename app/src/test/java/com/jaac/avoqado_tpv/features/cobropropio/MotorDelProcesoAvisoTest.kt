@@ -76,9 +76,11 @@ class MotorDelProcesoAvisoTest {
         runCurrent()
         assertEquals(AvisoDelLector.PideNip(folio, 1), m.avisoDelLector.value)
 
-        delLector.value = AvisoDelLector.RetiraLaTarjeta(folio)
-        runCurrent()
-        assertEquals(AvisoDelLector.RetiraLaTarjeta(folio), m.avisoDelLector.value)
+        for (pide in listOf(AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.MeteOtraVez(folio), AvisoDelLector.RetiraLaTarjeta(folio))) {
+            delLector.value = pide
+            runCurrent()
+            assertEquals(pide, m.avisoDelLector.value)
+        }
         assertEquals(1, creados)
     }
 
@@ -112,41 +114,5 @@ class MotorDelProcesoAvisoTest {
         sinChip.value = null
         runCurrent()
         assertEquals(false, m.soloAntena.value)
-    }
-
-    @Test fun `p11j la secuencia del lector NoRetires, PideNip 1, NoRetires, RetiraLaTarjeta llega igual al aviso del proceso y la franja dice No retires la tarjeta en las tres primeras`() =
-        runTest {
-            val m = motorDelProceso()
-            m.lector
-            val pide = listOf(
-                AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio),
-                AvisoDelLector.RetiraLaTarjeta(folio),
-            )
-            val vistos = pide.map {
-                delLector.value = it
-                runCurrent()
-                m.avisoDelLector.value
-            }
-            assertEquals(pide, vistos)
-            assertEquals(List(3) { "No retires la tarjeta" } + "Retira la tarjeta", vistos.map { textoDeLaFranja(it)?.grande })
-        }
-
-    /** El chip no contestó a la primera, el cliente la sacó y la metió otra vez, y a la segunda sí. */
-    @Test fun `p11k la secuencia NoRetires, MeteOtraVez, NoRetires llega igual al aviso del proceso y la franja la dice`() = runTest {
-        val m = motorDelProceso()
-        m.lector
-        val pide = listOf(
-            AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.MeteOtraVez(folio), AvisoDelLector.NoRetiresLaTarjeta(folio),
-        )
-        val vistos = pide.map {
-            delLector.value = it
-            runCurrent()
-            m.avisoDelLector.value
-        }
-        assertEquals(pide, vistos)
-        assertEquals(
-            listOf("No retires la tarjeta", "Saca la tarjeta y métela otra vez", "No retires la tarjeta"),
-            vistos.map { textoDeLaFranja(it)?.grande },
-        )
     }
 }

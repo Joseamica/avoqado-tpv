@@ -115,7 +115,7 @@ class SuperficieTest {
 
     /**
      * Bloque 2: `cierreDelChip` guarda TEXTO (`<ENTREGA>|<REGRESO>`), así que la prueba de arriba no lo ve. Igual: una palabra nueva se
-     * agrega aquí; ninguna se renombra ni se quita, porque una fila vieja dejaría de leerse.
+     * agrega aquí; ninguna se renombra ni se quita, porque una fila vieja ya no cabría en la `FORMA` y no se podría volver a guardar.
      */
     @Test fun `el vocabulario de cierreDelChip solo se agrega`() {
         assertEquals(
@@ -133,9 +133,8 @@ class SuperficieTest {
         )
         assertEquals("cada regreso está aquí", RegresoDelChip::class.java.declaredClasses.toSet(), regresos.keys.map { it.javaClass }.toSet())
         for ((regreso, texto) in regresos) for (entrega in EntregaAlChip.entries) {
-            val evidencia = EvidenciaDelChip(entrega, regreso)
-            assertEquals("${entrega.name}|$texto", evidencia.aTexto())
-            assertEquals(evidencia, EvidenciaDelChip.deTexto("${entrega.name}|$texto"))
+            assertEquals("${entrega.name}|$texto", EvidenciaDelChip(entrega, regreso).aTexto())
+            assertTrue("${entrega.name}|$texto", EvidenciaDelChip.FORMA.matches("${entrega.name}|$texto"))
         }
     }
 

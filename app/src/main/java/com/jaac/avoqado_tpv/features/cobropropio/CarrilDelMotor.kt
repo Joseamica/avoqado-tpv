@@ -30,7 +30,8 @@ internal fun textoDeLaEspera(ocupacion: Ocupacion): String =
 /**
  * Task 16 (rutas A2): el texto de error que pinta la pantalla con un final del motor que no es cobro ni rechazo (esos tienen el
  * suyo): lo usan los dos PVM, así que la prueba afirma lo que de verdad se pinta. «No se cobró» sólo sale de `NoSeCobro` y de
- * `NoSeCobroPor` (que además dice por qué), y los dos únicamente los devuelve la fila (`textoDeLaCajera`).
+ * `NoSeCobroPor` (que además dice por qué), y los dos únicamente los devuelve la fila (`textoDeLaCajera`), también tras un corte de la
+ * pantalla; ahí, sin porqué y sin chip, se queda «No se pudo preparar el cobro.» (`finalDelCorte`).
  */
 internal fun mensajeDelFinal(final: FinalDelMotor): String? = when (final) {
     FinalDelMotor.NoSeCobro -> com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCobro.TITULO

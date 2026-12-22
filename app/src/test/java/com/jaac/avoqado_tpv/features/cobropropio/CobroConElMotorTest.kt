@@ -819,6 +819,45 @@ class CobroConElMotorTest {
         assertEquals(76_000L, ahora())
     }
 
+    /**
+     * Reloj falso, como `z2d` y `z4c`: el lector termina `CANCELADA_EN_LECTOR` medio segundo antes de la pregunta que ya trae vencido el
+     * límite del toque, y a esa fila el motor le contesta `CORTADO`. Con chip es la tecla roja, a los 74.5 s; sin él, a los 59.5.
+     */
+    private suspend fun TestScope.cortaUnaCancelada(conChip: Boolean, enVivo: Boolean): Pair<FinalDelMotor, Long> {
+        val termina = if (conChip) 74_500L else 59_500L
+        limite = { if (conChip && ahora() < termina) LimiteDelFolio.MientrasLeeElChip else LimiteDelFolio.DelToque }
+        val r = if (enVivo) {
+            guion {
+                anotar(); emit(EventoDeCobro.PideTarjeta); delay(termina); noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR)
+                delay(900); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.CANCELADA_EN_LECTOR, null))
+            }
+            enMarcha()
+        } else {
+            anotar()
+            launch { delay(termina); noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR) }
+            reentrada()
+        }
+        val final = r.await() to ahora()
+        coVerify(exactly = 1) { motor.cortar(solicitud) }
+        return final
+    }
+
+    @Test fun `z11a en vivo la tecla roja pasados los 60 s dice No se cobro y no un corte`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSeCobro to 75_000L, cortaUnaCancelada(conChip = true, enVivo = true))
+    }
+
+    @Test fun `z11b por la fila la tecla roja pasados los 60 s dice No se cobro y no un corte`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSeCobro to 75_000L, cortaUnaCancelada(conChip = true, enVivo = false))
+    }
+
+    @Test fun `z11c en vivo sin chip el corte sobre una lectura cancelada dice lo de hoy`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true) to 60_000L, cortaUnaCancelada(conChip = false, enVivo = true))
+    }
+
+    @Test fun `z11d por la fila sin chip el corte sobre una lectura cancelada dice lo de hoy`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true) to 60_000L, cortaUnaCancelada(conChip = false, enVivo = false))
+    }
+
     /** Los dos finales de una fila `NO_SALIO` con [motivo]: en vivo, con el aviso del motor, y por la fila, sin él. */
     private suspend fun TestScope.finalesDe(motivo: MotivoNoSalio): List<FinalDelMotor> {
         guion { anotar(); emit(EventoDeCobro.PideTarjeta); noSalio(motivo); emit(EventoDeCobro.NoSalioAlBanco(motivo, null)) }

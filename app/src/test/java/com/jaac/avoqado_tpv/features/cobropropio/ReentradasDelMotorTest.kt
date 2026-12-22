@@ -7,8 +7,8 @@ import java.io.File
 
 /**
  * Bloque 2 · T20, sobre el texto: quien espera a un folio le pregunta su límite al motor y sólo lo corta `cortarFolio`. Las pruebas no
- * compilan el sabor de producción, así que su reentrada se vigila aquí. `app/build.gradle.kts` declara los fuentes como entrada de las
- * pruebas: sin eso, un cambio podría salir verde del caché.
+ * compilan el sabor de producción, así que su reentrada y lo que pinta del chip se vigilan aquí. `app/build.gradle.kts` declara los
+ * fuentes como entrada de las pruebas: sin eso, un cambio podría salir verde del caché.
  */
 class ReentradasDelMotorTest {
 
@@ -43,5 +43,14 @@ class ReentradasDelMotorTest {
         assertEquals(listOf("CobroConElMotor.kt"), quienCorta.map { it.name })
         val cuerpo = cobro.substringAfter("suspend fun cortarFolio(").substringBefore("\n    }\n")
         assertEquals("fuera de cortarFolio", listOf(1, 1), listOf(cuerpo, cobro).map { Regex("""motor\.cortar\(""").findAll(it).count() })
+    }
+
+    @Test fun `z9b los dos sabores pintan por donde entro la tarjeta y su corte limpio acepta un No se cobro con causa`() {
+        for ((donde, texto) in pantallas) {
+            val cobrado = llamadas(texto, "pintarCobroAprobado").single { "aprobadoDelMotor = datos" in it }
+            assertTrue("$donde: $cobrado", "entryMode = datos.tarjeta.entryMode," in cobrado)
+            val corteLimpio = texto.substringAfter("if (corte != null &&").substringBefore("== ResultadoDelCorte.CORTADO")
+            assertTrue("$donde: $corteLimpio", "final is FinalDelMotor.NoSeCobroPor" in corteLimpio)
+        }
     }
 }

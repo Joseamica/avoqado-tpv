@@ -11,8 +11,9 @@ import org.junit.Test
 
 /**
  * hz:2de177a6:D3: lo que contesta el BANCO (`51` sin fondos, `05`, `54`…) es un rechazo al momento y sin reverso, con el sobre que
- * manda Blumon de verdad. Medido en el sandbox el 22-dic con tarjetas de prueba publicadas: siete códigos, siempre las mismas 19
- * rutas (`docs/audit/2026-12-21-rechazos-del-banco/`). Son las del tope de producción más `error.reference`, la referencia de Blumon.
+ * manda Blumon de verdad. Medido el 22-dic (`docs/audit/2026-12-21-rechazos-del-banco/`): en el sandbox, siete códigos con tarjetas de
+ * prueba publicadas y siempre las mismas 19 rutas (las del tope más `error.reference`, la referencia de Blumon); en producción, un `57`
+ * con una tarjeta real en la PAX: las mismas más `error.emvResponseCode`, el código del banco en hexadecimal.
  */
 class RechazoDelBancoTest {
 
@@ -22,11 +23,18 @@ class RechazoDelBancoTest {
     private val enProduccion = Esperado(intento, 200, pan)
     private val enSandbox = Esperado(intento, 200, pan, Ambiente.SANDBOX)
 
-    /** Los nombres y las formas son los medidos; los valores son inventados. */
-    private fun sobre(codigo: String, simulacion: Boolean = false, http: Int = 200, leyenda: String = catalogo.leyenda(codigo).orEmpty()) =
+    /** Los nombres y las formas son los medidos; los valores son inventados. [emv] va crudo, como en el JSON; `null` = no viene. */
+    private fun sobre(
+        codigo: String,
+        simulacion: Boolean = false,
+        http: Int = 200,
+        leyenda: String = catalogo.leyenda(codigo).orEmpty(),
+        emv: String? = if (simulacion) null else codigo.toByteArray().joinToString("", "\"", "\"") { "%02X".format(it) },
+    ) =
         """{"status":false,"requestId":"a1234567-1a23-1a23-1a23-12a1a1a12a12","id":"12345678","date":"2026-12-22","time":"00:05:56",""" +
             """"error":{"httpStatusCode":$http,"code":"$codigo","description":"$leyenda","membership":"1234567",""" +
             """"binInformation":{"bin":"555555","bank":"BANCO DE PRUEBAS","product":"PRODUCTO PRUEBA","type":"DEBITO","brand":"MARCA"},""" +
+            emv?.let { """"emvResponseCode":$it,""" }.orEmpty() +
             """"batch":"${intento.valor}","reference":"612345678901","simulation":$simulacion}}"""
 
     private fun venta(cuerpo: String, e: Esperado = enProduccion, http: Int = 200) = Clasificador.venta(Respuesta.Http(http, cuerpo, true), e, catalogo)
@@ -47,6 +55,19 @@ class RechazoDelBancoTest {
         for (codigo in listOf("01", "03", "04", "05", "12", "13", "14", "15", "41", "43", "51", "54", "55", "57", "58", "61", "62", "65", "75", "N0", "56", "1A")) {
             assertEquals(codigo, rechazada(codigo), venta(sobre(codigo)))
         }
+    }
+
+    @Test fun `en produccion el codigo EMV es el del mismo no, en hexadecimal`() {
+        // `57` con 409 por dentro: lo medido en la PAX. Blumon (27-nov): «en un rechazo es el responseCode en ASCII hex (96 = 3936)».
+        for ((codigo, emv) in listOf("57" to "3537", "05" to "3035", "1A" to "3141", "N0" to "4E30", "N0" to "4e30")) {
+            assertEquals("$codigo $emv", rechazada(codigo), venta(sobre(codigo, http = 409, emv = "\"$emv\"")))
+        }
+        nuncaRechazada("producción sin el código EMV", sobre("57", emv = null))
+        // `3030` es aprobada, `3638` es «no sé» (68) y `3531` es otro no; lo demás es el mismo con otra forma.
+        for (otro in listOf("\"3030\"", "\"3638\"", "\"3531\"", "\"57\"", "\"3537 \"", "\"35373537\"", "\"\"", "3537", "null", "{}")) {
+            nuncaRechazada("57 con el código EMV $otro", sobre("57", emv = otro))
+        }
+        nuncaRechazada("el sandbox no lo manda", sobre("57", simulacion = true, emv = "\"3537\""), enSandbox)
     }
 
     @Test fun `el http de adentro puede ser 200 o uno de negocio`() {

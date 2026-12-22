@@ -1,5 +1,6 @@
 package com.avoqado.cobropropio.blumon
 
+import com.avoqado.cobropropio.cripto.aHex
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.privacidad.Enmascarar
@@ -440,10 +441,12 @@ internal object Clasificador {
     /**
      * Una «Rechazada» no manda reverso, así que sólo lo es con el sobre EXACTO que manda Blumon (founder «c», 14-dic): HTTP 200 y esta
      * tabla, ni una ruta de más, ni una de menos, ni un valor con otra forma. `batch` es el eco de ESTE intento y el motivo es el de SU
-     * código. Cualquier otra cosa: duda, con su reverso. Son dos formas, y sólo se distinguen en tres datos:
-     * - el tope lo pone Blumon: 400 por dentro (medido en producción el 21-dic, `docs/audit/2026-12-14-tope-de-blumon/`);
+     * código. Cualquier otra cosa: duda, con su reverso. Medido en `docs/audit/2026-12-14-tope-de-blumon/` (21-dic) y en
+     * `docs/audit/2026-12-21-rechazos-del-banco/` (22-dic):
+     * - el tope lo pone Blumon: 400 por dentro;
      * - lo demás lo contesta el banco: trae además `error.reference`, la referencia de Blumon (12 dígitos), y por dentro 200 o un 4xx de
-     *   negocio (medido en el sandbox el 22-dic, donde todo dice `simulation: true`; `docs/audit/2026-12-21-rechazos-del-banco/`).
+     *   negocio. En producción trae también `error.emvResponseCode`, el código del banco en hexadecimal (`57` ⇒ `3537`), que tiene que ser
+     *   el de [codigo]; en el sandbox no viene y todo dice `simulation: true`.
      * Los nombres son los del SDK de Blumon para un cobro fallido (`MomentumFailureDTO`, `BinInformationDTO`).
      */
     private fun rechazoMedido(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): String? {
@@ -456,7 +459,7 @@ internal object Clasificador {
         val no: (Escalar) -> Boolean = { it is Escalar.Booleano && !it.v }
         val objeto: (Escalar) -> Boolean = { it == Escalar.Compuesto }
         val httpDeAdentro = if (delBanco) NEGOCIO_4XX + 200 else setOf(400)
-        val simulado = delBanco && e.ambiente == Ambiente.SANDBOX
+        val enSandbox = e.ambiente == Ambiente.SANDBOX
         // El banco y su producto son descriptivos: un texto con letras, que no sea la palabra de un éxito ni un código de Blumon.
         val nombre = texto { v ->
             v.any(Char::isLetter) && v.trim().uppercase().let { it !in setOf("APROBADA", "REVERSADA", "CANCELADA") && !catalogo.contiene(it) }
@@ -479,8 +482,10 @@ internal object Clasificador {
             listOf("error", "binInformation", "type") to nombre,
             listOf("error", "binInformation", "brand") to nombre,
             listOf("error", "batch") to igual(e.reference.valor),
-            listOf("error", "simulation") to { it is Escalar.Booleano && it.v == simulado },
-        ) + if (delBanco) mapOf(listOf("error", "reference") to forma("[0-9]{12}")) else emptyMap()
+            listOf("error", "simulation") to { it is Escalar.Booleano && it.v == (delBanco && enSandbox) },
+        ).toMutableMap()
+        if (delBanco) tabla[listOf("error", "reference")] = forma("[0-9]{12}")
+        if (delBanco && !enSandbox) tabla[listOf("error", "emvResponseCode")] = texto { it.equals(codigo.toByteArray().aHex(), ignoreCase = true) }
         return codigo.takeIf { http.apariciones()?.esExactamente(tabla) == true }
     }
 

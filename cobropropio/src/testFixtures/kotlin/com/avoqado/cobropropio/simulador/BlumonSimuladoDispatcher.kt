@@ -289,8 +289,9 @@ public class BlumonSimuladoDispatcher(
         }
 
     /**
-     * hz:2de177a6:D3: lo que contesta el banco a una VENTA, como lo manda Blumon (medido en el sandbox el 22-dic, 19 rutas): el motivo
-     * del catálogo, los datos de la tarjeta, nuestro folio en `batch` y la referencia de Blumon. El nombre del banco es texto libre.
+     * hz:2de177a6:D3: lo que contesta el banco a una VENTA, como lo manda Blumon en producción (medido el 22-dic, 20 rutas): el motivo
+     * del catálogo, los datos de la tarjeta, el código del banco también en hexadecimal, nuestro folio en `batch` y la referencia de
+     * Blumon. El nombre del banco es texto libre.
      */
     private fun rechazo(ref: String, codigo: String, http: Int = 200) = JsonObject().apply {
         addProperty("status", false)
@@ -310,6 +311,7 @@ public class BlumonSimuladoDispatcher(
                 addProperty("type", "CREDITO")
                 addProperty("brand", "VISA")
             })
+            addProperty("emvResponseCode", codigo.toByteArray().aHex())
             addProperty("batch", ref)
             addProperty("reference", "612345678901")
             addProperty("simulation", false)

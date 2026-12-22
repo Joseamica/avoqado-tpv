@@ -34,7 +34,7 @@ internal class Alteraciones(private val medido: String) {
     }
 
     fun agregando(): List<Pair<String, String>> {
-        val claves = listOf("otra", "dataResponse", "authorization", "codeResponse", "responseCode", "reference", "amount", "batch", "id", "Status")
+        val claves = listOf("otra", "dataResponse", "authorization", "codeResponse", "responseCode", "reference", "amount", "batch", "id", "Status", "emvResponseCode")
         return objetos.flatMap { ruta ->
             claves.filterNot { copia().bajar(ruta).has(it) }.flatMap { k ->
                 ajenos.map { ajeno -> "${ruta + k} de más = $ajeno" to alterado(ruta) { it.add(k, ajeno) } }

@@ -101,10 +101,9 @@ class ClienteDePagosTest {
             })
         }
 
-        val tope = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (servidor.requestCount < 10 && System.nanoTime() < tope) Thread.sleep(10)
-        val salieron = servidor.requestCount
+        val enCamino = deVerdad.dispatcher.runningCallsCount()
+        val haciendoFila = deVerdad.dispatcher.queuedCallsCount()
         deVerdad.dispatcher.cancelAll()
-        assertThat(salieron).isEqualTo(10)
+        assertThat(enCamino to haciendoFila).isEqualTo(10 to 0) // con el tope de OkHttp serían 5 y 5
     }
 }

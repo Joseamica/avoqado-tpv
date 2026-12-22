@@ -51,6 +51,17 @@
     <!-- PAX-specific permission required by ISys.installApp() when permission checking is enabled -->
     <uses-permission android:name="com.pax.permission.UPDATE_APP" />
 
+    <!-- hz:a5bfc2b4:D1 · A la hora de una salida la terminal despierta sola para sacar su comanda (Despertador.kt) -->
+    <!-- La alarma a la hora exacta, hasta Android 12L -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <!-- La alarma a la hora exacta, desde Android 13: no se le pregunta a nadie. Google Play la limita a alarmas y calendarios; esta app
+         no se publica ahí -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Quedarse despierta dos minutos, lo que tarda en llegar el pedido y salir el papel -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Prender la pantalla apagada: Android 14 pide declararlo -->
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
+
     <application
         android:name=".AvoqadoTPVApplication"
         android:allowBackup="false"
@@ -109,6 +120,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- hz:a5bfc2b4:D1 · Suena la alarma de la próxima salida. Sólo la pone esta app -->
+        <receiver
+            android:name=".features.onlineorders.data.ReceptorDelDespertador"
+            android:exported="false" />
 
         <!-- AngelPay SDK 1.0.23 trae un administrador de aparato para su modo kiosko (setKioskMode). No usamos el kiosko
              del SDK (el de la TPV es legacy desde el 2-nov), así que se quita: la TPV no puede quedar como administrador

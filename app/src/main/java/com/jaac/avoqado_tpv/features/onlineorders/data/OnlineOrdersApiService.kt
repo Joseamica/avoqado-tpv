@@ -124,6 +124,8 @@ data class ToPayDto(
     @SerializedName("comandasPorImprimir") val comandasPorImprimir: List<ComandaPorImprimirDto?>? = null,
     // «Se prepara al llegar», opcional: un SERVIDOR viejo no lo manda.
     @SerializedName("alLlegar") val alLlegar: List<GuardadoDto?>? = null,
+    // hz:a5bfc2b4:D1, opcional y crudo: a qué hora sale lo más próximo que espera; una que no se entiende queda como si no viniera.
+    @SerializedName("proximaSalida") val proximaSalida: JsonElement? = null,
 )
 
 /** Todo opcional y el dinero crudo: un guardado raro se descarta (no tumba la lista). `desenlace` llega como texto para que uno nuevo no rompa Gson. */

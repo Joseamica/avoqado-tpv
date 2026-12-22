@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ConteoDeFolios
@@ -844,8 +845,8 @@ class FoliosRepositoryTest {
 
     private fun folioJson(extra: String) = """{"orderId":"cord1","orderNumber":"W7K3P","status":"ACCEPTED","total":84,"remaining":0,"items":[]$extra}"""
 
-    private fun listaJson(porPagar: String = "", porEntregar: String = "") = json(
-        """{"success":true,"data":{"showTile":true,"counts":{"toPay":1,"toDeliver":1},"toPay":[$porPagar],"toDeliver":[$porEntregar]}}""",
+    private fun listaJson(porPagar: String = "", porEntregar: String = "", extra: String = "") = json(
+        """{"success":true,"data":{"showTile":true,"counts":{"toPay":1,"toDeliver":1},"toPay":[$porPagar],"toDeliver":[$porEntregar]$extra}}""",
     )
 
     @Test
@@ -948,6 +949,21 @@ class FoliosRepositoryTest {
         // Con la hora ilegible sigue siendo «en espera», sin decir cuándo.
         assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.EnEspera("o1", "W4K7", null))
         assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+    }
+
+    /** Con ella esta terminal despierta a su hora: ausente o ilegible es «nada espera», y la lista se lee igual. */
+    @Test
+    fun `lee a que hora sale lo mas proximo que espera y una que no se entiende no tumba la lista`() = runTest {
+        val raras = listOf("null", "\"\"", "\"pronto\"", "1766587500000", "true", "{}", "[\"2026-12-24T14:45:00.000Z\"]")
+        val casos = listOf(""","proximaSalida":"2026-12-24T14:45:00.000Z"""" to sale, "" to null) + raras.map { ""","proximaSalida":$it""" to null }
+        for ((campo, esperada) in casos) {
+            server.enqueue(listaJson(porPagar = folioJson(""), extra = campo))
+
+            val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+            assertWithMessage(campo).that(lista.proximaSalida).isEqualTo(esperada)
+            assertThat(lista.porPagar).hasSize(1)
+        }
     }
 
     /** Parte A: sin esa cabecera la tienda no le ofrece a nadie un pedido para la salida; se manda hasta la parte B. */

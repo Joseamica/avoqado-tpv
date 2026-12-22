@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
@@ -98,8 +99,10 @@ class VigiaDeFoliosTest {
         serverTime: Instant? = null,
         tarjetas: List<TarjetaPorAbrir> = emptyList(),
         comandas: List<ComandaPorImprimir> = emptyList(),
+        proximaSalida: Instant? = null,
     ) = PaginaDeFolios(
         serverTime, showTile, poll, ConteoDeFolios(porPagar.size, porEntregar.size), porPagar, porEntregar, siguientes, tarjetas, comandas,
+        proximaSalida = proximaSalida,
     )
 
     private val cabeceras = mutableListOf<Boolean>()
@@ -111,6 +114,9 @@ class VigiaDeFoliosTest {
     private val rutas = mutableListOf<String?>()
     private val anunciaPorDefecto: (String?) -> Boolean = { ruta -> rutas += ruta; primerPlano }
     private var timbres = 0
+    /** hz:a5bfc2b4:D1: lo que el vigía le pidió a la alarma, en orden: los milisegundos que faltan o null (quitarla). */
+    private val alarmas = mutableListOf<Long?>()
+    private var ponerAlarma: (Long?) -> Unit = { alarmas += it }
     /** «Pedir sin caja prendida»: la marca `recuadroPorPagarVisto` del negocio en `SecureStorage`, y lo que el vigía escribió. */
     private var recuadroVisto = false
     private val marcas = mutableListOf<Boolean>()
@@ -141,6 +147,11 @@ class VigiaDeFoliosTest {
         }
     }
 
+    private fun nuevoVigia(anuncia: (String?) -> Boolean = anunciaPorDefecto) = VigiaDeFolios(
+        folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
+        ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
+    )
+
     /** El vigía con el scope de la prueba; se cancela al final (memoria de la TPV, líneas 33-34). */
     private suspend fun kotlinx.coroutines.test.TestScope.conVigia(
         anuncia: (String?) -> Boolean = anunciaPorDefecto,
@@ -149,9 +160,7 @@ class VigiaDeFoliosTest {
         preparar()
         val job = SupervisorJob()
         val scope = CoroutineScope(coroutineContext + UnconfinedTestDispatcher(testScheduler) + job)
-        val vigia = VigiaDeFolios(
-            folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, anuncia, ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
-        )
+        val vigia = nuevoVigia(anuncia)
         try {
             vigia.iniciar(scope)
             bloque(vigia)
@@ -1060,9 +1069,7 @@ class VigiaDeFoliosTest {
         }
         coEvery { folios.confirmarImpresion("v1", any()) } returns Result.success(true)
         respuesta = { Result.success(pagina(porPagar = emptyList(), comandas = listOf(ComandaPorImprimir("x", "Wx")))) }
-        val vigia = VigiaDeFolios(
-            folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, anunciaPorDefecto, ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
-        )
+        val vigia = nuevoVigia()
         // 1) La actividad se va justo cuando la vuelta ya leyó el pedido: su alcance se cancela ahí mismo.
         val primero = SupervisorJob()
         coEvery { folios.leerPedido("v1", "x") } answers {
@@ -1530,6 +1537,119 @@ class VigiaDeFoliosTest {
 
             assertThat(papeles).containsExactly("la otra caja")
         }
+    }
+
+    // endregion
+
+    // region — hz:a5bfc2b4:D1: a la hora de la próxima salida la terminal despierta sola (con la pantalla apagada el vigía no corre)
+
+    /** Las 8:45 del SERVIDOR: a esa hora se prepara lo que espera. */
+    private val ocho45 = Instant.parse("2026-12-24T14:45:00Z")
+
+    /** Una lectura con algo esperando su salida; según el SERVIDOR faltan [faltanMs] para las 8:45. */
+    private fun esperando(faltanMs: Long, sale: Instant? = ocho45, comandas: List<ComandaPorImprimir> = emptyList()) =
+        Result.success(pagina(porPagar = emptyList(), serverTime = ocho45.minusMillis(faltanMs), comandas = comandas, proximaSalida = sale))
+
+    @Test
+    fun laAlarmaSigueALaProximaSalida() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 2_700_000) }
+        conVigia {
+            assertThat(alarmas).containsExactly(2_700_000L)
+
+            respuesta = { esperando(faltanMs = 2_670_000) }
+            advanceTimeBy(30_001)
+            assertThat(alarmas.last()).isEqualTo(2_670_000L)
+
+            // Pagan otro, de una clase que termina antes: ahora la próxima es a las 8:15.
+            respuesta = { esperando(faltanMs = 2_640_000, sale = ocho45.minusSeconds(1_800)) }
+            advanceTimeBy(30_000)
+            assertThat(alarmas.last()).isEqualTo(840_000L)
+        }
+    }
+
+    @Test
+    fun sinNadaQueSacarAquiNoQuedaAlarma() = runTest {
+        conVigia { vigia ->
+            fun trasUnaPuesta(caso: String, cambia: () -> Unit) {
+                sesion = true
+                conImpresora()
+                respuesta = { esperando(faltanMs = 900_000) }
+                vigia.sondearYa()
+                assertWithMessage("antes de: $caso").that(alarmas.last()).isEqualTo(900_000L)
+                cambia()
+                vigia.sondearYa()
+                assertWithMessage(caso).that(alarmas.last()).isNull()
+            }
+            trasUnaPuesta("nada espera") { respuesta = { esperando(faltanMs = 900_000, sale = null) } }
+            // Sonaría en cada vuelta y la pantalla nunca se apagaría.
+            trasUnaPuesta("su hora ya pasó y el SERVIDOR todavía no lo suelta") { respuesta = { esperando(faltanMs = -1) } }
+            trasUnaPuesta("es justo su hora") { respuesta = { esperando(faltanMs = 0) } }
+            trasUnaPuesta("esta terminal no tiene impresora") { every { impresora.isPrinterAvailable() } returns false }
+            trasUnaPuesta("sin sesión") { sesion = false }
+        }
+    }
+
+    @Test
+    fun conSuRelojVeinteMinutosAdelantadoSuenaALaHoraDelServidor() = runTest {
+        conImpresora()
+        hora = ocho45.toEpochMilli() + 5 * 60_000 // aquí son las 8:50; en el SERVIDOR, las 8:30
+        respuesta = { esperando(faltanMs = 15 * 60_000) }
+        conVigia { assertThat(alarmas).containsExactly(15 * 60_000L) }
+    }
+
+    @Test
+    fun sinLaHoraDelServidorCuentaConLaDeLaTerminal() = runTest {
+        conImpresora()
+        hora = ocho45.toEpochMilli() - 60_000
+        respuesta = { Result.success(pagina(porPagar = emptyList(), serverTime = null, proximaSalida = ocho45)) }
+        conVigia { assertThat(alarmas).containsExactly(60_000L) }
+    }
+
+    @Test
+    fun conUnaLecturaFallidaSeQuedaLaAlarmaQueEstaba() = runTest {
+        conImpresora()
+        respuesta = { esperando(faltanMs = 900_000) }
+        conVigia { vigia ->
+            for (error in listOf(IOException("sin red"), BackendHttpException(503, "caído"), BackendHttpException(403, "sin permiso"))) {
+                respuesta = { Result.failure(error) }
+                vigia.sondearYa()
+            }
+            assertThat(cabeceras).hasSize(4)
+            assertThat(alarmas).containsExactly(900_000L)
+        }
+    }
+
+    @Test
+    fun siLaAlarmaTruenaLaVueltaTerminaIgualYElPapelSale() = runTest {
+        conImpresora()
+        ponerAlarma = { alarmas += it; error("el sistema no quiso") }
+        respuesta = { esperando(faltanMs = 900_000, comandas = listOf(ComandaPorImprimir("x", "Wx"))) }
+        coEvery { folios.leerPedido("v1", "x") } returns Result.success(cobrado("x"))
+        coEvery { folios.reclamarImpresion("v1", "x") } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "x") } returns Result.success(true)
+        conVigia { vigia ->
+            assertThat(alarmas).containsExactly(900_000L)
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            sesion = false
+            vigia.sondearYa()
+            assertThat(alarmas).containsExactly(900_000L, null).inOrder()
+            assertThat(vigia.estado.value.showTile).isFalse()
+            advanceTimeBy(10_001) // sin sesión vuelve a mirar cada 10 s
+            assertThat(alarmas).hasSize(3)
+        }
+    }
+
+    @Test
+    fun corriendoSoloMientrasViveLaActividad() = runTest {
+        assertThat(nuevoVigia().corriendo).isFalse() // el proceso revivió sin la app: nadie lo arrancó
+        lateinit var elDeLaApp: VigiaDeFolios
+        conVigia { vigia ->
+            elDeLaApp = vigia
+            assertThat(vigia.corriendo).isTrue()
+        }
+        assertThat(elDeLaApp.corriendo).isFalse() // la actividad se fue
     }
 
     // endregion

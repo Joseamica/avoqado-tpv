@@ -62,6 +62,9 @@ import javax.inject.Singleton
  * «Registra tu entrada…», [EstadoDeFolios.sinTurno], [EstadoDeFolios.sinEntrada]). Ruling 69: lo que ESTA caja abrió y cuya comanda no
  * sale aquí (sin impresora o el papel falló) se avisa hasta que salga en otra o la cajera lo descarte ([EstadoDeFolios.comandasSinSalir]).
  *
+ * **hz:a5bfc2b4:D1 · la hora de la salida.** Con la pantalla apagada el sistema duerme este bucle y una vuelta tarda minutos. Mientras
+ * algo pagado espere su salida, cada lectura buena deja puesta una alarma a esa hora en la terminal que imprime ([programarAlarma]).
+ *
  * Constructor primario `internal` (con reloj) para las pruebas; el que usa Hilt es el secundario (Dagger rechaza los defaults).
  */
 @Singleton
@@ -74,6 +77,8 @@ class VigiaDeFolios internal constructor(
     private val reloj: () -> Long,
     /** D661: el timbre de los pagados en línea ([Timbre.sonar]). */
     private val timbre: () -> Unit,
+    /** hz:a5bfc2b4:D1: pone la alarma para dentro de esos milisegundos, en lugar de la que hubiera; null la quita ([Despertador.poner]). */
+    private val ponerAlarma: (Long?) -> Unit,
     /**
      * D661 (Ruling 45 · 68): ¿la caja puede anunciarse como «puedo avisar»? Recibe la pantalla que la cajera tiene enfrente
      * ([rutaALaVista]); sólo con la app al frente y el aviso a la vista.
@@ -90,12 +95,13 @@ class VigiaDeFolios internal constructor(
         ajustes: TpvSettingsRepository,
         storage: SecureStorage,
         timbre: Timbre,
+        despertador: Despertador,
         comanda: ComandaDeApoyo,
         cobro: PaymentStateProvider,
         bloqueo: LockScreenManager,
         mantenimiento: MaintenanceManager,
     ) : this(
-        folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar,
+        folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar, despertador::poner,
         cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda,
     )
 
@@ -124,9 +130,12 @@ class VigiaDeFolios internal constructor(
     /** Última respuesta de la checada por persona, para el instante sin red (ahí el latido no se puede mandar de todos modos). */
     private var ultimaEntrada: Pair<String, Boolean>? = null
 
+    /** ¿El bucle está vivo? No lo está antes de [iniciar] ni cuando la actividad ya se fue. */
+    val corriendo: Boolean get() = trabajo?.isActive == true
+
     /** Arranca el bucle en [scope] (el de la actividad). Idempotente: si ya corre, no hace nada. */
     fun iniciar(scope: CoroutineScope) {
-        if (trabajo?.isActive == true) return
+        if (corriendo) return
         alcance = scope
         trabajo = scope.launch {
             // R79 #6: las páginas extra se releen en su propio bucle, así la vuelta de la página 1 (el latido) nunca espera a una
@@ -404,6 +413,7 @@ class VigiaDeFolios internal constructor(
             ultimaEntrada = null
             olvidarListas()
             if (_estado.value != EstadoDeFolios()) _estado.value = EstadoDeFolios()
+            programarAlarma(null)
             return@withLock ESPERA_SIN_SESION_MS
         }
         if (negocioActual != venueId) {
@@ -441,8 +451,21 @@ class VigiaDeFolios internal constructor(
             pagina.aEstado(ahora, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
         )
         if (extras.values.any { it.isNotEmpty() }) releer.trySend(Unit)
+        programarAlarma(pagina)
         imprimirComandas(venueId, pagina)
         segundosDeEspera(pagina) * 1000L
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: deja la alarma a la hora de la próxima salida de [pagina] (null = sin sesión), a lo que falta según el SERVIDOR: el
+     * reloj de la terminal puede estar corrido. Sin nada esperando o sin impresora aquí, la quita. Y también con la hora ya pasada (el
+     * SERVIDOR todavía no lo suelta): sonaría en cada vuelta y la pantalla nunca se apagaría. Si truena, la vuelta sigue.
+     */
+    private fun programarAlarma(pagina: PaginaDeFolios?) = try {
+        val faltan = pagina?.proximaSalida?.let { it.toEpochMilli() - (pagina.horaDelServidor?.toEpochMilli() ?: reloj()) }
+        ponerAlarma(faltan?.takeIf { it > 0 && comanda.puedeImprimir() })
+    } catch (e: Exception) {
+        Timber.w(e, "⏰ [Folios] No se pudo programar la hora de la próxima salida")
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

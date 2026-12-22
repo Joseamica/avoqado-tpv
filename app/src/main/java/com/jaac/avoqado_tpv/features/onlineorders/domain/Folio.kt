@@ -241,6 +241,8 @@ data class PaginaDeFolios(
     /** «Se prepara al llegar»: los guardados de esta página (vivos, vencidos y cancelados recientes) y el cursor de la siguiente. */
     val alLlegar: List<Guardado> = emptyList(),
     val siguienteAlLlegar: String? = null,
+    /** hz:a5bfc2b4:D1: la hora más próxima de lo ya pagado que espera su salida en este negocio; null = nada espera. */
+    val proximaSalida: Instant? = null,
 )
 
 /**

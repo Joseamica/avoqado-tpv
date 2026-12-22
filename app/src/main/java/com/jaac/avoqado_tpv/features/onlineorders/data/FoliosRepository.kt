@@ -240,6 +240,7 @@ private fun ToPayEnvelope?.aPagina(): PaginaDeFolios {
         },
         alLlegar = d.alLlegar.orEmpty().mapNotNull { it?.aGuardado() },
         siguienteAlLlegar = d.nextCursors?.alLlegar?.takeIf { it.isNotBlank() },
+        proximaSalida = d.proximaSalida.aTexto().aInstante(),
         tarjetasPorAbrir = d.tarjetasPorAbrir.orEmpty().mapNotNull { it?.aTarjeta() },
         comandasPorImprimir = d.comandasPorImprimir.orEmpty().mapNotNull { c ->
             c?.orderId?.takeIf { it.isNotBlank() }?.let { ComandaPorImprimir(it, c.orderNumber.orEmpty()) }

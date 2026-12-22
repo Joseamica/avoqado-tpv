@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.Guardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.hayAlLlegar
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.TextosPorPagar
@@ -24,6 +25,7 @@ import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.math.BigDecimal
+import java.time.Instant
 
 /** El repositorio REAL (Retrofit + Gson) contra un servidor de mentiras: lo que se prueba es el JSON de verdad. */
 class FoliosRepositoryTest {
@@ -831,6 +833,127 @@ class FoliosRepositoryTest {
         assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.Entregar("o1", "W4K7", enCero = false))
         assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.YaEntregado)
         assertThat(repo.yaLlego("v1", "g1", autorizacion = "tok")).isEqualTo(ResultadoYaLlego.SeCancelo)
+    }
+
+    // endregion
+
+    // region hz:a5bfc2b4:D1 — un pedido para cuando termine la clase (se paga al llegar y el SERVIDOR lo suelta a su hora)
+
+    private val hora = Instant.parse("2026-12-24T15:00:00Z")
+    private val sale = Instant.parse("2026-12-24T14:45:00Z")
+
+    private fun folioJson(extra: String) = """{"orderId":"cord1","orderNumber":"W7K3P","status":"ACCEPTED","total":84,"remaining":0,"items":[]$extra}"""
+
+    private fun listaJson(porPagar: String = "", porEntregar: String = "") = json(
+        """{"success":true,"data":{"showTile":true,"counts":{"toPay":1,"toDeliver":1},"toPay":[$porPagar],"toDeliver":[$porEntregar]}}""",
+    )
+
+    @Test
+    fun `la salida se lee en Por pagar, en Por entregar, en un guardado y por su propio camino`() = runTest {
+        val deSalida = ""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga"}"""
+        val espera = ""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","sale":"2026-12-24T14:45:00.000Z"}"""
+        val guardado = guardadoBueno.dropLast(1) + ""","salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga"}}"""
+        server.enqueue(listaJson(porPagar = folioJson(deSalida), porEntregar = folioJson(deSalida)))
+        server.enqueue(json(cuerpoConGuardados("[$guardado]")))
+        server.enqueue(json("""{"success":true,"data":${folioJson(espera)}}"""))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+        for (f in lista.porPagar + lista.porEntregar) {
+            assertThat(f.esDeSalida).isTrue()
+            assertThat(f.salida).isEqualTo(Salida(hora, "Yoga"))
+        }
+        assertThat(repo.listar("v1", puedeCobrar = true).getOrThrow().alLlegar.single().salida).isEqualTo(Salida(hora, "Yoga"))
+        // Sólo el que espera, ya pagado, trae a qué hora se prepara solo.
+        assertThat(repo.leerPedido("v1", "cord1").getOrThrow().salida).isEqualTo(Salida(hora, "Yoga", sale))
+    }
+
+    @Test
+    fun `con la clase cancelada llega esDeSalida sin salida y sigue siendo de salida`() = runTest {
+        server.enqueue(listaJson(porPagar = folioJson(""","esDeSalida":true""")))
+
+        val f = repo.listar("v1", puedeCobrar = true).getOrThrow().porPagar.single()
+
+        assertThat(f.esDeSalida).isTrue()
+        assertThat(f.salida).isNull()
+    }
+
+    @Test
+    fun `un folio y un guardado sin salida quedan como hoy`() = runTest {
+        server.enqueue(json(respuesta))
+        server.enqueue(json(cuerpoConGuardados("[$guardadoBueno]")))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        assertThat((lista.porPagar + lista.porEntregar).map { it.esDeSalida }.distinct()).containsExactly(false)
+        assertThat((lista.porPagar + lista.porEntregar).mapNotNull { it.salida }).isEmpty()
+        assertThat(repo.listar("v1", puedeCobrar = true).getOrThrow().alLlegar.single().salida).isNull()
+    }
+
+    /** Regla 4: una hora ilegible, o una salida con otra forma, se queda como sin salida; el renglón no se esconde ni truena la lista. */
+    @Test
+    fun `una salida que no se entiende se queda como sin salida y el renglon sigue`() = runTest {
+        val raras = listOf(
+            """{"hora":"mañana a las 9","clase":"Yoga"}""", """{"clase":"Yoga"}""", """{"hora":null}""", """{"hora":{"x":1}}""",
+            """{"hora":["2026-12-24T15:00:00.000Z"]}""", """"2026-12-24T15:00:00.000Z"""", "[]", "7", "true", "null",
+        )
+        val folios = raras.mapIndexed { i, s -> """{"orderId":"c$i","orderNumber":"W$i","total":1,"remaining":1,"items":[],"esDeSalida":true,"salida":$s}""" }
+        val guardados = raras.mapIndexed { i, s -> """{"guardadoId":"g$i","folio":"G$i","total":1,"lines":[],"salida":$s}""" }
+        server.enqueue(listaJson(porPagar = folios.joinToString()))
+        server.enqueue(json(cuerpoConGuardados(guardados.toString())))
+
+        val porPagar = repo.listar("v1", puedeCobrar = true).getOrThrow().porPagar
+        val alLlegar = repo.listar("v1", puedeCobrar = true).getOrThrow().alLlegar
+
+        assertThat(porPagar).hasSize(raras.size)
+        assertThat(alLlegar).hasSize(raras.size)
+        assertThat(porPagar.mapNotNull { it.salida }).isEmpty()
+        assertThat(alLlegar.mapNotNull { it.salida }).isEmpty()
+    }
+
+    @Test
+    fun `una clase en blanco o un sale ilegible no tiran la hora de la salida`() = runTest {
+        server.enqueue(json("""{"success":true,"data":${folioJson(""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"  ","sale":"luego"}""")}}"""))
+        server.enqueue(json("""{"success":true,"data":${folioJson(""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":null,"sale":5}""")}}"""))
+
+        repeat(2) { assertThat(repo.leerPedido("v1", "cord1").getOrThrow().salida).isEqualTo(Salida(hora, null, null)) }
+    }
+
+    @Test
+    fun `Ya llego que queda esperando su salida no manda a cobrar ni a entregar`() = runTest {
+        val salida = """"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","sale":"2026-12-24T14:45:00.000Z"}"""
+        val cuenta = """"orderId":"o1","folio":"W4K7","pagado":true,"estadoFolio":"EN_ESPERA""""
+        server.enqueue(yaLlegoJson("""{"outcome":"YA_LLEGO",$cuenta,$salida}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"OK",$cuenta,$salida,"aplicadoAqui":true}"""))
+        // Un OK sin `aplicadoAqui` tampoco es «no hay nada por cobrar: entrégalo» si el SERVIDOR dice que espera.
+        server.enqueue(yaLlegoJson("""{"outcome":"OK",$cuenta,$salida}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"YA_LLEGO",$cuenta,"salida":{"hora":"pronto"}}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"YA_LLEGO","estadoFolio":"EN_ESPERA",$salida}"""))
+
+        repeat(3) {
+            assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.EnEspera("o1", "W4K7", Salida(hora, "Yoga", sale)))
+        }
+        // Con la hora ilegible sigue siendo «en espera», sin decir cuándo.
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.EnEspera("o1", "W4K7", null))
+        assertThat(repo.yaLlego("v1", "g1")).isEqualTo(ResultadoYaLlego.Desconocido)
+    }
+
+    /** Parte A: sin esa cabecera la tienda no le ofrece a nadie un pedido para la salida; se manda hasta la parte B. */
+    @Test
+    fun `ninguna lectura dice todavia que esta caja entiende los pedidos de salida`() = runTest {
+        repeat(4) { server.enqueue(json(respuesta)) }
+        server.enqueue(json("""{"success":true,"data":${folioJson("")}}"""))
+        server.enqueue(yaLlegoJson("""{"outcome":"VENCIDO"}"""))
+        server.enqueue(json("""{"success":true,"data":{"status":"ACCEPTED"}}"""))
+
+        repo.listar("v1", puedeCobrar = true, avisaTarjetas = true)
+        repo.listar("v1", puedeCobrar = false)
+        repo.cargarMas("v1", SeccionDeFolios.POR_PAGAR, "c1")
+        repo.cargarMasAlLlegar("v1", "c2")
+        repo.leerPedido("v1", "cord1")
+        repo.yaLlego("v1", "g1")
+        repo.aceptar("v1", "cord1")
+
+        repeat(7) { assertThat(server.takeRequest().headers.names().filter { it.contains("salida") }).isEmpty() }
     }
 
     // endregion

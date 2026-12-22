@@ -137,6 +137,8 @@ data class GuardadoDto(
     @SerializedName("abrimos") val abrimos: String?,
     @SerializedName("createdAt") val createdAt: String?,
     @SerializedName("desenlace") val desenlace: String?,
+    // hz:a5bfc2b4:D1, opcional: `{ hora, clase }`. Llega crudo: uno raro queda como sin salida, nunca tumba la lista.
+    @SerializedName("salida") val salida: JsonElement? = null,
 )
 
 /** Gson omite los null: sin cambio de total el cuerpo es `{}`. `totalAceptado` es el texto `ahora` tal como llegó. */
@@ -165,6 +167,8 @@ data class YaLlegoDto(
     @SerializedName("aplicadoAqui") val aplicadoAqui: Boolean? = null,
     /** Codex código r1 #1: con el PIN de un gerente, si ESTA sesión puede cobrar según el SERVIDOR ahora; sin el campo, no se sabe. */
     @SerializedName("puedeCobrar") val puedeCobrar: Boolean? = null,
+    /** hz:a5bfc2b4:D1: con `estadoFolio: EN_ESPERA`, `{ hora, clase, sale }`. */
+    @SerializedName("salida") val salida: JsonElement? = null,
 )
 
 /**
@@ -228,6 +232,9 @@ data class FolioDto(
     @SerializedName("notPickedUpAt") val notPickedUpAt: String? = null,
     @SerializedName("refundRequestedAt") val refundRequestedAt: String? = null,
     @SerializedName("refundedAt") val refundedAt: String? = null,
+    // hz:a5bfc2b4:D1, opcionales: un pedido para la salida de su clase; `salida` = `{ hora, clase, sale? }`, crudo como los montos.
+    @SerializedName("esDeSalida") val esDeSalida: Boolean? = null,
+    @SerializedName("salida") val salida: JsonElement? = null,
 )
 
 data class ClienteDto(@SerializedName("id") val id: String?, @SerializedName("nombre") val nombre: String?)

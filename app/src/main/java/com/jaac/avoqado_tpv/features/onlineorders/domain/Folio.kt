@@ -43,7 +43,15 @@ data class ComandaDeFolio(
     val pagadoConSaldo: BigDecimal? = null,
     /** Parte 2 (Codex r5 F2): lo que la cuenta ya tiene pagado según el SERVIDOR (total − falta); sobrevive a que la app muera. */
     val yaPago: BigDecimal? = null,
+    /** hz:a5bfc2b4:D1: es para cuando termine una clase ([Salida]): al cobrarlo no se imprime aquí; su papel lo saca el vigía a su hora. */
+    val esDeSalida: Boolean = false,
 ) : java.io.Serializable
+
+/**
+ * hz:a5bfc2b4:D1: un pedido para cuando termine una clase: se paga al llegar y el SERVIDOR lo suelta solo a su hora. [sale] = a qué hora;
+ * sólo viene mientras espera, ya pagado.
+ */
+data class Salida(val hora: Instant, val clase: String?, val sale: Instant? = null)
 
 /** S14 (parte 2): una fila de descuento de la cuenta del folio (premio, cupón, puntos…), en pesos. */
 data class BeneficioDeFolio(val nombre: String, val monto: BigDecimal)
@@ -81,6 +89,9 @@ data class Folio(
     val beneficiosTotal: Int = 0,
     /** D661 (Ruling 36): «No lo recogió», «Devolviendo…» o «Devuelto»; null sin marca o con un SERVIDOR viejo. */
     val marca: MarcaDeCierre? = null,
+    /** hz:a5bfc2b4:D1: se paga al llegar y se prepara a la salida de su clase; con la clase cancelada llega sin [salida]. */
+    val esDeSalida: Boolean = false,
+    val salida: Salida? = null,
 ) {
     val totalCentavos: Long get() = total.centavos()
     val faltaCentavos: Long get() = falta.centavos()
@@ -164,9 +175,11 @@ data class Guardado(
     val abrimos: Instant?,
     val creadoEn: Instant?,
     val desenlace: DesenlaceDeGuardado?,
+    /** hz:a5bfc2b4:D1: para qué salida de clase lo pidió; null en uno para cuando llegue. */
+    val salida: Salida? = null,
 )
 
-/** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar] y [Entregar] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
+/** Lo que pasó al tocar «Ya llegó». Sólo [Cobrar], [Entregar] y [EnEspera] llevan cuenta: ninguna otra rama invita a cobrar una venta nueva si pudo nacer la cuenta. */
 sealed interface ResultadoYaLlego {
     /**
      * `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta ya existe y se cobra como un folio de «Por pagar». Permisos 4d-2 (Codex código
@@ -175,6 +188,8 @@ sealed interface ResultadoYaLlego {
     data class Cobrar(val orderId: String, val folio: String, val puedeCobrar: Boolean? = null) : ResultadoYaLlego
     /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
     data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
+    /** hz:a5bfc2b4:D1 · `EN_ESPERA`: ya está pagado y el SERVIDOR lo suelta solo a la hora de su salida: ni se cobra ni se entrega ahora. */
+    data class EnEspera(val orderId: String, val folio: String, val salida: Salida?) : ResultadoYaLlego
     data object YaEntregado : ResultadoYaLlego
     data object SeCancelo : ResultadoYaLlego
     data object Vencido : ResultadoYaLlego

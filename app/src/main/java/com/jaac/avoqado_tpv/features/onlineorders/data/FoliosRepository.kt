@@ -18,6 +18,7 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.MarcaDeCierre
 import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoCancelarGuardado
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ResultadoYaLlego
+import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.marcaDeCierre
@@ -280,6 +281,7 @@ private fun GuardadoDto.aGuardado(): Guardado? {
         abrimos = abrimos.aInstante(),
         creadoEn = createdAt.aInstante(),
         desenlace = resultado,
+        salida = salida.aSalida(),
     )
 }
 
@@ -295,6 +297,7 @@ private fun YaLlegoDto.aResultado(): ResultadoYaLlego {
         cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
         estadoFolio == "POR_PAGAR" -> ResultadoYaLlego.Cobrar(cuenta, numero, puedeCobrar)
         estadoFolio == "POR_ENTREGAR" -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = false)
+        estadoFolio == "EN_ESPERA" -> ResultadoYaLlego.EnEspera(cuenta, numero, salida.aSalida())
         estadoFolio == "ENTREGADO" -> ResultadoYaLlego.YaEntregado
         estadoFolio == "CANCELADO" -> ResultadoYaLlego.SeCancelo
         else -> ResultadoYaLlego.Desconocido
@@ -302,7 +305,8 @@ private fun YaLlegoDto.aResultado(): ResultadoYaLlego {
     return when (outcome) {
         "OK" -> when {
             cuenta == null || numero == null -> ResultadoYaLlego.Desconocido
-            aplicadoAqui == true -> segunSuEstado()
+            // hz:a5bfc2b4:D1: el que espera su hora viene pagado, pero no es «no hay nada por cobrar».
+            aplicadoAqui == true || estadoFolio == "EN_ESPERA" -> segunSuEstado()
             pagado == true -> ResultadoYaLlego.Entregar(cuenta, numero, enCero = true)
             else -> ResultadoYaLlego.Cobrar(cuenta, numero, puedeCobrar)
         }
@@ -375,6 +379,8 @@ private fun FolioDto.aFolio(): Folio? {
         beneficiosTotal = beneficiosTotal ?: 0,
         // Ruling 36: una fecha que no se lee cuenta como ausente (igual que el POS).
         marca = marcaDeCierre(notPickedUpAt.aInstante() != null, refundRequestedAt.aInstante() != null, refundedAt.aInstante() != null),
+        esDeSalida = esDeSalida == true,
+        salida = salida.aSalida(),
     )
 }
 
@@ -385,3 +391,10 @@ private fun JsonElement?.aPesos(): BigDecimal? =
     this?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBigDecimal.enPesos() }.getOrNull() }
 
 private fun String?.aInstante(): Instant? = this?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
+/** hz:a5bfc2b4:D1: sin una hora legible no hay salida (el renglón sigue, como uno sin ella); lo demás que no se lea se omite. */
+private fun JsonElement?.aSalida(): Salida? {
+    val s = this?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+    fun texto(llave: String) = s.get(llave)?.takeIf { it.isJsonPrimitive }?.asString
+    return texto("hora").aInstante()?.let { Salida(it, texto("clase")?.takeIf { c -> c.isNotBlank() }, texto("sale").aInstante()) }
+}

@@ -89,6 +89,19 @@ class MotorConLectorPaxTest {
         assertEquals(1, c.ventas)
     }
 
+    /** A meses, sólo por chip: la olvidada ya no se cobra por la antena, y la que entró con la ranura ya vista vacía sale una vez al banco. */
+    @Test(timeout = 60_000) fun `msi19 a meses la olvidada no cobra y la que entro despues de ver vacia la ranura si`() {
+        val olvidada = cobrar(chip = true, meses = 3) { ranura = { true } }
+        assertEquals(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.TERMINAL_OCUPADA, null), olvidada.final)
+        assertEquals(0, olvidada.ventas)
+        assertTrue("${olvidada.avisos}", olvidada.avisos.any { it is AvisoDelLector.RetiraLaAnterior })
+
+        val nueva = cobrar(chip = true, alistado = true, meses = 3) { ranura = { true } }
+        assertTrue("${nueva.final}", nueva.final is EventoDeCobro.Aprobado)
+        assertEquals(1, nueva.ventas)
+        assertEquals("${nueva.llamadas}", 1, nueva.llamadas.count { it == "chip:leerChip" })
+    }
+
     /** El lector se alistó con la ranura vacía: la tarjeta que entra después, como dice [arma], sale una vez al banco y por chip. */
     private fun seLeePorChip(arma: PaxDeMentira.(BlumonDePrueba) -> Unit) {
         val c = cobrar(chip = true, alistado = true, arma = arma)
@@ -109,7 +122,8 @@ class MotorConLectorPaxTest {
 
     /** Una venta de $25.00 con el motor y el lector de verdad; [arma] le pone el guion a la PAX, ya [alistado] el lector. */
     private fun cobrar(
-        chip: Boolean = false, alistado: Boolean = false, reloj: RelojFalso = RelojFalso(), arma: PaxDeMentira.(BlumonDePrueba) -> Unit,
+        chip: Boolean = false, alistado: Boolean = false, reloj: RelojFalso = RelojFalso(), meses: Int? = null,
+        arma: PaxDeMentira.(BlumonDePrueba) -> Unit,
     ): Corrida = runBlocking {
         val red = object : Red { override fun hayRed() = true }
         val pax = PaxDeMentira().apply {
@@ -133,7 +147,7 @@ class MotorConLectorPaxTest {
                     lector, red, libreta, blumon.url, "http://127.0.0.1:1/", reloj::ahora, { Instant.EPOCH }, fondo, abrirChipMastercard = chip,
                 )
                 motor.recuperar()
-                val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-de-prueba", IMPORTE, Origen.LOCAL_SIN_SOLICITUD, reloj.ahora())
+                val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-de-prueba", IMPORTE, Origen.LOCAL_SIN_SOLICITUD, reloj.ahora(), meses = meses)
                 val final = motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList().last()
                 val ventas = blumon.simulador.pedidas(BlumonSimuladoDispatcher.VENTA).size
                 Corrida(final, ventas, pax.pasosConChip(), synchronized(avisos) { avisos.toList() })

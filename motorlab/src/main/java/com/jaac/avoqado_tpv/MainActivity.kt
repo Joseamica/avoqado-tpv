@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.motorlab.AppDelLaboratorio
 import com.avoqado.motorlab.DisparadorDelLaboratorio
 import com.avoqado.motorlab.Laboratorio
@@ -116,8 +117,16 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText("10.00")
         }
+        val meses = Button(this).apply {
+            text = "Meses: ${mesesElegidos ?: "de contado"}"
+            setOnClickListener {
+                val plazos = listOf(null) + SolicitudDeVenta.PLAZOS
+                mesesElegidos = plazos[(plazos.indexOf(mesesElegidos) + 1) % plazos.size]
+                text = "Meses: ${mesesElegidos ?: "de contado"}"
+            }
+        }
         cobrar = boton("Cobrar") {
-            lab.orden(centavosDe(importe.text.toString())?.let { Orden.Cobrar(it) } ?: Orden.Aviso("importe sin forma: de 0.01 a 100.00 pesos"))
+            lab.orden(centavosDe(importe.text.toString())?.let { Orden.Cobrar(it, mesesElegidos) } ?: Orden.Aviso("importe sin forma: de 0.01 a 100.00 pesos"))
         }
         val cancelar = boton("Cancelar") { lab.orden(Orden.Cancelar) }
         // Bloque P0: el SERVIDOR colgado. El texto sale del respondedor, no de la pantalla: recrearla no lo pierde.
@@ -131,7 +140,7 @@ class MainActivity : Activity() {
             setPadding(32, 32, 32, 32)
             listOf(
                 cabeza, lecturaSeca, resultado, reglaDelChip, sondeo, cierre, espera, medir, cancelarMedicion, lecturaSecaConChip, avisoDeNip,
-                medicion, serie, posId, fisica, guardar, importe, cobrar, cancelar, mudo, folios,
+                medicion, serie, posId, fisica, guardar, importe, meses, cobrar, cancelar, mudo, folios,
             ).forEach { addView(it) }
         }
         setContentView(ScrollView(this).apply { addView(columna) })
@@ -216,6 +225,9 @@ class MainActivity : Activity() {
         var sondeoElegido = ModoDeSondeo.CHIP
         var cierreElegido = ModoDeCierre.BANCO_NO_CONTESTO
         var esperaElegida = 0L
+
+        /** El plazo con el que sale «Cobrar»; `null` = de contado. Igual: recrear la pantalla no lo pierde. */
+        var mesesElegidos: Int? = null
 
         /** Lo que se simula que tarda el banco en contestar cuando se elige la espera (0 s o esto). */
         const val ESPERA_DEL_BANCO_MS = 15_000L

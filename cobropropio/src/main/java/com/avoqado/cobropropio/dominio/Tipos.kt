@@ -168,8 +168,13 @@ public interface LectorDeTarjeta {
 
     // Bloque 2 (chip con NIP). Todos con cuerpo por omisión: un lector sin chip no cambia.
 
-    /** La reserva sabiendo qué se va a cobrar y si el chip puede entrar; `chip = false` = sólo sin contacto. */
-    public suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean): Boolean = reservar(folio)
+    /**
+     * La reserva sabiendo qué se va a cobrar y si el chip puede entrar; `chip = false` = sólo sin contacto. Con [soloChip] (a meses) esta venta
+     * no puede entrar por la antena: sin ranura armada, `false`.
+     */
+    public suspend fun reservar(
+        folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean = false,
+    ): Boolean = !soloChip && reservar(folio)
 
     /** Sin esperar: ese folio ya no lee ni entrega su lectura. A otro folio no le hace nada. */
     public fun detener(folio: AttemptId) {}
@@ -218,7 +223,8 @@ internal const val IMPORTE_MAXIMO_CENTAVOS = 999_999_999_999L
 /**
  * `importeCentavos` es el TOTAL de la tarjeta, con propina, de 1 a [IMPORTE_MAXIMO_CENTAVOS] centavos (D11).
  *
- * @throws IllegalArgumentException si `importeCentavos` está fuera de `1..IMPORTE_MAXIMO_CENTAVOS`: la venta no se construye.
+ * @throws IllegalArgumentException si `importeCentavos` está fuera de `1..IMPORTE_MAXIMO_CENTAVOS` o `meses` no es uno de
+ * [PLAZOS][SolicitudDeVenta.PLAZOS]: la venta no se construye.
  */
 public data class SolicitudDeVenta(
     override val id: AttemptId,
@@ -229,9 +235,20 @@ public data class SolicitudDeVenta(
     val tocadoEn: Long,
     /** DP3: la Caja del folio, congelada en su fila al anotar; `null` sin turno de caja (el laboratorio). */
     val caja: CajaDelFolio? = null,
+    /** Bloque 3: a cuántos meses sin intereses, uno de [PLAZOS]; `null` = de contado. Sólo por chip. */
+    val meses: Int? = null,
 ) : Solicitud {
     init {
         require(importeCentavos in 1..IMPORTE_MAXIMO_CENTAVOS) { "importe fuera de rango" }
+        require(meses == null || meses in PLAZOS) { "meses fuera de la lista" }
+    }
+
+    public companion object {
+        /**
+         * Los plazos que hay, y la única lista: la leen esta solicitud, la libreta y quien los enseña. Sólo crece: si se quita uno, la
+         * libreta ya no puede leer las ventas que lo traen.
+         */
+        public val PLAZOS: List<Int> = listOf(3, 6, 9, 12, 18, 24)
     }
 }
 

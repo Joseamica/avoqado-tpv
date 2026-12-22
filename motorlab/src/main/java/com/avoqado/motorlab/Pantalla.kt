@@ -95,6 +95,7 @@ internal fun textoDeLaFila(l: LecturaDeFila): String = when (l) {
         buildString {
             append("fila $estado")
             motivoNoSalio?.let { append(" ($it)") }
+            meses?.let { append(" · a $it meses") }
             append(" · reverso $reverso")
             if (pudoEntrar) append(" (pudo entrar)")
             ultimoCodigoReverso?.let { append(" $it") }

@@ -12,10 +12,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 
 /** El disparador que cancela desde la computadora, registrado como lo hace la pantalla. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+@ConscryptMode(ConscryptMode.Mode.OFF) // OkHttp se queda con el TLS de la primera prueba del proceso (MotorConLectorPaxTest)
 class DisparadorDelLaboratorioTest {
     private val ordenes = mutableListOf<Orden>()
     private val app = RuntimeEnvironment.getApplication()

@@ -17,6 +17,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.CierreDelLector.ACREDITADO
 import com.avoqado.cobropropio.dominio.CierreDelLector.NO_SE_ABRIO
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -400,7 +401,7 @@ class MotorDeCobroVentaTest {
             val cuerpo = Respuesta.Http::class.java.getDeclaredField("cuerpo").apply { isAccessible = true }.get(r) as String
             return if (ECO in cuerpo) Respuesta.Http(r.codigo, cuerpo.replace(ECO, ref), r.cuerpoVaciado) else r
         }
-        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484")
+        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484", Entrada.SIN_CONTACTO)
         val SILENCIO: suspend (Int) -> Respuesta = { delay(600_000); http(200, APROBADA) }
         /** La venta sin respuesta como la deja el transporte real: la corta a los 15 s (su `callTimeout`). */
         val CORTE_DEL_TRANSPORTE: suspend (Int) -> Respuesta = { delay(15_000); Respuesta.SinRespuesta("TIEMPO", false) }

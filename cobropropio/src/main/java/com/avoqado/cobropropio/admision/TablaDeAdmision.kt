@@ -34,7 +34,8 @@ public enum class MotivoNoAdmitida {
 
 /**
  * ¿Esta lectura puede ir al banco? Primero las reglas comunes (generalizan `lectorlab/PilotCardPolicy.kt` con el importe
- * real); luego tiene que encajar en exactamente UNA combinación medida (`Perfiles.MEDIDOS`).
+ * real); luego tiene que encajar en exactamente UNA combinación medida (`Perfiles.MEDIDOS`, más `PERFIL_MC_CHIP` si quien
+ * llama abre el chip).
  */
 internal object TablaDeAdmision {
 
@@ -42,8 +43,14 @@ internal object TablaDeAdmision {
     private val LARGOS = mapOf(0x9F27 to 2, 0x9F26 to 16, 0x9F36 to 4, 0x9F37 to 8, 0x9F02 to 12, 0x9F03 to 12,
         0x5F2A to 4, 0x9F1A to 4, 0x9C to 2, 0x82 to 4, 0x95 to 10, 0x9F34 to 6)
 
-    /** Los kernels de Visa y Amex no devuelven el 9F03 (medido): falta = cero. El armado del mensaje lo manda en ceros. */
+    /**
+     * Los kernels de Visa y Amex sin contacto no devuelven el 9F03, y el de contacto (chip) con ninguna marca (medido): falta = cero.
+     * El armado del mensaje lo manda en ceros.
+     */
     private val SIN_9F03 = setOf(Marca.VISA, Marca.AMEX)
+
+    /** Métodos del CVM (9F34) que el chip admite. */
+    private val NIP_SIN_FIRMA = setOf(0x01, 0x04)
 
     private const val CERO_12 = "000000000000"
     private const val MEXICO = "0484"
@@ -55,7 +62,7 @@ internal object TablaDeAdmision {
         evaluar(lectura, operacion, importeCentavos, Perfiles.MEDIDOS)
 
     internal fun evaluar(lectura: Lectura, operacion: Operacion, importeCentavos: Long, perfiles: List<PerfilMedido>): Admision {
-        reglaComun(lectura, operacion, importeCentavos)?.let { return Admision.NoAdmitida(it) }
+        reglaComun(lectura, operacion, importeCentavos, perfiles)?.let { return Admision.NoAdmitida(it) }
         val combinaciones = perfiles.filter { encaja(it, lectura, operacion) }.map { it.combinacion }.toSet()
         return when (combinaciones.size) {
             0 -> Admision.NoAdmitida(MotivoNoAdmitida.PERFIL_NO_MEDIDO)
@@ -64,11 +71,13 @@ internal object TablaDeAdmision {
         }
     }
 
-    private fun reglaComun(lectura: Lectura, operacion: Operacion, importeCentavos: Long): MotivoNoAdmitida? {
+    private fun reglaComun(
+        lectura: Lectura, operacion: Operacion, importeCentavos: Long, perfiles: List<PerfilMedido>,
+    ): MotivoNoAdmitida? {
         val tags = lectura.tags
-        if (lectura.entrada == Entrada.CHIP) return MotivoNoAdmitida.CHIP_TODAVIA_NO
+        if (lectura.entrada == Entrada.CHIP) reglaDelChip(lectura, operacion, perfiles)?.let { return it }
 
-        val faltaCero = lectura.kernel in SIN_9F03 && 0x9F03 !in tags
+        val faltaCero = (lectura.entrada == Entrada.CHIP || lectura.kernel in SIN_9F03) && 0x9F03 !in tags
         val bienFormados = LARGOS.all { (tag, largo) ->
             (tag == 0x9F03 && faltaCero) || tags[tag]?.matches(Regex("[0-9A-F]{$largo}")) == true
         }
@@ -101,9 +110,28 @@ internal object TablaDeAdmision {
         }
         if (!coincide) return MotivoNoAdmitida.MARCA_Y_BIN_NO_COINCIDEN
 
-        if (lectura.cvm == Cvm.PIN) return MotivoNoAdmitida.PIDE_NIP
+        if (lectura.entrada == Entrada.SIN_CONTACTO && lectura.cvm == Cvm.PIN) return MotivoNoAdmitida.PIDE_NIP
         return null
     }
+
+    /**
+     * Bloque 2: sólo la venta de una marca con perfil por chip en [perfiles] (la marca, por el 84), y sólo con el NIP verificado
+     * fuera de línea. Va antes que los largos: un 9F34 o un 95 que falta también es NIP_NO_PERMITIDO.
+     */
+    private fun reglaDelChip(lectura: Lectura, operacion: Operacion, perfiles: List<PerfilMedido>): MotivoNoAdmitida? {
+        val marca = lectura.marcaPorAid()
+        val conPerfil = perfiles.any { it.combinacion.entrada == Entrada.CHIP && it.combinacion.marca == marca }
+        if (operacion != Operacion.VENTA || !conPerfil) return MotivoNoAdmitida.CHIP_TODAVIA_NO
+        return when (lectura.nipDelChip()) {
+            VeredictoDelNip.NO_TECLEADO -> MotivoNoAdmitida.NIP_NO_TECLEADO
+            VeredictoDelNip.FALLIDO -> MotivoNoAdmitida.NIP_FALLIDO
+            VeredictoDelNip.VERIFICADO -> if (nipSinFirma(lectura)) null else MotivoNoAdmitida.NIP_NO_PERMITIDO
+            VeredictoDelNip.EN_LINEA, VeredictoDelNip.SIN_NIP, VeredictoDelNip.DESCONOCIDO -> MotivoNoAdmitida.NIP_NO_PERMITIDO
+        }
+    }
+
+    /** El 9F34 dice NIP fuera de línea sin firma (01 en claro, 04 cifrado; 03 y 05 piden además la firma) y verificado (02). */
+    private fun nipSinFirma(lectura: Lectura) = lectura.metodoDelNip() in NIP_SIN_FIRMA && lectura.resultadoDelNip() == 0x02
 
     private fun encaja(perfil: PerfilMedido, lectura: Lectura, operacion: Operacion): Boolean {
         val c = perfil.combinacion
@@ -115,7 +143,7 @@ internal object TablaDeAdmision {
         return c.marca == lectura.kernel && c.entrada == lectura.entrada && c.operacion == operacion &&
             lectura.resultado in perfil.resultadoKernel && lectura.codigoKernel in perfil.codigoKernel &&
             lectura.cvm in perfil.cvm &&
-            (perfil.tag9F34?.contains(tag9F34) ?: sinCvm(tag9F34)) &&
+            (if (perfil.nipFueraDeLinea) nipSinFirma(lectura) else perfil.tag9F34?.contains(tag9F34) ?: sinCvm(tag9F34)) &&
             presentes(perfil.exigeTags).all { it in tags } && presentes(perfil.prohibeTags).none { it in tags } &&
             (!perfil.emisorExtranjero || (pais != null && pais != MEXICO))
     }

@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -1043,7 +1044,7 @@ class PuntaAPuntaTest {
         const val SIMULADORES = "simuladores"
         val TRAMOS = listOf(ARCHIVO, LIBRETA, REGISTROS, EVENTOS, RESPUESTAS, TO_STRING, TARDIAS, EXCEPCIONES, SERVIDOR, SIMULADORES)
 
-        fun aprobadoVisa(op: Long?) = Aprobado(op, AUTORIZACION, null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484")
+        fun aprobadoVisa(op: Long?) = Aprobado(op, AUTORIZACION, null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484", Entrada.SIN_CONTACTO)
 
         /** Un folio para ese escenario del SERVIDOR: con su sufijo, o uno al azar que no caiga en ninguno. */
         fun folio(e: EscenarioDelServidor): AttemptId {

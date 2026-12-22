@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -39,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+@ConscryptMode(ConscryptMode.Mode.OFF) // OkHttp se queda con el TLS de la primera prueba del proceso (MotorConLectorPaxTest)
 class CompuertaDelLaboratorioTest {
     @get:Rule val carpeta = TemporaryFolder()
 
@@ -67,6 +70,80 @@ class CompuertaDelLaboratorioTest {
         prendida = true
         compuerta(Compuerta.DESPUES_DEL_COMMIT, "anotar")
         assertEquals(listOf("COMPUERTA anotar-DESPUES_DEL_COMMIT", "duerme 10000"), pasos)
+    }
+
+    @Test fun `con el nombre de una compuerta en el archivo solo se detiene en esa`() {
+        val archivo = File(carpeta.root, "compuertas")
+        val pasos = mutableListOf<String>()
+        val compuerta = compuertaDelLaboratorio(bandera = { detieneEn(archivo, it) {} }, escribir = { pasos += it }, dormir = {})
+        fun escrituras() {
+            pasos.clear()
+            for (op in listOf("reservarContador", "marcarEnviado")) for (cuando in Compuerta.entries) compuerta(cuando, op)
+        }
+
+        escrituras()
+        assertEquals("sin el archivo", emptyList<String>(), pasos)
+        archivo.writeText("marcarEnviado-ANTES_DE_ABRIR\n") // como lo deja `echo`
+        escrituras()
+        assertEquals(listOf("COMPUERTA marcarEnviado-ANTES_DE_ABRIR"), pasos)
+        archivo.writeText("")
+        escrituras()
+        assertEquals("vacío: en todas", 4, pasos.size)
+    }
+
+    @Test fun `con un nombre mal escrito dice por cuales pasa sin detener ni repetir el archivo`() {
+        val archivo = File(carpeta.root, "compuertas")
+        archivo.writeText("marcarEnvaido-ANTES_DE_ABRIR")
+        val lineas = mutableListOf<String>()
+        val compuerta = compuertaDelLaboratorio(
+            bandera = { detieneEn(archivo, it) { linea -> lineas += linea } }, escribir = { lineas += it }, dormir = { lineas += "duerme" },
+        )
+
+        compuerta(Compuerta.ANTES_DE_ABRIR, "marcarEnviado")
+        compuerta(Compuerta.DESPUES_DEL_COMMIT, "marcarEnviado")
+
+        assertEquals(
+            listOf(
+                "PASA marcarEnviado-ANTES_DE_ABRIR: el archivo pide otra",
+                "PASA marcarEnviado-DESPUES_DEL_COMMIT: el archivo pide otra",
+            ),
+            lineas,
+        )
+    }
+
+    /** Como texto: la fábrica habla con el sandbox de Blumon y no se puede armar una venta aquí. Lo que hace cada pieza lo prueba `:cobropropio`. */
+    @Test fun `s5 la fabrica del laboratorio abre el chip y pasa la forma y la respuesta perdida`() {
+        val fuente = File("src/main/java/com/avoqado/motorlab/AppDelLaboratorio.kt").readText()
+        val llamada = fuente.substringAfter("val motor = crearMotorDeCobro(").substringBefore("\n    )")
+        for (parte in listOf("abrirChipMastercard = true,", "formaDelSobre = formaDelSobre,", "perderLaRespuesta = perderLaRespuesta,"))
+            assertTrue("$parte en $llamada", parte in llamada)
+        val deLaApp = fuente.substringAfter("fabrica = fabricaDelLaboratorio(").substringBefore("lecturaSeca =")
+        for (parte in listOf("laboratorio.nota(folio, \"Sobre: \$forma\")", "perderLaRespuesta = respuestaPerdida::consumir,"))
+            assertTrue("$parte en $deLaApp", parte in deLaApp)
+        assertTrue("el archivo", "File(noBackupFilesDir, \"respuesta-perdida\")" in fuente)
+    }
+
+    /** Sin esto, la primera venta después de abrir la app daría por olvidada a la tarjeta que entra mientras se conecta. */
+    @Test(timeout = 60_000) fun `al armar el motor el lector queda alistado`() {
+        val pax = PaxDeMentira()
+        val lector = LectorPax(pax, SIN_RED)
+        val fabrica = fabricaDelLaboratorio(RuntimeEnvironment.getApplication(), lector, SIN_RED, "http://127.0.0.1:1/", { _, _ -> })
+        fueraDelPrincipal { fabrica(IdentidadTecleada.de("SERIE0099", "4321", "").identidad()) }
+        assertTrue(lector.sinVueltasPendientes())
+        assertEquals(listOf("chip:iniciar", "chip:cerrarIcc", "chip:ranura"), pax.pasosConChip())
+    }
+
+    @Test fun `s6 la respuesta perdida se consume una vez y escribe su linea`() {
+        val archivo = File(carpeta.root, "respuesta-perdida")
+        val lineas = mutableListOf<String>()
+        val perdida = RespuestaPerdida(archivo) { lineas += it }
+        assertFalse("sin el archivo", perdida.consumir())
+
+        archivo.createNewFile()
+        assertTrue(perdida.consumir())
+        assertFalse("el archivo se borró", archivo.exists())
+        assertFalse("vale para un solo cobro", perdida.consumir())
+        assertEquals(listOf("COMPUERTA respuesta-perdida-ARMADA"), lineas)
     }
 
     @Test(timeout = 60_000) fun `el motor y el visor usan la misma libreta`() {

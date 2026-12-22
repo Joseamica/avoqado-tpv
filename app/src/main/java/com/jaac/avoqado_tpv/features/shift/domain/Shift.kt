@@ -65,7 +65,7 @@ data class Shift(
     val fondoAplicado: BigDecimal? = null,
     /** false: sólo hechos locales; los totales legacy no son un corte acreditado. null: contrato legacy. */
     val financialTotalsKnown: Boolean? = null,
-    /** hz:6e9bf65f:D1: caja cerrada que se enseña porque el servidor no contestó; puede haber otra abierta. */
+    /** hz:6e9bf65f:D1: es lo guardado aquí porque el servidor no contestó: la cerrada puede tener otra abierta, y la abierta estar cerrada. */
     val sinConfirmar: Boolean = false,
 )
 

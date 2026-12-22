@@ -1337,6 +1337,8 @@ class PaymentViewModelTest {
     private fun cobroDelPos(
         estado: String? = null, codigo: Int = 200, falla: Exception? = null, ejecutable: Boolean? = null, delPos: Boolean = true,
         trasLaCaida: String? = null, // la conexión se cae con el lector abierto y así contesta la segunda pregunta
+        conexion: List<String?> = listOf("s1", "s2"), // el id del socket antes del lector y al detectar la tarjeta
+        elPosCancela: Boolean = false, // la terminal acepta el cancel del POS con la pregunta en camino
         comprobar: (estado: PaymentState, abrioElLector: Boolean, preguntas: Int) -> Unit,
     ) {
         servidorCallado()
@@ -1350,11 +1352,18 @@ class PaymentViewModelTest {
                 },
             )
         }
+        lateinit var viewModel: PaymentViewModel
         coEvery { mockPaymentAttemptLedger.markDiscardedBeforeCharge(any(), any()) } returns true
         coEvery { mockMultiMerchantSDKManager.ensureEffectivelyActive(any(), any()) } coAnswers { orden += "cuenta"; Result.success(Unit) }
         val api = mockk<com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService>()
         coEvery { api.getRequestStatus(any(), "req-d1") } coAnswers {
             orden += "solicitud"
+            if (elPosCancela) {
+                coEvery { mockPaymentAttemptLedger.markDiscardedBeforeCharge(any(), any()) } returns false // ya lo descartó el cancel
+                viewModel.manejarCancelacionRemota(
+                    com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent.TerminalPaymentCancel("req-d1", "", "", "ACCEPTED"),
+                )
+            }
             falla?.let { throw it }
             if (codigo != 200) retrofit2.Response.error(codigo, okhttp3.ResponseBody.create(null, ""))
             else retrofit2.Response.success(
@@ -1370,16 +1379,16 @@ class PaymentViewModelTest {
         val detect = mockk<com.blumonpay.pax.shared.neptune_polling.domain.use_case.start_detect_card.StartDetectCardUseCase>(relaxed = true)
         val tarjeta = mockk<com.pax.dal.entity.PollingResult>(relaxed = true)
         every { tarjeta.readerType } returns com.pax.dal.entity.EReaderType.PICC
-        every { mockSocketManager.desconexiones } returns 0
+        every { mockSocketManager.idDeConexion() } returns conexion[0]
         coEvery { detect.run(any()) } coAnswers {
             orden += "lector"
             if (trasLaCaida == null) kotlinx.coroutines.awaitCancellation()
-            every { mockSocketManager.desconexiones } returns 1
+            every { mockSocketManager.idDeConexion() } returns conexion[1]
             com.blumonpay.pax.utils.clean.Either.Right(
                 com.blumonpay.pax.shared.neptune_polling.domain.use_case.start_detect_card.StartDetectCardResponse(tarjeta),
             )
         }
-        val viewModel = createViewModel(startDetectCardUseCase = detect, attemptApi = api)
+        viewModel = createViewModel(startDetectCardUseCase = detect, attemptApi = api)
         try {
             viewModel.selectMerchant(testMerchantA)
             Thread.sleep(1000)
@@ -1415,13 +1424,51 @@ class PaymentViewModelTest {
 
     @Test
     fun `D1 la conexion se cae con el lector abierto - se vuelve a preguntar antes de leer la tarjeta`() = runTest {
-        cobroDelPos("SENT", trasLaCaida = "UNKNOWN") { pantalla, abrioElLector, preguntas ->
-            assertThat(abrioElLector to preguntas).isEqualTo(true to 2)
-            assertThat((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.SOLICITUD_CERRADA)
-            assertThat(pantalla.canRetry).isFalse()
+        // Se cayó y volvió · se cayó y sigue caída · ya venía caída y el resto de la red funciona (Codex r3 #1).
+        for (conexion in listOf(listOf("s1", "s2"), listOf("s1", null), listOf(null, null))) {
+            cobroDelPos("SENT", trasLaCaida = "UNKNOWN", conexion = conexion) { pantalla, abrioElLector, preguntas ->
+                assertWithMessage("$conexion").that(abrioElLector to preguntas).isEqualTo(true to 2)
+                assertThat((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.SOLICITUD_CERRADA)
+                assertThat(pantalla.canRetry).isFalse()
+            }
         }
         coVerify(exactly = 0) { mockPaymentAttemptLedger.markKernelEntered(any()) }
         coVerify(exactly = 0) { mockPaymentAttemptLedger.markAuthorizing(any()) }
+    }
+
+    @Test
+    fun `D1 el POS cancela con la pregunta en camino - manda el cancel y la respuesta tardia no lo pisa`() = runTest {
+        for (estado in listOf("UNKNOWN", "SENT")) cobroDelPos(estado, elPosCancela = true) { pantalla, abrioElLector, _ ->
+            assertWithMessage(estado).that(abrioElLector).isFalse()
+            assertWithMessage(estado).that((pantalla as PaymentState.Error).message).isEqualTo(CobroRemotoDelPos.CANCELADO_POR_EL_POS)
+        }
+    }
+
+    @Test
+    fun `D1 caja abierta aqui que el servidor no pudo confirmar - no pasa la tarjeta y el efectivo si`() = runTest {
+        // Codex r3 #3: el servidor dijo «no hay caja abierta» y no contestó qué pasó con la guardada aquí.
+        servidorCallado()
+        coEvery { mockShiftRepository.getCurrentShift(any()) } returns AppResult.Success(
+            mockk<com.jaac.avoqado_tpv.features.shift.domain.Shift>(relaxed = true) {
+                every { status } returns com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN
+                every { sinConfirmar } returns true
+            },
+        )
+        val viewModel = createViewModel()
+        try {
+            viewModel.submitAmountDirectToMerchant("100.00")
+            viewModel.startPayment("100.00")
+            testDispatcher.scheduler.advanceUntilIdle()
+            assertServidorCallado(viewModel.state.value)
+
+            viewModel.processCashPaymentFromError((viewModel.state.value as PaymentState.Error).context)
+            testDispatcher.scheduler.advanceUntilIdle()
+            val mensaje = (viewModel.state.value as? PaymentState.Error)?.message.orEmpty()
+            assertThat(mensaje).doesNotContain("Sin conexión con el servidor")
+            assertThat(mensaje).doesNotContain("No hay caja abierta")
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
     }
 
     @Test

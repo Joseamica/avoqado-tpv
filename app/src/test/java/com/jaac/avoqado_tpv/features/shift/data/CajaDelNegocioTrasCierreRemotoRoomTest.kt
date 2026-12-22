@@ -179,6 +179,22 @@ class CajaDelNegocioTrasCierreRemotoRoomTest {
         assertThat(repo.getCurrentShift(venue).getOrThrow()!!.sinConfirmar).isTrue()
     }
 
+    // Codex r3 #3: «no hay caja abierta» y sin respuesta sobre la de aquí: se conserva para el efectivo, pero no está confirmada.
+    @Test fun `la caja abierta aqui queda sin confirmar si no contestan que paso con ella`() = runTest {
+        repo.registrarCajaRemotaConocida(venue, caja(vieja)).getOrThrow()
+        coEvery { api.getCurrentShift(venue) } returns Response.success(CurrentShiftResponse(null))
+        coEvery { api.getKnownShiftState(venue, vieja) } throws IOException("sin red")
+        fun Boolean.con(caso: String) = caso to this
+        suspend fun leida() = repo.getCurrentShift(venue).getOrThrow()!!.also { assertThat(it.status.name).isEqualTo("OPEN") }.sinConfirmar
+        assertThat(leida().con("sin red")).isEqualTo(true.con("sin red"))
+        for ((codigo, sinConfirmar) in listOf(503 to true, 500 to false, 403 to false)) {
+            coEvery { api.getKnownShiftState(venue, vieja) } returns Response.error(codigo, okhttp3.ResponseBody.create(null, "{}"))
+            assertThat(leida().con("$codigo")).isEqualTo(sinConfirmar.con("$codigo"))
+        }
+        coEvery { api.getKnownShiftState(venue, vieja) } returns Response.success(KnownShiftState(vieja, venue, "OPEN"))
+        assertThat(leida().con("abierta")).isEqualTo(false.con("abierta"))
+    }
+
     // Codex r2 #2: una respuesta lenta que confirma el cierre sigue valiendo; no se acorta la espera de quien decide si se cobra.
     @Test fun `el cierre confirmado a los 13 s cuenta`() = runTest {
         repo.registrarCajaRemotaConocida(venue, caja(vieja)).getOrThrow()

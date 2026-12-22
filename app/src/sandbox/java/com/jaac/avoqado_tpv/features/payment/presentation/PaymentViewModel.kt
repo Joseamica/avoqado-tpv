@@ -2495,7 +2495,9 @@ class PaymentViewModel @Inject constructor(
             else withTimeoutOrNull(12_000L) { shiftRepository.getCurrentShift(venueId) } ?: return CajaParaCobrar(null, sinRespuesta = true)
         return when (result) {
             is com.jaac.avoqado_tpv.core.domain.models.Result.Success ->
-                CajaParaCobrar(result.data, sinRespuesta = result.data?.sinConfirmar == true)
+                // Quien puede cobrar con la última caja conocida (efectivo) también puede con una abierta sin confirmar.
+                CajaParaCobrar(result.data, sinRespuesta = result.data?.sinConfirmar == true && !(permiteUltimoConocido &&
+                    result.data.status == com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus.OPEN))
             is com.jaac.avoqado_tpv.core.domain.models.Result.Error -> {
                 val ultima = if (esEfectivo && result.exception.servidorNoContesto) {
                     shiftRepository.getCachedOpenShift(venueId)?.also {
@@ -4200,11 +4202,13 @@ class PaymentViewModel @Inject constructor(
                 val solicitudDelPos = _socketRequestId?.takeIf {
                     CobroRemotoDelPos.esCobroDelPos(_paymentSource) && sessionSnapshot.mode != PaymentMode.REFUND
                 }
-                val caidasAntes = socketManager.desconexiones
+                val conexionAntes = socketManager.idDeConexion()
                 suspend fun yaNoSeCobra(): Boolean {
-                    val motivo = attemptApi?.let { api ->
-                        solicitudDelPos?.let { CobroRemotoDelPos.motivoParaNoAbrirElLector(api, currentVenueId, it) }
-                    } ?: return false
+                    if (attemptApi == null || solicitudDelPos == null) return false
+                    val motivo = CobroRemotoDelPos.motivoParaNoAbrirElLector(attemptApi, currentVenueId, solicitudDelPos)
+                    // Mientras contestaba, el POS pudo cancelar o la cajera salir: su pantalla ya está puesta y la respuesta no la pisa.
+                    if (sessionSnapshot.paymentAttemptId == preparationAttemptId && !_isPaymentInProgress.value) return true
+                    if (motivo == null) return false
                     Timber.w("📡 [Socket-Payment] No se pide tarjeta para $solicitudDelPos: $motivo")
                     showPreparationError(preparationAttemptId, PaymentState.Error(motivo, context = createPaymentContext(), canRetry = false))
                     return true
@@ -4289,8 +4293,8 @@ class PaymentViewModel @Inject constructor(
                 val detectResult = startDetectCardUseCase.run(detectParams)
                 paymentPhaseTracker.exitPhase(PaymentSdkPhase.DETECT_CARD, if (detectResult.isRight) PhaseOutcome.OK else PhaseOutcome.FAILED)
 
-                // Con el lector abierto se cayó la conexión: el servidor pudo soltar el cobro sin que la terminal se enterara.
-                if (detectResult.isRight && socketManager.desconexiones != caidasAntes && yaNoSeCobra()) return@launch
+                // La conexión se cayó con el lector abierto, o ya venía caída: el servidor pudo soltar el cobro sin que la terminal se enterara.
+                if (detectResult.isRight && (conexionAntes == null || socketManager.idDeConexion() != conexionAntes) && yaNoSeCobra()) return@launch
                 if (sessionSnapshot.paymentAttemptId != preparationAttemptId ||
                     !_isPaymentInProgress.value || _state.value !is PaymentState.DetectingCard) {
                     Timber.d("⬅️  [Payment Flow] Detect card result ignored - payment cancelled/back")
@@ -4723,6 +4727,7 @@ class PaymentViewModel @Inject constructor(
         val discarded = attemptId != null && withContext(NonCancellable) { descartarAntesDelCobro(attemptId, "preparation_failed") }
         // A delayed write belongs to the original sale, never to a newer screen/session.
         if (sessionSnapshot.paymentAttemptId != attemptId) return
+        if (cobroCanceladoPorElPos) return // el cancel del POS ya descartó el intento y puso su pantalla (Codex r3 #2)
         _isPaymentInProgress.value = false
         if (discarded) {
             negativeOutcomeEvidence = "PRE_AUTHORIZATION"

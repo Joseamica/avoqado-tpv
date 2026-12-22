@@ -574,14 +574,16 @@ class ShiftRepository(
                     val current = proyeccionLocalDeCaja(venueId)
                     return Result.Success(current?.let(::proyectar) ?: shiftDto.toDomain())
                 }
+                var sinConfirmar = false
                 if (local?.localStatus == "OPEN" && local.openingStatus == "CONFIRMED" &&
                     local.closeOperationId == null && local.serverShiftId != null && shiftDto?.id != local.serverShiftId) {
                     val authority = autoridadLocal(venueId, "shifts:read")
                     val stateResponse = try {
-                        apiService.getKnownShiftState(venueId, local.serverShiftId)
+                        apiService.getKnownShiftState(venueId, local.serverShiftId).also(::siContesto)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                       catch (error: Exception) {
                         Timber.w(error, "No se pudo confirmar el estado de la caja identificada; se conserva la captura local.")
+                        sinConfirmar = true
                         null
                     }
                     verificarAutoridad(authority, "shifts:read")
@@ -591,7 +593,7 @@ class ShiftRepository(
                 }
                 if (shiftDto == null && local?.localStatus == "OPEN") {
                     // Ausencia de current no demuestra un cierre de nuestra sesión identificada.
-                    return Result.Success(proyeccionLocalDeCaja(venueId)?.let(::proyectar))
+                    return Result.Success(proyeccionLocalDeCaja(venueId)?.let(::proyectar)?.copy(sinConfirmar = sinConfirmar))
                 }
                 if (shiftDto != null && shiftDto.status == "OPEN") {
                     val saved = registrarCajaRemotaConocida(venueId, shiftDto)

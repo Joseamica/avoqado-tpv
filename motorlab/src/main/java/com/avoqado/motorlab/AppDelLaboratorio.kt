@@ -61,9 +61,7 @@ class AppDelLaboratorio : Application() {
 
     /** La serie medida al arrancar (bloque P0): «midiendo…» hasta que su hilo termina. */
     @Volatile private var serie: String = "Serie del aparato: midiendo…"
-
-    /** La red como la contestó Android la última vez: se lee fuera del hilo de la pantalla. */
-    @Volatile private var ultimaRed = "sin leer"
+    private lateinit var redDeLaCabeza: RedParaLaCabeza
     private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -86,7 +84,8 @@ class AppDelLaboratorio : Application() {
         }
         respondedor = RespondedorLocal(ahora = SystemClock::elapsedRealtime) // el reloj de las notas de los folios
         red = RedDelLaboratorio(this)
-        alcance.launch { while (true) { ultimaRed = if (red.hayRed()) "sí" else "no"; delay(1_000) } }
+        redDeLaCabeza = RedParaLaCabeza(red, SystemClock::elapsedRealtime)
+        alcance.launch { while (true) { redDeLaCabeza.preguntar(); delay(1_000) } }
         val pax = PaxDeLaTerminal(this)
         val relojes = relojesDelLaboratorio(noBackupFilesDir)
         vigiaCorto = relojes != RelojesDelLector()
@@ -124,7 +123,7 @@ class AppDelLaboratorio : Application() {
      * debajo, la serie medida al arrancar y lo del lector ([textoDelLector]).
      */
     internal fun cabecera(): String =
-        "Proceso ${Process.myPid()} · red: $ultimaRed · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
+        "Proceso ${Process.myPid()} · red: ${redDeLaCabeza.texto()} · Respondedor 127.0.0.1: ${respondedor.resumen()}" +
             (if (respondedor.mudo) " (mudo)" else "") + (respondedor.retencion()?.let { " · $it" } ?: "") + "\n" + serie + "\n" +
             textoDelLector(lector.aviso.value, lector.soloAntena.value != null, lector.colgado(), vigiaCorto)
 }
@@ -139,7 +138,7 @@ internal fun relojesDelLaboratorio(carpeta: File): RelojesDelLector =
 
 private const val IMPORTE = 2_550L // $25.50: distinto de $1 y dentro del tope de la tarjeta del laboratorio ($100)
 private const val ESPERA = 30_000L // la misma espera de lectura que el motor
-private const val PLAZO_DE_SERIE_MS = 3_000L // por vía: lo que pase de esto sale «ilegible (SinRespuesta)»
+internal const val PLAZO_DE_SERIE_MS = 3_000L // por vía de la serie y para la red: lo que pase de esto sale «ilegible (SinRespuesta)»
 
 /** La lectura seca de L-c, tal cual: no cobra; sólo lo permitido del informe. */
 private suspend fun leerEnSeco(lector: LectorPax): String {

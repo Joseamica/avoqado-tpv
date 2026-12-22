@@ -13,7 +13,8 @@ import org.junit.Test
  * hz:2de177a6:D3: lo que contesta el BANCO (`51` sin fondos, `05`, `54`…) es un rechazo al momento y sin reverso, con el sobre que
  * manda Blumon de verdad. Medido el 22-dic (`docs/audit/2026-12-21-rechazos-del-banco/`): en el sandbox, siete códigos con tarjetas de
  * prueba publicadas y siempre las mismas 19 rutas (las del tope más `error.reference`, la referencia de Blumon); en producción, un `57`
- * con una tarjeta real en la PAX: las mismas más `error.emvResponseCode`, el código del banco en hexadecimal.
+ * con una tarjeta real en la PAX: las mismas más `error.emvResponseCode`, un texto de 4 dígitos que según Blumon es el código del banco en
+ * hexadecimal.
  */
 class RechazoDelBancoTest {
 
@@ -58,7 +59,8 @@ class RechazoDelBancoTest {
     }
 
     @Test fun `en produccion el codigo EMV es el del mismo no, en hexadecimal`() {
-        // `57` con 409 por dentro: lo medido en la PAX. Blumon (27-nov): «en un rechazo es el responseCode en ASCII hex (96 = 3936)».
+        // `57` con 409 por dentro y 4 dígitos en ese dato: lo medido en la PAX. El valor lo dijo Blumon el 27-nov («en un rechazo es el
+        // responseCode en ASCII hex: 96 = 3936»).
         for ((codigo, emv) in listOf("57" to "3537", "05" to "3035", "1A" to "3141", "N0" to "4E30", "N0" to "4e30")) {
             assertEquals("$codigo $emv", rechazada(codigo), venta(sobre(codigo, http = 409, emv = "\"$emv\"")))
         }
@@ -112,8 +114,9 @@ class RechazoDelBancoTest {
     }
 
     @Test fun `una simulacion no vale en produccion ni al reves`() {
-        nuncaRechazada("simulación en producción", sobre("51", simulacion = true))
-        nuncaRechazada("sin simulación en el sandbox", sobre("51"), enSandbox)
+        // Lo único raro es la simulación: cada sobre lleva el código EMV como en SU ambiente (auditoría r3).
+        nuncaRechazada("simulación en producción", sobre("51", simulacion = true, emv = "\"3531\""))
+        nuncaRechazada("sin simulación en el sandbox", sobre("51", emv = null), enSandbox)
     }
 
     @Test fun `la cancelacion y el reverso no cambian`() {

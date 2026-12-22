@@ -445,8 +445,8 @@ internal object Clasificador {
      * `docs/audit/2026-12-21-rechazos-del-banco/` (22-dic):
      * - el tope lo pone Blumon: 400 por dentro;
      * - lo demás lo contesta el banco: trae además `error.reference`, la referencia de Blumon (12 dígitos), y por dentro 200 o un 4xx de
-     *   negocio. En producción trae también `error.emvResponseCode`, el código del banco en hexadecimal (`57` ⇒ `3537`), que tiene que ser
-     *   el de [codigo]; en el sandbox no viene y todo dice `simulation: true`.
+     *   negocio. En producción trae también `error.emvResponseCode`, que según Blumon (27-nov) es el código del banco en hexadecimal
+     *   (`57` ⇒ `3537`) y aquí tiene que ser el de ESTE rechazo; en el sandbox no viene y todo dice `simulation: true`.
      * Los nombres son los del SDK de Blumon para un cobro fallido (`MomentumFailureDTO`, `BinInformationDTO`).
      */
     private fun rechazoMedido(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): String? {

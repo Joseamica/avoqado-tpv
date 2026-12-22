@@ -31,6 +31,7 @@ class TextosDelChipTest {
         assertEquals(
             Franja("Retira la tarjeta anterior. Para insertar, vuelve a cobrar"), textoDeLaFranja(AvisoDelLector.RetiraLaAnterior(folio)),
         )
+        assertEquals(Franja("Saca la tarjeta y métela otra vez", "No se leyó el chip"), textoDeLaFranja(AvisoDelLector.MeteOtraVez(folio)))
         assertNull(textoDeLaFranja(AvisoDelLector.Nada))
     }
 
@@ -38,7 +39,10 @@ class TextosDelChipTest {
     @Test fun `p11f el segundo aviso de NIP dice Vuelve a teclear tu NIP y ningun aviso dice NIP incorrecto`() {
         for (n in 2..3) assertEquals("Vuelve a teclear tu NIP", textoDeLaFranja(AvisoDelLector.PideNip(folio, n))?.chica)
         val avisos = (1..3).map { AvisoDelLector.PideNip(folio, it) } +
-            listOf(AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio))
+            listOf(
+                AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.MeteOtraVez(folio), AvisoDelLector.RetiraLaTarjeta(folio),
+                AvisoDelLector.RetiraLaAnterior(folio),
+            )
         val dicho = avisos.flatMap { a -> checkNotNull(textoDeLaFranja(a)).let { listOfNotNull(it.grande, it.chica) } }
         assertEquals(emptyList<String>(), dicho.filter { "incorrecto" in it })
         assertEquals(listOf(CausaDelNoSeCobro.NIP_INCORRECTO), CausaDelNoSeCobro.entries.filter { "NIP incorrecto" in textoDeLaCausa(it) })

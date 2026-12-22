@@ -39,14 +39,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 
 /**
- * Lo más que un mismo aviso de retirar se queda alto y sonando: con el sensor trabado, la pantalla de abajo vuelve a verse. Se cuenta en la
- * actividad: si Android la recrea con el aviso puesto, la franja alta y el pitido empiezan otro minuto.
+ * Lo más que un mismo aviso se queda alto y sonando: con el sensor trabado, la pantalla de abajo vuelve a verse. Se cuenta en la
+ * actividad: si Android la recrea con el aviso puesto, la franja alta y el pitido vuelven a empezar.
  */
 private const val TOPE_MS = 60_000L
 private const val CADA_PITIDO_MS = 2_000L
 
 /**
- * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. Los avisos de retirar la tarjeta salen ALTOS (el tercio de
+ * Bloque 2 (N37): lo que el lector le pide al cliente, encima de toda la app. Los avisos de sacar la tarjeta salen ALTOS (el tercio de
  * arriba) su primer minuto; los demás, y ésos después, en una franja debajo de la barra, que se sigue viendo y tocando. Nunca cubre la
  * pantalla completa ni se queda con los toques de lo que no tapa.
  */
@@ -81,20 +81,24 @@ internal fun FranjaDelLector(aviso: AvisoDelLector) {
     }
 }
 
-private fun saleAlta(aviso: AvisoDelLector): Boolean = when (aviso) {
-    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior -> true
+internal fun saleAlta(aviso: AvisoDelLector): Boolean = when (aviso) {
+    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.MeteOtraVez -> true
     is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> false
 }
 
-/** Aparte de [saleAlta] a propósito: un aviso puede pedir una cosa sin la otra. */
-private fun suena(aviso: AvisoDelLector): Boolean = when (aviso) {
-    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior -> true
-    is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> false
+/**
+ * Cuántas veces suena cada aviso. Los de retirar, su minuto entero. El de meterla otra vez, sólo una: sigue puesto después de sacar la
+ * tarjeta, y repetir el pitido diría que sigue adentro.
+ */
+private fun pitidos(aviso: AvisoDelLector): Int = when (aviso) {
+    is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior -> (TOPE_MS / CADA_PITIDO_MS).toInt()
+    is AvisoDelLector.MeteOtraVez -> 1
+    is AvisoDelLector.PideNip, is AvisoDelLector.NoRetiresLaTarjeta, AvisoDelLector.Nada -> 0
 }
 
-/** Pide un pitido al aparecer un aviso de retirar la tarjeta y otro cada 2 s, a lo más un minuto por aviso; se calla en cuanto cambia. */
+/** Pide un pitido al aparecer un aviso y otro cada 2 s hasta completar los suyos ([pitidos]); se calla en cuanto cambia. */
 internal suspend fun pitarMientrasPidaRetirar(aviso: Flow<AvisoDelLector>, sonar: () -> Unit) = aviso.collectLatest {
-    if (suena(it)) repeat((TOPE_MS / CADA_PITIDO_MS).toInt()) {
+    repeat(pitidos(it)) {
         sonar()
         delay(CADA_PITIDO_MS)
     }

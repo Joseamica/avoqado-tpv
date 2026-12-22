@@ -8,7 +8,10 @@ import java.io.File
  * como las del laboratorio. En el APK de los negocios las dos contestan que no, sin mirar el disco.
  */
 internal class CompuertasDeQa(private val noBackup: File, val depurable: Boolean = BuildConfig.DEBUG) {
-    /** `qa-vigia-corto`: a los 300 ms el lector da por colgada una llamada a la PAX. Se mira al armarlo: cambiarlo pide reiniciar la app. */
+    /**
+     * `qa-vigia-corto`: a los 300 ms el lector da por colgada una llamada a la PAX, o la consulta de la red. Se mira al armarlo: cambiarlo
+     * pide reiniciar la app.
+     */
     val vigiaCorto: Boolean = depurable && File(noBackup, "qa-vigia-corto").exists()
 
     /** `qa-respuesta-perdida`: el siguiente cobro sale completo y su respuesta se tira. Se borra aquí mismo: vale para un solo cobro. */

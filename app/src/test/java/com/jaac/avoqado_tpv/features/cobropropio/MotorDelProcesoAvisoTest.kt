@@ -129,4 +129,23 @@ class MotorDelProcesoAvisoTest {
             assertEquals(pide, vistos)
             assertEquals(List(3) { "No retires la tarjeta" } + "Retira la tarjeta", vistos.map { textoDeLaFranja(it)?.grande })
         }
+
+    /** El chip no contestó a la primera, el cliente la sacó y la metió otra vez, y a la segunda sí. */
+    @Test fun `p11k la secuencia NoRetires, MeteOtraVez, NoRetires llega igual al aviso del proceso y la franja la dice`() = runTest {
+        val m = motorDelProceso()
+        m.lector
+        val pide = listOf(
+            AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.MeteOtraVez(folio), AvisoDelLector.NoRetiresLaTarjeta(folio),
+        )
+        val vistos = pide.map {
+            delLector.value = it
+            runCurrent()
+            m.avisoDelLector.value
+        }
+        assertEquals(pide, vistos)
+        assertEquals(
+            listOf("No retires la tarjeta", "Saca la tarjeta y métela otra vez", "No retires la tarjeta"),
+            vistos.map { textoDeLaFranja(it)?.grande },
+        )
+    }
 }

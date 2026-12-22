@@ -15,6 +15,10 @@ internal object TextosDelChip {
     const val RETIRA_LA_TARJETA = "Retira la tarjeta"
     const val RETIRA_LA_ANTERIOR = "Retira la tarjeta anterior. Para insertar, vuelve a cobrar"
 
+    /** El chip no contestó: se vuelve a intentar en la misma venta. */
+    const val METELA_OTRA_VEZ = "Saca la tarjeta y métela otra vez"
+    const val NO_SE_LEYO_EL_CHIP = "No se leyó el chip"
+
     const val NO_SE_TECLEO_EL_NIP = "No se cobró: no se tecleó el NIP"
     const val NIP_INCORRECTO = "No se cobró: NIP incorrecto"
     const val SE_RETIRO_LA_TARJETA = "No se cobró: se retiró la tarjeta"
@@ -31,7 +35,7 @@ internal fun textoDeLaCausa(c: CausaDelNoSeCobro): String = when (c) {
     CausaDelNoSeCobro.REINICIAR -> TextosDelChip.NECESITA_REINICIARSE
 }
 
-/** Lo que pide el lector a media venta: lo que manda, en grande, y abajo el paso que sigue. */
+/** Lo que pide el lector a media venta: lo que manda, en grande, y abajo el paso que sigue o el porqué. */
 internal data class Franja(val grande: String, val chica: String? = null)
 
 /** `null` = el lector no pide nada y no hay franja. */
@@ -41,6 +45,7 @@ internal fun textoDeLaFranja(aviso: AvisoDelLector): Franja? = when (aviso) {
     is AvisoDelLector.NoRetiresLaTarjeta -> Franja(TextosDelChip.NO_RETIRES_LA_TARJETA)
     is AvisoDelLector.RetiraLaTarjeta -> Franja(TextosDelChip.RETIRA_LA_TARJETA)
     is AvisoDelLector.RetiraLaAnterior -> Franja(TextosDelChip.RETIRA_LA_ANTERIOR)
+    is AvisoDelLector.MeteOtraVez -> Franja(TextosDelChip.METELA_OTRA_VEZ, TextosDelChip.NO_SE_LEYO_EL_CHIP)
     AvisoDelLector.Nada -> null
 }
 

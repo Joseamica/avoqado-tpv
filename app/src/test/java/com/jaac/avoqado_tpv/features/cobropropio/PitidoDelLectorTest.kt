@@ -10,9 +10,14 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Bloque 2 (N37): el pitido de «Retira la tarjeta», en el reloj virtual. No suena nada: se apunta a qué hora se pidió cada pitido. */
+/**
+ * Bloque 2 (N37): el pitido de los avisos de sacar la tarjeta, en el reloj virtual, y cuáles salen altos. No suena nada: se apunta a qué
+ * hora se pidió cada pitido.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PitidoDelLectorTest {
     private val folio = AttemptId.nuevo()
@@ -59,5 +64,29 @@ class PitidoDelLectorTest {
         aviso.value = AvisoDelLector.RetiraLaTarjeta(folio)
         advanceTimeBy(1_000)
         assertEquals(1, pitidos.size)
+    }
+
+    /** El aviso sigue puesto después de sacar la tarjeta: repetir el pitido diría que sigue adentro. */
+    @Test fun `n37e MeteOtraVez suena una vez y se calla`() = runTest {
+        escuchar()
+        advanceTimeBy(500)
+        aviso.value = AvisoDelLector.MeteOtraVez(folio)
+        advanceTimeBy(70_000)
+        assertEquals(listOf(500L), pitidos)
+        // La metió y el chip tampoco contestó: vuelve a aparecer, y vuelve a sonar una vez.
+        aviso.value = AvisoDelLector.NoRetiresLaTarjeta(folio)
+        advanceTimeBy(3_000)
+        aviso.value = AvisoDelLector.MeteOtraVez(folio)
+        advanceTimeBy(70_000)
+        assertEquals(listOf(500L, 73_500L), pitidos)
+    }
+
+    @Test fun `n37f los avisos de sacar la tarjeta salen altos y los demas no`() {
+        for (alto in listOf(AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.MeteOtraVez(folio))) {
+            assertTrue("$alto", saleAlta(alto))
+        }
+        for (bajo in listOf(AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio), AvisoDelLector.Nada)) {
+            assertFalse("$bajo", saleAlta(bajo))
+        }
     }
 }

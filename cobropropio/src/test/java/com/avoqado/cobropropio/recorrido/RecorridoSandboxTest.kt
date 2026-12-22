@@ -94,7 +94,7 @@ import kotlin.time.Duration.Companion.seconds
  * token, credencial, el cuerpo crudo ni texto libre de una respuesta: HTTP, `status`, códigos, folios, latencias, nombres de
  * campo, y de cada texto sólo su largo (y su forma si es un dato corto sin espacios).
  *
- * Pasos: (1) venta normal; (2) venta cuya respuesta un envoltorio retiene más allá de `esperaRespuesta`, para que el
+ * Pasos: (1) venta normal; (2) venta cuya respuesta un envoltorio retiene hasta que vence `esperaRespuesta`, para que el
  * MOTOR la reverse por el arbitraje, el reclamo durable, el techo y el cierre; (3) otra venta después del
  * reverso; (4) lo mismo que la 2 con una Amex, que viaja con `plainData` en vez de `dukptData`; (5) la cancelación de la
  * venta 3 por el motor, con la misma tarjeta sintética y una lectura nueva (T9: el preflight y el sobre real de la
@@ -154,17 +154,16 @@ class RecorridoSandboxTest {
     )
 
     /**
-     * Pasa todo al `ClienteBlumon` real. Retiene la respuesta de UNA venta (la marcada) más allá de `esperaRespuesta`, y
-     * manda los reversos por un cliente con su propio `EnvioUnico`, para leer sin cruces los bytes que salieron.
+     * Pasa todo al `ClienteBlumon` real. A UNA venta (la marcada) le pierde la respuesta: al vencer su `lecturaHasta` entrega el
+     * corte del transporte, que es el único reloj de la venta. Y manda los reversos por un cliente con su propio `EnvioUnico`,
+     * para leer sin cruces los bytes que salieron.
      */
     private inner class Envoltorio(
         private val real: ClienteBlumon,
         private val paraReverso: ClienteBlumon,
         private val envioReverso: EnvioUnico,
-        private val retencionMs: Long,
     ) : PuertoBlumon {
         val retenerLaSiguiente = AtomicBoolean(false)
-        val retenidaDevuelta = AtomicBoolean(false)
         val ventas = CopyOnWriteArrayList<MedidaDeVenta>()
         val reversos = CopyOnWriteArrayList<MedidaDeReverso>()
         val sesiones = CopyOnWriteArrayList<Long>()
@@ -181,11 +180,9 @@ class RecorridoSandboxTest {
             val inicio = mono()
             val r = real.cobrar(sesion, cuerpo, espera, limites)
             ventas += MedidaDeVenta(r, inicio, mono() - inicio, retener)
-            if (retener) {
-                delay(retencionMs)
-                retenidaDevuelta.set(true)
-            }
-            return r
+            if (!retener) return r
+            delay(limites.lecturaHasta - mono())
+            return Respuesta.SinRespuesta("TIEMPO", r.cuerpoVaciado)
         }
 
         override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
@@ -251,7 +248,6 @@ class RecorridoSandboxTest {
             cliente,
             ClienteBlumon(endpoints, envioReverso, credencial, identidad, SecureRandom()),
             envioReverso,
-            retencionMs = relojes.esperaRespuesta + 10_000,
         )
         val servidor = ServidorFalso()
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -274,12 +270,11 @@ class RecorridoSandboxTest {
         /** Una venta por el motor, con su evidencia. */
         suspend fun vender(paso: String, lectura: (Long) -> Lectura, pan: String, retener: Boolean = false): Venta {
             lector.lectura = lectura
-            val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS, tocadoEn = 0)
+            val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS, tocadoEn = mono())
             nota("\n## $paso")
             nota("reference: el AttemptId, ${s.id.valor.length} caracteres, tal cual")
             val antes = blumon.ventas.size
             blumon.retenerLaSiguiente.set(retener)
-            blumon.retenidaDevuelta.set(false)
             val inicio = mono()
             val eventos = withTimeout(120_000) { motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
             nota("eventos: ${eventos.joinToString(" → ") { ev(it) }} (terminal a los ${mono() - inicio} ms)")
@@ -314,9 +309,6 @@ class RecorridoSandboxTest {
                 nota("  clasificador del reverso (sin el motor): ${claseDelReverso(Clasificador.reverso(r.respuesta, v.esperado))}")
                 diagnostico(r.respuesta, v.esperado)
             }
-            withTimeout(60_000) { while (!blumon.retenidaDevuelta.get()) delay(200) }
-            delay(2_000) // guardarRespuestaTardia
-            nota("fila tras soltar la respuesta retenida: ${fila(libreta.buscar(v.s.id))}")
             nota("resolucionesTardias de esta venta: ${tardias.filter { it.first == v.s.id }.joinToString { ev(it.second) }}")
             return Retenida(v, f, reversos)
         }
@@ -350,7 +342,7 @@ class RecorridoSandboxTest {
         nota("fila: ${fila(libreta.buscar(c.s.id))}")
 
         // 4 · Como la 2, con una Amex.
-        val amex = venderRetenida("4 · Venta retenida con Amex ⇒ reverso del motor", { LecturasDePrueba.amexPlasticoVenta(it) }, LecturasDePrueba.PAN_AMEX)
+        val amex = venderRetenida("4 · Venta retenida con Amex ⇒ reverso del motor", { LecturasDePrueba.amexPlasticoVenta(it).toque(4) }, LecturasDePrueba.PAN_AMEX)
 
         // 5 · T9: la cancelación de la venta 3, por el motor: la misma tarjeta sintética con una lectura nueva.
         nota("\n## 5 · Cancelación de la venta 3 (la misma Mastercard sintética, lectura nueva: otro 9F26 y 9F36)")

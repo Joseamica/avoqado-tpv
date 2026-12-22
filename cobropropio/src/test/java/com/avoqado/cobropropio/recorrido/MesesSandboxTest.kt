@@ -36,7 +36,8 @@ import kotlin.time.Duration.Companion.seconds
  * contado (con otra, el clasificador podría dudar y el motor reversaría una venta buena) y que su reverso, que va sin `promotion`, se confirme.
  *
  * Se salta sin `COBRO_PROPIO_SANDBOX_FILE` (el archivo de `SesionSandboxTest`; cada corrida pide llaves nuevas para SU cuenta). En
- * `COBRO_PROPIO_EVIDENCIA` escribe la forma de cada sobre: rutas, tipos y largos, nunca valores. Mientras la cuenta no tenga planes truena
+ * `COBRO_PROPIO_EVIDENCIA` escribe de cada venta y de cada reverso el folio, para buscarla en el portal, lo que [dijo] Blumon y la forma del
+ * sobre: rutas, tipos y largos. Nunca un dato de la tarjeta, una llave, un token ni el cuerpo. Mientras la cuenta no tenga planes truena
  * diciendo `TX_005`: es el aviso de que Blumon no los ha activado.
  */
 class MesesSandboxTest {
@@ -72,7 +73,10 @@ class MesesSandboxTest {
         val sesion = checkNotNull(cliente.iniciarSesion(20.seconds)) { "sin sesión en el sandbox (no se imprime por qué)" }
         var n = 0
 
-        /** Vende y, si se aprobó, reversa. Regresa la forma de lo aprobado, sin largos; `null` si no se aprobó. */
+        /**
+         * Vende y reversa, también si quedó en duda. Regresa la forma de lo que contestó Blumon, sin largos; `null` si no hay qué comparar: dijo
+         * que no, tronó, no contestó o la venta no salió.
+         */
         suspend fun vender(t: Tarjeta, meses: Int?): Set<String>? {
             val nombre = "${t.marca} ${meses?.let { "a $it meses" } ?: "de contado"}"
             val id = AttemptId.nuevo()
@@ -86,17 +90,18 @@ class MesesSandboxTest {
             val esperado = Clasificador.Esperado(id, IMPORTE, t.pan, Ambiente.SANDBOX)
 
             val venta = cliente.cobrar(sesion, cuerpo, ESPERA, envio.hastaSuEspera(ESPERA))
-            anotar(nombre, venta)
+            anotar(nombre, id, venta)
             val desenlace = Clasificador.venta(venta, esperado, CatalogoDeRechazos.BLUMON)
-            if (desenlace !is DesenlaceDeVenta.Aprobada) {
-                problemas += "$nombre: ${desenlace::class.simpleName} · ${dijo(venta)}"
-                return null
-            }
+            if (desenlace !is DesenlaceDeVenta.Aprobada) problemas += "$nombre: ${desenlace::class.simpleName} · ${dijo(venta)}"
+            // Sólo un «no» de Blumon, o lo que no salió, se queda sin reverso: una duda puede ser una venta aprobada. Un «no» trae un código
+            // que el clasificador lee; `E_000` no lo es: Blumon tronó.
+            val sobre = (venta as? Respuesta.Http)?.sobre()
+            if (desenlace == DesenlaceDeVenta.NoEnviada || (sobre?.status == false && sobre.codigoDeError != null)) return null
             val reverso = cliente.reversar(CuerpoCongelado(cuerpo, sesion.token), ESPERA, envio.hastaSuEspera(ESPERA)) {}
-            anotar("reverso de $nombre", reverso)
+            anotar("reverso de $nombre", id, reverso)
             val clase = Clasificador.reverso(reverso, esperado)
             if (clase !is ClaseDelReverso.Confirmado) problemas += "reverso de $nombre: ${clase::class.simpleName} · ${dijo(reverso)}"
-            return forma(venta).mapTo(HashSet()) { it.replace(LARGO, "") }
+            return forma(venta).mapTo(HashSet()) { it.replace(LARGO, "") }.takeIf { it.isNotEmpty() && sobre?.status != false }
         }
 
         sesion.material.use {
@@ -111,19 +116,28 @@ class MesesSandboxTest {
         }
     }
 
-    private fun anotar(nombre: String, r: Respuesta) {
-        notas.appendLine("\n## $nombre · ${dijo(r)}")
+    private fun anotar(nombre: String, id: AttemptId, r: Respuesta) {
+        notas.appendLine("\n## $nombre · folio ${id.valor} · ${dijo(r)}")
         forma(r).forEach(notas::appendLine)
     }
 
     /** `ruta:tipo:largo` de cada campo, como lo da el lector del motor: nunca un valor. */
     private fun forma(r: Respuesta): List<String> = (r as? Respuesta.Http)?.apariciones()?.forma()?.split("; ").orEmpty()
 
-    /** Lo que contestó Blumon: su código y su texto, y éste sólo si son puras letras (con dígitos podría traer un dato de la tarjeta). */
+    /**
+     * Lo que contestó Blumon: su código, su texto y si trae otro importe. Un código que el clasificador no lee (`E_000`) sale sólo si tiene
+     * forma de código. Del texto, la primera línea y 80 caracteres, con cada palabra que lleve un dígito tapada entera: ahí podría venir un
+     * dato de la tarjeta, una llave o un token.
+     */
     private fun dijo(r: Respuesta): String {
         if (r !is Respuesta.Http) return r.toString()
-        val texto = (r.apariciones()?.en("error", "description") as? Escalar.Texto)?.v?.takeIf(SOLO_LETRAS::matches)
-        return listOfNotNull("HTTP ${r.codigo}", r.sobre()?.codigoDeError, texto).joinToString(" ")
+        val a = r.apariciones()
+        val codigo = r.sobre()?.codigoDeError
+            ?: a?.en("error", "code")?.let { (it as? Escalar.Texto)?.v?.takeIf(CODIGO::matches) ?: "código callado" }
+        val texto = (a?.en("error", "description") as? Escalar.Texto)?.v?.trim()?.lines()?.first()
+            ?.replace(PALABRA) { p -> if (p.value.any(Char::isDigit)) "#".repeat(p.value.length) else p.value }?.take(80)
+        val otroImporte = "otro importe".takeIf { r.sobre()?.importesCentavos.orEmpty().any { it != IMPORTE } }
+        return listOfNotNull("HTTP ${r.codigo}", codigo, texto, otroImporte).joinToString(" ")
     }
 
     private companion object {
@@ -131,6 +145,7 @@ class MesesSandboxTest {
         const val IMPORTE = 300_000L
         val ESPERA = 25.seconds
         val LARGO = Regex(":[0-9]+$")
-        val SOLO_LETRAS = Regex("^[\\p{L} ,.]{1,80}$")
+        val CODIGO = Regex("^[A-Z]{1,4}_?[0-9]{3}$|^[0-9A-Z]{2}$")
+        val PALABRA = Regex("\\S+")
     }
 }

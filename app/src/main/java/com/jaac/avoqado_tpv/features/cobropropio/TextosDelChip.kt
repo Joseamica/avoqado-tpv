@@ -58,6 +58,10 @@ internal fun tarjetaAdentro(aviso: AvisoDelLector): Boolean = when (aviso) {
     is AvisoDelLector.RetiraLaTarjeta, is AvisoDelLector.RetiraLaAnterior, is AvisoDelLector.MeteOtraVez, AvisoDelLector.Nada -> false
 }
 
+/** El centro ya dijo «Procesando chip...»: no vuelve a pedir la tarjeta, salvo que el lector pida meterla otra vez. */
+internal fun sigueConElChip(antes: Boolean, aviso: AvisoDelLector): Boolean =
+    tarjetaAdentro(aviso) || (antes && aviso !is AvisoDelLector.MeteOtraVez)
+
 /**
  * El texto de la espera de la tarjeta. El reembolso va por el SDK de siempre: su texto no cambia. Con `MeteOtraVez` la antena está apagada
  * hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría.

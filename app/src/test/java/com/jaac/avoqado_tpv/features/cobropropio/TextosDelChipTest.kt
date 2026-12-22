@@ -80,6 +80,19 @@ class TextosDelChipTest {
         )) assertFalse("$aviso", tarjetaAdentro(aviso))
     }
 
+    /** Ya leída, el aviso se quita si la sacan antes de salir al banco, y también justo antes del error: el centro no la vuelve a pedir. */
+    @Test fun `p11n leido el chip el centro ya no pide la tarjeta salvo que el lector pida meterla otra vez`() {
+        val adentro = AvisoDelLector.NoRetiresLaTarjeta(folio)
+        val sigue = mapOf(
+            listOf(adentro, AvisoDelLector.Nada) to true,
+            listOf(AvisoDelLector.PideNip(folio, 1), adentro, AvisoDelLector.RetiraLaTarjeta(folio)) to true,
+            listOf(adentro, AvisoDelLector.MeteOtraVez(folio), AvisoDelLector.Nada) to false,
+            listOf(AvisoDelLector.Nada) to false,
+            listOf(AvisoDelLector.RetiraLaAnterior(folio)) to false,
+        )
+        assertEquals(sigue, sigue.mapValues { (avisos) -> avisos.fold(false, ::sigueConElChip) })
+    }
+
     @Test fun `z10 los textos de por que no se cobro se titulan como No se cobro`() {
         for (causa in CausaDelNoSeCobro.entries) {
             val texto = textoDeLaCausa(causa)

@@ -35,9 +35,10 @@ class PantallaPasaReiniciarTest {
     @Test fun `con la tarjeta adentro DetectingCard dice Procesando chip sin el aviso rojo, y si no es la espera de siempre`() {
         val rama = trozo("is PaymentState.DetectingCard ->", "is PaymentState.Processing ->")
         val elAviso = "val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()"
-        val siAdentro = "if (tarjetaAdentro(aviso)) PaymentLoadingContent("
+        val leido = "val conElChip by remember(viewModel) { viewModel.avisoDelLector.runningFold(false, ::sigueConElChip) }.collectAsState(false)"
+        val siAdentro = "if (conElChip) PaymentLoadingContent("
         val siNo = ") else PaymentDetectingCard("
-        for (pieza in listOf(elAviso, siAdentro, siNo)) assertEquals("«$pieza» sale una vez en $rama", 2, rama.split(pieza).size)
+        for (pieza in listOf(elAviso, leido, siAdentro, siNo)) assertEquals("«$pieza» sale una vez en $rama", 2, rama.split(pieza).size)
         val adentro = rama.substringAfter(siAdentro).substringBefore(siNo)
         assertTrue(adentro, "message = \"Procesando chip...\"," in adentro)
         assertFalse(adentro, "showTimeoutWarning" in adentro)

@@ -73,7 +73,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
-import com.jaac.avoqado_tpv.features.cobropropio.tarjetaAdentro
+import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
@@ -110,6 +110,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Search
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.runningFold
 
 /**
  * PaymentScreen - EMV chip card payment with online authorization via Blumon Momentum
@@ -824,8 +825,10 @@ fun PaymentScreen(
                         }
                     }
                     val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()
+                    // Dura lo que esta espera. No es el «WithLifecycle»: ése olvidaría lo leído si el teclado del NIP detiene la pantalla.
+                    val conElChip by remember(viewModel) { viewModel.avisoDelLector.runningFold(false, ::sigueConElChip) }.collectAsState(false)
                     // Con el motor propio leyendo el chip, lo mismo que con el SDK. Sin el aviso rojo: el cliente puede estar tecleando su NIP.
-                    if (tarjetaAdentro(aviso)) PaymentLoadingContent(
+                    if (conElChip) PaymentLoadingContent(
                         message = "Procesando chip...",
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     ) else PaymentDetectingCard(

@@ -12,6 +12,7 @@ import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.BlumonDePrueba
 import com.avoqado.cobropropio.motor.crearMotorDeCobroParaPruebas
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher
+import com.pax.jemv.clcommon.RetCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,6 +71,22 @@ class MotorConLectorPaxTest {
         assertTrue("${c.llamadas}", "chip:leerChip" !in c.llamadas && "chip:prepararContacto $IMPORTE" !in c.llamadas)
         assertEquals("sólo por la antena", 1, c.llamadas.count { it == "kernel" })
         assertTrue("${c.avisos}", c.avisos.any { it is AvisoDelLector.RetiraLaAnterior })
+        assertEquals(1, c.ventas)
+    }
+
+    /** La primera vez el chip no contesta; sacan la tarjeta, la vuelven a meter y se queda adentro. */
+    @Test(timeout = 60_000) fun `un chip que no contesta y luego si sale una sola vez al banco`() {
+        val c = cobrar(chip = true) {
+            var lecturas = 0
+            var adentro = 0
+            val contesta = lecturaDelChip
+            ranura = { adentro-- > 0 }
+            ambos = { adentro = if (lecturas == 0) 1 else Int.MAX_VALUE; Gano.CHIP }
+            lecturaDelChip = { o -> if (lecturas++ == 0) Kernel(null, RetCode.ICC_RESET_ERR, null, null) else contesta(o) }
+        }
+        assertTrue("${c.final}", c.final is EventoDeCobro.Aprobado)
+        assertEquals(2, c.llamadas.count { it == "chip:leerChip" })
+        assertTrue("${c.avisos}", c.avisos.any { it is AvisoDelLector.MeteOtraVez })
         assertEquals(1, c.ventas)
     }
 

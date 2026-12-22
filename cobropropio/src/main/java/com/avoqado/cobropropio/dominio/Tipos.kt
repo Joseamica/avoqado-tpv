@@ -178,7 +178,10 @@ public interface LectorDeTarjeta {
     /** El buzón: lo que contestó el banco para la segunda generación del chip de [folio]. */
     public fun dejar(folio: AttemptId, respuesta: RespuestaDelBanco) {}
 
-    /** El chip ganó el sondeo de [folio]; una vez `true`, se queda `true`. */
+    /**
+     * El chip ganó el sondeo de [folio]. Sólo regresa a `false` si ese chip no contestó y la venta sigue sin él; cuando `leer` ya regresó, o
+     * después de [detener], ya no cambia.
+     */
     public fun sesionDeChip(folio: AttemptId): Boolean = false
 
     /** El lector se quedó colgado en una llamada nativa. */

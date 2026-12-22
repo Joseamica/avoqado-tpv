@@ -62,6 +62,7 @@ internal fun textoDelLector(aviso: AvisoDelLector, soloAntena: Boolean, colgado:
         AvisoDelLector.Nada -> "Nada"
         is AvisoDelLector.PideNip -> "PideNip ${aviso.n}"
         is AvisoDelLector.NoRetiresLaTarjeta -> "NoRetiresLaTarjeta"
+        is AvisoDelLector.MeteOtraVez -> "No se leyó el chip. Saca la tarjeta y métela otra vez."
         is AvisoDelLector.RetiraLaTarjeta -> "RetiraLaTarjeta"
         is AvisoDelLector.RetiraLaAnterior -> "RetiraLaAnterior"
     } + " · sólo antena: ${siONo(soloAntena)} · colgado: ${siONo(colgado)}" + if (vigiaCorto) " · vigía corto" else ""

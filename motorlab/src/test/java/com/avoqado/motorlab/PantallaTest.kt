@@ -165,6 +165,7 @@ class PantallaTest {
             AvisoDelLector.Nada to "Nada",
             AvisoDelLector.PideNip(folio, 2) to "PideNip 2",
             AvisoDelLector.NoRetiresLaTarjeta(folio) to "NoRetiresLaTarjeta",
+            AvisoDelLector.MeteOtraVez(folio) to "No se leyó el chip. Saca la tarjeta y métela otra vez.",
             AvisoDelLector.RetiraLaTarjeta(folio) to "RetiraLaTarjeta",
             AvisoDelLector.RetiraLaAnterior(folio) to "RetiraLaAnterior",
         )

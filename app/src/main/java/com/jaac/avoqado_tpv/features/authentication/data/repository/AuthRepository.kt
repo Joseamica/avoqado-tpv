@@ -235,8 +235,8 @@ class AuthRepository @Inject constructor(
         cargar("los permisos") { permissionsRepository.getPermissions(forceRefresh = true) } // los botones que ve esta persona
         // Salir las borra, y sin ellas la bienvenida sale con otros botones.
         cargar("las funciones") { modulesRepository.fetchAndCache() }
-        // El servidor sólo manda `angelpayAuth` con la sesión de una persona: la que se pidió al abrir la app no la trae y, sin ella, el
-        // primer cobro de AngelPay falla con «AngelPay requiere autenticación».
+        // Trae la cuenta de AngelPay, que sólo vive en memoria: si al abrir la app no se pudo traer, sin ésta el primer cobro falla con
+        // «AngelPay requiere autenticación».
         cargar("la configuración") { terminalConfigRepository.fetchConfig(serialNumber) }
     }
 

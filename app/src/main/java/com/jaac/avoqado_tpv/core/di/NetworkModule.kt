@@ -145,6 +145,11 @@ object NetworkModule {
             // Retry on connection failure (helps when pingInterval evicts a dead conn mid-call)
             .retryOnConnectionFailure(true)
 
+            // hz:d4e88578:D1: OkHttp deja 5 a la vez por servidor y la terminal habla con uno solo. La entrada con PIN pide cinco por aquí:
+            // con ese tope, el latido, la renovación de la sesión y las ventas guardadas esperaban a que acabara. Con 10 conservan sus
+            // cinco lugares de siempre, y por HTTP/2 van todas en la misma conexión.
+            .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 10 })
+
             // Certificate pinning (PRODUCTION ONLY)
             .apply {
                 certificatePinner?.let { pinner ->

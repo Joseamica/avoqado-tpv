@@ -10,6 +10,7 @@ import com.avoqado.cobropropio.blumon.CredencialDelCliente
 import com.avoqado.cobropropio.blumon.CuerpoCongelado
 import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.blumon.DesenlaceDeCancelacion
+import com.avoqado.cobropropio.blumon.DesenlaceDeVenta
 import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.dominio.Ambiente
@@ -38,6 +39,7 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.Relojes
 import com.avoqado.cobropropio.privacidad.HuellaHmac
 import com.avoqado.cobropropio.red.Endpoints
@@ -56,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -267,8 +270,12 @@ class RecorridoSandboxTest {
         nota("# Recorrido del motor contra el sandbox · ${Instant.now()}")
         nota("ambiente=SANDBOX · importe=100 centavos · reference = el AttemptId (32 hexadecimales) · relojes por defecto")
 
+        /** Codex 2b r2 (4): el final se publica antes de soltar el motor; sin esperarlo, el paso siguiente puede toparse con `TerminalOcupada`. */
+        suspend fun esperarMotorLibre() = withTimeout(60_000) { motor.ocupacion.first { it == Ocupacion.LIBRE } }
+
         /** Una venta por el motor, con su evidencia. */
         suspend fun vender(paso: String, lectura: (Long) -> Lectura, pan: String, retener: Boolean = false): Venta {
+            esperarMotorLibre()
             lector.lectura = lectura
             val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-recorrido", 100, Origen.VINCULADO_AL_POS, tocadoEn = mono())
             nota("\n## $paso")
@@ -313,9 +320,12 @@ class RecorridoSandboxTest {
             return Retenida(v, f, reversos)
         }
 
-        /** Lo que vio la cajera, UNA vuelta escrita y leída que confirma, y la fila con lo reportado. */
+        /** Una venta que Blumon sí aprobó; lo que vio la cajera, UNA vuelta escrita y leída que confirma, y la fila con lo reportado. */
         fun seReverso(cual: String, r: Retenida) {
             val id = r.venta.s.id
+            // Codex 2b r2 (3): si la respuesta que se perdió no era una aprobación, reversarla no prueba nada.
+            val perdida = r.venta.medida?.let { Clasificador.venta(it.respuesta, r.venta.esperado, CatalogoDeRechazos.BLUMON) }
+            assertTrue("$cual: la respuesta que se perdió no era una Aprobada", perdida is DesenlaceDeVenta.Aprobada)
             assertEquals("la cajera de $cual", listOf("RevisandoConElBanco", "NoSeCobro"), r.venta.eventos.takeLast(2).map(::ev))
             val vuelta = r.reversos.firstOrNull { it.bytesEscritos > 0 && it.respuesta is Respuesta.Http && it.leidaEsLaDevuelta }
             assertTrue("$cual: ningún POST de reverso escrito con respuesta leída", vuelta != null)
@@ -350,6 +360,7 @@ class RecorridoSandboxTest {
         val cancelacion = SolicitudDeCancelacion(AttemptId.nuevo(), "venue-recorrido", c.s.id)
         val refs = mapOf(cancelacion.id.valor to "el AttemptId de la CANCELACIÓN", c.s.id.valor to "el AttemptId de la VENTA original")
         val esperadoC = Clasificador.Esperado(cancelacion.id, c.s.importeCentavos, LecturasDePrueba.PAN_MASTERCARD, Ambiente.SANDBOX)
+        esperarMotorLibre()
         val inicioC = mono()
         val eventosC = withTimeout(120_000) { motor.cancelar(cancelacion).toList() }
         nota("eventos: ${eventosC.joinToString(" → ") { ev(it) }} (terminal a los ${mono() - inicioC} ms)")
@@ -590,7 +601,7 @@ class RecorridoSandboxTest {
     }
 
     private fun desenlace(d: Any): String = when (d) {
-        is com.avoqado.cobropropio.blumon.DesenlaceDeVenta.Aprobada -> "Aprobada(op=${d.operationNumber}, aut=${forma(d.autorizacion)})"
+        is DesenlaceDeVenta.Aprobada -> "Aprobada(op=${d.operationNumber}, aut=${forma(d.autorizacion)})"
         else -> d.toString()
     }
 

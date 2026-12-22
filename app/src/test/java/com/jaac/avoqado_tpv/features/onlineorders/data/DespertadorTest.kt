@@ -3,10 +3,12 @@ package com.jaac.avoqado_tpv.features.onlineorders.data
 import android.app.AlarmManager
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import dagger.hilt.internal.GeneratedComponent
 import dagger.hilt.internal.GeneratedComponentManager
 import io.mockk.every
@@ -23,6 +25,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.time.Duration
 
@@ -45,18 +48,54 @@ class DespertadorTest {
     private val app = ApplicationProvider.getApplicationContext<AppConVigia>()
     private val alarmas get() = shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms
 
+    /** El reloj de la terminal. */
+    private var reloj = 1_800_000_000_000L
+    private fun despertador() = Despertador(app) { reloj }
+
+    /** Pasan los 30 s de una vuelta del vigía. Si alguien movió el reloj de la terminal, salta el reloj; el tiempo encendida, no. */
+    private fun pasaUnaVuelta(movida: Long = 0) {
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
+        reloj += 30_000 + movida
+    }
+
+    /** Finge la versión de Android que lee [Despertador]: con la de verdad, Robolectric baja cientos de MB por cada una. */
+    private fun enAndroid(sdk: Int, prueba: () -> Unit) {
+        val real = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        try {
+            prueba()
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", real)
+        }
+    }
+
+    /** La única puesta es de reloj y suena dentro de [faltan]. */
+    private fun quedoLaDeReloj(faltan: Long) {
+        val alarma = alarmas.single()
+        assertThat(alarma.alarmClockInfo?.triggerTime).isEqualTo(reloj + faltan)
+        assertThat(alarma.type).isEqualTo(AlarmManager.RTC_WAKEUP)
+    }
+
+    /** La única puesta cuenta tiempo, con esa [ventana] (exacta o no), y suena dentro de [faltan]. */
+    private fun quedoLaQueCuentaTiempo(faltan: Long, ventana: Long) {
+        val alarma = alarmas.single()
+        assertThat(alarma.alarmClockInfo).isNull()
+        assertThat(alarma.windowLengthMs).isEqualTo(ventana)
+        assertThat(alarma.triggerAtMs).isEqualTo(SystemClock.elapsedRealtime() + faltan)
+        assertThat(alarma.type).isEqualTo(AlarmManager.ELAPSED_REALTIME_WAKEUP)
+        assertThat(alarma.isAllowWhileIdle).isTrue()
+    }
+
+    private fun quedoLaExacta(faltan: Long) = quedoLaQueCuentaTiempo(faltan, ShadowAlarmManager.WINDOW_EXACT)
+
     @Test
     fun `cambia la hora y queda una sola alarma, la nueva`() {
-        Despertador(app).poner(2_700_000)
+        despertador().poner(2_700_000)
         // Otro objeto: la app se cerró y se volvió a abrir, y la alarma de antes sigue en el sistema.
-        Despertador(app).poner(840_000)
+        despertador().poner(840_000)
 
-        val alarma = alarmas.single()
-        assertThat(alarma.triggerAtMs).isEqualTo(SystemClock.elapsedRealtime() + 840_000)
-        assertThat(alarma.type).isEqualTo(AlarmManager.ELAPSED_REALTIME_WAKEUP)
-        assertThat(alarma.windowLengthMs).isEqualTo(ShadowAlarmManager.WINDOW_EXACT)
-        assertThat(alarma.isAllowWhileIdle).isTrue()
-        val alSonar = shadowOf(alarma.operation)
+        quedoLaDeReloj(840_000)
+        val alSonar = shadowOf(alarmas.single().operation)
         assertThat(alSonar.isBroadcast).isTrue()
         assertThat(alSonar.savedIntent.component?.className).isEqualTo(ReceptorDelDespertador::class.java.name)
     }
@@ -73,18 +112,89 @@ class DespertadorTest {
     }
 
     @Test
+    fun `Android 9 lleva la de reloj`() = enAndroid(28) {
+        despertador().poner(840_000)
+        quedoLaDeReloj(840_000)
+    }
+
+    @Test
+    fun `Android 10 lleva la exacta, que al sonar trae red aunque la pantalla esté bloqueada`() = enAndroid(29) {
+        despertador().poner(840_000)
+        quedoLaExacta(840_000)
+    }
+
+    @Test
+    fun `Android 11 lleva la exacta, como Android 10`() = enAndroid(30) {
+        despertador().poner(840_000)
+        quedoLaExacta(840_000)
+    }
+
+    @Test
     @Config(sdk = [34])
-    fun `sin permiso de alarma exacta usa la inexacta, sin tronar, y con permiso la exacta`() {
-        for ((conPermiso, ventana) in listOf(false to ShadowAlarmManager.WINDOW_HEURISTIC, true to ShadowAlarmManager.WINDOW_EXACT)) {
-            ShadowAlarmManager.setCanScheduleExactAlarms(conPermiso)
+    fun `Android 12 o más lleva la de reloj, y sin permiso de alarma exacta la inexacta, sin tronar`() {
+        for (sdk in listOf(31, 34)) enAndroid(sdk) {
+            ShadowAlarmManager.setCanScheduleExactAlarms(false)
+            val sinPermiso = despertador()
+            sinPermiso.poner(840_000)
+            quedoLaQueCuentaTiempo(840_000, ShadowAlarmManager.WINDOW_HEURISTIC)
+            // Ésta tampoco se vuelve a poner para la misma hora.
+            val inexacta = alarmas.single()
+            pasaUnaVuelta()
+            sinPermiso.poner(810_000)
+            assertThat(alarmas.single()).isSameInstanceAs(inexacta)
 
-            Despertador(app).poner(840_000)
+            ShadowAlarmManager.setCanScheduleExactAlarms(true)
+            despertador().poner(840_000)
+            quedoLaDeReloj(840_000)
+        }
+    }
 
-            val alarma = alarmas.single()
-            assertThat(alarma.windowLengthMs).isEqualTo(ventana)
-            assertThat(alarma.triggerAtMs).isEqualTo(SystemClock.elapsedRealtime() + 840_000)
-            assertThat(alarma.type).isEqualTo(AlarmManager.ELAPSED_REALTIME_WAKEUP)
-            assertThat(alarma.isAllowWhileIdle).isTrue()
+    @Test
+    fun `la misma hora no se vuelve a poner, y con más de 5 s de diferencia sí`() {
+        for ((sdk, quedo) in listOf(28 to ::quedoLaDeReloj, 29 to ::quedoLaExacta)) enAndroid(sdk) {
+            val despertador = despertador()
+            despertador.poner(840_000)
+            val puesta = alarmas.single()
+
+            // La siguiente vuelta pide la misma hora, con la diferencia de lo que tardó la respuesta.
+            pasaUnaVuelta()
+            for (diferencia in listOf(0L, 40L, -40L, 5_000L, -5_000L)) {
+                despertador.poner(810_000 + diferencia)
+                assertWithMessage("Android $sdk, $diferencia ms").that(alarmas.single()).isSameInstanceAs(puesta)
+            }
+
+            despertador.poner(815_001)
+            quedo(815_001)
+            // Contra la última que puso, no contra la primera.
+            despertador.poner(810_000)
+            quedo(810_000)
+        }
+    }
+
+    @Test
+    fun `si alguien mueve el reloj de la terminal, la siguiente vuelta la corrige`() {
+        for (movida in listOf(3_600_000L, -3_600_000L)) {
+            val despertador = despertador()
+            despertador.poner(840_000)
+
+            pasaUnaVuelta(movida)
+            despertador.poner(810_000)
+
+            quedoLaDeReloj(810_000)
+        }
+    }
+
+    @Test
+    fun `al quitarla se olvida, y pedirla para la misma hora la vuelve a poner`() {
+        for ((sdk, quedo) in listOf(28 to ::quedoLaDeReloj, 29 to ::quedoLaExacta)) enAndroid(sdk) {
+            val despertador = despertador()
+            despertador.poner(840_000)
+            despertador.poner(null)
+            assertThat(alarmas).isEmpty()
+
+            despertador.poner(840_000)
+
+            quedo(840_000)
         }
     }
 

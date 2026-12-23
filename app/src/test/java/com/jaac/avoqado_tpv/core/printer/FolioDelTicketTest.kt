@@ -80,7 +80,7 @@ class FolioDelTicketTest {
     fun `P1 al imprimir, el Pago rapido usa el numero que devolvio el SERVIDOR`() {
         val nexgo = "src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/angelpay/AngelPayPaymentViewModel.kt"
         val rutas = mapOf(
-            nexgo to "orderNumber=folioDelCobro?:receipt.orderNumber",
+            nexgo to "valfolioDelCobro=pendingOrderNumber?:receipt?.orderNumber", // hz:7a1c7b0b:D2: se toma antes de esperar la cuenta
             "src/sandbox/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt" to
                 "currentState.orderNumber?:currentState.receipt?.orderNumber",
             "src/production/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt" to
@@ -89,6 +89,7 @@ class FolioDelTicketTest {
         rutas.forEach { (ruta, esperado) ->
             val codigo = File(ruta).readLines().joinToString("\n") { it.substringBefore("//") }.filterNot { it.isWhitespace() }
             assertThat(codigo).contains(esperado)
+            if (ruta == nexgo) assertThat(codigo.split("orderNumber=folioDelCobro,")).hasSize(3) // PAX y Nexgo
         }
     }
 }

@@ -83,9 +83,9 @@ fun AngelPaySuccessContent(
     state: AngelPayPaymentState.Success,
     showReceiptScreen: Boolean,
     showPrintButton: Boolean = true,
-    /** El recibo está en la fila de la impresora o saliendo: el botón dice «Imprimiendo…» y no se puede tocar (hz:a5bfc2b4:D1). */
-    isPrinting: Boolean = false,
     onPrintReceipt: () -> Unit,
+    /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora): el botón dice «Imprimiendo…» y no se puede tocar. */
+    isPrinting: Boolean = false,
     onSendReceiptEmail: (String) -> Unit = {},
     onSendReceiptWhatsApp: (String) -> Unit = {},
     isSendingReceipt: Boolean = false,
@@ -580,7 +580,7 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable(enabled = !isPrinting, onClick = onPrintReceipt),
+                            .clickable(enabled = !isPrinting) { onPrintReceipt() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(

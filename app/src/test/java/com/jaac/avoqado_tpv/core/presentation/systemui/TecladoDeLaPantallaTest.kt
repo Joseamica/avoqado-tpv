@@ -3,7 +3,6 @@ package com.jaac.avoqado_tpv.core.presentation.systemui
 import android.app.Activity
 import android.app.Application
 import android.graphics.Rect
-import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
@@ -56,7 +55,7 @@ class TecladoDeLaPantallaTest {
     }
 
     @Test
-    fun `la pantalla que se va no le quita el modo del teclado a la que ya esta al frente`() {
+    fun `la pantalla al frente pide su modo de teclado y al irse lo regresa, sin quitarselo a la que llego`() {
         val seVa = Pantalla()
         val llega = Pantalla()
         var sigue by mutableStateOf(true)
@@ -84,7 +83,7 @@ class TecladoDeLaPantallaTest {
     fun `cuando el teclado se guarda se le vuelve a preguntar a Android cuanto mide`() {
         val vista = Robolectric.buildActivity(ComponentActivity::class.java).setup().get().window.also(::avisarCuandoSeGuardeElTeclado).decorView
         var preguntas = 0
-        vista.findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { _, margenes -> margenes.also { preguntas++ } }
+        vista.setOnApplyWindowInsetsListener { v, margenes -> v.onApplyWindowInsets(margenes).also { preguntas++ } }
         val tapado = ReflectionHelpers.getField<Rect>(ReflectionHelpers.getField(vista, "mAttachInfo"), "mVisibleInsets")
         fun teclado(alto: Int): Int {
             preguntas = 0

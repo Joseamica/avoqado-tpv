@@ -81,7 +81,8 @@ fun AvoqadoTopBar(
     val alto = if (subtitle == null) {
         48.dp
     } else {
-        with(LocalDensity.current) { maxOf(48.dp, renglon(resolvedTitleStyle) + renglon(MaterialTheme.typography.bodyMedium)) }
+        // El dp de más: cada renglón se redondea para arriba.
+        with(LocalDensity.current) { maxOf(48.dp, renglon(resolvedTitleStyle) + renglon(MaterialTheme.typography.bodyMedium) + 1.dp) }
     }
 
     // 🔒 Throttle navigation clicks to prevent double-click navigation bugs

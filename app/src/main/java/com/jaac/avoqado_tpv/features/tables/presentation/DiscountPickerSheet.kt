@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,6 +95,7 @@ private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, enCamino:
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -117,7 +119,7 @@ private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, enCamino:
                         Text(
                             text = razonApagado,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.avoqadoColors.statusWarning,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

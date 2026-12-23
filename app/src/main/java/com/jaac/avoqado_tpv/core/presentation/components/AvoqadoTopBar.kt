@@ -24,10 +24,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.jaac.avoqado_tpv.BuildConfig
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -73,6 +76,13 @@ fun AvoqadoTopBar(
     val borderWidth = if (showSandboxBorder) 3.dp else 1.dp
 
     val resolvedTitleStyle = titleStyle ?: MaterialTheme.typography.titleMedium
+
+    // Con la letra grande del aparato, título y subtítulo miden más de 48 dp: a la barra le faltaba la orilla de abajo.
+    val alto = if (subtitle == null) {
+        48.dp
+    } else {
+        with(LocalDensity.current) { maxOf(48.dp, renglon(resolvedTitleStyle) + renglon(MaterialTheme.typography.bodyMedium)) }
+    }
 
     // 🔒 Throttle navigation clicks to prevent double-click navigation bugs
     var isNavigationLocked by remember { mutableStateOf(false) }
@@ -157,7 +167,7 @@ fun AvoqadoTopBar(
             // Custom actions
             actions()
         },
-        expandedHeight = 48.dp,
+        expandedHeight = alto,
         windowInsets = WindowInsets(0.dp),
         colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -167,6 +177,9 @@ fun AvoqadoTopBar(
         )
     )
 }
+
+/** Lo que mide un renglón. No es `lineHeight.toDp()`: Android agranda menos las cifras grandes y Compose lo saca de la letra. */
+private fun Density.renglon(estilo: TextStyle): Dp = estilo.fontSize.toDp() * (estilo.lineHeight.value / estilo.fontSize.value)
 
 // ========== Previews ==========
 

@@ -108,7 +108,7 @@ private fun RenglonDePersona(persona: ActiveStaffMember, laAtiende: Boolean, ena
                     text = persona.name.ifBlank { "Sin nombre" },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 persona.employeeCode?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

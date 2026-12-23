@@ -9,13 +9,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
@@ -1120,14 +1123,15 @@ private fun SplitTypeChips(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
         FORMAS_DE_DIVIDIR.filter { it != CheckoutSplitType.PERPRODUCT || seSepara }.chunked(2).forEach { fila ->
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+            // Del mismo alto aunque una necesite dos renglones (letra grande).
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
                 fila.forEach { forma ->
                     val separa = forma == CheckoutSplitType.PERPRODUCT
                     OpcionDeTexto(
                         texto = forma.label,
                         elegida = forma == selected,
                         onClick = { if (separa) onSeparar() else onSelect(forma) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         enabled = !separa || motivoParaNoSeparar == null,
                     )
                 }
@@ -1453,6 +1457,8 @@ private fun CheckoutBottomBar(
     val efectivoBloqueadoPor = state.efectivoBloqueadoPor
     val hayEfectivo = efectivoDisponible(state, chargeableAmount)
     val cashEnabled = hayEfectivo && !cobroEnCurso
+    // Aire arriba de cada aviso; el de abajo ya lo ponen los botones.
+    val avisoDelPie = PaddingValues(start = Spacing.Space4, end = Spacing.Space4, top = Spacing.Space2)
 
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         HorizontalDivider()
@@ -1460,7 +1466,7 @@ private fun CheckoutBottomBar(
         // (Codex r4 #3: con tiempo, se agotaba debajo del bloqueo remoto sin verse) y no tapa los demás avisos (Codex r5 #2).
         avisoDelCobroVisible(state)?.let { avisoDelCobro ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
+                modifier = Modifier.fillMaxWidth().padding(avisoDelPie),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1476,7 +1482,7 @@ private fun CheckoutBottomBar(
         // sin red es un estado normal.
         state.descuentoSinConexion?.let { descuentoSinConexion ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
+                modifier = Modifier.fillMaxWidth().padding(avisoDelPie),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1492,7 +1498,7 @@ private fun CheckoutBottomBar(
         val aviso = pie.aviso
         if (aviso != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
+                modifier = Modifier.fillMaxWidth().padding(avisoDelPie),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1519,7 +1525,7 @@ private fun CheckoutBottomBar(
                 text = razon,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
+                modifier = Modifier.padding(avisoDelPie),
             )
         }
         if (cerrada) AvoqadoButton(
@@ -1528,7 +1534,7 @@ private fun CheckoutBottomBar(
             fullWidth = true,
             modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
         ) else Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3).height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
         ) {
             // hz:f0b1dac7:D1: una cuenta regalada completa (Total $0.00) no tenía con qué cerrarse; se cierra con un efectivo de $0.00.
@@ -1548,7 +1554,7 @@ private fun CheckoutBottomBar(
                     enabled = cashEnabled,
                     loading = state.isProcessingCash,
                     icon = Icons.Default.Payments,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 CheckoutChargeButton(
                     label = "Tarjeta",
@@ -1557,7 +1563,7 @@ private fun CheckoutBottomBar(
                     enabled = cardEnabled,
                     loading = state.isHandingOffToCard,
                     icon = Icons.Default.CreditCard,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
         }
@@ -1619,7 +1625,7 @@ private fun CheckoutChargeButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
-        modifier = modifier.height(64.dp),
+        modifier = modifier.heightIn(min = 64.dp),
         shape = RoundedCornerShape(percent = 50),
         contentPadding = PaddingValues(horizontal = Spacing.Space3, vertical = Spacing.Space2),
         colors = ButtonDefaults.buttonColors(

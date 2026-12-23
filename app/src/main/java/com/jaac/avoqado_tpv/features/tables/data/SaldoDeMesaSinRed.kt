@@ -298,13 +298,13 @@ private fun destinoAparte(fila: SyncIntentEntity): String? =
     else fila.resultJson?.let(::parsear)?.takeIf { it.isJsonObject }?.asJsonObject?.get("cuentaAparte")
         ?.takeIf { it.isJsonObject }?.asJsonObject?.texto("orderId")
 
-private fun com.google.gson.JsonObject.texto(clave: String): String? =
+internal fun com.google.gson.JsonObject.texto(clave: String): String? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
 private fun com.google.gson.JsonObject.numero(clave: String): BigDecimal? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asBigDecimal
 
-private fun parsear(json: String): JsonElement? = runCatching { JsonParser.parseString(json) }.getOrNull()?.takeIf { it.isJsonObject }
+internal fun parsear(json: String): JsonElement? = runCatching { JsonParser.parseString(json) }.getOrNull()?.takeIf { it.isJsonObject }
 
 /** ¿Algún texto del payload (a cualquier profundidad) es exactamente [cuenta]? */
 private fun nombra(elemento: JsonElement, cuenta: String): Boolean = when {

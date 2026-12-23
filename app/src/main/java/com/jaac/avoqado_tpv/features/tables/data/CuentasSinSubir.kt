@@ -1,7 +1,5 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
@@ -24,7 +22,7 @@ internal fun cuentasSinSubir(
     haceMs: (Long) -> Long,
     horaMs: Long,
 ): List<CuentaSinSubir> {
-    val leidas = filas.mapNotNull { fila -> leer(fila.payloadJson)?.let { fila to it } }
+    val leidas = filas.mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
     return leidas.filter { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }.mapNotNull { (apertura, datos) ->
         val id = datos.texto("localOrderId") ?: return@mapNotNull null
         val suyas = leidas.filter { (_, p) -> p.texto("localOrderId") == id }
@@ -107,7 +105,7 @@ data class Traslado(val cuenta: String, val hacia: List<String>, val actualizand
  */
 internal fun trasladosSinSubir(filas: List<SyncIntentEntity>, idReal: Map<String, String> = emptyMap()): List<Traslado> =
     filas.filter { it.type == SyncIntentTypes.MOVE_ORDER }.mapNotNull { fila ->
-        val datos = leer(fila.payloadJson) ?: return@mapNotNull null
+        val datos = parsear(fila.payloadJson)?.asJsonObject ?: return@mapNotNull null
         val local = datos.texto("localOrderId")
         val cuenta = datos.texto("orderId") ?: local?.let { idReal[it] ?: it } ?: return@mapNotNull null
         Traslado(cuenta, listOf(datos.texto("targetTableId") ?: return@mapNotNull null), local = local?.takeIf { idReal[it] == cuenta })
@@ -158,7 +156,3 @@ internal fun List<DiningTable>.conTraslados(traslados: List<Traslado>): List<Din
         )
     }
 }
-
-private fun leer(json: String): JsonObject? = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
-
-private fun JsonObject.texto(clave: String): String? = get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString

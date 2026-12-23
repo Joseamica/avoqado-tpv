@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -157,6 +158,20 @@ class MesasEnPantallaTest {
 
         assertThat(conCuenta.textos()).containsAtLeast("Mesa M1", "Barra · 4 personas · Atiende Luis", "Total", "$124.00")
         assertThat(conCuenta.queSeTocan().flatMap { listOf(it).textos() }).containsExactly("Cobrar $124.00", "Agregar productos", "Ver cuenta").inOrder()
+    }
+
+    @Test
+    fun D4_con_algo_sin_subir_la_lista_y_el_plano_lo_dicen_y_la_ventana_explica_el_total() {
+        val conAbono = cuenta("c1").copy(saldo = SaldoDeLaCuenta(total = BigDecimal("124.00"), pagado = BigDecimal("24.00"), restante = BigDecimal("100.00")), faltaSubir = true)
+        val mesa = m1.copy(openOrders = listOf(conAbono))
+
+        for (modo in TableViewMode.entries) {
+            val textos = pantalla(modo, mesas = listOf(mesa)).textos().joinToString("\n")
+            assertThat(textos).contains("Sin subir")
+            assertThat(textos).doesNotContain("Restante")
+        }
+        val abierta = ventana(mesa, cobrar = conAbono.textoDeCobrar(importeAlDia = true))
+        assertThat(abierta.textos()).containsAtLeast("Total", "$124.00", "Restante", "$100.00", "El total no incluye lo que está por sincronizar.", "Cobrar")
     }
 
     @Test

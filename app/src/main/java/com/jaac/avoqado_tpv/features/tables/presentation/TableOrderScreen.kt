@@ -744,7 +744,7 @@ private fun TableOrderScreenContent(
                         if (porSincronizar || recienEnviadas.isNotEmpty()) {
                             item(key = "total-sin-lo-que-falta") {
                                 Text(
-                                    text = if (porSincronizar) "El total no incluye lo que está por sincronizar." else "El total todavía no incluye la última ronda.",
+                                    text = if (porSincronizar) TOTAL_SIN_LO_DE_LA_COLA else "El total todavía no incluye la última ronda.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -802,6 +802,8 @@ private fun SectionHeader(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
+
+internal const val TOTAL_SIN_LO_DE_LA_COLA = "El total no incluye lo que está por sincronizar."
 
 private const val MANDADO_SIN_VER = "Lo que enviaste sin conexión está guardado en la terminal. Lo verás aquí en cuanto suba."
 

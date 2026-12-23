@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.conCuentasSinSubir
+import com.jaac.avoqado_tpv.features.tables.data.conLoQueFaltaSubir
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -350,8 +351,17 @@ class TablesViewModel @Inject constructor(
      */
     private var abiertasConRed: Map<String, Triple<String, OpenCheckSummary, Long>> = emptyMap()
 
-    /** hz:ad478f92:D3: [base] con los traslados de la cola ([cola]; `null` = no se pudo leer: los de antes) y los que esperan plano. */
-    private fun pintarConTraslados(planoBase: List<DiningTable>, cola: List<Traslado>?): List<DiningTable> {
+    /**
+     * hz:9a3fa1e1:D4: cuentas con algo de esta terminal que el plano no cuenta ([SaldoDeMesaSinRed.cuentasPorSincronizar]) →
+     * [SIGUE_EN_LA_COLA], o [cargasDelPlano] cuando se vio que ya subió: como en [enEspera], falta un plano pedido DESPUÉS.
+     */
+    private var porSincronizar: Map<String, Long> = emptyMap()
+
+    /**
+     * hz:ad478f92:D3: [base] con los traslados de la cola ([cola]; `null` = no se pudo leer: los de antes) y los que esperan plano.
+     * [faltanSubir]: igual, para [porSincronizar].
+     */
+    private fun pintarConTraslados(planoBase: List<DiningTable>, cola: List<Traslado>?, faltanSubir: Set<String>?): List<DiningTable> {
         val base = planoBase.conAbiertasConRed(abiertasConRed.values.map { (mesa, cuenta, _) -> mesa to cuenta })
         val pendientes = cola ?: trasladosPintados
         val ahora = pendientes.associateBy { it.clave }
@@ -360,11 +370,13 @@ class TablesViewModel @Inject constructor(
         enEspera = enEspera + salieron.associate { t ->
             t.clave to (t.copy(hacia = enEspera[t.clave]?.first?.hacia.orEmpty() + t.hacia, actualizando = true) to cargasDelPlano)
         }
+        val yaSubieron = faltanSubir?.let { porSincronizar.filterValues { cuando -> cuando == SIGUE_EN_LA_COLA }.keys - it }.orEmpty()
+        porSincronizar = porSincronizar + yaSubieron.associateWith { cargasDelPlano } + faltanSubir.orEmpty().associateWith { SIGUE_EN_LA_COLA }
         trasladosPintados = pendientes
         sinTraslados = base
         // Lo note el aviso de la cola o una carga del plano, se pide el plano que diga cómo quedó.
-        if (salieron.isNotEmpty()) loadTables(silent = true)
-        return base.conTraslados(enEspera.values.map { it.first } + pendientes)
+        if (salieron.isNotEmpty() || yaSubieron.isNotEmpty()) loadTables(silent = true)
+        return base.conTraslados(enEspera.values.map { it.first } + pendientes).conLoQueFaltaSubir(porSincronizar.keys)
     }
 
     /** hz:403fe421:D5: pone al día, sobre el último plano (sin traslados, hz:ad478f92:D3), las cuentas que esta terminal abrió sin red. */
@@ -380,7 +392,9 @@ class TablesViewModel @Inject constructor(
             Timber.w(e, "⚠️ [Tables] No se pudo leer la cola para el plano")
             return@withLock
         }
-        val tables = pintarConTraslados(sinTraslados.conCuentasSinSubir(cuentas, confirmadas), trasladosSinSubir(venueId))
+        val tables = pintarConTraslados(
+            sinTraslados.conCuentasSinSubir(cuentas, confirmadas), trasladosSinSubir(venueId), cuentasPorSincronizar(venueId),
+        )
         _uiState.update { it.copy(tables = tables) }
     }
 
@@ -391,6 +405,16 @@ class TablesViewModel @Inject constructor(
         throw e
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [Tables] No se pudieron leer los movimientos de mesa sin subir")
+        null
+    }
+
+    /** `null` = la cola no se pudo leer. */
+    private suspend fun cuentasPorSincronizar(venueId: String): Set<String>? = try {
+        saldoDeMesaSinRed.cuentasPorSincronizar(venueId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo leer a qué cuentas les falta subir algo")
         null
     }
 
@@ -593,6 +617,7 @@ class TablesViewModel @Inject constructor(
                     // cola ya no está: la dejaría «Libre», así que se pide otro (hz:403fe421:D5, Codex r1 #1, r9 #2, r10 #2, r11 #1).
                     // Primero la cola y luego la cuenta: la que suba en medio todavía sale en la cola.
                     val traslados = trasladosSinSubir(venueId)
+                    val faltanSubir = cuentasPorSincronizar(venueId)
                     val base = delServidor.conCuentasSinSubir(cuentasSinSubir(venueId) ?: sinTraslados.cuentasSinSubir())
                     if (aperturasSubidas(venueId) != subidasAlPedir) {
                         loadTables(silent = true)
@@ -601,8 +626,9 @@ class TablesViewModel @Inject constructor(
                     planoPintado = miCarga
                     // hz:ad478f92:D3: los traslados que salieron de la cola antes de pedir este plano ya vienen en él.
                     enEspera = enEspera.filterValues { (_, cuando) -> cuando >= miCarga }
+                    porSincronizar = porSincronizar.filterValues { cuando -> cuando >= miCarga }
                     abiertasConRed = abiertasConRed.filterValues { (_, _, cuando) -> cuando >= miCarga }
-                    val tables = pintarConTraslados(base, traslados)
+                    val tables = pintarConTraslados(base, traslados, faltanSubir)
                     Timber.i("✅ [Tables] %d mesas cargadas (venue=%s)", tables.size, venueId)
                     // «Mesas actualizadas» dice lo que pasó (llegó la lista), no que nada cambió después: prometer «al día» abría un
                     // cruce nuevo en cada ronda (Codex r1–r5). Si las paredes fallan se conserva el dibujo de antes.
@@ -769,7 +795,7 @@ class TablesViewModel @Inject constructor(
                         // ya, sin esperar otro plano, y aunque el mesero ya esté en otra cuenta: ésta ya existe (Codex B r1 H3).
                         val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
                         abiertasConRed = abiertasConRed + (outcome.orderId to Triple(lugar.id, cuenta, cargasDelPlano))
-                        pintando.withLock { _uiState.update { it.copy(tables = pintarConTraslados(sinTraslados, null)) } }
+                        pintando.withLock { _uiState.update { it.copy(tables = pintarConTraslados(sinTraslados, null, null)) } }
                     }
                     if (tableSession.epoch != epocaAlTocar) {
                         _isOpeningTable.value = false
@@ -938,6 +964,8 @@ class TablesViewModel @Inject constructor(
     private companion object {
         const val VISTA_DE_MESAS = "vista_de_mesas_"
         const val AREA_DE_MESAS = "area_de_mesas_"
+        /** Ver `porSincronizar`: mayor que cualquier carga, así que ningún plano la quita. */
+        const val SIGUE_EN_LA_COLA = Long.MAX_VALUE
         const val SOCKET_RELOAD_DEBOUNCE_MS = 800L
         const val SOCKET_RELOAD_MAX_MS = 5_000L
         /** Lo mismo que el «Conectado» del aviso de conexión (`ConnectionViewModel`). */

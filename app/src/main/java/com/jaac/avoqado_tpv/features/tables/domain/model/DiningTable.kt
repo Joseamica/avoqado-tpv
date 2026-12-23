@@ -128,10 +128,11 @@ data class DiningTable(
     val openChecksTotal: BigDecimal
         get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
 
-    val openChecksTotalDisplay: String get() = openChecks.firstOrNull { it.importeDesconocido }?.porCobrarDisplay ?: pesos(openChecksTotal)
+    val openChecksTotalDisplay: String
+        get() = openChecks.firstOrNull { it.importeDesconocido || it.faltaSubir }?.porCobrarDisplay ?: pesos(openChecksTotal)
 
     /** hz:d9cc7052:D2: alguna cuenta de la mesa tiene un abono: el importe que se pinta es lo que falta, no el total. */
-    val diceRestante: Boolean get() = openChecks.any { it.diceRestante }
+    val diceRestante: Boolean get() = openChecks.none { it.faltaSubir } && openChecks.any { it.diceRestante }
 
     /**
      * La CUENTA manda, no `status` — `status` solo sigue mandando para
@@ -188,6 +189,8 @@ data class OpenCheckSummary(
      * propósito: Gson no usa los valores por default, y lo que viene del SERVIDOR sin este campo queda en `false`.
      */
     val importeDesconocido: Boolean = false,
+    /** hz:9a3fa1e1:D4: esta terminal le mandó algo que todavía no sube: el importe del SERVIDOR no lo cuenta. Nunca viene del SERVIDOR. */
+    val faltaSubir: Boolean = false,
 ) {
     val totalDisplay: String get() = pesos(total)
 
@@ -200,7 +203,7 @@ data class OpenCheckSummary(
         get() = if (importeDesconocido && !sinSubir) "" else "$itemCount producto${if (itemCount == 1) "" else "s"}"
 
     /** ¿Falta algo distinto del Total? Misma regla que «Restante» en «Cobrar mesa» (`muestraRestante`). */
-    val diceRestante: Boolean get() = saldo != null && saldo.restante.compareTo(saldo.total) != 0
+    val diceRestante: Boolean get() = !faltaSubir && saldo != null && saldo.restante.compareTo(saldo.total) != 0
 
     /**
      * Lo que falta por cobrar, que es lo que pintan el plano, la lista y la ventana. Sale del saldo del SERVIDOR (el de «Ver cuenta») y
@@ -209,10 +212,15 @@ data class OpenCheckSummary(
      */
     val porCobrar: BigDecimal get() = saldo?.restante ?: total
     val porCobrarDisplay: String
-        get() = if (!importeDesconocido) pesos(porCobrar) else if (sinSubir) SIN_SUBIR else "Actualizando…"
+        get() = when {
+            importeDesconocido && !sinSubir -> "Actualizando…"
+            importeDesconocido || faltaSubir -> SIN_SUBIR
+            else -> pesos(porCobrar)
+        }
 
     /** «Cobrar $39.00», o «Cobrar» a secas si no se puede prometer el importe (SERVIDOR viejo, sin red, algo propio por subir). */
-    fun textoDeCobrar(importeAlDia: Boolean): String = if (importeAlDia && saldo != null) "Cobrar $porCobrarDisplay" else "Cobrar"
+    fun textoDeCobrar(importeAlDia: Boolean): String =
+        if (importeAlDia && saldo != null && !faltaSubir) "Cobrar $porCobrarDisplay" else "Cobrar"
 }
 
 /**

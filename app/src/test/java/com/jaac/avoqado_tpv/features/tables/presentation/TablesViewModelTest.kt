@@ -104,6 +104,7 @@ class TablesViewModelTest {
         coEvery { saldoDeMesaSinRed.cuentasSinSubir(any(), any()) } returns emptyList()
         coEvery { saldoDeMesaSinRed.aperturasSubidas(any()) } returns 0
         coEvery { saldoDeMesaSinRed.trasladosSinSubir(any()) } returns emptyList()
+        coEvery { saldoDeMesaSinRed.cuentasPorSincronizar(any()) } returns emptySet()
         coEvery { saldoDeMesaSinRed.aperturaConfirmada(any(), any()) } returns null
         every { repository.tiempoEnMesa } returns MutableStateFlow(TiempoEnMesa())
 
@@ -2134,6 +2135,40 @@ class TablesViewModelTest {
 
         assertThat(vm.uiState.value.tables[0].isAvailable).isFalse()
         assertThat(vm.uiState.value.tables[0].primaryCheck!!.id).isEqualTo("orden-1")
+    }
+
+    /** N86, 23-dic: con una ronda guardada sin subir, la mesa decía «$0.00» y parecía que se perdió. */
+    @Test
+    fun D4_con_una_ronda_sin_subir_la_mesa_no_ensena_un_importe_que_no_la_cuenta() = runTest {
+        fun plano(total: String) = Result.success(
+            listOf(table().copy(status = "OCCUPIED", openOrders = listOf(OpenCheckSummary(id = "orden-1", total = BigDecimal(total))))),
+        )
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns plano("0.00")
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        fun importe() = vm.uiState.value.tables.single().openChecksTotalDisplay
+        assertThat(importe()).isEqualTo("$0.00")
+
+        // El MESERO manda la ronda y no hay SERVIDOR.
+        coEvery { saldoDeMesaSinRed.cuentasPorSincronizar(venueId) } returns setOf("orden-1")
+        cambiosDeLaCola.emit(Unit)
+        assertThat(importe()).isEqualTo("Sin subir")
+        vm.refresh()
+        assertThat(importe()).isEqualTo("Sin subir")
+
+        // Subió, y el plano que la cuenta todavía viaja: no regresa a «$0.00». Si falla, tampoco.
+        coEvery { saldoDeMesaSinRed.cuentasPorSincronizar(venueId) } returns emptySet()
+        val viaja = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getTables(venueId) } coAnswers { viaja.await() }
+        cambiosDeLaCola.emit(Unit)
+        assertThat(importe()).isEqualTo("Sin subir")
+        viaja.complete(Result.failure(IOException("sin red")))
+        assertThat(importe()).isEqualTo("Sin subir")
+
+        coEvery { repository.getTables(venueId) } returns plano("89.00")
+        vm.refresh()
+        assertThat(importe()).isEqualTo("$89.00")
     }
 
     @Test

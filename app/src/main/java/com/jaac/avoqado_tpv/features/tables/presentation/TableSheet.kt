@@ -221,9 +221,11 @@ private fun UnaCuenta(
     Surface(shape = CardDefaults.shape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space3)) {
             // hz:d9cc7052:D2: con un abono, los mismos tres renglones de «Ver cuenta» (el Total es la cuenta completa; founder, 19-oct).
-            val saldo = cuenta.saldo?.takeIf { cuenta.diceRestante }
+            // Aquí sí caben los números del SERVIDOR aunque falte subir algo: se dice abajo.
+            val delServidor = cuenta.copy(faltaSubir = false)
+            val saldo = cuenta.saldo?.takeIf { delServidor.diceRestante }
             if (saldo == null) {
-                RenglonDelSaldo("Total", cuenta.porCobrarDisplay, destacado = true)
+                RenglonDelSaldo("Total", delServidor.porCobrarDisplay, destacado = true)
             } else {
                 RenglonDelSaldo("Total", pesos(saldo.total))
                 if (saldo.pagado.signum() > 0) RenglonDelSaldo("Ya pagado", "-${pesos(saldo.pagado)}")
@@ -231,7 +233,7 @@ private fun UnaCuenta(
             }
         }
     }
-    avisoAjena?.let {
+    listOfNotNull(TOTAL_SIN_LO_DE_LA_COLA.takeIf { cuenta.faltaSubir }, avisoAjena).forEach {
         Text(
             text = it,
             style = MaterialTheme.typography.bodyMedium,

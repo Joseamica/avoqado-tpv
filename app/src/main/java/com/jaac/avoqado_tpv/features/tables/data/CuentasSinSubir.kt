@@ -79,6 +79,11 @@ internal fun List<DiningTable>.conCuentasSinSubir(
     }
 }
 
+/** hz:9a3fa1e1:D4: marca las [cuentas] a las que les falta subir algo de esta terminal: con «$0.00» parecía que la ronda se perdió. */
+internal fun List<DiningTable>.conLoQueFaltaSubir(cuentas: Set<String>): List<DiningTable> =
+    if (cuentas.isEmpty()) this
+    else map { mesa -> mesa.copy(openOrders = mesa.openOrders.map { if (it.id in cuentas) it.copy(faltaSubir = true) else it }) }
+
 /**
  * hz:ad478f92:D3 (recorrido en la PAX, 17-dic): el plano con las cuentas que esta terminal abrió CON red después de pedirlo ([abiertas]:
  * mesa → cuenta). Sin red, lo que se ve es el último plano guardado, de antes de abrirlas: la mesa salía libre (se le podía abrir otra

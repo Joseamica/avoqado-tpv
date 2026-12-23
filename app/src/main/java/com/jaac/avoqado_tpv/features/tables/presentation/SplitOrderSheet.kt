@@ -69,6 +69,7 @@ fun SplitOrderSheet(
         onDismiss = onDismiss,
         modifier = modifier,
         ocupada = hoja.separando,
+        loQueSeVe = renglones.map { it.id }, // otro aparato quita uno y los demás se recorren
         boton = {
             AvoqadoButton(
                 text = when {

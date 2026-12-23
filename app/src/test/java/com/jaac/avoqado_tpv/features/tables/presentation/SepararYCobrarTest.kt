@@ -486,6 +486,25 @@ class SepararYCobrarTest {
         cerrarPantallas()
     }
 
+    @Test
+    fun `P1 si otro aparato quita un producto el toque que ya iba no elige el que queda en su lugar`() {
+        val lista = listaParaSeparar()
+        val cuenta = mutableStateOf(lista.separable!!.cuenta)
+        val ultimo = cuenta.value.renglones.last() // la hoja crece desde abajo: el de arriba baja a su lugar
+        val hoja = nodos(enVentana = true) { SplitOrderSheet(HojaDeSeparar(cuenta.value), lista.check!!.items, onDismiss = {}, onConfirm = {}) }
+        val renglon = hoja.queSeTocan().single { it.dice(ultimo.nombre) }.boundsInRoot.center
+        esperar()
+
+        tocarConElDedo(renglon, enVentana = true)
+        cuenta.value = cuenta.value.copy(renglones = cuenta.value.renglones - ultimo)
+        tocarConElDedo(renglon, enVentana = true)
+
+        assertThat(laVentanaAhora().textos()).contains("Elige qué productos")
+        tocarConElDedo(renglon, enVentana = true)
+        assertThat(laVentanaAhora().textos()).doesNotContain("Elige qué productos")
+        cerrarPantallas()
+    }
+
     // ── «Ver cuenta» ────────────────────────────────────────────────────────
 
     @Test

@@ -921,6 +921,7 @@ class TablesViewModel @Inject constructor(
                 total = order.porCobrar,
                 sinBorradorAlEntrar = sinBorrador,
                 nombre = order.name,
+                cuenta = order.etiqueta.takeIf { order.name.isNullOrBlank() && vigente.openChecks.size > 1 },
                 meseroId = order.waiterId,
                 mesero = order.waiterName,
             ),

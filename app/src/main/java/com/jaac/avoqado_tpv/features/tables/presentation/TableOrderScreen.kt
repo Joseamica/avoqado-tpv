@@ -594,6 +594,7 @@ internal fun TableOrderScreenContent(
     } else {
         CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
     }
+    val cerradaPor = check?.takeUnless { session.isProvisional }?.porQueSeCerro()
     // "Pagar" solo tiene sentido con algo YA en la cuenta (rondas enviadas,
     // no lo pendiente de enviar) — una mesa recién abierta sin nada mandado
     // a cocina no tiene cheque contra el cual cobrar. 🔴 Y cuelga de
@@ -614,7 +615,7 @@ internal fun TableOrderScreenContent(
         enviando = isSending,
         actualizando = recienEnviadas.isNotEmpty(),
     )
-    val puedeEditar = !readOnly && !esperaSaberDeQuienEs
+    val puedeEditar = !readOnly && !esperaSaberDeQuienEs && cerradaPor == null
     // La cuenta ya trae la ronda y su envío todavía no contesta: «Cobrar» espera a que termine.
     val esperaElEnvio = isSending && pendingLines.isEmpty()
 
@@ -627,7 +628,7 @@ internal fun TableOrderScreenContent(
                     subtitle = subtituloDeLaCuenta(check, session.isProvisional),
                     onNavigationClick = onNavigateBack,
                     actions = {
-                        TableOrderOverflowMenu(
+                        if (cerradaPor == null) TableOrderOverflowMenu(
                             motivos = motivos,
                             // Una cuenta armada en la terminal no trae asientos: la opción nunca serviría (ver [splitBySeatEnabled]).
                             conAsientos = splitBySeatEnabled(readOnly = readOnly, hasSentItems = !check?.items.isNullOrEmpty(), check = check),
@@ -642,7 +643,9 @@ internal fun TableOrderScreenContent(
                         )
                     },
                 )
-                if (readOnly) {
+                if (cerradaPor != null) {
+                    OwnershipLockBanner(cerradaPor)
+                } else if (readOnly) {
                     OwnershipLockBanner(textoDeMesaAjena(lockOwnerName, sePuedeCobrar = canCheckout))
                 }
                 cuentaAparte?.let { CuentaAparteBanner(texto = it.texto, abriendo = abriendoCuentaAparte, onAbrir = onAbrirCuentaAparte) }
@@ -650,7 +653,7 @@ internal fun TableOrderScreenContent(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            TableOrderBottomBar(
+            if (cerradaPor != null) PieDeCuentaCerrada(onNavigateBack) else TableOrderBottomBar(
                 pendingCount = pendingCount,
                 pendingTotal = pendingTotal,
                 isSending = isSending,
@@ -766,7 +769,7 @@ internal fun TableOrderScreenContent(
                         }
                     }
 
-                    if (rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty() && recienEnviadas.isEmpty()) {
+                    if (cerradaPor == null && rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty() && recienEnviadas.isEmpty()) {
                         item(key = "empty") {
                             EmptyOrderState(mandadoSinVer)
                         }
@@ -1200,6 +1203,20 @@ private fun TableOrderBottomBar(
                 }
             }
         }
+    }
+}
+
+/** Otro aparato ya la cobró, la juntó o la canceló (lo dice la franja de arriba): aquí sólo queda regresar. */
+@Composable
+private fun PieDeCuentaCerrada(onVolver: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        HorizontalDivider()
+        AvoqadoButton(
+            text = "Volver a Mesas",
+            onClick = onVolver,
+            fullWidth = true,
+            modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
+        )
     }
 }
 

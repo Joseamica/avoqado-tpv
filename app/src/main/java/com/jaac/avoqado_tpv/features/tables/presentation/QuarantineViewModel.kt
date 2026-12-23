@@ -223,6 +223,11 @@ private const val RECHAZO_POR_AMBITO = "Solo descuentos de orden aplican a la cu
  * se traduce por tipo y texto, como `describeMessage` de ANDROID. Lo demás pasa igual.
  */
 fun describirMotivo(type: String, message: String?): String? {
+    if (type == SyncIntentTypes.ADD_ITEMS) return when {
+        message == "Cannot add items to a paid order" -> CUENTA_YA_COBRADA
+        message?.startsWith("Products not found") == true -> "Un producto de esta ronda ya no está en el menú."
+        else -> message
+    }
     if (type == SyncIntentTypes.APPLY_DISCOUNT && message == RECHAZO_POR_AMBITO) {
         return "El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez."
     }

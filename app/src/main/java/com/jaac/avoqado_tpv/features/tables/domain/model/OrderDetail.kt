@@ -110,6 +110,8 @@ data class OrderDetail(
     val clientCreatedAt: String? = null,
     /** hz:14c40593:D5: de qué cuenta se separó ésta; `null` si de ninguna, si la separación se deshizo o con un SERVIDOR que no lo manda. */
     val separadaDe: SeparadaDe? = null,
+    /** La cuenta con la que se juntó ésta: quedó cancelada y sus productos se cobran allá. */
+    val mergedIntoOrderId: String? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */

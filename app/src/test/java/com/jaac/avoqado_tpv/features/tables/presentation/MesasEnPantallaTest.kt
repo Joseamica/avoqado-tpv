@@ -241,6 +241,24 @@ class MesasEnPantallaTest {
         assertThat(cuentaDe(deAntes, porActualizar = true).textos()).contains("Cobrar") // no se pudo volver a leer: no se queda girando
     }
 
+    /** N86, 23-dic: la caja cobró la cuenta que el mesero tenía abierta: no lo decía y dejaba capturar productos que el SERVIDOR rechaza. */
+    @Test
+    fun D4_la_cuenta_que_otro_aparato_cerro_dice_por_que_y_solo_ofrece_volver_a_mesas() {
+        fun cerrada(check: OrderDetail): List<String> {
+            val pantalla = cuentaDe(check)
+            assertThat(pantalla.textos()).contains("Volver a Mesas")
+            assertThat(pantalla.textos()).containsNoneOf("Agregar productos", "Agregar", "Todavía no hay nada en esta cuenta.")
+            assertThat(pantalla.queSeTocan().filter { it.seLlama("Más acciones") }).isEmpty()
+            return pantalla.textos()
+        }
+
+        assertThat(cerrada(deTres.copy(status = "COMPLETED", paymentStatus = "PAID"))).contains("Esta cuenta ya está cobrada.")
+        assertThat(cerrada(OrderDetail(id = "orden-1", status = "CANCELLED"))).contains("Esta cuenta se canceló.")
+        assertThat(cerrada(OrderDetail(id = "orden-1", status = "CANCELLED", mergedIntoOrderId = "orden-2"))).contains("Esta cuenta se juntó con otra.")
+        // Cerrada sin cobrarse: la ronda la reabre, así que todavía se le agrega.
+        assertThat(cuentaDe(deTres.copy(status = "COMPLETED", paymentStatus = "PENDING")).textos()).contains("Agregar productos")
+    }
+
     @Test
     fun D4_el_nombre_de_la_cuenta_se_ve_desde_que_abre() {
         assertThat(cuentaDe(check = null, cargando = true).textos()).contains("Mesa M10 · Comida de Luis")
@@ -293,6 +311,22 @@ class MesasEnPantallaTest {
         laVentanaAhora().queSeTocan().single { it.dice("Aplicar cortesía · $45.00") }.tocar()
 
         assertThat(regalados).containsExactly("cafe")
+    }
+
+    /** Con muchos productos los motivos quedan abajo de la lista, fuera de la vista: «Elige el motivo» lleva ahí en vez de salir en gris. */
+    @Test
+    fun D4_elige_el_motivo_lleva_a_los_motivos_que_quedaron_abajo() {
+        val deDoce = OrderDetail(id = "orden-1", items = (1..12).map { OrderDetailItem(id = "i$it", productName = "Té $it", total = BigDecimal("25.00")) })
+        nodos(enVentana = true) { CompOrderSheet(deDoce, isComping = false, isOnline = true, onDismiss = {}, onConfirmWhole = {}, onConfirmItems = { _, _ -> }) }
+        fun boton(texto: String) = laVentanaAhora().queSeTocan().single { it.dice(texto) }
+        boton("1× Té 1").tocar()
+        assertThat(laVentanaAhora().textos()).doesNotContain("Error de entrada")
+
+        boton("Elige el motivo").tocar()
+        esperar(2)
+
+        boton("Error de entrada")
+        assertThat(boton("Elige el motivo").apagado()).isTrue()
     }
 
     /** El motivo es opcional, y se guarda el mismo texto que manda el POS aunque aquí se lea «producto». */

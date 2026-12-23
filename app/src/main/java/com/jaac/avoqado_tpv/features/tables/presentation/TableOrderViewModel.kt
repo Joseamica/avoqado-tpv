@@ -850,6 +850,10 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         if (blockedByOwnership()) return
+        _check.value?.porQueSeCerro()?.let {
+            _error.value = it
+            return
+        }
         if (pendingCart.enCamino.value.isNotEmpty() || _abriendoCuentaAparte.value || esperaSaberDeQuienEs.value) return // D16 (Codex r4): no mientras se abre la cuenta aparte
         if (pendingCart.lines.value.isEmpty()) {
             _error.value = "Agrega productos para enviar"
@@ -870,6 +874,8 @@ class TableOrderViewModel @Inject constructor(
     fun enviarDesdeElMenu() {
         if (_porMandar.value) return
         _porMandar.value = true
+        // La pantalla todavía está entrando: un «no» del SERVIDOR en esos ms mandaba la ronda a «Acciones rechazadas» (N86, 23-dic).
+        envioDeRondas.cuentaALaVista = cuentaALaVista
         viewModelScope.launch {
             try {
                 combine(esperaSaberDeQuienEs, pendingCart.enCamino, _abriendoCuentaAparte) { deQuienEs, enCamino, cuentaAparte ->
@@ -908,7 +914,9 @@ class TableOrderViewModel @Inject constructor(
                     _notice.value = "La cuenta cambió en otro aparato y ya se actualizó. Revísala y envía otra vez."
                     loadCheck()
                 } else {
-                    _error.value = (e as? BackendHttpException)?.message ?: (e as? RondaNoGuardadaException)?.message ?: "No se pudo enviar la ronda"
+                    _error.value = (e as? BackendHttpException)?.let { describirMotivo(SyncIntentTypes.ADD_ITEMS, it.message) }
+                        ?: (e as? RondaNoGuardadaException)?.message ?: "No se pudo enviar la ronda"
+                    if (e is BackendHttpException) loadCheck() // la cuenta que se ve ya no es la de ahora: otro aparato la pudo cerrar
                 }
             }
             EnvioDeRondas.Desenlace.Rechazada ->

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -166,10 +167,9 @@ internal fun ColumnScope.ListaDeLaHoja(
     }
 }
 
-/** Lo que se desliza de una hoja, entre su explicación y su botón fijo. */
+/** Lo que se desliza de una hoja, entre su explicación y su botón fijo. [estado] = para llevar la lista a un renglón. */
 @Composable
-internal fun ColumnScope.ListaQueSeDesliza(contenido: LazyListScope.() -> Unit) {
-    val estado = rememberLazyListState()
+internal fun ColumnScope.ListaQueSeDesliza(estado: LazyListState = rememberLazyListState(), contenido: LazyListScope.() -> Unit) {
     LazyColumn(
         state = estado,
         modifier = Modifier.weight(1f, fill = false).desvanecidaSiSigue(estado),

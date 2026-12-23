@@ -190,6 +190,13 @@ class QuarantineViewModelTest {
     }
 
     @Test
+    fun D4_la_ronda_rechazada_no_sale_en_ingles_ni_con_ids() {
+        assertThat(describirMotivo(SyncIntentTypes.ADD_ITEMS, "Cannot add items to a paid order")).isEqualTo("Esta cuenta ya está cobrada.")
+        assertThat(describirMotivo(SyncIntentTypes.ADD_ITEMS, "Products not found or do not belong to this venue: cmx9xpv0b027iwa4gqkzt3e6a"))
+            .isEqualTo("Un producto de esta ronda ya no está en el menú.")
+    }
+
+    @Test
     fun d2_el_rechazo_por_ambito_dice_en_llano_solo_lo_que_se_sabe() {
         assertThat(describirMotivo(SyncIntentTypes.APPLY_DISCOUNT, "Solo descuentos de orden aplican a la cuenta completa"))
             .isEqualTo("El descuento no estaba en la cuenta cuando la terminal intentó sincronizarlo. Revisa la cuenta antes de darlo otra vez.")

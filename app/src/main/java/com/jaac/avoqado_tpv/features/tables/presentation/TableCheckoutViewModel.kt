@@ -275,12 +275,7 @@ data class TableCheckoutState(
      * botones se apagaban en $0.00 sin decir por qué.
      */
     val yaNoSeCobra: String?
-        get() = when {
-            check == null || tableReleased -> null
-            check.anulada() -> "Esta cuenta se canceló."
-            check.cobrada() -> "Esta cuenta ya está cobrada."
-            else -> null
-        }
+        get() = check?.takeUnless { tableReleased }?.let { it.porQueSeCerro() ?: if (it.cobrada()) CUENTA_YA_COBRADA else null }
 
     /**
      * Tarjeta = ONLINE por física (el procesador no soporta offline) Y la
@@ -2429,6 +2424,18 @@ private val MONTO_CON_CENTAVOS = Regex("""\+?\d*(\.\d{0,2})?""")
 
 /** D49: ya cobrada por completo. */
 internal fun OrderDetail.cobrada(): Boolean = paymentStatus == "PAID" || status == "COMPLETED"
+
+internal const val CUENTA_YA_COBRADA = "Esta cuenta ya está cobrada."
+
+/**
+ * Por qué el SERVIDOR ya no le acepta nada: otro aparato la cobró, la juntó o la canceló. `null` = todavía se le agrega, también a la que
+ * se cerró sin cobrarse: la ronda la reabre.
+ */
+internal fun OrderDetail.porQueSeCerro(): String? = when {
+    anulada() -> if (mergedIntoOrderId != null) "Esta cuenta se juntó con otra." else "Esta cuenta se canceló."
+    paymentStatus == "PAID" -> CUENTA_YA_COBRADA
+    else -> null
+}
 
 /** D49 (Codex r2 #1): lo que de verdad falta: nada si está anulada o cobrada, aunque el SERVIDOR conserve sus importes. */
 internal fun saldoDeLaCuenta(detail: OrderDetail): BigDecimal =

@@ -250,11 +250,14 @@ fun TableCheckoutScreen(
     // [CashReceiptSummary.isSettlingPayment] es true se agrega la invitación a
     // calificar — nunca en un split parcial. Va ANTES del guard «sin sesión»:
     // releaseTable() limpia la sesión con el recibo todavía abierto.
+    // Nace con la pantalla y no con el recibo: mientras averiguaba si hay impresora, «Imprimir ticket» salía tarde, justo donde estaba «Listo».
+    val papelDelRecibo: ReciboDelEfectivoViewModel = hiltViewModel()
     state.cashReceipt?.let { receipt ->
         CashReceiptDialog(
             receipt = receipt,
             falta = if (receipt.isSettlingPayment) BigDecimal.ZERO else state.remaining,
             onDismiss = viewModel::consumeCashReceipt,
+            viewModel = papelDelRecibo,
         )
     }
 

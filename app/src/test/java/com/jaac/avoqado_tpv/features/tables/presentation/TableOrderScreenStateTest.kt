@@ -160,6 +160,27 @@ class TableOrderScreenStateTest {
         assertThat(state).isEqualTo(TableOrderBodyState.CONTENT)
     }
 
+    /** hz:9a3fa1e1:D4 (N86 con el servidor colgado, 23-dic): más de 2 min de «Cargando cuenta…» encima de la ronda recién mandada. */
+    @Test
+    fun D4_mientras_carga_se_sigue_viendo_lo_capturado_o_lo_recien_mandado() {
+        fun cargando(conAlgoDeEstaTerminal: Boolean, sinConexion: Boolean = false) = resolveTableOrderBodyState(
+            isLoadingCheck = true,
+            check = null,
+            checkLoadFailed = false,
+            isProvisional = false,
+            hasPendingOrQueuedLines = conAlgoDeEstaTerminal,
+            sinConexion = sinConexion,
+        )
+
+        assertThat(cargando(conAlgoDeEstaTerminal = true)).isEqualTo(TableOrderBodyState.CONTENT)
+        assertThat(cargando(conAlgoDeEstaTerminal = false)).isEqualTo(TableOrderBodyState.LOADING)
+        // Si ya se sabe que no hay conexión se dice desde ya, no tras ~1 min de «Cargando cuenta…».
+        assertThat(cargando(conAlgoDeEstaTerminal = false, sinConexion = true)).isEqualTo(TableOrderBodyState.LOAD_FAILED)
+        assertThat(cuentaSinCargar(sinConexion = true, puedeEditar = true)).startsWith("Sin conexión: esta cuenta se ve cuando vuelva.")
+        assertThat(cuentaSinCargar(sinConexion = true, puedeEditar = false)).doesNotContain("agregues")
+        assertThat(cuentaSinCargar(sinConexion = false, puedeEditar = true)).startsWith("No se pudo cargar la cuenta")
+    }
+
     @Test
     fun sesion_provisional_cargando_nunca_muestra_el_spinner_de_LOADING() {
         // Mesa abierta offline: check siempre null a propósito (ver KDoc de
@@ -210,6 +231,18 @@ class TableOrderScreenStateTest {
         assertThat(rounds.first().sentAt).isEqualTo("2026-08-03T11:00:00Z")
     }
 
+    @Test
+    fun D4_la_ronda_recien_guardada_sale_arriba_aunque_el_servidor_no_la_marque_todavia() {
+        fun producto(id: String, pedido: String, enviado: String?) = OrderDetailItem(id = id, createdAt = pedido, sentToKitchenAt = enviado)
+        val vieja = producto("vieja", "2026-12-23T08:47:10.100Z", "2026-12-23T08:47:10.180Z")
+        val recien = producto("recien", "2026-12-23T09:20:07.406Z", null)
+        val sinMarcarDeAntes = producto("antes", "2026-12-23T08:10:00.000Z", null)
+
+        fun orden(vararg items: OrderDetailItem) = OrderDetail(id = "o", items = items.toList()).roundsSentToKitchen().map { it.items.first().id }
+        assertThat(orden(vieja, recien)).containsExactly("recien", "vieja").inOrder()
+        assertThat(orden(sinMarcarDeAntes, vieja)).containsExactly("vieja", "antes").inOrder()
+    }
+
     // endregion
 
     // region — splitBySeatEnabled: paridad Android 2026-08-06 (Hallazgo #1) —
@@ -228,22 +261,19 @@ class TableOrderScreenStateTest {
     }
 
     @Test
-    fun con_al_menos_un_item_con_asiento_dividir_por_puesto_se_habilita() {
-        // Llegó de Android/iOS, que SÍ asignan seat al agregar items — ahí
-        // la acción funciona de verdad hoy.
-        val order = orderWithItems().copy(
-            items = orderWithItems().items.mapIndexed { index, item -> item.copy(seat = if (index == 0) 1 else null) },
-        )
+    fun D4_separar_por_asiento_pide_productos_de_dos_asientos() {
+        // Llegó de Android/iOS, que SÍ asignan seat al agregar items. Con un solo asiento el SERVIDOR la rechaza (hz:9a3fa1e1:D4).
+        fun conAsientos(vararg asientos: Int?) = orderWithItems().let { it.copy(items = it.items.mapIndexed { i, item -> item.copy(seat = asientos[i]) }) }
 
-        val enabled = splitBySeatEnabled(readOnly = false, hasSentItems = true, check = order)
-
-        assertThat(enabled).isTrue()
+        assertThat(splitBySeatEnabled(readOnly = false, hasSentItems = true, check = conAsientos(1, 2, null))).isTrue()
+        assertThat(splitBySeatEnabled(readOnly = false, hasSentItems = true, check = conAsientos(1, null, null))).isFalse()
+        assertThat(splitBySeatEnabled(readOnly = false, hasSentItems = true, check = conAsientos(1, 1, 1))).isFalse()
     }
 
     @Test
     fun readOnly_deshabilita_incluso_con_asientos() {
         val order = orderWithItems().copy(
-            items = orderWithItems().items.map { it.copy(seat = 1) },
+            items = orderWithItems().items.mapIndexed { index, item -> item.copy(seat = index + 1) },
         )
 
         val enabled = splitBySeatEnabled(readOnly = true, hasSentItems = true, check = order)
@@ -256,6 +286,106 @@ class TableOrderScreenStateTest {
         val enabled = splitBySeatEnabled(readOnly = false, hasSentItems = false, check = null)
 
         assertThat(enabled).isFalse()
+    }
+
+    // endregion
+
+    // region — hz:9a3fa1e1:D4 (22-dic): ⋮ dice por qué algo está apagado, y el pie qué sigue
+
+    private fun motivos(check: OrderDetail? = orderWithItems(), ajenaDe: String? = null, isProvisional: Boolean = false, enviando: Boolean = false) =
+        motivosDelMenu(check, ajenaDe, isProvisional, enviando)
+
+    @Test
+    fun D4_en_una_cuenta_normal_todo_se_puede() {
+        assertThat(motivos()).isEqualTo(MotivosDelMenu(cambiar = null, separar = null, cortesia = null, juntar = null, cancelar = null))
+    }
+
+    @Test
+    fun D4_en_la_cuenta_de_otro_mesero_se_dice_de_quien_es() {
+        val m = motivos(ajenaDe = "María")
+        assertThat(listOf(m.cambiar, m.separar, m.cortesia, m.juntar, m.cancelar).distinct()).containsExactly("Cuenta de María")
+    }
+
+    @Test
+    fun D4_sin_nada_enviado_separar_y_cortesia_esperan_la_ronda() {
+        val vacia = motivos(check = orderWithItems().copy(items = emptyList()))
+        assertThat(vacia.separar).isEqualTo("Primero envía la ronda a cocina")
+        assertThat(vacia.cortesia).isEqualTo("Primero envía la ronda a cocina")
+        assertThat(vacia.cambiar).isNull()
+        assertThat(vacia.cancelar).isNull()
+        assertThat(motivos(check = null).separar).isEqualTo("La cuenta todavía no carga")
+    }
+
+    @Test
+    fun D4_con_un_solo_producto_no_hay_que_separar_y_lo_ya_regalado_no_se_regala_otra_vez() {
+        val uno = orderWithItems().let { it.copy(items = it.items.take(1)) }
+        assertThat(motivos(check = uno).separar).isEqualTo("Necesita dos productos o más")
+        assertThat(motivos(check = uno).cortesia).isNull()
+        val regalada = orderWithItems().let { it.copy(items = it.items.map { i -> i.copy(isCortesia = true) }) }
+        assertThat(motivos(check = regalada).cortesia).isEqualTo("Ya todo es cortesía")
+    }
+
+    /** El SERVIDOR rechaza las tres con un abono; antes se elegía todo y el rechazo salía al final. */
+    @Test
+    fun D4_con_un_abono_ni_cortesia_ni_juntar_ni_cancelar() {
+        val conTarjeta = orderWithItems().copy(tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(pagado = BigDecimal("50.00")))
+        listOf(orderWithItems().copy(paidAmount = BigDecimal("50.00")), conTarjeta).forEach { cuenta ->
+            assertThat(motivos(check = cuenta).cortesia).isEqualTo("Ya tiene un pago")
+            assertThat(motivos(check = cuenta).juntar).isEqualTo("Ya tiene un pago")
+            assertThat(motivos(check = cuenta).cancelar).isEqualTo("Ya tiene un pago")
+            assertThat(motivos(check = cuenta).cambiar).isNull()
+        }
+    }
+
+    @Test
+    fun D4_abierta_sin_internet_o_con_la_ronda_en_camino() {
+        val sinInternet = motivos(check = null, isProvisional = true)
+        assertThat(sinInternet.separar).isEqualTo("Necesita internet")
+        assertThat(sinInternet.juntar).isEqualTo("Necesita internet")
+        assertThat(sinInternet.cambiar).isNull()
+        val enCamino = motivos(enviando = true)
+        assertThat(enCamino.juntar).isEqualTo("La ronda se está enviando")
+        assertThat(enCamino.cancelar).isEqualTo("La ronda se está enviando")
+        assertThat(enCamino.separar).isNull()
+        // Ya entró: decir que se está enviando invita a esperarla o a mandarla otra vez.
+        val yaEntro = motivosDelMenu(orderWithItems(), ajenaDe = null, isProvisional = false, enviando = false, actualizando = true)
+        assertThat(yaEntro.juntar).isEqualTo("La cuenta se está actualizando")
+        assertThat(yaEntro.cancelar).isEqualTo("La cuenta se está actualizando")
+    }
+
+    @Test
+    fun D4_el_pie_dice_un_solo_paso_a_la_vez() {
+        fun pie(hayPorEnviar: Boolean = false, enviando: Boolean = false, tarda: Boolean = false, puedeEditar: Boolean = true, sePuedeCobrar: Boolean = true, motivo: String? = null) =
+            avisoDelPie(hayPorEnviar, enviando, tarda, puedeEditar, sePuedeCobrar, motivo)
+
+        assertThat(pie()).isNull()
+        assertThat(pie(hayPorEnviar = true)).isEqualTo("Para cobrar, primero envía o quita lo nuevo.")
+        assertThat(pie(hayPorEnviar = true, puedeEditar = false)).isEqualTo("Otro mesero dejó productos sin enviar: todavía no se puede cobrar.")
+        assertThat(pie(hayPorEnviar = true, enviando = true)).isNull()
+        assertThat(pie(hayPorEnviar = true, enviando = true, tarda = true)).isEqualTo("Sigue enviando la ronda… no vuelvas a tocar")
+        assertThat(pie(sePuedeCobrar = false, motivo = "No se pudo leer el saldo")).isEqualTo("No se pudo leer el saldo")
+    }
+
+    @Test
+    fun D4_la_mesa_de_otro_dice_que_si_se_puede_hacer() {
+        assertThat(textoDeMesaAjena("María", sePuedeCobrar = true)).isEqualTo("Cuenta de María. Puedes cobrarla, no cambiarla.")
+        assertThat(textoDeMesaAjena(null, sePuedeCobrar = false)).isEqualTo("Cuenta de otro mesero. Sólo puedes verla.")
+    }
+
+    @Test
+    fun D4_debajo_de_la_mesa_va_lo_que_se_sepa_de_la_cuenta() {
+        // PAX, 23-dic: con el nombre abajo salía «Comida de Luis · 3 personas · Atien…».
+        val mesa = com.jaac.avoqado_tpv.features.tables.data.TableSession.Active(tableId = "1", tableNumber = "M10", areaName = "Terraza", orderId = "o")
+        assertThat(mesa.titulo("Comida de Luis ")).isEqualTo("Mesa M10 · Comida de Luis")
+        assertThat(mesa.titulo(" ")).isEqualTo("Mesa M10 · Terraza")
+        val completa = orderWithItems().copy(
+            customerName = "Cumpleaños de Ana", covers = 4,
+            servedBy = com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary(id = "s", firstName = "María", lastName = "López"),
+        )
+        assertThat(subtituloDeLaCuenta(completa, isProvisional = false)).isEqualTo("4 personas · Atiende María\u00A0L.")
+        assertThat(subtituloDeLaCuenta(orderWithItems().copy(covers = 1), isProvisional = false)).isEqualTo("1 persona")
+        assertThat(subtituloDeLaCuenta(null, isProvisional = false)).isNull()
+        assertThat(subtituloDeLaCuenta(null, isProvisional = true)).isEqualTo("Abierta sin internet")
     }
 
     // endregion
@@ -303,6 +433,14 @@ class TableOrderScreenStateTest {
         assertThat(i).isAtLeast(0)
         val efecto = pantalla.substring(i, pantalla.indexOf("\n    }", i))
         assertThat(efecto).contains("showCompSheet = false")
+    }
+
+    /** hz:9a3fa1e1:D4: con algo por sincronizar el total no es el de verdad, y el botón lo prometía. */
+    @Test
+    fun D4_el_boton_de_la_cuenta_solo_promete_un_importe_si_ya_esta_todo() {
+        assertThat(textoDeCobrarLaCuenta(BigDecimal("1119.00"), faltaPorSubir = false)).isEqualTo("Cobrar $1,119.00")
+        assertThat(textoDeCobrarLaCuenta(BigDecimal("1119.00"), faltaPorSubir = true)).isEqualTo("Cobrar")
+        assertThat(textoDeCobrarLaCuenta(BigDecimal.ZERO, faltaPorSubir = false)).isEqualTo("Cerrar cuenta")
     }
 
     /**

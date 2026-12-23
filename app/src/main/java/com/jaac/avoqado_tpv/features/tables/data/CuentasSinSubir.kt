@@ -101,6 +101,11 @@ internal fun List<DiningTable>.conCuentasSinSubir(
     }
 }
 
+/** hz:9a3fa1e1:D4: marca las [cuentas] a las que les falta subir algo de esta terminal: con «$0.00» parecía que la ronda se perdió. */
+internal fun List<DiningTable>.conLoQueFaltaSubir(cuentas: Set<String>): List<DiningTable> =
+    if (cuentas.isEmpty()) this
+    else map { mesa -> mesa.copy(openOrders = mesa.openOrders.map { if (it.id in cuentas) it.copy(faltaSubir = true) else it }) }
+
 /**
  * hz:14c40593:D5: la cuenta que se separó sin red dice lo que le quedó (o «Actualizando…» si no se sabe) en vez del total de cuando se pidió el
  * plano, esté en la mesa que esté. Ya cobrada o cancelada, sale de la mesa, también del puntero.

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.ProductoGuardado
+import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
@@ -15,6 +16,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuCategory
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,11 +39,23 @@ data class TableMenuUiState(
      * decide en qué lugar de la lista sale el botón de cada una.
      */
     val familias: Map<String, Familia<MenuProduct>> = emptyMap(),
-    /** D86: el menú que se ve es el guardado en la terminal (sin red); `null` = el del SERVIDOR. */
+    /** El menú que se ve es el guardado en la terminal: el del SERVIDOR todavía no llega, o no llegó. */
+    val esElGuardado: Boolean = false,
+    /** D86: el menú guardado se queda porque el del SERVIDOR no llegó; `null` = no hay nada que decir. */
     val avisoCatalogo: String? = null,
 ) {
     fun productsForSelectedCategory(): List<MenuProduct> =
-        if (selectedCategoryId == null) products else products.filter { it.categoryId == selectedCategoryId }
+        if (selectedCategoryId == null) enElOrdenDelMenu() else products.filter { it.categoryId == selectedCategoryId }
+
+    /** Lo que pinta la cuadrícula: la categoría elegida o, buscando, lo que coincida de TODO el menú. */
+    fun entradas(busqueda: String = ""): List<EntradaDeCatalogo<MenuProduct>> =
+        reglasDeMesas.entradasParaMostrar(if (busqueda.isBlank()) productsForSelectedCategory() else enElOrdenDelMenu(), familias, busqueda)
+
+    /** hz:9a3fa1e1:D4: por categoría, en el orden de los botones de arriba; el SERVIDOR los manda revueltos y el menú guardado traía otro orden. */
+    private fun enElOrdenDelMenu(): List<MenuProduct> {
+        val lugar = categories.withIndex().associate { (indice, categoria) -> categoria.id to indice }
+        return products.sortedBy { lugar[it.categoryId] ?: Int.MAX_VALUE }
+    }
 }
 
 /**
@@ -65,6 +80,9 @@ class TableMenuViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TableMenuUiState())
     val uiState: StateFlow<TableMenuUiState> = _uiState.asStateFlow()
 
+    /** hz:9a3fa1e1:D4: lo que se agregó viendo el menú guardado; se revisa al llegar el del SERVIDOR ([revisarLoDelGuardado]). */
+    private val delGuardado = mutableSetOf<String>()
+
     init {
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         load()
@@ -78,54 +96,49 @@ class TableMenuViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = it.products.isEmpty()) }
+            // hz:9a3fa1e1:D4: el menú guardado se ve ya, y el del SERVIDOR lo releva al llegar. Antes cada mesa y cada ronda esperaban dos
+            // viajes, uno tras otro, en «Cargando menú…» (6 s con red lenta).
+            if (_uiState.value.products.isEmpty()) mostrarElGuardado(vId)
 
-            val productsResult = repository.getProducts(vId)
-            val categoriesResult = repository.getCategories(vId)
+            val (productsResult, categoriesResult) = coroutineScope {
+                val productos = async { repository.getProducts(vId) }
+                val categorias = async { repository.getCategories(vId) }
+                productos.await() to categorias.await()
+            }
 
             productsResult.fold(
                 onSuccess = { products ->
                     // Fuera del `update`: éste puede reintentarse si otro hilo escribe a la vez.
                     val familias = reglasDeMesas.familiasDe(products)
+                    val conProductos = products.mapTo(mutableSetOf()) { it.categoryId }
+                    val aviso = revisarLoDelGuardado(products)
                     _uiState.update { current ->
+                        // Una categoría vacía no sirve para pedir, y el menú guardado no la trae: aparecería a media captura.
+                        val categorias = categoriesResult.getOrElse { current.categories }.filter { it.id in conProductos }
                         current.copy(
                             isLoading = false,
                             products = products,
                             familias = familias,
-                            categories = categoriesResult.getOrElse { current.categories },
+                            categories = categorias,
+                            // Si la elegida ya no viene, a «Todos»: la cuadrícula se quedaba vacía.
+                            selectedCategoryId = current.selectedCategoryId?.takeIf { id -> categorias.any { it.id == id } },
                             errorMessage = null,
-                            avisoCatalogo = null,
+                            esElGuardado = false,
+                            avisoCatalogo = aviso,
                         )
                     }
                     refrescarMenuGuardado(vId)
                 },
                 onFailure = { e ->
                     if (e is CancellationException) throw e
-                    // D86: sin red y sin catálogo en memoria, se pide del catálogo que la terminal ya guarda.
-                    if (e is IOException && _uiState.value.products.isEmpty()) {
-                        val guardados = leerCatalogoGuardado(vId)
-                        val guardado = guardados.map { it.aMenuDeMesas() }
-                        if (guardado.isNotEmpty()) {
-                            val familias = reglasDeMesas.familiasDe(guardado)
-                            _uiState.update { current ->
-                                current.copy(
-                                    isLoading = false,
-                                    products = guardado,
-                                    familias = familias,
-                                    categories = categoriasDe(guardados),
-                                    errorMessage = null,
-                                    avisoCatalogo = AVISO_CATALOGO_GUARDADO,
-                                )
-                            }
-                            return@fold
-                        }
-                    }
                     _uiState.update { current ->
                         if (current.products.isNotEmpty()) {
                             // Offline-first de lectura: el catálogo ya cargado se
                             // sigue mostrando — nunca se tapa un grid que
                             // funcionaba con una pantalla de error.
                             Timber.w(e, "⚠️ [TableMenu] Refresco de catálogo falló — mostrando el último cargado")
-                            current.copy(isLoading = false)
+                            val aviso = if (e is IOException) AVISO_CATALOGO_GUARDADO else AVISO_CATALOGO_SIN_ACTUALIZAR
+                            current.copy(isLoading = false, avisoCatalogo = aviso.takeIf { current.esElGuardado })
                         } else {
                             Timber.e(e, "❌ [TableMenu] Sin catálogo en memoria y el refresco falló")
                             current.copy(
@@ -144,9 +157,25 @@ class TableMenuViewModel @Inject constructor(
         }
     }
 
+    private suspend fun mostrarElGuardado(venueId: String) {
+        val guardados = leerCatalogoGuardado(venueId).ifEmpty { return }
+        val productos = guardados.map { it.aMenuDeMesas() }
+        val familias = reglasDeMesas.familiasDe(productos)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                products = productos,
+                familias = familias,
+                categories = categoriasDe(guardados),
+                errorMessage = null,
+                esElGuardado = true,
+            )
+        }
+    }
+
     /**
-     * D86 (Codex r0 #3): sólo lo que se puede vender — `available` (activo y con existencia; el guardado no separa las dos) y de
-     * una categoría activa. Lo inactivo nunca aparece: Mesas no lo deshabilita en la cuadrícula, sólo no lo muestra.
+     * D86 (Codex r0 #3): sólo lo que se puede vender — lo activo, también sin existencia, como con red (hz:9a3fa1e1:D4) — y de una
+     * categoría activa. Lo inactivo nunca aparece: Mesas no lo deshabilita en la cuadrícula, sólo no lo muestra.
      */
     private suspend fun leerCatalogoGuardado(venueId: String): List<ProductoGuardado> = try {
         // Room: las consultas `suspend` ya corren fuera del hilo principal.
@@ -176,6 +205,27 @@ class TableMenuViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:9a3fa1e1:D4: con el menú guardado se alcanza a tocar algo que el DUEÑO ya apagó, y a cocina le llegaba sin que nadie lo dijera. Al
+     * llegar el del SERVIDOR eso sale de la ronda y se avisa; lo demás toma su precio de ahora. Sólo lo que se agregó en ese rato: lo de
+     * antes ya salió de un menú del SERVIDOR. Una respuesta vacía no quita nada.
+     */
+    private fun revisarLoDelGuardado(vigentes: List<MenuProduct>): String? {
+        if (vigentes.isEmpty()) return null
+        val salieron = pendingCart.ponerAlDia(delGuardado, vigentes.associate { it.id to it.price })
+        delGuardado.clear()
+        return when (salieron.size) {
+            0 -> null
+            1 -> "${salieron.single()} ya no está disponible: se quitó de la ronda."
+            else -> "Ya no están disponibles y se quitaron de la ronda: ${salieron.joinToString()}."
+        }
+    }
+
+    /** Se tocó con el menú guardado y, al elegir su talla o sus extras, el del SERVIDOR ya no lo trae: no se agregó. */
+    fun avisarQueYaNoEsta(nombre: String) {
+        _uiState.update { it.copy(avisoCatalogo = listOfNotNull(it.avisoCatalogo, "$nombre ya no está disponible.").joinToString(" ")) }
+    }
+
     fun selectCategory(categoryId: String?) {
         _uiState.update { it.copy(selectedCategoryId = categoryId) }
     }
@@ -188,11 +238,13 @@ class TableMenuViewModel @Inject constructor(
 
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {
+        if (_uiState.value.esElGuardado) delGuardado += product.id
         pendingCart.addSimple(productId = product.id, name = product.name, unitPrice = product.price)
     }
 
     /** Alta desde el sheet de modificadores. */
     fun addWithModifiers(product: MenuProduct, quantity: Int, selected: List<PendingRoundCart.Modifier>) {
+        if (_uiState.value.esElGuardado) delGuardado += product.id
         pendingCart.addWithModifiers(
             productId = product.id,
             name = product.name,
@@ -205,6 +257,9 @@ class TableMenuViewModel @Inject constructor(
 
 /** D86: el aviso de «Agregar productos» cuando el menú es el guardado en la terminal. */
 internal const val AVISO_CATALOGO_GUARDADO = "Sin conexión: menú guardado en la terminal. La ronda se guarda y se sube sola."
+
+/** El SERVIDOR contestó con un error y se sigue vendiendo con el menú guardado. */
+internal const val AVISO_CATALOGO_SIN_ACTUALIZAR = "No se pudo actualizar el menú: es el guardado en la terminal."
 
 /** D86: un producto del catálogo guardado (el de «Cobrar» rápido) visto como producto de Mesas. */
 internal fun ProductoGuardado.aMenuDeMesas(): MenuProduct = MenuProduct(

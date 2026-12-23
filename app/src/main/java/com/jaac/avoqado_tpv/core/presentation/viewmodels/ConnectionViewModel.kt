@@ -140,7 +140,7 @@ class ConnectionViewModel @Inject constructor(
         /**
          * 🛡️ Hysteresis on the server-down banner.
          *
-         * The banner ("Sin conexión al servidor / Reintentando conexión...") must
+         * The banner ("Sin conexión con Avoqado" / "Reconectando…") must
          * persist long enough that the user actually sees it but short enough that
          * a transient HTTP/2 stream stall (the kind that pingInterval will evict
          * within 15s) doesn't paint a false alarm.
@@ -833,12 +833,12 @@ sealed class ConnectionState {
     data object Connected : ConnectionState()
 
     /**
-     * No network connectivity (WiFi/mobile off) - Show "Sin conexión a internet"
+     * No network connectivity (WiFi/mobile off) - Show "Sin internet"
      */
     data object DisconnectedNoInternet : ConnectionState()
 
     /**
-     * Network available but server unreachable - Show "Sin conexión al servidor"
+     * Network available but server unreachable - Show "Sin conexión con Avoqado"
      */
     data object DisconnectedServerDown : ConnectionState()
 

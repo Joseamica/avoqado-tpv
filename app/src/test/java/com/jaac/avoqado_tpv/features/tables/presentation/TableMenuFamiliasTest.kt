@@ -14,7 +14,7 @@ import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
-import com.jaac.avoqado_tpv.features.tables.domain.model.precioDeMesas
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -32,7 +32,7 @@ import java.math.BigDecimal
 
 /**
  * Variantes de producto, bloque 4 (TPV), Mesas: las tallas de una familia salen en UN botón y la variante elegida sigue el camino de
- * HOY de Mesas (con extras ⇒ `ModifierPickerSheet` de ESA variante; si no ⇒ `addSimple` ⇒ `PendingRoundCart`, que es lo que lee el
+ * HOY de Mesas (con extras ⇒ `HojaDeExtras` de ESA variante; si no ⇒ `addSimple` ⇒ `PendingRoundCart`, que es lo que lee el
  * envío de la ronda). Mesas no conoce existencias (nada sale «Agotado») y NO importa nada de `features/ordering`.
  *
  * Usa el `TableMenuViewModel` y el `PendingRoundCart` reales con las mismas piezas puras que la pantalla (`reglasDeMesas`,
@@ -133,10 +133,10 @@ class TableMenuFamiliasTest {
         val iguales = reglasDeMesas.familiasDe(listOf(playera("p-s", "S", precio = "199.00"), playera("p-m", "M", precio = "199")))
             .getValue(grupo)
 
-        assertThat(reglasDeMesas.textoDePrecio(distintas, ::precioDeMesas)).isEqualTo("desde $199.00")
-        assertThat(reglasDeMesas.textoDePrecio(iguales, ::precioDeMesas)).isEqualTo("$199.00")
+        assertThat(reglasDeMesas.textoDePrecio(distintas, ::pesos)).isEqualTo("desde $199.00")
+        assertThat(reglasDeMesas.textoDePrecio(iguales, ::pesos)).isEqualTo("$199.00")
         // El mismo formato que el precio de un producto suelto de Mesas (la hoja y la cuadrícula escriben lo mismo).
-        assertThat(precioDeMesas(BigDecimal("1299"))).isEqualTo(taza(precio = "1299").priceDisplay)
+        assertThat(pesos(BigDecimal("1299"))).isEqualTo(taza(precio = "1299").priceDisplay)
     }
 
     @Test fun `el boton cuenta lo que ya hay en la ronda de todas sus tallas`() {

@@ -5,18 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
@@ -65,7 +60,6 @@ internal fun recibidoQueAlcanza(total: BigDecimal, texto: String): BigDecimal? =
  * hz:d9cc7052:D2 (3b): «¿Le dieron más? Calcular el cambio». Es opcional: el efectivo exacto sigue en un toque. Sólo hace la cuenta:
  * [onCobrar] trae lo recibido para enseñarlo en el recibo, y quien la abre cobra con el mismo `payCash` de «Efectivo».
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalcularElCambioSheet(
     importe: BigDecimal,
@@ -73,60 +67,50 @@ fun CalcularElCambioSheet(
     onDismiss: () -> Unit,
     onCobrar: (recibido: BigDecimal) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        ContenidoDeCalcularElCambio(importe, propina, onCobrar)
-    }
-}
-
-@Composable
-private fun ContenidoDeCalcularElCambio(importe: BigDecimal, propina: BigDecimal, onCobrar: (recibido: BigDecimal) -> Unit) {
     val total = totalEnEfectivo(importe, propina)
     var texto by rememberSaveable(total) { mutableStateOf("") }
     val bienEscrito = montoConCentavos(texto)
     val recibido = recibidoEscrito(texto)
     val alcanza = recibidoQueAlcanza(total, texto)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.Space4)
-            .padding(bottom = Spacing.Space6),
-        verticalArrangement = Arrangement.spacedBy(Spacing.Space3),
+    HojaDeMesas(
+        titulo = "¿Con cuánto paga?",
+        onDismiss = onDismiss,
+        boton = { AvoqadoButton("Cobrar ${pesos(total)}", onClick = { alcanza?.let(onCobrar) }, enabled = alcanza != null, fullWidth = true) },
     ) {
-        Text("¿Con cuánto paga?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
-            billetesParaElCambio(total).forEach { billete ->
-                OutlinedButton(onClick = { texto = billete.toString() }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
-                    Text("$$billete", maxLines = 1)
+        Column(
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(Spacing.Space3),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+                billetesParaElCambio(total).forEach { billete ->
+                    OpcionDeTexto(
+                        texto = pesos(billete.toBigDecimal()).removeSuffix(".00"),
+                        elegida = recibido?.compareTo(billete.toBigDecimal()) == 0,
+                        onClick = { texto = billete.toString() },
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                    )
                 }
             }
-        }
-        OutlinedTextField(
-            value = texto,
-            onValueChange = { texto = it },
-            label = { Text("Otro monto") },
-            prefix = { Text("$") },
-            singleLine = true,
-            isError = !bienEscrito,
-            supportingText = if (bienEscrito) null else {
-                { Text("Usa pesos con hasta dos decimales, por ejemplo 12.50") }
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = textoDelCambio(total, recibido) ?: "Toca el billete o escribe cuánto te dieron",
-            style = if (recibido == null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.headlineSmall,
-            fontWeight = if (recibido == null) null else FontWeight.Bold,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        Button(
-            onClick = { alcanza?.let(onCobrar) },
-            enabled = alcanza != null,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        ) {
-            Text("Cobrar ${pesos(total)}")
+            OutlinedTextField(
+                value = texto,
+                onValueChange = { texto = it },
+                label = { Text("Otro monto") },
+                prefix = { Text("$") },
+                singleLine = true,
+                isError = !bienEscrito,
+                supportingText = if (bienEscrito) null else {
+                    { Text(ESCRIBE_PESOS) }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = textoDelCambio(total, recibido) ?: "Toca el billete o escribe cuánto te dieron",
+                style = if (recibido == null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.headlineSmall,
+                fontWeight = if (recibido == null) null else FontWeight.Bold,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }
@@ -134,5 +118,5 @@ private fun ContenidoDeCalcularElCambio(importe: BigDecimal, propina: BigDecimal
 @Preview(name = "Calcular el cambio — PAX", device = "spec:width=720px,height=1280px,dpi=320", showBackground = true)
 @Composable
 private fun CalcularElCambioPreview() {
-    AvoqadoTheme { ContenidoDeCalcularElCambio(BigDecimal("71.50"), BigDecimal("10.00"), onCobrar = {}) }
+    AvoqadoTheme { CalcularElCambioSheet(BigDecimal("71.50"), BigDecimal("10.00"), onDismiss = {}, onCobrar = {}) }
 }

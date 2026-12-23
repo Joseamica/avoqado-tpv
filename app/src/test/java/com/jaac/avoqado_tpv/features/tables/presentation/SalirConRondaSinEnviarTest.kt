@@ -25,5 +25,7 @@ class SalirConRondaSinEnviarTest {
     fun la_pregunta_dice_cuantos_se_pierden() {
         assertThat(textoDeProductosSinEnviar(1)).isEqualTo("Tienes 1 producto sin enviar a cocina. Si sales ahora se descarta.")
         assertThat(textoDeProductosSinEnviar(3)).isEqualTo("Tienes 3 productos sin enviar a cocina. Si sales ahora se descartan.")
+        assertThat(textoDeProductosSinEnviar(1, seQuedan = true)).isEqualTo("Tienes 1 producto sin enviar a cocina. Si sales ahora se queda guardado en esta mesa.")
+        assertThat(textoDeProductosSinEnviar(3, seQuedan = true)).isEqualTo("Tienes 3 productos sin enviar a cocina. Si sales ahora se quedan guardados en esta mesa.")
     }
 }

@@ -6,28 +6,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,94 +48,45 @@ import java.util.Locale
  * Se abre desde `TablesScreen` vía [QuarantineBadgeButton] — nunca sola:
  * un rechazo sin badge visible es un rechazo que nadie sabe buscar.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuarantineSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: QuarantineViewModel = hiltViewModel(),
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { viewModel.load() }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    HojaDeMesas(
+        titulo = "Acciones rechazadas",
+        // NO "sin conexión": el server RECHAZÓ la acción de forma PERMANENTE al reconectar, no es falta de señal. Ese wording ya generó una
+        // queja del founder en avoqado-android (Hallazgo #2 de `paridad-android-tpv.md`, 2026-08-06).
+        explicacion = "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas.",
+        onDismiss = onDismiss,
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.Space4)
-                .padding(bottom = Spacing.Space6),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.avoqadoColors.statusError,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.padding(start = Spacing.Space2))
-                Text(
-                    text = "Acciones rechazadas",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.height(Spacing.Space1))
-            Text(
-                // NO "sin conexión": esta terminal casi siempre tiene red
-                // perfecta cuando esta pantalla se abre. Lo que pasó es que
-                // el server RECHAZÓ la acción de forma PERMANENTE al
-                // reconectar — no es un síntoma de falta de señal, es un
-                // rechazo de negocio que necesita revisión humana. El wording
-                // anterior repetía el mismo error que ya generó una queja
-                // del founder en avoqado-android (ver KDoc de su
-                // `QuarantineSheet.kt`: "el nombre confundía el síntoma...
-                // con el problema") — paridad 2026-08-06, Hallazgo #2 de
-                // `paridad-android-tpv.md`.
-                text = "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas.",
-                style = MaterialTheme.typography.bodySmall,
+        when {
+            state.isLoading && state.items.isEmpty() -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space6),
+                contentAlignment = Alignment.Center,
+            ) { AvoqadoInlineLoading() }
+
+            state.items.isEmpty() -> Text(
+                text = "No hay acciones pendientes de revisión.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = Spacing.Space6),
             )
-            Spacer(Modifier.height(Spacing.Space4))
 
-            when {
-                state.isLoading && state.items.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space6),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AvoqadoInlineLoading()
-                    }
-                }
-
-                state.items.isEmpty() -> {
-                    Text(
-                        text = "No hay acciones pendientes de revisión.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = Spacing.Space6),
+            else -> ListaQueSeDesliza {
+                items(state.items, key = { it.id }) { item ->
+                    QuarantineItemCard(
+                        item = item,
+                        canResolve = state.canResolve,
+                        onDismiss = { viewModel.dismiss(item.id) },
+                        zonaDelNegocio = viewModel.zonaDelNegocio,
                     )
-                }
-
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 480.dp),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                    ) {
-                        items(state.items, key = { it.id }) { item ->
-                            QuarantineItemCard(
-                                item = item,
-                                canResolve = state.canResolve,
-                                onDismiss = { viewModel.dismiss(item.id) },
-                                zonaDelNegocio = viewModel.zonaDelNegocio,
-                            )
-                        }
-                    }
                 }
             }
         }

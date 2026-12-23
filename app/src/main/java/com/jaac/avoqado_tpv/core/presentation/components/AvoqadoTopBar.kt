@@ -129,7 +129,7 @@ fun AvoqadoTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Navigate back"
+                        contentDescription = "Atrás"
                     )
                 }
 
@@ -150,7 +150,7 @@ fun AvoqadoTopBar(
                 IconButton(onClick = onSettingsClick) {
                     Icon(
                         imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings"
+                        contentDescription = "Ajustes"
                     )
                 }
             }

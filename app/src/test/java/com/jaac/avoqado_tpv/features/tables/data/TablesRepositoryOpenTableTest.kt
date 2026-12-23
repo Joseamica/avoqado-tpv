@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
 import com.google.gson.JsonObject
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse
@@ -120,6 +121,29 @@ class TablesRepositoryOpenTableTest {
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
     }
 
-    private fun errorResponse(code: Int): Response<OpenTableResponse> =
-        Response.error(code, "{}".toResponseBody("application/json".toMediaTypeOrNull()))
+    /** hz:9a3fa1e1:D4: si otro la abrió antes, el SERVIDOR regresa SU cuenta, también en versión 1 si nadie ha mandado nada. */
+    @Test
+    fun D4_dice_si_la_cuenta_ya_existia() = runTest {
+        listOf(true, false).forEach { nueva ->
+            coEvery { api.openTable(venueId, tableId, any()) } returns Response.success(
+                OpenTableResponse(data = OpenTableResult(order = OpenedOrder(id = "order-1", version = 1), isNewOrder = nueva)),
+            )
+
+            assertThat(repo.openTable(venueId, tableId, covers = 2).getOrThrow().isNewOrder).isEqualTo(nueva)
+        }
+    }
+
+    @Test
+    fun D4_un_lugar_de_barra_ocupado_llega_con_su_codigo_y_su_mensaje() = runTest {
+        coEvery { api.openTable(venueId, tableId, any()) } returns
+            errorResponse(403, """{"message":"Ese lugar ya lo ocupa otra cuenta","code":"TAB_SLOT_TAKEN"}""")
+
+        val error = repo.openTable(venueId, tableId, covers = 2).exceptionOrNull() as BackendHttpException
+
+        assertThat(error.errorCode).isEqualTo(TablesRepository.TAB_SLOT_TAKEN)
+        assertThat(error.message).isEqualTo("Ese lugar ya lo ocupa otra cuenta")
+    }
+
+    private fun errorResponse(code: Int, cuerpo: String = "{}"): Response<OpenTableResponse> =
+        Response.error(code, cuerpo.toResponseBody("application/json".toMediaTypeOrNull()))
 }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.math.BigDecimal
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,7 +58,7 @@ class EnvioDeRondas @Inject constructor(
     /** Manda todo lo capturado de [sesion]. `false` si no había nada o ya va una ronda suya en camino. */
     fun enviar(venueId: String, sesion: TableSession.Active): Boolean {
         val ronda = pendingCart.apartar(sesion.orderId) ?: return false
-        val intentId = UUID.randomUUID().toString()
+        val intentId = ronda.intentId
         alcance.launch {
             val desenlace = try {
                 if (sesion.isProvisional) encolar(venueId, sesion, ronda, intentId) else mandar(venueId, sesion, ronda, intentId)
@@ -137,7 +136,7 @@ class EnvioDeRondas @Inject constructor(
         if (tableSession.current()?.orderId == ronda.cuenta) tableSession.updateVersion(detalle.version)
         val encolada = TablesRepository.wasQueuedOffline(detalle)
         if (encolada) anotarValor(ronda, intentId)
-        pendingCart.terminar(ronda, enLaColaComo = intentId.takeIf { encolada })
+        pendingCart.terminar(ronda, enLaColaComo = intentId, yaEntro = !encolada)
         return if (encolada) Desenlace.Encolada else Desenlace.Enviada
     }
 

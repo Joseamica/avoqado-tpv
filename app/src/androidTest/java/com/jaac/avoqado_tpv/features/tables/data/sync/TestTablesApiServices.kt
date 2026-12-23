@@ -57,7 +57,7 @@ object UnimplementedTablesApiService : TablesApiService {
     override suspend fun addItems(venueId: String, orderId: String, body: AddItemsRequest): Response<OrderDetailResponse> = boom()
     override suspend fun splitOrder(venueId: String, orderId: String, body: SplitOrderRequest): Response<SplitOrderResponse> = boom()
     override suspend fun splitOrderBySeat(venueId: String, orderId: String): Response<SplitOrderBySeatResponse> = boom()
-    override suspend fun mergeOrders(venueId: String, orderId: String, body: MergeOrdersRequest): Response<MergeOrdersResponse> = boom()
+    override suspend fun mergeOrders(venueId: String, orderId: String, body: MergeOrdersRequest, overrideToken: String?): Response<MergeOrdersResponse> = boom()
     override suspend fun cancelOrder(venueId: String, orderId: String, body: CancelOrderRequest): Response<CancelOrderResponse> = boom()
     override suspend fun compOrder(venueId: String, orderId: String, body: CompOrderRequest, overrideToken: String?): Response<CompOrderResponse> = boom()
     override suspend fun getActiveStaff(venueId: String): Response<ActiveStaffResponse> = boom()

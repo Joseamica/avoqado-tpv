@@ -6,11 +6,14 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.FloorElementsResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TableOwnershipSettingsDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.coEvery
 import io.mockk.every
@@ -50,6 +53,65 @@ class TablesRepositoryReadsTest {
     private val repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
 
     private val venueId = "venue-1"
+
+    /** hz:9a3fa1e1:D4: con el plano guardado manda quien usa la terminal ahora, con su última lista de permisos. */
+    @Test
+    fun D4_sin_servidor_la_mesa_es_de_quien_usa_la_terminal_ahora_y_conserva_sus_colores() {
+        val rapidos = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        val guardado = PlanoGuardado.Plano(venueId, emptyList(), emptyList(), mesasPorMesero = true, colores = rapidos)
+        every { permissions.ultimaListaGuardada() } returns setOf("tables:pay-any")
+
+        repo.usarElGuardado(guardado, staffId = "mesero-2")
+
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(rapidos)
+        val propiedad = repo.ownership.value
+        assertThat(propiedad.isLockedForMe("mesero-1")).isTrue()
+        assertThat(propiedad.isLockedForMe("mesero-2")).isFalse()
+        assertThat(propiedad.isLockedForPayment("mesero-1")).isFalse()
+
+        // Lo ya dicho se queda; al entrar un gerente, de quién es cada mesa se calcula otra vez.
+        every { permissions.ultimaListaGuardada() } returns setOf("tables:manage-all")
+        repo.usarElGuardado(guardado.copy(mesasPorMesero = false, colores = null), staffId = "mesero-2")
+        assertThat(repo.ownership.value).isEqualTo(propiedad)
+        assertThat(repo.tiempoEnMesa.value.ajuste).isEqualTo(rapidos)
+        repo.usarElGuardado(guardado, staffId = "gerente")
+        assertThat(repo.ownership.value.isLockedForMe("mesero-1")).isFalse()
+    }
+
+    /** PAX, 23-dic: el SERVIDOR manda los productos del más nuevo al más viejo; la ronda enviada salía al revés de como se tecleó. */
+    @Test
+    fun D4_los_productos_de_la_cuenta_salen_como_se_teclearon() = runTest {
+        val ronda = "2026-12-23T07:30:46.612Z"
+        val cuenta = OrderDetail(
+            id = "o1",
+            items = listOf(
+                OrderDetailItem(id = "tercero", createdAt = "2026-12-23T07:41:02.100Z", sentToKitchenAt = "2026-12-23T07:41:02.110Z"),
+                OrderDetailItem(id = "segundo", createdAt = "2026-12-23T07:30:46.604Z", sentToKitchenAt = ronda),
+                OrderDetailItem(id = "primero", createdAt = "2026-12-23T07:30:46.598Z", sentToKitchenAt = ronda),
+            ),
+        )
+        coEvery { api.getOrder(venueId, "o1") } returns Response.success(OrderDetailResponse(success = true, data = cuenta))
+
+        val leida = repo.getOrder(venueId, "o1").getOrThrow()
+
+        assertThat(leida.items.map { it.id }).containsExactly("primero", "segundo", "tercero").inOrder()
+    }
+
+    /**
+     * PAX, 23-dic: la respuesta de «Enviar ronda» no trae `paidItemIds` ni otros campos, y Gson los deja en null. Acomodar sus productos
+     * tronaba con la ronda ya en cocina: decía «No se pudo enviar la ronda» y la dejaba lista para mandarse otra vez.
+     */
+    @Test
+    fun D4_una_respuesta_sin_todos_los_campos_se_lee_igual() = runTest {
+        val respuesta = """{"success":true,"data":{"id":"o1","version":5,"items":[{"id":"b","createdAt":"2026-12-23T09:20:07.417Z"},{"id":"a","createdAt":"2026-12-23T09:20:07.406Z"}]}}"""
+        coEvery { api.getOrder(venueId, "o1") } returns
+            Response.success(com.google.gson.Gson().fromJson(respuesta, OrderDetailResponse::class.java))
+
+        val leida = repo.getOrder(venueId, "o1").getOrThrow()
+
+        assertThat(leida.items.map { it.id }).containsExactly("a", "b").inOrder()
+        assertThat(leida.version).isEqualTo(5)
+    }
 
     // region — getTables
 

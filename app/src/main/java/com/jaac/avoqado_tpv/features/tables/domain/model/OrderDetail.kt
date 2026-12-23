@@ -204,7 +204,18 @@ data class OrderDetailItem(
     val createdAt: String? = null,
     /** Timestamp de la RONDA (compartido por todas las filas de un mismo "Enviar"). */
     val sentToKitchenAt: String? = null,
+    /** La llave con que salió de una terminal o tablet: `sync:<ronda>:<n>`. Ver [rondasQueTrae]. */
+    val externalId: String? = null,
 )
+
+/** hz:9a3fa1e1:D4: las rondas, por el id con que salieron, que ya vienen en esta cuenta. El SERVIDOR guarda cada una entera. */
+internal val OrderDetail.rondasQueTrae: Set<String>
+    get() = items.mapNotNullTo(mutableSetOf()) { it.externalId?.takeIf { llave -> llave.startsWith("sync:") }?.split(':')?.getOrNull(1) }
+
+/** Como se lee en la cuenta y en el papel; lo que se vendió por peso lleva sus kilos («Queso · 0.35 kg»). */
+internal val OrderDetailItem.nombre: String
+    get() = (productName ?: "Producto") +
+        weightQuantity?.let { " · ${BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()} kg" }.orEmpty()
 
 data class OrderDetailModifier(
     /**

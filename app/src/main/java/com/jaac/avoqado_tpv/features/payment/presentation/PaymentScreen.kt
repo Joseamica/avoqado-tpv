@@ -2345,7 +2345,7 @@ private fun PaymentSuccessContent(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         val formattedTotal = remember(totalAmount) {
-                            "$${String.format(java.util.Locale.US, "%.2f", totalAmount)}"
+                            "$${String.format(java.util.Locale.US, "%,.2f", totalAmount)}"
                         }
                         Text(
                             text = formattedTotal,
@@ -2368,7 +2368,7 @@ private fun PaymentSuccessContent(
                                 color = MaterialTheme.colorScheme.error  // Red to highlight pending
                             )
                             val formattedRemaining = remember(remainingBalance) {
-                                "$${String.format(java.util.Locale.US, "%.2f", remainingBalance)}"
+                                "$${String.format(java.util.Locale.US, "%,.2f", remainingBalance)}"
                             }
                             Text(
                                 text = formattedRemaining,
@@ -2402,7 +2402,7 @@ private fun PaymentSuccessContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         val formattedSubtotal = remember(subtotalAmount) {
-                            "$${String.format(java.util.Locale.US, "%.2f", subtotalAmount)}"
+                            "$${String.format(java.util.Locale.US, "%,.2f", subtotalAmount)}"
                         }
                         Text(
                             text = formattedSubtotal,
@@ -2422,7 +2422,7 @@ private fun PaymentSuccessContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         val formattedTip = remember(tipAmount) {
-                            "$${String.format(java.util.Locale.US, "%.2f", tipAmount)}"
+                            "$${String.format(java.util.Locale.US, "%,.2f", tipAmount)}"
                         }
                         Text(
                             text = formattedTip,
@@ -3747,6 +3747,6 @@ internal fun elReciboVuelveALaCuenta(restante: java.math.BigDecimal?, restoLoCob
  */
 internal fun textoDelBotonDeLoQueFalta(restante: java.math.BigDecimal?, restoLoCobraElPos: Boolean): String {
     if (restante == null && restoLoCobraElPos) return "Listo"
-    val importe = String.format(java.util.Locale.US, "%.2f", restante ?: java.math.BigDecimal.ZERO)
+    val importe = String.format(java.util.Locale.US, "%,.2f", restante ?: java.math.BigDecimal.ZERO)
     return if (restoLoCobraElPos) "Listo · faltan $$importe en el POS" else "Continuar pagando $$importe"
 }

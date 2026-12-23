@@ -281,6 +281,28 @@ class SaldoDeMesaSinRedTest {
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta, aparteDe = "original")).isTrue()
     }
 
+    @Test
+    fun D4_las_cuentas_con_algo_sin_subir_que_cambia_su_importe_van_por_su_id_real() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        val pagos = mockk<PendingPaymentDao>()
+        coEvery { outbox.porSubir("v") } returns listOf(
+            fila(SyncIntentTypes.ADD_ITEMS, """{"orderId":"ronda"}"""),
+            fila(SyncIntentTypes.PAY_CASH, """{"orderId":"efectivo"}"""),
+            fila(SyncIntentTypes.APPLY_DISCOUNT, """{"orderId":"descuento"}"""),
+            fila(SyncIntentTypes.MOVE_ORDER, """{"orderId":"movida"}"""),
+            fila(SyncIntentTypes.ASSIGN_ORDER, """{"orderId":"reasignada"}"""),
+            fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"$cuenta"}"""),
+            fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"sin-subir"}"""),
+        )
+        coEvery { outbox.aperturasConfirmadasQueMencionan("v", cuenta) } returns
+            listOf(apertura().copy(status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"orderId":"abierta-sin-red"}"""))
+        coEvery { outbox.aperturasConfirmadasQueMencionan("v", "sin-subir") } returns emptyList()
+        coEvery { pagos.cuentasConCobroSinSubir("v") } returns listOf("tarjeta")
+
+        assertThat(SaldoDeMesaSinRed(outbox, pagos).cuentasPorSincronizar("v"))
+            .containsExactly("ronda", "efectivo", "descuento", "abierta-sin-red", "tarjeta")
+    }
+
     /** hz:d9cc7052:D2 (Codex código r3 #3): quien ya consultó la cola antes de escucharla necesita también la primera foto. */
     @Test
     fun los_cambios_de_la_cola_traen_la_primera_foto_solo_si_se_pide() = runTest {

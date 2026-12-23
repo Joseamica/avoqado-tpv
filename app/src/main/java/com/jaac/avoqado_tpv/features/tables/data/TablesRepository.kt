@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
+import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorMessage
 import com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
 import com.jaac.avoqado_tpv.core.data.network.variantes.datosDeFamiliaDeDto
@@ -21,7 +22,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableRequest
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenedOrder
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductCatalogDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
@@ -158,6 +158,22 @@ class TablesRepository @Inject constructor(
 
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
+
+    /**
+     * hz:9a3fa1e1:D4: lo que el plano guardado dice de la sucursal mientras el SERVIDOR no contesta: los colores por tiempo y de quién es
+     * cada mesa, visto por quien usa la terminal AHORA, no por quien lo guardó. Lo que el SERVIDOR ya dijo en este arranque se queda.
+     */
+    fun usarElGuardado(plano: PlanoGuardado.Plano, staffId: String?) {
+        _tiempoEnMesa.update { if (it.ajuste == null) it.copy(ajuste = plano.colores) else it }
+        if (staffId != null && _ownership.value.staffId == staffId) return
+        val permisos = permissionsRepository.ultimaListaGuardada().orEmpty()
+        _ownership.value = TableOwnership(
+            enforced = plano.mesasPorMesero,
+            canManageAll = PERMISSION_MANAGE_ALL in permisos,
+            staffId = staffId,
+            canPayAny = PERMISSION_PAY_ANY in permisos,
+        )
+    }
 
     private val turnosDelPlano = AtomicLong()
     private val _tiempoEnMesa = MutableStateFlow(TiempoEnMesa())
@@ -303,11 +319,7 @@ class TablesRepository @Inject constructor(
             Result.failure(e)
         }
 
-        onlineResult.onSuccess { order ->
-            return Result.success(
-                TableOpenOutcome(orderId = order.id, orderNumber = order.orderNumber, version = order.version, isProvisional = false),
-            )
-        }
+        if (onlineResult.isSuccess) return onlineResult
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
@@ -326,15 +338,18 @@ class TablesRepository @Inject constructor(
         }
     }
 
-    private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse>.toOpenedOrderResult(): Result<OpenedOrder> {
-        val order = body()?.data?.order
+    private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse>.toOpenedOrderResult(): Result<TableOpenOutcome> {
+        val data = body()?.data
+        val order = data?.order
         return if (isSuccessful && order != null) {
-            Result.success(order)
+            Result.success(TableOpenOutcome(order.id, order.orderNumber, order.version, isProvisional = false, isNewOrder = data.isNewOrder))
         } else {
+            val cuerpo = errorBody()?.string()
             Result.failure(
                 BackendHttpException(
                     statusCode = code(),
-                    message = parseBackendErrorMessage(errorBody()?.string(), message()),
+                    message = parseBackendErrorMessage(cuerpo, message()),
+                    errorCode = parseBackendErrorCode(cuerpo),
                 ),
             )
         }
@@ -376,7 +391,7 @@ class TablesRepository @Inject constructor(
         if (response.isSuccessful && data != null) {
             Result.success(
                 data.filter { it.active }
-                    .sortedBy { it.displayOrder ?: 0 }
+                    .sortedWith(compareBy({ it.displayOrder ?: 0 }, { it.id })) // el mismo desempate que el menú guardado
                     .map { MenuCategory(id = it.id, name = it.name, displayOrder = it.displayOrder ?: 0, color = it.color, active = it.active) },
             )
         } else {
@@ -433,12 +448,13 @@ class TablesRepository @Inject constructor(
      * - 403 (permiso — el usuario debe verlo; el 401 es la sesión y se queda en la cola), cualquier otro
      *   4xx (rechazo de negocio, incluye 400/404/422 permanentes; el 409 de
      *   `version` no: ese lo resuelve [resolverRondaConLaCola]), 500 (podría
-     *   ser un bug real del server),
-     *   o un throwable desconocido (podría ser un bug propio): el intent
+     *   ser un bug real del server): el intent
      *   write-ahead queda RECHAZADO (nada que reproducir) y el error se propaga
      *   TAL CUAL — encolarlo reintentaría para siempre contra algo que no va
-     *   a cambiar solo, o peor, disfrazaría un bug de "guardado offline"; la
-     *   pantalla (Task 7) es quien debe recargar la cuenta y avisar.
+     *   a cambiar solo; la pantalla (Task 7) es quien debe recargar la cuenta y avisar.
+     * - Un throwable desconocido (bug propio): no se sabe si llegó. Decide
+     *   [resolverRondaConLaCola], con la MISMA ronda: devolverla a «Por enviar»
+     *   la mandaba doble (hz:9a3fa1e1:D4).
      *
      * El `OrderDetail` optimista de fallback solo describe la RONDA nueva
      * (no el cheque completo — este repositorio no mantiene un caché local
@@ -487,7 +503,9 @@ class TablesRepository @Inject constructor(
         }
 
         val fallo = onlineResult.exceptionOrNull()
-        if (fallo is BackendHttpException && fallo.errorCode == VERSION_CONFLICT) {
+        // Ni la red ni un «no» del SERVIDOR: puede ser su «sí», que esta versión no supo leer (PAX, 23-dic). Tampoco prueba que no llegó.
+        val noSeEntendio = fallo !is IOException && (fallo as? BackendHttpException)?.let { it.statusCode >= 400 } != true
+        if (noSeEntendio || fallo is BackendHttpException && fallo.errorCode == VERSION_CONFLICT) {
             return resolverRondaConLaCola(venueId, orderId, intentId, itemsWithKey)
         }
 
@@ -528,7 +546,7 @@ class TablesRepository @Inject constructor(
         }
 
     /**
-     * hz:ad478f92:D1: un choque de versión no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
+     * hz:ad478f92:D1: un choque de versión (o una respuesta que no se entendió) no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
      * seguía en camino, u OkHttp al repetir la petición tras perder la respuesta. Antes se quedaba en «Por enviar» y el segundo
      * «Enviar ronda» salía con llaves nuevas: doble en la cuenta. Se le pregunta a la cola, como el efectivo ([payCash], D19): manda
      * la MISMA ronda con sus mismas llaves, así que si ya estaba el SERVIDOR la reconoce, y si no, entra sobre la cuenta vigente.
@@ -586,6 +604,9 @@ class TablesRepository @Inject constructor(
         return if (isSuccessful && data != null) {
             // hz:14c40593:D5: por aquí pasa toda lectura con la que se cobra (ver [SaldoDeMesaSinRed.pendienteDeSubir]).
             data.separadaDe?.newLocalOrderId?.let { syncOutbox.reloj.nacioCon(data.id, it) }
+            // hz:9a3fa1e1:D4: el SERVIDOR los manda del más nuevo al más viejo y la ronda salía al revés de como se tecleó. Se acomodan en
+            // su misma lista: la respuesta de «Enviar ronda» no trae todos los campos, y `copy` truena con lo que Gson dejó en null.
+            (data.items as? MutableList)?.sortBy { it.createdAt.orEmpty() }
             Result.success(data)
         } else {
             val cuerpo = errorBody()?.string()
@@ -1380,6 +1401,8 @@ class TablesRepository @Inject constructor(
         targetOrderId: String,
         sourceOrderId: String,
         detrasDeLaCola: Boolean = false,
+        /** El PIN de un gerente vale UNA vez y no viaja en la cola: con él, o se juntan ahora o se dice que no. */
+        overrideToken: String? = null,
     ): Result<MergeOutcome> {
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
@@ -1387,7 +1410,7 @@ class TablesRepository @Inject constructor(
         val toque = UUID.randomUUID().toString()
         val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
-            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave)).toMergeOrdersResult()
+            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave), overrideToken).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1411,9 +1434,11 @@ class TablesRepository @Inject constructor(
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
+                if (overrideToken != null) return Result.failure(NoConfirmadaException(if (detrasDeLaCola) JUNTAR_FALTA_SUBIR else JUNTAR_SIN_CONFIRMAR))
                 val payload = JsonObject().apply {
                     addProperty("orderId", targetOrderId)
                     addProperty("sourceOrderId", sourceOrderId)
+                    addProperty("porCuenta", true)
                 }
                 syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
@@ -1430,7 +1455,9 @@ class TablesRepository @Inject constructor(
         return if (isSuccessful && data != null) {
             Result.success(data)
         } else {
-            Result.failure(BackendHttpException(statusCode = code(), message = parseBackendErrorMessage(errorBody()?.string(), message())))
+            val raw = errorBody()?.string()
+            val texto = parseBackendErrorMessage(raw, message())
+            Result.failure(permisoRequeridoDe(code(), raw, texto) ?: BackendHttpException(statusCode = code(), message = texto))
         }
     }
 
@@ -1950,9 +1977,8 @@ class TablesRepository @Inject constructor(
         mensaje: String = "La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.",
     ) : Exception(mensaje)
 
-    /** Se mandó la cortesía con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
-    class NoConfirmadaException :
-        Exception("No pudimos confirmar la cortesía. Revisa la cuenta")
+    /** Se mandó con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
+    class NoConfirmadaException(message: String = "No pudimos confirmar la cortesía. Revisa la cuenta") : Exception(message)
 
     /**
      * D2 (hz:2a215c44:D2): un descuento que NO es de toda la cuenta falló por red. La cola no sabe aplicarlo: el SERVIDOR sólo contesta
@@ -2078,25 +2104,6 @@ class TablesRepository @Inject constructor(
     /** D19: el cobro ni siquiera se pudo escribir en la cola (la caja cerrada, el permiso, el disco): nada se cobró. */
     class PayCashNoGuardadoException(message: String) : Exception(message)
 
-    private fun parseBackendErrorMessage(rawBody: String?, fallback: String): String {
-        val trimmedBody = rawBody?.trim().orEmpty()
-        if (trimmedBody.isBlank()) {
-            return fallback.ifBlank { "Sin detalle del servidor" }
-        }
-
-        val parsedMessage = runCatching {
-            val json = com.google.gson.JsonParser.parseString(trimmedBody)
-            if (!json.isJsonObject) return@runCatching null
-
-            val obj = json.asJsonObject
-            obj.get("message")?.takeUnless { it.isJsonNull }?.asString
-                ?: obj.get("error")?.takeUnless { it.isJsonNull }?.asString
-                ?: obj.get("code")?.takeUnless { it.isJsonNull }?.asString
-        }.getOrNull()
-
-        return parsedMessage?.takeIf { it.isNotBlank() } ?: trimmedBody.take(300)
-    }
-
     /** Espejo del payload que el reducer del server espera para `ADD_ITEMS` — ver `applyAddItems` en `sync.mobile.service.ts`. */
     private data class AddItemsIntentPayload(
         val orderId: String,
@@ -2109,6 +2116,8 @@ class TablesRepository @Inject constructor(
         val orderNumber: String?,
         val version: Int,
         val isProvisional: Boolean,
+        /** `false` = la mesa ya tenía cuenta (otro aparato la abrió antes, haya mandado algo o no) y es ésa. */
+        val isNewOrder: Boolean = true,
     )
 
     companion object {
@@ -2120,9 +2129,18 @@ class TablesRepository @Inject constructor(
          */
         const val PERMISSION_PAY_ANY = "tables:pay-any"
 
+        /** Con el que el SERVIDOR calcula `viewer.canManageAllTables`. */
+        const val PERMISSION_MANAGE_ALL = "tables:manage-all"
+
+        internal const val JUNTAR_SIN_CONFIRMAR = "No pudimos confirmar si las cuentas se juntaron. Revisa la cuenta"
+        internal const val JUNTAR_FALTA_SUBIR = "No se juntaron: falta subir lo de estas cuentas. Intenta otra vez en un momento"
+
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
+
+        /** Al abrir una cuenta sin mesa: ese lugar de barra ya lo ocupó otra. */
+        const val TAB_SLOT_TAKEN = "TAB_SLOT_TAKEN"
 
         /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =

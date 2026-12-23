@@ -1,0 +1,380 @@
+package com.jaac.avoqado_tpv.features.tables.presentation
+
+import android.app.Application
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
+import com.jaac.avoqado_tpv.features.tables.data.TableSession
+import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
+import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import java.math.BigDecimal
+
+/** hz:9a3fa1e1:D4 (22-dic): el plano, la lista y la ventana de la mesa, pintados de verdad a 360 × 640 dp: qué se lee y qué responde al dedo. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
+class MesasEnPantallaTest {
+
+    @After
+    fun cerrar() = cerrarPantallas()
+
+    private fun cuenta(id: String, total: String = "124.00", nombre: String? = null) =
+        OpenCheckSummary(id = id, covers = 4, total = BigDecimal(total), itemCount = 2, name = nombre, waiterName = "Luis")
+
+    private val m1 = DiningTable(id = "m1", number = "M1", areaId = "barra", areaName = "Barra", positionX = 0.1f, positionY = 0.2f, openOrders = listOf(cuenta("c1")))
+    private val sinLugar = DiningTable(id = "m3", number = "M3", areaId = "barra", areaName = "Barra")
+    private val enSalon = DiningTable(id = "m10", number = "M10", areaId = "salon", areaName = "Salón", positionX = 0.5f, positionY = 0.5f)
+    private val deJuan = DiningTable(id = "b1", number = "Barra 1", isTabSlot = true, openOrders = listOf(cuenta("c2", nombre = "Juan")))
+    private val lugarLibre = DiningTable(id = "b2", number = "Barra 2", isTabSlot = true)
+
+    private fun pantalla(
+        modo: TableViewMode,
+        area: String? = null,
+        mesas: List<DiningTable> = listOf(m1, sinLugar, enSalon, deJuan, lugarLibre),
+        onArea: (String?) -> Unit = {},
+        onMesa: (DiningTable) -> Unit = {},
+        sinConexion: Boolean = false,
+        avisa: Boolean = false,
+        cargando: Boolean = false,
+    ) = nodos {
+        TablesScreenContent(
+            uiState = TablesUiState(isLoading = cargando, tables = mesas, selectedAreaId = area, isOffline = sinConexion),
+            avisaDelPlano = avisa,
+            viewMode = modo,
+            onNavigateBack = {},
+            onViewModeChange = {},
+            onAreaFilterChange = onArea,
+            onRetry = {},
+            onTableClick = onMesa,
+            esperaDe = { if (it.hasOpenCheck) EsperaDeMesa(83, NivelDeEspera.NARANJA) else null },
+        )
+    }
+
+    @Test
+    fun D4_el_plano_ensena_las_mesas_de_su_area_y_abajo_las_que_el_dueno_no_ha_acomodado() {
+        val plano = pantalla(TableViewMode.CANVAS)
+
+        assertThat(plano.textos()).containsAtLeast("Barra", "Salón", "Sin mesa", "M1", "Sin acomodar", "M3")
+        assertThat(plano.textos()).containsNoneOf("Todas", "M10", "Barra 1", "Barra 2")
+        assertThat(plano.queSeTocan().single { it.elegido() && it.dice("Barra") }).isNotNull()
+    }
+
+    @Test
+    fun D4_tocar_un_area_o_una_mesa_avisa_cual() {
+        var area: String? = null
+        var mesa: DiningTable? = null
+        val plano = pantalla(TableViewMode.CANVAS, onArea = { area = it }, onMesa = { mesa = it })
+
+        plano.queSeTocan().single { it.dice("Salón") }.tocar()
+        plano.queSeTocan().single { it.dice("M1") }.tocar()
+
+        assertThat(area).isEqualTo("salon")
+        assertThat(mesa).isEqualTo(m1)
+    }
+
+    @Test
+    fun D4_las_cuentas_sin_mesa_salen_por_su_nombre_y_los_lugares_libres_de_la_barra_no_salen() {
+        var mesa: DiningTable? = null
+        val sinMesa = pantalla(TableViewMode.CANVAS, area = SIN_MESA, onMesa = { mesa = it })
+
+        assertThat(sinMesa.textos()).containsAtLeast("Abrir cuenta", "Juan", " · Barra 1", "Luis")
+        assertThat(sinMesa.textos()).containsNoneOf("M1", "Barra 2")
+        sinMesa.queSeTocan().single { it.dice("Abrir cuenta") }.tocar()
+        assertThat(mesa).isEqualTo(lugarLibre)
+    }
+
+    @Test
+    fun D4_sin_cuentas_sin_mesa_se_dice() {
+        assertThat(pantalla(TableViewMode.LIST, area = SIN_MESA, mesas = listOf(m1, lugarLibre)).textos()).contains("No hay cuentas sin mesa")
+    }
+
+    @Test
+    fun D4_la_lista_pone_primero_las_que_tienen_gente_y_cada_area_con_su_titulo() {
+        val lista = pantalla(TableViewMode.LIST, mesas = listOf(sinLugar, m1, enSalon))
+
+        assertThat(lista.queSeTocan().single { it.elegido() && it.dice("Todas") }).isNotNull()
+        assertThat(lista.textos().filter { it in listOf("Mesa M1", "M3", "M10") }).containsExactly("Mesa M1", "M3", "M10").inOrder()
+        assertThat(lista.textos()).containsAtLeast("Luis", " · 4 personas · 1 h 23", "$124.00")
+    }
+
+    @Test
+    fun D4_con_una_sola_area_no_hay_pestanas() {
+        val plano = pantalla(TableViewMode.CANVAS, mesas = listOf(m1))
+
+        assertThat(plano.textos()).doesNotContain("Barra")
+        assertThat(plano.textos()).contains("M1")
+    }
+
+    @Test
+    fun D4_sin_conexion_el_encabezado_dice_que_es_el_ultimo_plano_y_no_sale_otra_franja() {
+        val arriba = pantalla(TableViewMode.CANVAS, sinConexion = true).textos()
+        assertThat(arriba).contains("Último plano guardado")
+        assertThat(arriba).containsNoneOf("Mostrando el último plano guardado", "Reintentar", "2 libres · 1 ocupada")
+
+        val conAviso = pantalla(TableViewMode.CANVAS, sinConexion = true, avisa = true).textos()
+        assertThat(conAviso).containsAtLeast("Mostrando el último plano guardado", "Reintentar", "2 libres · 1 ocupada")
+    }
+
+    @Test
+    fun D4_mientras_llega_el_plano_se_ven_las_mesas_guardadas_y_el_encabezado_lo_dice() {
+        val textos = pantalla(TableViewMode.CANVAS, cargando = true).textos()
+
+        assertThat(textos).containsAtLeast("Actualizando…", "M1")
+        assertThat(textos).doesNotContain("Cargando plano de mesas…")
+    }
+
+    private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =
+        nodos(enVentana = true) {
+            TableSheet(
+                table = mesa,
+                isMySession = false,
+                onDismiss = {},
+                onOpenTable = onAbrir,
+                onAgregar = if (agregar) ({}) else null,
+                avisoAjena = aviso,
+                textoDeCobrar = cobrar,
+            )
+        }
+
+    @Test
+    fun D4_en_una_mesa_libre_un_toque_en_las_personas_la_abre() {
+        var personas = 0
+        val libre = ventana(enSalon, onAbrir = { personas = it })
+
+        assertThat(libre.textos()).containsAtLeast("Mesa M10", "Salón · Libre", "¿Cuántas personas?", "1", "20")
+        libre.queSeTocan().single { it.seLlama("4 personas") }.tocar()
+        assertThat(personas).isEqualTo(4)
+    }
+
+    @Test
+    fun D4_con_una_cuenta_la_ventana_dice_lo_que_se_debe_y_ofrece_cobrar_agregar_y_verla() {
+        val conCuenta = ventana(m1, cobrar = "Cobrar $124.00")
+
+        assertThat(conCuenta.textos()).containsAtLeast("Mesa M1", "Barra\n4 personas · Atiende Luis", "Total", "$124.00")
+        assertThat(conCuenta.queSeTocan().flatMap { listOf(it).textos() }).containsExactly("Cobrar $124.00", "Agregar productos", "Ver cuenta").inOrder()
+    }
+
+    @Test
+    fun D4_con_algo_sin_subir_la_lista_y_el_plano_lo_dicen_y_la_ventana_explica_el_total() {
+        val conAbono = cuenta("c1").copy(saldo = SaldoDeLaCuenta(total = BigDecimal("124.00"), pagado = BigDecimal("24.00"), restante = BigDecimal("100.00")), faltaSubir = true)
+        val mesa = m1.copy(openOrders = listOf(conAbono))
+
+        for (modo in TableViewMode.entries) {
+            val textos = pantalla(modo, mesas = listOf(mesa)).textos().joinToString("\n")
+            assertThat(textos).contains("Sin subir")
+            assertThat(textos).doesNotContain("Restante")
+        }
+        val abierta = ventana(mesa, cobrar = conAbono.textoDeCobrar(importeAlDia = true))
+        assertThat(abierta.textos()).containsAtLeast("Total", "$124.00", "Restante", "$100.00", "El total no incluye lo que está por sincronizar.", "Cobrar")
+    }
+
+    @Test
+    fun D4_la_cuenta_de_otro_mesero_se_ve_dice_por_que_y_no_ofrece_agregar() {
+        val ajena = ventana(m1, aviso = "Cuenta de Luis. Sólo puedes verla.", agregar = false)
+
+        assertThat(ajena.textos()).contains("Cuenta de Luis. Sólo puedes verla.")
+        assertThat(ajena.queSeTocan().flatMap { listOf(it).textos() }).containsExactly("Ver cuenta")
+    }
+
+    @Test
+    fun D4_una_mesa_reservada_dice_como_se_abre_en_vez_de_un_boton_apagado() {
+        val reservada = ventana(enSalon.copy(status = "RESERVED"))
+
+        assertThat(reservada.textos()).containsAtLeast("Salón · Reservada", "Mesa reservada — se abre desde el check-in de la reservación.")
+        assertThat(reservada.queSeTocan().flatMap { listOf(it).textos() }).isEmpty()
+    }
+
+    @Test
+    fun D4_con_dos_cuentas_cada_una_es_un_renglon() {
+        val dos = ventana(m1.copy(openOrders = listOf(cuenta("c1", "119.00", "Ana"), cuenta("c3", "50.00", "Beto"))))
+
+        assertThat(dos.textos()).containsAtLeast("Barra · 2 cuentas · $169.00", "Ana", "$119.00", "Beto", "$50.00", "Toca la cuenta que quieres ver o cobrar.")
+        assertThat(dos.queSeTocan().filter { it.dice("Ana") || it.dice("Beto") }).hasSize(2)
+    }
+
+    /** PAX, 23-dic: el tiempo salía a veces flotando a la derecha y a veces abajo. Va siempre junto al nombre de la mesa. */
+    @Test
+    fun D4_la_ventana_dice_el_tiempo_junto_al_nombre_de_la_mesa() {
+        val abierta = nodos(enVentana = true) {
+            TableSheet(
+                table = m1, isMySession = true, onDismiss = {}, onOpenTable = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
+                espera = EsperaDeMesa(32, NivelDeEspera.NORMAL),
+            )
+        }
+        assertThat(abierta.textos().take(4)).containsExactly("Mesa M1", "32 min", "Tu mesa", "Barra\n4 personas · Atiende Luis").inOrder()
+    }
+
+    private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false) = nodos {
+        TableOrderScreenContent(
+            session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1", nombre = "Comida de Luis"),
+            check = check, isLoadingCheck = cargando, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+            pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = porActualizar,
+            readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
+            onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+        )
+    }
+
+    /** Con internet lento, tras una cortesía la cuenta se queda ~3 s con el importe de antes: el botón no lo promete. */
+    @Test
+    fun D4_tras_una_cortesia_el_boton_no_promete_el_importe_de_antes() {
+        val deAntes = deTres.copy(customerName = "Comida de Luis", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00"))
+
+        assertThat(cuentaDe(deAntes).textos()).contains("Cobrar $100.00")
+        assertThat(cuentaDe(deAntes, cargando = true, porActualizar = true).textos()).doesNotContain("Cobrar $100.00")
+        assertThat(cuentaDe(deAntes, porActualizar = true).textos()).contains("Cobrar") // no se pudo volver a leer: no se queda girando
+    }
+
+    @Test
+    fun D4_el_nombre_de_la_cuenta_se_ve_desde_que_abre() {
+        assertThat(cuentaDe(check = null, cargando = true).textos()).contains("Mesa M10 · Comida de Luis")
+        // Lo que manda es la cuenta: otro aparato le pudo quitar el nombre.
+        assertThat(cuentaDe(deTres).textos()).contains("Mesa M10 · Salón")
+    }
+
+    @Test
+    fun D4_en_partes_iguales_el_mas_y_el_menos_se_apagan_al_llegar_al_tope() {
+        fun apagados(partes: Int, cobrando: Int) = nodos {
+            EqualPartsPicker(partes, cobrando, faltan = false, perPart = BigDecimal("10.00"), enabled = true, onPartsChanged = {}, onPayingForChanged = {})
+        }.filter { it.apagado() }.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+
+        assertThat(apagados(partes = 2, cobrando = 1)).containsExactly("Una parte menos", "Cobrar una parte menos")
+        assertThat(apagados(partes = 20, cobrando = 20)).containsExactly("Una parte más", "Cobrar una parte más")
+        assertThat(apagados(partes = 3, cobrando = 2)).isEmpty()
+    }
+
+    private val cafe = OrderDetailItem(id = "cafe", productName = "Café", total = BigDecimal("45.00"))
+    private val pan = OrderDetailItem(id = "pan", productName = "Pan", total = BigDecimal("30.00"))
+    private val te = OrderDetailItem(id = "te", productName = "Té", total = BigDecimal("25.00"))
+    private val deTres = OrderDetail(id = "orden-1", items = listOf(cafe, pan, te))
+
+    /** Auditoría r1 #7: con la hoja abierta, otro aparato quita el Pan ya elegido. Se mandaba también y el SERVIDOR rechazaba todo. */
+    @Test
+    fun D4_separar_manda_solo_lo_que_sigue_en_la_cuenta() {
+        val enPantalla = mutableStateOf(deTres)
+        var separados: Set<String>? = null
+        val hoja = nodos(enVentana = true) { SplitOrderSheet(enPantalla.value, isSplitting = false, onDismiss = {}, onConfirm = { separados = it }) }
+        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") }.forEach { it.tocar() }
+
+        enPantalla.value = deTres.copy(items = listOf(cafe, te))
+        laVentanaAhora().queSeTocan().single { it.dice("Separar 1 producto · $45.00") }.tocar()
+
+        assertThat(separados).containsExactly("cafe")
+    }
+
+    @Test
+    fun D4_la_cortesia_manda_solo_lo_que_sigue_en_la_cuenta() {
+        val enPantalla = mutableStateOf(deTres)
+        var regalados: Set<String>? = null
+        val hoja = nodos(enVentana = true) {
+            CompOrderSheet(
+                enPantalla.value, isComping = false, isOnline = true, onDismiss = {}, onConfirmWhole = {}, onConfirmItems = { ids, _ -> regalados = ids },
+            )
+        }
+        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") || it.dice("Error de entrada") }.forEach { it.tocar() }
+
+        enPantalla.value = deTres.copy(items = listOf(cafe, te))
+        laVentanaAhora().queSeTocan().single { it.dice("Aplicar cortesía · $45.00") }.tocar()
+
+        assertThat(regalados).containsExactly("cafe")
+    }
+
+    /** El motivo es opcional, y se guarda el mismo texto que manda el POS aunque aquí se lea «producto». */
+    @Test
+    fun D4_cancelar_la_cuenta_manda_el_motivo_que_se_toco_o_ninguno() {
+        val motivos = mutableListOf<String?>()
+        nodos(enVentana = true) { CancelOrderSheet(isCancelling = false, onDismiss = {}, onConfirm = { motivos += it }) }
+        fun toca(texto: String) = laVentanaAhora().queSeTocan().single { it.dice(texto) }.tocar()
+
+        toca("Sí, cancelar cuenta")
+        toca("El producto ya no está disponible")
+        toca("Sí, cancelar cuenta")
+        toca("El producto ya no está disponible") // tocado otra vez, se quita
+        toca("Sí, cancelar cuenta")
+        toca("Otro")
+        toca("Sí, cancelar cuenta")
+        laVentanaAhora().firstNotNullOf { it.config.getOrNull(SemanticsActions.SetText)?.action }(AnnotatedString(" Se fueron "))
+        toca("Sí, cancelar cuenta")
+
+        assertThat(motivos).containsExactly(null, "El artículo ya no está disponible", null, null, "Se fueron").inOrder()
+    }
+
+    /** Auditoría r1 #4: con «atrás», Material escondía la hoja que estaba guardando y su ventana transparente seguía tapando la pantalla. */
+    @Test
+    fun D4_la_hoja_del_cambio_marca_el_billete_y_cobra_con_lo_que_dieron() {
+        var recibido: BigDecimal? = null
+        nodos(enVentana = true) { CalcularElCambioSheet(BigDecimal("149.00"), BigDecimal("12.50"), onDismiss = {}, onCobrar = { recibido = it }) }
+        fun boton(texto: String) = laVentanaAhora().queSeTocan().single { it.dice(texto) }
+        assertThat(boton("Cobrar $161.50").apagado()).isTrue()
+
+        boton("$200").tocar()
+
+        assertThat(laVentanaAhora().queSeTocan().filter { it.elegido() }.textos()).containsExactly("$200")
+        assertThat(laVentanaAhora().textos()).contains("Cambio $38.50")
+        boton("Cobrar $161.50").tocar()
+        assertThat(recibido).isEqualToIgnoringScale(BigDecimal("200"))
+    }
+
+    @Test
+    fun D4_con_atras_la_hoja_no_se_esconde_mientras_guarda() {
+        val guardando = mutableStateOf(true)
+        var cerradas = 0
+        nodos(enVentana = true) { HojaDeMesas(titulo = "Separar cuenta", onDismiss = { cerradas++ }, ocupada = guardando.value) { Text("Café") } }
+        fun atras() {
+            ShadowDialog.getLatestDialog().onBackPressed()
+            esperar(2)
+        }
+
+        atras()
+        assertThat(cerradas).isEqualTo(0)
+
+        guardando.value = false
+        esperar()
+        atras()
+        assertThat(cerradas).isEqualTo(1)
+    }
+
+    private val cobro = CashReceiptSummary(
+        amount = BigDecimal("90.00"), tipAmount = BigDecimal.ZERO, totalAmount = BigDecimal("90.00"), orderNumber = null, receiptUrl = null,
+        autofacturaAvailable = false, queued = false, isSettlingPayment = true,
+    )
+
+    @Test
+    fun D4_con_Opciones_de_ticket_apagado_el_recibo_sale_sin_QR_ni_Imprimir() {
+        val recibo = nodos(enVentana = true) {
+            ReciboDelEfectivo(
+                cobro.copy(receiptUrl = "https://example.com/r/demo"), falta = BigDecimal.ZERO,
+                papel = EstadoDelPapel(conTicket = false, hayImpresora = true), onImprimir = {}, onListo = {},
+            )
+        }.textos()
+
+        assertThat(recibo).containsAtLeast("Cobro registrado", "$90.00", "Listo")
+        assertThat(recibo).containsNoneOf("Imprimir ticket", QrDelRecibo.leyenda(false).trim())
+    }
+
+    @Test
+    fun D4_mientras_sale_el_ticket_el_boton_lo_dice_y_Listo_sigue_a_la_mano() {
+        val recibo = nodos(enVentana = true) {
+            ReciboDelEfectivo(cobro, falta = BigDecimal.ZERO, papel = EstadoDelPapel(hayImpresora = true, imprimiendo = true), onImprimir = {}, onListo = {})
+        }
+
+        assertThat(recibo.queSeTocan().single { it.dice("Imprimiendo…") }.apagado()).isTrue()
+        assertThat(recibo.queSeTocan().single { it.dice("Listo") }.apagado()).isFalse()
+    }
+}

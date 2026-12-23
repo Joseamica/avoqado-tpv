@@ -85,6 +85,11 @@ class QuarantineViewModelTest {
         assertThat(labelFor("ADD_ITEMS")).isEqualTo("Enviar ronda")
         assertThat(labelFor("PAY_CASH")).isEqualTo("Cobro en efectivo")
         assertThat(labelFor("CLEAR_TABLE")).isEqualTo("Liberar mesa")
+        // hz:9a3fa1e1:D4: se llaman igual que el botón que el mesero tocó en la cuenta.
+        assertThat(labelFor("SPLIT_ORDER")).isEqualTo("Separar cuenta")
+        assertThat(labelFor("MERGE_ORDERS")).isEqualTo("Juntar cuentas")
+        assertThat(labelFor("MOVE_ORDER")).isEqualTo("Mover a otra mesa")
+        assertThat(labelFor("ASSIGN_ORDER")).isEqualTo("Cambiar mesero")
     }
 
     @Test

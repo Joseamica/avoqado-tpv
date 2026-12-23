@@ -292,6 +292,12 @@ class TablesViewModel @Inject constructor(
      */
     private var cargasConIndicador = 0
 
+    /**
+     * hz:ad478f92:D3: el plano que se ve, SIN los traslados (SERVIDOR + lo abierto sin red). Lo que se ve = esto con [pintarConTraslados].
+     * Antes del `init`: ahí arranca lo que guarda el plano, y lo lee de inmediato.
+     */
+    private var sinTraslados: List<DiningTable> = emptyList()
+
     init {
         viewModelScope.launch {
             tableSession.active.collect { active ->
@@ -336,9 +342,6 @@ class TablesViewModel @Inject constructor(
 
     /** De uno en uno: lo que se leyó de la cola se pinta antes de que otro vuelva a leerla. */
     private val pintando = Mutex()
-
-    /** hz:ad478f92:D3: el plano que se ve, SIN los traslados (SERVIDOR + lo abierto sin red). Lo que se ve = esto con [pintarConTraslados]. */
-    private var sinTraslados: List<DiningTable> = emptyList()
 
     /** hz:ad478f92:D3: los traslados de la cola que se pintaron la última vez. */
     private var trasladosPintados: List<Traslado> = emptyList()

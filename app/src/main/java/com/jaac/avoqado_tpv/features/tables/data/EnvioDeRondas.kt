@@ -140,10 +140,10 @@ class EnvioDeRondas @Inject constructor(
         return Desenlace.Devuelta(error)
     }
 
-    /** «Mesa 5 · 2 × Café, 1 × Té»: con esto se reconoce en «Acciones rechazadas» aunque el mesero ya esté en otra mesa. */
+    /** «Mesa 5 · 2× Café, 1× Té»: con esto se reconoce en «Acciones rechazadas» aunque el mesero ya esté en otra mesa. */
     private fun describir(sesion: TableSession.Active, ronda: PendingRoundCart.RondaEnCamino) = listOfNotNull(
         sesion.tableNumber?.let(::etiquetaDeMesa),
-        ronda.lineas.joinToString { "${it.quantity} × ${it.name}" },
+        ronda.lineas.joinToString { "${it.quantity}× ${it.name}" },
     ).joinToString(" · ")
 
     /**

@@ -2036,7 +2036,7 @@ class TableOrderViewModelTest {
 
         coVerify(exactly = 1) { repository.updateOrderDetails(venueId, "orden-1", false, "Cumpleaños de Ana", 6) }
         coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
-        assertThat(viewModel.notice.value).isEqualTo("Detalles actualizados")
+        assertThat(viewModel.notice.value).isEqualTo("Cambios guardados")
         assertThat(viewModel.error.value).isNull()
     }
 

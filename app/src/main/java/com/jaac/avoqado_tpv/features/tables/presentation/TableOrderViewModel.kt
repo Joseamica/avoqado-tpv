@@ -1661,9 +1661,9 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — detalles guardados; se sincronizarán solos"
+                        "Sin conexión — cambios guardados; se sincronizarán solos"
                     } else {
-                        "Detalles actualizados"
+                        "Cambios guardados"
                     }
                     if (!outcome.queued) loadCheck()
                 },

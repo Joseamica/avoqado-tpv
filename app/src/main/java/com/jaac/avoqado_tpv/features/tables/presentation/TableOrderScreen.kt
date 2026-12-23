@@ -1048,12 +1048,12 @@ internal fun motivosDelMenu(
         check == null -> "La cuenta todavía no carga"
         else -> "Primero envía la ronda a cocina"
     }
-    // El SERVIDOR rechaza cortesía, juntar y cancelar con un abono: el dinero ya quedó amarrado a esta cuenta.
+    // El SERVIDOR rechaza separar, cortesía, juntar y cancelar con un abono: el dinero ya quedó amarrado a esta cuenta.
     val conPago = "Ya tiene un pago".takeIf { (check?.tarjeta?.pagado ?: check?.paidAmount ?: BigDecimal.ZERO).signum() > 0 }
     return MotivosDelMenu(
         cambiar = ajena,
         // Uno se va y otro se queda: con uno solo la hoja se abría y nunca dejaba confirmar.
-        separar = ajena ?: sinEnviados ?: "Necesita dos productos o más".takeIf { enviados.size < 2 },
+        separar = ajena ?: sinEnviados ?: conPago ?: "Necesita dos productos o más".takeIf { enviados.size < 2 },
         cortesia = ajena ?: sinEnviados ?: conPago ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
         // Juntar no resuelve una cuenta con id local (mesa abierta sin internet aquí).
         juntar = ajena ?: NECESITA_INTERNET.takeIf { isProvisional } ?: conPago ?: ronda,

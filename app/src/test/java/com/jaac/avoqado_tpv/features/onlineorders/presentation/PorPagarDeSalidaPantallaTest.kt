@@ -234,7 +234,8 @@ class PorPagarDeSalidaPantallaTest {
         assertThat(textos).containsAtLeast("W2E3N", "Listo", "Salen solos a su hora · 1", "W1P2G", "Preparar ya").inOrder()
     }
 
-    private val preparalo = "Ya es su hora y no hay conexión: prepáralo. Su comanda sale cuando vuelva."
+    /** Pudo salir ya en otra caja: no se da por hecho que falte. Por qué no se sabe lo dice la franja de arriba. */
+    private val preparalo = "Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después."
 
     /** Uno que espera y una devuelta, [segundos] después (o antes) de su hora según el SERVIDOR; el reloj del aparato va [corrido] segundos. */
     private fun aSuHora(segundos: Long, corrido: Long = 0, estado: (EstadoDeFolios) -> EstadoDeFolios): List<String> {
@@ -257,6 +258,7 @@ class PorPagarDeSalidaPantallaTest {
             // Una sola vez: a la devuelta nunca se le dice que la preparen.
             assertThat(despues.count { it == preparalo }).isEqualTo(1)
             assertThat(despues).contains("Reembolsado")
+            assertThat(despues.filter { it.startsWith("Pedidos por pagar · Sin conexión:") }).hasSize(1)
             assertThat(despues).containsNoneOf("Preparar ya", vuelve)
             assertThat(despues.filter { "sale sola" in it }).isEmpty()
         }
@@ -265,7 +267,8 @@ class PorPagarDeSalidaPantallaTest {
     @Test
     fun `con conexion o al volver ya no dice que se prepare`() {
         // Un 4xx no dejó leer la lista: tampoco va a salir sola, y el botón sigue por si el SERVIDOR ya contesta.
-        assertThat(aSuHora(60) { it.copy(desactualizado = true) }).containsAtLeast(preparalo, "Preparar ya")
+        assertThat(aSuHora(60) { it.copy(desactualizado = true) })
+            .containsAtLeast("Sin actualizar: la lista puede no estar al día.", preparalo, "Preparar ya").inOrder()
         // Con red la suelta en segundos: lo de siempre.
         val conRed = aSuHora(60) { it }
         assertThat(conRed).containsAtLeast("Pagado · sale sola a las 08:45", "Preparar ya")

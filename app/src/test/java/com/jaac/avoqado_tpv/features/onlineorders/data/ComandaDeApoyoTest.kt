@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.printer.ComandaNoEmpezada
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
@@ -179,6 +181,27 @@ class ComandaDeApoyoTest {
         every { impresora.isPrinterAvailable() } returns false
         assertThat(comanda.puedeImprimir()).isFalse()
         assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.NO_SALIO)
+    }
+
+    /** hz:a5bfc2b4:D1: un 403 es de quien tiene la sesión, no de otra caja; lo demás que impide reclamar sigue como estaba. */
+    @Test
+    fun `sin permiso para imprimir no salio aqui y cualquier otro reclamo fallido sigue siendo de otra caja`() = runTest {
+        fun http(codigo: Int) = Result.failure<ReclamoDeComanda>(BackendHttpException(statusCode = codigo, message = "HTTP $codigo"))
+        val casos = listOf(
+            http(403) to ResultadoDeComanda.NO_SALIO,
+            http(401) to ResultadoDeComanda.OTRA_CAJA,
+            http(404) to ResultadoDeComanda.OTRA_CAJA,
+            http(409) to ResultadoDeComanda.OTRA_CAJA,
+            http(500) to ResultadoDeComanda.OTRA_CAJA,
+            Result.failure<ReclamoDeComanda>(IOException("sin red")) to ResultadoDeComanda.OTRA_CAJA,
+            Result.success(ReclamoDeComanda(false)) to ResultadoDeComanda.OTRA_CAJA,
+        )
+        for ((reclamo, esperado) in casos) {
+            coEvery { folios.reclamarImpresion("v1", "ord-1") } returns reclamo
+            assertWithMessage("$reclamo").that(comanda.intentar("v1", folio)).isEqualTo(esperado)
+        }
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

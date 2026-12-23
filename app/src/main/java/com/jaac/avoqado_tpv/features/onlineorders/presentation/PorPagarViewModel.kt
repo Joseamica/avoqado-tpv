@@ -285,8 +285,12 @@ object TextosPorPagar {
     /** [salida]: «de hoy, 09:00», «de mañana, 09:00» o «del 24 dic, 09:00» ([diaDeLaSalida]). */
     fun prepararCuerpo(salida: String) = "Es para la salida $salida. Si lo mandas ahora, sale su comanda en este momento."
     fun sePrepara(folio: String) = "$folio se está preparando"
-    /** Su comanda sólo sale con el permiso del SERVIDOR: sin conexión a su hora no sale sola. */
-    const val ES_SU_HORA_SIN_RED = "Ya es su hora y no hay conexión: prepáralo. Su comanda sale cuando vuelva."
+    const val REEMBOLSADO_NO_SE_PREPARA = "Reembolsado: este pedido ya no se prepara."
+    /**
+     * Sin poder leer la lista y ya pasada su hora ([yaEsSuHoraSinRed]). No da por hecho que falte: otra caja en línea pudo sacar su comanda.
+     * El porqué («Sin conexión» o «Sin actualizar») lo dice la franja de la lista. Igual en ANDROID y WINDOWS.
+     */
+    const val ES_SU_HORA_SIN_RED = "Ya es su hora. Si su comanda no ha salido en otra caja, prepáralo: aquí puede salir después."
     const val YA_LLEGO = "Ya llegó"
     const val VENCIO = "Venció"
     const val CANCELADO = "Cancelado"
@@ -475,6 +479,11 @@ class PorPagarViewModel @Inject constructor(
         val ocupados: Set<String> = emptySet(),
         /** Lo que esta caja canceló, marcó «Listo» o «Entregado» (orderId →), escondido mientras el SERVIDOR lo traiga igual (R94). */
         val quitados: Map<String, Quitado> = emptyMap(),
+        /**
+         * hz:a5bfc2b4:D1: lo que esta caja adelantó con «Preparar ya» y el SERVIDOR ya confirmó: se ve y se cuenta como suelto aunque la lista
+         * todavía lo traiga esperando (una lectura de antes, o la última si se fue la red).
+         */
+        val adelantados: Set<String> = emptySet(),
         val aviso: AvisoDeFolio? = null,
         val toast: String? = null,
         val puedeUsarSaldo: Boolean = false,
@@ -507,9 +516,8 @@ class PorPagarViewModel @Inject constructor(
     /**
      * R92 M2 / R94 / R96 / R97: un folio que esta caja sacó, con la [seccion], el [estado] y lo que faltaba ([faltaCentavos]) ANTES
      * de mandar la acción. [marca] = `actualizadoEnMs` de la lista que se veía al confirmarse (su conteo todavía lo cuenta).
-     * hz:a5bfc2b4:D1: [conSalida]: uno adelantado vuelve con el mismo estado, pero ya sin su salida, y entonces sí se ve.
      */
-    private data class Quitado(val marca: Long?, val seccion: SeccionDeFolios, val estado: String, val faltaCentavos: Long, val conSalida: Boolean)
+    private data class Quitado(val marca: Long?, val seccion: SeccionDeFolios, val estado: String, val faltaCentavos: Long)
 
     private val local = MutableStateFlow(Local())
 
@@ -616,6 +624,7 @@ class PorPagarViewModel @Inject constructor(
                 local.update { l ->
                     l.copy(
                         quitados = if (l.quitados.keys.all { it in vivos }) l.quitados else l.quitados.filterKeys { it in vivos },
+                        adelantados = if (l.adelantados.all { it in vivos }) l.adelantados else l.adelantados.filterTo(HashSet()) { it in vivos },
                         // D661: lo abierto aquí se olvida cuando el SERVIDOR ya no lo trae por abrir.
                         abiertosAqui = if (l.abiertosAqui.all { it in porAbrir }) l.abiertosAqui else l.abiertosAqui.filterTo(HashSet()) { it in porAbrir },
                         confirmando = if (lecturaBuena) l.confirmando.filterValues { it == e.actualizadoEnMs } else l.confirmando,
@@ -1321,7 +1330,11 @@ class PorPagarViewModel @Inject constructor(
                     Accion.CANCELAR -> folios.cancelar(venueId, folio.orderId, envio.token)
                     Accion.LISTO -> folios.listo(venueId, folio.orderId, envio.token)
                     Accion.ENTREGADO -> folios.entregado(venueId, folio.orderId, envio.token)
-                    Accion.PREPARAR -> folios.prepararYa(venueId, folio.orderId, envio.token)
+                    Accion.PREPARAR -> {
+                        // Ruling 69, como «Abrir y cobrar»: ANTES de mandarlo (la respuesta se puede perder). Si su papel no sale aquí, se avisa.
+                        vigia.abiertoAqui(folio.orderId, folio.folio)
+                        folios.prepararYa(venueId, folio.orderId, envio.token)
+                    }
                 }
                 if (r.exceptionOrNull()?.let(::respuestaPerdida) == true) {
                     confirmarConRelectura(venueId, folio, accion, llave, antes)
@@ -1343,15 +1356,13 @@ class PorPagarViewModel @Inject constructor(
         local.update { l ->
             r.fold(
                 onSuccess = {
-                    l.copy(
-                        // Cancelar sólo se ofrece por pagar; lo demás, por entregar. «Preparar ya» siempre es de uno con su salida, aunque la
-                        // lista ya lo traiga suelto: así el adelantado no se esconde.
-                        quitados = l.quitados + (
-                            folio.orderId to Quitado(
-                                marca, accion.seccion, antes.estado, antes.faltaCentavos,
-                                conSalida = antes.salida != null || accion == Accion.PREPARAR,
-                            )
-                        ),
+                    val base = if (accion == Accion.PREPARAR) {
+                        l.copy(adelantados = l.adelantados + folio.orderId)
+                    } else {
+                        // Cancelar sólo se ofrece por pagar; lo demás, por entregar.
+                        l.copy(quitados = l.quitados + (folio.orderId to Quitado(marca, accion.seccion, antes.estado, antes.faltaCentavos)))
+                    }
+                    base.copy(
                         seleccionado = l.seleccionado?.takeIf { it.orderId != folio.orderId },
                         toast = when (accion) {
                             Accion.CANCELAR -> TextosPorPagar.cancelado(folio.folio)
@@ -1455,16 +1466,18 @@ class PorPagarViewModel @Inject constructor(
         // un cancelado que revive por dinero tardío llega ACCEPTED en «Por entregar», o en «Por pagar» igual pero con un abono
         // (falta menos) y hay que cobrarle el resto. Si ya no viene, se olvida (ver `init`).
         fun escondido(f: Folio, seccion: SeccionDeFolios) =
-            l.quitados[f.orderId]?.let {
-                it.seccion == seccion && it.estado == f.estado && it.faltaCentavos == f.faltaCentavos && it.conSalida == (f.salida != null)
-            } == true
+            l.quitados[f.orderId]?.let { it.seccion == seccion && it.estado == f.estado && it.faltaCentavos == f.faltaCentavos } == true
+        // hz:a5bfc2b4:D1: lo adelantado aquí ya no espera, lo traiga como lo traiga la lista (es SU renglón cambiado, nunca otro: no sale doble).
+        fun suelto(f: Folio) = if (f.orderId in l.adelantados) f.copy(salida = null) else f
         val pagar = e.porPagar.filterNot { escondido(it, SeccionDeFolios.POR_PAGAR) }
-        val entregar = e.porEntregar.filterNot { escondido(it, SeccionDeFolios.POR_ENTREGAR) }
+        val entregar = e.porEntregar.filterNot { escondido(it, SeccionDeFolios.POR_ENTREGAR) }.map(::suelto)
         // R92 I1: a la lista en que se sacó, el SERVIDOR todavía lo contaba; desde la vuelta siguiente ya viene descontado.
         fun sinDescontar(f: Folio, seccion: SeccionDeFolios) = escondido(f, seccion) && l.quitados[f.orderId]?.marca == e.actualizadoEnMs
-        val entregarSinDescontar = e.porEntregar.filter { sinDescontar(it, SeccionDeFolios.POR_ENTREGAR) }
+        // hz:a5bfc2b4:D1: mientras la lista lo traiga esperando, el SERVIDOR lo contó abajo: se pasa al número de arriba (si no se sacó después).
+        val adelantados = e.porEntregar.filter { it.esperaSuHora && it.orderId in l.adelantados }
+        val yaTocaEntregar = e.counts.yaTocaEntregar + adelantados.count { !escondido(it, SeccionDeFolios.POR_ENTREGAR) }
         // Ruling 70: el abierto que la lista buena ya no trae se ve con lo que contestó su relectura (de ESA lista); mientras, sin acciones.
-        val enLista = l.seleccionado?.let { s -> (e.porPagar + e.porEntregar).firstOrNull { it.orderId == s.orderId } }
+        val enLista = l.seleccionado?.let { s -> (e.porPagar + e.porEntregar).firstOrNull { it.orderId == s.orderId } }?.let(::suelto)
         val releido = l.releido?.takeIf { it.folio.orderId == l.seleccionado?.orderId }
         val actualizando = l.seleccionado != null && enLista == null && !e.sinConexion && !e.desactualizado &&
             e.actualizadoEnMs != null && releido?.deLaLista != e.actualizadoEnMs
@@ -1486,8 +1499,10 @@ class PorPagarViewModel @Inject constructor(
             porPagar = filtrarFolios(pagar, l.busqueda),
             porEntregar = filtrarFolios(entregar, l.busqueda),
             numeroPorPagar = numeroDeSeccion(e.counts.porPagar, e.porPagar.count { sinDescontar(it, SeccionDeFolios.POR_PAGAR) }),
-            numeroPorEntregar = numeroDeSeccion(e.counts.yaTocaEntregar, entregarSinDescontar.count { !it.esperaSuHora }),
-            numeroEnEspera = numeroDeSeccion(e.counts.enEspera, entregarSinDescontar.count { it.esperaSuHora }),
+            numeroPorEntregar = numeroDeSeccion(
+                yaTocaEntregar, e.porEntregar.count { !it.esperaSuHora && sinDescontar(it, SeccionDeFolios.POR_ENTREGAR) },
+            ),
+            numeroEnEspera = numeroDeSeccion(e.counts.enEspera, adelantados.size),
             puedeEntregar = l.puedeEntregar,
             seleccionado = l.seleccionado?.let { s -> enLista ?: releido?.folio ?: s },
             ocupados = l.ocupados,

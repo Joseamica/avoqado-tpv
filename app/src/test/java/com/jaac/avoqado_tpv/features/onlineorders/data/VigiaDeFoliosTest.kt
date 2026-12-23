@@ -23,15 +23,18 @@ import com.jaac.avoqado_tpv.features.onlineorders.domain.PaginaDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Salida
 import com.jaac.avoqado_tpv.features.onlineorders.domain.SeccionDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.TarjetaPorAbrir
+import com.jaac.avoqado_tpv.features.onlineorders.presentation.PorPagarViewModel
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntry
 import com.jaac.avoqado_tpv.features.timeclock.domain.model.TimeEntryStatus
 import com.jaac.avoqado_tpv.features.timeclock.domain.repository.TimeEntryRepository
+import com.jaac.avoqado_tpv.soltarMain
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -40,6 +43,7 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,6 +54,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import java.io.IOException
 import java.math.BigDecimal
@@ -1454,7 +1459,10 @@ class VigiaDeFoliosTest {
     }
 
     /** Lo que avisa la banda tras cobrar uno de salida en esta terminal y llegar su hora, según la impresora y el reclamo. */
-    private suspend fun kotlinx.coroutines.test.TestScope.sinSalirTrasSuHora(papel: Result<Unit>, reclamado: Boolean = true): List<ComandaPorImprimir> {
+    private suspend fun kotlinx.coroutines.test.TestScope.sinSalirTrasSuHora(
+        papel: Result<Unit>,
+        reclamo: Result<ReclamoDeComanda> = Result.success(ReclamoDeComanda(true)),
+    ): List<ComandaPorImprimir> {
         conImpresora()
         every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns papel
         var esSuHora = false
@@ -1464,7 +1472,7 @@ class VigiaDeFoliosTest {
         }
         coEvery { folios.aceptar("v1", "s", any()) } returns Result.success(Unit)
         coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s"))
-        coEvery { folios.reclamarImpresion("v1", "s") } returns Result.success(ReclamoDeComanda(reclamado))
+        coEvery { folios.reclamarImpresion("v1", "s") } returns reclamo
         coEvery { folios.confirmarImpresion("v1", "s") } answers { impresa = true; Result.success(true) }
         var avisadas = emptyList<ComandaPorImprimir>()
         conVigia { vigia ->
@@ -1490,8 +1498,80 @@ class VigiaDeFoliosTest {
 
     @Test
     fun siElPapelDeSalidaLoSacaOtraCajaNoSeAvisaNada() = runTest {
-        assertThat(sinSalirTrasSuHora(Result.success(Unit), reclamado = false)).isEmpty()
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), Result.success(ReclamoDeComanda(false)))).isEmpty()
         verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    /** Con la sesión de alguien sin permiso para imprimir (recepción), el SERVIDOR no presta la comanda. */
+    private val sinPermiso = Result.failure<ReclamoDeComanda>(BackendHttpException(statusCode = 403, message = "x"))
+
+    @Test
+    fun siQuienTieneLaSesionNoPuedeImprimirLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), sinPermiso)).containsExactly(ComandaPorImprimir("s", "Ws"))
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun siNoHayRedParaReclamarElPapelDeSalidaNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasSuHora(Result.success(Unit), Result.failure(IOException("sin red")))).isEmpty()
+        verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    /**
+     * Lo que avisa la banda tras adelantar AQUÍ, con «Preparar ya», uno que cobró otra caja: la pantalla, el vigía y la comanda son los de
+     * verdad (sólo el SERVIDOR y la impresora son falsos). [conPin]: recepción lo adelanta con el PIN de un gerente, y con su sesión el
+     * SERVIDOR no presta la comanda.
+     */
+    private suspend fun kotlinx.coroutines.test.TestScope.sinSalirTrasPrepararYa(papel: Result<Unit>, conPin: Boolean = false): List<ComandaPorImprimir> {
+        conImpresora()
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns papel
+        val clase = Instant.parse("2026-11-07T15:00:00Z")
+        val esperando = cobrado("s").copy(esDeSalida = true, salida = Salida(clase, "Yoga", sale = clase.minusSeconds(900)), necesitaImprimir = false)
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(esperando))) }
+        coEvery { folios.prepararYa("v1", "s", if (conPin) "tok" else null) } answers {
+            respuesta = {
+                Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("s")), comandas = listOf(ComandaPorImprimir("s", "Ws"))))
+            }
+            Result.success(Unit)
+        }
+        coEvery { folios.reclamarImpresion("v1", "s") } returns if (conPin) sinPermiso else Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion("v1", "s") } returns Result.success(true)
+        var avisadas = emptyList<ComandaPorImprimir>()
+        conVigia { vigia ->
+            Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+            try {
+                PorPagarViewModel(
+                    vigia, folios,
+                    permisos = mockk { coEvery { hasPermission(any()) } returns !conPin },
+                    storage = mockk(relaxed = true) { every { getVenueId() } returns "v1" },
+                    cola = mockk(), cobroEnCurso = PaymentStateHolder(), libreta = mockk(),
+                    saldo = mockk { every { pendientes() } returns emptyList() },
+                    despuesDeCobrar = mockk(),
+                    autorizacionDeGerente = mockk { coEvery { paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.ConPin("tok") },
+                ).prepararYa(esperando)
+                coVerify(exactly = 1) { folios.reclamarImpresion("v1", "s") }
+                avisadas = vigia.estado.value.comandasSinSalir
+            } finally {
+                soltarMain()
+            }
+        }
+        return avisadas
+    }
+
+    @Test
+    fun siElPapelDeUnoAdelantadoAquiFallaLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasPrepararYa(Result.failure(IOException("sin papel")))).containsExactly(ComandaPorImprimir("s", "Ws"))
+    }
+
+    @Test
+    fun siQuienLoAdelantaConElPinDeUnGerenteNoPuedeImprimirLaBarraSeEntera() = runTest {
+        assertThat(sinSalirTrasPrepararYa(Result.success(Unit), conPin = true)).containsExactly(ComandaPorImprimir("s", "Ws"))
+    }
+
+    @Test
+    fun siElPapelDeUnoAdelantadoAquiSaleNoSeAvisaNada() = runTest {
+        assertThat(sinSalirTrasPrepararYa(Result.success(Unit))).isEmpty()
+        verify(exactly = 1) { impresora.printKitchenTicket("Ws", any(), any(), any(), any(), any(), true, any(), any()) }
     }
 
     @Test

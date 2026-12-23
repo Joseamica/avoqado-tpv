@@ -3095,9 +3095,13 @@ class PorPagarViewModelTest {
         assertThat(vm.ui.value.aviso).isNull()
         assertThat(vm.ui.value.seleccionado).isNull()
         assertThat(vm.ui.value.ocupados).isEmpty()
+        // Sube en ese mismo toque, ya suelto, y los dos números con él.
+        assertThat(vm.ui.value.yaTocaEntregar).containsExactly(ana.copy(salida = null))
         assertThat(vm.ui.value.salenSolos.map { it.orderId }).containsExactly("b")
-        assertThat(vm.ui.value.numeroEnEspera).isEqualTo(1)
+        assertThat(vm.ui.value.numeroPorEntregar to vm.ui.value.numeroEnEspera).isEqualTo(1 to 1)
         coVerifyOrder {
+            // Ruling 69: ANTES de mandarlo, como «Abrir y cobrar»: si su papel no sale en esta terminal, la banda lo dice.
+            vigia.abiertoAqui("a", "WA")
             folios.prepararYa("v1", "a", null)
             vigia.sondearYa()
         }
@@ -3106,24 +3110,90 @@ class PorPagarViewModelTest {
     }
 
     @Test
-    fun `el adelantado vuelve arriba cuando el SERVIDOR ya lo trae suelto`() = runTest {
+    fun `el adelantado sube en el mismo toque y no sale dos veces cuando el SERVIDOR ya lo trae suelto`() = runTest {
         val ana = espera("a")
+        val suelto = ana.copy(salida = null)
         cargado(porEntregar = listOf(ana))
         coEvery { folios.prepararYa("v1", "a", null) } returns Result.success(Unit)
         val vm = vm()
+        fun aLaVista() = vm.ui.value.run { Triple(yaTocaEntregar, salenSolos, numeroPorEntregar to numeroEnEspera) }
+        val arriba = Triple(listOf(suelto), emptyList<Folio>(), 1 to 0)
+
         vm.prepararYa(ana)
-        assertThat(vm.ui.value.porEntregar).isEmpty()
+        assertThat(aLaVista()).isEqualTo(arriba)
+        assertThat(sePuedeEntregar(vm.ui.value.yaTocaEntregar.single())).isTrue()
 
-        // Una lectura que salió antes de mandarlo todavía lo trae esperando: no regresa con su botón.
+        // Una lectura que salió antes de mandarlo todavía lo trae (y lo cuenta) esperando: no regresa abajo con su botón.
         estado.value = estado.value.copy(actualizadoEnMs = 2_000L)
-        assertThat(vm.ui.value.porEntregar).isEmpty()
+        assertThat(aLaVista()).isEqualTo(arriba)
 
-        val suelto = ana.copy(salida = null)
+        // La buena ya lo trae suelto: una sola vez, y los números son los del SERVIDOR.
         estado.value = estado.value.copy(porEntregar = listOf(suelto), counts = ConteoDeFolios(0, 1), actualizadoEnMs = 3_000L)
-        assertThat(vm.ui.value.yaTocaEntregar).containsExactly(suelto)
-        assertThat(vm.ui.value.salenSolos).isEmpty()
-        assertThat(vm.ui.value.numeroPorEntregar to vm.ui.value.numeroEnEspera).isEqualTo(1 to 0)
-        assertThat(sePuedeEntregar(suelto)).isTrue()
+        assertThat(aLaVista()).isEqualTo(arriba)
+    }
+
+    @Test
+    fun `si la red se cae tras Preparar ya el pedido sigue arriba y los numeros cuadran`() = runTest {
+        val leo = porEntregarYa("leo")
+        val ana = espera("a")
+        val beto = espera("b", 30)
+        cargado(porEntregar = listOf(leo, ana, beto))
+        coEvery { folios.prepararYa("v1", "a", null) } returns Result.success(Unit)
+        val vm = vm()
+        vm.prepararYa(ana)
+
+        // Se cae antes de la lectura siguiente: la lista que queda a la vista es la de antes de mandarlo.
+        estado.value = estado.value.copy(sinConexion = true)
+
+        assertThat(vm.ui.value.yaTocaEntregar).containsExactly(leo, ana.copy(salida = null)).inOrder()
+        assertThat(vm.ui.value.salenSolos).containsExactly(beto)
+        assertThat(vm.ui.value.numeroPorEntregar to vm.ui.value.numeroEnEspera).isEqualTo(2 to 1)
+
+        // Y abierto dice lo mismo: ya no espera su hora.
+        vm.abrir(ana)
+        assertThat(vm.ui.value.seleccionado).isEqualTo(ana.copy(salida = null))
+    }
+
+    @Test
+    fun `Listo y Entregado sacan al adelantado aunque la lista siga atrasada`() = runTest {
+        val ana = espera("a")
+        val beto = espera("b", 30)
+        coEvery { folios.prepararYa("v1", "a", null) } returns Result.success(Unit)
+        coEvery { folios.listo("v1", "a") } returns Result.success(Unit)
+        coEvery { folios.entregado("v1", "a") } returns Result.success(Unit)
+        for (accion in listOf(PorPagarViewModel::listo, PorPagarViewModel::entregado)) {
+            cargado(porEntregar = listOf(ana, beto))
+            val vm = vm()
+            fun aLaVista() = vm.ui.value.run { porEntregar to (numeroPorEntregar to numeroEnEspera) }
+            vm.prepararYa(ana)
+
+            accion(vm, vm.ui.value.yaTocaEntregar.single())
+            assertThat(aLaVista()).isEqualTo(listOf(beto) to (0 to 1))
+
+            // Una lectura de antes de adelantarlo: ni abajo esperando ni arriba otra vez.
+            estado.value = estado.value.copy(actualizadoEnMs = 2_000L)
+            assertThat(aLaVista()).isEqualTo(listOf(beto) to (0 to 1))
+
+            // Una de después de adelantarlo y antes de entregarlo ya lo trae suelto: tampoco regresa con sus botones.
+            estado.value = estado.value.copy(
+                porEntregar = listOf(ana.copy(salida = null), beto), counts = ConteoDeFolios(0, 2, enEspera = 1), actualizadoEnMs = 3_000L,
+            )
+            assertThat(vm.ui.value.porEntregar).containsExactly(beto)
+        }
+    }
+
+    @Test
+    fun `sin el PIN Preparar ya ni se manda ni se anota para avisar de su papel`() = runTest {
+        val ana = espera("a")
+        cargado(porEntregar = listOf(ana))
+        coEvery { permisos.hasPermission("orders:update") } returns false
+        val vm = vm()
+
+        vm.prepararYa(ana)
+
+        coVerify(exactly = 0) { folios.prepararYa(any(), any(), any()) }
+        verify(exactly = 0) { vigia.abiertoAqui(any(), any()) }
+        assertThat(vm.ui.value.salenSolos).containsExactly(ana)
     }
 
     @Test
@@ -3198,6 +3268,8 @@ class PorPagarViewModelTest {
             assertThat(vm.ui.value.salenSolos).containsExactly(ana)
             vm.cerrarAviso()
         }
+        // Pudo haberse adelantado de verdad: si su papel no sale aquí, también se avisa.
+        verify(exactly = casos.size) { vigia.abiertoAqui("a", "WA") }
     }
 
     @Test

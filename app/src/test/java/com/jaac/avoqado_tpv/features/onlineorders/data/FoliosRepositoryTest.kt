@@ -1098,11 +1098,15 @@ class FoliosRepositoryTest {
             conflicto(""","status":"ACCEPTED","refundRequestedAt":"2026-12-24T13:00:00.000Z"""") to MarcaDeCierre.DEVOLVIENDO,
             conflicto(""","status":"COMPLETED","notPickedUpAt":"2026-12-24T13:00:00.000Z"""", "ORDER_CLOSED_NOT_DELIVERED") to MarcaDeCierre.NO_LO_RECOGIO,
         )
-        for ((r, marca) in casos) {
+        val textos = casos.map { (r, marca) ->
             server.enqueue(r)
             val e = repo.prepararYa("v1", "cord1").exceptionOrNull() as PedidoYaCambio
             assertThat(e.marca to e.cerradoSinEntregar).isEqualTo(marca to true)
+            e.message
         }
+        // Un 2xx no trae qué decir: el texto es de la caja. Con error, el del SERVIDOR.
+        assertThat(textos)
+            .containsExactly("Reembolsado: este pedido ya no se prepara.", "El pedido ya cambió.", "El pedido ya cambió.").inOrder()
     }
 
     // endregion

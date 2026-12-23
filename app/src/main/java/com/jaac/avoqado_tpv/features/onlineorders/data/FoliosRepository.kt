@@ -136,7 +136,7 @@ class FoliosRepository @Inject constructor(
     suspend fun prepararYa(venueId: String, orderId: String, autorizacion: String? = null): Result<Unit> =
         llamar { api.prepararYa(venueId, orderId, conAutorizacion(autorizacion)) }.mapCatching {
             if (!it?.data?.refundedAt.isNullOrBlank()) {
-                throw PedidoYaCambio(it?.data?.status, MarcaDeCierre.DEVUELTO, "Reembolsado: este pedido ya no se prepara.")
+                throw PedidoYaCambio(it?.data?.status, MarcaDeCierre.DEVUELTO, TextosPorPagar.REEMBOLSADO_NO_SE_PREPARA)
             }
             siguioOtroEstado(it?.data) { e -> e == "ACCEPTED" }
         }.recoverCatching { e ->

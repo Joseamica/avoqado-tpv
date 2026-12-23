@@ -645,7 +645,7 @@ private fun AccionesDeEntrega(
 /** hz:a5bfc2b4:D1: a qué hora sale solo uno que espera; null si no espera, o si se devolvió o se está devolviendo (lo dice su marca). */
 private fun saleSoloALas(folio: Folio): Instant? = folio.salida?.sale?.takeIf { folio.marca == null }
 
-/** hz:a5bfc2b4:D1: «Pagado · sale sola a las 08:45»; sin conexión y ya pasada su hora, que se prepare (su comanda sale al volver). */
+/** hz:a5bfc2b4:D1: «Pagado · sale sola a las 08:45»; sin poder leer la lista y ya pasada su hora, que se prepare si no ha salido en otra caja. */
 @Composable
 private fun EstadoDeLaEspera(sale: Instant, e: EstadoDeFolios, ahora: Instant, zona: ZoneId, modifier: Modifier) {
     if (yaEsSuHoraSinRed(sale, e, ahora)) {

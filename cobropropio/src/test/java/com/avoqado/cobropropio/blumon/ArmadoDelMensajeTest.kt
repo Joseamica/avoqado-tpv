@@ -302,7 +302,7 @@ class ArmadoDelMensajeTest {
 
     @Test fun `k6 el cuerpo final de la lectura que la admision acepta trae 84 y su marca`() {
         val l = LecturasDePrueba.mastercardChipVenta(importe)
-        val admision = TablaDeAdmision.evaluar(l, Operacion.VENTA, importe, Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP)
+        val admision = TablaDeAdmision.evaluar(l, Operacion.VENTA, importe, Perfiles.MEDIDOS + Perfiles.CHIP)
         assertEquals(Marca.MASTERCARD, (admision as Admision.Admitida).combinacion.marca)
         assertTrue(tags(l).contains("8414A0000000041010"))
         assertEquals("555555", venta(l).getAsJsonObject("presentCardData").get("bin").asString)

@@ -115,7 +115,7 @@ class CompuertaDelLaboratorioTest {
     @Test fun `s5 la fabrica del laboratorio abre el chip y pasa la forma y la respuesta perdida`() {
         val fuente = File("src/main/java/com/avoqado/motorlab/AppDelLaboratorio.kt").readText()
         val llamada = fuente.substringAfter("val motor = crearMotorDeCobro(").substringBefore("\n    )")
-        for (parte in listOf("abrirChipMastercard = true,", "formaDelSobre = formaDelSobre,", "perderLaRespuesta = perderLaRespuesta,"))
+        for (parte in listOf("abrirChip = true,", "formaDelSobre = formaDelSobre,", "perderLaRespuesta = perderLaRespuesta,"))
             assertTrue("$parte en $llamada", parte in llamada)
         val deLaApp = fuente.substringAfter("fabrica = fabricaDelLaboratorio(").substringBefore("lecturaSeca =")
         for (parte in listOf("laboratorio.nota(folio, \"Sobre: \$forma\")", "perderLaRespuesta = respuestaPerdida::consumir,"))

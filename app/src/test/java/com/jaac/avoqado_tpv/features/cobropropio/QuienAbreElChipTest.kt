@@ -23,7 +23,7 @@ class QuienAbreElChipTest {
     private fun enLaApp(patron: Regex) = fuentes.flatMap { f -> patron.findAll(f.readText()).map { "${f.name}: ${it.value}" } }
 
     @Test fun `p13a la app abre el chip en un solo lugar`() =
-        assertEquals(listOf("MotorDelProceso.kt: abrirChipMastercard = true"), enLaApp(Regex("""\babrirChipMastercard\b[^,\n]*""")))
+        assertEquals(listOf("MotorDelProceso.kt: abrirChip = true"), enLaApp(Regex("""\babrirChip\b[^,\n]*""")))
 
     /** T22: `perderLaRespuesta` llega sólo por la compuerta de QA, que en el APK de los negocios contesta que no (`CompuertasDeQaTest`). */
     @Test fun `nadie nombra formaDelSobre, y perderLaRespuesta solo por la compuerta de QA`() {
@@ -38,7 +38,7 @@ class QuienAbreElChipTest {
         val llamadas = fuentes.flatMap { llamada.findAll(it.readText()) }.map { it.groupValues[1].trim().removeSuffix(",") }
         assertEquals("$llamadas", 1, llamadas.size)
         assertEquals(
-            listOf("libreta", "abrirChipMastercard = true", "perderLaRespuesta = qa::perderLaRespuesta.takeIf { qa.depurable }"),
+            listOf("libreta", "abrirChip = true", "perderLaRespuesta = qa::perderLaRespuesta.takeIf { qa.depurable }"),
             llamadas.single().split(',').map { it.trim() }.takeLast(3),
         )
     }

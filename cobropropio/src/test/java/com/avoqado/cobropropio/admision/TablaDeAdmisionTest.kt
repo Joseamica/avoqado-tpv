@@ -193,7 +193,7 @@ class TablaDeAdmisionTest {
 
     // ── Bloque 2: chip con NIP fuera de línea, sólo Mastercard y sólo con su perfil en la lista ──
 
-    private val conChip = Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP
+    private val conChip = Perfiles.MEDIDOS + Perfiles.CHIP
 
     /** La Mastercard por chip del fixture con otro 9F34 y otro 95. */
     private fun chip(tag9F34: String, tvr: String = "0000000000") =

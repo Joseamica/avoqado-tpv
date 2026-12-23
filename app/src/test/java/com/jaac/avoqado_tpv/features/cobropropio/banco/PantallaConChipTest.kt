@@ -61,7 +61,7 @@ class PantallaConChipTest {
 
     /** En vivo: el motor se atora entre leer el chip y enviar, y a los 15 s corta la propia pantalla. «Reintentar» es otro folio. */
     @Test(timeout = 60_000L) fun `z12c una venta por chip que corta la propia pantalla no llega al banco y Reintentar cobra una vez`() =
-        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChipMastercard = true).use { b ->
+        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChip = true).use { b ->
             val detenido = CountDownLatch(1)
             val sigue = CountDownLatch(1)
             b.enCompuerta = { cuando, operacion ->
@@ -109,7 +109,7 @@ class PantallaConChipTest {
     /** Lo que dice la pantalla si el NIP termina en [regreso] a los 75 s del toque. */
     private fun elNipTermina(regreso: ResultadoDeLectura): FinalDelMotor {
         val lector = NipAbierto()
-        return BancoSobreLaBase(carpeta.newFolder(), lector = lector, abrirChipMastercard = true).use { b ->
+        return BancoSobreLaBase(carpeta.newFolder(), lector = lector, abrirChip = true).use { b ->
             val s = ventaConCaja(b, 0)
             val venta = b.cobrar(s)
             b.bombearHasta("el teclado del NIP está abierto") { lector.abierto.isCompleted }

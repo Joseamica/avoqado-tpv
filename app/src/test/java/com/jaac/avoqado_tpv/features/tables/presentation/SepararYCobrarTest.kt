@@ -19,6 +19,7 @@ import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.COMP_ORDER
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.SPLIT_ORDER
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.MESA
@@ -450,6 +451,29 @@ class SepararYCobrarTest {
         assertThat(mesa.session.current()?.orderId).isEqualTo(ORIGINAL)
     }
 
+    /** «El total no incluye lo que está por sincronizar.» sería falso: lo que se ve ya trae la separación. */
+    @Test
+    fun `«Ver cuenta» no dice que al total le falte la separación, y sí una cortesía por subir`() {
+        val cobrar = leida()
+        mesa.ponerInternet(false)
+        mesa.separar(cobrar, POZOLE)
+        val nueva = mesa.entrarAVerCuenta()
+        mesa.hasta("dice cuánto debe la nueva") { nueva.debe() == "89.10" }
+        assertThat(nueva.totalPorCambiar.value).isFalse()
+        mesa.tocarEnElPlano(ORIGINAL)
+        val original = mesa.entrarAVerCuenta()
+        mesa.hasta("dice cuánto debe la original") { original.debe() == "158.40" }
+        assertThat(original.totalPorCambiar.value).isFalse()
+
+        val otra = otraMesa()
+        otra.encolar(COMP_ORDER, """{"orderId":"$ORIGINAL"}""")
+        otra.servidor.enCurso = { true }
+        otra.tocarEnElPlano()
+        val conCortesia = otra.entrarAVerCuenta()
+        otra.hasta("lee la cuenta") { conCortesia.check.value != null }
+        assertThat(conCortesia.totalPorCambiar.value).isTrue()
+    }
+
     // ── Dobles ──────────────────────────────────────────────────────────────
 
     private fun otraMesa() = MesaDePrueba().also { abiertas += it }
@@ -490,4 +514,5 @@ class SepararYCobrarTest {
     }
 
     private fun TableCheckoutViewModel.debe(): String = state.value.remaining.toPlainString()
+    private fun TableOrderViewModel.debe(): String? = (saldoSinRed.value as? SaldoSinRed.Conocido)?.porPagar?.toPlainString()
 }

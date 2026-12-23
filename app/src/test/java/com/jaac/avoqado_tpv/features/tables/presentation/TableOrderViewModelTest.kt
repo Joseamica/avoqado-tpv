@@ -2223,6 +2223,24 @@ class TableOrderViewModelTest {
         assertThat(viewModel.porActualizar.value).isFalse()
     }
 
+    /** Auditoría r5 #2: la lectura que ya iba en camino al dar la cortesía trae la cuenta de antes; la que la confirma es la siguiente. */
+    @Test
+    fun D4_una_lectura_que_salio_antes_de_la_cortesia_no_la_da_por_releida() = runTest {
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns okComp
+        val viewModel = conCuenta()
+        val lecturas = ArrayDeque(List(2) { CompletableDeferred<Result<OrderDetail>>() })
+        val pedidas = lecturas.toList()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas.removeFirst().await() }
+
+        viewModel.loadCheck() // otro aparato mandó algo y la cuenta ya se está releyendo
+        viewModel.compWholeOrder("Reclamo")
+        pedidas[0].complete(Result.success(OrderDetail(id = "orden-1", total = BigDecimal("119.00"))))
+        assertThat(viewModel.porActualizar.value).isTrue()
+
+        pedidas[1].complete(Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO)))
+        assertThat(viewModel.porActualizar.value).isFalse()
+    }
+
     @Test
     fun sin_permiso_pide_pin_y_manda_token() = runTest {
         coEvery { autorizacion.paraCortesia(venueId, any(), false) } returns Autorizacion.ConPin("tok-1")

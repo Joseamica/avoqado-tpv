@@ -32,7 +32,7 @@ import java.math.BigDecimal
 
 /**
  * Variantes de producto, bloque 4 (TPV), Mesas: las tallas de una familia salen en UN botón y la variante elegida sigue el camino de
- * HOY de Mesas (con extras ⇒ `ModifierPickerSheet` de ESA variante; si no ⇒ `addSimple` ⇒ `PendingRoundCart`, que es lo que lee el
+ * HOY de Mesas (con extras ⇒ `HojaDeExtras` de ESA variante; si no ⇒ `addSimple` ⇒ `PendingRoundCart`, que es lo que lee el
  * envío de la ronda). Mesas no conoce existencias (nada sale «Agotado») y NO importa nada de `features/ordering`.
  *
  * Usa el `TableMenuViewModel` y el `PendingRoundCart` reales con las mismas piezas puras que la pantalla (`reglasDeMesas`,

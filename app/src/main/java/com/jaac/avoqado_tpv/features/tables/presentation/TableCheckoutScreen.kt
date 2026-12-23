@@ -1232,7 +1232,7 @@ internal fun ProductoRegalado(item: OrderDetailItem) {
             text = "${item.quantity}× ${item.nombre}",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         // Como en «Ver cuenta» y en «Por producto»: con su precio parecía que se iba a cobrar.

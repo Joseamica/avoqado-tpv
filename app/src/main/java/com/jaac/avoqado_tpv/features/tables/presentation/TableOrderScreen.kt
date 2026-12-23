@@ -1105,7 +1105,8 @@ private fun OpcionDelMenu(texto: String, icono: ImageVector, motivo: String?, on
     val color = if (peligro && motivo == null) MaterialTheme.colorScheme.error else LocalContentColor.current
     DropdownMenuItem(
         text = {
-            Column {
+            // Con la letra grande, dos opciones con su motivo se leían como un solo párrafo.
+            Column(Modifier.padding(vertical = Spacing.Space1)) {
                 Text(texto, color = if (peligro && motivo == null) color else Color.Unspecified)
                 motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }

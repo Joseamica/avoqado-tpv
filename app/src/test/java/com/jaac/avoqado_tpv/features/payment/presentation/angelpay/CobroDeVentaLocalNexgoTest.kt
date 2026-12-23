@@ -627,6 +627,24 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(boton).contains("text = if (isPrinting) \"Imprimiendo…\" else \"Imprimir\"")
     }
 
+    @Test fun `D1 el recibo que espera su turno sale aunque la cajera deje la pantalla`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val enFila = CompletableDeferred<Unit>()
+        val leToca = CompletableDeferred<Unit>()
+        coEvery { sdk.printTicket(any()) } coAnswers {
+            enFila.complete(Unit); leToca.await() // va saliendo una comanda
+            synchronized(tickets) { tickets += firstArg<PrintTicketRequest>() }
+            Result.success(Unit)
+        }
+        cobrar(tip = 500)
+        vm.printReceipt(null)
+        esperar("No llegó a la fila") { enFila.isCompleted }
+        vm.viewModelScope.cancel() // «Nuevo Pago», «Inicio» o «atrás»: cada venta trae su pantalla, y ésta muere
+        leToca.complete(Unit)
+        esperar("El recibo se perdió") { tickets.isNotEmpty() }
+        comprobarTicket(tickets.single(), "\$105.00 MXN", "\$5.00 MXN")
+    }
+
     private fun otraVenta(): VentaLocal {
         val key = "c000000000000000000000002"
         return venta.copy(llave = key, totalCents = 20000,

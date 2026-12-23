@@ -5597,7 +5597,8 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
         // 🔴 D2 (Codex r3): sin el contexto del intento no se sabe cuánto se intentó: la línea se omite, nunca «$0.00».
         val importe = pendingAmount.takeUnless { contextoDelIntentoDesconocido }
-        viewModelScope.launch(Dispatchers.IO) {
+        // Como el recibo: sale aunque la cajera deje la pantalla mientras espera la impresora (hz:a5bfc2b4:D1).
+        viewModelScope.launch { withContext(NonCancellable + Dispatchers.IO) {
             runCatching {
                 val venueZone = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
                 val ticket = angelPayTicketBuilder.buildDeclineTicket(
@@ -5618,7 +5619,7 @@ class AngelPayPaymentViewModel @Inject constructor(
             }.onSuccess {
                 Timber.i("🖨️ [AngelPay] Ticket de rechazo impreso")
             }
-        }
+        } }
     }
 
     /**
@@ -5636,11 +5637,13 @@ class AngelPayPaymentViewModel @Inject constructor(
         val negocioDelCobro = cachedVenueId
         // D15: de qué CUENTA es este cobro (null en Pago rápido): sus renglones van en el ticket de la Nexgo.
         val cuentaDelCobro = exito?.orderId
-        val recibo = viewModelScope.launch {
+        val folioDelCobro = pendingOrderNumber // `resetPayment()` lo borra
+        // hz:a5bfc2b4:D1: «Nuevo Pago», «Inicio» o «atrás» matan la pantalla; el recibo que espera la impresora sale de todos modos.
+        val recibo = viewModelScope.launch { withContext(NonCancellable) {
             if (venta != null && exito?.isCash == true) {
                 if (!canPrintReceipt) {
                     if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = "Esta terminal no tiene impresora"
-                    return@launch
+                    return@withContext
                 }
                 val propinaCents = exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
                 impresoraDeVentaGuardada.imprimir(venta, propinaCents).onFailure {
@@ -5648,16 +5651,16 @@ class AngelPayPaymentViewModel @Inject constructor(
                         if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = avisoDeImpresion(it)
                     }
                 }
-                return@launch
+                return@withContext
             }
             if (receipt == null) {
                 Timber.w("🔶 [AngelPay] No receipt to print")
-                return@launch
+                return@withContext
             }
             if (!canPrintReceipt) {
                 Timber.i("🔶 [AngelPay] Print skipped: printer not available on this terminal")
                 _sendReceiptMessage.value = "Esta terminal no tiene impresora"
-                return@launch
+                return@withContext
             }
             val state = _state.value as? AngelPayPaymentState.Success
             val authCode = state?.authCode.orEmpty()
@@ -5677,7 +5680,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             referenceNumber = referenceNumber,
                             venueName = venueName,
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
+                            orderNumber = folioDelCobro ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
                             autofacturaAvailable = receipt.autofacturaAvailable,
                         )
                     } else {
@@ -5711,7 +5714,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             venueZipCode = secureStorage.getVenueZipCode(),
                             venueTimeZone = java.util.TimeZone.getTimeZone(venueZone),
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
+                            orderNumber = folioDelCobro ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
                             receiptUrl = receipt.receiptUrl,
                             appVersionName = BuildConfig.VERSION_NAME,
                             autofacturaAvailable = receipt.autofacturaAvailable,
@@ -5750,7 +5753,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     }
                 }
             }
-        }
+        } }
         _reciboEnCamino.value = recibo
         recibo.invokeOnCompletion { _reciboEnCamino.compareAndSet(recibo, null) } // no el de la venta siguiente
     }
@@ -6386,7 +6389,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         // card button permanently disabled when there's a single merchant (selector hidden).
         _isSendingReceipt.value = false
         _sendReceiptMessage.value = null
-        _reciboEnCamino.value = null   // sigue saliendo; el recibo del siguiente cobro hace fila detrás
+        _reciboEnCamino.value = null   // sigue saliendo, también si la pantalla muere; el del siguiente cobro hace fila detrás
         // 🧭 Clear routing eligibility so the next charge re-evaluates (no stale filter/banner).
         // D3: también la consulta en vuelo — si contesta tarde no se pega al siguiente cobro.
         olvidarRuteo()

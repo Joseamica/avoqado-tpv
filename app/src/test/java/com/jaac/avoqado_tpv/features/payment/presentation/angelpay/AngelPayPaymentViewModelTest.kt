@@ -6189,6 +6189,29 @@ class AngelPayPaymentViewModelTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    @Test fun `D1 el ticket de rechazo sale aunque la cajera deje la pantalla mientras espera la impresora`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        every { printerManager.isPrinterAvailable() } returns true
+        io.mockk.mockkObject(com.angelpay.angelpaysdk.AngelPaySDK)
+        every { com.angelpay.angelpaysdk.AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
+        every { angelPayTicketBuilder.buildDeclineTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
+        val enFila = CompletableDeferred<Unit>()
+        val leToca = CompletableDeferred<Unit>()
+        val salio = CompletableDeferred<Unit>()
+        coEvery { sdkGateway.printTicket(any()) } coAnswers { enFila.complete(Unit); leToca.await(); salio.complete(Unit); Result.success(Unit) }
+        val vm = createViewModel(androidx.lifecycle.SavedStateHandle(mapOf("angelpay_intento_lanzado_al_sdk" to "att-sin-fila")))
+        vm.ticketsDeRechazoEnEsteAparato = true   // como en la Nexgo
+        try {
+            vm.onAngelPaySdkResult(sdkFailureResult("G500", message = "Transacción rechazada por el gateway"))
+            advanceTimeBy(5_000); runCurrent()
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { enFila.await() } }
+            vm.viewModelScope.cancel()
+            leToca.complete(Unit)
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { salio.await() } }
+        } finally { leToca.complete(Unit); vm.viewModelScope.cancel() }
+    }
+
     @Test fun `D2 resetPayment olvida la llave del intento lanzado al SDK`() = runTest(testDispatcher) {
         val handle = androidx.lifecycle.SavedStateHandle()
         val vm = createViewModel(handle)
@@ -7814,6 +7837,7 @@ class AngelPayPaymentViewModelTest {
         orderId: String?,
         servidorMudoAlImprimir: Boolean = false,
         toques: Int = 1,
+        trasElToque: suspend (AngelPayPaymentViewModel) -> Unit = {},
     ): com.angelpay.angelpaysdk.models.PrintTicketRequest {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
@@ -7824,9 +7848,10 @@ class AngelPayPaymentViewModelTest {
         io.mockk.mockkObject(com.angelpay.angelpaysdk.AngelPaySDK)
         every { com.angelpay.angelpaysdk.AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
         val impresos = java.util.Collections.synchronizedList(mutableListOf<com.angelpay.angelpaysdk.models.PrintTicketRequest>())
+        val yaNoToca = CompletableDeferred<Unit>()
         coEvery { sdkGateway.printTicket(any()) } coAnswers {
             impresos += firstArg<com.angelpay.angelpaysdk.models.PrintTicketRequest>()
-            if (toques > 1) kotlinx.coroutines.awaitCancellation() // el papel sigue saliendo mientras vuelve a tocar
+            if (toques > 1) yaNoToca.await() // el papel sigue saliendo mientras vuelve a tocar
             Result.success(Unit)
         }
         angelPayTicketBuilder = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder()
@@ -7842,12 +7867,13 @@ class AngelPayPaymentViewModelTest {
             // Hay internet pero el SERVIDOR no contesta (la franja «sin servidor»): el cobro ya pasó y se imprime después.
             if (servidorMudoAlImprimir) { conexion.setInternetConnected(true); conexion.setServerConnected(false) }
             repeat(toques) { vm.printReceipt(exito.receipt) }
+            trasElToque(vm)
             withContext(Dispatchers.Default) {
                 kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { while (impresos.isEmpty()) delay(10) }
                 if (toques > 1) delay(300)
             }
             return impresos.single()
-        } finally { vm.viewModelScope.cancel() }
+        } finally { yaNoToca.complete(Unit); vm.viewModelScope.cancel() }
     }
 
     private fun textoDelTicket(t: com.angelpay.angelpaysdk.models.PrintTicketRequest): List<String> =
@@ -7876,6 +7902,24 @@ class AngelPayPaymentViewModelTest {
         org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
         val ticket = ticketDeTarjeta(orderRepository = null, orderId = null, toques = 3)
         assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
+    }
+
+    @Test fun `D1 el recibo de un cobro con tarjeta sale con su folio aunque la cajera deje la pantalla antes de que le toque`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        val pedida = CompletableDeferred<Unit>()
+        val red = CompletableDeferred<Unit>()
+        coEvery { ordenes.getOrder("v1", "orden-1") } coAnswers { pedida.complete(Unit); red.await(); Result.success(cuentaDeMesa()) }
+
+        val ticket = ticketDeTarjeta(ordenes, "orden-1") { vm ->
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { pedida.await() } }
+            vm.resetPayment(); vm.viewModelScope.cancel() // «Nuevo Pago» con la cuenta todavía en camino
+            red.complete(Unit)
+        }
+
+        assertThat(ticket.body.single { it.left == "FOLIO" }.right).contains("7")
+        assertThat(ticket.body.single { it.left == "Autorización" }.right).isEqualTo("A1")
+        assertThat(textoDelTicket(ticket)).contains("  Queso extra")
     }
 
     @Test fun `D15 un pago rapido con tarjeta no pide ninguna cuenta y su ticket sale igual que antes`() = runTest(testDispatcher) {

@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -296,18 +295,7 @@ private fun BuscadorDelMenu(texto: String, onTexto: (String) -> Unit, onCerrar: 
 
 @Composable
 private fun CategoriasDelMenu(categories: List<MenuCategory>, selectedCategoryId: String?, onSelect: (String?) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
-    ) {
-        OpcionDeTexto("Todos", elegida = selectedCategoryId == null, onClick = { onSelect(null) })
-        categories.forEach { category ->
-            OpcionDeTexto(category.name, elegida = selectedCategoryId == category.id, onClick = { onSelect(category.id) })
-        }
-    }
+    FilaDeOpciones(listOf(null to "Todos") + categories.map { it.id to it.name }, selectedCategoryId, onSelect)
 }
 
 @Composable

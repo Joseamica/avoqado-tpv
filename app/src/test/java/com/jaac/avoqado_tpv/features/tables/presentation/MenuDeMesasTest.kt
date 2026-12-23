@@ -1,19 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
-import android.os.Looper
-import android.view.View
-import android.view.ViewGroup
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.node.RootForTest
-import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
@@ -23,37 +10,14 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.math.BigDecimal
 
 /** hz:9a3fa1e1:D4 (22-dic): el menú de Mesas y «Por enviar», pintados de verdad: qué se lee y qué responde al dedo. */
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
 class MenuDeMesasTest {
-
-    private fun nodos(contenido: @Composable () -> Unit): List<SemanticsNode> {
-        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { MaterialTheme { contenido() } }
-        shadowOf(Looper.getMainLooper()).idle()
-        fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
-        return aplanar((vistaDeCompose(activity.window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
-    }
-
-    private fun vistaDeCompose(view: View): View? = when {
-        view is ViewRootForTest -> view
-        view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { vistaDeCompose(view.getChildAt(it)) }
-        else -> null
-    }
-
-    private fun SemanticsNode.dice(texto: String) = config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == texto }
-    private fun SemanticsNode.seLlama(texto: String) = config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(texto)
-    private fun SemanticsNode.apagado() = config.getOrNull(SemanticsProperties.Disabled) != null
-    private fun SemanticsNode.tocar() = config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
-    private fun List<SemanticsNode>.textos() = flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-    private fun List<SemanticsNode>.queSeTocan() = filter { it.config.getOrNull(SemanticsActions.OnClick) != null }
 
     private val verde = MenuModifier(id = "verde", name = "Verde")
     private val roja = MenuModifier(id = "roja", name = "Roja", price = BigDecimal("5.00"))

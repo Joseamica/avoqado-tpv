@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
@@ -827,6 +828,19 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         envioDeRondas.enviar(vId, session)
+    }
+
+    /**
+     * «Enviar ronda» del menú. La cuenta puede estar naciendo en ese momento (se entró directo al menú: hz:9a3fa1e1:D4) o traer otra ronda en
+     * camino, y ahí [sendRound] no manda nada ni lo dice: se espera a que pueda y se manda.
+     */
+    fun enviarDesdeElMenu() {
+        viewModelScope.launch {
+            combine(esperaSaberDeQuienEs, pendingCart.enCamino, _abriendoCuentaAparte) { deQuienEs, enCamino, cuentaAparte ->
+                !deQuienEs && enCamino.isEmpty() && !cuentaAparte
+            }.first { it }
+            if (pendingCart.lines.value.isNotEmpty()) sendRound()
+        }
     }
 
     /** «−», «+» y «Quitar» de «Por enviar» (0 = quitar). Lo que ya va en camino no está en el borrador: no se toca. */

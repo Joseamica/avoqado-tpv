@@ -76,6 +76,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -719,7 +720,10 @@ internal fun CheckSummaryCard(
     razonDeRebajaFija?.let { razon ->
         AlertDialog(
             onDismissRequest = { razonDeRebajaFija = null },
-            title = { Text("Rebaja fija") },
+            title = {
+                ImmersiveSystemUiEffect()
+                Text("Rebaja fija")
+            },
             text = { Text(razon) },
             confirmButton = { TextButton(onClick = { razonDeRebajaFija = null }) { Text("Entendido") } },
         )
@@ -734,7 +738,10 @@ internal fun CheckSummaryCard(
             val ocupado = if (pendiente.esCargo) isRemovingServiceCharge else isRemovingDiscount
             AlertDialog(
                 onDismissRequest = { porQuitar = null },
-                title = { Text(pregunta.titulo) },
+                title = {
+                    ImmersiveSystemUiEffect()
+                    Text(pregunta.titulo)
+                },
                 text = { Text(pregunta.renglon) },
                 confirmButton = {
                     TextButton(enabled = !ocupado, onClick = {

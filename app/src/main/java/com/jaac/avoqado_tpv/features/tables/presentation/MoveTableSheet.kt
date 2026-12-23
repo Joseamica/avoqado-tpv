@@ -30,9 +30,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
 
-/** Las mesas libres por área, cada una en su orden natural; las que no tienen área van al final. */
+/** Las mesas libres por área, en el orden de las pestañas de Mesas, y cada una en su orden natural; las que no tienen área van al final. */
 internal fun mesasPorArea(mesas: List<DiningTable>): List<Pair<String?, List<DiningTable>>> =
-    mesas.groupBy { it.areaName?.trim()?.ifBlank { null } }
+    mesas.sortedWith(ORDEN_DE_AREAS).groupBy { it.areaName?.trim()?.ifBlank { null } }
         .map { (area, suyas) -> area to suyas.sortedWith(compareBy(ordenDeMesas) { it.number }) }
         .sortedBy { it.first == null }
 

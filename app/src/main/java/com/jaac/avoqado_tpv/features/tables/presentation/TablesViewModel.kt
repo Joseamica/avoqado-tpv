@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
@@ -25,6 +26,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_AREA
+import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -44,6 +47,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.IOException
+import java.text.Collator
+import java.util.Locale
 import javax.inject.Inject
 
 /**
@@ -53,19 +58,13 @@ import javax.inject.Inject
 enum class TableViewMode { CANVAS, LIST }
 
 /**
- * Vista por default según el tamaño real de pantalla — un canvas de 20 mesas
- * en 480×480 (NEXGO) es inoperable, así que las pantallas compactas arrancan
- * en LISTA; solo la pantalla grande (A920, [ScreenProfile.RegularPortrait])
- * arranca en CANVAS.
- *
- * [ScreenProfile.CompactPortrait] (PAX A80, <600dp de alto) comparte el
- * default de [ScreenProfile.CompactSquare] (NEXGO) por la misma razón — es
- * chica para el mismo propósito — aunque el plan (Task 6, Step 1) solo pone
- * los dos extremos bajo test explícito.
+ * Cómo abre Mesas la primera vez en una terminal; después, como la dejaron ([TablesViewModel.setViewMode]). La PAX y la N86 miden lo
+ * mismo (360 × 640 dp) aunque caigan en perfiles distintos por lo que ocupan sus barras: las dos abren en el plano (hz:9a3fa1e1:D4). Sólo la
+ * cuadrada de 480 × 480 abre en la lista: ahí un plano no se puede tocar.
  */
 fun defaultViewMode(profile: ScreenProfile): TableViewMode = when (profile) {
-    ScreenProfile.CompactSquare, ScreenProfile.CompactPortrait -> TableViewMode.LIST
-    ScreenProfile.RegularPortrait -> TableViewMode.CANVAS
+    ScreenProfile.CompactSquare -> TableViewMode.LIST
+    ScreenProfile.CompactPortrait, ScreenProfile.RegularPortrait -> TableViewMode.CANVAS
 }
 
 /**
@@ -116,17 +115,26 @@ fun DiningTable.avisoDeTraslado(): String? = saliendo?.firstOrNull()?.let {
     if (it.actualizando) "Actualizando mesas…" else "Moviéndose a ${etiquetaDeMesa(it.destinoNumero)}…"
 }
 
-/** Agrupación de mesas por área, para la lista y el filtro. */
+/** Una pestaña de Mesas: un área del DUEÑO, «Sin área» o «Sin mesa». [id] = [DiningTable.llaveDeArea] de sus mesas. */
 data class AreaSummary(
-    val id: String?,
+    val id: String,
     val name: String,
-    val tableCount: Int,
 )
+
+private val EN_ESPANOL = Collator.getInstance(Locale("es", "MX")).apply { strength = Collator.SECONDARY }
+
+/** Las áreas como las acomodó el DUEÑO (sin orden propio, por nombre), luego «Sin área» y al final «Sin mesa». Igual que ANDROID. */
+internal val ORDEN_DE_AREAS: Comparator<DiningTable> =
+    compareBy<DiningTable> { if (it.isTabSlot) 2 else if (it.areaId == null) 1 else 0 }
+        .thenBy { it.areaSortOrder ?: 0 }
+        .thenBy(EN_ESPANOL) { it.areaName.orEmpty() }
+        .thenBy { it.llaveDeArea }
 
 data class TablesUiState(
     val isLoading: Boolean = true,
     val tables: List<DiningTable> = emptyList(),
     val floorElements: List<FloorElement> = emptyList(),
+    /** La pestaña que tocó el mesero; `null` = ninguna o «Todas». Ver [areaALaVista]. */
     val selectedAreaId: String? = null,
     /**
      * true = se está mostrando la última copia buena porque el refresco más
@@ -165,14 +173,22 @@ data class TablesUiState(
      */
     val quarantineCount: Int = 0,
 ) {
+    /** Las pestañas, en su orden. «Sin mesa» son los lugares de barra del SERVIDOR: ahí viven las cuentas que no son de una mesa. */
     val areas: List<AreaSummary>
-        get() = tables
-            .groupBy { it.areaId to (it.areaName?.takeIf { name -> name.isNotBlank() } ?: "Sin área") }
-            .map { (key, tablesInArea) -> AreaSummary(id = key.first, name = key.second, tableCount = tablesInArea.size) }
-            .sortedBy { it.name }
+        get() = tables.sortedWith(ORDEN_DE_AREAS).distinctBy { it.llaveDeArea }.map { mesa ->
+            AreaSummary(
+                id = mesa.llaveDeArea,
+                name = when (mesa.llaveDeArea) {
+                    SIN_MESA -> "Sin mesa"
+                    SIN_AREA -> "Sin área"
+                    else -> mesa.areaName?.takeIf { it.isNotBlank() } ?: "Sin área"
+                },
+            )
+        }
 
-    fun tablesForSelectedArea(): List<DiningTable> =
-        if (selectedAreaId == null) tables else tables.filter { it.areaId == selectedAreaId }
+    /** La pestaña que se ve en [modo]. Sin elegir una, la lista enseña todas (`null`) y el plano la primera: dibuja una a la vez. */
+    fun areaALaVista(modo: TableViewMode): String? =
+        selectedAreaId ?: if (modo == TableViewMode.CANVAS) areas.firstOrNull()?.id else null
 }
 
 /**
@@ -210,12 +226,13 @@ class TablesViewModel @Inject constructor(
     private val connectionStateManager: ConnectionStateManager,
     private val pendingCart: PendingRoundCart,
     private val saldoDeMesaSinRed: SaldoDeMesaSinRed,
+    private val secureStorage: SecureStorage,
 ) : ViewModel() {
 
     private val _viewMode = MutableStateFlow(TableViewMode.LIST)
     val viewMode: StateFlow<TableViewMode> = _viewMode.asStateFlow()
 
-    /** Una vez que el usuario toca el toggle a mano, el resize/rotate ya no le pisa la elección. */
+    /** El mesero ya eligió plano o lista (ahora o la última vez): el tamaño de la pantalla no le pisa la elección. */
     private var userOverrodeViewMode = false
 
     private val _uiState = MutableStateFlow(TablesUiState())
@@ -275,6 +292,7 @@ class TablesViewModel @Inject constructor(
         listenToSocketEvents()
         recargarAlVolverElServidor()
         deviceInfoManager.getVenueId()?.let { venueId ->
+            abrirComoSeDejo(venueId)
             viewModelScope.launch {
                 saldoDeMesaSinRed.cambiosDeLaCola(venueId).collect {
                     // Un rechazo que se guarda con el plano ya en pantalla también prende «Acciones rechazadas» (hz:403fe421:D6).
@@ -435,10 +453,29 @@ class TablesViewModel @Inject constructor(
     fun setViewMode(mode: TableViewMode) {
         userOverrodeViewMode = true
         _viewMode.value = mode
+        recordar(VISTA_DE_MESAS, mode.name)
     }
 
+    /** [areaId] = [AreaSummary.id]; `null` = «Todas». */
     fun setAreaFilter(areaId: String?) {
         _uiState.update { it.copy(selectedAreaId = areaId) }
+        recordar(AREA_DE_MESAS, areaId.orEmpty())
+    }
+
+    /** hz:9a3fa1e1:D4: plano o lista, y en qué área: se queda en la terminal, por negocio, también al salir de la app o cambiar de mesero. */
+    private fun recordar(que: String, valor: String) {
+        deviceInfoManager.getVenueId()?.let { secureStorage.putString(que + it, valor) }
+    }
+
+    private fun abrirComoSeDejo(venueId: String) {
+        val vista = secureStorage.getString(VISTA_DE_MESAS + venueId)
+        TableViewMode.entries.firstOrNull { it.name == vista }?.let {
+            userOverrodeViewMode = true
+            _viewMode.value = it
+        }
+        // Un área que el DUEÑO ya quitó se suelta sola al llegar el plano ([loadTables]).
+        val area = secureStorage.getString(AREA_DE_MESAS + venueId)?.ifBlank { null } ?: return
+        _uiState.update { it.copy(selectedAreaId = area) }
     }
 
     /** Pull-to-refresh / botón de reintentar. */
@@ -584,7 +621,7 @@ class TablesViewModel @Inject constructor(
                             planAlDia = verde && (current.planAlDia || current.isOffline),
                             // hz:518a5782:D7 (Codex r1 #2): si el DUEÑO dejó vacía el área que el mesero filtraba, vuelve a
                             // «Todas»; con un solo área ya no hay fila de filtros para salir de «No hay mesas en esta área.».
-                            selectedAreaId = current.selectedAreaId?.takeIf { area -> tables.any { it.areaId == area } },
+                            selectedAreaId = current.selectedAreaId?.takeIf { area -> tables.any { it.llaveDeArea == area } },
                             errorMessage = if (alDia || tables.isNotEmpty()) null else current.errorMessage,
                         )
                     }
@@ -667,11 +704,11 @@ class TablesViewModel @Inject constructor(
 
     /**
      * "Abrir mesa y ordenar" — abre (o reusa) la orden de [table] y arranca la
-     * sesión activa; [onReady] navega a `TableOrderScreen`. Ver KDoc de
+     * sesión activa; [onReady] navega, y recibe si la cuenta ya tenía movimientos: otro aparato la abrió antes. Ver KDoc de
      * [TablesRepository.openTable] para el manejo offline (sesión provisional
      * con UUID local, promovida por [TableSyncCoordinator] al llegar el ack).
      */
-    fun openTableAndOrder(table: DiningTable, covers: Int, onReady: () -> Unit) {
+    fun openTableAndOrder(table: DiningTable, covers: Int, onReady: (yaTeniaAlgo: Boolean) -> Unit) {
         val venueId = deviceInfoManager.getVenueId() ?: return
         if (_isOpeningTable.value) return
         // Si al responder alguien ya arrancó o limpió una sesión (el mesero entró a otra cuenta —o a la MISMA otra vez— con
@@ -714,7 +751,8 @@ class TablesViewModel @Inject constructor(
                         )
                     }
                     _isOpeningTable.value = false
-                    onReady()
+                    // Una cuenta nueva nace en la versión 1; cada ronda, abono o cambio la sube.
+                    onReady(outcome.version > 1)
                 },
                 onFailure = { e ->
                     if (e is CancellationException) throw e
@@ -802,6 +840,9 @@ class TablesViewModel @Inject constructor(
             !tablesRepository.ownership.value.isLockedForPayment(cuenta.waiterId) &&
             !pendingCart.tieneSinEnviar(cuenta.id)
 
+    /** ¿La ventana ofrece «Agregar productos» a [cuenta]? Como en «Ver cuenta»: con mesas por mesero, la de otro no se cambia. */
+    fun sePuedeAgregar(cuenta: OpenCheckSummary): Boolean = !tablesRepository.ownership.value.isLockedForMe(cuenta.waiterId)
+
     /** La cuenta que la ventana de [table] ofrece cobrar; `null` = ninguna. Con varias, cada renglón abre la suya, como siempre. */
     fun cuentaPorCobrar(table: DiningTable): OpenCheckSummary? =
         table.openChecks.singleOrNull()?.takeIf { sePuedeCobrar(it) && !pendingCart.tieneSinEnviarSinRed(table.id) }
@@ -840,6 +881,8 @@ class TablesViewModel @Inject constructor(
     }
 
     private companion object {
+        const val VISTA_DE_MESAS = "vista_de_mesas_"
+        const val AREA_DE_MESAS = "area_de_mesas_"
         const val SOCKET_RELOAD_DEBOUNCE_MS = 800L
         const val SOCKET_RELOAD_MAX_MS = 5_000L
         /** Lo mismo que el «Conectado» del aviso de conexión (`ConnectionViewModel`). */

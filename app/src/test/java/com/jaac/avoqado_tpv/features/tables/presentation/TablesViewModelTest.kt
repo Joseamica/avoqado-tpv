@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
@@ -17,6 +18,8 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_AREA
+import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableOrder
 import io.mockk.clearMocks
@@ -67,6 +70,12 @@ class TablesViewModelTest {
     private val connectionStateManager = mockk<ConnectionStateManager>()
     private val pendingCart = PendingRoundCart()
     private val saldoDeMesaSinRed = mockk<SaldoDeMesaSinRed>()
+    /** Lo guardado en la terminal: sobrevive a cada `createViewModel()`, como al cerrar y abrir Mesas. */
+    private val guardado = mutableMapOf<String, String>()
+    private val secureStorage = mockk<SecureStorage> {
+        every { putString(any(), any()) } answers { guardado[firstArg()] = secondArg() }
+        every { getString(any(), any()) } answers { guardado[firstArg()] ?: secondArg() }
+    }
     private val cambiosDeLaCola = MutableSharedFlow<Unit>()
     private val ownership = MutableStateFlow(TablesRepository.TableOwnership())
     /** El latido de la TPV: cada escritura trae si el SERVIDOR contestó (D13). Arranca con uno viejo que sí contestó. */
@@ -117,6 +126,7 @@ class TablesViewModelTest {
         connectionStateManager = connectionStateManager,
         pendingCart = pendingCart,
         saldoDeMesaSinRed = saldoDeMesaSinRed,
+        secureStorage = secureStorage,
     )
 
     private fun table(
@@ -136,15 +146,10 @@ class TablesViewModelTest {
     }
 
     @Test
-    fun en_pantalla_grande_el_modo_por_default_es_CANVAS() {
+    fun D4_la_PAX_y_la_N86_abren_igual_en_el_plano() {
+        // Las dos miden 360 × 640 dp; por lo que ocupan sus barras la PAX cae en RegularPortrait y la N86 en CompactPortrait.
         assertThat(defaultViewMode(ScreenProfile.RegularPortrait)).isEqualTo(TableViewMode.CANVAS)
-    }
-
-    @Test
-    fun pax_a80_compact_portrait_tambien_arranca_en_LISTA() {
-        // Chica para el mismo propósito que NEXGO, aunque el plan no la puso
-        // bajo test explícito — documentado en el KDoc de defaultViewMode.
-        assertThat(defaultViewMode(ScreenProfile.CompactPortrait)).isEqualTo(TableViewMode.LIST)
+        assertThat(defaultViewMode(ScreenProfile.CompactPortrait)).isEqualTo(TableViewMode.CANVAS)
     }
 
     // endregion
@@ -171,6 +176,29 @@ class TablesViewModelTest {
         vm.initialize(ScreenProfile.CompactSquare) // p.ej. una rotación re-dispara initialize()
 
         assertThat(vm.viewMode.value).isEqualTo(TableViewMode.CANVAS)
+    }
+
+    @Test
+    fun D4_al_volver_a_Mesas_se_abre_como_se_dejo_y_cada_negocio_con_lo_suyo() = runTest {
+        coEvery { repository.getTables(any()) } returns Result.success(listOf(table(id = "1", areaId = "barra"), table(id = "2", areaId = "salon")))
+        coEvery { repository.getFloorElements(any()) } returns Result.success(emptyList())
+        createViewModel().apply { setViewMode(TableViewMode.LIST); setAreaFilter("salon") }
+
+        val otraVez = createViewModel().apply { initialize(ScreenProfile.RegularPortrait) }
+        assertThat(otraVez.viewMode.value).isEqualTo(TableViewMode.LIST)
+        assertThat(otraVez.uiState.value.selectedAreaId).isEqualTo("salon")
+
+        every { deviceInfoManager.getVenueId() } returns "otro-negocio"
+        val enOtroNegocio = createViewModel().apply { initialize(ScreenProfile.RegularPortrait) }
+        assertThat(enOtroNegocio.viewMode.value).isEqualTo(TableViewMode.CANVAS)
+        assertThat(enOtroNegocio.uiState.value.selectedAreaId).isNull()
+    }
+
+    @Test
+    fun D4_volver_a_Todas_tambien_se_recuerda() = runTest {
+        createViewModel().apply { setAreaFilter("salon"); setAreaFilter(null) }
+
+        assertThat(createViewModel().uiState.value.selectedAreaId).isNull()
     }
 
     // endregion
@@ -230,20 +258,41 @@ class TablesViewModelTest {
     // region — agrupación por área (TablesUiState.areas)
 
     @Test
-    fun agrupa_las_mesas_por_area_y_cuenta_correctamente() {
+    fun D4_las_pestanas_van_en_el_orden_del_dueno_y_al_final_Sin_area_y_Sin_mesa() {
         val state = TablesUiState(
             tables = listOf(
-                table(id = "1", areaId = "a1", areaName = "Terraza"),
-                table(id = "2", areaId = "a1", areaName = "Terraza"),
-                table(id = "3", areaId = "a2", areaName = "Salón"),
+                table(id = "b", number = "Barra 1", areaId = null, areaName = null).copy(isTabSlot = true),
                 table(id = "4", areaId = null, areaName = null),
+                table(id = "1", areaId = "a1", areaName = "Terraza").copy(areaSortOrder = 2),
+                table(id = "2", areaId = "a1", areaName = "Terraza").copy(areaSortOrder = 2),
+                // Sin orden propio (o con un SERVIDOR viejo) van primero y por nombre, sin que el acento cuente.
+                table(id = "3", areaId = "a2", areaName = "Salón"),
+                table(id = "5", areaId = "a3", areaName = "Ático"),
             ),
         )
 
-        val areas = state.areas.associateBy { it.name }
-        assertThat(areas["Terraza"]?.tableCount).isEqualTo(2)
-        assertThat(areas["Salón"]?.tableCount).isEqualTo(1)
-        assertThat(areas["Sin área"]?.tableCount).isEqualTo(1)
+        assertThat(state.areas.map { it.name }).containsExactly("Ático", "Salón", "Terraza", "Sin área", "Sin mesa").inOrder()
+        assertThat(state.areas.takeLast(2).map { it.id }).containsExactly(SIN_AREA, SIN_MESA).inOrder()
+    }
+
+    @Test
+    fun D4_el_plano_ensena_un_area_a_la_vez_y_la_lista_todas() {
+        val state = TablesUiState(tables = listOf(table(id = "1", areaId = "b", areaName = "Barra"), table(id = "2", areaId = null, areaName = null)))
+
+        assertThat(state.areaALaVista(TableViewMode.CANVAS)).isEqualTo("b")
+        assertThat(state.areaALaVista(TableViewMode.LIST)).isNull()
+        // «Sin área» se elige: antes su llave vacía era la misma que la de «Todas» y no filtraba nada.
+        val sinArea = state.copy(selectedAreaId = SIN_AREA)
+        assertThat(sinArea.areaALaVista(TableViewMode.CANVAS)).isEqualTo(SIN_AREA)
+        assertThat(sinArea.areaALaVista(TableViewMode.LIST)).isEqualTo(SIN_AREA)
+    }
+
+    @Test
+    fun D4_los_lugares_de_barra_no_se_cuentan_como_mesas() {
+        val libre = table(id = "1")
+        val lugares = List(30) { table(id = "b$it", number = "Barra $it", areaId = null).copy(isTabSlot = true) }
+
+        assertThat(tablesSubtitle(listOf(libre) + lugares)).isEqualTo("1 libre")
     }
 
     // endregion
@@ -1168,6 +1217,21 @@ class TablesViewModelTest {
         assertThat(aAbierta).isTrue()
     }
 
+    /** La mesa se veía libre, pero otro aparato la acababa de abrir y ya mandó una ronda: el mesero cae en la cuenta, no en un menú en blanco. */
+    @Test
+    fun D4_al_abrir_se_sabe_si_la_cuenta_ya_tenia_movimientos() = runTest {
+        val vm = createViewModel()
+        val yaTenia = mutableListOf<Boolean>()
+
+        listOf(1, 3).forEach { version ->
+            coEvery { repository.openTable(venueId, "mesa-A", 2) } returns
+                Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-$version", orderNumber = "A-1", version = version, isProvisional = false))
+            vm.openTableAndOrder(table(id = "mesa-A", number = "A"), covers = 2) { yaTenia += it }
+        }
+
+        assertThat(yaTenia).containsExactly(false, true).inOrder()
+    }
+
     // endregion
 
     // region — viewExistingCheck: primaryCheck, NUNCA currentOrder directo
@@ -1328,6 +1392,16 @@ class TablesViewModelTest {
         assertThat(vm.sePuedeCobrar(conAbono)).isFalse()
 
         ownership.value = ownership.value.copy(canPayAny = true)
+        assertThat(vm.sePuedeCobrar(conAbono)).isTrue()
+    }
+
+    @Test
+    fun D4_a_la_mesa_de_otro_no_se_le_ofrece_agregar_aunque_se_pueda_cobrar() {
+        val vm = createViewModel()
+        assertThat(vm.sePuedeAgregar(conAbono)).isTrue()
+
+        ownership.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, canPayAny = true, staffId = "mesero-2")
+        assertThat(vm.sePuedeAgregar(conAbono)).isFalse()
         assertThat(vm.sePuedeCobrar(conAbono)).isTrue()
     }
 

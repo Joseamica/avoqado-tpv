@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 
@@ -55,7 +56,10 @@ fun CancelOrderDialog(
         icon = {
             Icon(imageVector = Icons.Default.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error)
         },
-        title = { Text("Cancelar cuenta") },
+        title = {
+            ImmersiveSystemUiEffect()
+            Text("Cancelar cuenta")
+        },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(

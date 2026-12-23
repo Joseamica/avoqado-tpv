@@ -10,6 +10,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 
 /**
@@ -27,7 +28,10 @@ fun SplitBySeatDialog(
         onDismissRequest = { if (!isSplitting) onDismiss() },
         modifier = modifier,
         icon = { Icon(imageVector = Icons.AutoMirrored.Filled.CallSplit, contentDescription = null) },
-        title = { Text("Separar por asiento") },
+        title = {
+            ImmersiveSystemUiEffect()
+            Text("Separar por asiento")
+        },
         text = {
             Text(
                 text = "Se abre una cuenta nueva por cada asiento. En ésta se queda lo del primer asiento y lo que no tiene asiento.",

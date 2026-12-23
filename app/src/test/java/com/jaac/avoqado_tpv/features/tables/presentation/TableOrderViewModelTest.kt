@@ -3016,6 +3016,42 @@ class TableOrderViewModelTest {
         assertThat(vm.readOnly.value).isFalse()
     }
 
+    /**
+     * hz:9a3fa1e1:D4: al abrir una mesa se entra directo al menú, y «Enviar ronda» se toca antes de que exista la cuenta: nace al regresar,
+     * con el carrito lleno y sin saber todavía de quién es la mesa. Antes ese toque se perdía sin decir nada.
+     */
+    @Test
+    fun D4_enviar_desde_el_menu_espera_a_saber_de_quien_es_la_mesa_y_la_manda_una_vez() = runTest {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        val cuenta = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta.await() }
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns Result.success(OrderDetail(id = "orden-1", version = 2))
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+
+        vm.enviarDesdeElMenu()
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+
+        cuenta.complete(Result.success(OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "yo", firstName = "Ana", lastName = "Ruiz"))))
+        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) }
+        assertThat(vm.pendingLines.value).isEmpty()
+    }
+
+    @Test
+    fun D4_enviar_desde_el_menu_una_segunda_ronda_espera_a_que_llegue_la_primera() = runTest {
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes().apply { sendRound() }
+        pendingCart.addSimple(productId = "te", name = "Té", unitPrice = BigDecimal("30.00"))
+
+        vm.enviarDesdeElMenu()
+        coVerify(exactly = 1) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+
+        servidor.complete(Result.success(OrderDetail(id = "orden-1", version = 2)))
+        coVerify(exactly = 2) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+    }
+
     @Test
     fun D6_si_la_terminal_no_pudo_guardar_la_ronda_vuelve_a_su_cuenta_aunque_ya_haya_salido() = runTest {
         // Codex r5 #1: no salió de la terminal ni está en la cola.

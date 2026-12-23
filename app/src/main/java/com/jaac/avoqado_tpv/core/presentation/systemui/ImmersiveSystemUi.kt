@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.systemui
 
+import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.compose.runtime.Composable
@@ -41,6 +42,10 @@ fun ImmersiveSystemUiEffect() {
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
 
         if (dialogWindow == null) {
+            // Un menú (Popup) no trae Window: se pide en su propia vista raíz. Si no, al tomar el foco regresa la barra del sistema.
+            @Suppress("DEPRECATION")
+            view.rootView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             onDispose {}
         } else {
             val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->

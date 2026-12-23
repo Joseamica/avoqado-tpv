@@ -73,6 +73,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -85,6 +86,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
+import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
 import java.time.OffsetDateTime
@@ -140,7 +142,7 @@ fun TableOrderScreen(
     LaunchedEffect(enviarRonda) {
         if (enviarRonda) {
             alAtenderEnviarRonda()
-            viewModel.sendRound()
+            viewModel.enviarDesdeElMenu()
         }
     }
 
@@ -479,7 +481,10 @@ private fun ProductosSinEnviarDialog(cantidad: Int, onVolver: () -> Unit, onDesc
         onDismissRequest = onVolver,
         // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text("Productos sin enviar") },
+        title = {
+            ImmersiveSystemUiEffect()
+            Text("Productos sin enviar")
+        },
         text = { Text(textoDeProductosSinEnviar(cantidad)) },
         confirmButton = { TextButton(onClick = onVolver) { Text("Volver a la cuenta") } },
         dismissButton = {
@@ -764,8 +769,7 @@ private fun EmptyOrderState(mandadoSinVer: Boolean) {
  * memoria. Deliberadamente DISTINTA de [EmptyOrderState]: esta pantalla NUNCA
  * debe verse igual que "la mesa no tiene nada", porque puede haber dinero
  * real esperando (ver KDoc de [resolveTableOrderBodyState] — Mesa M1,
- * $199.00 reales que esta pantalla dejaba de mostrar). Mismo patrón visual
- * que `TablesScreen.TablesErrorState` (ícono + mensaje + "Reintentar").
+ * $199.00 reales que esta pantalla dejaba de mostrar).
  */
 @Composable
 private fun TableOrderLoadFailedState(onRetry: () -> Unit, modifier: Modifier = Modifier) {
@@ -905,7 +909,7 @@ internal fun subtituloDeLaCuenta(check: OrderDetail?, isProvisional: Boolean): S
     isProvisional -> "Abierta sin internet"
     else -> listOfNotNull(
         check?.customerName?.trim()?.ifBlank { null },
-        check?.covers?.takeIf { it > 0 }?.let { if (it == 1) "1 persona" else "$it personas" },
+        check?.covers?.takeIf { it > 0 }?.let(::personas),
         check?.servedBy?.firstName?.trim()?.ifBlank { null }?.let { "Atiende $it" },
     ).joinToString(" · ").ifBlank { null }
 }
@@ -1018,6 +1022,7 @@ private fun TableOrderOverflowMenu(
         Icon(Icons.Default.MoreVert, contentDescription = "Más acciones")
     }
     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ImmersiveSystemUiEffect()
         OpcionDelMenu("Nombre y personas", Icons.Default.Edit, motivos.cambiar, alElegir(onEditDetailsClick))
         OpcionDelMenu("Separar cuenta", Icons.AutoMirrored.Filled.CallSplit, motivos.separar, alElegir(onSplitClick))
         if (conAsientos) OpcionDelMenu("Separar por asiento", Icons.Default.EventSeat, null, alElegir(onSplitBySeatClick))

@@ -36,6 +36,7 @@ import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.rememberQrBitmapPainter
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -183,7 +184,10 @@ internal fun ReciboDelEfectivo(
         // Aquí se lee el cambio que hay que entregar: un toque afuera no lo borra.
         properties = DialogProperties(dismissOnClickOutside = false),
         icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.avoqadoColors.statusSuccess) },
-        title = { Text(tituloDelRecibo(receipt), textAlign = TextAlign.Center) },
+        title = {
+            ImmersiveSystemUiEffect()
+            Text(tituloDelRecibo(receipt), textAlign = TextAlign.Center)
+        },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),

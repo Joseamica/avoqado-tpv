@@ -31,6 +31,13 @@ data class DiningTable(
     val status: String = "AVAILABLE",
     val areaId: String? = null,
     val areaName: String? = null,
+    /** El orden que el DUEÑO le dio al área en el plano. `null` = no se lo ha dado, o un SERVIDOR viejo. */
+    val areaSortOrder: Int? = null,
+    /** La forma del área en el editor: WIDE | SQUARE | TALL (ver `cuadricula`). `null` = WIDE. */
+    val areaFloorShape: String? = null,
+    /** El tamaño que le dio el DUEÑO, 0–1 de cada eje de su área. `null` = el automático. Aquí sólo dice si la larga va parada o acostada. */
+    val width: Float? = null,
+    val height: Float? = null,
     /** Cuenta "principal" denormalizada de la mesa — la que apunta `Table.currentOrderId`. */
     val currentOrder: TableOrder? = null,
     /**
@@ -135,7 +142,14 @@ data class DiningTable(
     val isOccupied: Boolean get() = hasOpenCheck
     val isReserved: Boolean get() = status == "RESERVED"
     val hasPosition: Boolean get() = positionX != null && positionY != null
+
+    /** En qué pestaña de Mesas va: su área, [SIN_AREA] o, si es un lugar de barra, [SIN_MESA]. */
+    val llaveDeArea: String get() = if (isTabSlot) SIN_MESA else areaId ?: SIN_AREA
 }
+
+/** Las pestañas que no son un área del DUEÑO, con llave propia: un `areaId` vacío se confundía con «Todas». */
+internal const val SIN_AREA = "sin_area"
+internal const val SIN_MESA = "sin_mesa"
 
 /**
  * Resumen ligero de una cuenta abierta en la mesa (picker multi-cheque) — espejo
@@ -215,6 +229,9 @@ data class SaldoDeLaCuenta(
 )
 
 internal const val SIN_SUBIR = "Sin subir"
+
+/** Cómo dice Mesas cuánta gente hay, en todas sus pantallas. */
+internal fun personas(cuantas: Int): String = if (cuantas == 1) "1 persona" else "$cuantas personas"
 
 /** Cómo escribe Mesas un importe, en todas sus pantallas: `$12,540.00`. */
 internal fun pesos(monto: BigDecimal): String = CurrencyFormatter.format(monto.setScale(2, RoundingMode.HALF_UP))

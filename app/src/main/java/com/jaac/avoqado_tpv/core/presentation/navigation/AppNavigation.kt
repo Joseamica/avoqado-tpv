@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -1121,8 +1123,10 @@ fun AppNavigation(
 
     Column(modifier = Modifier
         .fillMaxSize()
-        .background(MaterialTheme.colorScheme.surface) // Fill status bar area with surface color
-        .statusBarsPadding() // Consume status bar inset ONCE here (above banner + screens)
+        .background(MaterialTheme.colorScheme.surface)
+        // La app va sin barra del sistema. Si se asoma un momento (al abrir una ventana), pasa encima: haciéndole lugar, toda la pantalla
+        // brincaba 24 dp y de regreso (hz:9a3fa1e1:D4). Se consume aquí para que nadie de abajo se lo haga tampoco.
+        .consumeWindowInsets(WindowInsets.statusBars)
     ) {
         // 🏥 UNIFIED ALERT SYSTEM (Square/Toast pattern)
         // Shows ALL alerts in priority order: connection (P0, P2) + device health (P1, P3-P6)
@@ -1837,6 +1841,9 @@ fun AppNavigation(
                 },
                 onNavigateToTableOrder = {
                     navController.abrirCuentaDeLaMesa()
+                },
+                onNavigateToTableMenu = {
+                    navController.abrirMenuDeLaMesa()
                 },
                 onNavigateToTableCheckout = {
                     navController.abrirCobroDeLaMesa()

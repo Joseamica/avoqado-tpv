@@ -1,6 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -13,14 +16,19 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -32,8 +40,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +54,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
+import kotlinx.coroutines.launch
 
 /**
  * hz:9a3fa1e1:D4 (22-dic): el cascarón de las hojas de Mesas. Se abre a toda la altura que pida su contenido (a media altura escondía las
@@ -56,6 +69,8 @@ internal fun HojaDeMesas(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     explicacion: String? = null,
+    /** Debajo del título, cuando no basta con un texto: el área, el mesero y el tiempo de la mesa. */
+    detalle: (@Composable () -> Unit)? = null,
     /** La acción va en camino: la hoja no se cierra. Si se escondía, su ventana transparente seguía tapando la pantalla sin decir nada. */
     ocupada: Boolean = false,
     boton: (@Composable () -> Unit)? = null,
@@ -66,9 +81,24 @@ internal fun HojaDeMesas(
         skipPartiallyExpanded = true,
         confirmValueChange = remember { { valor: SheetValue -> valor != SheetValue.Hidden || !vaEnCamino } },
     )
+    val alcance = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = estado, modifier = modifier) {
+        ImmersiveSystemUiEffect()
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
-            Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = if (detalle == null) Alignment.CenterVertically else Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    detalle?.invoke()
+                }
+                FilledTonalIconButton(
+                    // Baja y se cierra, como al deslizarla.
+                    onClick = { alcance.launch { estado.hide() }.invokeOnCompletion { if (!estado.isVisible) onDismiss() } },
+                    enabled = !ocupada,
+                    modifier = Modifier.padding(start = Spacing.Space2).size(44.dp),
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Cerrar", modifier = Modifier.size(20.dp))
+                }
+            }
             explicacion?.let {
                 Text(
                     text = it,
@@ -161,6 +191,27 @@ internal fun OpcionDeTexto(texto: String, elegida: Boolean, onClick: () -> Unit,
     OpcionElegible(elegida, onClick, modifier.heightIn(min = 44.dp), enabled) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = Spacing.Space3, vertical = Spacing.Space1)) {
             Text(texto, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+/** Opciones de las que se elige UNA, en un renglón que se desliza: las áreas de Mesas y las categorías del menú. La elegida siempre queda a la vista. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun FilaDeOpciones(opciones: List<Pair<String?, String>>, elegida: String?, onElegir: (String?) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
+    ) {
+        opciones.forEach { (id, nombre) ->
+            key(id) {
+                val aLaVista = remember { BringIntoViewRequester() }
+                LaunchedEffect(id == elegida) { if (id == elegida) aLaVista.bringIntoView() }
+                OpcionDeTexto(nombre, id == elegida, { onElegir(id) }, Modifier.bringIntoViewRequester(aLaVista))
+            }
         }
     }
 }

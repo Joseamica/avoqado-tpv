@@ -1,0 +1,158 @@
+package com.jaac.avoqado_tpv.features.tables.presentation
+
+import android.app.Application
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
+import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.math.BigDecimal
+
+/** hz:9a3fa1e1:D4 (22-dic): el plano, la lista y la ventana de la mesa, pintados de verdad a 360 × 640 dp: qué se lee y qué responde al dedo. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
+class MesasEnPantallaTest {
+
+    private fun cuenta(id: String, total: String = "124.00", nombre: String? = null) =
+        OpenCheckSummary(id = id, covers = 4, total = BigDecimal(total), itemCount = 2, name = nombre, waiterName = "Luis")
+
+    private val m1 = DiningTable(id = "m1", number = "M1", areaId = "barra", areaName = "Barra", positionX = 0.1f, positionY = 0.2f, openOrders = listOf(cuenta("c1")))
+    private val sinLugar = DiningTable(id = "m3", number = "M3", areaId = "barra", areaName = "Barra")
+    private val enSalon = DiningTable(id = "m10", number = "M10", areaId = "salon", areaName = "Salón", positionX = 0.5f, positionY = 0.5f)
+    private val deJuan = DiningTable(id = "b1", number = "Barra 1", isTabSlot = true, openOrders = listOf(cuenta("c2", nombre = "Juan")))
+    private val lugarLibre = DiningTable(id = "b2", number = "Barra 2", isTabSlot = true)
+
+    private fun pantalla(
+        modo: TableViewMode,
+        area: String? = null,
+        mesas: List<DiningTable> = listOf(m1, sinLugar, enSalon, deJuan, lugarLibre),
+        onArea: (String?) -> Unit = {},
+        onMesa: (DiningTable) -> Unit = {},
+    ) = nodos {
+        TablesScreenContent(
+            uiState = TablesUiState(isLoading = false, tables = mesas, selectedAreaId = area),
+            viewMode = modo,
+            onNavigateBack = {},
+            onViewModeChange = {},
+            onAreaFilterChange = onArea,
+            onRetry = {},
+            onTableClick = onMesa,
+            esperaDe = { if (it.hasOpenCheck) EsperaDeMesa(83, NivelDeEspera.NARANJA) else null },
+        )
+    }
+
+    @Test
+    fun D4_el_plano_ensena_las_mesas_de_su_area_y_abajo_las_que_el_dueno_no_ha_acomodado() {
+        val plano = pantalla(TableViewMode.CANVAS)
+
+        assertThat(plano.textos()).containsAtLeast("Barra", "Salón", "Sin mesa", "M1", "Sin acomodar", "M3")
+        assertThat(plano.textos()).containsNoneOf("Todas", "M10", "Barra 1", "Barra 2")
+        assertThat(plano.queSeTocan().single { it.elegido() && it.dice("Barra") }).isNotNull()
+    }
+
+    @Test
+    fun D4_tocar_un_area_o_una_mesa_avisa_cual() {
+        var area: String? = null
+        var mesa: DiningTable? = null
+        val plano = pantalla(TableViewMode.CANVAS, onArea = { area = it }, onMesa = { mesa = it })
+
+        plano.queSeTocan().single { it.dice("Salón") }.tocar()
+        plano.queSeTocan().single { it.dice("M1") }.tocar()
+
+        assertThat(area).isEqualTo("salon")
+        assertThat(mesa).isEqualTo(m1)
+    }
+
+    @Test
+    fun D4_las_cuentas_sin_mesa_salen_por_su_nombre_y_los_lugares_libres_de_la_barra_no_salen() {
+        var mesa: DiningTable? = null
+        val sinMesa = pantalla(TableViewMode.CANVAS, area = SIN_MESA, onMesa = { mesa = it })
+
+        assertThat(sinMesa.textos()).containsAtLeast("Abrir cuenta", "Juan", "Barra 1 · Luis")
+        assertThat(sinMesa.textos()).containsNoneOf("M1", "Barra 2")
+        sinMesa.queSeTocan().single { it.dice("Abrir cuenta") }.tocar()
+        assertThat(mesa).isEqualTo(lugarLibre)
+    }
+
+    @Test
+    fun D4_sin_cuentas_sin_mesa_se_dice() {
+        assertThat(pantalla(TableViewMode.LIST, area = SIN_MESA, mesas = listOf(m1, lugarLibre)).textos()).contains("No hay cuentas sin mesa")
+    }
+
+    @Test
+    fun D4_la_lista_pone_primero_las_que_tienen_gente_y_cada_area_con_su_titulo() {
+        val lista = pantalla(TableViewMode.LIST, mesas = listOf(sinLugar, m1, enSalon))
+
+        assertThat(lista.queSeTocan().single { it.elegido() && it.dice("Todas") }).isNotNull()
+        assertThat(lista.textos().filter { it in listOf("Mesa M1", "M3", "M10") }).containsExactly("Mesa M1", "M3", "M10").inOrder()
+        assertThat(lista.textos()).containsAtLeast("Luis", " · 4 personas · 1 h 23", "$124.00")
+    }
+
+    @Test
+    fun D4_con_una_sola_area_no_hay_pestanas() {
+        val plano = pantalla(TableViewMode.CANVAS, mesas = listOf(m1))
+
+        assertThat(plano.textos()).doesNotContain("Barra")
+        assertThat(plano.textos()).contains("M1")
+    }
+
+    private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =
+        nodos(enVentana = true) {
+            TableSheet(
+                table = mesa,
+                isMySession = false,
+                onDismiss = {},
+                onOpenTable = onAbrir,
+                onAgregar = if (agregar) ({}) else null,
+                avisoAjena = aviso,
+                textoDeCobrar = cobrar,
+            )
+        }
+
+    @Test
+    fun D4_en_una_mesa_libre_un_toque_en_las_personas_la_abre() {
+        var personas = 0
+        val libre = ventana(enSalon, onAbrir = { personas = it })
+
+        assertThat(libre.textos()).containsAtLeast("Mesa M10", "Salón · Libre", "¿Cuántas personas?", "1", "20")
+        libre.queSeTocan().single { it.seLlama("4 personas") }.tocar()
+        assertThat(personas).isEqualTo(4)
+    }
+
+    @Test
+    fun D4_con_una_cuenta_la_ventana_dice_lo_que_se_debe_y_ofrece_cobrar_agregar_y_verla() {
+        val conCuenta = ventana(m1, cobrar = "Cobrar $124.00")
+
+        assertThat(conCuenta.textos()).containsAtLeast("Mesa M1", "Barra · 4 personas · Atiende Luis", "Total", "$124.00")
+        assertThat(conCuenta.queSeTocan().flatMap { listOf(it).textos() }).containsExactly("Cobrar $124.00", "Agregar productos", "Ver cuenta").inOrder()
+    }
+
+    @Test
+    fun D4_la_cuenta_de_otro_mesero_se_ve_dice_por_que_y_no_ofrece_agregar() {
+        val ajena = ventana(m1, aviso = "Cuenta de Luis. Sólo puedes verla.", agregar = false)
+
+        assertThat(ajena.textos()).contains("Cuenta de Luis. Sólo puedes verla.")
+        assertThat(ajena.queSeTocan().flatMap { listOf(it).textos() }).containsExactly("Ver cuenta")
+    }
+
+    @Test
+    fun D4_una_mesa_reservada_dice_como_se_abre_en_vez_de_un_boton_apagado() {
+        val reservada = ventana(enSalon.copy(status = "RESERVED"))
+
+        assertThat(reservada.textos()).containsAtLeast("Salón · Reservada", "Mesa reservada — se abre desde el check-in de la reservación.")
+        assertThat(reservada.queSeTocan().flatMap { listOf(it).textos() }).isEmpty()
+    }
+
+    @Test
+    fun D4_con_dos_cuentas_cada_una_es_un_renglon() {
+        val dos = ventana(m1.copy(openOrders = listOf(cuenta("c1", "119.00", "Ana"), cuenta("c3", "50.00", "Beto"))))
+
+        assertThat(dos.textos()).containsAtLeast("Barra · 2 cuentas · $169.00", "Ana", "$119.00", "Beto", "$50.00", "Toca la cuenta que quieres ver o cobrar.")
+        assertThat(dos.queSeTocan().filter { it.dice("Ana") || it.dice("Beto") }).hasSize(2)
+    }
+}

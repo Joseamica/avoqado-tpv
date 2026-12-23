@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +36,7 @@ class PlanoGuardadoTest {
         ),
         decoracion = listOf(FloorElement(id = "e1", type = "WALL", positionX = 0f, positionY = 0.5f, endX = 1f, endY = 0.5f)),
         mesasPorMesero = true,
+        colores = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60),
     )
 
     @Test

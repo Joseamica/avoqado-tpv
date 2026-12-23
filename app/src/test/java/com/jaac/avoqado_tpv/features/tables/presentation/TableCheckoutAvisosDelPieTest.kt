@@ -171,6 +171,13 @@ class TableCheckoutAvisosDelPieTest {
         assertThat(sinInternet?.aviso).isEqualTo(SIN_CUENTA_SIN_RED)
         assertThat(sinInternet?.puedeReintentar).isTrue()
 
+        // N86 con el SERVIDOR colgado (23-dic): ~1 min de «Cargando cuenta…» cuando la franja ya decía «Sin conexión con Avoqado».
+        listOf(TableCheckoutState(servidorContesta = false), TableCheckoutState(isOnline = false)).forEach { leyendo ->
+            assertThat(sinNadaQueCobrar(leyendo)?.aviso).isEqualTo(SIN_CUENTA_SIN_RED)
+            assertThat(subtituloDelCobro(leyendo)).isNull()
+            assertThat(sinNadaQueCobrar(leyendo.copy(pendienteSinSubir = MESA_COBRO_SIN_SINCRONIZAR))?.aviso).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        }
+
         val porRevisar = sinNadaQueCobrar(TableCheckoutState(isLoading = false, isProvisional = true, saldoSinRed = SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR)))
         assertThat(porRevisar?.aviso).isEqualTo(MESA_COBRO_POR_REVISAR)
         assertThat(porRevisar?.puedeReintentar).isFalse()

@@ -221,9 +221,9 @@ internal fun Motivos(
 
 internal const val OTRO_MOTIVO = "Otro"
 
-/** Un aviso centrado con su botón para volver a intentar ([onClick] `null` = reintentar no sirve). */
+/** Un aviso centrado con su botón para volver a intentar ([onClick] `null` = reintentar no sirve); [cargando] = ya se está intentando. */
 @Composable
-internal fun AvisoConReintento(texto: String, boton: String, onClick: (() -> Unit)?, conNube: Boolean = false) {
+internal fun AvisoConReintento(texto: String, boton: String, onClick: (() -> Unit)?, conNube: Boolean = false, cargando: Boolean = false) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space4)) {
         if (conNube) {
             Icon(
@@ -236,9 +236,14 @@ internal fun AvisoConReintento(texto: String, boton: String, onClick: (() -> Uni
         Text(texto, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         onClick?.let {
             Spacer(Modifier.height(Spacing.Space2))
-            TextButton(onClick = it) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(boton, modifier = Modifier.padding(start = Spacing.Space2))
+            // Los dos miden 48 dp: el aviso no brinca al cambiar uno por otro.
+            if (cargando) {
+                CircularProgressIndicator(modifier = Modifier.padding(14.dp).size(20.dp), strokeWidth = 2.dp)
+            } else {
+                TextButton(onClick = it) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(boton, modifier = Modifier.padding(start = Spacing.Space2))
+                }
             }
         }
     }

@@ -163,16 +163,22 @@ class TableOrderScreenStateTest {
     /** hz:9a3fa1e1:D4 (N86 con el servidor colgado, 23-dic): más de 2 min de «Cargando cuenta…» encima de la ronda recién mandada. */
     @Test
     fun D4_mientras_carga_se_sigue_viendo_lo_capturado_o_lo_recien_mandado() {
-        fun cargando(conAlgoDeEstaTerminal: Boolean) = resolveTableOrderBodyState(
+        fun cargando(conAlgoDeEstaTerminal: Boolean, sinConexion: Boolean = false) = resolveTableOrderBodyState(
             isLoadingCheck = true,
             check = null,
             checkLoadFailed = false,
             isProvisional = false,
             hasPendingOrQueuedLines = conAlgoDeEstaTerminal,
+            sinConexion = sinConexion,
         )
 
         assertThat(cargando(conAlgoDeEstaTerminal = true)).isEqualTo(TableOrderBodyState.CONTENT)
         assertThat(cargando(conAlgoDeEstaTerminal = false)).isEqualTo(TableOrderBodyState.LOADING)
+        // Si ya se sabe que no hay conexión se dice desde ya, no tras ~1 min de «Cargando cuenta…».
+        assertThat(cargando(conAlgoDeEstaTerminal = false, sinConexion = true)).isEqualTo(TableOrderBodyState.LOAD_FAILED)
+        assertThat(cuentaSinCargar(sinConexion = true, puedeEditar = true)).startsWith("Sin conexión: esta cuenta se ve cuando vuelva.")
+        assertThat(cuentaSinCargar(sinConexion = true, puedeEditar = false)).doesNotContain("agregues")
+        assertThat(cuentaSinCargar(sinConexion = false, puedeEditar = true)).startsWith("No se pudo cargar la cuenta")
     }
 
     @Test
@@ -352,11 +358,15 @@ class TableOrderScreenStateTest {
 
     @Test
     fun D4_debajo_de_la_mesa_va_lo_que_se_sepa_de_la_cuenta() {
+        // PAX, 23-dic: con el nombre abajo salía «Comida de Luis · 3 personas · Atien…».
+        val mesa = com.jaac.avoqado_tpv.features.tables.data.TableSession.Active(tableId = "1", tableNumber = "M10", areaName = "Terraza", orderId = "o")
+        assertThat(mesa.titulo("Comida de Luis ")).isEqualTo("Mesa M10 · Comida de Luis")
+        assertThat(mesa.titulo(" ")).isEqualTo("Mesa M10 · Terraza")
         val completa = orderWithItems().copy(
             customerName = "Cumpleaños de Ana", covers = 4,
             servedBy = com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary(id = "s", firstName = "María", lastName = "López"),
         )
-        assertThat(subtituloDeLaCuenta(completa, isProvisional = false)).isEqualTo("Cumpleaños de Ana · 4 personas · Atiende María\u00A0L.")
+        assertThat(subtituloDeLaCuenta(completa, isProvisional = false)).isEqualTo("4 personas · Atiende María\u00A0L.")
         assertThat(subtituloDeLaCuenta(orderWithItems().copy(covers = 1), isProvisional = false)).isEqualTo("1 persona")
         assertThat(subtituloDeLaCuenta(null, isProvisional = false)).isNull()
         assertThat(subtituloDeLaCuenta(null, isProvisional = true)).isEqualTo("Abierta sin internet")

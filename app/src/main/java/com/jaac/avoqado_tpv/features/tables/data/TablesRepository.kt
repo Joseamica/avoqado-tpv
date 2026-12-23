@@ -160,14 +160,15 @@ class TablesRepository @Inject constructor(
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
     /**
-     * hz:9a3fa1e1:D4: con el plano guardado ([PlanoGuardado]) y sin SERVIDOR, la misma regla para quien usa la terminal AHORA, no para quien
-     * lo guardó. Lo que el SERVIDOR ya dijo de esta persona en este arranque se queda.
+     * hz:9a3fa1e1:D4: lo que el plano guardado dice de la sucursal mientras el SERVIDOR no contesta: los colores por tiempo y de quién es
+     * cada mesa, visto por quien usa la terminal AHORA, no por quien lo guardó. Lo que el SERVIDOR ya dijo en este arranque se queda.
      */
-    fun propiedadSinServidor(mesasPorMesero: Boolean, staffId: String?) {
+    fun usarElGuardado(plano: PlanoGuardado.Plano, staffId: String?) {
+        _tiempoEnMesa.update { if (it.ajuste == null) it.copy(ajuste = plano.colores) else it }
         if (staffId != null && _ownership.value.staffId == staffId) return
         val permisos = permissionsRepository.ultimaListaGuardada().orEmpty()
         _ownership.value = TableOwnership(
-            enforced = mesasPorMesero,
+            enforced = plano.mesasPorMesero,
             canManageAll = PERMISSION_MANAGE_ALL in permisos,
             staffId = staffId,
             canPayAny = PERMISSION_PAY_ANY in permisos,

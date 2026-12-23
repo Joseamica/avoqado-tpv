@@ -483,7 +483,7 @@ private fun TableCheckoutScreenContent(
         modifier = modifier.imePadding(),
         topBar = {
             AvoqadoTopBar(
-                title = "Cobrar · ${session.label}",
+                title = "Cobrar · ${session.titulo(state.check?.customerName)}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
                 subtitle = subtituloDelCobro(state),
                 onNavigationClick = onNavigateBack,
@@ -505,7 +505,7 @@ private fun TableCheckoutScreenContent(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         when {
-            state.isLoading && check == null && !state.isProvisional -> {
+            state.esperaLaCuenta && check == null && !state.isProvisional -> {
                 AvoqadoFullScreenLoading(message = "Cargando cuenta…", modifier = Modifier.padding(padding))
             }
 
@@ -516,6 +516,7 @@ private fun TableCheckoutScreenContent(
                         boton = "Reintentar",
                         onClick = onRetryLoad.takeIf { sinCobro.puedeReintentar },
                         conNube = state.sinPermisoDeCobrar == null,
+                        cargando = state.isLoading,
                     )
                 }
             }
@@ -1218,7 +1219,7 @@ private fun ProductoRegalado(item: OrderDetailItem) {
  */
 internal fun subtituloDelCobro(state: TableCheckoutState): String? = when {
     // hz:d9cc7052:D2 (N86, 16-dic): mientras carga decía «sin conexión» con internet bueno.
-    state.check == null && state.isLoading && !state.isProvisional -> "Cargando…"
+    state.check == null && state.esperaLaCuenta && !state.isProvisional -> "Cargando…"
     state.check == null && state.efectivoBloqueadoPor != null -> null
     // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
     state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
@@ -1296,7 +1297,7 @@ internal data class AvisosDelPie(
  */
 internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Boolean): AvisosDelPie {
     val avisoDeLaTarjeta = state.avisoDeSaldoPorConfirmar
-    val aviso = avisoDeLaTarjeta ?: state.efectivoBloqueadoPor?.takeIf { !state.isLoading }
+    val aviso = avisoDeLaTarjeta ?: state.efectivoBloqueadoPor?.takeIf { !state.esperaLaCuenta }
         // hz:f0b1dac7:D1: el cierre en $0.00 espera a la red, como en ANDROID.
         ?: state.cierreEnCeroEsperaPor?.takeIf { state.cierraEnCero }
         ?: state.yaNoSeCobra?.takeIf { state.avisoDelCobro == null }
@@ -1330,7 +1331,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
  * razón salía en la tarjeta y en el pie, junto a una división y una propina que no servían y dos botones apagados.
  */
 internal fun sinNadaQueCobrar(state: TableCheckoutState): AvisosDelPie? = avisosDelPie(state, cardSupportsThisSplit = true).takeIf {
-    state.check == null && !state.isLoading && state.efectivoBloqueadoPor != null &&
+    state.check == null && !state.esperaLaCuenta && state.efectivoBloqueadoPor != null &&
         // Mesa abierta aquí sin internet: su saldo se calcula de la cola en un instante.
         !(state.isProvisional && state.saldoSinRed == null) &&
         // Estos dos esperan un «Entendido» en el pie.

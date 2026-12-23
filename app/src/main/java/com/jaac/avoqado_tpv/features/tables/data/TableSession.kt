@@ -74,7 +74,14 @@ class TableSession @Inject constructor() {
          */
         val sinBorradorAlEntrar: Boolean = false,
     ) {
-        val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
+        val label: String get() = titulo(null)
+
+        /**
+         * La mesa con el nombre de la cuenta; sin nombre, con su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las personas y a quién
+         * atiende, y no cabía: «Comida de Luis · 3 personas · Atien…».
+         */
+        fun titulo(nombre: String?): String =
+            etiquetaDeMesa(tableNumber ?: tableId) + ((nombre?.trim()?.ifBlank { null } ?: areaName)?.let { " · $it" } ?: "")
     }
 
     /**

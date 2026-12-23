@@ -108,7 +108,7 @@ class TablesViewModelTest {
         every { connectionStateManager.connectionState } returns red
         ownership.value = TablesRepository.TableOwnership()
         every { repository.ownership } returns ownership
-        every { repository.propiedadSinServidor(any(), any()) } returns Unit
+        every { repository.usarElGuardado(any(), any()) } returns Unit
         coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
         every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
         coEvery { saldoDeMesaSinRed.cuentasSinSubir(any(), any()) } returns emptyList()
@@ -2175,12 +2175,12 @@ class TablesViewModelTest {
         // La que esta terminal abrió después de leer el plano no sale libre, y la que tiene algo sin subir lo dice.
         assertThat(estado.tables.map { it.primaryCheck?.id }).containsExactly("orden-1", "orden-7").inOrder()
         assertThat(estado.tables[1].openChecksTotalDisplay).isEqualTo("Sin subir")
-        verify { repository.propiedadSinServidor(false, "mesero-1") }
+        verify { repository.usarElGuardado(plano!!, "mesero-1") }
     }
 
     @Test
     fun D4_entrar_a_mesas_ensena_el_plano_guardado_mientras_llega_el_del_servidor() = runTest {
-        plano = PlanoGuardado.Plano(venueId, listOf(table(number = "7")), emptyList(), mesasPorMesero = false)
+        plano = PlanoGuardado.Plano(venueId, listOf(table(number = "7")), emptyList(), mesasPorMesero = false, colores = null)
         val viaja = CompletableDeferred<Result<List<DiningTable>>>()
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         coEvery { repository.getTables(venueId) } coAnswers { viaja.await() }

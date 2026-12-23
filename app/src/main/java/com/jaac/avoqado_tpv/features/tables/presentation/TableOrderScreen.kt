@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,12 +25,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AssignmentInd
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventSeat
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -619,7 +616,7 @@ private fun TableOrderScreenContent(
         topBar = {
             Column {
                 AvoqadoTopBar(
-                    title = session.label,
+                    title = session.titulo(check?.customerName),
                     subtitle = subtituloDeLaCuenta(check, session.isProvisional),
                     onNavigationClick = onNavigateBack,
                     actions = {
@@ -652,7 +649,7 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 puedeEditar = puedeEditar,
-                cargando = isLoadingCheck && (check == null || recienEnviadas.isNotEmpty()) && !session.isProvisional,
+                cargando = isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty()) && !session.isProvisional,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -679,6 +676,7 @@ private fun TableOrderScreenContent(
                 checkLoadFailed = checkLoadFailed,
                 isProvisional = session.isProvisional,
                 hasPendingOrQueuedLines = pendingLines.isNotEmpty() || queuedLines.isNotEmpty() || recienEnviadas.isNotEmpty(),
+                sinConexion = !isOnline,
             )
         ) {
             TableOrderBodyState.LOADING -> {
@@ -686,7 +684,15 @@ private fun TableOrderScreenContent(
             }
 
             TableOrderBodyState.LOAD_FAILED -> {
-                TableOrderLoadFailedState(onRetry = onRetryLoad, modifier = Modifier.padding(padding))
+                Box(Modifier.padding(padding).fillMaxSize().padding(horizontal = Spacing.Space4), contentAlignment = Alignment.Center) {
+                    AvisoConReintento(
+                        texto = cuentaSinCargar(sinConexion = !isOnline, puedeEditar = puedeEditar),
+                        boton = "Reintentar",
+                        onClick = onRetryLoad,
+                        conNube = true,
+                        cargando = isLoadingCheck,
+                    )
+                }
             }
 
             TableOrderBodyState.CONTENT -> {
@@ -819,38 +825,13 @@ private fun EmptyOrderState(mandadoSinVer: Boolean) {
 }
 
 /**
- * "No se pudo cargar la cuenta" — la carga INICIAL de [TableOrderViewModel.check]
- * falló (blip de red, timeout, 500) y todavía no hay ningún cheque en
- * memoria. Deliberadamente DISTINTA de [EmptyOrderState]: esta pantalla NUNCA
- * debe verse igual que "la mesa no tiene nada", porque puede haber dinero
- * real esperando (ver KDoc de [resolveTableOrderBodyState] — Mesa M1,
- * $199.00 reales que esta pantalla dejaba de mostrar).
+ * La cuenta no ha llegado y no hay nada de esta terminal que enseñar. Nunca igual que [EmptyOrderState]: puede haber dinero real esperando (Mesa
+ * M1, $199.00 que esta pantalla dejaba de mostrar; ver [resolveTableOrderBodyState]).
  */
-@Composable
-private fun TableOrderLoadFailedState(onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(Spacing.Space6)) {
-            Icon(
-                imageVector = Icons.Default.CloudOff,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(48.dp),
-            )
-            Spacer(Modifier.height(Spacing.Space2))
-            Text(
-                text = "No se pudo cargar la cuenta — puede que ya tenga productos.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(Spacing.Space4))
-            TextButton(onClick = onRetry) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.padding(start = Spacing.Space1))
-                Text("Reintentar")
-            }
-        }
-    }
+internal fun cuentaSinCargar(sinConexion: Boolean, puedeEditar: Boolean): String = when {
+    !sinConexion -> "No se pudo cargar la cuenta — puede que ya tenga productos."
+    puedeEditar -> "Sin conexión: esta cuenta se ve cuando vuelva. Lo que agregues se guarda y sube solo."
+    else -> "Sin conexión: esta cuenta se ve cuando vuelva la conexión."
 }
 
 /** Lo que falta por enviar. Mientras no se manda a cocina, la cantidad se corrige y el producto se quita aquí mismo. */
@@ -959,11 +940,10 @@ private const val OTRO_MESERO = "otro mesero"
 internal fun textoDeMesaAjena(dueno: String?, sePuedeCobrar: Boolean): String =
     "Cuenta de ${dueno ?: OTRO_MESERO}. " + if (sePuedeCobrar) "Puedes cobrarla, no cambiarla." else "Sólo puedes verla."
 
-/** Debajo del nombre de la mesa: el nombre de la cuenta, cuántos son y quién la atiende (lo que haya). */
+/** Debajo de la mesa y el nombre de la cuenta: cuántos son y quién la atiende (lo que haya). */
 internal fun subtituloDeLaCuenta(check: OrderDetail?, isProvisional: Boolean): String? = when {
     isProvisional -> "Abierta sin internet"
     else -> listOfNotNull(
-        check?.customerName?.trim()?.ifBlank { null },
         check?.covers?.takeIf { it > 0 }?.let(::personas),
         check?.servedBy?.let { nombreCorto("${it.firstName} ${it.lastName}") }?.ifBlank { null }?.let { "Atiende $it" },
     ).joinToString(" · ").ifBlank { null }
@@ -1247,6 +1227,7 @@ internal enum class TableOrderBodyState { LOADING, LOAD_FAILED, CONTENT }
  *   tecleó. La pantalla de "no se pudo cargar" es el último recurso — solo
  *   cuando literalmente no hay nada más que mostrar. Y lo mismo «Cargando cuenta…» (hz:9a3fa1e1:D4, en la N86): con el servidor
  *   colgado tapaba más de dos minutos la ronda recién mandada, una relectura tras otra.
+ * @param sinConexion ya se sabe que el SERVIDOR no contesta: la lectura tarda ~1 min en vencer y no se dice «Cargando cuenta…».
  */
 internal fun resolveTableOrderBodyState(
     isLoadingCheck: Boolean,
@@ -1254,8 +1235,10 @@ internal fun resolveTableOrderBodyState(
     checkLoadFailed: Boolean,
     isProvisional: Boolean,
     hasPendingOrQueuedLines: Boolean,
+    sinConexion: Boolean = false,
 ): TableOrderBodyState = when {
-    isLoadingCheck && check == null && !isProvisional && !hasPendingOrQueuedLines -> TableOrderBodyState.LOADING
+    isLoadingCheck && check == null && !isProvisional && !hasPendingOrQueuedLines ->
+        if (sinConexion) TableOrderBodyState.LOAD_FAILED else TableOrderBodyState.LOADING
     // Solo mientras no hay NINGÚN cheque cargado NI nada local que mostrar —
     // ver KDoc de TableOrderViewModel.checkLoadFailed: un refresh fallido
     // sobre una cuenta YA visible (o sobre un carrito con algo dentro) nunca

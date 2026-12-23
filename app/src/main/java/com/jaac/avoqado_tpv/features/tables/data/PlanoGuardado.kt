@@ -7,6 +7,7 @@ import androidx.core.util.writeText
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -26,7 +27,13 @@ import javax.inject.Singleton
 class PlanoGuardado @Inject constructor(@ApplicationContext private val context: Context) {
 
     /** [mesasPorMesero] = «Sólo el propietario puede modificar sus mesas» ([TablesRepository.TableOwnership.enforced]). */
-    data class Plano(val venueId: String, val mesas: List<DiningTable>, val decoracion: List<FloorElement>, val mesasPorMesero: Boolean)
+    data class Plano(
+        val venueId: String,
+        val mesas: List<DiningTable>,
+        val decoracion: List<FloorElement>,
+        val mesasPorMesero: Boolean,
+        val colores: TableTimeColors?,
+    )
 
     private val gson = Gson()
     private val turno = Mutex()

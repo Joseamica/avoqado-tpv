@@ -292,6 +292,12 @@ data class TableCheckoutState(
     val cardPaymentEnabled: Boolean get() = cardPaymentDisabledReason == null
 
     /**
+     * hz:9a3fa1e1:D4 (N86 con el SERVIDOR colgado, 23-dic): una lectura sin respuesta tarda ~1 min en vencer. Si ya se sabe que no hay
+     * conexión no se dice «Cargando…»: se dice desde ya por qué no se cobra ([efectivoBloqueadoPor]).
+     */
+    val esperaLaCuenta: Boolean get() = isLoading && isOnline && servidorContesta
+
+    /**
      * D90 (PAX, 16-nov): además, sin la cuenta leída la tarjeta espera. En «Cargando cuenta…» se veía habilitada, y con
      * [remaining] = `TableSession.total` (el TOTAL del plano, no lo que falta): un toque ahí podía cobrar de más.
      */
@@ -303,7 +309,7 @@ data class TableCheckoutState(
             !isOnline || !letreroConInternet -> "Necesita conexión"
             pendienteSinSubir != null -> pendienteSinSubir
             cambiosEnCamino > 0 -> CUENTA_SE_ACTUALIZA
-            check == null -> if (isLoading) "Cargando la cuenta…" else "No se pudo cargar la cuenta"
+            check == null -> if (esperaLaCuenta) "Cargando la cuenta…" else "No se pudo cargar la cuenta"
             else -> null
         }
 
@@ -336,10 +342,10 @@ data class TableCheckoutState(
                 is SaldoSinRed.Conocido -> null
             }
             check != null -> pendienteSinSubir ?: CUENTA_SE_ACTUALIZA.takeIf { cambiosEnCamino > 0 }
-            isLoading -> "Cargando la cuenta…"
+            esperaLaCuenta -> "Cargando la cuenta…"
             // Auditoría r2 #1 (hz:9a3fa1e1:D4): con un cobro propio sin subir se dice ESO; si no, se lo vuelven a pedir al cliente.
             pendienteSinSubir != null -> pendienteSinSubir
-            !isOnline -> SIN_CUENTA_SIN_RED
+            !isOnline || !servidorContesta -> SIN_CUENTA_SIN_RED
             else -> "No se pudo cargar la cuenta: toca Reintentar."
         }
 
@@ -641,6 +647,11 @@ class TableCheckoutViewModel @Inject constructor(
             val miLectura = ++lecturasIniciadas
             val cobrosAlSalir = cobrosIniciados
             _state.update { it.copy(isLoading = it.check == null && relecturasSeguidas == 0) }
+            // Sin conexión, la subida y la lectura de abajo tardan en vencer: un cobro propio sin subir se dice desde ya (auditoría r2 #1).
+            if (_state.value.let { it.check == null && it.isLoading && !it.esperaLaCuenta }) {
+                val propio = pendienteDeSubirSeguro(vId, session)
+                _state.update { it.copy(pendienteSinSubir = propio) }
+            }
             if (reproducir) {
                 // Aparte: un cobro cancela la lectura que espera aquí, no la subida que ya va en camino (tiene su propio candado).
                 viewModelScope.launch {

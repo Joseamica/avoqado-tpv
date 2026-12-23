@@ -307,7 +307,13 @@ class TablesViewModel @Inject constructor(
                 _uiState.map { it.tables to it.floorElements }.distinctUntilChanged().collect { (mesas, decoracion) ->
                     // Sin los traslados ni lo que falta por subir: eso sale de la cola cada vez que se pinta.
                     if (mesas.isNotEmpty() || planoPintado > 0L) {
-                        planoGuardado.guardar(PlanoGuardado.Plano(venueId, sinTraslados, decoracion, tablesRepository.ownership.value.enforced))
+                        planoGuardado.guardar(
+                            PlanoGuardado.Plano(
+                                venueId, sinTraslados, decoracion,
+                                mesasPorMesero = tablesRepository.ownership.value.enforced,
+                                colores = tablesRepository.tiempoEnMesa.value.ajuste,
+                            ),
+                        )
                     }
                 }
             }
@@ -410,7 +416,7 @@ class TablesViewModel @Inject constructor(
         val guardado = planoGuardado.leer(venueId) ?: return
         pintando.withLock {
             if (planoPintado > 0L) return // el del SERVIDOR llegó mientras se leía
-            tablesRepository.propiedadSinServidor(guardado.mesasPorMesero, secureStorage.getStaffId())
+            tablesRepository.usarElGuardado(guardado, secureStorage.getStaffId())
             sinTraslados = guardado.mesas
             _uiState.update { it.copy(floorElements = guardado.decoracion) }
         }

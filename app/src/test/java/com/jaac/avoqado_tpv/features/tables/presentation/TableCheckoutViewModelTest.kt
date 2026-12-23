@@ -2526,6 +2526,23 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /** hz:9a3fa1e1:D4 (N86 con el SERVIDOR colgado, 23-dic): la lectura tarda ~1 min en vencer; mientras, nadie le vuelve a cobrar al cliente. */
+    @Test
+    fun D4_sin_conexion_el_cobro_propio_sin_subir_se_dice_antes_de_que_venza_la_lectura() = runTest {
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
+        tableSession.promoteProvisional("local-1", "orden-1", "ORD-1", 2)
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns listOf(
+            filaD86("c1", SyncIntentTypes.PAY_CASH, """{"localOrderId":"local-1","amountCents":2000,"tipCents":0}"""),
+        )
+        coEvery { tableSyncCoordinator.replay(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        letrero.updateState(hasInternet = true, hasServer = false)
+        val viewModel = createViewModel()
+
+        assertThat(viewModel.state.value.isLoading).isTrue()
+        assertThat(sinNadaQueCobrar(viewModel.state.value)?.aviso).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun D86_mesa_del_servidor_sin_cuenta_y_sin_red_no_cobra_con_el_total_del_plano() = runTest {
         // «Ver cuenta» arranca la sesión con el TOTAL del plano (no el saldo): sin red, eso no se cobra.

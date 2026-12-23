@@ -192,6 +192,7 @@ internal fun ReciboDelEfectivo(
 ) {
     AlertDialog(
         onDismissRequest = onListo,
+        modifier = Modifier.sinDobleToque(),
         // Como las hojas: sobre el gris de fábrica de una ventana, el contorno de «Listo» no se ve.
         containerColor = MaterialTheme.colorScheme.surface,
         // Aquí se lee el cambio que hay que entregar: un toque afuera no lo borra.

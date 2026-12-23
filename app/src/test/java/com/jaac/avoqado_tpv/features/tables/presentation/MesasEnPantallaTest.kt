@@ -1,6 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -8,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -407,11 +412,17 @@ class MesasEnPantallaTest {
     private fun cobrar(state: TableCheckoutState, onVolverAMesas: () -> Unit = {}) = nodos { Cobro(state, onVolverAMesas = onVolverAMesas) }
 
     @Composable
-    private fun Cobro(state: TableCheckoutState, alEscribir: (String) -> Unit = {}, onVolverAMesas: () -> Unit = {}) = TableCheckoutScreenContent(
+    private fun Cobro(
+        state: TableCheckoutState,
+        alEscribir: (String) -> Unit = {},
+        onVolverAMesas: () -> Unit = {},
+        onPayCash: () -> Unit = {},
+        onDescuento: () -> Unit = {},
+    ) = TableCheckoutScreenContent(
         session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
         state = state, chargeableAmount = state.remaining, snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {},
         onSelectSplitType = {}, onCustomAmountChanged = alEscribir, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
-        onTipChanged = alEscribir, onPayCash = {}, onPayCard = {}, onVolverAMesas = onVolverAMesas,
+        onTipChanged = alEscribir, onPayCash = onPayCash, onPayCard = {}, onAddDiscountClick = onDescuento, onVolverAMesas = onVolverAMesas,
     )
 
     /** N86, 23-dic, internet lento: ya decía «Descuento quitado» y el renglón viejo todavía dejaba tocar «Quitar». */
@@ -535,6 +546,127 @@ class MesasEnPantallaTest {
         guardando.value = false
         esperar()
         atras()
+        assertThat(cerradas).isEqualTo(1)
+    }
+
+    private fun yaTeniaRato() {
+        laPantallaQueda(alFrente = true)
+        esperar()
+    }
+
+    /** Se toca una pantalla y sale otra. Devuelve el centro de [boton] en la que salió: ahí mismo cayó el primer toque. */
+    private fun alTocarSale(boton: String, enVentana: Boolean = false, pantalla: @Composable () -> Unit): Offset {
+        val lugar = nodos(enVentana) { pantalla() }.queSeTocan().single { it.dice(boton) }.boundsInRoot.center
+        val salio = mutableStateOf(false)
+        nodos { if (salio.value) pantalla() else Box(Modifier.fillMaxSize().sinDobleToque().clickable { salio.value = true }) }
+        yaTeniaRato()
+        tocarConElDedo(lugar)
+        assertThat(salio.value).isTrue()
+        return lugar
+    }
+
+    private val debe90 = TableCheckoutState(isLoading = false, check = OrderDetail(id = "orden-1", total = BigDecimal("90.00")), remaining = BigDecimal("90.00"))
+
+    /** N86, 23-dic: con dos toques en «Cobrar $159.00» de la mesa, el segundo caía en «Efectivo» y la cobraba entera. */
+    @Test
+    fun D4_el_segundo_toque_no_cobra_en_la_pantalla_que_acaba_de_salir() {
+        var cobros = 0
+        var descuentos = 0
+        val descuento = nodos { Cobro(debe90) }.queSeTocan().single { it.dice("Descuento") }.boundsInRoot.center
+        val efectivo = alTocarSale("Efectivo") { Cobro(debe90, onPayCash = { cobros++ }, onDescuento = { descuentos++ }) }
+
+        tocarConElDedo(efectivo)
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(0)
+        // En otro lugar entra desde ya, también dos veces seguidas; y ahí mismo, en cuanto pasa medio segundo.
+        tocarConElDedo(descuento)
+        tocarConElDedo(descuento)
+        assertThat(descuentos).isEqualTo(2)
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** N86, 23-dic: dos toques en «Listo» del recibo cobraban en efectivo la parte que faltaba. */
+    @Test
+    fun D4_al_cerrarse_el_recibo_el_segundo_toque_no_cobra_lo_que_falta() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90, onPayCash = { cobros++ }) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        yaTeniaRato()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1) // sale el recibo…
+
+        laPantallaQueda(alFrente = false)
+        esperar(3)
+        tocarConElDedo(efectivo) // …y se cierra justo antes del segundo toque
+        assertThat(cobros).isEqualTo(1)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(2)
+    }
+
+    @Test
+    fun D4_el_segundo_toque_tampoco_entra_en_el_plano_en_la_cuenta_ni_en_el_recibo() {
+        var mesas = 0
+        val m1 = alTocarSale("M1") {
+            TablesScreenContent(
+                uiState = TablesUiState(isLoading = false, tables = listOf(sinLugar.copy(number = "M1"))), avisaDelPlano = false, viewMode = TableViewMode.LIST,
+                onNavigateBack = {}, onViewModeChange = {}, onAreaFilterChange = {}, onRetry = {}, onTableClick = { mesas++ },
+            )
+        }
+        tocarConElDedo(m1)
+        assertThat(mesas).isEqualTo(0)
+        esperar()
+        tocarConElDedo(m1)
+        assertThat(mesas).isEqualTo(1)
+
+        var cobrar = 0
+        val botonCobrar = alTocarSale("Cobrar $90.00") {
+            TableOrderScreenContent(
+                session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
+                check = debe90.check, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+                pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = false, totalPorCambiar = false,
+                readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
+                onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = { cobrar++ },
+            )
+        }
+        tocarConElDedo(botonCobrar)
+        assertThat(cobrar).isEqualTo(0)
+        esperar()
+        tocarConElDedo(botonCobrar)
+        assertThat(cobrar).isEqualTo(1)
+
+        // Con internet lento, el toque impaciente en «Efectivo» cerraba el recibo sin que nadie lo leyera.
+        var cerrado = 0
+        val listo = alTocarSale("Listo", enVentana = true) {
+            ReciboDelEfectivo(cobro, falta = BigDecimal.ZERO, papel = EstadoDelPapel(), onImprimir = {}, onListo = { cerrado++ })
+        }
+        tocarConElDedo(listo, enVentana = true)
+        assertThat(cerrado).isEqualTo(0)
+        esperar()
+        tocarConElDedo(listo, enVentana = true)
+        assertThat(cerrado).isEqualTo(1)
+    }
+
+    /** N86, 23-dic: dos toques en una mesa ocupada abrían su ventana y la cerraban. */
+    @Test
+    fun D4_el_segundo_toque_no_cierra_la_hoja_que_acaba_de_abrirse() {
+        var cerradas = 0
+        val abierta = mutableStateOf(false)
+        nodos {
+            Box(Modifier.fillMaxSize().sinDobleToque().clickable { abierta.value = true })
+            if (abierta.value) HojaDeMesas(titulo = "Mesa M4", onDismiss = { cerradas++ }) { Text("Total") }
+        }
+        yaTeniaRato()
+        val arriba = Offset(360f, 200f)
+        tocarConElDedo(arriba)
+        tocarConElDedo(arriba, enVentana = true)
+        esperar(2)
+        assertThat(cerradas).isEqualTo(0)
+
+        tocarConElDedo(arriba, enVentana = true)
+        esperar(2)
         assertThat(cerradas).isEqualTo(1)
     }
 

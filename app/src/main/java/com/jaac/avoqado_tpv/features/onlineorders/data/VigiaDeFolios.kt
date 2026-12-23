@@ -62,7 +62,8 @@ import javax.inject.Singleton
  * «Registra tu entrada…», [EstadoDeFolios.sinTurno], [EstadoDeFolios.sinEntrada]). Ruling 69: lo que ESTA caja abrió y cuya comanda no
  * sale aquí (sin impresora o el papel falló) se avisa hasta que salga en otra o la cajera lo descarte ([EstadoDeFolios.comandasSinSalir]).
  * hz:a5bfc2b4:D1: la de un pedido de SALIDA la avisa toda terminal prendida, la haya cobrado quien la haya cobrado: a esa hora nadie está
- * cobrando. Ya, si aquí falló su papel; si no, [ESPERA_DE_SALIDA_MS] después de su hora, también sin red ([avisarSinLista]).
+ * cobrando. Ya, si aquí falló su papel; si no, [ESPERA_DE_SALIDA_MS] después de su hora, también sin red ([avisarSinLista]). La terminal que
+ * despierta tarde espera además [ESPERA_AL_DESPERTAR_MS]: primero saca sus papeles o conecta su WiFi.
  *
  * **hz:a5bfc2b4:D1 · la hora de la salida.** Con la pantalla apagada el sistema duerme este bucle y una vuelta tarda minutos. Mientras
  * algo pagado espere su salida, cada lectura buena deja puesta la alarma de esa hora en la terminal que imprime ([programarAlarma]).
@@ -237,11 +238,18 @@ class VigiaDeFolios internal constructor(
     private val debioSalir = object : LinkedHashMap<String, Long>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_DE_SALIDA
     }
+    /** De ésos, desde cuándo (hora del SERVIDOR) esta terminal ve que falta su papel. */
+    private val faltaDesde = HashMap<String, Long>()
+    /** Desde cuándo (hora del SERVIDOR) no se puede leer la lista; null = la última lectura fue buena. */
+    private var sinListaDesde: Long? = null
     /** De ésos, los que la última lectura buena trajo esperando su hora o por imprimir: con lo que se decide cuando no hay lista. */
     private var porSalir: List<ComandaPorImprimir> = emptyList()
 
-    private fun yaDebioSalir(orderId: String, enElServidor: Long): Boolean =
-        debioSalir[orderId]?.let { enElServidor - it >= ESPERA_DE_SALIDA_MS } == true
+    private fun yaDebioSalir(orderId: String, enElServidor: Long): Boolean {
+        val hora = debioSalir[orderId] ?: return false
+        val desde = faltaDesde[orderId] ?: sinListaDesde ?: return false
+        return enElServidor - hora >= ESPERA_DE_SALIDA_MS && enElServidor - desde >= ESPERA_AL_DESPERTAR_MS
+    }
 
     /**
      * Ruling 69: la comanda de [c] no salió aquí; si ESTA terminal abrió el pedido, se avisa ya (sin esperar la lectura siguiente).
@@ -282,6 +290,9 @@ class VigiaDeFolios internal constructor(
                 debioSalir.putIfAbsent(p.orderId, enElServidor)
             }
         }
+        sinListaDesde = null
+        for (c in lista) if (c.orderId in debioSalir) faltaDesde.putIfAbsent(c.orderId, enElServidor)
+        faltaDesde.keys.retainAll(debioSalir.keys)
         porSalir = esperan + lista.filter { it.orderId in debioSalir }
         for (c in lista) if (yaDebioSalir(c.orderId, enElServidor)) comandasQueNoSalieron.putIfAbsent(c.orderId, c.folio)
         comandasQueNoSalieron.keys.retainAll { id ->
@@ -298,6 +309,7 @@ class VigiaDeFolios internal constructor(
     private fun avisarSinLista() {
         val enElServidor = reloj() + _estado.value.desfaseDelServidorMs
         val tarde = synchronized(candadoDeAvisos) {
+            if (sinListaDesde == null) sinListaDesde = enElServidor
             porSalir.filter { yaDebioSalir(it.orderId, enElServidor) && comandasQueNoSalieron.putIfAbsent(it.orderId, it.folio) == null }
         }
         if (tarde.isNotEmpty()) _estado.update { it.copy(comandasSinSalir = it.comandasSinSalir + tarde) }
@@ -368,7 +380,7 @@ class VigiaDeFolios internal constructor(
         // hz:a5bfc2b4:D1: lo de salida es del negocio y de la sesión que lo leyeron; lo que se abrió aquí se queda, como siempre.
         synchronized(candadoDeAvisos) {
             comandasQueNoSalieron.keys.retainAll(abiertosAqui.keys)
-            debioSalir.clear(); porSalir = emptyList()
+            debioSalir.clear(); faltaDesde.clear(); sinListaDesde = null; porSalir = emptyList()
         }
     }
 
@@ -742,6 +754,11 @@ class VigiaDeFolios internal constructor(
          * 45 s ([MARGEN_MS]) y saca los papeles uno por uno: con menos, la de junto avisaría en falso en cada clase con un grupo grande.
          */
         const val ESPERA_DE_SALIDA_MS = 150_000L
+        /**
+         * hz:a5bfc2b4:D1: y cuánto desde que ESTA terminal ve que falta, o desde que no puede leer la lista: la que despierta tarde no enseña
+         * una franja que se quita sola a los segundos. En una prendida no retrasa nada: a los [ESPERA_DE_SALIDA_MS] ya pasaron.
+         */
+        const val ESPERA_AL_DESPERTAR_MS = 45_000L
         /** hz:a5bfc2b4:D1: cuántos pedidos de salida se recuerdan (los más nuevos). */
         const val MAX_DE_SALIDA = 200
         private const val NUNCA = Long.MAX_VALUE

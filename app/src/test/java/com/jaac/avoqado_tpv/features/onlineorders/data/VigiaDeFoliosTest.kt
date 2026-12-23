@@ -1993,7 +1993,7 @@ class VigiaDeFoliosTest {
                 assertWithMessage("$ms ms").that(vigia.pregunta(ms, Result.success(normal))).isEmpty()
             }
             intentosDePapel(2)
-            assertThat(vigia.pregunta(600_000, sinRed)).isEmpty()
+            for (ms in listOf(600_000L, 645_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
         }
     }
 
@@ -2017,13 +2017,14 @@ class VigiaDeFoliosTest {
     fun entendidoSinRedNoRegresaCuandoElServidorVuelveYLoSueltaTarde() = runTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000)
+            vigia.pregunta(0, sinRed)
             assertThat(vigia.pregunta(150_000, sinRed)).containsExactly("s")
             vigia.descartarComandasSinSalir(vigia.franja())
             assertThat(vigia.pregunta(180_000, sinRed)).isEmpty()
             // El caído era el SERVIDOR: al volver todavía lo trae esperando, y después lo suelta.
             assertThat(vigia.pregunta(210_000, lista(210_000, sueltos = false))).isEmpty()
-            assertThat(vigia.pregunta(220_000, sinRed)).isEmpty()
-            assertThat(vigia.pregunta(240_000)).isEmpty()
+            for (ms in listOf(220_000L, 270_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
+            for (ms in listOf(280_000L, 330_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms)).isEmpty()
         }
     }
 
@@ -2067,7 +2068,7 @@ class VigiaDeFoliosTest {
             for (ms in listOf(90_000L, 150_000L, 400_000L)) {
                 assertWithMessage("$ms ms").that(vigia.pregunta(ms, lista(ms, sacados = listOf("s")))).isEmpty()
             }
-            assertThat(vigia.pregunta(600_000, sinRed)).isEmpty()
+            for (ms in listOf(600_000L, 645_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
         }
     }
 
@@ -2117,6 +2118,44 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** Dormida desde antes de su hora: despierta 15 min después, con el papel todavía sin salir. */
+    private val despierta = 900_000L
+
+    @Test
+    fun laQueDespiertaTardeSacaSuPapelSinEnseñarLaFranja() = runTest {
+        conVigia { vigia ->
+            conPapel(Result.success(Unit))
+            val franjaAlImprimir = mutableListOf<List<String>>()
+            every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+                franjaAlImprimir += vigia.franja()
+                Result.success(Unit)
+            }
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(despierta, sinRed)).isEmpty() // su WiFi todavía no conecta
+            assertThat(vigia.pregunta(despierta + 30_000)).isEmpty()
+            assertThat(franjaAlImprimir).containsExactly(emptyList<String>())
+        }
+    }
+
+    @Test
+    fun laQueDespiertaTardeYNoPuedeSacarloLoDiceALos45Segundos() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            for (ms in listOf(0L, 30_000L, 44_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(despierta + ms)).isEmpty()
+            assertThat(vigia.pregunta(despierta + 45_000)).containsExactly("s")
+        }
+    }
+
+    @Test
+    fun laQueDespiertaTardeSinInternetLoDiceALos45SegundosDeNoPoderLeer() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000, sinRed) // un corte que ya pasó no cuenta
+            vigia.pregunta(-30_000)
+            for (ms in listOf(0L, 30_000L, 44_999L)) assertWithMessage("$ms ms").that(vigia.pregunta(despierta + ms, sinRed)).isEmpty()
+            assertThat(vigia.pregunta(despierta + 45_000, sinRed)).containsExactly("s")
+        }
+    }
+
     @Test
     fun siNoLoVioEsperarCuentaDesdeQueLoVioPorImprimir() = runTest {
         conVigia { vigia ->
@@ -2128,6 +2167,7 @@ class VigiaDeFoliosTest {
     private fun conElRelojCorrido(desfase: Long, conRed: Boolean) = runTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000, desfase = desfase)
+            vigia.pregunta(0, if (conRed) lista(0) else sinRed, desfase)
             assertThat(vigia.pregunta(149_999, if (conRed) lista(149_999) else sinRed, desfase)).isEmpty()
             assertThat(vigia.pregunta(150_000, if (conRed) lista(150_000) else sinRed, desfase)).containsExactly("s")
         }
@@ -2153,7 +2193,7 @@ class VigiaDeFoliosTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000) // la vio antes de que la devolvieran
             for (ms in listOf(-30_000L, 150_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, devuelta(ms))).isEmpty()
-            assertThat(vigia.pregunta(600_000, sinRed)).isEmpty()
+            for (ms in listOf(600_000L, 645_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
         }
     }
 
@@ -2161,17 +2201,18 @@ class VigiaDeFoliosTest {
     fun alCerrarSesionSeOlvidaTodoTambienElEntendido() = runTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000, lista(-60_000, listOf("s", "t")))
+            vigia.pregunta(0, sinRed)
             assertThat(vigia.pregunta(150_000, sinRed)).containsExactly("s", "t")
             vigia.descartarComandasSinSalir(listOf("t"))
             sesion = false
             assertThat(vigia.pregunta(160_000)).isEmpty()
 
             sesion = true
-            assertThat(vigia.pregunta(170_000, sinRed)).isEmpty()
+            for (ms in listOf(170_000L, 215_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
             // Con red se vuelve a contar desde que los ve.
-            assertThat(vigia.pregunta(180_000, lista(180_000, listOf("s", "t")))).isEmpty()
-            assertThat(vigia.pregunta(329_999, lista(329_999, listOf("s", "t")))).isEmpty()
-            assertThat(vigia.pregunta(330_000, lista(330_000, listOf("s", "t")))).containsExactly("s", "t")
+            assertThat(vigia.pregunta(220_000, lista(220_000, listOf("s", "t")))).isEmpty()
+            assertThat(vigia.pregunta(369_999, lista(369_999, listOf("s", "t")))).isEmpty()
+            assertThat(vigia.pregunta(370_000, lista(370_000, listOf("s", "t")))).containsExactly("s", "t")
         }
     }
 
@@ -2183,7 +2224,7 @@ class VigiaDeFoliosTest {
             every { storage.getVenueId() } returns "v2"
             every { storage.getRecuadroPorPagarVisto("v2") } returns false
             coEvery { folios.listar("v2", any(), any()) } coAnswers { cabeceras += true; respuesta() }
-            assertThat(vigia.pregunta(150_000, sinRed)).isEmpty()
+            for (ms in listOf(150_000L, 195_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinRed)).isEmpty()
         }
     }
 
@@ -2192,6 +2233,7 @@ class VigiaDeFoliosTest {
         val tres = listOf("p1", "p2", "p3")
         conVigia { vigia ->
             vigia.pregunta(-60_000, lista(-60_000, tres))
+            vigia.pregunta(0, lista(0, tres))
             vigia.pregunta(150_000, lista(150_000, tres))
             assertThat(avisoDeComandasSinSalir(vigia.estado.value.comandasSinSalir))
                 .isEqualTo("Las comandas de los pedidos Wp1, Wp2 y Wp3 no salieron en esta terminal: avísale a cocina")
@@ -2252,6 +2294,7 @@ class VigiaDeFoliosTest {
     fun siLoApartaOtraQueTampocoPuedeSeEscondeYRegresaSinVolverAContar() = runTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000)
+            vigia.pregunta(0)
             assertThat(vigia.pregunta(150_000)).containsExactly("s")
             assertThat(vigia.pregunta(180_000, lista(180_000, sacados = listOf("s")))).isEmpty()
             assertThat(vigia.pregunta(240_000)).containsExactly("s")
@@ -2277,6 +2320,7 @@ class VigiaDeFoliosTest {
     fun soloRecuerdaLosUltimosDoscientos() = runTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000)
+            vigia.pregunta(0)
             assertThat(vigia.pregunta(150_000)).containsExactly("s")
             vigia.descartarComandasSinSalir(vigia.franja())
             for (otros in listOf("a", "b")) vigia.pregunta(160_000, lista(160_000, (1..100).map { "$otros$it" }, sueltos = false))

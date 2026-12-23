@@ -253,8 +253,8 @@ private fun AvisoDelLector.esDeLaSesionDe(folio: AttemptId) =
  * en `LEIDA`, SIN cerrar, porque la tarjeta sigue adentro esperando al banco ([dejar]). Desde `LEIDA` ya nadie la detiene: con la
  * respuesta corre la segunda generación, si la tarjeta nunca dejó de estar ([terminarElChip]). Lo que pasó queda en memoria como
  * [EvidenciaCapturada], también para un chip que terminó antes de `LEIDA`, hasta que el motor avisa que ya la guardó. Un chip que no
- * contestó al arrancar (`ICC_RESET_ERR`, sin ningún NIP pedido) no cuenta como sesión de chip: el turno regresa a `SONDEANDO` y la misma
- * venta, en su misma espera, pide sacar la tarjeta y, con la ranura vacía, prepara y sondea otra vez.
+ * contesta antes del NIP (`ICC_RESET_ERR` al arrancar, `ICC_CMD_ERR` a media lectura) no cuenta como sesión de chip: el turno regresa a
+ * `SONDEANDO` y la misma venta, en su misma espera, pide sacar la tarjeta y, con la ranura vacía, prepara y sondea otra vez.
  *
  * La tarjeta que ya está en la ranura al reservar es de esta venta sólo si la ranura se vio vacía después de la última que empezó a leer
  * ([vistaVacia]). Si no, es una olvidada: se pide retirarla, y esta venta va sólo por antena.
@@ -1042,7 +1042,7 @@ internal class LectorPax(
             conChip = vacia && prepararOtraVez(t, importeCentavos)
             if (!vacia || (t.soloChip && !conChip)) {
                 if (synchronized(candado) { t.detenido }) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
-                return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(RetCode.ICC_RESET_ERR, it) }
+                return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(h.codigo ?: SIN_CODIGO, it) }
             }
         }
         h.antena = true
@@ -1086,7 +1086,7 @@ internal class LectorPax(
     /**
      * El chip ganó el sondeo. El kernel lee y pide el NIP en el teclado seguro ([OyenteDelGuion]); si la tarjeta pide al banco, la
      * `Leida` se entrega AQUÍ, sin cerrar la ranura, y sigue [terminarElChip]. Toda otra salida cierra antes de entregar. `null` = el chip no
-     * contestó al arrancar y nadie detuvo la venta: sigue en `SONDEANDO`, como si el chip no hubiera ganado.
+     * contestó antes del NIP y nadie detuvo la venta: sigue en `SONDEANDO`, como si el chip no hubiera ganado.
      */
     private fun leerElChip(t: Turno, h: Hoja): ((Cierre) -> ResultadoDeLectura)? {
         fun sale(causa: Causa, r: (Cierre) -> ResultadoDeLectura) = r.also { h.causa = causa }
@@ -1111,7 +1111,8 @@ internal class LectorPax(
         if (nipAgotado) return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it, CausaDelChip.NIP_INCORRECTO) }
         if (detenida) return sale(Causa.DETENIDA, ResultadoDeLectura::Cancelada)
         if (cancelado || k.codigo == RetCode.EMV_USER_CANCEL) return sale(Causa.KERNEL, ResultadoDeLectura::Cancelada)
-        if (k.codigo == RetCode.ICC_RESET_ERR && t.avisos == 0) {
+        // -2 es lo mismo para el kernel si la sacaron que si el chip dejó de contestar. Antes del NIP da igual: se vuelve a pedir.
+        if ((k.codigo == RetCode.ICC_RESET_ERR || k.codigo == RetCode.ICC_CMD_ERR) && t.avisos == 0) {
             // En un solo paso: o la orden de detener gana y este folio se queda como de chip, o ya nadie espera la evidencia de un chip.
             val sigue = synchronized(candado) {
                 pasar(t, setOf(Fase.LEYENDO), Fase.SONDEANDO).also {
@@ -1126,7 +1127,8 @@ internal class LectorPax(
         if (k.codigo != RetCode.EMV_OK || k.resultado != TransResultEnum.RESULT_REQ_ONLINE) {
             val causa = when (k.codigo) {
                 RetCode.EMV_TIME_OUT -> CausaDelChip.NIP_NO_TECLEADO
-                RetCode.ICC_CMD_ERR -> CausaDelChip.TARJETA_RETIRADA
+                RetCode.ICC_CMD_ERR -> // «se retiró» sólo si la ranura se ve vacía; si sigue adentro o no se sabe, no se afirma
+                    CausaDelChip.TARJETA_RETIRADA.takeIf { runCatching { !consultarLaRanura(t) }.getOrDefault(false) }
                 else -> causaPorElNip(t)
             }
             return sale(Causa.KERNEL) { ResultadoDeLectura.Cortada(k.codigo, it, causa) }

@@ -6,11 +6,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1173,7 +1176,11 @@ private fun TableOrderBottomBar(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space3), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (pendingCount > 0) {
                     FilledIconButton(
                         onClick = onAddProducts,
@@ -1197,16 +1204,17 @@ private fun TableOrderBottomBar(
                     if (puedeEditar && !canCheckout && !cargando) {
                         AvoqadoButton(text = "Agregar productos", onClick = onAddProducts, icon = Icons.Default.Add, modifier = Modifier.weight(1f))
                     } else if (puedeEditar) {
-                        AvoqadoSecondaryButton(text = "Agregar", onClick = onAddProducts, icon = Icons.Default.Add, modifier = Modifier.weight(1f))
+                        // Sin peso: primero cabe su palabra completa. Con la letra grande del aparato se partía («Agrega / r»).
+                        AvoqadoSecondaryButton(text = "Agregar", onClick = onAddProducts, icon = Icons.Default.Add, modifier = Modifier.fillMaxHeight())
                     }
                     if (canCheckout) {
                         AvoqadoButton(
                             text = textoDeCobrarLaCuenta(checkTotal ?: BigDecimal.ZERO, faltaPorSubir),
                             onClick = onNavigateToCheckout,
-                            modifier = Modifier.weight(1.4f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     } else if (cargando) {
-                        AvoqadoButton(text = "Cobrar", onClick = {}, loading = true, modifier = Modifier.weight(1.4f))
+                        AvoqadoButton(text = "Cobrar", onClick = {}, loading = true, modifier = Modifier.weight(1f))
                     }
                 }
             }

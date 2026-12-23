@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -235,11 +237,13 @@ private fun UnaCuenta(
         AvoqadoButton(textoDeCobrar, onClick = onCobrar, fullWidth = true)
         Spacer(Modifier.height(Spacing.Space2))
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+    // Del mismo alto aunque uno necesite dos renglones (letra grande).
+    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+        val alto = Modifier.fillMaxHeight()
         onAgregar?.let {
-            Boton("Agregar productos", fuerte = textoDeCobrar == null, onClick = { it(cuenta) }, modifier = Modifier.weight(1.35f))
+            Boton("Agregar productos", fuerte = textoDeCobrar == null, onClick = { it(cuenta) }, modifier = alto.weight(1.35f))
         }
-        Boton("Ver cuenta", fuerte = textoDeCobrar == null && onAgregar == null, onClick = { onVerCuenta(cuenta) }, modifier = Modifier.weight(1f))
+        Boton("Ver cuenta", fuerte = textoDeCobrar == null && onAgregar == null, onClick = { onVerCuenta(cuenta) }, modifier = alto.weight(1f))
     }
 }
 
@@ -333,24 +337,18 @@ internal fun nombreCorto(nombre: String): String {
     return partes.first() + partes.getOrNull(1)?.let { "\u00A0${it.first()}." }.orEmpty()
 }
 
-/** «María G. · 4 personas · 2 h 41» en un renglón: si no cabe, lo único que se corta es el nombre. */
+/** «María G. · 4 personas · 2 h 41». Si no cabe en un renglón (la letra grande del aparato), se parte después de un «·», nunca a media palabra. */
 @Composable
 internal fun QuienYCuanto(quien: String?, cuanto: List<String>, color: Color) {
-    val nombre = quien?.trim()?.ifBlank { null }?.let(::nombreCorto)
-    Row {
-        nombre?.let {
-            Text(it, Modifier.weight(1f, fill = false), color, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (cuanto.isNotEmpty()) {
-            Text(
-                text = (if (nombre == null) "" else " · ") + cuanto.joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = color,
-                softWrap = false,
-                maxLines = 1,
-            )
-        }
-    }
+    val partes = listOfNotNull(quien?.trim()?.ifBlank { null }?.let(::nombreCorto)) + cuanto
+    if (partes.isEmpty()) return
+    Text(
+        text = partes.joinToString("\u00A0· ") { it.replace(' ', '\u00A0') },
+        style = MaterialTheme.typography.bodyMedium,
+        color = color,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** Lo que se debe, a la derecha de su renglón. hz:d9cc7052:D2: con un abono es lo que falta, y lo dice arriba. */

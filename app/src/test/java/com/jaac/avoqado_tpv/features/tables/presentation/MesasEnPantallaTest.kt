@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
@@ -19,6 +21,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
@@ -30,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.math.BigDecimal
 
@@ -100,7 +104,7 @@ class MesasEnPantallaTest {
         var mesa: DiningTable? = null
         val sinMesa = pantalla(TableViewMode.CANVAS, area = SIN_MESA, onMesa = { mesa = it })
 
-        assertThat(sinMesa.textos()).containsAtLeast("Abrir cuenta", "Juan", " · Barra 1", "Luis")
+        assertThat(sinMesa.textos()).containsAtLeast("Abrir cuenta", "Juan", " · Barra 1", "Luis · 4 personas · 1 h 23")
         assertThat(sinMesa.textos()).containsNoneOf("M1", "Barra 2")
         sinMesa.queSeTocan().single { it.dice("Abrir cuenta") }.tocar()
         assertThat(mesa).isEqualTo(lugarLibre)
@@ -166,7 +170,45 @@ class MesasEnPantallaTest {
 
         assertThat(lista.queSeTocan().single { it.elegido() && it.dice("Todas") }).isNotNull()
         assertThat(lista.textos().filter { it in listOf("Mesa M1", "M3", "M10") }).containsExactly("Mesa M1", "M3", "M10").inOrder()
-        assertThat(lista.textos()).containsAtLeast("Luis", " · 4 personas · 1 h 23", "$124.00")
+        assertThat(lista.textos()).containsAtLeast("Luis · 4 personas · 1 h 23", "$124.00")
+    }
+
+    /** N86, 23-dic, con la letra más grande del aparato: el renglón perdía al mesero («. · 3 personas · 10 h 01»). */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D4_con_la_letra_grande_la_lista_dice_quien_atiende() {
+        conLetraGrande()
+
+        pantalla(TableViewMode.LIST, mesas = listOf(m1.copy(openOrders = listOf(cuenta("c1", total = "12540.00").copy(waiterName = "Guadalupe Hernández")))))
+
+        assertThat(textosPintados().map { it.first }.textos()).contains("Guadalupe H. · 4 personas · 1 h 23")
+        assertThat(textosCortados()).isEmpty()
+    }
+
+    /** Ningún precio se leía. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D4_con_la_letra_grande_se_lee_el_precio_de_cada_producto() {
+        conLetraGrande()
+
+        val productos = listOf("Hamburguesa de Pollo", "Tacos de Carne Asada").map { MenuProduct(id = it, name = it, price = BigDecimal("119.00")) }
+        nodos { ProductGrid(productos.map { EntradaDeCatalogo.Suelto(it) }, mapOf("Tacos de Carne Asada" to 2), "", {}, {}, LazyGridState()) }
+
+        assertThat(textosPintados().map { it.first }.textos()).containsAtLeast("$119.00", "2")
+        assertThat(textosCortados()).isEmpty()
+    }
+
+    /** Al encabezado le faltaba la orilla de abajo y el botón decía «Agrega / r». */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D4_con_la_letra_grande_la_cuenta_no_corta_el_encabezado_ni_parte_el_boton() {
+        conLetraGrande()
+
+        cuentaDe(OrderDetail(id = "orden-1", items = listOf(cafe), covers = 4, total = BigDecimal("7540.00"), amountLeft = BigDecimal("7540.00")))
+
+        assertThat(textosPintados().single { it.first.dice("Agregar") }.second.lineCount).isEqualTo(1)
+        assertThat(textosPintados().map { it.first }.textos()).contains("4 personas")
+        assertThat(textosCortados()).isEmpty()
     }
 
     @Test

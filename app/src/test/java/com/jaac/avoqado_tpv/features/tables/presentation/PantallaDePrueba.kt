@@ -17,8 +17,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.CancellationException
 import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDialog
@@ -31,6 +33,9 @@ import java.util.concurrent.TimeUnit
  */
 
 internal const val TAMANO_DE_LA_TERMINAL = "w360dp-h640dp-xhdpi"
+
+/** La letra más grande de los ajustes de la N86. La prueba lleva `@GraphicsMode(NATIVE)`: sin él, cada letra mide 1 pixel y todo cabe. */
+internal fun conLetraGrande() = RuntimeEnvironment.setFontScale(1.3f)
 
 /** Lo que se ve de [contenido]. Con [enVentana], lo que se ve de la ventana que abre. */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -59,6 +64,22 @@ internal fun laPantallaAhora(): List<SemanticsNode> {
     return leer(abiertas.last().get().window.decorView)
 }
 
+/** Cada texto de la última pantalla con cómo quedó pintado, uno por uno: un botón o una tarjeta juntan los suyos en un solo nodo. */
+internal fun textosPintados(): List<Pair<SemanticsNode, TextLayoutResult>> {
+    esperar()
+    val raiz = (vistaDeCompose(abiertas.last().get().window.decorView) as RootForTest).semanticsOwner.unmergedRootSemanticsNode
+    return aplanar(raiz).mapNotNull { nodo ->
+        val medida = mutableListOf<TextLayoutResult>()
+        nodo.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(medida)
+        medida.firstOrNull()?.let { nodo to it }
+    }
+}
+
+/** Los que no se leen completos: no cupieron, o la orilla de lo que los contiene se come un pedazo. */
+internal fun textosCortados(): List<String> = textosPintados()
+    .filter { (nodo, medida) -> medida.multiParagraph.didExceedMaxLines || nodo.boundsInRoot.height < medida.multiParagraph.height.toInt() }
+    .map { (nodo, _) -> nodo }.textos()
+
 /** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. */
 internal fun laVentanaAhora(): List<SemanticsNode> {
     esperar()
@@ -75,10 +96,9 @@ private object SinRueditas : InfiniteAnimationPolicy {
     override suspend fun <R> onInfiniteOperation(block: suspend () -> R): R = throw CancellationException("En las pruebas las rueditas no giran")
 }
 
-private fun leer(raiz: View): List<SemanticsNode> {
-    fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
-    return aplanar((vistaDeCompose(raiz) as RootForTest).semanticsOwner.rootSemanticsNode)
-}
+private fun leer(raiz: View): List<SemanticsNode> = aplanar((vistaDeCompose(raiz) as RootForTest).semanticsOwner.rootSemanticsNode)
+
+private fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
 
 /** Las pruebas de la Mac no cargan recursos: lo que Material le dice a TalkBack en sus ventanas («Cerrar hoja») sale vacío en vez de tronar. */
 internal class ActividadSinRecursos : ComponentActivity() {

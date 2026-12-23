@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -57,7 +56,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -68,7 +66,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.core.domain.variantes.AccionAlElegir
@@ -321,7 +318,7 @@ private fun CategoriasDelMenu(categories: List<MenuCategory>, selectedCategoryId
 }
 
 @Composable
-private fun ProductGrid(
+internal fun ProductGrid(
     entradas: List<EntradaDeCatalogo<MenuProduct>>,
     cartQuantities: Map<String, Int>,
     vacio: String,
@@ -343,10 +340,8 @@ private fun ProductGrid(
         return
     }
 
-    // Todos los botones miden lo mismo: nombre en 2 renglones y el precio, más «3 variantes» si en la lista hay alguna familia. En `sp`, para
-    // que con la letra grande no se corte nada.
-    val renglones = if (entradas.any { it is EntradaDeCatalogo.DeFamilia }) 76.sp else 60.sp
-    val alto = with(LocalDensity.current) { renglones.toDp() } + Spacing.Space4
+    // Todos los botones miden lo mismo: si en la lista hay alguna familia, los demás apartan el renglón de «3 variantes».
+    val sinVariantes = "".takeIf { entradas.any { it is EntradaDeCatalogo.DeFamilia } }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -364,8 +359,8 @@ private fun ProductGrid(
                         name = product.name,
                         priceText = product.priceDisplay,
                         cartQuantity = cartQuantities[product.id] ?: 0,
+                        variantes = sinVariantes,
                         onClick = { onProductTap(product) },
-                        modifier = Modifier.height(alto),
                     )
                 }
                 // El botón de una familia NO agrega nada: abre la hoja de tallas.
@@ -379,7 +374,7 @@ private fun ProductGrid(
                         variantes = TextosVariantes.variantes(familia.variantes.size),
                         onClick = { onFamilyTap(familia) },
                         // «Playera, 3 variantes, desde $199.00»: igual que el botón de familia de Cobrar.
-                        modifier = Modifier.height(alto).semantics {
+                        modifier = Modifier.semantics {
                             contentDescription = TextosVariantes.accesibleFamilia(familia.nombre, familia.variantes.size, precio)
                         },
                     )
@@ -405,14 +400,12 @@ internal fun ProductTile(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space3, vertical = Spacing.Space2)) {
             Text(
                 text = name,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
+                minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -432,7 +425,8 @@ internal fun ProductTile(
                     Box(
                         modifier = Modifier
                             .background(MaterialTheme.colorScheme.primary, CircleShape)
-                            .defaultMinSize(minWidth = 24.dp, minHeight = 24.dp)
+                            // Lo que mide el renglón del precio: el botón no crece al agregar el primero.
+                            .defaultMinSize(minWidth = 24.dp, minHeight = 20.dp)
                             .padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {

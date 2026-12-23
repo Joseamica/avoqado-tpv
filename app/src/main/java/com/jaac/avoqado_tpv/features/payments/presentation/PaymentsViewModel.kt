@@ -110,6 +110,14 @@ class PaymentsViewModel @Inject constructor(
     private val _showPrintDialog = MutableStateFlow(false)
     val showPrintDialog: StateFlow<Boolean> = _showPrintDialog.asStateFlow()
 
+    /** hz:7a1c7b0b:D1: hay una impresión en curso; otro toque no manda otra. */
+    private val _imprimiendo = MutableStateFlow(false)
+    val imprimiendo: StateFlow<Boolean> = _imprimiendo.asStateFlow()
+
+    /** hz:7a1c7b0b:D1: por qué no salió el ticket, con las palabras que lee la CAJERA; null = nada que avisar. */
+    private val _avisoDeImpresion = MutableStateFlow<String?>(null)
+    val avisoDeImpresion: StateFlow<String?> = _avisoDeImpresion.asStateFlow()
+
     // ══════════════════════════════════════════════════════════════════════
     // PAYMENT DETAIL STATE (for bottom sheet)
     // ══════════════════════════════════════════════════════════════════════
@@ -442,13 +450,19 @@ class PaymentsViewModel @Inject constructor(
      * When disabled, clears selection and hides dialog.
      */
     fun togglePrintMode(enabled: Boolean) {
+        if (_imprimiendo.value) return // A media impresión no se pierde la selección ni el aviso.
         Timber.d("🖨️ [PaymentsViewModel] Print mode: $enabled")
+        cambiarModoDeImprimir(enabled)
+    }
+
+    private fun cambiarModoDeImprimir(enabled: Boolean) {
         _isPrintMode.value = enabled
 
         // Clear selection when disabling print mode
         if (!enabled) {
             _selectedPaymentsForPrint.value = emptySet()
             _showPrintDialog.value = false
+            _avisoDeImpresion.value = null
         }
     }
 
@@ -495,20 +509,34 @@ class PaymentsViewModel @Inject constructor(
      * Dismiss print dialog
      */
     fun dismissPrintDialog() {
+        if (_imprimiendo.value) return
         _showPrintDialog.value = false
+        _avisoDeImpresion.value = null
     }
 
     /**
      * Print selected payments
      *
+     * hz:7a1c7b0b:D1: al primer ticket que no sale se detiene y lo dice; lo que falta sigue seleccionado para reintentar.
+     *
      * @param printMode INDIVIDUAL (one receipt per payment) or SUMMARY (all in one)
      */
     fun printSelectedPayments(printMode: PaymentPrintMode) {
+        if (_imprimiendo.value) return
+        _imprimiendo.value = true
+        _avisoDeImpresion.value = null
         viewModelScope.launch {
+            var salieron = 0
+            var porImprimir = 0
+            fun avisar(causa: String?) {
+                val parcial = if (salieron > 0) " Van $salieron de $porImprimir tickets; lo que falta sigue seleccionado." else ""
+                _avisoDeImpresion.value = (causa ?: "No se pudo imprimir. Intenta de nuevo.") + parcial
+            }
             try {
                 val currentState = _state.value
                 if (currentState !is PaymentsState.Success && currentState !is PaymentsState.LoadingMore) {
                     Timber.w("⚠️ [PaymentsViewModel] Cannot print - payments not loaded")
+                    avisar(null)
                     return@launch
                 }
 
@@ -525,12 +553,14 @@ class PaymentsViewModel @Inject constructor(
 
                 if (selectedPayments.isEmpty()) {
                     Timber.w("⚠️ [PaymentsViewModel] No payments found for selected IDs")
+                    avisar(null)
                     return@launch
                 }
 
                 Timber.i("🖨️ [PaymentsViewModel] Printing ${selectedPayments.size} payments (mode: $printMode)")
 
                 val venueName = secureStorage.getVenueName()
+                porImprimir = selectedPayments.size
 
                 when (printMode) {
                     PaymentPrintMode.INDIVIDUAL -> {
@@ -555,7 +585,11 @@ class PaymentsViewModel @Inject constructor(
                             ) }
                             if (result.isFailure) {
                                 Timber.e("❌ [PaymentsViewModel] Failed to print payment: ${payment.id}")
+                                avisar(result.exceptionOrNull()?.message)
+                                return@launch
                             }
+                            salieron++
+                            _selectedPaymentsForPrint.value -= payment.id
                         }
                     }
 
@@ -569,17 +603,23 @@ class PaymentsViewModel @Inject constructor(
                         ) }
                         if (result.isFailure) {
                             Timber.e("❌ [PaymentsViewModel] Failed to print payments summary")
+                            avisar(result.exceptionOrNull()?.message)
+                            return@launch
                         }
                     }
                 }
 
                 // Close dialog and exit print mode
-                _showPrintDialog.value = false
-                togglePrintMode(false)
+                cambiarModoDeImprimir(false)
 
                 Timber.i("✅ [PaymentsViewModel] Print completed")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "❌ [PaymentsViewModel] Unexpected error during printing")
+                avisar(null)
+            } finally {
+                _imprimiendo.value = false
             }
         }
     }

@@ -37,6 +37,10 @@ class AngelPaySdkGateway() {
         // confirmation visible before falling back to our own success screen.
         const val APPROVED_RESULT_DISPLAY_MILLIS = 3000L
         const val ERROR_RESULT_DISPLAY_MILLIS = 5000L
+
+        /** hz:7a1c7b0b:D1: lo que se espera a que la impresora quede libre (30 s): un resumen de 20 pagos tarda segundos. */
+        const val CONSULTAS_DE_IMPRESORA = 300
+        const val PAUSA_ENTRE_CONSULTAS_MS = 100L
     }
 
     // Sólo impresión: no comparte estado con el cobro ni modifica el SDK financiero.
@@ -134,6 +138,47 @@ class AngelPaySdkGateway() {
                 if (!callbackOwnsPrinter) receiptPrintMutex.unlock(owner)
             }
         }
+
+    /**
+     * hz:7a1c7b0b:D1: la copia de «Pagos». Sale por [AngelPaySDK.printTicket] para conservar sus candados de reimpresión (C219/C220),
+     * pero ése contesta éxito al ENVIAR y, si la impresora sigue con el ticket anterior, tira el nuevo sin decirlo. Es la misma
+     * impresora que aquí: se espera a que esté libre y se revisa antes de mandar y al terminar.
+     *
+     * ponytail: al terminar se lee el ESTADO, no el resultado de ese ticket (el SDK no lo entrega). No ve una falla que ya se quitó
+     * sola, p. ej. la tapa abierta y vuelta a cerrar a media impresión. Si AngelPay entrega el resultado, se usa ése.
+     */
+    suspend fun imprimirCopia(ticket: com.angelpay.angelpaysdk.models.PrintTicketRequest): Result<Unit> =
+        withContext(receiptPrintDispatcher) {
+            if (!receiptPrintMutex.tryLock()) {
+                return@withContext Result.failure(FalloDeImpresora(com.nexgo.oaf.apiv3.SdkResult.Printer_Busy, "La impresora está ocupada"))
+            }
+            try {
+                val printer = receiptPrinterFactory?.invoke() ?: com.nexgo.oaf.apiv3.APIProxy
+                    .getDeviceEngine(checkNotNull(receiptContext) { "Impresora no inicializada" }).printer
+                esperarImpresoraLibre(printer)
+                checkPrinterResult(printer.status)
+                AngelPaySDK.printTicket(ticket).getOrThrow()
+                esperarImpresoraLibre(printer)
+                checkPrinterResult(printer.status)
+                Result.success(Unit)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            } finally {
+                receiptPrintMutex.unlock()
+            }
+        }
+
+    /** Se pregunta con `initPrinter()`: ocupada contesta Busy sin tocar nada; `status` abre y cierra el hardware a media impresión. */
+    private suspend fun esperarImpresoraLibre(printer: com.nexgo.oaf.apiv3.device.printer.Printer) {
+        repeat(CONSULTAS_DE_IMPRESORA) {
+            val code = printer.initPrinter()
+            if (code != com.nexgo.oaf.apiv3.SdkResult.Printer_Busy) return checkPrinterResult(code)
+            kotlinx.coroutines.delay(PAUSA_ENTRE_CONSULTAS_MS)
+        }
+        checkPrinterResult(com.nexgo.oaf.apiv3.SdkResult.Printer_Busy)
+    }
 
     private fun checkPrinterResult(code: Int) {
         if (code == com.nexgo.oaf.apiv3.SdkResult.Success) return
@@ -577,3 +622,13 @@ internal fun avisoDeImpresion(error: Throwable): String = when ((error as? Fallo
     com.nexgo.oaf.apiv3.SdkResult.Printer_TooHot -> textoDeLaImpresora(8)!!
     else -> "No se pudo imprimir. Intenta de nuevo."
 }
+
+/**
+ * hz:7a1c7b0b:D1: lo mismo para la copia de «Pagos», que además puede toparse con los candados de reimpresión de AngelPay (C219
+ * deshabilitada, C220 pide PIN): ahí reintentar no sirve, así que se dice la razón del SDK.
+ */
+internal fun avisoDeLaCopia(error: Throwable): String =
+    (error as? com.angelpay.angelpaysdk.models.AngelPaySdkException)?.callResult
+        ?.takeIf { it.code == "C219" || it.code == "C220" }
+        ?.let { "No salió el ticket. ${it.message}." }
+        ?: avisoDeImpresion(error)

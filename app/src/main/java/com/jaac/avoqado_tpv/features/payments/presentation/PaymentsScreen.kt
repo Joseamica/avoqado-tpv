@@ -80,6 +80,8 @@ fun PaymentsScreen(
     val isPrintMode by viewModel.isPrintMode.collectAsStateWithLifecycle()
     val selectedPaymentsForPrint by viewModel.selectedPaymentsForPrint.collectAsStateWithLifecycle()
     val showPrintDialog by viewModel.showPrintDialog.collectAsStateWithLifecycle()
+    val imprimiendo by viewModel.imprimiendo.collectAsStateWithLifecycle()
+    val avisoDeImpresion by viewModel.avisoDeImpresion.collectAsStateWithLifecycle()
 
     // Payment detail states (for bottom sheet + refund)
     val showPaymentDetailSheet by viewModel.showPaymentDetailSheet.collectAsStateWithLifecycle()
@@ -277,6 +279,8 @@ fun PaymentsScreen(
         if (showPrintDialog) {
             PaymentPrintDialog(
                 selectedCount = selectedPaymentsForPrint.size,
+                imprimiendo = imprimiendo,
+                aviso = avisoDeImpresion,
                 onConfirm = { printMode ->
                     viewModel.printSelectedPayments(printMode)
                 },
@@ -886,6 +890,8 @@ private fun FilterDialog(
 @Composable
 private fun PaymentPrintDialog(
     selectedCount: Int,
+    imprimiendo: Boolean,
+    aviso: String?,
     onConfirm: (PaymentPrintMode) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -896,8 +902,25 @@ private fun PaymentPrintDialog(
         title = { Text("Imprimir pagos") },
         text = {
             Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // hz:7a1c7b0b:D1: arriba de todo, para que se lea sin bajar.
+                if (aviso != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = aviso,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+
                 // Selection count
                 Text(
                     text = "$selectedCount pago${if (selectedCount > 1) "s" else ""} seleccionado${if (selectedCount > 1) "s" else ""}",
@@ -920,6 +943,7 @@ private fun PaymentPrintDialog(
                         .fillMaxWidth()
                         .toggleable(
                             value = selectedMode == PaymentPrintMode.INDIVIDUAL,
+                            enabled = !imprimiendo,
                             onValueChange = { selectedMode = PaymentPrintMode.INDIVIDUAL }
                         )
                         .padding(vertical = 8.dp),
@@ -927,6 +951,7 @@ private fun PaymentPrintDialog(
                 ) {
                     RadioButton(
                         selected = selectedMode == PaymentPrintMode.INDIVIDUAL,
+                        enabled = !imprimiendo,
                         onClick = { selectedMode = PaymentPrintMode.INDIVIDUAL }
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -949,6 +974,7 @@ private fun PaymentPrintDialog(
                         .fillMaxWidth()
                         .toggleable(
                             value = selectedMode == PaymentPrintMode.SUMMARY,
+                            enabled = !imprimiendo,
                             onValueChange = { selectedMode = PaymentPrintMode.SUMMARY }
                         )
                         .padding(vertical = 8.dp),
@@ -956,6 +982,7 @@ private fun PaymentPrintDialog(
                 ) {
                     RadioButton(
                         selected = selectedMode == PaymentPrintMode.SUMMARY,
+                        enabled = !imprimiendo,
                         onClick = { selectedMode = PaymentPrintMode.SUMMARY }
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -991,13 +1018,14 @@ private fun PaymentPrintDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(selectedMode) }
+                onClick = { onConfirm(selectedMode) },
+                enabled = !imprimiendo
             ) {
-                Text("Imprimir")
+                Text(if (imprimiendo) "Imprimiendo…" else "Imprimir")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !imprimiendo) {
                 Text("Cancelar")
             }
         }

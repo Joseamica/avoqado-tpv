@@ -309,15 +309,21 @@ fun TableCheckoutScreen(
     LaunchedEffect(state.notice) {
         state.notice?.let {
             // hz:9a3fa1e1:D4: con el recibo arriba sobra: ahí ya lo dice, y el aviso asomaba por los lados.
-            if (state.cashReceipt == null) snackbarHostState.showSnackbar(it)
-            viewModel.consumeNotice()
+            try {
+                if (state.cashReceipt == null) snackbarHostState.avisar(it)
+            } finally {
+                viewModel.consumeNotice(it)
+            }
         }
     }
     LaunchedEffect(state.error) {
         state.error?.let {
             // Sin la cuenta, el centro de la pantalla ya lo dice y se queda.
-            if (sinNadaQueCobrar(state) == null) snackbarHostState.showSnackbar(it)
-            viewModel.consumeError()
+            try {
+                if (sinNadaQueCobrar(state) == null) snackbarHostState.avisar(it)
+            } finally {
+                viewModel.consumeError(it)
+            }
         }
     }
 

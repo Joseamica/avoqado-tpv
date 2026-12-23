@@ -48,6 +48,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -288,7 +289,7 @@ fun TableOrderScreen(
         notice?.let {
             // También si se sale a media frase: al volver de «Cobrar» salía otra vez «Ronda enviada a cocina» (N86, 23-dic).
             try {
-                snackbarHostState.showSnackbar(it)
+                snackbarHostState.avisar(it)
             } finally {
                 viewModel.consumeNotice(it)
             }
@@ -300,8 +301,11 @@ fun TableOrderScreen(
     val cortesias = compTerminadas
     LaunchedEffect(error, cortesias) {
         error?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.consumeError(it, cortesias)
+            try {
+                snackbarHostState.avisar(it)
+            } finally {
+                viewModel.consumeError(it, cortesias)
+            }
         }
     }
 
@@ -1622,4 +1626,13 @@ private fun TableOrderScreenLoadFailedPreview() {
             onNavigateToCheckout = {},
         )
     }
+}
+
+/** Lo que se alcanza a leer en los 4 segundos de un aviso corto. */
+private const val AVISO_CORTO = 60
+
+/** Un aviso de Mesas. El porqué de un rechazo, en tres renglones, se iba a los 4 segundos (N86, 23-dic): el largo dura 10 y lo quita el que sigue. */
+internal suspend fun SnackbarHostState.avisar(texto: String) {
+    currentSnackbarData?.takeIf { it.visuals.duration == SnackbarDuration.Long }?.dismiss()
+    showSnackbar(texto, duration = if (texto.length > AVISO_CORTO) SnackbarDuration.Long else SnackbarDuration.Short)
 }

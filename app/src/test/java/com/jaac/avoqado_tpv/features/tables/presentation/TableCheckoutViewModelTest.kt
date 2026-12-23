@@ -4733,7 +4733,7 @@ class TableCheckoutViewModelTest {
 
         letrero.updateState(hasInternet = true, hasServer = true)
         assertThat(lecturas).isEqualTo(2)
-        viewModel.consumeError()
+        viewModel.consumeError(viewModel.state.value.error!!)
         testScheduler.advanceTimeBy(RELECTURA_MS + 1)
         assertThat(lecturas).isEqualTo(3)
         assertWithMessage("el aviso no se repite en cada intento").that(viewModel.state.value.error).isNull()

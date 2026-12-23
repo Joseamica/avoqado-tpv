@@ -1977,8 +1977,9 @@ class TableCheckoutViewModel @Inject constructor(
         tableSession.clear()
     }
 
-    fun consumeNotice() {
-        _state.update { it.copy(notice = null) }
+    /** Como en la cuenta: sólo el que se mostró, nunca uno más nuevo. */
+    fun consumeNotice(mostrado: String) {
+        _state.update { if (it.notice == mostrado) it.copy(notice = null) else it }
     }
 
     /** D19: la pantalla ya enseñó el desenlace del cobro en efectivo. */
@@ -1986,8 +1987,8 @@ class TableCheckoutViewModel @Inject constructor(
         _state.update { it.copy(avisoDelCobro = null) }
     }
 
-    fun consumeError() {
-        _state.update { it.copy(errorMessage = null) }
+    fun consumeError(mostrado: String) {
+        _state.update { if (it.errorMessage == mostrado) it.copy(errorMessage = null) else it }
     }
 
     /**

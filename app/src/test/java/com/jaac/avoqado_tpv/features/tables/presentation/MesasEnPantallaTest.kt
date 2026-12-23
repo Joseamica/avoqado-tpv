@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -30,6 +33,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
+import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayAuthBanner
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
@@ -44,6 +49,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -333,6 +341,45 @@ class MesasEnPantallaTest {
             )
         }
         assertThat(abierta.textos().take(4)).containsExactly("Mesa M1", "32 min", "Tu mesa", "Barra\n4 personas · Atiende Luis").inOrder()
+    }
+
+    /** N86, 23-dic: una cuenta sin mesa y sin nombre decía «Barra 1» dos veces, arriba y abajo. */
+    @Test
+    fun D4_la_ventana_de_una_cuenta_sin_mesa_dice_su_lugar_una_sola_vez() {
+        val sinNombre = lugarLibre.copy(openOrders = listOf(cuenta("c3")))
+        assertThat(ventana(sinNombre).textos().filter { "Barra 2" in it }).containsExactly("Barra 2")
+        assertThat(ventana(deJuan).textos()).containsAtLeast("Juan", "Barra 1\n4 personas · Atiende Luis")
+        assertThat(ventana(lugarLibre).textos()).contains("Barra 2")
+    }
+
+    /** N86, 23-dic: el porqué de «no se pudo separar la cuenta», en tres renglones, se iba a los 4 segundos. */
+    @Test
+    fun D4_un_aviso_largo_dura_mas_y_lo_nuevo_quita_lo_anterior() = runTest(UnconfinedTestDispatcher()) {
+        val avisos = SnackbarHostState()
+        val largo = launch { avisos.avisar("Quita los descuentos (o la recompensa) antes de separar la cuenta: su monto se calculó sobre la cuenta completa.") }
+        assertThat(avisos.currentSnackbarData!!.visuals.duration).isEqualTo(SnackbarDuration.Long)
+
+        val corto = launch { avisos.avisar("Ronda enviada a cocina") }
+        assertThat(largo.isCompleted).isTrue()
+        assertThat(avisos.currentSnackbarData!!.visuals.message).isEqualTo("Ronda enviada a cocina")
+        assertThat(avisos.currentSnackbarData!!.visuals.duration).isEqualTo(SnackbarDuration.Short)
+        corto.cancel()
+    }
+
+    /** N86, 23-dic: en «Forma de pago» el aviso iba en amarillo sobre amarillo y decía «selecciona merchant». */
+    @Test
+    fun D4_el_aviso_de_angelpay_se_lee_y_no_habla_en_tecnico() {
+        listOf(
+            AngelPayAuthState.SelectingMerchant(emptyList(), "t") to "AngelPay: elige la cuenta de cobro",
+            AngelPayAuthState.ConfigMismatchBanner(setOf(1), emptySet()) to "AngelPay: una cuenta de cobro no coincide con el panel",
+            AngelPayAuthState.ConfigMismatchBanner(setOf(1), setOf(2)) to "AngelPay: 2 cuentas de cobro no coinciden con el panel",
+        ).forEach { (estado, texto) ->
+            var letra = Color.Unspecified
+            nodos { letra = MaterialTheme.colorScheme.onSurface; AngelPayAuthBanner(estado, activeMerchantName = null) }
+            val (nodo, medida) = textosPintados().single()
+            assertThat(listOf(nodo).textos()).containsExactly(texto)
+            assertThat(medida.layoutInput.style.color).isEqualTo(letra)
+        }
     }
 
     private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false, totalPorCambiar: Boolean = false) = nodos {

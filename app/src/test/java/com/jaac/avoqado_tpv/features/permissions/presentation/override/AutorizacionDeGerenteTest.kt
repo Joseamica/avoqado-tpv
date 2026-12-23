@@ -76,7 +76,7 @@ class AutorizacionDeGerenteTest {
         val r = pide(); advanceUntilIdle()
         val id = auth.prompt.value!!.id
         auth.enviarPin(id, "0000"); advanceUntilIdle()
-        assertThat(auth.prompt.value!!.error).isEqualTo("Código incorrecto")
+        assertThat(auth.prompt.value!!.error).isEqualTo("PIN incorrecto")
         assertThat(auth.prompt.value!!.enviando).isFalse()
         assertThat(r.isCompleted).isFalse()
         auth.enviarPin(id, "1234"); advanceUntilIdle()

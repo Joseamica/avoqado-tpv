@@ -97,7 +97,7 @@ fun TableSheet(
                 Pastilla("Tu mesa", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
             }
         },
-        detalle = table.datosDeLaVentana(status),
+        detalle = table.datosDeLaVentana(status).ifBlank { null },
     ) {
         if (table.isAvailable) {
             CuantasPersonas(abriendo = isOpening, error = openError, onElegir = onOpenTable)
@@ -134,7 +134,7 @@ internal fun DiningTable.nombre(): String =
 private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {
     val cuenta = openChecks.singleOrNull()
     val donde = listOfNotNull(
-        etiquetaDeMesa(number).takeIf { isTabSlot },
+        etiquetaDeMesa(number).takeIf { it != nombre() },
         areaName?.trim()?.ifBlank { null },
         cuenta?.name?.trim()?.ifBlank { null }?.takeIf { !isTabSlot },
         "${openChecks.size} cuentas".takeIf { openChecks.size > 1 },

@@ -456,7 +456,7 @@ class TableOrderScreenStateTest {
         val i = pantalla.indexOf("LaunchedEffect(error, cortesias) {")
         assertThat(i).isAtLeast(0)
         val efecto = pantalla.substring(i, pantalla.indexOf("\n    }", i))
-        val avisar = efecto.indexOf("showSnackbar(")
+        val avisar = efecto.indexOf("snackbarHostState.avisar(it)")
         val vaciar = efecto.indexOf("viewModel.consumeError(it, cortesias)")
         assertThat(avisar).isAtLeast(0)
         assertThat(vaciar).isGreaterThan(avisar)

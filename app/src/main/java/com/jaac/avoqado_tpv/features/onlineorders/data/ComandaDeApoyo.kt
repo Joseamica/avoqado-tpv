@@ -28,8 +28,11 @@ enum class ResultadoDeComanda {
     /** Otra caja ganó el reclamo, no se pudo reclamar (sin red, error) o no hay nada que preparar (D7): aquí no se imprime. */
     OTRA_CAJA,
 
-    /** Aquí no salió: sin impresora, la impresora falló o quien tiene la sesión no puede imprimir (403, hz:a5bfc2b4:D1). */
+    /** Aquí no salió: sin impresora o la impresora falló. */
     NO_SALIO,
+
+    /** El SERVIDOR no le presta la comanda a quien tiene la sesión (403): aquí no sale y nadie la apartó (hz:a5bfc2b4:D1). */
+    SIN_PERMISO,
 
     /**
      * D661 · Ruling 50: esperó tanto la impresora que su reclamo ya iba a vencer: no salió ni un renglón y no se confirma. Sin descanso:
@@ -89,7 +92,7 @@ class ComandaDeApoyo internal constructor(
         val reclamo = folios.reclamarImpresion(venueId, folio.orderId).getOrElse { e ->
             // Un 403 no es «la sacó otra caja»: con esta sesión el papel no sale aquí.
             val sinPermiso = (e as? BackendHttpException)?.statusCode == 403
-            return@withContext if (sinPermiso) ResultadoDeComanda.NO_SALIO else ResultadoDeComanda.OTRA_CAJA
+            return@withContext if (sinPermiso) ResultadoDeComanda.SIN_PERMISO else ResultadoDeComanda.OTRA_CAJA
         }
         if (!reclamo.reclamado) return@withContext ResultadoDeComanda.OTRA_CAJA
         val papel = try {

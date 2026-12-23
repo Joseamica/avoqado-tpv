@@ -224,7 +224,7 @@ class VigiaDeFolios internal constructor(
     }
     /** Ruling 69: de ésos, los que no salieron aquí (orderId → folio). */
     private val comandasQueNoSalieron = LinkedHashMap<String, String>()
-    /** Ruling 108: de ésos, cuándo (reloj) falló aquí el papel con el reclamo de ESTA terminal (sin impresora no hay reclamo). */
+    /** Ruling 108: de ésos, cuándo (reloj) falló aquí el papel con el reclamo de ESTA terminal (sin impresora o permiso no hay reclamo). */
     private val reclamoPropioDesde = HashMap<String, Long>()
 
     /**
@@ -561,6 +561,8 @@ class VigiaDeFolios internal constructor(
                     descansar(c.orderId)
                     noSalioAqui(c, conReclamo = true)
                 }
+                // Nadie la apartó: en cuanto entre quien sí puede imprimir, sale en la siguiente lectura.
+                if (resultado == ResultadoDeComanda.SIN_PERMISO) noSalioAqui(c)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

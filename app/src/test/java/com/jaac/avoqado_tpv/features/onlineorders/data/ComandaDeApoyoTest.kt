@@ -188,7 +188,7 @@ class ComandaDeApoyoTest {
     fun `sin permiso para imprimir no salio aqui y cualquier otro reclamo fallido sigue siendo de otra caja`() = runTest {
         fun http(codigo: Int) = Result.failure<ReclamoDeComanda>(BackendHttpException(statusCode = codigo, message = "HTTP $codigo"))
         val casos = listOf(
-            http(403) to ResultadoDeComanda.NO_SALIO,
+            http(403) to ResultadoDeComanda.SIN_PERMISO,
             http(401) to ResultadoDeComanda.OTRA_CAJA,
             http(404) to ResultadoDeComanda.OTRA_CAJA,
             http(409) to ResultadoDeComanda.OTRA_CAJA,

@@ -1517,6 +1517,51 @@ class VigiaDeFoliosTest {
         verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    /** Nadie apartó la comanda: aquí no descansa (el servicio de la salida no se queda despierto por ella) ni se espera un reclamo. */
+    @Test
+    fun conLaSesionDeQuienNoPuedeImprimirSoloSeAvisa() = runTest {
+        conImpresora()
+        coEvery { folios.reclamarImpresion("v1", "x") } returns sinPermiso
+        var comandas = emptyList<ComandaPorImprimir>()
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        conVigia { vigia ->
+            vigia.abiertoAqui("x", "Wx")
+            comandas = listOf(ComandaPorImprimir("x", "Wx"))
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("x", "Wx"))
+            assertThat(vigia.hayPapelPendiente).isFalse()
+
+            // La sacó otra terminal: el aviso se va con esa lectura, no 90 s después.
+            comandas = emptyList()
+            vigia.sondearYa()
+            assertThat(vigia.estado.value.comandasSinSalir).isEmpty()
+        }
+    }
+
+    @Test
+    fun cuandoEntraQuienSiPuedeImprimirSaleEnLaSiguienteLecturaUnaVez() = runTest {
+        conImpresora()
+        var reclamo = sinPermiso
+        var comandas = emptyList<ComandaPorImprimir>()
+        coEvery { folios.reclamarImpresion("v1", "x") } answers { reclamo }
+        coEvery { folios.confirmarImpresion("v1", "x") } answers { comandas = emptyList(); Result.success(true) }
+        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        conVigia { vigia ->
+            vigia.abiertoAqui("x", "Wx")
+            comandas = listOf(ComandaPorImprimir("x", "Wx"))
+            vigia.sondearYa()
+            verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            reclamo = Result.success(ReclamoDeComanda(true)) // entró la cajera
+            vigia.sondearYa()
+            verify(exactly = 1) { impresora.printKitchenTicket("Wx", any(), any(), any(), any(), any(), any(), any(), any()) }
+
+            advanceTimeBy(61_000)
+            verify(exactly = 1) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+            assertThat(vigia.estado.value.comandasSinSalir).isEmpty()
+        }
+    }
+
     /**
      * Lo que avisa la banda tras adelantar AQUÍ, con «Preparar ya», uno que cobró otra caja: la pantalla, el vigía y la comanda son los de
      * verdad (sólo el SERVIDOR y la impresora son falsos). [conPin]: recepción lo adelanta con el PIN de un gerente, y con su sesión el

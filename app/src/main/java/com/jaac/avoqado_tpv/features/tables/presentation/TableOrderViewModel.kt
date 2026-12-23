@@ -1708,19 +1708,22 @@ internal fun textoDeCuentaAparte(monto: java.math.BigDecimal?): String {
     return "Tu ronda no se perdió: quedó en otra cuenta$importe."
 }
 
-/** Una ronda ya enviada — todas las líneas que comparten el mismo `sentToKitchenAt`. */
+/** Una ronda ya enviada: lo que se mandó en el mismo minuto. */
 data class KitchenRound(val sentAt: String?, val items: List<OrderDetailItem>)
 
 /**
- * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por todas las
+ * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por casi todas las
  * filas de un mismo "Enviar" — ver KDoc de [OrderDetailItem.sentToKitchenAt]),
  * más reciente primero. Un `null` es lo recién guardado, que el SERVIDOR todavía no marca: va por la hora en que se pidió (PAX, 23-dic:
- * salía 1–3 s hasta abajo, como si fuera la más vieja). Nunca se pierde silenciosamente.
+ * salía 1–3 s hasta abajo, como si fuera la más vieja). Sin pantalla de cocina no lo marca nunca, y tres rondas mandadas desde aquí salían
+ * juntas y sin hora. Se juntan por minuto: los productos de una misma ronda se guardan con milisegundos de diferencia.
  */
 fun OrderDetail.roundsSentToKitchen(): List<KitchenRound> = items
-    .groupBy { it.sentToKitchenAt }
-    .map { (sentAt, lines) -> KitchenRound(sentAt, lines) }
-    .sortedByDescending { ronda -> ronda.sentAt ?: ronda.items.maxOf { it.createdAt.orEmpty() } }
+    .groupBy { it.horaDeSuRonda()?.take("2026-12-23T09:20".length) }
+    .map { (_, lines) -> KitchenRound(lines.mapNotNull { it.horaDeSuRonda() }.maxOrNull(), lines) }
+    .sortedByDescending { it.sentAt.orEmpty() }
+
+private fun OrderDetailItem.horaDeSuRonda(): String? = sentToKitchenAt ?: createdAt
 
 /** ¿El fallo es de la red (sin conexión, servidor caído o saturado) y no un rechazo del SERVIDOR? Lo usan la cuenta y el cobro de Mesas. */
 internal fun esFallaDeRedEnMesas(e: Throwable): Boolean = when (e) {

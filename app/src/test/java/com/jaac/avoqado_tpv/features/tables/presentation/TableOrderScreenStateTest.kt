@@ -243,6 +243,22 @@ class TableOrderScreenStateTest {
         assertThat(orden(sinMarcarDeAntes, vieja)).containsExactly("vieja", "antes").inOrder()
     }
 
+    /** PAX, 23-dic: sin pantalla de cocina el SERVIDOR no marca la hora de lo que manda la terminal, y todo salía junto en «Ronda 1», sin hora. */
+    @Test
+    fun D4_sin_pantalla_de_cocina_cada_ronda_sale_aparte_y_con_su_hora() {
+        val rondas = OrderDetail(
+            id = "o",
+            items = listOf(
+                OrderDetailItem(id = "torta", createdAt = "2026-12-23T09:00:25.343Z"),
+                OrderDetailItem(id = "agua", createdAt = "2026-12-23T09:00:25.351Z"),
+                OrderDetailItem(id = "café", createdAt = "2026-12-23T09:31:02.000Z"),
+            ),
+        ).roundsSentToKitchen()
+
+        assertThat(rondas.map { ronda -> ronda.items.map { it.id } }).containsExactly(listOf("café"), listOf("torta", "agua")).inOrder()
+        assertThat(roundLabel(rondas.last().sentAt, 1, java.time.ZoneId.of("America/Mexico_City"))).isEqualTo("Ronda 1 · 03:00")
+    }
+
     // endregion
 
     // region — splitBySeatEnabled: paridad Android 2026-08-06 (Hallazgo #1) —

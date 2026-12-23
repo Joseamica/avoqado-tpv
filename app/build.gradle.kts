@@ -815,6 +815,7 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")  // Repositorio real contra un servidor de mentiras (503, socket cortado)
     testImplementation("com.google.truth:truth:1.1.5")  // Assertions
     testImplementation("org.robolectric:robolectric:4.11.1")  // Android testing in JVM
+    testImplementation("androidx.compose.ui:ui-test-junit4")  // Medir pantallas de Compose con Robolectric (el BOM pone la versión)
     testImplementation("org.json:json:20231013")  // org.json real (el de android.jar es un stub que tira "Stub!")
     testImplementation("androidx.test:core:1.5.0")  // ApplicationProvider for testing
     testImplementation("androidx.work:work-testing:2.9.0")  // TestListenableWorkerBuilder (F-9 — PaymentSyncWorkerTest)

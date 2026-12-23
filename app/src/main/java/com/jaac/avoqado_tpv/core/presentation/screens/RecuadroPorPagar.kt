@@ -18,8 +18,11 @@ data class RecuadroPorPagar(
     val subtitulo: String?,
     /** true = el renglón es un aviso (se pinta en naranja). */
     val subtituloEsAviso: Boolean,
-    /** Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: este recuadro usa dos. */
-    val renglonesDelSubtitulo: Int = 2,
+    /**
+     * Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX. hz:16b4e757:D5: con dos cifras en cada
+     * número (o letra grande) tampoco en dos, y la tarjeta puede crecer: hasta cuatro.
+     */
+    val renglonesDelSubtitulo: Int = 4,
 )
 
 /**

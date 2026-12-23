@@ -160,9 +160,10 @@ object PaymentModule {
     @Singleton
     fun provideOrderPaymentRecorder(
         apiService: PaymentApiService,
-        shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate
+        shiftReplayGate: com.jaac.avoqado_tpv.features.shift.data.repository.ShiftReplayGate,
+        libreta: com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
     ): OrderPaymentRecorder {
-        return OrderPaymentRecorder(apiService, shiftReplayGate)
+        return OrderPaymentRecorder(apiService, shiftReplayGate, libreta)
     }
 
     /**

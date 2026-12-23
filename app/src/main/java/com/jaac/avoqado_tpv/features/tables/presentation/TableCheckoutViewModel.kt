@@ -21,6 +21,7 @@ import com.jaac.avoqado_tpv.features.tables.data.DineroPropio
 import com.jaac.avoqado_tpv.features.tables.data.laLecturaNoTraeDineroPropio
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
+import com.jaac.avoqado_tpv.features.tables.data.SaldoVisto
 import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_POR_CONFIRMAR
 import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
@@ -514,7 +515,7 @@ class TableCheckoutViewModel @Inject constructor(
     /** hz:80ad6cb1:D2: el sello ([SaldoDeMesaSinRed.sello]) con que salió la lectura de la cuenta que se ve. */
     private var selloDeLaCuenta = 0L
 
-    /** hz:80ad6cb1:D2 (Codex c-plan-b #2): la lectura que hizo [cuentaCambioAntesDeCobrar] en este toque (sólo dentro de la [fila]). */
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #2): la lectura que hizo [cuentaCambioAntesDeCobrar] en este toque (sólo dentro de la [fila]); `null` = no llegó. */
     private var lecturaAlCobrar: OrderDetail? = null
 
     /** hz:80ad6cb1:D2 (Codex c-r4 #2): el sello que se tomó justo antes de pedir [lecturaAlCobrar]. */
@@ -1084,6 +1085,7 @@ class TableCheckoutViewModel @Inject constructor(
         /** hz:80ad6cb1:D2 (dirección B): la tarjeta no sale sin la lectura ([TARJETA_SIN_CONFIRMAR]); el efectivo sí. */
         tarjeta: Boolean = false,
     ): String? {
+        lecturaAlCobrar = null
         if (session.isProvisional && !_state.value.separada) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
         if (amount.enCentavos() > restanteMostrado.enCentavos()) return cuentaCambio(restanteMostrado)
         if (_state.value.isProvisional) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
@@ -1143,6 +1145,10 @@ class TableCheckoutViewModel @Inject constructor(
             else -> cuentaCambio(saldo)
         }
     }
+
+    /** hz:14c40593:D5: la versión de la lectura de la que parte lo que se cobra: la del toque, la que se ve o la de antes de separarla sin red. */
+    private fun versionVista(): Int? =
+        lecturaAlCobrar?.version ?: _state.value.check?.version ?: (_state.value.saldoSinRed as? SaldoSinRed.Conocido)?.version
 
     /** La lectura del toque ([cuentaCambioAntesDeCobrar]) pasa a ser la cuenta que se ve. */
     private fun pintarLaLecturaDelCobro(detalle: OrderDetail, saldo: BigDecimal, sello: Long) {
@@ -1554,7 +1560,6 @@ class TableCheckoutViewModel @Inject constructor(
         epocaAlTocar: Long,
     ): NoSale? {
         motivoParaNoCobrar(venueId, session, restanteMostrado)?.let { return NoSale(it, enLaPantalla = true) }
-        lecturaAlCobrar = null
         fotoAlCobrar = null
         cuentaCambioAntesDeCobrar(venueId, session, amount, restanteMostrado, epocaAlTocar, tarjeta = true)?.let { return NoSale(it) }
         // hz:80ad6cb1:D2 (dirección A, founder 14-dic; Codex c-plan-b #2, c-r4 #2, c-r5 #1 y #6): UNA regla. Todo el dinero propio de la
@@ -1637,7 +1642,9 @@ class TableCheckoutViewModel @Inject constructor(
             }
         }
         if (termino == null) return RevisionDelLector.SinConfirmar(if (efectivo) CUENTA_SE_ACTUALIZA else TARJETA_SIN_CONFIRMAR)
-        val motivo = noSale?.texto ?: return RevisionDelLector.Sigue
+        val motivo = noSale?.texto ?: return RevisionDelLector.Sigue.also {
+            lecturaAlCobrar?.let { dineroDeTarjeta.anotarCuentaVista(session.orderId, it.version) }
+        }
         return if (motivo == TARJETA_SIN_CONFIRMAR) RevisionDelLector.SinConfirmar(motivo) else regresar(motivo)
     }
 
@@ -1823,7 +1830,7 @@ class TableCheckoutViewModel @Inject constructor(
                 amount = amount,
                 tip = tipAtChargeTime,
                 // D86: lo que esta pantalla creía que debía la cuenta antes del cobro (rastro en el SERVIDOR si no cuadra).
-                saldoEsperado = if (sinSaldoEsperado) null else remainingBeforeThisPayment,
+                saldoEsperado = if (sinSaldoEsperado) null else SaldoVisto(remainingBeforeThisPayment, versionVista()),
             ).fold(
                 onSuccess = { outcome ->
                     // hz:80ad6cb1:D2: la cuenta que se ve todavía no lo trae: sale como «Efectivo por confirmar» hasta que una lectura lo traiga

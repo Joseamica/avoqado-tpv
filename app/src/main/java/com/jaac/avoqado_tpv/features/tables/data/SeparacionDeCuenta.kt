@@ -17,9 +17,10 @@ data class RenglonDeCuenta(val id: String, val nombre: String, val cantidad: Int
 
 /**
  * hz:14c40593:D5: la cuenta tal como está antes de separarla. [sinAjustes] = sin descuentos, cargos ni IVA aparte. [cobrable] = se sabe
- * cuánto debe cada parte: si no, se separa igual, pero las dos esperan a la conexión para cobrarse.
+ * cuánto debe cada parte: si no, se separa igual, pero las dos esperan a la conexión para cobrarse. [version] = la de la lectura del SERVIDOR
+ * de la que salen esos importes.
  */
-data class CuentaParaSeparar(val renglones: List<RenglonDeCuenta>, val sinAjustes: Boolean, val cobrable: Boolean)
+data class CuentaParaSeparar(val renglones: List<RenglonDeCuenta>, val sinAjustes: Boolean, val cobrable: Boolean, val version: Int? = null)
 
 /** La cuenta que se leyó del SERVIDOR, lista para separarse. */
 internal fun OrderDetail.paraSeparar(cobrable: Boolean) = CuentaParaSeparar(
@@ -27,6 +28,7 @@ internal fun OrderDetail.paraSeparar(cobrable: Boolean) = CuentaParaSeparar(
     sinAjustes = orderDiscounts.isEmpty() && serviceCharges.isEmpty() && discountAmount.signum() == 0 && serviceChargeAmount.signum() == 0 &&
         total.compareTo(subtotal) == 0,
     cobrable = cobrable,
+    version = version,
 )
 
 /** De [filas] (la cola, en orden), las que separan la cuenta [original] o deshacen una separación suya y todavía no suben, con sus datos. */
@@ -57,7 +59,8 @@ private fun productosDe(datos: JsonObject): Set<String> =
 
 /**
  * hz:14c40593:D5: lo que la cola sabe de una cuenta que se separó sin red. [centavos] = lo que debía al quedar así (`null` si no se sabe); lo
- * que va detrás de la fila [desde] se le suma o se le cobra. [renglones] = los productos con que se quedó (ninguno: no se sabe).
+ * que va detrás de la fila [desde] se le suma o se le cobra. [renglones] = los productos con que se quedó (ninguno: no se sabe). [version] = la
+ * de la lectura de la que salió ese importe; la cuenta nueva no tiene: el SERVIDOR todavía no la conoce.
  */
 internal class CuentaSeparada(
     val desde: Long,
@@ -65,6 +68,7 @@ internal class CuentaSeparada(
     val sinAjustes: Boolean,
     val esLaOriginal: Boolean,
     val renglones: List<RenglonDeCuenta>,
+    val version: Int? = null,
 )
 
 /**
@@ -96,13 +100,14 @@ internal fun cuentaSeparadaDe(cuenta: String, filas: List<SyncIntentEntity>): Cu
     }
     if (restoCorto) return CuentaSeparada(fila.seq, centavos = null, sinAjustes, esLaOriginal = true, renglones = emptyList())
 
+    val version = runCatching { datos.get("versionLeida").asInt }.getOrNull()
     val resto = datos.centavos("restoCents").takeIf { suyas.all { (_, d) -> d.centavos("importeCents") != null && d.centavos("restoCents") != null } }
     val siguiente = leidas.firstOrNull { (otra, d) -> otra.seq > fila.seq && (nombra(d, cuenta) || nueva != null && nombra(d, nueva)) }
     val deshecha = siguiente?.takeIf { (otra, d) ->
         otra.status == SyncIntentEntity.STATUS_PENDING && deshaceUnaSeparacion(otra, d) && d.texto("sourceLocalOrderId") == nueva
-    } ?: return CuentaSeparada(fila.seq, resto, sinAjustes, esLaOriginal = true, foto.filter { it.id !in seVan })
+    } ?: return CuentaSeparada(fila.seq, resto, sinAjustes, esLaOriginal = true, foto.filter { it.id !in seVan }, version)
     val completa = if (resto != null && importe != null) resto + importe else null
-    return CuentaSeparada(deshecha.first.seq, completa, sinAjustes, esLaOriginal = true, foto)
+    return CuentaSeparada(deshecha.first.seq, completa, sinAjustes, esLaOriginal = true, foto, version)
 }
 
 internal const val SEPARAR_SIN_LEER_LA_COLA = "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."

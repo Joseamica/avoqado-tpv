@@ -48,8 +48,10 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +91,7 @@ internal class MesaDePrueba {
     val dineroDeTarjeta = mockk<DineroDeTarjetaDeLaCuenta>().also {
         coEvery { it.motivo(any(), any()) } returns null
         coEvery { it.fotoDeLaLibreta(any()) } returns emptyMap()
+        every { it.anotarCuentaVista(any(), any()) } just Runs
     }
 
     private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)

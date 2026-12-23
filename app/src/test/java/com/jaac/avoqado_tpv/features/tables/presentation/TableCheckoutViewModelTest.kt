@@ -24,6 +24,7 @@ import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
 import com.jaac.avoqado_tpv.features.tables.data.DineroDeTarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
+import com.jaac.avoqado_tpv.features.tables.data.SaldoVisto
 import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
@@ -38,11 +39,15 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailPayment
+import io.mockk.Runs
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -122,6 +127,7 @@ class TableCheckoutViewModelTest {
         every { syncOutbox.reloj } returns reloj
         coEvery { dineroDeTarjeta.motivo(any(), any()) } returns null
         coEvery { dineroDeTarjeta.fotoDeLaLibreta(any()) } returns emptyMap()
+        every { dineroDeTarjeta.anotarCuentaVista(any(), any()) } just Runs
     }
 
     @After
@@ -2649,7 +2655,7 @@ class TableCheckoutViewModelTest {
 
         viewModel.payCash(BigDecimal("50.00"))
 
-        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), BigDecimal("120.00")) }
+        coVerify(exactly = 1) { repository.payCash(venueId, "orden-1", false, BigDecimal("50.00"), any(), SaldoVisto(BigDecimal("120.00"), version = 1)) }
     }
 
     @Test
@@ -4174,6 +4180,34 @@ class TableCheckoutViewModelTest {
     }
 
     /**
+     * hz:14c40593:D5 (H5): la tarjeta se registra diciendo qué versión de la cuenta se vio, y es la de la relectura de justo antes del lector:
+     * con la de la pantalla, el SERVIDOR creería que la CAJERA no vio lo último. En cada intento, también en «Reintentar».
+     */
+    @Test
+    fun hz14c40593_D5_antes_del_lector_se_anota_la_version_que_se_acaba_de_leer() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        colaD2(emptyList())
+        var cuenta = cuentaD2()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { cuenta }
+        val viewModel = entregada()
+        verify(exactly = 0) { dineroDeTarjeta.anotarCuentaVista(any(), any()) }
+
+        cuenta = Result.success(cuentaD2().getOrThrow().copy(version = 8))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = false)).isEqualTo(RevisionDelLector.Sigue)
+        cuenta = Result.success(cuentaD2().getOrThrow().copy(version = 9))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = true)).isEqualTo(RevisionDelLector.Sigue)
+        verifyOrder {
+            dineroDeTarjeta.anotarCuentaVista("orden-1", 8)
+            dineroDeTarjeta.anotarCuentaVista("orden-1", 9)
+        }
+
+        cuenta = Result.failure(IOException("colgado"))
+        assertThat(viewModel.revisarAntesDelLector(yaSeIntentoCobrar = true)).isEqualTo(RevisionDelLector.SinConfirmar(TARJETA_SIN_CONFIRMAR))
+        verify(exactly = 2) { dineroDeTarjeta.anotarCuentaVista(any(), any()) }
+        viewModel.viewModelScope.cancel()
+    }
+
+    /**
      * El CLIENTE elige propina y, en ese rato, otra caja abona $50: el lector no se abre con $115. «Cobrar mesa» vuelve con lo que falta,
      * su aviso y la propina escrita; el saldo sigue por confirmar (Codex plan-r1 #6) y el siguiente toque sale con $65.
      */
@@ -4661,7 +4695,9 @@ class TableCheckoutViewModelTest {
         viewModel.payCash(BigDecimal("100.00"), restanteDeLaPantalla = BigDecimal("100.00"), recibido = BigDecimal("200"))
 
         coVerify(exactly = 1) {
-            repository.payCash(venueId, "orden-1", false, BigDecimal("100.00"), BigDecimal("10.00"), BigDecimal("100.00"))
+            repository.payCash(
+                venueId, "orden-1", false, BigDecimal("100.00"), BigDecimal("10.00"), SaldoVisto(BigDecimal("100.00"), version = 1),
+            )
         }
         val recibo = viewModel.state.value.cashReceipt!!
         assertThat(recibo.totalAmount).isEqualTo(BigDecimal("110.00"))

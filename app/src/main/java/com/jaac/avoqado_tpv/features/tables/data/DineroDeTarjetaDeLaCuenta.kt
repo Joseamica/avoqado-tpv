@@ -50,6 +50,9 @@ class DineroDeTarjetaDeLaCuenta @Inject constructor(
             else -> TARJETA_REGISTRANDOSE // 'LIBRETA' (o algo que no se conoce: falla cerrado)
         }
 
+    /** hz:14c40593:D5: se va a pasar la tarjeta por [orderId] como la dejó esa [version]: el registro de este cobro la lleva. */
+    fun anotarCuentaVista(orderId: String, version: Int) = libreta.anotarCuentaVista(orderId, version)
+
     /**
      * hz:80ad6cb1:D2 (paso C, Codex c-r5 #1): los intentos de tarjeta de esta cuenta en la libreta, para la foto de «Tarjeta» de Mesas
      * ([laLecturaNoTraeDineroPropio]). No traen la llave con que el SERVIDOR los guarda: sólo pasan si no apartan dinero y no cambiaron

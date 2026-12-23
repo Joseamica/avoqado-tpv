@@ -666,7 +666,7 @@ class SyncOutbox @Inject constructor(
         val payload = gson.fromJson(payloadJson, JsonObject::class.java).apply {
             remove(DESCRIPCION_LOCAL)
             // hz:14c40593:D5: con esto la terminal calcula y enseña las dos cuentas mientras no sube; al SERVIDOR no le toca.
-            if (type == SyncIntentTypes.SPLIT_ORDER) listOf("restoCents", "renglones", "tableId").forEach { remove(it) }
+            if (type == SyncIntentTypes.SPLIT_ORDER) listOf("restoCents", "renglones", "tableId", "versionLeida").forEach { remove(it) }
         }
         val firma = payload.remove(FIRMA_LOCAL)
         return SyncIntentInput(

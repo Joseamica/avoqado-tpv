@@ -82,14 +82,26 @@ internal const val CALMA_DE_LA_COLA_MS = 500L
 sealed interface SaldoSinRed {
     /**
      * [rondas] = lo que esta terminal le mandó (al precio al mandarlo), más lo que debía al separarse; [cobrado] = el efectivo que ya encoló
-     * (sin propina). [separada] = parte de lo que debía al separarse aquí (hz:14c40593:D5), no de lo que esta terminal le mandó.
+     * (sin propina). [separada] = parte de lo que debía al separarse aquí (hz:14c40593:D5), no de lo que esta terminal le mandó. [version] = la de
+     * la lectura del SERVIDOR de la que parte; `null` si no hubo.
      */
-    data class Conocido(val rondas: BigDecimal, val cobrado: BigDecimal, val separada: Boolean = false) : SaldoSinRed {
+    data class Conocido(
+        val rondas: BigDecimal,
+        val cobrado: BigDecimal,
+        val separada: Boolean = false,
+        val version: Int? = null,
+    ) : SaldoSinRed {
         val porPagar: BigDecimal get() = (rondas - cobrado).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     }
 
     data class EnGris(val motivo: String) : SaldoSinRed
 }
+
+/**
+ * hz:14c40593:D5: lo que debía la cuenta para quien la cobra y la [version] de la lectura del SERVIDOR de la que PARTE ese [saldo], aunque encima
+ * lleve cosas de la cola: con ella el SERVIDOR sabe si ya había visto que la cuenta se separó o se juntó. `null` = no hubo lectura.
+ */
+data class SaldoVisto(val saldo: BigDecimal, val version: Int?)
 
 /**
  * D86 (encargo 3af794, como el B2a de ANDROID, `SaldoSinRed.kt`): el saldo de una cuenta que ESTA terminal abrió sin red,
@@ -137,6 +149,7 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
             .setScale(2, RoundingMode.HALF_UP),
         cobrado = BigDecimal.valueOf(cobradoCentavos, 2),
         separada = separada != null,
+        version = separada?.version,
     )
 }
 
@@ -481,7 +494,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         cuentaSeparadaDe(cuenta, filas)?.let { separada ->
             val saldo = saldoDeCuentaProvisional(cuenta, filas, libreta.rondasDe(cuenta)) as? SaldoSinRed.Conocido
             val cobrable = saldo != null && saldo.cobrado.signum() == 0 && sumanJusto(separada.renglones, saldo.rondas)
-            return CuentaParaSeparar(separada.renglones, separada.sinAjustes, cobrable).takeIf { separada.renglones.isNotEmpty() }
+            return CuentaParaSeparar(separada.renglones, separada.sinAjustes, cobrable, separada.version).takeIf { separada.renglones.isNotEmpty() }
         }
         // Lo suyo pudo subir sin avisarle a la sesión: el acuse de otro cambio reproduce toda la cola (codex-cola r2 #4).
         if (leida == null || leida.version < sesion.version || salioAlgoDe(venueId, cuenta, sesion.localOrderId, sello)) return null

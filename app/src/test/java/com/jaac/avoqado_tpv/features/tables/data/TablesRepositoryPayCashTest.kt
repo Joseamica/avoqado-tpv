@@ -216,7 +216,7 @@ class TablesRepositoryPayCashTest {
         coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, capture(payloadSlot), any()) } returns "intent-1"
         coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
 
-        repo.payCash(venueId, "K1", isProvisional = true, amount = BigDecimal("100.00"), saldoEsperado = BigDecimal("128.70"))
+        repo.payCash(venueId, "K1", isProvisional = true, amount = BigDecimal("100.00"), saldoEsperado = SaldoVisto(BigDecimal("128.70"), version = null))
 
         assertThat(payloadSlot.captured.get("localOrderId").asString).isEqualTo("K1")
         assertThat(payloadSlot.captured.get("expectedBalanceBeforeCents").asLong).isEqualTo(12_870)

@@ -13,6 +13,9 @@ import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** hz:14c40593:D5: el campo del contexto guardado con el intento ([PaymentAttemptLedger.anotarCuentaVista]). */
+private const val VERSION_VISTA = "versionVista"
+
 /**
  * La Libreta — the single write-ahead API every payment path calls (spec §4.4).
  *
@@ -41,6 +44,24 @@ class PaymentAttemptLedger(
         settingsRepository: TpvSettingsRepository,
         pila: PilaDePantallasDeAndroid,
     ) : this(dao, settingsRepository, pila as PilaDePantallas)
+
+    /** hz:14c40593:D5: la cuenta que se acaba de releer para pasarle la tarjeta, con su versión. Se la queda el siguiente intento de ESA cuenta. */
+    @Volatile private var cuentaVista: Pair<String, Int>? = null
+
+    /** Justo antes del lector: la versión de [orderId] con que se cobra. Se guarda con el intento, para que también la lleve su reintento. */
+    fun anotarCuentaVista(orderId: String, version: Int) { cuentaVista = orderId to version }
+
+    /** La versión que se vio al cobrar con [attemptId]; `null` si no era de una mesa o no se pudo leer: nunca frena un registro. */
+    suspend fun versionVista(attemptId: String): Int? = try {
+        withContext(Dispatchers.IO) {
+            dao.getById(attemptId)?.let { com.google.gson.JsonParser.parseString(it.paymentContextJson).asJsonObject.get(VERSION_VISTA)?.asInt }
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Timber.w(error, "📒 [Libreta] sin la versión de la cuenta de %s", attemptId)
+        null
+    }
 
     fun observarIntento(attemptId: String, venueId: String) = dao.observeAttempt(attemptId, venueId)
 
@@ -332,6 +353,9 @@ class PaymentAttemptLedger(
                 // aceptado o con su desenlace final ya escrito NO admite ningún intento nuevo (C.5 / H.3).
                 val solicitudRemota = json?.get("terminalPaymentRequestId")?.takeUnless { it.isJsonNull }
                     ?.asString?.takeIf { it.isNotBlank() }
+                // hz:14c40593:D5: sólo la cuenta que se releyó, y una vez; lo que manda la tablet no lo leyó esta terminal.
+                val vista = cuentaVista?.takeIf { (cuenta, _) -> cuenta == order && solicitudRemota == null }?.also { cuentaVista = null }
+                val contexto = if (vista == null) contextJson else json!!.apply { addProperty(VERSION_VISTA, vista.second) }.toString()
                 val belonging = com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging.fromStored(
                     json?.get("shiftMembership")?.takeUnless { it.isJsonNull }?.asString,
                     json?.get("localShiftSessionId")?.takeUnless { it.isJsonNull }?.asString,
@@ -356,7 +380,7 @@ class PaymentAttemptLedger(
                     } else dao.reserveTerminal(
                         attemptId = attemptId, venueId = venueId, processor = processor, kind = kind,
                         amountCents = amountCents, tipCents = tipCents, recordingRoute = recordingRoute,
-                        contextJson = contextJson, orderJsonFragment = fragment, now = now,
+                        contextJson = contexto, orderJsonFragment = fragment, now = now,
                         terminalPaymentRequestId = solicitudRemota, processToken = processToken,
                         shiftMembership = belonging.kind, localShiftSessionId = belonging.localSessionId,
                         cashDrawerSessionId = belonging.cashDrawerSessionId,

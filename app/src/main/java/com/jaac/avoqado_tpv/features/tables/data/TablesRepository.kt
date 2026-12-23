@@ -686,7 +686,7 @@ class TablesRepository @Inject constructor(
          * ANDROID); una cuenta del SERVIDOR sí, y desde hz:14c40593:D5 también la nueva de una separación, aunque no haya subido. El SERVIDOR
          * lo usa sólo como rastro (`COBRO_SIN_RED_CON_DIFERENCIA` si su saldo es otro); nunca cambia ni rechaza el cobro, y uno viejo lo ignora.
          */
-        saldoEsperado: BigDecimal? = null,
+        saldoEsperado: SaldoVisto? = null,
     ): Result<PayCashOutcome> {
         val intentId = UUID.randomUUID().toString()
         val payload = JsonObject().apply {
@@ -694,8 +694,9 @@ class TablesRepository @Inject constructor(
             addProperty("amountCents", amount.toCents())
             addProperty("tipCents", tip.toCents())
             addProperty("method", "CASH")
-            if (saldoEsperado != null && saldoEsperado >= BigDecimal.ZERO) {
-                addProperty("expectedBalanceBeforeCents", saldoEsperado.toCents())
+            if (saldoEsperado != null && saldoEsperado.saldo >= BigDecimal.ZERO) {
+                addProperty("expectedBalanceBeforeCents", saldoEsperado.saldo.toCents())
+                saldoEsperado.version?.let { addProperty("versionVista", it) }
             }
         }
         // D19: si ni siquiera se pudo escribir (la caja cerrada, el permiso, el disco), nada se cobró: se dice con su texto en
@@ -867,6 +868,7 @@ class TablesRepository @Inject constructor(
                 addProperty("restoCents", quedan.sum())
             }
             add("renglones", gson.toJsonTree(cuenta.renglones))
+            cuenta.version?.let { addProperty("versionLeida", it) }
             addProperty("tableId", tableId)
             addProperty(SyncOutbox.DESCRIPCION_LOCAL, "$mesa · " + seVan.joinToString { "${it.cantidad}× ${it.nombre}" })
         }

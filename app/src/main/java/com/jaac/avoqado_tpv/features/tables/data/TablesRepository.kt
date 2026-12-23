@@ -366,7 +366,7 @@ class TablesRepository @Inject constructor(
         val data = response.body()?.data
         if (response.isSuccessful && data != null) {
             // hz:d5513640:D1: lo de una categoría desactivada en el panel no se ofrece, igual que en el menú guardado
-            // ([CatalogoGuardado.disponibles]). Sin el dato, se vende.
+            // ([CatalogoGuardado.disponibles]). Sin categoría, se vende.
             Result.success(data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct() })
         } else {
             Result.failure(

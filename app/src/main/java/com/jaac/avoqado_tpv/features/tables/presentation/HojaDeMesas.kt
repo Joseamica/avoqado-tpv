@@ -78,15 +78,17 @@ import kotlinx.coroutines.launch
  * hz:9a3fa1e1:D4 (22-dic): el cascarón de las hojas de Mesas. Se abre a toda la altura que pida su contenido (a media altura escondía las
  * opciones de abajo) y el botón que confirma se queda fijo: lo que se desliza es la lista ([contenido] con `weight(1f, fill = false)`).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun HojaDeMesas(
     titulo: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     explicacion: String? = null,
-    /** Debajo del título, cuando no basta con un texto: el área, el mesero y el tiempo de la mesa. */
-    detalle: (@Composable () -> Unit)? = null,
+    /** Junto al título: el tiempo de la mesa. Si no cabe, baja completo. */
+    pastillas: (@Composable () -> Unit)? = null,
+    /** Debajo del título: el área, la cuenta y el mesero. */
+    detalle: String? = null,
     /** La acción va en camino: la hoja no se cierra. Si se escondía, su ventana transparente seguía tapando la pantalla sin decir nada. */
     ocupada: Boolean = false,
     boton: (@Composable () -> Unit)? = null,
@@ -105,8 +107,15 @@ internal fun HojaDeMesas(
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
             Row(verticalAlignment = if (detalle == null) Alignment.CenterVertically else Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    detalle?.invoke()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+                        Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        pastillas?.let {
+                            Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) { it() }
+                        }
+                    }
+                    detalle?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 FilledTonalIconButton(
                     // Baja y se cierra, como al deslizarla.

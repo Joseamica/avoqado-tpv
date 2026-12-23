@@ -920,6 +920,7 @@ class TablesViewModel @Inject constructor(
                 // hz:d9cc7052:D2: lo que falta; «Cobrar mesa» lo pinta mientras relee la cuenta.
                 total = order.porCobrar,
                 sinBorradorAlEntrar = sinBorrador,
+                nombre = order.name,
                 meseroId = order.waiterId,
                 mesero = order.waiterName,
             ),
@@ -971,7 +972,7 @@ class TablesViewModel @Inject constructor(
      */
     suspend fun importeAlDia(cuenta: OpenCheckSummary): Boolean {
         val venueId = deviceInfoManager.getVenueId() ?: return false
-        if (_uiState.value.run { isOffline || isLoading } || !servidorContesta.value) return false
+        if (_uiState.value.run { isOffline || isLoading && tables.isNotEmpty() } || !servidorContesta.value) return false
         return try {
             !saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, cuenta.id, cuenta.cuentaAparteDe)
         } catch (e: CancellationException) {

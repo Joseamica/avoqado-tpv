@@ -448,12 +448,13 @@ class TablesRepository @Inject constructor(
      * - 403 (permiso — el usuario debe verlo; el 401 es la sesión y se queda en la cola), cualquier otro
      *   4xx (rechazo de negocio, incluye 400/404/422 permanentes; el 409 de
      *   `version` no: ese lo resuelve [resolverRondaConLaCola]), 500 (podría
-     *   ser un bug real del server),
-     *   o un throwable desconocido (podría ser un bug propio): el intent
+     *   ser un bug real del server): el intent
      *   write-ahead queda RECHAZADO (nada que reproducir) y el error se propaga
      *   TAL CUAL — encolarlo reintentaría para siempre contra algo que no va
-     *   a cambiar solo, o peor, disfrazaría un bug de "guardado offline"; la
-     *   pantalla (Task 7) es quien debe recargar la cuenta y avisar.
+     *   a cambiar solo; la pantalla (Task 7) es quien debe recargar la cuenta y avisar.
+     * - Un throwable desconocido (bug propio): no se sabe si llegó. Decide
+     *   [resolverRondaConLaCola], con la MISMA ronda: devolverla a «Por enviar»
+     *   la mandaba doble (hz:9a3fa1e1:D4).
      *
      * El `OrderDetail` optimista de fallback solo describe la RONDA nueva
      * (no el cheque completo — este repositorio no mantiene un caché local
@@ -501,7 +502,9 @@ class TablesRepository @Inject constructor(
         }
 
         val fallo = onlineResult.exceptionOrNull()
-        if (fallo is BackendHttpException && fallo.errorCode == VERSION_CONFLICT) {
+        // Ni la red ni un «no» del SERVIDOR: puede ser su «sí», que esta versión no supo leer (PAX, 23-dic). Tampoco prueba que no llegó.
+        val noSeEntendio = fallo !is IOException && (fallo as? BackendHttpException)?.let { it.statusCode >= 400 } != true
+        if (noSeEntendio || fallo is BackendHttpException && fallo.errorCode == VERSION_CONFLICT) {
             return resolverRondaConLaCola(venueId, orderId, intentId, itemsWithKey)
         }
 
@@ -542,7 +545,7 @@ class TablesRepository @Inject constructor(
         }
 
     /**
-     * hz:ad478f92:D1: un choque de versión no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
+     * hz:ad478f92:D1: un choque de versión (o una respuesta que no se entendió) no prueba que la ronda no llegó. La pudo entregar la cola mientras el envío directo
      * seguía en camino, u OkHttp al repetir la petición tras perder la respuesta. Antes se quedaba en «Por enviar» y el segundo
      * «Enviar ronda» salía con llaves nuevas: doble en la cuenta. Se le pregunta a la cola, como el efectivo ([payCash], D19): manda
      * la MISMA ronda con sus mismas llaves, así que si ya estaba el SERVIDOR la reconoce, y si no, entra sobre la cuenta vigente.
@@ -598,8 +601,10 @@ class TablesRepository @Inject constructor(
     private fun Response<OrderDetailResponse>.toOrderDetailResult(): Result<OrderDetail> {
         val data = body()?.data
         return if (isSuccessful && data != null) {
-            // hz:9a3fa1e1:D4: el SERVIDOR los manda del más nuevo al más viejo y la ronda salía al revés de como se tecleó.
-            Result.success(data.copy(items = data.items.sortedBy { it.createdAt.orEmpty() }))
+            // hz:9a3fa1e1:D4: el SERVIDOR los manda del más nuevo al más viejo y la ronda salía al revés de como se tecleó. Se acomodan en
+            // su misma lista: la respuesta de «Enviar ronda» no trae todos los campos, y `copy` truena con lo que Gson dejó en null.
+            (data.items as? MutableList)?.sortBy { it.createdAt.orEmpty() }
+            Result.success(data)
         } else {
             val cuerpo = errorBody()?.string()
             Result.failure(

@@ -231,6 +231,18 @@ class TableOrderScreenStateTest {
         assertThat(rounds.first().sentAt).isEqualTo("2026-08-03T11:00:00Z")
     }
 
+    @Test
+    fun D4_la_ronda_recien_guardada_sale_arriba_aunque_el_servidor_no_la_marque_todavia() {
+        fun producto(id: String, pedido: String, enviado: String?) = OrderDetailItem(id = id, createdAt = pedido, sentToKitchenAt = enviado)
+        val vieja = producto("vieja", "2026-12-23T08:47:10.100Z", "2026-12-23T08:47:10.180Z")
+        val recien = producto("recien", "2026-12-23T09:20:07.406Z", null)
+        val sinMarcarDeAntes = producto("antes", "2026-12-23T08:10:00.000Z", null)
+
+        fun orden(vararg items: OrderDetailItem) = OrderDetail(id = "o", items = items.toList()).roundsSentToKitchen().map { it.items.first().id }
+        assertThat(orden(vieja, recien)).containsExactly("recien", "vieja").inOrder()
+        assertThat(orden(sinMarcarDeAntes, vieja)).containsExactly("vieja", "antes").inOrder()
+    }
+
     // endregion
 
     // region — splitBySeatEnabled: paridad Android 2026-08-06 (Hallazgo #1) —

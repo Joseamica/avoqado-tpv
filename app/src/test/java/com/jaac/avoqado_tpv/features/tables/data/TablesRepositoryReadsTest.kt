@@ -97,6 +97,22 @@ class TablesRepositoryReadsTest {
         assertThat(leida.items.map { it.id }).containsExactly("primero", "segundo", "tercero").inOrder()
     }
 
+    /**
+     * PAX, 23-dic: la respuesta de «Enviar ronda» no trae `paidItemIds` ni otros campos, y Gson los deja en null. Acomodar sus productos
+     * tronaba con la ronda ya en cocina: decía «No se pudo enviar la ronda» y la dejaba lista para mandarse otra vez.
+     */
+    @Test
+    fun D4_una_respuesta_sin_todos_los_campos_se_lee_igual() = runTest {
+        val respuesta = """{"success":true,"data":{"id":"o1","version":5,"items":[{"id":"b","createdAt":"2026-12-23T09:20:07.417Z"},{"id":"a","createdAt":"2026-12-23T09:20:07.406Z"}]}}"""
+        coEvery { api.getOrder(venueId, "o1") } returns
+            Response.success(com.google.gson.Gson().fromJson(respuesta, OrderDetailResponse::class.java))
+
+        val leida = repo.getOrder(venueId, "o1").getOrThrow()
+
+        assertThat(leida.items.map { it.id }).containsExactly("a", "b").inOrder()
+        assertThat(leida.version).isEqualTo(5)
+    }
+
     // region — getTables
 
     @Test

@@ -483,7 +483,7 @@ private fun TableCheckoutScreenContent(
         modifier = modifier.imePadding(),
         topBar = {
             AvoqadoTopBar(
-                title = "Cobrar · ${session.titulo(state.check?.customerName)}",
+                title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
                 subtitle = subtituloDelCobro(state),
                 onNavigationClick = onNavigateBack,
@@ -1203,7 +1203,7 @@ internal fun SelectableItemRow(
 
 /** hz:f0b1dac7:D1: un renglón de la cuenta regalada, sólo para verlo antes de cerrar. */
 @Composable
-private fun ProductoRegalado(item: OrderDetailItem) {
+internal fun ProductoRegalado(item: OrderDetailItem) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space3),
         verticalAlignment = Alignment.CenterVertically,
@@ -1215,7 +1215,16 @@ private fun ProductoRegalado(item: OrderDetailItem) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(text = pesos(item.total), style = MaterialTheme.typography.bodyMedium)
+        // Como en «Ver cuenta» y en «Por producto»: con su precio parecía que se iba a cobrar.
+        if (item.isCortesia) {
+            Text(
+                "Cortesía",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.avoqadoColors.statusInfo,
+                modifier = Modifier.padding(horizontal = Spacing.Space2),
+            )
+        }
+        Text(text = pesos(if (item.isCortesia) BigDecimal.ZERO else item.total), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

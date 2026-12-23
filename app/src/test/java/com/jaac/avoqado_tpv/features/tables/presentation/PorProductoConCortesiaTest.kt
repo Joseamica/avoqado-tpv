@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -29,9 +30,12 @@ import java.math.BigDecimal
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28])
 class PorProductoConCortesiaTest {
 
-    private fun nodos(item: OrderDetailItem, precio: BigDecimal = item.total, cortesiaSeElige: Boolean = false): List<SemanticsNode> {
+    private fun nodos(item: OrderDetailItem, precio: BigDecimal = item.total, cortesiaSeElige: Boolean = false) =
+        nodos { SelectableItemRow(item, precio, selected = false, cortesiaSeElige = cortesiaSeElige, onToggle = {}) }
+
+    private fun nodos(contenido: @Composable () -> Unit): List<SemanticsNode> {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { MaterialTheme { SelectableItemRow(item, precio, selected = false, cortesiaSeElige = cortesiaSeElige, onToggle = {}) } }
+        activity.setContent { MaterialTheme { contenido() } }
         shadowOf(Looper.getMainLooper()).idle()
         fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
         return aplanar((vistaDeCompose(activity.window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
@@ -74,6 +78,13 @@ class PorProductoConCortesiaTest {
         val fila = nodos(pan.copy(isCortesia = true), cortesiaSeElige = true)
         assertThat(fila.textos()).containsExactly("1× Pan", "Cortesía", "$0.00")
         assertThat(fila.seTocan()).isEqualTo(1)
+    }
+
+    /** hz:9a3fa1e1:D4 (N86, 23-dic): la cuenta toda de cortesía se cierra en $0.00 y arriba enseñaba el producto a $119.00. */
+    @Test
+    fun D4_al_cerrar_en_cero_lo_regalado_tambien_dice_cortesia() {
+        assertThat(nodos { ProductoRegalado(pan.copy(isCortesia = true)) }.textos()).containsExactly("1× Pan", "Cortesía", "$0.00").inOrder()
+        assertThat(nodos { ProductoRegalado(pan) }.textos()).containsExactly("1× Pan", "$10.00").inOrder() // en cero por un descuento
     }
 
     @Test

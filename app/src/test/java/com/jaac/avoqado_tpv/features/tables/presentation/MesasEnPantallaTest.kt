@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
@@ -9,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
+import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
@@ -205,6 +207,45 @@ class MesasEnPantallaTest {
 
         assertThat(dos.textos()).containsAtLeast("Barra · 2 cuentas · $169.00", "Ana", "$119.00", "Beto", "$50.00", "Toca la cuenta que quieres ver o cobrar.")
         assertThat(dos.queSeTocan().filter { it.dice("Ana") || it.dice("Beto") }).hasSize(2)
+    }
+
+    /** PAX, 23-dic: el tiempo salía a veces flotando a la derecha y a veces abajo. Va siempre junto al nombre de la mesa. */
+    @Test
+    fun D4_la_ventana_dice_el_tiempo_junto_al_nombre_de_la_mesa() {
+        val abierta = nodos(enVentana = true) {
+            TableSheet(
+                table = m1, isMySession = true, onDismiss = {}, onOpenTable = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
+                espera = EsperaDeMesa(32, NivelDeEspera.NORMAL),
+            )
+        }
+        assertThat(abierta.textos().take(4)).containsExactly("Mesa M1", "32 min", "Tu mesa", "Barra\n4 personas · Atiende Luis").inOrder()
+    }
+
+    private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false) = nodos {
+        TableOrderScreenContent(
+            session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1", nombre = "Comida de Luis"),
+            check = check, isLoadingCheck = cargando, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+            pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = porActualizar,
+            readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
+            onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+        )
+    }
+
+    /** Con internet lento, tras una cortesía la cuenta se queda ~3 s con el importe de antes: el botón no lo promete. */
+    @Test
+    fun D4_tras_una_cortesia_el_boton_no_promete_el_importe_de_antes() {
+        val deAntes = deTres.copy(customerName = "Comida de Luis", total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00"))
+
+        assertThat(cuentaDe(deAntes).textos()).contains("Cobrar $100.00")
+        assertThat(cuentaDe(deAntes, cargando = true, porActualizar = true).textos()).doesNotContain("Cobrar $100.00")
+        assertThat(cuentaDe(deAntes, porActualizar = true).textos()).contains("Cobrar") // no se pudo volver a leer: no se queda girando
+    }
+
+    @Test
+    fun D4_el_nombre_de_la_cuenta_se_ve_desde_que_abre() {
+        assertThat(cuentaDe(check = null, cargando = true).textos()).contains("Mesa M10 · Comida de Luis")
+        // Lo que manda es la cuenta: otro aparato le pudo quitar el nombre.
+        assertThat(cuentaDe(deTres).textos()).contains("Mesa M10 · Salón")
     }
 
     @Test

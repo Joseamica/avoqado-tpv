@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,7 +54,6 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
  * La ventana que sale al tocar una mesa. Libre: cuántas personas son, y con ese toque se abre y entra al menú. Con una cuenta: lo que se
  * debe y sus acciones; con varias, cuál. Todo sale del plano: se ve igual sin red.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TableSheet(
     table: DiningTable,
@@ -88,25 +85,16 @@ fun TableSheet(
         titulo = if (table.isTabSlot && table.isAvailable) "Abrir cuenta" else table.nombre(),
         onDismiss = onDismiss,
         modifier = modifier,
-        detalle = {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                verticalArrangement = Arrangement.spacedBy(Spacing.Space1),
-            ) {
-                Text(
-                    text = table.datosDeLaVentana(status),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                espera?.let {
-                    val colores = coloresDeMesa(status, espera.nivel)
-                    Pastilla(espera.texto, fondo = colores.relleno, letra = colores.letra)
-                }
-                if (isMySession) {
-                    Pastilla("Tu mesa", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                }
+        pastillas = {
+            espera?.let {
+                val colores = coloresDeMesa(status, espera.nivel)
+                Pastilla(espera.texto, fondo = colores.relleno, letra = colores.letra)
+            }
+            if (isMySession) {
+                Pastilla("Tu mesa", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
             }
         },
+        detalle = table.datosDeLaVentana(status),
     ) {
         if (table.isAvailable) {
             CuantasPersonas(abriendo = isOpening, error = openError, onElegir = onOpenTable)

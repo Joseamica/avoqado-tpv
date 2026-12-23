@@ -128,6 +128,10 @@ class TableOrderViewModel @Inject constructor(
     private val _isLoadingCheck = MutableStateFlow(false)
     val isLoadingCheck: StateFlow<Boolean> = _isLoadingCheck.asStateFlow()
 
+    /** hz:9a3fa1e1:D4: algo de aquí ya la cambió y la que se ve es la de antes: «Cobrar» no promete su importe hasta releerla. */
+    private val _porActualizar = MutableStateFlow(false)
+    val porActualizar: StateFlow<Boolean> = _porActualizar.asStateFlow()
+
     /**
      * 🔴 Bug real (Mesa M1, `cmsds40wp000cc9ixmm8u71f4`, encontrado en vivo en
      * el PAX del founder): [loadCheck] fallando (blip de red, timeout, un
@@ -524,6 +528,11 @@ class TableOrderViewModel @Inject constructor(
     /** Carga (o recarga) el cheque desde el server. Sesión provisional = nada que cargar todavía. */
     fun loadCheck() = cargar(reproducir = true)
 
+    private fun releerLoCambiado() {
+        _porActualizar.value = true
+        loadCheck()
+    }
+
     private var fueACobrar = false
 
     /** Ver [EnvioDeRondas.cuentaALaVista]. */
@@ -685,6 +694,7 @@ class TableOrderViewModel @Inject constructor(
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
                     pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
                     _check.value = detail
+                    _porActualizar.value = false
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
                     revisarCuentaAparte(vId, session)
@@ -1059,7 +1069,7 @@ class TableOrderViewModel @Inject constructor(
                         // Dónde quedó, no su folio («ORD-0000000000230»), que en la terminal no sale en ningún lado.
                         "Cuenta separada: la nueva está en esta misma mesa"
                     }
-                    if (!outcome.queued) loadCheck()
+                    if (!outcome.queued) releerLoCambiado()
                 },
                 onFailure = { e ->
                     _isSplitting.value = false
@@ -1154,7 +1164,7 @@ class TableOrderViewModel @Inject constructor(
                         } else {
                             "Cortesía aplicada"
                         }
-                        if (!outcome.queued) loadCheck()
+                        if (!outcome.queued) releerLoCambiado()
                     },
                     onFailure = { e ->
                         if (e is CancellationException) throw e
@@ -1417,7 +1427,7 @@ class TableOrderViewModel @Inject constructor(
                     } else {
                         "La cuenta de ${etiquetaDeMesa(origen.mesa.number)} se juntó con ésta"
                     }
-                    if (!outcome.queued) loadCheck()
+                    if (!outcome.queued) releerLoCambiado()
                 },
                 onFailure = { e ->
                     _isMerging.value = false
@@ -1597,7 +1607,7 @@ class TableOrderViewModel @Inject constructor(
                     } else {
                         "Cuenta separada por asiento" + (outcome.createdCount?.let { " — $it ${if (it == 1) "cuenta nueva" else "cuentas nuevas"}" } ?: "")
                     }
-                    if (!outcome.queued) loadCheck()
+                    if (!outcome.queued) releerLoCambiado()
                 },
                 onFailure = { e ->
                     _isSplittingBySeat.value = false
@@ -1660,14 +1670,13 @@ data class KitchenRound(val sentAt: String?, val items: List<OrderDetailItem>)
 /**
  * Agrupa `check.items` por ronda (`sentToKitchenAt`, compartido por todas las
  * filas de un mismo "Enviar" — ver KDoc de [OrderDetailItem.sentToKitchenAt]),
- * más reciente primero. Un `null` (línea sin timestamp — no debería pasar en
- * datos nuevos, pero un server viejo o una migración podría no tenerlo) cae en
- * su propio grupo al final, nunca se pierde silenciosamente.
+ * más reciente primero. Un `null` es lo recién guardado, que el SERVIDOR todavía no marca: va por la hora en que se pidió (PAX, 23-dic:
+ * salía 1–3 s hasta abajo, como si fuera la más vieja). Nunca se pierde silenciosamente.
  */
 fun OrderDetail.roundsSentToKitchen(): List<KitchenRound> = items
     .groupBy { it.sentToKitchenAt }
     .map { (sentAt, lines) -> KitchenRound(sentAt, lines) }
-    .sortedWith(compareByDescending { it.sentAt ?: "" })
+    .sortedByDescending { ronda -> ronda.sentAt ?: ronda.items.maxOf { it.createdAt.orEmpty() } }
 
 /** ¿El fallo es de la red (sin conexión, servidor caído o saturado) y no un rechazo del SERVIDOR? Lo usan la cuenta y el cobro de Mesas. */
 internal fun esFallaDeRedEnMesas(e: Throwable): Boolean = when (e) {

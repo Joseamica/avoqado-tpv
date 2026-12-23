@@ -125,6 +125,7 @@ fun TableOrderScreen(
     val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
     val queuedLines by viewModel.queuedLines.collectAsStateWithLifecycle()
     val recienEnviadas by viewModel.recienEnviadas.collectAsStateWithLifecycle()
+    val porActualizar by viewModel.porActualizar.collectAsStateWithLifecycle()
     val rondaSinSubir by viewModel.rondaSinSubir.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -311,6 +312,7 @@ fun TableOrderScreen(
         pendingLines = pendingLines,
         queuedLines = queuedLines,
         recienEnviadas = recienEnviadas,
+        porActualizar = porActualizar,
         readOnly = readOnly,
         esperaSaberDeQuienEs = esperaSaberDeQuienEs,
         readOnlyForPayment = readOnlyForPayment,
@@ -518,7 +520,7 @@ private fun ProductosSinEnviarDialogPreview() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TableOrderScreenContent(
+internal fun TableOrderScreenContent(
     modifier: Modifier = Modifier,
     session: TableSession.Active,
     zonaDelNegocio: java.time.ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO,
@@ -531,6 +533,8 @@ private fun TableOrderScreenContent(
     queuedLines: List<PendingRoundCart.Line>,
     /** Ver [PendingRoundCart.recienEnviadas]. */
     recienEnviadas: List<PendingRoundCart.Line> = emptyList(),
+    /** Ver [TableOrderViewModel.porActualizar]. */
+    porActualizar: Boolean = false,
     readOnly: Boolean,
     /**
      * 🔴 NO es `readOnly`. Rige SÓLO el botón "Pagar" — ver KDoc de
@@ -619,7 +623,7 @@ private fun TableOrderScreenContent(
         topBar = {
             Column {
                 AvoqadoTopBar(
-                    title = session.titulo(check?.customerName),
+                    title = session.titulo(if (check == null) session.nombre else check.customerName),
                     subtitle = subtituloDeLaCuenta(check, session.isProvisional),
                     onNavigationClick = onNavigateBack,
                     actions = {
@@ -652,7 +656,8 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 puedeEditar = puedeEditar,
-                cargando = esperaElEnvio || isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty()) && !session.isProvisional,
+                cargando = esperaElEnvio ||
+                    isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty() || porActualizar) && !session.isProvisional,
                 canCheckout = canCheckout && !esperaElEnvio,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -660,7 +665,7 @@ private fun TableOrderScreenContent(
                     saldoProvisional = saldoProvisional,
                     porConfirmar = efectivoPorConfirmar,
                 ),
-                faltaPorSubir = (porSincronizar || recienEnviadas.isNotEmpty()) && !session.isProvisional,
+                faltaPorSubir = (porSincronizar || recienEnviadas.isNotEmpty() || porActualizar) && !session.isProvisional,
                 motivoSinPagar = motivoSinPagar,
                 onAddProducts = onAddProducts,
                 onSendRound = onSendRound,

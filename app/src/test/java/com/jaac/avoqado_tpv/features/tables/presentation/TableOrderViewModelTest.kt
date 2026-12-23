@@ -2181,6 +2181,22 @@ class TableOrderViewModelTest {
         assertThat(viewModel.notice.value).isEqualTo("Cortesía aplicada")
     }
 
+    /** hz:9a3fa1e1:D4 (N86, 23-dic): con internet lento, «Cortesía aplicada» salía junto a «Cobrar $119.00» mientras se releía. */
+    @Test
+    fun D4_tras_la_cortesia_la_cuenta_de_antes_no_vale_hasta_releerla() = runTest {
+        coEvery { repository.compOrder(venueId, "orden-1", emptyList(), "Reclamo", "staff-1", null) } returns okComp
+        val viewModel = conCuenta()
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { relectura.await() }
+        assertThat(viewModel.porActualizar.value).isFalse()
+
+        viewModel.compWholeOrder("Reclamo")
+        assertThat(viewModel.porActualizar.value).isTrue()
+
+        relectura.complete(Result.success(OrderDetail(id = "orden-1", total = BigDecimal.ZERO)))
+        assertThat(viewModel.porActualizar.value).isFalse()
+    }
+
     @Test
     fun sin_permiso_pide_pin_y_manda_token() = runTest {
         coEvery { autorizacion.paraCortesia(venueId, any(), false) } returns Autorizacion.ConPin("tok-1")

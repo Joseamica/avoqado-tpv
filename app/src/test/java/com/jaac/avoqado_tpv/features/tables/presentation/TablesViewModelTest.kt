@@ -1515,6 +1515,7 @@ class TablesViewModelTest {
         orderNumber = "ORD-12",
         total = BigDecimal("199.00"),
         waiterId = "mesero-1",
+        name = "Cumpleaños de Ana",
         saldo = SaldoDeLaCuenta(total = BigDecimal("199.00"), pagado = BigDecimal("160.00"), restante = BigDecimal("39.00")),
     )
 
@@ -1525,8 +1526,9 @@ class TablesViewModelTest {
         vm.viewExistingCheck(table(id = "m12").copy(openOrders = listOf(conAbono)), conAbono) {}
 
         assertThat(tableSession.current()?.total).isEqualTo(BigDecimal("39.00"))
-        // Sin internet la cuenta no carga: de quién es lo dice el plano (hz:9a3fa1e1:D4).
+        // Sin internet la cuenta no carga: cómo se llama y de quién es lo dice el plano (hz:9a3fa1e1:D4).
         assertThat(tableSession.current()?.meseroId).isEqualTo("mesero-1")
+        assertThat(tableSession.current()?.nombre).isEqualTo("Cumpleaños de Ana")
     }
 
     @Test

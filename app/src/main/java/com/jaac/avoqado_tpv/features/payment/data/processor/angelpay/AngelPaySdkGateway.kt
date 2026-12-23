@@ -36,6 +36,9 @@ class AngelPaySdkGateway() {
         // confirmation visible before falling back to our own success screen.
         const val APPROVED_RESULT_DISPLAY_MILLIS = 3000L
         const val ERROR_RESULT_DISPLAY_MILLIS = 5000L
+
+        /** Lo más que un papel espera su turno. Cabe en los 30 s que el SERVIDOR le da a un recibo pedido desde el POS. */
+        const val ESPERA_DE_LA_IMPRESORA_MS = 20_000L
     }
 
     // Sólo impresión: no comparte estado con el cobro ni modifica el SDK financiero.
@@ -44,7 +47,10 @@ class AngelPaySdkGateway() {
     internal var receiptPrinterFactory: (() -> com.nexgo.oaf.apiv3.device.printer.Printer)? = null
     internal var receiptPrintDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 
-    /** El inicio aceptado no equivale a impresión terminada. No reintenta papel automáticamente. */
+    /**
+     * El inicio aceptado no equivale a impresión terminada. No reintenta papel automáticamente. Con otro papel saliendo espera su turno,
+     * en orden de llegada: quien lo llama evita que un segundo toque mande el mismo papel (hz:a5bfc2b4:D1).
+     */
     suspend fun printTicket(ticket: com.angelpay.angelpaysdk.models.PrintTicketRequest): Result<Unit> =
         printTicket(ticket) { true }
 
@@ -58,11 +64,13 @@ class AngelPaySdkGateway() {
     ): Result<Unit> =
         withContext(receiptPrintDispatcher) {
             val owner = Any()
-            if (!receiptPrintMutex.tryLock(owner)) {
-                return@withContext Result.failure(IllegalStateException("La impresora está ocupada"))
-            }
             var callbackOwnsPrinter = false
             try {
+                // El tope puede vencer justo al ganar el candado: decide quién lo tiene, no lo que regresa la espera.
+                kotlinx.coroutines.withTimeoutOrNull(ESPERA_DE_LA_IMPRESORA_MS) { receiptPrintMutex.lock(owner) }
+                if (!receiptPrintMutex.holdsLock(owner)) {
+                    return@withContext Result.failure(IllegalStateException("La impresora está ocupada"))
+                }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val rows = prepareReceiptRows(ticket) // Validate/decode everything BEFORE buffer writes.
                 val printer = receiptPrinterFactory?.invoke() ?: com.nexgo.oaf.apiv3.APIProxy
@@ -130,7 +138,7 @@ class AngelPaySdkGateway() {
             } catch (error: Exception) {
                 Result.failure(error)
             } finally {
-                if (!callbackOwnsPrinter) receiptPrintMutex.unlock(owner)
+                if (!callbackOwnsPrinter && receiptPrintMutex.holdsLock(owner)) receiptPrintMutex.unlock(owner)
             }
         }
 

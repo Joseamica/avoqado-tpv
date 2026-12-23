@@ -12,6 +12,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -60,6 +61,26 @@ class TransaccionesSoloConsultaTest {
             coVerify(exactly = 0) { adapter.refundTransaction(any(), any(), any(), any()) }
             coVerify(exactly = 0) { adapter.cancelTransaction(any(), any(), any(), any()) }
             assertThat(vm.uiState.value.transactions).hasSize(1)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `dos toques en Imprimir son un ticket y un toque cuando ya termino saca otro`() = runTest(dispatcher) {
+        coEvery { adapter.getTransactionHistory(any()) } returns Result.success(listOf(venta("ref-A")))
+        val seguir = CompletableDeferred<Unit>()
+        coEvery { adapter.printTicket(any()) } coAnswers { seguir.await(); Result.success(Unit) }
+        val vm = PaymentTransactionsViewModel(SavedStateHandle(mapOf("processorType" to "ANGELPAY")), factory)
+        try {
+            advanceUntilIdle()
+            repeat(3) { vm.printTicket(venta("ref-A")); advanceUntilIdle() }
+            coVerify(exactly = 1) { adapter.printTicket(any()) }
+
+            seguir.complete(Unit)
+            advanceUntilIdle()
+            vm.printTicket(venta("ref-A"))
+            advanceUntilIdle()
+            coVerify(exactly = 2) { adapter.printTicket(any()) }
         } finally {
             vm.viewModelScope.cancel()
         }

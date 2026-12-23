@@ -5620,14 +5620,18 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
     }
 
+    /** El recibo que va en camino a la impresora: un segundo toque no saca otro papel (hz:a5bfc2b4:D1). */
+    private var reciboEnCamino: Job? = null
+
     fun printReceipt(receipt: PaymentReceipt?) {
+        if (reciboEnCamino?.isActive == true) return
         val venta = ventaLocal
         val exito = _state.value as? AngelPayPaymentState.Success
         // D50: de qué NEGOCIO es este cobro; sin él, el ticket sale sin razón social ni RFC.
         val negocioDelCobro = cachedVenueId
         // D15: de qué CUENTA es este cobro (null en Pago rápido): sus renglones van en el ticket de la Nexgo.
         val cuentaDelCobro = exito?.orderId
-        viewModelScope.launch {
+        reciboEnCamino = viewModelScope.launch {
             if (venta != null && exito?.isCash == true) {
                 if (!canPrintReceipt) {
                     if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = "Esta terminal no tiene impresora"
@@ -6370,6 +6374,7 @@ class AngelPayPaymentViewModel @Inject constructor(
         // card button permanently disabled when there's a single merchant (selector hidden).
         _isSendingReceipt.value = false
         _sendReceiptMessage.value = null
+        reciboEnCamino = null          // sigue saliendo; el recibo del siguiente cobro hace fila detrás
         // 🧭 Clear routing eligibility so the next charge re-evaluates (no stale filter/banner).
         // D3: también la consulta en vuelo — si contesta tarde no se pega al siguiente cobro.
         olvidarRuteo()

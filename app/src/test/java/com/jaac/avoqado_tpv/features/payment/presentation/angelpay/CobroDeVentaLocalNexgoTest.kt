@@ -471,6 +471,49 @@ class CobroDeVentaLocalNexgoTest {
         assertThat(vm.sendReceiptMessage.value).isNull()
     }
 
+    /** Desde hz:a5bfc2b4:D1 el recibo espera su turno: dos toques serían dos papeles. [seguir] suelta los que van en camino. */
+    private fun conLaImpresoraLenta(): CompletableDeferred<Unit> {
+        val seguir = CompletableDeferred<Unit>()
+        coEvery { sdk.printTicket(any()) } coAnswers {
+            synchronized(tickets) { tickets += firstArg<PrintTicketRequest>() }
+            seguir.await()
+            Result.success(Unit)
+        }
+        return seguir
+    }
+
+    @Test fun `D1 dos toques en Imprimir son un papel y un toque cuando ya termino saca otro`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val seguir = conLaImpresoraLenta()
+        cobrar()
+        val raiz = checkNotNull(vm.viewModelScope.coroutineContext[Job])
+        val previos = raiz.children.toSet()
+        repeat(3) { vm.printReceipt(null) }
+        esperar("No llegó a imprimir") { tickets.isNotEmpty() }
+        Thread.sleep(300)
+        assertThat(tickets).hasSize(1)
+
+        seguir.complete(Unit)
+        esperar("La impresión no terminó") { raiz.children.none { it !in previos } }
+        vm.printReceipt(null)
+        esperar("Otro toque, otro papel") { tickets.size == 2 }
+    }
+
+    @Test fun `D1 el recibo de la venta siguiente hace fila detras del de la anterior`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val seguir = conLaImpresoraLenta()
+        cobrar()
+        vm.printReceipt(null)
+        esperar("No llegó a imprimir") { tickets.size == 1 }
+
+        vm.resetPayment()
+        cobrar(otraVenta())
+        vm.printReceipt(null)
+        esperar("El de la otra venta se perdió") { tickets.size == 2 }
+        assertThat(tickets.last().body.single { it.left == "TOTAL" }.right).isEqualTo("\$200.00 MXN")
+        seguir.complete(Unit)
+    }
+
     private fun otraVenta(): VentaLocal {
         val key = "c000000000000000000000002"
         return venta.copy(llave = key, totalCents = 20000,

@@ -7813,6 +7813,7 @@ class AngelPayPaymentViewModelTest {
         orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository?,
         orderId: String?,
         servidorMudoAlImprimir: Boolean = false,
+        toques: Int = 1,
     ): com.angelpay.angelpaysdk.models.PrintTicketRequest {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
@@ -7823,7 +7824,11 @@ class AngelPayPaymentViewModelTest {
         io.mockk.mockkObject(com.angelpay.angelpaysdk.AngelPaySDK)
         every { com.angelpay.angelpaysdk.AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
         val impresos = java.util.Collections.synchronizedList(mutableListOf<com.angelpay.angelpaysdk.models.PrintTicketRequest>())
-        coEvery { sdkGateway.printTicket(any()) } answers { impresos += firstArg<com.angelpay.angelpaysdk.models.PrintTicketRequest>(); Result.success(Unit) }
+        coEvery { sdkGateway.printTicket(any()) } coAnswers {
+            impresos += firstArg<com.angelpay.angelpaysdk.models.PrintTicketRequest>()
+            if (toques > 1) kotlinx.coroutines.awaitCancellation() // el papel sigue saliendo mientras vuelve a tocar
+            Result.success(Unit)
+        }
         angelPayTicketBuilder = com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder()
         val conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager()
         val vm = createViewModel(orderRepository = orderRepository, connectionStateManager = conexion)
@@ -7836,8 +7841,11 @@ class AngelPayPaymentViewModelTest {
             assertThat(exito.isCash).isFalse()
             // Hay internet pero el SERVIDOR no contesta (la franja «sin servidor»): el cobro ya pasó y se imprime después.
             if (servidorMudoAlImprimir) { conexion.setInternetConnected(true); conexion.setServerConnected(false) }
-            vm.printReceipt(exito.receipt)
-            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { while (impresos.isEmpty()) delay(10) } }
+            repeat(toques) { vm.printReceipt(exito.receipt) }
+            withContext(Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { while (impresos.isEmpty()) delay(10) }
+                if (toques > 1) delay(300)
+            }
             return impresos.single()
         } finally { vm.viewModelScope.cancel() }
     }
@@ -7862,6 +7870,12 @@ class AngelPayPaymentViewModelTest {
         assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
         assertThat(ticket.body.single { it.left == "Autorización" }.right).isEqualTo("A1")
         coVerify(exactly = 1) { ordenes.getOrder("v1", "orden-1") }
+    }
+
+    @Test fun `D1 dos toques en Imprimir de un cobro con tarjeta son un papel`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val ticket = ticketDeTarjeta(orderRepository = null, orderId = null, toques = 3)
+        assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
     }
 
     @Test fun `D15 un pago rapido con tarjeta no pide ninguna cuenta y su ticket sale igual que antes`() = runTest(testDispatcher) {

@@ -11,6 +11,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -166,8 +167,12 @@ class PaymentTransactionsViewModel @Inject constructor(
         }
     }
 
+    /** El ticket que va en camino: un segundo toque no saca otro (hz:a5bfc2b4:D1). */
+    private var ticketEnCamino: Job? = null
+
     fun printTicket(transaction: UnifiedTransaction) {
-        viewModelScope.launch {
+        if (ticketEnCamino?.isActive == true) return
+        ticketEnCamino = viewModelScope.launch {
         val result = adapter.printTicket(transaction)
         result.fold(
             onSuccess = {

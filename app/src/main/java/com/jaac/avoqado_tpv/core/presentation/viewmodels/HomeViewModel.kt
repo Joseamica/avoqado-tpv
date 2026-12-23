@@ -1274,6 +1274,9 @@ class HomeViewModel @Inject constructor(
     @VisibleForTesting
     internal var usaPaxParaReciboRemoto: Boolean = BuildConfig.ENABLE_PAX_SDK
 
+    /** Nexgo: los cobros cuyo recibo, pedido desde un POS, va en camino a la impresora. */
+    private val recibosRemotosEnCamino: MutableSet<Any> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     private val remoteAngelPayTicketBuilder by lazy {
         com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder()
     }
@@ -1422,8 +1425,17 @@ class HomeViewModel @Inject constructor(
                             isCash = paymentMethod.equals("CASH", ignoreCase = true) ||
                                 paymentMethod.equals("Efectivo", ignoreCase = true),
                         )
+                        // El mismo recibo pedido otra vez mientras sale no hace fila: contesta como siempre (hz:a5bfc2b4:D1).
+                        val cobro: Any = receipt.stringValue("paymentId") ?: receipt
+                        if (!recibosRemotosEnCamino.add(cobro)) {
+                            return@withContext kotlin.Result.failure(IllegalStateException("La impresora está ocupada"))
+                        }
                         // Gateway lazy sólo en Nexgo: el ACK espera el callback público final.
-                        angelPaySdkGatewayProvider.get().printTicket(ticket)
+                        try {
+                            angelPaySdkGatewayProvider.get().printTicket(ticket)
+                        } finally {
+                            recibosRemotosEnCamino.remove(cobro)
+                        }
                     }
                 } catch (e: Exception) {
                     kotlin.Result.failure(e)

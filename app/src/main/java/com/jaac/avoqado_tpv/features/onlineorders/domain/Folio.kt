@@ -284,7 +284,10 @@ data class EstadoDeFolios(
      * va antes que [sinTurno], como en el recuadro del Inicio.
      */
     val sinEntrada: Boolean = false,
-    /** D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel. */
+    /**
+     * D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel.
+     * hz:a5bfc2b4:D1: y las de salida que no han salido, las haya cobrado quien las haya cobrado (también sin red).
+     */
     val comandasSinSalir: List<ComandaPorImprimir> = emptyList(),
     /** «Se prepara al llegar»: fuera de [SeccionDeFolios] a propósito (ver [Guardado]). */
     val alLlegar: List<Guardado> = emptyList(),

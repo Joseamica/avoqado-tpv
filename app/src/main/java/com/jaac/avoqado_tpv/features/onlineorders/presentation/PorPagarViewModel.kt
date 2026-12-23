@@ -264,7 +264,7 @@ object TextosPorPagar {
     fun abreTuTurno(n: Int) = if (n > 1) "Abre la caja para abrir los $n pedidos pagados" else "Abre la caja para abrir el pedido pagado"
     fun registraTuEntrada(n: Int) =
         if (n > 1) "Registra tu entrada para abrir los $n pedidos pagados" else "Registra tu entrada para abrir el pedido pagado"
-    /** Ruling 69: esta terminal abrió el pedido y su comanda no salió aquí (sin impresora o falló el papel). */
+    /** Ruling 69 · hz:a5bfc2b4:D1: las comandas que no salieron ([EstadoDeFolios.comandasSinSalir]). */
     fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta terminal: avísale a cocina"
     fun comandasNoSalieron(n: Int) = "$n comandas no salieron en esta terminal: avísale a cocina"
     /** Ruling 70: el pedido abierto ya no vino en la lista: se relee antes de volver a ofrecer «Listo» o «Entregado». */

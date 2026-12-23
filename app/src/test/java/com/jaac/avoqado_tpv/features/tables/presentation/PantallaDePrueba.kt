@@ -83,9 +83,9 @@ internal fun textosCortados(): List<String> = textosPintados()
     .filter { (nodo, medida) -> medida.multiParagraph.didExceedMaxLines || nodo.boundsInRoot.height < medida.multiParagraph.height.toInt() }
     .map { (nodo, _) -> nodo }.textos()
 
-/** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. */
-internal fun laVentanaAhora(): List<SemanticsNode> {
-    esperar()
+/** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. Sin [espera], como está en este instante. */
+internal fun laVentanaAhora(espera: Boolean = true): List<SemanticsNode> {
+    if (espera) esperar()
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
 

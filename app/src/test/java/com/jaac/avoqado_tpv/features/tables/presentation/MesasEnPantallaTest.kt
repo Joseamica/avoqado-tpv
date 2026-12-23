@@ -734,10 +734,11 @@ class MesasEnPantallaTest {
     @Test
     fun D4_la_X_cierra_la_hoja_aunque_acabe_de_salir() {
         var cerradas = 0
-        nodos { HojaDeMesas(titulo = "Mesa M4", onDismiss = { cerradas++ }) { Text("Total") } }
-        val x = laVentanaAhora().queSeTocan().single { it.dice("Cerrar") }
-        // `laVentanaAhora` espera un segundo; se abre otra para tocarla recién salida.
-        x.tocar()
+        val abierta = mutableStateOf(false)
+        nodos { if (abierta.value) HojaDeMesas(titulo = "Mesa M4", onDismiss = { cerradas++ }) { Text("Total") } }
+        abierta.value = true
+        laPantallaQueda(alFrente = false) // 50 ms
+        laVentanaAhora(espera = false).queSeTocan().single { it.seLlama("Cerrar") }.tocar()
         esperar(2)
         assertThat(cerradas).isEqualTo(1)
     }

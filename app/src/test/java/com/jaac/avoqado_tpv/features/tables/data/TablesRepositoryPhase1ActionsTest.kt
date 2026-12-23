@@ -338,6 +338,7 @@ class TablesRepositoryPhase1ActionsTest {
 
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(TablesRepository.RemoveDiscountRequiresConnectionException::class.java)
+        assertThat(result.exceptionOrNull()?.message).contains("conexión")
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
     }
 

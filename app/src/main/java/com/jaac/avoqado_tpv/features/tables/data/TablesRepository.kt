@@ -1083,7 +1083,7 @@ class TablesRepository @Inject constructor(
         val detras = esperaSuSeparacion(venueId, orderId)
         // Uno con ámbito no lo aplica la cola, y aquí no hay duda de si entró: no salió. Sin fila que frene el cobro.
         if (detras && !deCuenta) {
-            return Result.failure(ScopedDiscountRequiresConnectionException("Esta cuenta se está separando: espera a que se sincronice y da el descuento otra vez."))
+            return Result.failure(ScopedDiscountRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         }
         val onlineResult = if (detras) detrasDeSuSeparacion() else try {
             api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId)).toApplyDiscountResult(conTextoDePermiso = true)
@@ -1142,7 +1142,7 @@ class TablesRepository @Inject constructor(
      * patrón exacto.
      */
     suspend fun removeDiscount(venueId: String, orderId: String, discountId: String): Result<DiscountOutcome> {
-        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(RemoveDiscountRequiresConnectionException())
+        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(RemoveDiscountRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         val onlineResult = try {
             api.removeDiscount(venueId, orderId, discountId).toApplyDiscountResult()
         } catch (e: CancellationException) {
@@ -1208,7 +1208,7 @@ class TablesRepository @Inject constructor(
     ): Result<CompOutcome> {
         val detras = esperaSuSeparacion(venueId, orderId)
         // La cola sólo sabe regalar la cuenta entera, y sin el permiso del gerente: lo demás pide conexión y el permiso no se gasta.
-        if (detras && (itemIds.isNotEmpty() || overrideToken != null)) return Result.failure(ItemCompRequiresConnectionException())
+        if (detras && (itemIds.isNotEmpty() || overrideToken != null)) return Result.failure(ItemCompRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         val onlineResult = if (detras) detrasDeSuSeparacion() else callCompOrder(venueId, orderId, itemIds, reason, staffId, overrideToken)
         onlineResult.onSuccess { result ->
             return Result.success(CompOutcome(queued = false, total = result.total, version = result.version))
@@ -1793,7 +1793,7 @@ class TablesRepository @Inject constructor(
      * explícito, mismo patrón que [RemoveDiscountRequiresConnectionException].
      */
     suspend fun removeServiceCharge(venueId: String, orderId: String, orderServiceChargeId: String): Result<ServiceChargeOutcome> {
-        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(RemoveServiceChargeRequiresConnectionException())
+        if (esperaSuSeparacion(venueId, orderId)) return Result.failure(RemoveServiceChargeRequiresConnectionException(CAMBIO_POR_SINCRONIZAR))
         val onlineResult = try {
             api.removeServiceCharge(venueId, orderId, orderServiceChargeId).toApplyServiceChargeResult()
         } catch (e: CancellationException) {
@@ -1946,8 +1946,9 @@ class TablesRepository @Inject constructor(
     data class AssignOutcome(val queued: Boolean, val version: Int?)
 
     /** Cortesía de un artículo puntual falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [compOrder]. */
-    class ItemCompRequiresConnectionException :
-        Exception("La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.")
+    class ItemCompRequiresConnectionException(
+        mensaje: String = "La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
 
     /** Se mandó la cortesía con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
     class NoConfirmadaException :
@@ -1958,20 +1959,20 @@ class TablesRepository @Inject constructor(
      * «ya está» si al reenviarlo la cuenta ya lo trae. No sabemos si el toque llegó (la respuesta pudo perderse), así que el texto es cierto
      * en los dos casos, como [NoConfirmadaException] (Codex r7 y r8: adivinarlo desde la cuenta fallaba). Pide revisar cuando la
      * cuenta se sincronice, no antes: la fila frena el cobro hasta entonces y una lectura de antes puede no traerlo todavía (Codex r11 #1). Ver KDoc de [applyDiscount].
-     *
-     * hz:14c40593:D5: con la separación de la cuenta sin subir sí se sabe que no salió, aunque haya red: ése lleva su propio [mensaje].
      */
     class ScopedDiscountRequiresConnectionException(
         mensaje: String = "Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.",
     ) : Exception(mensaje)
 
     /** Quitar un descuento aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeDiscount]. */
-    class RemoveDiscountRequiresConnectionException :
-        Exception("Quitar un descuento aplicado necesita conexión — inténtalo cuando el equipo esté en línea.")
+    class RemoveDiscountRequiresConnectionException(
+        mensaje: String = "Quitar un descuento aplicado necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
 
     /** Quitar un cargo por servicio aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeServiceCharge]. */
-    class RemoveServiceChargeRequiresConnectionException :
-        Exception("Quitar un cargo por servicio necesita conexión — inténtalo cuando el equipo esté en línea.")
+    class RemoveServiceChargeRequiresConnectionException(
+        mensaje: String = "Quitar un cargo por servicio necesita conexión — inténtalo cuando el equipo esté en línea.",
+    ) : Exception(mensaje)
 
     /** hz:14c40593:D5: la cuenta NO se separó: el mensaje es lo que lee el MESERO. */
     class CuentaNoSeparadaException(message: String) : Exception(message)
@@ -2132,6 +2133,12 @@ class TablesRepository @Inject constructor(
         const val CIERRE_SIN_RESPUESTA = "El servidor no contestó. Toca «Cerrar cuenta (\$0.00)» otra vez: no se cierra dos veces."
         const val CUENTA_YA_CERRADA = "Esta cuenta ya está cerrada."
         const val COBRO_NO_GUARDADO = "No se pudo guardar el cobro en esta terminal: no se cobró. Intenta otra vez."
+
+        /**
+         * hz:14c40593:D5: lo que la cola no sabe hacer, con una separación (o su «Deshacer») de la cuenta todavía sin subir: no salió, y con
+         * internet «necesita conexión» sería mentira. Lo dicen igual el descuento de un producto, la cortesía y «Quitar».
+         */
+        const val CAMBIO_POR_SINCRONIZAR = "Esta cuenta tiene un cambio por sincronizar: espera a que se sincronice e intenta otra vez."
 
         /** hz:14c40593:D5: ni siquiera se escribió en la cola: no se separó nada. */
         const val SEPARACION_NO_GUARDADA = "No se pudo guardar en esta terminal: la cuenta no se separó. Intenta otra vez."

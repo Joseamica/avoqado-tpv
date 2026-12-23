@@ -304,8 +304,14 @@ class SepararPorLaColaTest {
     }
 
     @Test
-    fun `P1 detrás de la separación, lo que la cola no sabe hacer pide conexión y no deja nada`() = runBlocking<Unit> {
-        encolarSeparacion("K1", POZOLE.id)
+    fun `P1 detrás de la separación, lo que la cola no sabe hacer pide esperar a que se sincronice y no deja nada`() =
+        pideEsperar { encolarSeparacion("K1", POZOLE.id) }
+
+    @Test
+    fun `P1 detrás de un Deshacer, lo mismo y con las mismas palabras`() = pideEsperar { encolarDeshacer("cuenta-nueva-ya-confirmada") }
+
+    private fun pideEsperar(encolar: suspend () -> String) = runBlocking<Unit> {
+        val enLaCola = encolar()
 
         val fallos = listOf(
             repo.applyDiscount(VENUE, ORIGINAL, "2x1", deCuenta = false),
@@ -313,26 +319,19 @@ class SepararPorLaColaTest {
             repo.compOrder(VENUE, ORIGINAL, emptyList(), "Cortesía", "mesero", overrideToken = "permiso-del-gerente"), // no se gasta
             repo.removeDiscount(VENUE, ORIGINAL, "descuento"),
             repo.removeServiceCharge(VENUE, ORIGINAL, "cargo"),
-        ).map { it.exceptionOrNull()?.javaClass }
+        ).map { it.exceptionOrNull() }
 
-        assertThat(fallos).containsExactly(
+        // Cada una conserva su tipo (con él la pantalla sabe que el texto es para el MESERO); el texto es el mismo, y cierto con y sin red.
+        assertThat(fallos.map { it?.javaClass }).containsExactly(
             ScopedDiscountRequiresConnectionException::class.java,
             ItemCompRequiresConnectionException::class.java,
             ItemCompRequiresConnectionException::class.java,
             RemoveDiscountRequiresConnectionException::class.java,
             RemoveServiceChargeRequiresConnectionException::class.java,
         ).inOrder()
-        assertThat(dao.pendingForVenue(VENUE).map { it.type }).containsExactly(SyncIntentTypes.SPLIT_ORDER)
-    }
-
-    @Test
-    fun `con red, el descuento de un producto dice que espere a la separación, no que falta conexión`() = runBlocking<Unit> {
-        encolarSeparacion("K1", POZOLE.id)
-
-        // La misma excepción que sin red: «Cobrar mesa» deja su texto en el pie hasta «Entendido».
-        val fallo = repo.applyDiscount(VENUE, ORIGINAL, "2x1", deCuenta = false).exceptionOrNull() as ScopedDiscountRequiresConnectionException
-
-        assertThat(fallo).hasMessageThat().isEqualTo("Esta cuenta se está separando: espera a que se sincronice y da el descuento otra vez.")
+        assertThat(fallos.map { it?.message }.distinct())
+            .containsExactly("Esta cuenta tiene un cambio por sincronizar: espera a que se sincronice e intenta otra vez.")
+        assertThat(dao.allForVenue(VENUE).map { it.id }).containsExactly(enLaCola)
     }
 
     @Test

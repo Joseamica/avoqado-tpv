@@ -7813,6 +7813,7 @@ class AngelPayPaymentViewModelTest {
         orderRepository: com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository?,
         orderId: String?,
         servidorMudoAlImprimir: Boolean = false,
+        despuesDeTocarImprimir: suspend (AngelPayPaymentViewModel) -> Unit = {},
     ): com.angelpay.angelpaysdk.models.PrintTicketRequest {
         every { authRepository.getVenueId() } returns "v1"
         every { authRepository.getStaffId() } returns "s1"
@@ -7837,6 +7838,7 @@ class AngelPayPaymentViewModelTest {
             // Hay internet pero el SERVIDOR no contesta (la franja «sin servidor»): el cobro ya pasó y se imprime después.
             if (servidorMudoAlImprimir) { conexion.setInternetConnected(true); conexion.setServerConnected(false) }
             vm.printReceipt(exito.receipt)
+            despuesDeTocarImprimir(vm)
             withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { while (impresos.isEmpty()) delay(10) } }
             return impresos.single()
         } finally { vm.viewModelScope.cancel() }
@@ -7897,5 +7899,25 @@ class AngelPayPaymentViewModelTest {
 
         coVerify(exactly = 0) { ordenes.getOrder(any(), any()) }
         assertThat(ticket.body.single { it.left == "TOTAL" }.right).isEqualTo("\$100.00 MXN")
+    }
+
+    // hz:7a1c7b0b:D2: con internet lento, la cajera tocaba «Imprimir», no veía nada, tocaba «Nuevo Pago» y el ticket se cancelaba.
+    @Test fun `D2 si sale a Nuevo Pago mientras el ticket espera la cuenta, el ticket sale igual y con su folio`() = runTest(testDispatcher) {
+        org.junit.Assume.assumeFalse(com.jaac.avoqado_tpv.BuildConfig.ENABLE_PAX_SDK)
+        val pidio = CompletableDeferred<Unit>()
+        val cuenta = CompletableDeferred<Result<com.jaac.avoqado_tpv.features.ordering.domain.Order>>()
+        val ordenes = mockk<com.jaac.avoqado_tpv.features.ordering.domain.OrderRepository>()
+        coEvery { ordenes.getOrder("v1", "orden-1") } coAnswers { pidio.complete(Unit); cuenta.await() }
+
+        val ticket = ticketDeTarjeta(ordenes, "orden-1", despuesDeTocarImprimir = { vm ->
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { pidio.await() } }
+            assertThat(vm.isPrinting.value).isTrue() // el botón se queda en «...» mientras espera
+            vm.resetPayment()
+            vm.viewModelScope.cancel() // lo que hace Android al cerrar la pantalla
+            cuenta.complete(Result.success(cuentaDeMesa()))
+        })
+
+        assertThat(textoDelTicket(ticket)).contains("2 x Tacos al pastor")
+        assertThat(ticket.body.single { it.left == "FOLIO" }.right).isEqualTo("7")
     }
 }

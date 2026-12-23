@@ -146,7 +146,7 @@ class AppDelLaboratorio : Application() {
  * Para ver en el aparato un lector colgado sin esperar 20 s. Como `compuertas`, sólo vive en `:motorlab`.
  */
 internal fun relojesDelLaboratorio(carpeta: File): RelojesDelLector =
-    if (File(carpeta, "vigia-corto").exists()) RelojesDelLector(tramoDelKernelMs = 300) else RelojesDelLector()
+    if (File(carpeta, "vigia-corto").exists()) RelojesDelLector(tramoDelKernelMs = 300, nipMs = 300) else RelojesDelLector()
 
 private const val IMPORTE = 2_550L // $25.50: distinto de $1 y dentro del tope de la tarjeta del laboratorio ($100)
 private const val ESPERA = 30_000L // la misma espera de lectura que el motor
@@ -264,7 +264,7 @@ internal fun fabricaDelLaboratorio(
         credencialBlumon = CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE),
         urlDelServidor = urlDelServidor, credencialDelServidor = SinServidorDeAvoqado,
         pinDelServidor = null, llaveDeHuellas = llaveDeHuellas(context.noBackupFilesDir), libreta = libreta,
-        abrirChipMastercard = true,
+        abrirChip = true,
         formaDelSobre = formaDelSobre,
         perderLaRespuesta = perderLaRespuesta,
     )

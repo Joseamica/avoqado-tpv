@@ -10,8 +10,8 @@ import com.avoqado.cobropropio.dominio.ResultadoKernel
 internal data class Combinacion(val marca: Marca, val medio: Medio, val entrada: Entrada, val operacion: Operacion)
 
 /**
- * La forma exacta en que llegó una lectura medida: las de [Perfiles.MEDIDOS] con $1 real, y la del chip en el sandbox. Una
- * lectura entra si encaja en TODO:
+ * La forma exacta en que llegó una lectura medida: las de [Perfiles.MEDIDOS] con $1 real, y las de [Perfiles.CHIP] en la PAX sin
+ * dinero real. Una lectura entra si encaja en TODO:
  * - `tag9F34`: null = el 9F34 tiene que decir «sin CVM» (primer byte & 3F = 1F, último 00 o 02); un conjunto = sólo esos;
  * - `exigeTags` / `prohibeTags`: tags que tienen que venir o no venir (así se separa la Amex del celular del plástico);
  * - `emisorExtranjero`: el 5F28 tiene que venir y no ser 0484 (la Visa extranjera que pide banco al cancelar);
@@ -54,11 +54,13 @@ internal object Perfiles {
         nipFueraDeLinea)
 
     /**
-     * Bloque 2: la venta Mastercard por chip con NIP fuera de línea. NUNCA entra a [MEDIDOS]: mientras nadie lo agregue a la lista
-     * que recibe `TablaDeAdmision.evaluar`, toda lectura por chip es CHIP_TODAVIA_NO (lo vigila `ChipCerradoTest`).
+     * Bloque 2: la venta por chip con NIP fuera de línea, un perfil igual por marca. Las marcas van escritas una por una, nunca
+     * `Marca.entries`: una nueva no entra sola, sin medirla. NUNCA entra a [MEDIDOS]: mientras nadie la agregue a la lista que
+     * recibe `TablaDeAdmision.evaluar`, toda lectura por chip es CHIP_TODAVIA_NO (lo vigila `ChipCerradoTest`).
      */
-    val PERFIL_MC_CHIP: PerfilMedido = perfil(Marca.MASTERCARD, Medio.PLASTICO, Operacion.VENTA, cvm = setOf(Cvm.PIN),
-        entrada = Entrada.CHIP, nipFueraDeLinea = true)
+    val CHIP: List<PerfilMedido> = listOf(Marca.MASTERCARD, Marca.VISA, Marca.AMEX).map {
+        perfil(it, Medio.PLASTICO, Operacion.VENTA, cvm = setOf(Cvm.PIN), entrada = Entrada.CHIP, nipFueraDeLinea = true)
+    }
 
     /**
      * Las 13 filas medidas con $1 real, sin contacto y sin NIP (9 y 10-nov, cruzadas en ELEMENT; DEC §4 y LAB §4 5 y 7).
@@ -91,10 +93,10 @@ internal object Perfiles {
     val PENDIENTES: List<String> = listOf(
         "Google Pay: hoy entra como CELULAR si presenta el perfil de Apple Pay (el kernel no lo distingue); " +
             "se mide con \$1 real en la fase 4, antes de prender cualquier terminal",
-        "Chip: sólo la venta Mastercard con NIP fuera de línea tiene perfil (PERFIL_MC_CHIP), y vive fuera de MEDIDOS; " +
-            "Visa, Amex, NIP en línea, NIP más firma y cancelaciones por chip no se admiten",
+        "Chip: sólo la venta de Mastercard, Visa y Amex con NIP fuera de línea tiene perfil (CHIP), y vive fuera de MEDIDOS; " +
+            "NIP en línea, NIP más firma, sólo firma, sin CVM y cancelaciones por chip no se admiten",
         "Carnet: falta saber qué kernel lo lee y medirlo con \$1 real",
         "Vales (Visa, Mastercard o Carnet de débito): \$1 real con un vale",
-        "NIP sin contacto, banda, meses sin intereses (salvo la Mastercard por chip) y montos arriba del límite sin CVM",
+        "NIP sin contacto, banda, meses sin intereses (salvo por chip) y montos arriba del límite sin CVM",
     )
 }

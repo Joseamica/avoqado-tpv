@@ -41,7 +41,8 @@ class CatalogoGuardado @Inject constructor(
      * ([ProductDao.getAvailableProducts]), de una categoría activa —, en una forma neutral que no obliga a nadie a depender de
      * `features.ordering` (Mesas no puede, por regla). Nunca lanza por una fila rara: el mapeo de extras ya es tolerante.
      */
-    suspend fun disponibles(venueId: String): List<ProductoGuardado> =
+    suspend fun disponibles(venueId: String): List<ProductoGuardado> = withContext(Dispatchers.IO) {
+        // Fuera del hilo principal: Mesas lo lee cada vez que abre el menú, y armar los extras de cada producto tarda.
         productDao.getAvailableProducts(venueId)
             .map { it.toDomain() }
             .filter { it.categoryIsActive }
@@ -70,6 +71,7 @@ class CatalogoGuardado @Inject constructor(
                     familia = p.familia,
                 )
             }
+    }
 
     suspend fun refrescar(venueId: String): Result<List<Product>> = candado.withLock {
         val cachedAt = System.currentTimeMillis()

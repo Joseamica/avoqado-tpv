@@ -12,6 +12,7 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -225,6 +226,44 @@ class TableMenuViewModelTest {
         assertThat(estado.avisoCatalogo).isEqualTo(AVISO_CATALOGO_GUARDADO)
         assertThat(estado.errorMessage).isNull()
     }
+
+    /** hz:9a3fa1e1:D4 (N86 con red lenta, 23-dic): 6 s de «Cargando menú…» en cada mesa con el mismo menú ya guardado en la terminal. */
+    @Test
+    fun D4_el_menu_guardado_se_ve_ya_y_el_del_servidor_lo_releva() = runTest {
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"))
+        val servidor = CompletableDeferred<Result<List<MenuProduct>>>()
+        coEvery { repository.getProducts(venueId) } coAnswers { servidor.await() }
+        coEvery { repository.getCategories(venueId) } returns Result.success(listOf(MenuCategory(id = "cat-1", name = "Bebidas")))
+
+        val vm = createViewModel()
+
+        assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.uiState.value.products.single().price).isEqualTo(BigDecimal("20.00"))
+        assertThat(vm.uiState.value.avisoCatalogo).isNull()
+        io.mockk.coVerify(exactly = 1) { repository.getCategories(venueId) } // no espera a que lleguen los productos
+
+        servidor.complete(Result.success(listOf(MenuProduct(id = "Agua", name = "Agua", price = BigDecimal("22.00"), categoryId = "cat-1"))))
+        assertThat(vm.uiState.value.products.single().price).isEqualTo(BigDecimal("22.00"))
+        assertThat(vm.uiState.value.avisoCatalogo).isNull()
+    }
+
+    @Test
+    fun D4_si_el_servidor_contesta_con_error_se_vende_con_el_guardado_y_se_dice() = runTest {
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"))
+        coEvery { repository.getProducts(venueId) } returns Result.failure(IllegalStateException("500"))
+        coEvery { repository.getCategories(venueId) } returns Result.failure(IllegalStateException("500"))
+
+        val vm = createViewModel()
+
+        assertThat(vm.uiState.value.products).hasSize(1)
+        assertThat(vm.uiState.value.errorMessage).isNull()
+        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo(AVISO_CATALOGO_SIN_ACTUALIZAR)
+    }
+
+    private fun guardado(nombre: String, precio: String) = com.jaac.avoqado_tpv.core.data.local.ProductoGuardado(
+        id = nombre, nombre = nombre, precio = BigDecimal(precio), categoriaId = "cat-1", categoriaNombre = "Bebidas",
+        categoriaColor = null, imagenUrl = null, familia = null, grupos = emptyList(),
+    )
 
     @Test
     fun D86_sin_red_y_sin_menu_guardado_lo_dice() = runTest {

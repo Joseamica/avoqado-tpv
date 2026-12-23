@@ -16,6 +16,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuCategory
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,7 +39,9 @@ data class TableMenuUiState(
      * decide en qué lugar de la lista sale el botón de cada una.
      */
     val familias: Map<String, Familia<MenuProduct>> = emptyMap(),
-    /** D86: el menú que se ve es el guardado en la terminal (sin red); `null` = el del SERVIDOR. */
+    /** El menú que se ve es el guardado en la terminal: el del SERVIDOR todavía no llega, o no llegó. */
+    val esElGuardado: Boolean = false,
+    /** D86: el menú guardado se queda porque el del SERVIDOR no llegó; `null` = no hay nada que decir. */
     val avisoCatalogo: String? = null,
 ) {
     fun productsForSelectedCategory(): List<MenuProduct> =
@@ -89,9 +93,15 @@ class TableMenuViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = it.products.isEmpty()) }
+            // hz:9a3fa1e1:D4: el menú guardado se ve ya, y el del SERVIDOR lo releva al llegar. Antes cada mesa y cada ronda esperaban dos
+            // viajes, uno tras otro, en «Cargando menú…» (6 s con red lenta).
+            if (_uiState.value.products.isEmpty()) mostrarElGuardado(vId)
 
-            val productsResult = repository.getProducts(vId)
-            val categoriesResult = repository.getCategories(vId)
+            val (productsResult, categoriesResult) = coroutineScope {
+                val productos = async { repository.getProducts(vId) }
+                val categorias = async { repository.getCategories(vId) }
+                productos.await() to categorias.await()
+            }
 
             productsResult.fold(
                 onSuccess = { products ->
@@ -104,6 +114,7 @@ class TableMenuViewModel @Inject constructor(
                             familias = familias,
                             categories = categoriesResult.getOrElse { current.categories },
                             errorMessage = null,
+                            esElGuardado = false,
                             avisoCatalogo = null,
                         )
                     }
@@ -111,32 +122,14 @@ class TableMenuViewModel @Inject constructor(
                 },
                 onFailure = { e ->
                     if (e is CancellationException) throw e
-                    // D86: sin red y sin catálogo en memoria, se pide del catálogo que la terminal ya guarda.
-                    if (e is IOException && _uiState.value.products.isEmpty()) {
-                        val guardados = leerCatalogoGuardado(vId)
-                        val guardado = guardados.map { it.aMenuDeMesas() }
-                        if (guardado.isNotEmpty()) {
-                            val familias = reglasDeMesas.familiasDe(guardado)
-                            _uiState.update { current ->
-                                current.copy(
-                                    isLoading = false,
-                                    products = guardado,
-                                    familias = familias,
-                                    categories = categoriasDe(guardados),
-                                    errorMessage = null,
-                                    avisoCatalogo = AVISO_CATALOGO_GUARDADO,
-                                )
-                            }
-                            return@fold
-                        }
-                    }
                     _uiState.update { current ->
                         if (current.products.isNotEmpty()) {
                             // Offline-first de lectura: el catálogo ya cargado se
                             // sigue mostrando — nunca se tapa un grid que
                             // funcionaba con una pantalla de error.
                             Timber.w(e, "⚠️ [TableMenu] Refresco de catálogo falló — mostrando el último cargado")
-                            current.copy(isLoading = false)
+                            val aviso = if (e is IOException) AVISO_CATALOGO_GUARDADO else AVISO_CATALOGO_SIN_ACTUALIZAR
+                            current.copy(isLoading = false, avisoCatalogo = aviso.takeIf { current.esElGuardado })
                         } else {
                             Timber.e(e, "❌ [TableMenu] Sin catálogo en memoria y el refresco falló")
                             current.copy(
@@ -151,6 +144,22 @@ class TableMenuViewModel @Inject constructor(
                         }
                     }
                 },
+            )
+        }
+    }
+
+    private suspend fun mostrarElGuardado(venueId: String) {
+        val guardados = leerCatalogoGuardado(venueId).ifEmpty { return }
+        val productos = guardados.map { it.aMenuDeMesas() }
+        val familias = reglasDeMesas.familiasDe(productos)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                products = productos,
+                familias = familias,
+                categories = categoriasDe(guardados),
+                errorMessage = null,
+                esElGuardado = true,
             )
         }
     }
@@ -216,6 +225,9 @@ class TableMenuViewModel @Inject constructor(
 
 /** D86: el aviso de «Agregar productos» cuando el menú es el guardado en la terminal. */
 internal const val AVISO_CATALOGO_GUARDADO = "Sin conexión: menú guardado en la terminal. La ronda se guarda y se sube sola."
+
+/** El SERVIDOR contestó con un error y se sigue vendiendo con el menú guardado. */
+internal const val AVISO_CATALOGO_SIN_ACTUALIZAR = "No se pudo actualizar el menú: es el guardado en la terminal."
 
 /** D86: un producto del catálogo guardado (el de «Cobrar» rápido) visto como producto de Mesas. */
 internal fun ProductoGuardado.aMenuDeMesas(): MenuProduct = MenuProduct(

@@ -161,6 +161,7 @@ fun TableMenuScreen(
                 PieDelMenu(
                     total = pendingLines.fold(BigDecimal.ZERO) { suma, line -> suma + line.lineTotal }.takeIf { pendingLines.isNotEmpty() },
                     enviando = enCamino.isNotEmpty(),
+                    aviso = uiState.avisoCatalogo,
                     onVerCuenta = onNavigateBack,
                     onEnviar = onEnviarRonda,
                 )
@@ -181,15 +182,6 @@ fun TableMenuScreen(
                 else -> {
                     // Con el teclado abierto se acorta la lista y el pie queda debajo: así caben resultados.
                     Column(modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
-                        // D86: sin red se pide del catálogo guardado en la terminal; se dice con todas sus letras.
-                        uiState.avisoCatalogo?.let { aviso ->
-                            Text(
-                                text = aviso,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space2),
-                            )
-                        }
                         val buscando = busqueda
                         if (buscando != null) {
                             BuscadorDelMenu(texto = buscando, onTexto = { busqueda = it }, onCerrar = { busqueda = null })
@@ -262,11 +254,22 @@ private fun PieDelMenu(
     total: BigDecimal?,
     /** La ronda anterior sigue en camino: ésta espera a que termine. */
     enviando: Boolean,
+    /** D86: sin red se pide del menú guardado en la terminal; se dice aquí abajo para que los productos no se muevan bajo el dedo. */
+    aviso: String?,
     onVerCuenta: () -> Unit,
     onEnviar: () -> Unit,
 ) {
     Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
         HorizontalDivider()
+        aviso?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(start = Spacing.Space4, end = Spacing.Space4, top = Spacing.Space3),
+            )
+        }
         Row(
             modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
             horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),

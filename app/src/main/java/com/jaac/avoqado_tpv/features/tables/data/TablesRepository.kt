@@ -1082,7 +1082,9 @@ class TablesRepository @Inject constructor(
     ): Result<DiscountOutcome> {
         val detras = esperaSuSeparacion(venueId, orderId)
         // Uno con ámbito no lo aplica la cola, y aquí no hay duda de si entró: no salió. Sin fila que frene el cobro.
-        if (detras && !deCuenta) return Result.failure(ScopedDiscountRequiresConnectionException())
+        if (detras && !deCuenta) {
+            return Result.failure(ScopedDiscountRequiresConnectionException("Esta cuenta se está separando: espera a que se sincronice y da el descuento otra vez."))
+        }
         val onlineResult = if (detras) detrasDeSuSeparacion() else try {
             api.applyDiscount(venueId, orderId, ApplyDiscountRequest(discountId = discountId)).toApplyDiscountResult(conTextoDePermiso = true)
         } catch (e: CancellationException) {
@@ -1956,9 +1958,12 @@ class TablesRepository @Inject constructor(
      * «ya está» si al reenviarlo la cuenta ya lo trae. No sabemos si el toque llegó (la respuesta pudo perderse), así que el texto es cierto
      * en los dos casos, como [NoConfirmadaException] (Codex r7 y r8: adivinarlo desde la cuenta fallaba). Pide revisar cuando la
      * cuenta se sincronice, no antes: la fila frena el cobro hasta entonces y una lectura de antes puede no traerlo todavía (Codex r11 #1). Ver KDoc de [applyDiscount].
+     *
+     * hz:14c40593:D5: con la separación de la cuenta sin subir sí se sabe que no salió, aunque haya red: ése lleva su propio [mensaje].
      */
-    class ScopedDiscountRequiresConnectionException :
-        Exception("Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.")
+    class ScopedDiscountRequiresConnectionException(
+        mensaje: String = "Sin conexión: no pudimos confirmar el descuento. Cuando la cuenta se sincronice, revisa el total: si el descuento falta y todavía corresponde, dalo otra vez.",
+    ) : Exception(mensaje)
 
     /** Quitar un descuento aplicado falló y NO es un rechazo de negocio del server — nunca se encola, ver KDoc de [removeDiscount]. */
     class RemoveDiscountRequiresConnectionException :

@@ -326,6 +326,16 @@ class SepararPorLaColaTest {
     }
 
     @Test
+    fun `con red, el descuento de un producto dice que espere a la separación, no que falta conexión`() = runBlocking<Unit> {
+        encolarSeparacion("K1", POZOLE.id)
+
+        // La misma excepción que sin red: «Cobrar mesa» deja su texto en el pie hasta «Entendido».
+        val fallo = repo.applyDiscount(VENUE, ORIGINAL, "2x1", deCuenta = false).exceptionOrNull() as ScopedDiscountRequiresConnectionException
+
+        assertThat(fallo).hasMessageThat().isEqualTo("Esta cuenta se está separando: espera a que se sincronice y da el descuento otra vez.")
+    }
+
+    @Test
     fun `P1 con un Deshacer en la cola también queda detrás`() = runBlocking<Unit> {
         encolarDeshacer("cuenta-nueva-ya-confirmada")
 

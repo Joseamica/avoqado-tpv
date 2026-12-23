@@ -352,19 +352,22 @@ class SecureStorage @Inject constructor(
     /**
      * Guarda el token y el refresh token de una sesión nueva en UNA escritura: quien lea los dos (la marca de cada petición,
      * D19) ve la sesión vieja o la nueva, nunca el refresh de una con el token de la otra (Codex r2 #1, «Cambiar Empleado»).
-     * hz:14c40593:D7: con ellos va [firmaDeAutor]; sin ella (SERVIDOR anterior) se borra la de la sesión pasada.
+     * hz:14c40593:D7: con ellos va [firmaDeAutor] (de quién es y la firma); sin ella (SERVIDOR anterior) se borra la de la sesión pasada.
      */
-    fun saveSessionTokens(accessToken: String, refreshToken: String, firmaDeAutor: String? = null) {
+    fun saveSessionTokens(accessToken: String, refreshToken: String, firmaDeAutor: Pair<String, String>? = null) {
         encryptedPrefs.edit().putString(KEY_SESSION_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken)
-            .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor).apply()
+            .putString(KEY_FIRMA_DE_AUTOR, firmaDeAutor?.let { (staffId, firma) -> "$staffId|$firma" }).apply()
         Timber.d("Session tokens saved securely")
     }
 
     /**
      * hz:14c40593:D7: la firma que el SERVIDOR dio al entrar esta persona con su PIN. Viaja con lo que hace sin red en Mesas, para que quede
      * a su nombre y con su permiso aunque lo suba la sesión de otra. No sirve para entrar.
+     * `null` si no es de quien está adentro: una app anterior no la conoce, así que si se regresa de versión y entra otra persona, aquí
+     * sigue la de la primera al volver a actualizar.
      */
-    fun getFirmaDeAutor(): String? = encryptedPrefs.getString(KEY_FIRMA_DE_AUTOR, null)
+    fun getFirmaDeAutor(): String? =
+        encryptedPrefs.getString(KEY_FIRMA_DE_AUTOR, null)?.split('|')?.takeIf { it.size == 2 && it[0] == getStaffId() }?.get(1)
 
     /**
      * Get refresh token

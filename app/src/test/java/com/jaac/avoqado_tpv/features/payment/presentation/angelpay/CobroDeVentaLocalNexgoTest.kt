@@ -498,6 +498,7 @@ class CobroDeVentaLocalNexgoTest {
     @Test fun `D6 cada fallo de la impresora tiene su texto y ninguno enseña el codigo`() {
         assertThat(avisoDeImpresion(FalloDeImpresora(-1005, "x"))).isEqualTo(sinPapel)
         assertThat(avisoDeImpresion(FalloDeImpresora(-1004, "x"))).isEqualTo("La impresora está ocupada. Espera a que termine.")
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1009, "x"))).isEqualTo("La impresora está ocupada. Espera a que termine.")
         assertThat(avisoDeImpresion(FalloDeImpresora(-1008, "x"))).isEqualTo("La impresora está muy caliente: espera un momento.")
         assertThat(avisoDeImpresion(FalloDeImpresora(-1999, "x (-1999)"))).isEqualTo("No se pudo imprimir. Intenta de nuevo.")
         assertThat(avisoDeImpresion(IOException("timeout"))).isEqualTo("No se pudo imprimir. Intenta de nuevo.")

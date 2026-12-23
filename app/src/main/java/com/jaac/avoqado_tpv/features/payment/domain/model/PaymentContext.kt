@@ -166,6 +166,8 @@ sealed class PaymentContext {
         val isOfflineReplay: Boolean = false,
         /** Epoch ms en que la venta entró a la cola (`QueuedPayment.createdAt`); sólo lo llena el replay. Lealtad: hora de la venta. */
         val createdAtLocal: Long? = null,
+        /** Epoch ms en que se ABRIÓ el intento de tarjeta; sólo lo llena la recuperación de la libreta (`LedgerApprovalRecovery`). */
+        val capturadoEnAparato: Long? = null,
         override val queueClaimToken: String? = null,
         override val shiftMembership: String? = "UNKNOWN",
         override val localShiftSessionId: String? = null,

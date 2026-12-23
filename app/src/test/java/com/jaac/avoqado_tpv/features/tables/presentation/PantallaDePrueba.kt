@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.content.res.Resources
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -20,7 +21,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
-import java.util.concurrent.TimeUnit
 
 /*
  * Pinta una pantalla de verdad en una prueba de la Mac (`createComposeRule` sólo está en `androidTest`) y da lo que lee TalkBack y responde al
@@ -30,10 +30,10 @@ import java.util.concurrent.TimeUnit
 
 internal const val TAMANO_DE_LA_TERMINAL = "w360dp-h640dp-xhdpi"
 
-/** Lo que se ve de [contenido]. Con [enVentana], lo que se ve de la ventana que abre. */
+/** Lo que se ve de [contenido]. Con [enVentana], lo que se ve de la ventana que abre. Cierra lo que se haya pintado antes. */
 internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit): List<SemanticsNode> {
-    val actividad = if (enVentana) ActividadSinRecursos::class.java else ComponentActivity::class.java
-    val activity = Robolectric.buildActivity(actividad).also { abiertas += it }.setup().get()
+    cerrarPantallas()
+    val activity = Robolectric.buildActivity(ActividadSinRecursos::class.java).also { abiertas += it }.setup().get()
     // Sin `AvoqadoTheme`: su letra es un recurso de la app y aquí no hay.
     activity.setContent { MaterialTheme { contenido() } }
     if (enVentana) return laVentanaAhora()
@@ -43,8 +43,9 @@ internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit
 
 private val abiertas = mutableListOf<ActivityController<*>>()
 
-/** Una pantalla que se queda con su ruedita girando deja sin cuadros a las de las pruebas que siguen: se cierran al terminar cada una. */
+/** Con una ruedita girando en la de antes, Robolectric no termina nunca de abrir la que sigue. */
 internal fun cerrarPantallas() {
+    if (abiertas.isEmpty()) return
     abiertas.forEach { it.pause().stop().destroy() }
     abiertas.clear()
     esperar()
@@ -57,16 +58,16 @@ internal fun laVentanaAhora(): List<SemanticsNode> {
 }
 
 /**
- * Cuadro por cuadro. Con el reloj de fábrica de Robolectric cada cuadro da el siguiente en el acto: una pantalla con su ruedita girando no
- * termina nunca de esperar y la corrida se queda colgada.
+ * Tarea por tarea y con tope. En Robolectric cada cuadro da el siguiente en el acto: con una ruedita girando, `idleFor` no regresa nunca y la
+ * corrida se queda colgada. Pausar su reloj tampoco sirve: lo olvida entre pruebas, y desde la segunda la pantalla ya no recibe cuadros.
  */
 internal fun esperar(segundos: Long = 1) {
-    ShadowChoreographer.setPaused(true)
-    ShadowChoreographer.setFrameDelay(Duration.ofMillis(CUADRO_MS))
-    repeat((segundos * 1_000 / CUADRO_MS).toInt() + 1) { shadowOf(Looper.getMainLooper()).idleFor(CUADRO_MS, TimeUnit.MILLISECONDS) }
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+    val cola = shadowOf(Looper.getMainLooper())
+    val fin = SystemClock.uptimeMillis() + segundos * 1_000
+    while (cola.nextScheduledTaskTime.toMillis() in 1 until fin) cola.runOneTask()
+    SystemClock.setCurrentTimeMillis(fin)
 }
-
-private const val CUADRO_MS = 16L
 
 private fun leer(raiz: View): List<SemanticsNode> {
     fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)

@@ -2586,9 +2586,11 @@ class TableOrderViewModelTest {
         items = listOf(OrderDetailItem(id = "i2", productId = "tacos", quantity = 1, total = BigDecimal("89.00"))),
     )
 
-    private fun enLaCuentaCobradaDeM5() {
+    /** Con [yaSeSabe] en `false`, otro aparato la cobró y esta terminal todavía la ve abierta: a una que ya ve cobrada no le manda rondas. */
+    private fun enLaCuentaCobradaDeM5(yaSeSabe: Boolean = true) {
         tableSession.start(TableSession.Active(tableId = "mesa-5", tableNumber = "M5", areaName = "Barra", orderId = "O1", total = BigDecimal("25.00")))
-        coEvery { repository.getOrder(venueId, "O1") } returns Result.success(cuentaCobrada())
+        val cuenta = if (yaSeSabe) cuentaCobrada() else cuentaCobrada().copy(paymentStatus = "PENDING", amountLeft = BigDecimal("25.00"))
+        coEvery { repository.getOrder(venueId, "O1") } returns Result.success(cuenta)
     }
 
     private fun calmaDeLaCola() {
@@ -2749,7 +2751,7 @@ class TableOrderViewModelTest {
     /** Codex r4: «Abrir» y «Enviar ronda» no se cruzan: una ronda nueva nunca nace para la cobrada a media apertura. */
     @Test
     fun D16_mientras_se_abre_la_cuenta_aparte_no_se_manda_una_ronda() = runTest {
-        enLaCuentaCobradaDeM5()
+        enLaCuentaCobradaDeM5(yaSeSabe = false)
         coEvery { syncOutbox.confirmadasConCuentaAparte(venueId, any()) } returns listOf(ackDeRondaEnCuentaAparte())
         val tarde = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrder(venueId, "O2") } coAnswers { tarde.await() }
@@ -2769,7 +2771,7 @@ class TableOrderViewModelTest {
 
     @Test
     fun D16_mientras_se_manda_una_ronda_no_se_abre_la_cuenta_aparte() = runTest {
-        enLaCuentaCobradaDeM5()
+        enLaCuentaCobradaDeM5(yaSeSabe = false)
         coEvery { syncOutbox.confirmadasConCuentaAparte(venueId, any()) } returns listOf(ackDeRondaEnCuentaAparte())
         val enviando = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.addItems(venueId, "O1", any(), any(), any(), any()) } coAnswers { enviando.await() }

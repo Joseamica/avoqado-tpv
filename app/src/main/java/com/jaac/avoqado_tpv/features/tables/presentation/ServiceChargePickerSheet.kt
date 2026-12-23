@@ -53,7 +53,7 @@ fun ServiceChargePickerSheet(
     modifier: Modifier = Modifier,
 ) {
     var tocado by remember { mutableStateOf<String?>(null) }
-    HojaDeMesas(titulo = "Aplicar cargo", onDismiss = onDismiss, modifier = modifier) {
+    HojaDeMesas(titulo = "Aplicar cargo", onDismiss = onDismiss, modifier = modifier, loQueSeVe = isLoading to charges) {
         ListaDeLaHoja(
             cargando = isLoading,
             fallo = loadError.takeIf { charges.isEmpty() },

@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.RootForTest
@@ -21,6 +22,9 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CancellationException
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
@@ -52,7 +56,7 @@ internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit
     return leer(activity.window.decorView)
 }
 
-private val abiertas = mutableListOf<ActivityController<*>>()
+private val abiertas = mutableListOf<ActivityController<out ComponentActivity>>()
 
 /** Al terminar cada prueba: lo que se queda abierto le quita cuadros a la que sigue. */
 internal fun cerrarPantallas() {
@@ -83,26 +87,51 @@ internal fun textosCortados(): List<String> = textosPintados()
     .filter { (nodo, medida) -> medida.multiParagraph.didExceedMaxLines || nodo.boundsInRoot.height < medida.multiParagraph.height.toInt() }
     .map { (nodo, _) -> nodo }.textos()
 
-/** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. */
-internal fun laVentanaAhora(): List<SemanticsNode> {
-    esperar()
+/** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. Sin [espera], como está en este instante. */
+internal fun laVentanaAhora(espera: Boolean = true): List<SemanticsNode> {
+    if (espera) esperar()
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
 
 internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
 
-/** Un toque con el dedo (no la acción que usa TalkBack) en la última pantalla, o en la última ventana, y 90 ms: lo que tarda el segundo de un doble toque. */
-internal fun tocarConElDedo(donde: Offset, enVentana: Boolean = false) {
+/**
+ * Un toque con el dedo (no la acción que usa TalkBack) en la última pantalla, o en la última ventana, y 90 ms: lo que tarda el segundo de un doble
+ * toque. Con [yaMismo], en este instante: lo pendiente corre después.
+ */
+internal fun tocarConElDedo(donde: Offset, enVentana: Boolean = false, yaMismo: Boolean = false) {
     val ventana = if (enVentana) ShadowDialog.getLatestDialog().window!! else abiertas.last().get().window
     val vista = vistaDeCompose(ventana.decorView)!!
-    vista.dispatchWindowFocusChanged(true)
-    shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+    if (!yaMismo) {
+        vista.dispatchWindowFocusChanged(true)
+        shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+    }
     val baja = SystemClock.uptimeMillis()
     listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { accion ->
         MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, donde.x, donde.y, 0).also(vista::dispatchTouchEvent).recycle()
         shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
     }
 }
+
+/** Corre lo pendiente de una tarea en una hasta que la última pantalla ya diga [texto]: se queda en ese mismo cuadro, sin lo que sigue después de pintar. */
+internal fun justoCuandoDiga(texto: String) {
+    Snapshot.sendApplyNotifications()
+    repeat(500) {
+        if (texto in leer(abiertas.last().get().window.decorView).textos()) return
+        shadowOf(Looper.getMainLooper()).runOneTask()
+    }
+    error("Nunca dijo «$texto»")
+}
+
+/** El teclado del aparato sale con [alto] pixeles, o se guarda con 0. */
+internal fun elTecladoMide(alto: Int) {
+    val medidas = WindowInsetsCompat.Builder().setSystemWindowInsets(Insets.of(0, 0, 0, alto)).build()
+    ViewCompat.dispatchApplyWindowInsets(vistaDeCompose(abiertas.last().get().window.decorView)!!, medidas)
+    shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+}
+
+/** El botón físico de «atrás». */
+internal fun atrasDelAparato() = abiertas.last().get().onBackPressedDispatcher.onBackPressed()
 
 /** Algo tapó la última pantalla ([alFrente] = false) o se quitó. */
 internal fun laPantallaQueda(alFrente: Boolean) {

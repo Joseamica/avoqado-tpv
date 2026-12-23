@@ -129,6 +129,7 @@ fun TablesScreen(
     var selectedTable by remember { mutableStateOf<DiningTable?>(null) }
     var showQuarantineSheet by remember { mutableStateOf(false) }
     val avisos = remember { SnackbarHostState() }
+    AtrasDelAparato(onNavigateBack)
 
     TablesScreenContent(
         modifier = modifier,

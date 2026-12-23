@@ -508,7 +508,8 @@ internal fun TableCheckoutScreenContent(
     TecladoSinEmpujarEffect()
 
     Scaffold(
-        modifier = modifier.sinDobleToque().imePadding(),
+        // Mientras decía «Cargando cuenta…» ahí no había botón: el toque impaciente caía en «Efectivo» en cuanto salía.
+        modifier = modifier.sinDobleToque(listOf(efectivoDisponible(state, chargeableAmount), state.cierraEnCero, state.cobroEnCurso, state.splitType)).imePadding(),
         topBar = {
             AvoqadoTopBar(
                 title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",
@@ -832,6 +833,7 @@ internal fun CheckSummaryCard(
     razonDeRebajaFija?.let { razon ->
         AlertDialog(
             onDismissRequest = { razonDeRebajaFija = null },
+            modifier = Modifier.sinDobleToque(),
             properties = DialogProperties(dismissOnClickOutside = false), // el segundo toque sobre lo que la abre la cerraba
             title = {
                 ImmersiveSystemUiEffect()
@@ -851,6 +853,7 @@ internal fun CheckSummaryCard(
             val ocupado = if (pendiente.esCargo) isRemovingServiceCharge else isRemovingDiscount
             AlertDialog(
                 onDismissRequest = { porQuitar = null },
+                modifier = Modifier.sinDobleToque(),
                 properties = DialogProperties(dismissOnClickOutside = false), // el segundo toque sobre lo que la abre la cerraba
                 title = {
                     ImmersiveSystemUiEffect()
@@ -1302,6 +1305,9 @@ internal fun subtituloDelCobro(state: TableCheckoutState): String? = when {
     else -> "Restante ${pesos(state.remaining)}"
 }
 
+/** D9: un cobro va en camino, o falta releer la cuenta después de uno: ni «Efectivo» ni «Tarjeta» se tocan. */
+internal val TableCheckoutState.cobroEnCurso: Boolean get() = isProcessingCash || isHandingOffToCard || saldoPorConfirmar
+
 /** hz:d9cc7052:D2 (3b): «Efectivo» se puede tocar (sin contar un cobro en curso): ahí también se ofrece «Calcular el cambio». */
 internal fun efectivoDisponible(state: TableCheckoutState, chargeableAmount: BigDecimal): Boolean =
     // EFECTIVO + "por artículo" no existe hoy — PAY_CASH no acepta paidProductsId (ver KDoc de TablesRepository.payCash).
@@ -1452,7 +1458,7 @@ private fun CheckoutBottomBar(
     val cardSupportsThisSplit = state.splitType == CheckoutSplitType.FULLPAYMENT || BuildConfig.ENABLE_PAX_SDK
     // D9: una sola reserva de cobro — con efectivo esperando respuesta o una tarjeta abriéndose, el otro botón espera.
     // D9 (encargo 49276c): tras entregar una tarjeta, los dos esperan a que se relea la cuenta.
-    val cobroEnCurso = state.isProcessingCash || state.isHandingOffToCard || state.saldoPorConfirmar
+    val cobroEnCurso = state.cobroEnCurso
     val cardAvailable = state.cardPaymentEnabled && cardSupportsThisSplit && chargeableAmount > BigDecimal.ZERO
     val cardEnabled = cardAvailable && !cobroEnCurso
     val cashSupportsThisSplit = state.splitType != CheckoutSplitType.PERPRODUCT

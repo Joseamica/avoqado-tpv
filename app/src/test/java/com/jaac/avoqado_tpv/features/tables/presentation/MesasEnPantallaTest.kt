@@ -3,11 +3,14 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import android.app.Application
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,9 +20,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
+import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
@@ -40,6 +48,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import java.io.File
 import java.math.BigDecimal
 
 /** hz:9a3fa1e1:D4 (22-dic): el plano, la lista y la ventana de la mesa, pintados de verdad a 360 × 640 dp: qué se lee y qué responde al dedo. */
@@ -587,6 +596,135 @@ class MesasEnPantallaTest {
         assertThat(cobros).isEqualTo(1)
     }
 
+    /** Auditoría r6 #1: con internet lento decía «Cargando cuenta…»; el toque impaciente caía en «Efectivo» en cuanto llegaba la cuenta. */
+    @Test
+    fun D4_el_toque_impaciente_no_cobra_en_cuanto_llega_la_cuenta() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        tocarConElDedo(efectivo)
+        esperar(3)
+        pantalla.value = debe90
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** Auditoría r7 #1: el medio segundo se empezaba a contar después de pintar, y el toque que caía en ese mismo cuadro todavía cobraba. */
+    @Test
+    fun D4_el_toque_que_cae_justo_cuando_llega_la_cuenta_tampoco_cobra() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        tocarConElDedo(efectivo)
+        esperar(3)
+        pantalla.value = debe90
+        justoCuandoDiga("Efectivo")
+        tocarConElDedo(efectivo, yaMismo = true)
+        assertThat(cobros).isEqualTo(0)
+    }
+
+    /** Auditoría r7 #4: en $0.00 no hay «Efectivo» y el toque impaciente cerraba la cuenta en cuanto llegaba. */
+    @Test
+    fun D4_el_toque_impaciente_no_cierra_la_cuenta_regalada_en_cuanto_llega() {
+        val regalada = TableCheckoutState(
+            isLoading = false, remaining = BigDecimal.ZERO,
+            check = OrderDetail(id = "orden-1", total = BigDecimal.ZERO, items = deTres.items),
+        )
+        assertThat(regalada.cierraEnCero).isTrue()
+        var cierres = 0
+        val cerrar = nodos { Cobro(regalada) }.queSeTocan().single { it.dice("Cerrar cuenta (\$0.00)") }.boundsInRoot.center
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cierres++ }) }
+        yaTeniaRato()
+        tocarConElDedo(cerrar)
+        esperar(3)
+        pantalla.value = regalada
+        tocarConElDedo(cerrar)
+        assertThat(cierres).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(cerrar)
+        assertThat(cierres).isEqualTo(1)
+    }
+
+    /** Auditoría r7 #2: dos toques en la lupa del teclado; el primero lo guardaba y el segundo caía en «Enviar ronda», que estaba debajo. */
+    @Test
+    fun D4_lo_que_el_teclado_acaba_de_destapar_no_toma_el_toque_que_iba_al_teclado() {
+        var arriba = 0
+        var abajo = 0
+        nodos {
+            Column(Modifier.sinDobleToque().fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().clickable { arriba++ })
+                Box(Modifier.weight(1f).fillMaxWidth().clickable { abajo++ })
+            }
+        }
+        val enLaLista = Offset(360f, 300f)
+        val enElPie = Offset(600f, 1200f)
+        yaTeniaRato()
+        elTecladoMide(500)
+        esperar()
+        elTecladoMide(0)
+        tocarConElDedo(enElPie)
+        assertThat(abajo).isEqualTo(0)
+        tocarConElDedo(enLaLista) // lo que ya se veía sí toma el toque
+        assertThat(arriba).isEqualTo(1)
+
+        esperar()
+        tocarConElDedo(enElPie)
+        assertThat(abajo).isEqualTo(1)
+    }
+
+    /** Auditoría r7 #3: dos «atrás» del aparato seguidos en «Cobrar» dejaban la cuenta en blanco o salían hasta el inicio. */
+    @Test
+    fun D4_mientras_la_pantalla_va_entrando_el_boton_fisico_no_regresa_otra() {
+        val pantalla = object : LifecycleOwner { override val lifecycle = LifecycleRegistry(this) }
+        pantalla.lifecycle.currentState = Lifecycle.State.STARTED
+        var salidas = 0
+        nodos { CompositionLocalProvider(LocalLifecycleOwner provides pantalla) { AtrasDelAparato { salidas++ } } }
+        atrasDelAparato()
+        assertThat(salidas).isEqualTo(0)
+
+        pantalla.lifecycle.currentState = Lifecycle.State.RESUMED
+        atrasDelAparato()
+        assertThat(salidas).isEqualTo(1)
+        listOf("TablesScreen.kt" to "AtrasDelAparato(onNavigateBack)", "TableOrderScreen.kt" to "AtrasDelAparato(intentarSalir)").forEach { (archivo, uso) ->
+            assertThat(File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation/$archivo").readText()).contains(uso)
+        }
+    }
+
+    /** Auditoría r6 #3: el de abajo sube a su lugar, y un doble toque en «Quitar» se llevaba los dos sin preguntar. */
+    @Test
+    fun D4_un_doble_toque_en_Quitar_quita_un_solo_producto() {
+        val porEnviar = mutableStateOf(listOf("Café", "Pan", "Té").map { PendingRoundCart.Line(productId = it, name = it, unitPrice = BigDecimal.TEN, quantity = 1) })
+        val cuenta = nodos {
+            TableOrderScreenContent(
+                session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
+                check = debe90.check, isLoadingCheck = false, checkLoadFailed = false, isSending = false, sendTakingLong = false,
+                pendingLines = porEnviar.value, queuedLines = emptyList(), porActualizar = false, totalPorCambiar = false,
+                readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
+                onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
+                onCantidad = { id, cantidad -> if (cantidad == 0) porEnviar.value = porEnviar.value.filter { it.lineId != id } },
+            )
+        }
+        val quitar = cuenta.queSeTocan().first { it.dice("Quitar") }.boundsInRoot.center
+        yaTeniaRato()
+        tocarConElDedo(quitar)
+        tocarConElDedo(quitar)
+        assertThat(porEnviar.value.map { it.name }).containsExactly("Pan", "Té").inOrder()
+
+        esperar()
+        tocarConElDedo(quitar)
+        assertThat(porEnviar.value.map { it.name }).containsExactly("Té")
+    }
+
     /** N86, 23-dic: dos toques en «Listo» del recibo cobraban en efectivo la parte que faltaba. */
     @Test
     fun D4_al_cerrarse_el_recibo_el_segundo_toque_no_cobra_lo_que_falta() {
@@ -668,6 +806,31 @@ class MesasEnPantallaTest {
         tocarConElDedo(arriba, enVentana = true)
         esperar(2)
         assertThat(cerradas).isEqualTo(1)
+    }
+
+    /** Auditoría r6 #5: con las animaciones apagadas quedaba escondida, tapando la pantalla. */
+    @Test
+    fun D4_la_X_cierra_la_hoja_aunque_acabe_de_salir() {
+        var cerradas = 0
+        val abierta = mutableStateOf(false)
+        nodos { if (abierta.value) HojaDeMesas(titulo = "Mesa M4", onDismiss = { cerradas++ }) { Text("Total") } }
+        abierta.value = true
+        laPantallaQueda(alFrente = false) // 50 ms
+        laVentanaAhora(espera = false).queSeTocan().single { it.seLlama("Cerrar") }.tocar()
+        esperar(2)
+        assertThat(cerradas).isEqualTo(1)
+    }
+
+    /** Auditoría r6 #2: lo que se toca en una ventana sin la pieza no cuenta como «el toque anterior», y la de abajo dejaba pasar el segundo. */
+    @Test
+    fun D4_toda_ventana_de_Mesas_lleva_sinDobleToque() {
+        val carpeta = File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation")
+        val sinLaPieza = carpeta.listFiles { f -> f.extension == "kt" }!!.flatMap { archivo ->
+            Regex("""(?m)^\s*(AlertDialog|DropdownMenu|Dialog|Popup)\(""").findAll(archivo.readText())
+                .filterNot { "sinDobleToque(" in archivo.readText().substring(it.range.first).take(260) }
+                .map { "${archivo.name}: ${it.value.trim()}" }
+        }
+        assertThat(sinLaPieza).isEmpty()
     }
 
     private val cobro = CashReceiptSummary(

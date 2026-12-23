@@ -14,7 +14,7 @@ class SalirConRondaSinEnviarTest {
 
     @Test
     fun la_flecha_y_el_boton_fisico_preguntan_por_el_mismo_camino() {
-        assertThat(pantalla).contains("BackHandler(enabled = true) { intentarSalir() }")
+        assertThat(pantalla).contains("AtrasDelAparato(intentarSalir)")
         assertThat(pantalla).contains("onNavigateBack = intentarSalir,")
         assertThat(pantalla).contains("if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano()")
         // Nadie más tira la ronda desde la pantalla.

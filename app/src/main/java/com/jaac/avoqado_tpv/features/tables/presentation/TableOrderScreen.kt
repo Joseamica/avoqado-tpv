@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -277,7 +276,7 @@ fun TableOrderScreen(
     }
     // hz:403fe421:D6: la flecha y el botón físico salían sin preguntar y lo capturado se borraba. Mismo aviso que el POS.
     val intentarSalir: () -> Unit = { if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano() }
-    BackHandler(enabled = true) { intentarSalir() }
+    AtrasDelAparato(intentarSalir)
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
@@ -500,6 +499,7 @@ internal fun textoDeProductosSinEnviar(cantidad: Int, seQuedan: Boolean = false)
 private fun ProductosSinEnviarDialog(cantidad: Int, seQuedan: Boolean = false, onVolver: () -> Unit, onDescartar: () -> Unit) {
     AlertDialog(
         onDismissRequest = onVolver,
+        modifier = Modifier.sinDobleToque(),
         // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
         properties = DialogProperties(dismissOnClickOutside = false),
         title = {
@@ -634,7 +634,8 @@ internal fun TableOrderScreenContent(
     val esperaElEnvio = isSending && pendingLines.isEmpty()
 
     Scaffold(
-        modifier = modifier.sinDobleToque(pendingLines.isEmpty()), // «Enviar ronda» se vuelve «Cobrar» en el mismo lugar
+        // Al quitar un producto, el de abajo sube a su lugar; «Enviar ronda» se vuelve «Cobrar», y se prende al saberse de quién es la mesa.
+        modifier = modifier.sinDobleToque(pendingLines.map { it.lineId } to puedeEditar),
         topBar = {
             Column {
                 AvoqadoTopBar(
@@ -1102,7 +1103,7 @@ private fun TableOrderOverflowMenu(
     IconButton(onClick = { expanded = true }) {
         Icon(Icons.Default.MoreVert, contentDescription = "Más acciones")
     }
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.sinDobleToque()) {
         ImmersiveSystemUiEffect()
         OpcionDelMenu("Nombre y personas", Icons.Default.Edit, motivos.cambiar, alElegir(onEditDetailsClick))
         OpcionDelMenu("Separar cuenta", Icons.AutoMirrored.Filled.CallSplit, motivos.separar, alElegir(onSplitClick))

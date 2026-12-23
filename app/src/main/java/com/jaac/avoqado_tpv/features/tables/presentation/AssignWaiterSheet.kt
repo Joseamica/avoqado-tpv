@@ -57,6 +57,7 @@ fun AssignWaiterSheet(
         onDismiss = onDismiss,
         modifier = modifier,
         ocupada = isAssigning,
+        loQueSeVe = isLoading to staff, // un toque aquí ya cambia de mesero
     ) {
         ListaDeLaHoja(
             cargando = isLoading,

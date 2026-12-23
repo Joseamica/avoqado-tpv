@@ -30,6 +30,8 @@ import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.FalloDeImpresora
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.avisoDeImpresion
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder
 import com.jaac.avoqado_tpv.features.payment.data.repository.PaymentQueueRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
@@ -448,6 +450,126 @@ class CobroDeVentaLocalNexgoTest {
     @Test fun `error tardio de impresora no aparece en otra venta`() = runTest {
         Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         comprobarImpresionTardia(Result.failure(IOException("sin papel")))
+    }
+
+    // hz:16b4e757:D6: en la N86 sin papel, «Imprimir» no decía nada: el fallo sólo iba al registro.
+    private fun avisoEnPantalla(): String? {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        return org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
+    }
+
+    private val sinPapel = "No salió el ticket. Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
+
+    @Test fun `D6 cobro registrado sin papel dice la causa en cada toque y conserva el cobro`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        coEvery { sdk.printTicket(any()) } answers { Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")) }
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        val exito = vm.state.value as AngelPayPaymentState.Success
+        repeat(2) {
+            vm.printReceipt(exito.receipt)
+            esperar("El botón no se soltó") { !vm.isPrinting.value }
+            assertThat(avisoEnPantalla()).isEqualTo(sinPapel)
+            assertThat(vm.state.value).isEqualTo(exito)
+            org.robolectric.shadows.ShadowToast.reset()
+        }
+    }
+
+    @Test fun `D6 venta guardada sin red y sin papel dice la misma causa`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        coEvery { sdk.printTicket(any()) } answers { Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")) }
+        cobrar()
+        vm.printReceipt(null)
+        esperar("El botón no se soltó") { !vm.isPrinting.value }
+        assertThat(avisoEnPantalla()).isEqualTo(sinPapel)
+    }
+
+    @Test fun `D6 el fallo del ticket anterior no avisa sobre el cobro siguiente`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val entro = CompletableDeferred<Unit>()
+        val seguir = CompletableDeferred<Result<Unit>>()
+        coEvery { sdk.printTicket(any()) } coAnswers { entro.complete(Unit); seguir.await() }
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        val raiz = checkNotNull(vm.viewModelScope.coroutineContext[Job])
+        val previos = raiz.children.toSet()
+        vm.printReceipt((vm.state.value as AngelPayPaymentState.Success).receipt)
+        esperar("No llegó a imprimir") { entro.isCompleted }
+        val impresion = raiz.children.single { it !in previos }
+        vm.resetPayment(); iniciar(otraVenta())
+        seguir.complete(Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")))
+        esperar("La impresión no terminó") { impresion.isCompleted }
+        assertThat(vm.sendReceiptMessage.value).isNull()
+    }
+
+    // hz:7a1c7b0b:D2: el ticket ya no muere con la pantalla; si falla después de salir, se dice de qué cobro era.
+    private val delAnterior = "No salió el ticket del cobro anterior. Imprímelo después desde «Pagos»."
+
+    private suspend fun imprimirYSalir(resultado: Result<Unit>, salir: () -> Unit) {
+        val entro = CompletableDeferred<Unit>()
+        val seguir = CompletableDeferred<Result<Unit>>()
+        coEvery { sdk.printTicket(any()) } coAnswers { entro.complete(Unit); seguir.await() }
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        vm.printReceipt((vm.state.value as AngelPayPaymentState.Success).receipt)
+        esperar("No llegó a imprimir") { entro.isCompleted }
+        salir()
+        seguir.complete(resultado)
+        esperar("La impresión no terminó") { !vm.isPrinting.value }
+    }
+
+    @Test fun `D2 si falla con la pantalla ya cerrada avisa que fue el ticket del cobro anterior`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        imprimirYSalir(Result.failure(FalloDeImpresora(-1005, "sin papel"))) { vm.viewModelScope.cancel() }
+        assertThat(avisoEnPantalla()).isEqualTo(delAnterior)
+    }
+
+    @Test fun `D2 si falla con otro cobro en pantalla el aviso no se confunde con ese cobro`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        imprimirYSalir(Result.failure(FalloDeImpresora(-1005, "sin papel"))) { vm.resetPayment(); iniciar(otraVenta()) }
+        assertThat(avisoEnPantalla()).isEqualTo(delAnterior)
+        assertThat(vm.sendReceiptMessage.value).isNull()
+    }
+
+    // «Ver en Pagos» no limpia el cobro: el aviso no puede quedarse en un mensaje que sólo lee la pantalla que se cerró.
+    @Test fun `D2 el aviso sale aunque nadie este viendo la pantalla del cobro`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        imprimirYSalir(Result.failure(FalloDeImpresora(-1005, "sin papel"))) {}
+        assertThat(avisoEnPantalla()).isEqualTo(sinPapel)
+        assertThat(vm.sendReceiptMessage.value).isNull()
+    }
+
+    @Test fun `D2 si el ticket sale despues de cerrar la pantalla no avisa nada`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        imprimirYSalir(Result.success(Unit)) { vm.viewModelScope.cancel() }
+        assertThat(avisoEnPantalla()).isNull()
+    }
+
+    @Test fun `D2 mientras imprime el boton esta ocupado y otro toque no manda un segundo ticket`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val seguir = CompletableDeferred<Result<Unit>>()
+        val entro = CompletableDeferred<Unit>()
+        coEvery { sdk.printTicket(any()) } coAnswers { entro.complete(Unit); seguir.await() }
+        cobrar()
+        vm.printReceipt(null)
+        assertThat(vm.isPrinting.value).isTrue()
+        esperar("No llegó a imprimir") { entro.isCompleted }
+        vm.printReceipt(null)
+        seguir.complete(Result.success(Unit))
+        esperar("El botón no se soltó") { !vm.isPrinting.value }
+        coVerify(exactly = 1) { sdk.printTicket(any()) }
+    }
+
+    @Test fun `D2 el boton Imprimir se pinta con lo que de verdad pasa en la impresora`() {
+        val dir = "src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/angelpay/"
+        assertThat(java.io.File(dir + "AngelPaySuccessContent.kt").readText()).doesNotContain("isPrinting = true")
+        assertThat(java.io.File(dir + "AngelPayPaymentScreen.kt").readText()).contains("isPrinting = isPrinting,")
+    }
+
+    @Test fun `D6 cada fallo de la impresora tiene su texto y ninguno enseña el codigo`() {
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1005, "x"))).isEqualTo(sinPapel)
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1004, "x"))).isEqualTo("La impresora está ocupada. Espera a que termine.")
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1009, "x"))).isEqualTo("La impresora está ocupada. Espera a que termine.")
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1008, "x"))).isEqualTo("La impresora está muy caliente: espera un momento.")
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1999, "x (-1999)"))).isEqualTo("No se pudo imprimir. Intenta de nuevo.")
+        assertThat(avisoDeImpresion(IOException("timeout"))).isEqualTo("No se pudo imprimir. Intenta de nuevo.")
     }
 
     private suspend fun comprobarImpresionTardia(resultado: Result<Unit>) {

@@ -39,8 +39,9 @@ object LoggingInterceptor {
         // Tienda híbrida parte 2 (Codex r1 #2): `pageToken` y `proofToken` son la prueba de posesión de una tarjeta de regalo.
         // D1: `autorizacionDelDescuento` es el token del PIN del gerente que viaja en el cuerpo de `with-items`.
         // Task 16 (rutas A3): `maskedPan` del `/fast` (BIN y últimos 4) nunca sale en el log.
+        // hz:14c40593:D7: `firmaDeAutor` dice quién hizo lo que sube la cola; con ella vale el permiso de esa persona.
         // Permisos 4d-2: `autorizacion` es el token del PIN del gerente en los pedidos en línea (Listo, Entregado, Cancelar, Ya llegó).
-        "\"(supervisorPin|pin|password|newPin|currentPin|commandToken|token|accessToken|refreshToken|pageToken|proofToken|autorizacionDelDescuento|autorizacion|maskedPan)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?)",
+        "\"(supervisorPin|pin|password|newPin|currentPin|commandToken|token|accessToken|refreshToken|pageToken|proofToken|autorizacionDelDescuento|autorizacion|firmaDeAutor|maskedPan)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d+(?:\\.\\d+)?)",
     )
 
     /**

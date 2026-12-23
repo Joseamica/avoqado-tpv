@@ -43,6 +43,11 @@ class LoggingInterceptorTest {
         assertThat(LoggingInterceptor.censurarCuerpoSensible(error)).isEqualTo(error)
     }
 
+    @Test fun `hz14c40593 D7 la firma de autor no sale en el log`() {
+        assertThat(LoggingInterceptor.censurarCuerpoSensible("""{"id":"i1","firmaDeAutor":"eyJh.eyJz.abc-_1","seq":7}"""))
+            .isEqualTo("""{"id":"i1","firmaDeAutor":"***","seq":7}""")
+    }
+
     @Test fun `la autorizacion del descuento del cliente no sale en el log, el resto del cuerpo si`() {
         val cuerpo = """{"orderDiscountId":"d-10","discount":10.0,"total":90.0,"autorizacionDelDescuento":"tok-d","externalId":"llave-1"}"""
         assertThat(LoggingInterceptor.censurarCuerpoSensible(cuerpo))

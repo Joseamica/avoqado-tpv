@@ -2,6 +2,8 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.content.res.Resources
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -9,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.InfiniteAnimationPolicy
 import androidx.compose.ui.platform.ViewRootForTest
@@ -87,6 +90,25 @@ internal fun laVentanaAhora(): List<SemanticsNode> {
 }
 
 internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
+
+/** Un toque con el dedo (no la acción que usa TalkBack) en la última pantalla, o en la última ventana, y 90 ms: lo que tarda el segundo de un doble toque. */
+internal fun tocarConElDedo(donde: Offset, enVentana: Boolean = false) {
+    val ventana = if (enVentana) ShadowDialog.getLatestDialog().window!! else abiertas.last().get().window
+    val vista = vistaDeCompose(ventana.decorView)!!
+    vista.dispatchWindowFocusChanged(true)
+    shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+    val baja = SystemClock.uptimeMillis()
+    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { accion ->
+        MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, donde.x, donde.y, 0).also(vista::dispatchTouchEvent).recycle()
+        shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+    }
+}
+
+/** Algo tapó la última pantalla ([alFrente] = false) o se quitó. */
+internal fun laPantallaQueda(alFrente: Boolean) {
+    vistaDeCompose(abiertas.last().get().window.decorView)!!.dispatchWindowFocusChanged(alFrente)
+    shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+}
 
 /**
  * Las rueditas no giran, igual que en `createComposeRule`. En Robolectric cada cuadro da el siguiente en el acto: con una girando, `idleFor` no

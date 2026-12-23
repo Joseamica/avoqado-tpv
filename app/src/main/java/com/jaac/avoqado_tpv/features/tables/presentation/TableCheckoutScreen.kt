@@ -83,6 +83,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -492,7 +493,7 @@ internal fun TableCheckoutScreenContent(
     TecladoSinEmpujarEffect()
 
     Scaffold(
-        modifier = modifier.imePadding(),
+        modifier = modifier.sinDobleToque().imePadding(),
         topBar = {
             AvoqadoTopBar(
                 title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",
@@ -812,6 +813,7 @@ internal fun CheckSummaryCard(
     razonDeRebajaFija?.let { razon ->
         AlertDialog(
             onDismissRequest = { razonDeRebajaFija = null },
+            properties = DialogProperties(dismissOnClickOutside = false), // el segundo toque sobre lo que la abre la cerraba
             title = {
                 ImmersiveSystemUiEffect()
                 Text("Rebaja fija")
@@ -830,6 +832,7 @@ internal fun CheckSummaryCard(
             val ocupado = if (pendiente.esCargo) isRemovingServiceCharge else isRemovingDiscount
             AlertDialog(
                 onDismissRequest = { porQuitar = null },
+                properties = DialogProperties(dismissOnClickOutside = false), // el segundo toque sobre lo que la abre la cerraba
                 title = {
                     ImmersiveSystemUiEffect()
                     Text(pregunta.titulo)

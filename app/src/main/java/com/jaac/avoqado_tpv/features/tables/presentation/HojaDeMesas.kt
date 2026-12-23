@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -96,16 +97,20 @@ internal fun HojaDeMesas(
     contenido: @Composable ColumnScope.() -> Unit,
 ) {
     val vaEnCamino by rememberUpdatedState(ocupada)
+    val seAbrio = remember { SystemClock.uptimeMillis() }
     val estado = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = remember { { valor: SheetValue -> valor != SheetValue.Hidden || !vaEnCamino } },
+        // Recién abierta tampoco: el segundo toque sobre la mesa caía en lo oscuro y la cerraba.
+        confirmValueChange = remember {
+            { valor: SheetValue -> valor != SheetValue.Hidden || (!vaEnCamino && SystemClock.uptimeMillis() - seAbrio >= RECIEN_ABIERTO_MS) }
+        },
     )
     val alcance = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = estado, modifier = modifier) {
         // Con «atrás», Material la esconde sin preguntarle a `confirmValueChange`.
         BackHandler(enabled = ocupada) {}
         ImmersiveSystemUiEffect()
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
+        Column(Modifier.sinDobleToque().fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
             Row(verticalAlignment = if (detalle == null) Alignment.CenterVertically else Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {

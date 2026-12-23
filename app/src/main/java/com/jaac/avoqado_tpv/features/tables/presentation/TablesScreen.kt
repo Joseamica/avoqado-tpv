@@ -284,7 +284,7 @@ internal fun TablesScreenContent(
     val areas = remember(uiState.tables) { uiState.areas }
     val area = uiState.areaALaVista(viewMode)
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.sinDobleToque(),
         topBar = {
             Column {
                 AvoqadoTopBar(

@@ -631,7 +631,7 @@ internal fun TableOrderScreenContent(
     val esperaElEnvio = isSending && pendingLines.isEmpty()
 
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.sinDobleToque(pendingLines.isEmpty()), // «Enviar ronda» se vuelve «Cobrar» en el mismo lugar
         topBar = {
             Column {
                 AvoqadoTopBar(

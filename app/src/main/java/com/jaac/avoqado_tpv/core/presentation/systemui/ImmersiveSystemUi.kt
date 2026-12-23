@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.systemui
 
 import android.app.Activity
-import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import android.view.ViewTreeObserver
@@ -12,6 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -42,21 +42,17 @@ fun applyTpvImmersiveMode(window: Window) {
 
 /**
  * Para una pantalla que ya se acomoda con `imePadding()`: que Android no la empuje además hacia arriba al salir el teclado. Con los dos, el
- * encabezado se salía de la pantalla y quedaba un hueco sobre las teclas (PAX, 22-dic). Al salir de la pantalla vuelve el del manifiesto.
+ * encabezado se salía de la pantalla y quedaba un hueco sobre las teclas (PAX, 22-dic). Al salir de la pantalla queda como estaba.
  */
 @Composable
 fun TecladoSinEmpujarEffect() {
     val ventana = (LocalContext.current as? Activity)?.window ?: return
     // Con la pantalla al frente, no mientras exista: al pasar de una a otra, la que sale se pausa ANTES de que ésta lo pida.
     LifecycleResumeEffect(ventana) {
+        val antes = ventana.attributes.softInputMode
         @Suppress("DEPRECATION")
         ventana.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        // Esto corre dos veces: al pausarse y al irse. La segunda ya no es suya: se lo quitaría a la pantalla que llegó.
-        var suyo = true
-        onPauseOrDispose {
-            if (suyo) ventana.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
-            suyo = false
-        }
+        onPauseOrDispose { ventana.setSoftInputMode(antes) }
     }
 }
 
@@ -67,11 +63,11 @@ fun TecladoSinEmpujarEffect() {
 fun avisarCuandoSeGuardeElTeclado(ventana: Window) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
     val vista = ventana.decorView
-    var antes = 0
+    var puesto = false
     vista.viewTreeObserver.addOnGlobalLayoutListener {
-        val abajo = Rect().also(vista::getWindowVisibleDisplayFrame).bottom
-        if (abajo > antes) vista.requestApplyInsets()
-        antes = abajo
+        val ahora = ViewCompat.getRootWindowInsets(vista)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (puesto && !ahora) vista.requestApplyInsets()
+        puesto = ahora
     }
 }
 

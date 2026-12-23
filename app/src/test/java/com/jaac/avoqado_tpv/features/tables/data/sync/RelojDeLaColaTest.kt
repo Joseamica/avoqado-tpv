@@ -23,6 +23,7 @@ class RelojDeLaColaTest {
         val dao = mockk<SyncIntentDao>()
         val secureStorage = mockk<SecureStorage>()
         every { secureStorage.getSerialNumber() } returns "term-1"
+        every { secureStorage.getFirmaDeAutor() } returns null
         lateinit var outbox: SyncOutbox
         var marcadaAlEscribir: Boolean? = null
         coEvery { dao.resolve("c1", any(), any(), any(), any()) } answers {

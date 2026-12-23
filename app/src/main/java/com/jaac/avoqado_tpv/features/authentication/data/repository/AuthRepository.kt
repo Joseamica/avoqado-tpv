@@ -255,7 +255,7 @@ class AuthRepository @Inject constructor(
         Timber.d("💾 Saving session to SecureStorage")
 
         // Save tokens (D19: con la misma llave que una renovación en vuelo, y los dos en una sola escritura)
-        synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken) }
+        synchronized(sesionLock) { secureStorage.saveSessionTokens(authResponse.accessToken, authResponse.refreshToken, authResponse.firmaDeAutor) }
 
         // Save auth context
         secureStorage.saveVenueId(authResponse.venueId)

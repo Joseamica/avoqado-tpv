@@ -394,6 +394,8 @@ class TablesViewModel @Inject constructor(
         val yaNoEstan = sinTraslados.sinSubir() - cuentas.map { it.cuenta.id }.toSet()
         // Las que ya subieron se quedan con su id real hasta que llegue un plano que las traiga.
         val confirmadas = try {
+            // hz:14c40593:D5: de la que no se pudo separar, lo capturado y sin enviar pasa a la original.
+            yaNoEstan.forEach { tableSyncCoordinator.regresarSiNoSeSeparo(venueId, it) }
             yaNoEstan.mapNotNull { id -> saldoDeMesaSinRed.aperturaConfirmada(venueId, id)?.let { id to it } }.toMap()
         } catch (e: CancellationException) {
             throw e

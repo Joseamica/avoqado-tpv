@@ -97,9 +97,9 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
-import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
+import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_SIN_IMPORTE
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -152,6 +152,8 @@ fun TableCheckoutScreen(
     tarjetaNoAbrio: Boolean = false,
     alAtenderTarjetaNoAbrio: () -> Unit = {},
     onPaymentFinished: () -> Unit,
+    /** hz:14c40593:D5: se separó una cuenta y ésta ya es la nueva: vuelve a entrar a «Cobrar», sin nada de la anterior. */
+    onCuentaNueva: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: TableCheckoutViewModel = hiltViewModel(),
 ) {
@@ -248,6 +250,8 @@ fun TableCheckoutScreen(
         }
     }
 
+    LaunchedEffect(state.cuentaNueva) { if (state.cuentaNueva) onCuentaNueva() }
+
     // 🧾 Recibo de EFECTIVO — ver KDoc del LaunchedEffect(tableReleased, cashReceipt)
     // de arriba. Se muestra en TODO cobro (encolado o no); solo cuando
     // [CashReceiptSummary.isSettlingPayment] es true se agrega la invitación a
@@ -342,6 +346,7 @@ fun TableCheckoutScreen(
         onEntendidoAvisoDelCobro = viewModel::consumeAvisoDelCobro,
         onEntendidoDescuentoSinConexion = viewModel::cerrarAvisoDelDescuento,
         onSelectSplitType = viewModel::selectSplitType,
+        onSeparar = viewModel::abrirSeparar,
         onCustomAmountChanged = viewModel::setCustomAmountInput,
         onEqualPartsChanged = viewModel::setEqualParts,
         onEqualPartsPayingForChanged = viewModel::setEqualPartsPayingFor,
@@ -416,6 +421,15 @@ fun TableCheckoutScreen(
         }
     }
 
+    state.separar?.let { hoja ->
+        SplitOrderSheet(
+            hoja = hoja,
+            productos = state.check?.items.orEmpty(),
+            onDismiss = viewModel::cerrarSeparar,
+            onConfirm = viewModel::separar,
+        )
+    }
+
     if (showDiscountSheet) {
         DiscountPickerSheet(
             discounts = availableDiscounts,
@@ -467,6 +481,7 @@ internal fun TableCheckoutScreenContent(
     onEntendidoAvisoDelCobro: () -> Unit = {},
     onEntendidoDescuentoSinConexion: () -> Unit = {},
     onSelectSplitType: (CheckoutSplitType) -> Unit,
+    onSeparar: () -> Unit = {},
     onCustomAmountChanged: (String) -> Unit,
     onEqualPartsChanged: (Int) -> Unit,
     onEqualPartsPayingForChanged: (Int) -> Unit,
@@ -560,6 +575,7 @@ internal fun TableCheckoutScreenContent(
                             check = check,
                             remaining = state.remaining,
                             sinCuenta = state.avisoSinRed ?: state.efectivoBloqueadoPor ?: SIN_CUENTA_SIN_RED,
+                            conSaldoDeLaCola = state.avisoSinRed != null,
                             isRemovingDiscount = isRemovingDiscount || ocupada,
                             onRemoveDiscount = onRemoveDiscount,
                             isRemovingServiceCharge = isRemovingServiceCharge || ocupada,
@@ -614,9 +630,10 @@ internal fun TableCheckoutScreenContent(
                         item(key = "split-chips") {
                             SplitTypeChips(
                                 selected = state.splitType,
-                                // hz:9a3fa1e1:D4: en la Nexgo ni el efectivo ni la tarjeta cobran «Por producto»: no se ofrece.
-                                itemsAvailable = BuildConfig.ENABLE_PAX_SDK && !check?.items.isNullOrEmpty(),
                                 onSelect = onSelectSplitType,
+                                seSepara = state.separable?.tieneQueSeparar == true,
+                                motivoParaNoSeparar = state.motivoParaNoSeparar,
+                                onSeparar = onSeparar,
                             )
                         }
 
@@ -793,6 +810,8 @@ internal fun CheckSummaryCard(
     remaining: BigDecimal,
     /** D86: qué decir cuando no hay cheque del SERVIDOR (mesa abierta sin red aquí, o sin red y sin cuenta leída). */
     sinCuenta: String = SIN_CUENTA_SIN_RED,
+    /** Sin cuenta leída, pero con lo que debe según la cola de esta terminal ([remaining]). */
+    conSaldoDeLaCola: Boolean = false,
     isRemovingDiscount: Boolean = false,
     onRemoveDiscount: (String) -> Unit = {},
     isRemovingServiceCharge: Boolean = false,
@@ -851,7 +870,7 @@ internal fun CheckSummaryCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (sinCuenta == COBRO_CON_LO_DE_ESTA_TERMINAL) {
+                if (conSaldoDeLaCola) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = Spacing.Space2))
                     SummaryRow(label = "Por cobrar", amount = remaining, emphasized = true)
                 }
@@ -1090,16 +1109,33 @@ private val FORMAS_DE_DIVIDIR = listOf(
 @Composable
 private fun SplitTypeChips(
     selected: CheckoutSplitType,
-    itemsAvailable: Boolean,
     onSelect: (CheckoutSplitType) -> Unit,
+    /** hz:14c40593:D5: «Por producto» no es una forma de cobrar esta cuenta: abre la hoja que la separa. */
+    seSepara: Boolean,
+    motivoParaNoSeparar: String?,
+    onSeparar: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
-        FORMAS_DE_DIVIDIR.filter { it != CheckoutSplitType.PERPRODUCT || itemsAvailable }.chunked(2).forEach { fila ->
+        FORMAS_DE_DIVIDIR.filter { it != CheckoutSplitType.PERPRODUCT || seSepara }.chunked(2).forEach { fila ->
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
                 fila.forEach { forma ->
-                    OpcionDeTexto(forma.label, elegida = forma == selected, onClick = { onSelect(forma) }, modifier = Modifier.weight(1f))
+                    val separa = forma == CheckoutSplitType.PERPRODUCT
+                    OpcionDeTexto(
+                        texto = forma.label,
+                        elegida = forma == selected,
+                        onClick = { if (separa) onSeparar() else onSelect(forma) },
+                        modifier = Modifier.weight(1f),
+                        enabled = !separa || motivoParaNoSeparar == null,
+                    )
                 }
             }
+        }
+        if (seSepara && motivoParaNoSeparar != null) {
+            Text(
+                text = "Por producto: $motivoParaNoSeparar",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1338,6 +1374,8 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
         // hz:f0b1dac7:D1: el cierre en $0.00 espera a la red, como en ANDROID.
         ?: state.cierreEnCeroEsperaPor?.takeIf { state.cierraEnCero }
         ?: state.yaNoSeCobra?.takeIf { state.avisoDelCobro == null }
+        // hz:14c40593:D5 (r1·3): el efectivo ya se puede cobrar; «Reintentar» le pregunta otra vez al SERVIDOR.
+        ?: state.cardPaymentDisabledReason?.takeIf { it == ESPERA_LA_SEPARACION }?.let(::razonDeTarjeta)
     val puedeReintentar = aviso != null && if (avisoDeLaTarjeta != null) {
         !state.revisandoSaldo
     } else {
@@ -1346,7 +1384,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
         state.pendienteSinSubir != null || (state.check == null && !state.isProvisional) ||
             // hz:d9cc7052:D2 (Codex r3 #2): se la pueden regresar.
             aviso == state.mesaDeOtro ||
-            (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
+            (state.isProvisional && aviso == SALDO_NO_RECUPERADO) || aviso == SEPARADA_SIN_IMPORTE || aviso == razonDeTarjeta(ESPERA_LA_SEPARACION)
     }
     val razonDeLaTarjeta = when {
         state.cierraEnCero || cerradaEnOtroAparato(state) -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.
@@ -1359,10 +1397,12 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
     return AvisosDelPie(
         aviso = aviso,
         puedeReintentar = puedeReintentar,
-        razonDeLaTarjeta = razonDeLaTarjeta?.takeIf { it != aviso },
+        razonDeLaTarjeta = razonDeLaTarjeta?.takeIf { it != aviso && razonDeTarjeta(it) != aviso },
         enCamino = aviso != null && (aviso == CUENTA_SE_ACTUALIZA || state.lecturasALaVista > 0),
     )
 }
+
+private fun razonDeTarjeta(razon: String) = "Tarjeta: ${razon.replaceFirstChar(Char::lowercase)}"
 
 /**
  * hz:9a3fa1e1:D4 (N86 sin internet, 22-dic): sin la cuenta (ni un saldo seguro) no hay nada que cobrar; `null` = sí se ve la cuenta. La misma
@@ -1468,7 +1508,7 @@ private fun CheckoutBottomBar(
         }
         val tarda = tardaEnGuardar(state.isProcessingCash)
         listOfNotNull(
-            pie.razonDeLaTarjeta?.let { "Tarjeta: ${it.replaceFirstChar(Char::lowercase)}" },
+            pie.razonDeLaTarjeta?.let(::razonDeTarjeta),
             "«Por producto» sólo se cobra con tarjeta.".takeIf { !cashSupportsThisSplit },
             "Sigue guardando el cobro… no vuelvas a tocar".takeIf { tarda },
         ).forEach { razon ->

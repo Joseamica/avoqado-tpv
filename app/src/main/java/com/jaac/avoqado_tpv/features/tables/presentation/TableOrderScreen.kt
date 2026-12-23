@@ -80,8 +80,8 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
+import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
-import com.jaac.avoqado_tpv.features.tables.data.paraSeparar
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -152,7 +152,9 @@ fun TableOrderScreen(
     }
 
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER.
-    val isSplitting by viewModel.isSplitting.collectAsStateWithLifecycle()
+    val separable by viewModel.separable.collectAsStateWithLifecycle()
+    val hojaDeSeparar by viewModel.separar.collectAsStateWithLifecycle()
+    val cuentaNueva by viewModel.cuentaNueva.collectAsStateWithLifecycle()
     val isComping by viewModel.isComping.collectAsStateWithLifecycle()
     val compTerminadas by viewModel.compTerminadas.collectAsStateWithLifecycle()
     val isMoving by viewModel.isMoving.collectAsStateWithLifecycle()
@@ -178,7 +180,6 @@ fun TableOrderScreen(
     val isSplittingBySeat by viewModel.isSplittingBySeat.collectAsStateWithLifecycle()
     val isUpdatingDetails by viewModel.isUpdatingDetails.collectAsStateWithLifecycle()
 
-    var showSplitSheet by remember { mutableStateOf(false) }
     var showCompSheet by remember { mutableStateOf(false) }
     var showMoveSheet by remember { mutableStateOf(false) }
     var showMergeSheet by remember { mutableStateOf(false) }
@@ -188,7 +189,6 @@ fun TableOrderScreen(
     var showAssignSheet by remember { mutableStateOf(false) }
     var showSplitBySeatDialog by remember { mutableStateOf(false) }
     var showEditDetailsSheet by remember { mutableStateOf(false) }
-    var splitTriggered by remember { mutableStateOf(false) }
     var compTriggered by remember { mutableStateOf(false) }
     var moveTriggered by remember { mutableStateOf(false) }
     var mergeTriggered by remember { mutableStateOf(false) }
@@ -200,12 +200,6 @@ fun TableOrderScreen(
     // error ya se muestra en el snackbar compartido) — nunca antes, para que
     // el mesero vea el spinner del botón mientras la acción está en vuelo.
     // También con `error`: si se negó sin esperar, Compose nunca ve el `true` y la hoja se quedaba tapando el aviso.
-    LaunchedEffect(isSplitting, error) {
-        if (splitTriggered && !isSplitting) {
-            showSplitSheet = false
-            splitTriggered = false
-        }
-    }
     // Cortesía: por el contador y no por la bajada de isComping (D4): si termina sin esperar, Compose nunca ve el true.
     LaunchedEffect(compTerminadas) {
         if (compTriggered) {
@@ -304,6 +298,12 @@ fun TableOrderScreen(
         }
     }
 
+    val irACobrar = {
+        viewModel.alIrACobrar() // hz:80ad6cb1:D2: al regresar, la cuenta se relee
+        onNavigateToCheckout()
+    }
+    LaunchedEffect(cuentaNueva) { if (cuentaNueva) irACobrar() }
+
     TableOrderScreenContent(
         // hz:f0b1dac7:D1 (Codex r3 #3): con el Wi‑Fi conectado sin salida, la cuenta en $0.00 también espera.
         isOnline = isOnline && servidorContesta,
@@ -337,11 +337,9 @@ fun TableOrderScreen(
         onCantidad = viewModel::cambiarCantidad,
         onRetryLoad = viewModel::loadCheck,
         onActualizar = viewModel::actualizarCuenta,
-        onNavigateToCheckout = {
-            viewModel.alIrACobrar() // hz:80ad6cb1:D2: al regresar, la cuenta se relee
-            onNavigateToCheckout()
-        },
-        onSplitClick = { showSplitSheet = true },
+        onNavigateToCheckout = irACobrar,
+        separable = separable,
+        onSplitClick = viewModel::abrirSeparar,
         onCompClick = { showCompSheet = true },
         onMoveClick = {
             showMoveSheet = true
@@ -360,15 +358,12 @@ fun TableOrderScreen(
         onEditDetailsClick = { showEditDetailsSheet = true },
     )
 
-    if (showSplitSheet) check?.let { cuenta ->
+    hojaDeSeparar?.let { hoja ->
         SplitOrderSheet(
-            hoja = HojaDeSeparar(cuenta.paraSeparar(cobrable = false), separando = isSplitting),
-            productos = cuenta.items,
-            onDismiss = { if (!isSplitting) showSplitSheet = false },
-            onConfirm = { itemIds ->
-                splitTriggered = true
-                viewModel.splitOrder(itemIds)
-            },
+            hoja = hoja,
+            productos = check?.items.orEmpty(),
+            onDismiss = viewModel::cerrarSeparar,
+            onConfirm = viewModel::separar,
         )
     }
 
@@ -550,8 +545,10 @@ internal fun TableOrderScreenContent(
      */
     readOnlyForPayment: Boolean,
     lockOwnerName: String?,
-    /** D86: saldo de una mesa que esta terminal abrió sin red (`null` si no es provisional). */
+    /** D86: ver [TableOrderViewModel.saldoSinRed]. */
     saldoSinRed: SaldoSinRed? = null,
+    /** hz:14c40593:D5: ver [TableOrderViewModel.separable]. */
+    separable: SepararCuenta.Revisada? = null,
     /** Ver [TableOrderViewModel.rondaSinSubir]. */
     rondaSinSubir: Boolean = false,
     /** Ver [TableOrderViewModel.totalPorCambiar]. */
@@ -590,7 +587,11 @@ internal fun TableOrderScreenContent(
     val checkTotal = check?.total
     // D86: una mesa abierta sin red en ESTA terminal se cobra con su saldo sin red (rondas propias menos efectivo propio).
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
-    val regaladaCompleta = !session.isProvisional && check?.regaladaCompleta() == true
+    // hz:14c40593:D5: lo que debe lo dice la cola: se abrió sin red aquí, o es parte de una separación que no ha subido. De ésa sí se sabe qué trae.
+    val sinSubir = session.isProvisional || saldoSinRed != null
+    val separada = (saldoSinRed as? SaldoSinRed.Conocido)?.separada == true
+    val deLaCola = separable?.cuenta?.renglones.orEmpty().takeIf { check == null && sinSubir }.orEmpty()
+    val regaladaCompleta = !sinSubir && check?.regaladaCompleta() == true
     // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.
     val mandadoSinVer = queuedLines.isEmpty() && !isSending && if (session.isProvisional) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
@@ -598,29 +599,30 @@ internal fun TableOrderScreenContent(
         rondaSinSubir
     }
     val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer || totalPorCambiar
-    val motivoSinPagar = if (session.isProvisional && porSincronizar) {
+    val motivoSinPagar = if (sinSubir && (porSincronizar || deLaCola.isNotEmpty())) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
     } else {
         CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
     }
-    val cerradaPor = check?.takeUnless { session.isProvisional }?.porQueSeCerro()
+    val cerradaPor = check?.takeUnless { sinSubir }?.porQueSeCerro()
     // "Pagar" solo tiene sentido con algo YA en la cuenta (rondas enviadas,
     // no lo pendiente de enviar) — una mesa recién abierta sin nada mandado
     // a cocina no tiene cheque contra el cual cobrar. 🔴 Y cuelga de
     // [readOnlyForPayment], NUNCA de `readOnly` — ver [checkoutButtonVisible].
     val canCheckout = checkoutButtonVisible(
         readOnlyForPayment = readOnlyForPayment,
-        isProvisional = session.isProvisional,
+        isProvisional = sinSubir,
         checkTotal = checkTotal,
         saldoProvisional = saldoProvisional,
         regaladaCompleta = regaladaCompleta && isOnline,
-        cerrada = !session.isProvisional && check?.let { it.anulada() || it.cobrada() } == true,
+        cerrada = !sinSubir && check?.let { it.anulada() || it.cobrada() } == true,
     )
     // Mover, cancelar, cambiar de mesero y el nombre también valen en una mesa abierta sin red aquí: viajan por la cola con su id local.
     val motivos = motivosDelMenu(
         check = check,
         ajenaDe = if (readOnly) lockOwnerName ?: OTRO_MESERO else null,
-        isProvisional = session.isProvisional,
+        isProvisional = sinSubir,
+        separable = separable,
         enviando = isSending,
         actualizando = recienEnviadas.isNotEmpty(),
     )
@@ -634,7 +636,7 @@ internal fun TableOrderScreenContent(
             Column {
                 AvoqadoTopBar(
                     title = session.titulo(if (check == null) session.nombre else check.customerName),
-                    subtitle = subtituloDeLaCuenta(check, session.isProvisional),
+                    subtitle = if (separada) "Por sincronizar" else subtituloDeLaCuenta(check, sinSubir),
                     onNavigationClick = onNavigateBack,
                     actions = {
                         if (cerradaPor == null) TableOrderOverflowMenu(
@@ -669,15 +671,15 @@ internal fun TableOrderScreenContent(
                 sendTakingLong = sendTakingLong,
                 puedeEditar = puedeEditar,
                 cargando = esperaElEnvio ||
-                    isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty() || porActualizar) && !session.isProvisional,
+                    isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty() || porActualizar) && !sinSubir,
                 canCheckout = canCheckout && !esperaElEnvio,
                 checkTotal = montoDePagar(
-                    isProvisional = session.isProvisional,
+                    isProvisional = sinSubir,
                     check = check,
                     saldoProvisional = saldoProvisional,
                     porConfirmar = efectivoPorConfirmar,
                 ),
-                faltaPorSubir = (porSincronizar || recienEnviadas.isNotEmpty() || porActualizar) && !session.isProvisional,
+                faltaPorSubir = (porSincronizar || recienEnviadas.isNotEmpty() || porActualizar) && !sinSubir,
                 motivoSinPagar = motivoSinPagar,
                 onAddProducts = onAddProducts,
                 onSendRound = onSendRound,
@@ -694,7 +696,7 @@ internal fun TableOrderScreenContent(
                 isLoadingCheck = isLoadingCheck,
                 check = check,
                 checkLoadFailed = checkLoadFailed,
-                isProvisional = session.isProvisional,
+                isProvisional = sinSubir,
                 hasPendingOrQueuedLines = pendingLines.isNotEmpty() || queuedLines.isNotEmpty() || recienEnviadas.isNotEmpty(),
                 sinConexion = !isOnline,
             )
@@ -734,7 +736,14 @@ internal fun TableOrderScreenContent(
                     yaMandadas("Enviada a cocina", recienEnviadas, onActualizar.takeUnless { isLoadingCheck || check == null })
                     yaMandadas("Por sincronizar", queuedLines, onActualizar.takeUnless { check == null })
 
-                    if (check == null && !session.isProvisional && (isLoadingCheck || checkLoadFailed)) {
+                    if (deLaCola.isNotEmpty()) {
+                        item(key = "de-la-cola") { SectionHeader("En la cuenta") }
+                        items(deLaCola, key = { "cola-${it.id}" }) {
+                            LineRowCard(it.nombre, it.cantidad, it.parteCents?.let { parte -> BigDecimal.valueOf(parte, 2) }, null, null)
+                        }
+                    }
+
+                    if (check == null && !sinSubir && (isLoadingCheck || checkLoadFailed)) {
                         item(key = "falta-cargar") { FaltaCargarLaCuenta(cargando = isLoadingCheck, onReintentar = onActualizar) }
                     }
 
@@ -757,7 +766,7 @@ internal fun TableOrderScreenContent(
 
                     // hz:80ad6cb1:D2: antes «Ver cuenta» sólo pintaba rondas y el «Pagar · $71.50» no cuadraba con los
                     // productos ($85.00) sin decir por qué. Ahora el mismo desglose de «Cobrar», sin «Quitar».
-                    resumenDeVerCuenta(check, session.isProvisional)?.let { cuenta ->
+                    resumenDeVerCuenta(check, sinSubir)?.let { cuenta ->
                         item(key = "resumen") {
                             CheckSummaryCard(
                                 check = cuenta,
@@ -778,7 +787,7 @@ internal fun TableOrderScreenContent(
                         }
                     }
 
-                    if (cerradaPor == null && rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty() && recienEnviadas.isEmpty()) {
+                    if (cerradaPor == null && rounds.isEmpty() && deLaCola.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty() && recienEnviadas.isEmpty()) {
                         item(key = "empty") {
                             EmptyOrderState(mandadoSinVer)
                         }
@@ -908,7 +917,8 @@ private fun LineRowCard(
     name: String,
     /** `null` cuando [controles] ya la enseña. */
     quantity: Int?,
-    total: BigDecimal,
+    /** `null` = todavía no se sabe. */
+    total: BigDecimal?,
     modifiersLabel: String?,
     trailingBadge: Pair<String, Color>?,
     controles: (@Composable () -> Unit)? = null,
@@ -947,7 +957,7 @@ private fun LineRowCard(
                         }
                     }
                 }
-                Text(text = pesos(total), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                total?.let { Text(text = pesos(it), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }
             }
             controles?.invoke()
         }
@@ -1035,6 +1045,7 @@ internal fun motivosDelMenu(
     enviando: Boolean,
     /** La ronda ya entró y la cuenta que se ve todavía no la trae. */
     actualizando: Boolean = false,
+    separable: SepararCuenta.Revisada? = null,
 ): MotivosDelMenu {
     val ajena = ajenaDe?.let { "Cuenta de $it" }
     val ronda = if (enviando) "La ronda se está enviando" else "La cuenta se está actualizando".takeIf { actualizando }
@@ -1043,15 +1054,19 @@ internal fun motivosDelMenu(
     val sinEnviados = when {
         enviados.isNotEmpty() -> null
         isProvisional -> NECESITA_INTERNET
-        check == null -> "La cuenta todavía no carga"
+        check == null -> SIN_CARGAR
         else -> "Primero envía la ronda a cocina"
     }
     // El SERVIDOR rechaza cortesía, juntar y cancelar con un abono: el dinero ya quedó amarrado a esta cuenta.
     val conPago = "Ya tiene un pago".takeIf { (check?.tarjeta?.pagado ?: check?.paidAmount ?: BigDecimal.ZERO).signum() > 0 }
     return MotivosDelMenu(
         cambiar = ajena,
-        // Uno se va y otro se queda: con uno solo la hoja se abría y nunca dejaba confirmar.
-        separar = ajena ?: sinEnviados ?: "Necesita dos productos o más".takeIf { enviados.size < 2 },
+        separar = ajena ?: when {
+            separable == null -> sinEnviados ?: SIN_CARGAR
+            // Uno se va y otro se queda: con uno solo la hoja se abría y nunca dejaba confirmar.
+            !separable.tieneQueSeparar -> "Necesita dos productos o más"
+            else -> separable.motivo
+        },
         cortesia = ajena ?: sinEnviados ?: conPago ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
         // Juntar no resuelve una cuenta con id local (mesa abierta sin internet aquí).
         juntar = ajena ?: NECESITA_INTERNET.takeIf { isProvisional } ?: conPago ?: ronda,
@@ -1060,6 +1075,7 @@ internal fun motivosDelMenu(
 }
 
 private const val NECESITA_INTERNET = "Necesita internet"
+private const val SIN_CARGAR = "La cuenta todavía no carga"
 
 /**
  * Las demás acciones de la cuenta, en un solo ⋮. «Cancelar cuenta» va al final y aparte: es la única que destruye, y aquí sólo abre
@@ -1087,7 +1103,7 @@ private fun TableOrderOverflowMenu(
         ImmersiveSystemUiEffect()
         OpcionDelMenu("Nombre y personas", Icons.Default.Edit, motivos.cambiar, alElegir(onEditDetailsClick))
         OpcionDelMenu("Separar cuenta", Icons.AutoMirrored.Filled.CallSplit, motivos.separar, alElegir(onSplitClick))
-        if (conAsientos) OpcionDelMenu("Separar por asiento", Icons.Default.EventSeat, null, alElegir(onSplitBySeatClick))
+        if (conAsientos) OpcionDelMenu("Separar por asiento", Icons.Default.EventSeat, motivos.separar, alElegir(onSplitBySeatClick))
         OpcionDelMenu("Cortesía", Icons.Default.CardGiftcard, motivos.cortesia, alElegir(onCompClick))
         OpcionDelMenu("Mover a otra mesa", Icons.Default.SwapHoriz, motivos.cambiar, alElegir(onMoveClick))
         OpcionDelMenu("Juntar cuentas", Icons.AutoMirrored.Filled.CallMerge, motivos.juntar, alElegir(onMergeClick))

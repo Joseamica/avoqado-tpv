@@ -39,6 +39,14 @@ internal fun separacionesPorSubir(original: String, filas: List<SyncIntentEntity
 internal fun deshaceUnaSeparacion(fila: SyncIntentEntity, datos: JsonObject): Boolean =
     fila.type == SyncIntentTypes.MERGE_ORDERS && datos.get("deshacerSeparacion")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
 
+/** ¿[filas] es sólo separar, y deshacer algo que se separó en ellas mismas? Eso ya está en la foto y en el importe con que quedó la cuenta. */
+internal fun soloSeparan(filas: List<Pair<SyncIntentEntity, JsonObject>>): Boolean {
+    val nuevas = filas.filter { (fila, _) -> fila.type == SyncIntentTypes.SPLIT_ORDER }.map { (_, datos) -> datos.texto("newLocalOrderId") }
+    return filas.all { (fila, datos) ->
+        fila.type == SyncIntentTypes.SPLIT_ORDER || (deshaceUnaSeparacion(fila, datos) && datos.texto("sourceLocalOrderId") in nuevas)
+    }
+}
+
 /** ¿Esta separación no procedió? El SERVIDOR la rechazó, aunque ya esté marcada como resuelta: la cuenta que iba a nacer no existe. */
 internal val SyncIntentEntity.noSeSeparo: Boolean
     get() = type == SyncIntentTypes.SPLIT_ORDER && status != SyncIntentEntity.STATUS_PENDING && status != SyncIntentEntity.STATUS_ACKED
@@ -95,4 +103,43 @@ internal fun cuentaSeparadaDe(cuenta: String, filas: List<SyncIntentEntity>): Cu
     } ?: return CuentaSeparada(fila.seq, resto, sinAjustes, esLaOriginal = true, foto.filter { it.id !in seVan })
     val completa = if (resto != null && importe != null) resto + importe else null
     return CuentaSeparada(deshecha.first.seq, completa, sinAjustes, esLaOriginal = true, foto)
+}
+
+internal const val SEPARAR_SIN_LEER_LA_COLA = "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
+internal const val SEPARAR_CON_COBRO = "Esta cuenta ya tiene un cobro registrado: ya no se puede separar."
+internal const val SEPARAR_CON_RONDA_EN_CAMINO = "Espera a que termine de enviarse la ronda e intenta otra vez"
+internal const val SEPARAR_SIN_ENVIAR = "Envía o quita los productos pendientes antes de dividir"
+internal const val SEPARAR_CON_CAMBIOS = "Esta mesa tiene cambios sin sincronizar: sepárala cuando se sincronicen."
+
+/**
+ * hz:14c40593:D5: por qué [cuenta] no se separa ahora; `null` = se puede. Lo dice igual el chip de «Cobrar» y el menú de «Ver cuenta», antes de
+ * abrir la hoja. [filas] = lo de la cola, con cualquiera de sus [ids] (`null` = no se pudo leer); sus propias separaciones no la frenan.
+ * [mesaDe] = de quién es, si esta persona no la puede tocar. [conCobro] = un abono, un cobro en curso o una tarjeta de esta terminal por
+ * subir. [delServidor] = su razón, si la cuenta tiene algo que no sabe repartir.
+ */
+internal fun motivoParaNoSeparar(
+    cuenta: String,
+    ids: Collection<String>,
+    filas: List<SyncIntentEntity>?,
+    mesaDe: String?,
+    conCobro: Boolean,
+    rondaEnCamino: Boolean,
+    sinEnviar: Boolean,
+    provisional: Boolean,
+    delServidor: String?,
+): String? {
+    if (mesaDe != null) return "Mesa de $mesaDe: tu puesto no puede separar mesas de otro mesero."
+    val suyas = filas.orEmpty().mapNotNull { fila ->
+        parsear(fila.payloadJson)?.asJsonObject?.takeIf { datos -> ids.any { nombra(datos, it) } }?.let { fila to it }
+    }
+    val pendientes = suyas.filter { (fila, _) -> fila.status == SyncIntentEntity.STATUS_PENDING }
+    return when {
+        filas == null -> SEPARAR_SIN_LEER_LA_COLA
+        conCobro || suyas.any { (fila, _) -> fila.type == SyncIntentTypes.PAY_CASH } -> SEPARAR_CON_COBRO
+        rondaEnCamino -> SEPARAR_CON_RONDA_EN_CAMINO
+        sinEnviar -> SEPARAR_SIN_ENVIAR
+        provisional || !soloSeparan(pendientes) ||
+            pendientes.any { (fila, _) -> fila.seq > (cuentaSeparadaDe(cuenta, filas)?.desde ?: 0L) } -> SEPARAR_CON_CAMBIOS
+        else -> delServidor?.takeIf { it.isNotBlank() }
+    }
 }

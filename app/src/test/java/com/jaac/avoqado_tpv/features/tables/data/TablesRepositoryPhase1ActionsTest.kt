@@ -12,10 +12,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.AvailableDiscountsRespo
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResult
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.DiscountApplyResult
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderMoneySummary
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResponse
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResult
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
@@ -36,8 +32,8 @@ import java.io.IOException
 import java.math.BigDecimal
 
 /**
- * Fase 1 (2026-08-03) — las 4 acciones que la auditoría de completitud
- * encontró sin UI: `splitOrder` / `applyDiscount`+`getAvailableDiscounts` /
+ * Fase 1 (2026-08-03) — las acciones que la auditoría de completitud
+ * encontró sin UI: `applyDiscount`+`getAvailableDiscounts` /
  * `compOrder` / `moveOrder`. Mismo patrón que `TablesRepositoryPayCashTest`/
  * `TablesRepositoryOpenTableTest`: mocks ESTRICTOS de `api`/`outbox` con
  * `coVerify(exactly = ...)` explícito — nunca un mock relajado que pase en
@@ -60,78 +56,6 @@ class TablesRepositoryPhase1ActionsTest {
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
         coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
         repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))
-    }
-
-    // ══════════════════════════════════════════════════════════════════
-    // splitOrder — TODO-O-NADA: una sola llamada con TODOS los itemIds
-    // ══════════════════════════════════════════════════════════════════
-
-    @Test
-    fun splitOrder_online_exitoso_no_encola_nada() = runTest {
-        coEvery { api.splitOrder(venueId, orderId, SplitOrderRequest(listOf("i1", "i2"))) } returns Response.success(
-            SplitOrderResponse(
-                data = SplitOrderResult(
-                    source = OrderMoneySummary(id = orderId, total = BigDecimal("50.00"), version = 3),
-                    created = OrderMoneySummary(id = "order-2", orderNumber = "A-101", total = BigDecimal("30.00")),
-                ),
-            ),
-        )
-
-        val result = repo.splitOrder(venueId, orderId, listOf("i1", "i2"))
-
-        assertThat(result.isSuccess).isTrue()
-        val outcome = result.getOrThrow()
-        assertThat(outcome.queued).isFalse()
-        assertThat(outcome.createdOrderId).isEqualTo("order-2")
-        assertThat(outcome.createdOrderNumber).isEqualTo("A-101")
-        assertThat(outcome.sourceVersion).isEqualTo(3)
-        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
-    }
-
-    /** El caso que el enunciado pide explícitamente: split todo-o-nada, NUNCA una llamada por artículo. */
-    @Test
-    fun splitOrder_manda_TODOS_los_itemIds_en_UNA_sola_llamada_nunca_por_articulo() = runTest {
-        coEvery { api.splitOrder(venueId, orderId, any()) } returns Response.success(
-            SplitOrderResponse(data = SplitOrderResult(source = OrderMoneySummary(id = orderId), created = OrderMoneySummary(id = "order-2"))),
-        )
-
-        repo.splitOrder(venueId, orderId, listOf("i1", "i2", "i3"))
-
-        coVerify(exactly = 1) { api.splitOrder(venueId, orderId, SplitOrderRequest(listOf("i1", "i2", "i3"))) }
-    }
-
-    @Test
-    fun splitOrder_sin_red_encola_SPLIT_ORDER_con_los_itemRefs_completos() = runTest {
-        coEvery { api.splitOrder(venueId, orderId, any()) } throws IOException("sin red")
-        val payloadSlot = slot<JsonObject>()
-        coEvery { outbox.enqueue(venueId, SyncIntentTypes.SPLIT_ORDER, capture(payloadSlot), any()) } returns "intent-id"
-
-        val result = repo.splitOrder(venueId, orderId, listOf("i1", "i2"))
-
-        assertThat(result.isSuccess).isTrue()
-        assertThat(result.getOrThrow().queued).isTrue()
-        assertThat(payloadSlot.captured["orderId"].asString).isEqualTo(orderId)
-        val itemRefs = payloadSlot.captured.getAsJsonArray("itemRefs").map { it.asString }
-        assertThat(itemRefs).containsExactly("i1", "i2")
-    }
-
-    @Test
-    fun splitOrder_itemIds_vacio_falla_sin_llamar_a_la_api() = runTest {
-        val result = repo.splitOrder(venueId, orderId, emptyList())
-
-        assertThat(result.isFailure).isTrue()
-        coVerify(exactly = 0) { api.splitOrder(any(), any(), any()) }
-    }
-
-    @Test
-    fun splitOrder_rechazo_de_negocio_ITEMS_NOT_RESOLVED_NUNCA_se_encola() = runTest {
-        coEvery { api.splitOrder(venueId, orderId, any()) } returns errorResponse<SplitOrderResponse>(400)
-
-        val result = repo.splitOrder(venueId, orderId, listOf("i1"))
-
-        assertThat(result.isFailure).isTrue()
-        assertThat(result.exceptionOrNull()).isInstanceOf(BackendHttpException::class.java)
-        coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any()) }
     }
 
     // ══════════════════════════════════════════════════════════════════

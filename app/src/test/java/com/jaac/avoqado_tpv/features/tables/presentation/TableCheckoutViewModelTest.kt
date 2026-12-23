@@ -113,6 +113,8 @@ class TableCheckoutViewModelTest {
         every { networkMonitor.networkStateFlow } returns emptyFlow()
         coEvery { tableSyncCoordinator.replay(any()) } returns Unit
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
+        coEvery { syncOutbox.separacionesQueMencionan(any(), any()) } returns emptyList()
+        coEvery { repository.esperaSuSeparacion(any(), any()) } returns false
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
@@ -138,6 +140,7 @@ class TableCheckoutViewModelTest {
         dineroDeTarjeta = dineroDeTarjeta,
         shiftRepository = caja,
         socketManager = socketManager,
+        separarCuenta = sinSeparar(),
     )
 
     // region — el cobro con TARJETA apunta a la orden EXISTENTE, nunca crea una nueva

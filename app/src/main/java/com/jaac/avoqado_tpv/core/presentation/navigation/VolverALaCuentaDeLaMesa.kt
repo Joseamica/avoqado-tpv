@@ -45,6 +45,13 @@ internal fun NavController.abrirMenuDeLaMesa() {
     navigate(NavRoute.TableMenu.route)
 }
 
+/** hz:14c40593:D5: se separó una cuenta desde «Cobrar»: se vuelve a entrar para cobrar la nueva, sin propina ni nada de la anterior. */
+internal fun NavController.volverAEntrarACobrar() {
+    navigate(NavRoute.TableCheckout.route) {
+        popUpTo(NavRoute.TableCheckout.route) { inclusive = true }
+    }
+}
+
 /** «Ver cuenta» desde el plano. Sólo desde ahí: si «Cobrar» de la misma ventana ya abrió, no se pone encima (Codex código r1 #3). */
 internal fun NavController.abrirCuentaDeLaMesa() {
     if (currentDestination?.route == NavRoute.Tables.route) navigate(NavRoute.TableOrder.route)

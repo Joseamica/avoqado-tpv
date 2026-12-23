@@ -79,6 +79,8 @@ class TableSession @Inject constructor() {
         /** hz:14c40593:D5: qué lugar tiene esta cuenta entre las [cuentas] que tenía la mesa al entrar: la segunda es «Mesa 4 - 2» ([titulo]). */
         val lugar: Int = 1,
         val cuentas: Int = 1,
+        /** El lugar de la cuenta de la que ésta se separó en esta terminal: a él se regresa si no se pudo ([regresarALaOriginal]). */
+        val lugarDeOrigen: Int = 1,
         val meseroId: String? = null,
         val mesero: String? = null,
     ) {
@@ -218,6 +220,18 @@ class TableSession @Inject constructor() {
             version = version,
             isProvisional = false,
             localOrderId = localOrderId,
+        )
+    }
+
+    /**
+     * hz:14c40593:D5: la cuenta [nueva] no se pudo separar: la sesión regresa a la [original], donde siguen sus productos. Como al promoverla,
+     * no sube la [epoch]. La versión es la mínima y el total el de antes: la relectura trae los buenos.
+     */
+    fun regresarALaOriginal(nueva: String, original: String) {
+        val session = _active.value?.takeIf { it.orderId == nueva } ?: return
+        _active.value = session.copy(
+            orderId = original, orderNumber = null, version = 1, isProvisional = false, localOrderId = nueva, nombre = null, partes = null,
+            lugar = session.lugarDeOrigen, cuentas = (session.cuentas - 1).coerceAtLeast(1),
         )
     }
 

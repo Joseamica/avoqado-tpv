@@ -284,7 +284,7 @@ class SaldoDeMesaSinRedTest {
     /** N86 sin internet, 23-dic: tras guardar una cortesía, la cuenta seguía diciendo «Cobrar $107.10» como si nada. */
     @Test
     fun D4_lo_que_espera_en_la_cola_y_cambia_el_total_de_la_cuenta() = runTest {
-        val outbox = mockk<SyncOutbox>()
+        val outbox = mockk<SyncOutbox> { every { reloj } returns RelojDeLaCola() }
         coEvery { outbox.aperturasConfirmadasConResultado("v", "orden-1") } returns emptyList()
         suspend fun cambiaCon(tipo: String, estado: String = SyncIntentEntity.STATUS_PENDING): Boolean {
             coEvery { outbox.vivasQueMencionan("v", "orden-1") } returns listOf(fila(tipo, """{"orderId":"orden-1"}""", estado))

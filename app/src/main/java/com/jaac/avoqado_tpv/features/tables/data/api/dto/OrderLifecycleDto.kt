@@ -9,24 +9,6 @@ import java.math.BigDecimal
  * verificado 2026-07-28 en `src/services/mobile/order.mobile.service.ts`).
  */
 
-/** `POST /tpv/venues/{venueId}/orders/{orderId}/split`. Body: `{ itemIds }`. */
-data class SplitOrderRequest(val itemIds: List<String>)
-
-/**
- * `{ success, data: { source, created } }` — `orderMobileService.splitOrderItems`.
- * `source` = la cuenta original (con lo que le quedó); `created` = la cuenta
- * NUEVA con los items movidos. Ambas ya vienen con sus totales recalculados.
- */
-data class SplitOrderResponse(
-    val success: Boolean = true,
-    val data: SplitOrderResult? = null,
-)
-
-data class SplitOrderResult(
-    val source: OrderMoneySummary,
-    val created: OrderMoneySummary,
-)
-
 /**
  * `POST /tpv/venues/{venueId}/orders/{orderId}/split-by-seat` no lleva body —
  * el servicio agrupa los items existentes por `seat`. No hay clase de request.

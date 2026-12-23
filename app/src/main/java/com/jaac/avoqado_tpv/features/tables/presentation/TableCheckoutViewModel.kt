@@ -20,6 +20,9 @@ import com.jaac.avoqado_tpv.features.tables.data.DineroPropio
 import com.jaac.avoqado_tpv.features.tables.data.laLecturaNoTraeDineroPropio
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
+import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_POR_CONFIRMAR
+import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_SIN_RED
+import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
@@ -206,6 +209,7 @@ data class TableCheckoutState(
     val letreroConInternet: Boolean = true,
     /** hz:f0b1dac7:D1 (Codex r3 #3): el SERVIDOR contesta (no basta el Wi‑Fi: puede estar «conectado sin salida»). */
     val servidorContesta: Boolean = true,
+    /** Lo que debe lo dice la cola de esta terminal: la cuenta nació aquí y no ha subido, o se separó algo de ella que no ha subido (hz:14c40593:D5). */
     val isProvisional: Boolean = false,
     val isProcessingCash: Boolean = false,
     /**
@@ -256,7 +260,20 @@ data class TableCheckoutState(
     val sinPermisoDeCobrar: String? = null,
     /** hz:d9cc7052:D2: de quién puede ser la mesa según el último plano ([TablesRepository.ownership]). */
     val propiedad: TablesRepository.TableOwnership = TablesRepository.TableOwnership(),
+    /** hz:14c40593:D5: qué se puede separar de la cuenta («Por producto»); `null` = no se sabe qué productos tiene. */
+    val separable: SepararCuenta.Revisada? = null,
+    /** La hoja «Separar cuenta», si está abierta. */
+    val separar: HojaDeSeparar? = null,
+    /** Se separó y la sesión ya es la de la cuenta nueva: la pantalla vuelve a entrar a «Cobrar». */
+    val cuentaNueva: Boolean = false,
 ) {
+    /** hz:14c40593:D5: esta cuenta es parte de una separación que no ha subido, y se sabe cuánto debe. */
+    val separada: Boolean get() = isProvisional && (saldoSinRed as? SaldoSinRed.Conocido)?.separada == true
+
+    /** Por qué «Por producto» está en gris; `null` = abre la hoja. */
+    val motivoParaNoSeparar: String?
+        get() = separable?.motivo ?: CUENTA_SE_ACTUALIZA.takeIf { pendienteSinSubir != null || cambiosEnCamino > 0 || saldoPorConfirmar }
+
     /** La propina de [tipInput], en pesos. Vacía o a medio teclear («.») es cero; mal escrita también, pero entonces no se cobra. */
     val tipAmount: BigDecimal
         get() = tipInput.trim().takeUnless { propinaMalEscrita }?.toBigDecimalOrNull() ?: BigDecimal.ZERO
@@ -311,6 +328,7 @@ data class TableCheckoutState(
             sinPermisoDeCobrar != null -> sinPermisoDeCobrar
             mesaDeOtro != null -> mesaDeOtro
             !isOnline || !letreroConInternet -> "Necesita conexión"
+            separada -> ESPERA_LA_SEPARACION
             isProvisional -> "La mesa aún no se sincroniza"
             pendienteSinSubir != null -> porQueEspera
             cambiosEnCamino > 0 -> CUENTA_SE_ACTUALIZA
@@ -368,7 +386,12 @@ data class TableCheckoutState(
 
     /** D86: aviso de «Cobrar» en una mesa abierta sin red aquí (se cobra con lo que esta terminal le mandó). */
     val avisoSinRed: String?
-        get() = if (isProvisional && saldoSinRed is SaldoSinRed.Conocido) COBRO_CON_LO_DE_ESTA_TERMINAL else null
+        get() = when {
+            !isProvisional || saldoSinRed !is SaldoSinRed.Conocido -> null
+            !separada -> COBRO_CON_LO_DE_ESTA_TERMINAL
+            isOnline && letreroConInternet -> SEPARADA_POR_CONFIRMAR
+            else -> SEPARADA_SIN_RED
+        }
 
     val error: String? get() = errorMessage
 }
@@ -437,6 +460,7 @@ class TableCheckoutViewModel @Inject constructor(
     private val shiftRepository: ShiftRepository,
     /** hz:d9cc7052:D2: otro aparato cambió ESTA cuenta con «Cobrar mesa» abierta. */
     private val socketManager: SocketManager,
+    private val separarCuenta: SepararCuenta,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TableCheckoutState())
@@ -580,10 +604,10 @@ class TableCheckoutViewModel @Inject constructor(
                 // D86: volvió la red sin cuenta leída, o con algo propio sin subir (mesa del SERVIDOR): se lee sola. En una mesa
                 // abierta sin red aquí, cualquier cambio de red vuelve a calcular su saldo de la cola (Codex r2 #2: un rechazo
                 // de su apertura la deja en gris).
-                if (_state.value.isProvisional) {
-                    tableSession.current()?.takeIf { it.isProvisional }?.let { calcularSaldoSinRed(it) }
-                } else if (volvio) {
+                if (volvio) {
                     releerAlVolver()
+                } else if (_state.value.isProvisional) {
+                    tableSession.current()?.takeIf { it.isProvisional }?.let { calcularSaldoSinRed(it) }
                 }
             }
         }
@@ -610,7 +634,7 @@ class TableCheckoutViewModel @Inject constructor(
                     // r8: sin condiciones y sin reproducir la cola (ver `cargar`).
                     if (actual.isProvisional && _state.value.isProvisional) {
                         calcularSaldoSinRed(actual)
-                    } else if (!_state.value.isProvisional) {
+                    } else if (!actual.isProvisional) {
                         cargar(reproducir = false)
                     }
                 }
@@ -641,7 +665,7 @@ class TableCheckoutViewModel @Inject constructor(
             // sigue disponible (PAY_CASH resuelve por localOrderId) con el saldo sin red (D86).
             _state.update { it.copy(isLoading = false) }
             calcularSaldoSinRed(session)
-            return null
+            return if (reproducir) preguntarPorLaSeparacion(session) else null
         }
         val vId = venueId ?: run {
             _state.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal") }
@@ -660,7 +684,10 @@ class TableCheckoutViewModel @Inject constructor(
             // D86 (Codex r2 #1): sólo la lectura más nueva, y sólo si ningún cobro empezó mientras viajaba, cambia el saldo.
             val miLectura = ++lecturasIniciadas
             val cobrosAlSalir = cobrosIniciados
-            _state.update { it.copy(isLoading = it.check == null && relecturasSeguidas == 0) }
+            // hz:14c40593:D5: con algo separado de ella en la cola, lo que debe sale de la cola: la lectura todavía trae lo que se fue.
+            val separada = repository.esperaSuSeparacion(vId, session.orderId)
+            if (separada) pintarElSaldoDeLaCola(vId, session)
+            else _state.update { it.copy(isLoading = it.check == null && relecturasSeguidas == 0) }
             // Sin conexión, la subida y la lectura de abajo tardan en vencer: un cobro propio sin subir se dice desde ya (auditoría r2 #1).
             if (_state.value.let { it.check == null && it.isLoading && !it.esperaLaCuenta }) {
                 val propio = pendienteDeSubirSeguro(vId, session)
@@ -677,6 +704,15 @@ class TableCheckoutViewModel @Inject constructor(
                         Timber.w(e, "⚠️ [TableCheckout] replay() del outbox falló antes de cargar la cuenta")
                     }
                 }.join()
+            }
+            if (separada && repository.esperaSuSeparacion(vId, session.orderId)) {
+                if (reproducir) pintarElSaldoDeLaCola(vId, session)
+                programarRelectura()
+                return@withLock
+            }
+            // Ya subió: desde aquí manda el SERVIDOR.
+            if (_state.value.isProvisional) {
+                _state.update { it.copy(isProvisional = false, saldoSinRed = null, separable = null, remaining = BigDecimal.ZERO, isLoading = true) }
             }
 
             // D86 (Codex r0 #1, r1 #3): lo que esta terminal todavía no sube de esta cuenta no está en el saldo que lee el
@@ -768,6 +804,7 @@ class TableCheckoutViewModel @Inject constructor(
                     }
                     // hz:f0b1dac7:D1 (Codex r5 #1/#2): con un cierre en $0.00 sin respuesta, una relectura sola dice en qué quedó.
                     revisarCierreSinRespuesta(session.orderId, detail)
+                    revisarSiSeSepara(vId, session)
                     // D86 (Codex r1 #4): con algo propio sin subir, se vuelve a leer sola hasta que suba (no se queda trabada).
                     if (pendiente != null) {
                         programarRelectura()
@@ -836,31 +873,62 @@ class TableCheckoutViewModel @Inject constructor(
      */
     private fun calcularSaldoSinRed(session: TableSession.Active) {
         val vId = venueId ?: return
-        viewModelScope.launch {
-            // D86 (Codex r5): leer la cuenta, calcular el saldo y cobrar van EN FILA, nunca a la vez.
-            fila.withLock {
-            val cobrosAlSalir = cobrosIniciados
-            val miCalculo = ++calculosDeSaldo
-            val saldo = try {
-                // D86 (Codex r0 #2): la apertura ya confirmada por otro camino promueve la sesión (y el colector relee la cuenta).
-                if (promoverSiYaSeConfirmo(vId, session)) return@launch
-                saldoDeMesaSinRed.saldo(vId, session.orderId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.w(e, "⚠️ [TableCheckout] No se pudo leer la cola para el saldo sin red")
-                SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-            }
-            val actual = tableSession.current()
-            if (actual == null || actual.orderId != session.orderId || !actual.isProvisional || !_state.value.isProvisional) return@launch
-            // D86 (Codex r2 #1): un cobro empezó mientras se calculaba: este saldo puede ser de antes de él (el cobro lo vuelve a
-            // revisar al cobrar y [onPaymentCompleted] descuenta lo suyo).
-            if (_state.value.isProcessingCash || cobrosIniciados != cobrosAlSalir || miCalculo != calculosDeSaldo) return@launch
-            val restante = (saldo as? SaldoSinRed.Conocido)?.porPagar ?: BigDecimal.ZERO
-            if (saldo is SaldoSinRed.Conocido) revisarLasPartes(saldo.cobrado)
-            tableSession.updateTotal(restante)
-            _state.update { it.copy(saldoSinRed = saldo, remaining = restante) }
+        // D86 (Codex r5): leer la cuenta, calcular el saldo y cobrar van EN FILA, nunca a la vez.
+        viewModelScope.launch { fila.withLock { pintarElSaldoDeLaCola(vId, session) } }
+    }
+
+    /** Lo de [calcularSaldoSinRed], dentro de la [fila]. También para la original de una separación que no ha subido (hz:14c40593:D5). */
+    private suspend fun pintarElSaldoDeLaCola(vId: String, session: TableSession.Active) {
+        val cobrosAlSalir = cobrosIniciados
+        val miCalculo = ++calculosDeSaldo
+        val saldo = try {
+            // D86 (Codex r0 #2): la apertura ya confirmada por otro camino promueve la sesión (y el colector relee la cuenta).
+            if (promoverSiYaSeConfirmo(vId, session)) return
+            saldoDeLaCola(vId, session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [TableCheckout] No se pudo leer la cola para el saldo sin red")
+            SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
         }
+        val actual = tableSession.current()
+        if (actual == null || actual.orderId != session.orderId || actual.isProvisional != session.isProvisional) return
+        // La apertura ya se confirmó y la pantalla ya va por la cuenta del SERVIDOR.
+        if (session.isProvisional && !_state.value.isProvisional) return
+        // D86 (Codex r2 #1): un cobro empezó mientras se calculaba: este saldo puede ser de antes de él (el cobro lo vuelve a
+        // revisar al cobrar y [onPaymentCompleted] descuenta lo suyo).
+        if (_state.value.isProcessingCash || cobrosIniciados != cobrosAlSalir || miCalculo != calculosDeSaldo) return
+        val restante = (saldo as? SaldoSinRed.Conocido)?.porPagar ?: BigDecimal.ZERO
+        if (saldo is SaldoSinRed.Conocido) revisarLasPartes(saldo.cobrado)
+        tableSession.updateTotal(restante)
+        _state.update {
+            it.copy(
+                isProvisional = true, check = null, isLoading = false, pendienteSinSubir = null, efectivoPorConfirmar = BigDecimal.ZERO,
+                saldoSinRed = saldo, remaining = restante,
+            )
+        }
+        revisarSiSeSepara(vId, session)
+    }
+
+    /** Una que se separó puede ser de otro mesero ([TableCheckoutState.mesaDeOtro] sale de la lectura, que aquí no hay). */
+    private suspend fun saldoDeLaCola(venueId: String, session: TableSession.Active): SaldoSinRed =
+        if (repository.ownership.value.isLockedForPayment(session.meseroId)) {
+            SaldoSinRed.EnGris("Mesa de ${session.mesero?.ifBlank { null } ?: "otro mesero"}: tu puesto no puede cobrar mesas de otro mesero.")
+        } else {
+            saldoDeMesaSinRed.saldo(venueId, session.orderId)
+        }
+
+    /**
+     * hz:14c40593:D5 (r1·3): la cuenta nueva abrió antes de que el SERVIDOR contestara: se le pregunta otra vez por su separación, con la misma
+     * espera de la hoja. Va con las [lecturas]: un cobro en efectivo no la espera. Contesta la cola ([promoverSiYaSeConfirmo]); si el SERVIDOR
+     * la sigue haciendo (r2·3) eso no cambia la cola y nadie avisaría: se vuelve a preguntar solo.
+     */
+    private fun preguntarPorLaSeparacion(session: TableSession.Active): Job? {
+        val vId = venueId?.takeIf { _state.value.isOnline } ?: return null
+        return viewModelScope.launch(lecturas) {
+            if (!fila.withLock { separarCuenta.preguntar(vId, session) }) return@launch
+            calcularSaldoSinRed(session)
+            programarRelectura()
         }
     }
 
@@ -920,7 +988,9 @@ class TableCheckoutViewModel @Inject constructor(
             relectura = null
             val s = _state.value
             // hz:d9cc7052:D2 (Codex r6 #1): sin nada propio por subir sólo lee; la subida de otra mesa retenía el recibo del efectivo.
-            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) cargar(reproducir = s.pendienteSinSubir != null)
+            if ((s.pendienteSinSubir != null || s.check == null) && !s.isProcessingCash) {
+                cargar(reproducir = s.pendienteSinSubir != null || s.isProvisional)
+            }
         }
     }
 
@@ -939,11 +1009,14 @@ class TableCheckoutViewModel @Inject constructor(
         } else if (_state.value.remaining.compareTo(restanteMostrado) != 0) {
             // D86 (Codex r5): mientras este cobro esperaba su turno en la fila, una lectura cambió lo que falta.
             "La cuenta cambió: ahora falta ${pesos(_state.value.remaining)}. Revisa antes de cobrar."
-        } else if (session.isProvisional) {
+        } else if (session.isProvisional || _state.value.isProvisional) {
             if (promoverSiYaSeConfirmo(venueId, session)) {
                 CUENTA_SE_ACTUALIZA
+            } else if (!session.isProvisional && !repository.esperaSuSeparacion(venueId, session.orderId)) {
+                loadCheck() // hz:14c40593:D5: lo que se separó ya subió: lo que debe la original ya lo dice el SERVIDOR.
+                CUENTA_SE_ACTUALIZA
             } else {
-                when (val saldo = saldoDeMesaSinRed.saldo(venueId, session.orderId)) {
+                when (val saldo = saldoDeLaCola(venueId, session)) {
                     is SaldoSinRed.EnGris -> {
                         _state.update { it.copy(saldoSinRed = saldo, remaining = BigDecimal.ZERO) }
                         saldo.motivo
@@ -991,8 +1064,9 @@ class TableCheckoutViewModel @Inject constructor(
         /** hz:80ad6cb1:D2 (dirección B): la tarjeta no sale sin la lectura ([TARJETA_SIN_CONFIRMAR]); el efectivo sí. */
         tarjeta: Boolean = false,
     ): String? {
-        if (session.isProvisional) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
+        if (session.isProvisional && !_state.value.separada) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
         if (amount.enCentavos() > restanteMostrado.enCentavos()) return cuentaCambio(restanteMostrado)
+        if (_state.value.isProvisional) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
         val s = _state.value
         // hz:f0b1dac7:D1 (Codex r2 #1/#2): el cierre en $0.00 no es dinero en el cajón: sin la cuenta releída del SERVIDOR, y la MISMA
         // que vio la cajera, no sale (nunca se queda en la cola por una relectura que no llegó).
@@ -1160,9 +1234,17 @@ class TableCheckoutViewModel @Inject constructor(
         SALDO_NO_RECUPERADO
     }
 
-    /** D86 (Codex r0 #2): `true` si la apertura sin red de [session] ya está confirmada en la cola y se promovió la sesión. */
+    /**
+     * D86 (Codex r0 #2): `true` si la apertura sin red de [session] ya está confirmada en la cola y se promovió la sesión. hz:14c40593:D5: o si
+     * era una cuenta separada y no se pudo: la sesión ya es la de la original y la pantalla lo dice.
+     */
     private suspend fun promoverSiYaSeConfirmo(venueId: String, session: TableSession.Active): Boolean {
-        val apertura = saldoDeMesaSinRed.aperturaConfirmada(venueId, session.orderId) ?: return false
+        if (!session.isProvisional) return false
+        val apertura = saldoDeMesaSinRed.aperturaConfirmada(venueId, session.orderId) ?: run {
+            val noSeSeparo = separarCuenta.regresarSiNoSeSeparo(venueId, session) ?: return false
+            _state.update { it.copy(avisoDelCobro = noSeSeparo) }
+            return true
+        }
         tableSyncCoordinator.onAck(SyncIntentTypes.OPEN_TABLE, session.orderId, apertura.orderId, apertura.orderNumber, apertura.version)
         return true
     }
@@ -1175,7 +1257,7 @@ class TableCheckoutViewModel @Inject constructor(
     /** D86: volvió la red (o el SERVIDOR) sin cuenta leída, o con algo propio sin subir de una mesa del SERVIDOR: se lee sola. */
     private fun releerAlVolver() {
         val s = _state.value
-        if (!s.isProvisional && (s.check == null || s.pendienteSinSubir != null)) reintentar()
+        if (s.check == null || s.pendienteSinSubir != null) reintentar()
     }
 
     /** hz:d9cc7052:D2 (3b): la hoja del cambio se cerró sola: si fue porque cambió lo que falta, la pantalla lo dice. */
@@ -1677,6 +1759,8 @@ class TableCheckoutViewModel @Inject constructor(
         val remainingBeforeThisPayment = _state.value.remaining
         val tipAtChargeTime = _state.value.tipAmount
         val willSettle = amount >= remainingBeforeThisPayment
+        // Sólo en una mesa abierta sin red no se sabe cuánto espera el SERVIDOR; una separada subió con su importe (hz:14c40593:D5).
+        val sinSaldoEsperado = session.isProvisional && !_state.value.separada
         // hz:d0449812:D1: la división que se tocó, no la que quede en pantalla mientras el cobro viaja.
         val solicitudAlTocar = buildPaymentPayload(amount)
         // D49 (Codex r1 #2): la sesión que se cobra; si el cajero sale mientras se relee la cuenta, no se cobra.
@@ -1717,7 +1801,7 @@ class TableCheckoutViewModel @Inject constructor(
                 amount = amount,
                 tip = tipAtChargeTime,
                 // D86: lo que esta pantalla creía que debía la cuenta antes del cobro (rastro en el SERVIDOR si no cuadra).
-                saldoEsperado = if (session.isProvisional) null else remainingBeforeThisPayment,
+                saldoEsperado = if (sinSaldoEsperado) null else remainingBeforeThisPayment,
             ).fold(
                 onSuccess = { outcome ->
                     // hz:80ad6cb1:D2: la cuenta que se ve todavía no lo trae: sale como «Efectivo por confirmar» hasta que una lectura lo traiga
@@ -1729,7 +1813,7 @@ class TableCheckoutViewModel @Inject constructor(
                             efectivoPorConfirmar = if (it.check?.tarjeta != null) it.efectivoPorConfirmar + amount else it.efectivoPorConfirmar,
                             // hz:80ad6cb1:D2 (Codex b-r4 #1): un cobro que quedó en la cola frena la tarjeta desde ya, no hasta que
                             // termine la relectura (es lo que D86 haría al releer; la relectura lo quita cuando suba).
-                            pendienteSinSubir = if (outcome.queued && !session.isProvisional) {
+                            pendienteSinSubir = if (outcome.queued && !it.isProvisional) {
                                 it.pendienteSinSubir ?: MESA_COBRO_SIN_SINCRONIZAR
                             } else {
                                 it.pendienteSinSubir
@@ -1792,7 +1876,7 @@ class TableCheckoutViewModel @Inject constructor(
                     // DESPUÉS (la espera de D92; las que ya viajaban se tiran). En una abierta sin red aquí, el saldo se recalcula
                     // de la cola. Si ni siquiera se pudo guardar, nada cambió: sólo el aviso.
                     val releer = rechazado || duda
-                    val esperaLaCuenta = releer && !session.isProvisional
+                    val esperaLaCuenta = releer && !_state.value.isProvisional
                     if (esperaLaCuenta) {
                         lecturasIniciadas++
                         relecturasSeguidas = 0
@@ -1936,6 +2020,9 @@ class TableCheckoutViewModel @Inject constructor(
     private fun releaseTable() {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
+        // hz:14c40593:D5 (r1·6, r2·7): una separación que no había subido al cobrar: la mesa la libera el SERVIDOR con el último pago. «Liberar» de
+        // aquí se rechazaría (la otra parte todavía debe), también si la separación subió o se rechazó junto con este cobro.
+        if (_state.value.separada) return tableSession.clear()
         // Lo que llega tarde sólo toca la MISMA sesión que se cobró (start/open/clear suben la época).
         val epocaDelCobro = tableSession.epoch
         viewModelScope.launch {
@@ -2044,6 +2131,55 @@ class TableCheckoutViewModel @Inject constructor(
         tableSession.current()?.let { session ->
             if (session.mode == TableSession.Mode.PAYING) {
                 tableSession.start(session.copy(mode = TableSession.Mode.ORDERING))
+            }
+        }
+    }
+
+    // ── «Por producto» = separar la cuenta (hz:14c40593:D5) ───────────────
+
+    private suspend fun revisarSiSeSepara(venueId: String, session: TableSession.Active) {
+        val revisada = separarCuenta.revisar(venueId, session, _state.value.check, selloDeLaCuenta)
+        _state.update { s -> s.copy(separable = revisada, separar = s.separar?.let { it.copy(cuenta = revisada?.cuenta ?: it.cuenta) }) }
+    }
+
+    /** Tocó «Por producto»: se mira la cola otra vez y se abre la hoja; si ya no se puede, debajo sale por qué. */
+    fun abrirSeparar() {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        viewModelScope.launch {
+            revisarSiSeSepara(vId, session)
+            _state.update { s ->
+                val cuenta = s.separable?.cuenta?.takeIf { s.motivoParaNoSeparar == null && !cobroEnCurso() } ?: return@update s
+                s.copy(separar = HojaDeSeparar(cuenta, sinRed = !s.isOnline || !s.letreroConInternet || !s.servidorContesta))
+            }
+        }
+    }
+
+    fun cerrarSeparar() = _state.update { if (it.separar?.separando == true) it else it.copy(separar = null) }
+
+    /** «Separar y cobrar»: [elegidos] se van a una cuenta nueva y se abre su «Cobrar» ([TableCheckoutState.cuentaNueva]). */
+    fun separar(elegidos: Set<String>) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        if (_state.value.separar?.separando != false || cobroEnCurso()) return
+        val epoca = tableSession.epoch
+        _state.update { it.copy(separar = it.separar?.copy(separando = true, fallo = null)) }
+        empiezaUnCambio()
+        soltarLecturas()
+        viewModelScope.launch {
+            val desenlace = fila.withLock { separarCuenta.separar(vId, session, epoca, _state.value.check, selloDeLaCuenta, elegidos) }
+            // Con la cuenta nueva abierta, el cambio no termina: hasta que la pantalla se vuelva a abrir, estos números son de la otra.
+            if (desenlace != SepararCuenta.Desenlace.Abierta) terminaUnCambio()
+            when (desenlace) {
+                SepararCuenta.Desenlace.Abierta -> _state.update { it.copy(separar = null, cuentaNueva = true) }
+                is SepararCuenta.Desenlace.NoSeSeparo -> {
+                    _state.update { it.copy(separar = it.separar?.copy(separando = false, fallo = desenlace.motivo)) }
+                    loadCheck() // la cuenta pudo cambiar: la hoja enseña la de ahora
+                }
+                is SepararCuenta.Desenlace.SoloAvisa -> {
+                    _state.update { it.copy(separar = null, avisoDelCobro = desenlace.aviso) }
+                    loadCheck()
+                }
             }
         }
     }
@@ -2361,6 +2497,9 @@ class TableCheckoutViewModel @Inject constructor(
         }
     }
 }
+
+/** hz:14c40593:D5: por qué «Tarjeta» espera en una cuenta separada que el SERVIDOR no ha confirmado. */
+internal const val ESPERA_LA_SEPARACION = "Espera a que se confirme la separación"
 
 /** «Partes iguales»: entre cuántas personas se puede dividir. */
 internal val PARTES = 2..20

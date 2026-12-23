@@ -125,6 +125,7 @@ class TablesViewModelTest {
         every { deviceInfoManager.getVenueId() } returns venueId
         every { socketManager.events } returns socketEvents
         coEvery { coordinator.replay(any()) } returns Unit
+        coEvery { coordinator.regresarSiNoSeSeparo(any(), any()) } returns null
         // Sin rechazos por default (Task 9) — los tests dedicados al badge lo sobre-escriben.
         coEvery { syncOutbox.rejectedIntents(any()) } returns emptyList()
     }
@@ -1944,6 +1945,23 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.tables.single().primaryCheck!!.id).isEqualTo("orden-1")
         vm.viewExistingCheck(vm.uiState.value.tables.single()) {}
         assertThat(tableSession.current()!!.isProvisional).isFalse()
+    }
+
+    /** hz:14c40593:D5: el café capturado en la cuenta nueva se quedaba guardado bajo una cuenta que ya no existe. */
+    @Test
+    fun D5_si_no_se_pudo_separar_lo_capturado_en_la_nueva_pasa_a_la_original_desde_el_plano() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir)
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+        coVerify(exactly = 0) { coordinator.regresarSiNoSeSeparo(any(), any()) }
+
+        coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns emptyList()
+        cambiosDeLaCola.emit(Unit)
+
+        coVerify { coordinator.regresarSiNoSeSeparo(venueId, "local-1") }
+        assertThat(vm.uiState.value.tables.single().isAvailable).isTrue()
     }
 
     @Test

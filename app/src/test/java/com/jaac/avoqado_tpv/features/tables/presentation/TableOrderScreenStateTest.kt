@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
+import com.jaac.avoqado_tpv.features.tables.data.paraSeparar
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import org.junit.Test
@@ -62,7 +64,7 @@ class TableOrderScreenStateTest {
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation/TableOrderScreen.kt").readText()
         val llamada = pantalla.substring(pantalla.indexOf("checkTotal = montoDePagar("))
         val argumentos = llamada.substring(0, llamada.indexOf("),"))
-        assertThat(argumentos).contains("isProvisional = session.isProvisional")
+        assertThat(argumentos).contains("isProvisional = sinSubir")
         assertThat(argumentos).contains("saldoProvisional = saldoProvisional")
         // hz:80ad6cb1:D2: «Pagar» dice lo mismo que «Restante», también con efectivo de esta terminal sin confirmar.
         assertThat(argumentos).contains("porConfirmar = efectivoPorConfirmar")
@@ -292,8 +294,16 @@ class TableOrderScreenStateTest {
 
     // region — hz:9a3fa1e1:D4 (22-dic): ⋮ dice por qué algo está apagado, y el pie qué sigue
 
-    private fun motivos(check: OrderDetail? = orderWithItems(), ajenaDe: String? = null, isProvisional: Boolean = false, enviando: Boolean = false) =
-        motivosDelMenu(check, ajenaDe, isProvisional, enviando)
+    private fun motivos(
+        check: OrderDetail? = orderWithItems(),
+        ajenaDe: String? = null,
+        isProvisional: Boolean = false,
+        enviando: Boolean = false,
+        noSeSepara: String? = null,
+    ) = motivosDelMenu(
+        check, ajenaDe, isProvisional, enviando,
+        separable = check?.takeIf { it.items.isNotEmpty() }?.let { SepararCuenta.Revisada(it.paraSeparar(cobrable = true), noSeSepara) },
+    )
 
     @Test
     fun D4_en_una_cuenta_normal_todo_se_puede() {
@@ -323,6 +333,16 @@ class TableOrderScreenStateTest {
         assertThat(motivos(check = uno).cortesia).isNull()
         val regalada = orderWithItems().let { it.copy(items = it.items.map { i -> i.copy(isCortesia = true) }) }
         assertThat(motivos(check = regalada).cortesia).isEqualTo("Ya todo es cortesía")
+    }
+
+    /** hz:14c40593:D5: antes se elegía todo en la hoja y el rechazo salía al final. */
+    @Test
+    fun D5_separar_dice_por_que_no_se_puede_antes_de_abrir_la_hoja() {
+        assertThat(motivos(noSeSepara = "Esta cuenta tiene un premio aplicado: quítalo para separarla.").separar)
+            .isEqualTo("Esta cuenta tiene un premio aplicado: quítalo para separarla.")
+        // Los dos productos de un combo se van juntos: es como tener uno solo.
+        val combo = orderWithItems().let { it.copy(items = it.items.take(2).map { i -> i.copy(orderPromotionId = "combo-1") }) }
+        assertThat(motivos(check = combo).separar).isEqualTo("Necesita dos productos o más")
     }
 
     /** El SERVIDOR rechaza las tres con un abono; antes se elegía todo y el rechazo salía al final. */

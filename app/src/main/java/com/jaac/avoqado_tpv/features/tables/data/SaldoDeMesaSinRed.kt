@@ -66,8 +66,12 @@ internal const val SEPARADA_SIN_IMPORTE =
 internal const val COBRO_CON_LO_DE_ESTA_TERMINAL =
     "Sin conexión: se cobra con lo que esta terminal le mandó a la mesa; se sube solo al volver la conexión."
 
+/** hz:14c40593:D5: el mismo aviso en una cuenta que se separó aquí: sin conexión, y con ella mientras el SERVIDOR no la confirma. */
+internal const val SEPARADA_SIN_RED = "Sin conexión: se cobra en efectivo y se sube sola al volver la conexión."
+internal const val SEPARADA_POR_CONFIRMAR = "Falta confirmar la separación: mientras, se cobra en efectivo."
+
 /** Lo que esta terminal puede tener sin subir y no mueve lo que debe la cuenta. */
-private val NO_CAMBIAN_EL_IMPORTE = setOf(
+internal val NO_CAMBIAN_EL_IMPORTE = setOf(
     SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.MOVE_ORDER, SyncIntentTypes.ASSIGN_ORDER, SyncIntentTypes.UPDATE_DETAILS, SyncIntentTypes.CLEAR_TABLE,
 )
 
@@ -78,9 +82,9 @@ internal const val CALMA_DE_LA_COLA_MS = 500L
 sealed interface SaldoSinRed {
     /**
      * [rondas] = lo que esta terminal le mandó (al precio al mandarlo), más lo que debía al separarse; [cobrado] = el efectivo que ya encoló
-     * (sin propina).
+     * (sin propina). [separada] = parte de lo que debía al separarse aquí (hz:14c40593:D5), no de lo que esta terminal le mandó.
      */
-    data class Conocido(val rondas: BigDecimal, val cobrado: BigDecimal) : SaldoSinRed {
+    data class Conocido(val rondas: BigDecimal, val cobrado: BigDecimal, val separada: Boolean = false) : SaldoSinRed {
         val porPagar: BigDecimal get() = (rondas - cobrado).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     }
 
@@ -114,13 +118,8 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
     if (separada != null && separada.centavos == null) return SaldoSinRed.EnGris(SEPARADA_SIN_IMPORTE)
     val (antes, despues) = deLaCuenta.partition { (fila, _) -> separada != null && fila.seq <= separada.desde }
     val permitidos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
-    // Lo de antes ya está en el importe con que se separó, si no es más que separar y deshacer algo que sigue en la cola.
-    val separaciones = antes.filter { (fila, _) -> fila.type == SyncIntentTypes.SPLIT_ORDER }.map { (_, datos) -> datos.texto("newLocalOrderId") }
     val seEntiende = deLaCuenta.all { (fila, _) -> fila.status == SyncIntentEntity.STATUS_PENDING } &&
-        despues.all { (fila, _) -> fila.type in permitidos } &&
-        antes.all { (fila, datos) ->
-            fila.type == SyncIntentTypes.SPLIT_ORDER || (deshaceUnaSeparacion(fila, datos) && datos.texto("sourceLocalOrderId") in separaciones)
-        }
+        despues.all { (fila, _) -> fila.type in permitidos } && soloSeparan(antes)
     if (!seEntiende) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     if (separada == null && despues.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
     val rondasEnCola = despues.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.map { (fila, _) -> fila.id }.toSet()
@@ -137,6 +136,7 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
         rondas = rondasEnCola.fold(BigDecimal.valueOf(separada?.centavos ?: 0L, 2)) { total, id -> total + rondas.getValue(id) }
             .setScale(2, RoundingMode.HALF_UP),
         cobrado = BigDecimal.valueOf(cobradoCentavos, 2),
+        separada = separada != null,
     )
 }
 
@@ -492,6 +492,18 @@ class SaldoDeMesaSinRed @Inject constructor(
         val leidaAhora = leida.paraSeparar(cobrable = nadaPorSubir && abonado.signum() == 0)
         return leidaAhora.copy(cobrable = leidaAhora.cobrable && sumanJusto(leidaAhora.renglones, leida.tarjeta?.total ?: leida.total))
     }
+
+    /** hz:14c40593:D5: para [motivoParaNoSeparar]: los ids de la cuenta de [sesion] y lo que la cola trae de ella. Lanza si no se puede leer. */
+    suspend fun filasParaSeparar(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): Pair<List<String>, List<SyncIntentEntity>> {
+        val ids = cuentasDe(venueId, sesion.orderId, listOfNotNull(sesion.localOrderId), origenesDelServidor(leida?.tarjeta))
+        return ids to (conSusSeparadas(venueId, sesion.orderId) + vivasDe(venueId, ids)).distinctBy { it.id }.sortedBy { it.seq }
+    }
+
+    /** hz:14c40593:D5: el id de la separación que va a crear la cuenta [nueva], si todavía no sube. */
+    suspend fun separacionEnEspera(venueId: String, nueva: String): String? =
+        syncOutbox.separacionesQueMencionan(venueId, nueva).firstOrNull {
+            it.status == SyncIntentEntity.STATUS_PENDING && parsear(it.payloadJson)?.asJsonObject?.texto("newLocalOrderId") == nueva
+        }?.id
 
     /** ¿Salió de las colas algo de la cuenta [orderId] desde el [sello]? Un cobro de la pantalla de tarjeta no dice de cuál es: cuenta como suyo. */
     private suspend fun salioAlgoDe(venueId: String, orderId: String, local: String?, sello: Long): Boolean {

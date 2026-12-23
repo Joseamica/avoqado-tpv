@@ -278,7 +278,7 @@ class TableSyncCoordinatorTest {
             capturaEnLaCuentaNueva()
             laSeparacionQuedo(estado)
 
-            repeat(2) { assertThat(coordinator.regresarSiNoSeSeparo("venue-1", "K")).isEqualTo("O") } // repetirla no hace nada
+            repeat(2) { assertThat(coordinator.regresarSiNoSeSeparo("venue-1", "K")!!.original).isEqualTo("O") } // repetirla no hace nada
 
             assertThat(session.current()!!.orderId).isEqualTo("O")
             assertThat(session.current()!!.isProvisional).isFalse()

@@ -98,20 +98,26 @@ class TableSyncCoordinator @Inject constructor(
      * capturado en ella y sin enviar pasa a la original, igual que el SERVIDOR hace con sus rondas, y la sesión también. Se lee de la
      * cola, así que da igual quién recibió el rechazo; repetirla no hace nada.
      *
-     * @return la cuenta original, o `null` si la separación sigue en la cola, ya entró o no hay ninguna.
+     * @return la separación que no se hizo, o `null` si sigue en la cola, ya entró o no hay ninguna.
      */
-    suspend fun regresarSiNoSeSeparo(venueId: String, nueva: String): String? {
-        val original = outbox.separacionesQueMencionan(venueId, nueva)
+    suspend fun regresarSiNoSeSeparo(venueId: String, nueva: String): SeparacionQueNoSeHizo? {
+        val noSeHizo = outbox.separacionesQueMencionan(venueId, nueva)
             .filter { it.noSeSeparo }
-            .firstNotNullOfOrNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.takeIf { it.texto("newLocalOrderId") == nueva }?.texto("orderId") }
+            .firstNotNullOfOrNull { fila ->
+                parsear(fila.payloadJson)?.asJsonObject?.takeIf { it.texto("newLocalOrderId") == nueva }?.texto("orderId")
+                    ?.let { SeparacionQueNoSeHizo(it, porResolver = fila.status == SyncIntentEntity.STATUS_REJECTED, motivo = fila.message) }
+            }
             ?: return null
         withContext(Dispatchers.Main.immediate) {
-            // El carrito antes que la sesión, como en [onAck]. La versión es la mínima a propósito: la relectura de la cuenta trae la buena.
-            pendingCart.promote(nueva, original)
-            tableSession.promoteProvisional(nueva, original, orderNumber = null, version = 1)
+            // El carrito antes que la sesión, como en [onAck].
+            pendingCart.promote(nueva, noSeHizo.original)
+            tableSession.regresarALaOriginal(nueva, noSeHizo.original)
         }
-        return original
+        return noSeHizo
     }
+
+    /** [original] = la cuenta donde siguen los productos. [porResolver] = está en «Acciones rechazadas». [motivo] = el texto del SERVIDOR. */
+    data class SeparacionQueNoSeHizo(val original: String, val porResolver: Boolean, val motivo: String?)
 
     /**
      * Reconciliación pública — testeable sin levantar Room/Retrofit (ver

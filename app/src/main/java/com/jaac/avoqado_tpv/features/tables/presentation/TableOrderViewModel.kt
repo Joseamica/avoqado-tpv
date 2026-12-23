@@ -15,6 +15,7 @@ import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.RondaNoGuardadaException
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
+import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
@@ -87,6 +88,7 @@ class TableOrderViewModel @Inject constructor(
     private val socketManager: SocketManager,
     /** hz:f0b1dac7:D1 (Codex r3 #3): si el SERVIDOR contesta (el Wi‑Fi puede estar conectado sin salida). */
     connectionStateManager: ConnectionStateManager,
+    private val separarCuenta: SepararCuenta,
 ) : ViewModel() {
     /** La hora que se le enseña al mesero es la del negocio, no el desfase que trae el servidor. */
     val zonaDelNegocio: java.time.ZoneId get() = com.jaac.avoqado_tpv.core.util.VenueTimeZone.get(secureStorage)
@@ -287,8 +289,8 @@ class TableOrderViewModel @Inject constructor(
     private val venueId: String? get() = deviceInfoManager.getVenueId()
 
     /**
-     * D86: el saldo de una cuenta que ESTA terminal abrió sin red (`null` si la sesión no es provisional). Es el único número
-     * con el que «Pagar» de una mesa provisional se pinta; en gris trae su razón. Ver [SaldoDeMesaSinRed].
+     * D86: el saldo de una cuenta que ESTA terminal abrió sin red, o que separó y no ha subido (hz:14c40593:D5); `null` = manda [check]. Es el
+     * único número con el que «Pagar» de esas cuentas se pinta; en gris trae su razón. Ver [SaldoDeMesaSinRed].
      */
     /** hz:403fe421:D6: ver [SaldoDeMesaSinRed.rondaSinSubir], en la última lectura de la cuenta. */
     private val _rondaSinSubir = MutableStateFlow(false)
@@ -423,9 +425,29 @@ class TableOrderViewModel @Inject constructor(
     /** D86 (Codex r7 H4): la última lectura vio algo propio sin subir de esta cuenta (aunque «Por sincronizar» esté vacío). */
     private var habiaPendienteSinSubir = false
 
+    /** hz:14c40593:D5: qué se puede separar de la cuenta, y lo que trae mientras sólo lo sabe la cola; `null` = no se sabe qué tiene. */
+    private val _separable = MutableStateFlow<SepararCuenta.Revisada?>(null)
+    val separable: StateFlow<SepararCuenta.Revisada?> = _separable.asStateFlow()
+
+    /** La hoja «Separar cuenta», si está abierta. */
+    private val _separar = MutableStateFlow<HojaDeSeparar?>(null)
+    val separar: StateFlow<HojaDeSeparar?> = _separar.asStateFlow()
+
+    /** Se separó y la sesión ya es la de la cuenta nueva: la pantalla abre su «Cobrar» ([alIrACobrar]). */
+    private val _cuentaNueva = MutableStateFlow(false)
+    val cuentaNueva: StateFlow<Boolean> = _cuentaNueva.asStateFlow()
+
     init {
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         viewModelScope.launch { envioDeRondas.terminos.collect(::alTerminarUnaRonda) }
+        viewModelScope.launch {
+            // hz:14c40593:D5: con algo por enviar o en camino, «Separar cuenta» espera.
+            pendingCart.porEnviar.drop(1).collect {
+                val session = tableSession.current()
+                val vId = venueId
+                if (session != null && vId != null) revisarSiSeSepara(vId, session)
+            }
+        }
         viewModelScope.launch {
             // D86: al volver la red, la cuenta se relee sola (antes «Por sincronizar» se quedaba hasta otra acción).
             var conectadaAntes = networkMonitor.isConnected()
@@ -454,6 +476,11 @@ class TableOrderViewModel @Inject constructor(
                 if (promovida) {
                     _saldoSinRed.value = null
                     loadCheck()
+                } else if (previa != null && ahora != null && previa.orderId != ahora.orderId && _check.value?.id != ahora.orderId) {
+                    // hz:14c40593:D5: se separó una cuenta (aquí o en «Cobrar», encima de ésta) y la sesión ya es la de la nueva. Quien le
+                    // pregunta al SERVIDOR es «Cobrar».
+                    soltarLaCuentaAnterior()
+                    cargar(reproducir = false)
                 } else if (ahora?.isProvisional == true) {
                     recalcularSaldoSinRed()
                 }
@@ -502,31 +529,63 @@ class TableOrderViewModel @Inject constructor(
             _saldoSinRed.value = null
             return
         }
+        viewModelScope.launch { pintarElSaldoDeLaCola(vId, session) }
+    }
+
+    /** Lo de [recalcularSaldoSinRed]. También para la original de una separación que no ha subido (hz:14c40593:D5). */
+    private suspend fun pintarElSaldoDeLaCola(vId: String, session: TableSession.Active) {
         val miCalculo = ++calculosDeSaldo
-        viewModelScope.launch {
-            val saldo = try {
+        val saldo = try {
+            if (session.isProvisional) {
                 // D86 (Codex r0 #2): si el ACK de la apertura llegó por otro camino (p. ej. el cobro en efectivo reprodujo la
                 // cola), la cola en disco lo guardó: se promueve aquí y la pantalla lee la cuenta del SERVIDOR.
                 val apertura = saldoDeMesaSinRed.aperturaConfirmada(vId, session.orderId)
                 if (apertura != null) {
                     tableSyncCoordinator.onAck(SyncIntentTypes.OPEN_TABLE, session.orderId, apertura.orderId, apertura.orderNumber, apertura.version)
-                    return@launch
+                    return
                 }
-                // Con la apertura rechazada, su ronda ya está en «Acciones rechazadas»: aquí deja de decir «Por sincronizar» (Codex r7 #7).
-                rondasQueYaSubieron(vId, session)
-                saldoDeMesaSinRed.saldo(vId, session.orderId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Timber.w(e, "⚠️ [TableOrder] No se pudo leer la cola para el saldo sin red")
-                SaldoSinRed.EnGris(com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO)
+                // hz:14c40593:D5: no se pudo separar: la sesión ya regresó a la original y el colector la lee.
+                separarCuenta.regresarSiNoSeSeparo(vId, session)?.let { noSeSeparo ->
+                    _error.value = noSeSeparo
+                    return
+                }
             }
-            // Sólo si la sesión sigue siendo esa misma cuenta provisional.
-            val actual = tableSession.current()
-            if (miCalculo == calculosDeSaldo && actual != null && actual.orderId == session.orderId && actual.isProvisional) {
-                _saldoSinRed.value = saldo
-            }
+            // Con la apertura rechazada, su ronda ya está en «Acciones rechazadas»: aquí deja de decir «Por sincronizar» (Codex r7 #7).
+            rondasQueYaSubieron(vId, session)
+            saldoDeMesaSinRed.saldo(vId, session.orderId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [TableOrder] No se pudo leer la cola para el saldo sin red")
+            SaldoSinRed.EnGris(com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO)
         }
+        // Sólo si la sesión sigue siendo esa misma cuenta.
+        val actual = tableSession.current()
+        if (miCalculo != calculosDeSaldo || actual?.orderId != session.orderId || actual.isProvisional != session.isProvisional) return
+        _check.value = null
+        _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
+        _porActualizar.value = false
+        _totalPorCambiar.value = false
+        _saldoSinRed.value = saldo
+        revisarSiSeSepara(vId, session)
+    }
+
+    /** hz:14c40593:D5: la sesión pasó a otra cuenta: nada de la anterior se queda a la vista. */
+    private fun soltarLaCuentaAnterior() {
+        _check.value = null
+        _checkLoadFailed.value = false
+        _efectivoPorConfirmar.value = java.math.BigDecimal.ZERO
+        _porActualizar.value = false
+        _totalPorCambiar.value = false
+        _cuentaAparte.value = null
+        _rondaSinSubir.value = false
+        _saldoSinRed.value = null
+        _separable.value = null
+        habiaPendienteSinSubir = false
+        mesaSinNombre = null
+        relecturaDeLaMesa?.cancel()
+        relecturaDeLaMesa = null
+        relecturasDeLaMesa = 0
     }
 
     /** Carga (o recarga) el cheque desde el server. Sesión provisional = nada que cargar todavía. */
@@ -555,6 +614,7 @@ class TableOrderViewModel @Inject constructor(
     /** hz:80ad6cb1:D2: la pantalla avisa que se va a «Cobrar» (ver [alVolverAlFrente]). */
     fun alIrACobrar() {
         fueACobrar = true
+        _cuentaNueva.value = false
     }
 
     /**
@@ -587,6 +647,8 @@ class TableOrderViewModel @Inject constructor(
             // c-r1 #5): subir varios lotes puede tardar, y mientras tanto la lectura de un aviso no espera; ésta se pide al terminar.
             viewModelScope.launch {
                 _isLoadingCheck.value = true
+                // hz:14c40593:D5: lo que se separó sin subir ya se sabe: no espera a que la subida conteste.
+                if (repository.esperaSuSeparacion(vId, session.orderId)) pintarElSaldoDeLaCola(vId, session)
                 try {
                     tableSyncCoordinator.replay(vId)
                 } catch (e: CancellationException) {
@@ -599,6 +661,10 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         pedirLectura()
+        // hz:14c40593:D5 (r1·3): la separación que crea esta cuenta sigue en la cola.
+        if (reproducir && vId != null && _isOnline.value) viewModelScope.launch {
+            if (separarCuenta.preguntar(vId, session)) recalcularSaldoSinRed()
+        }
     }
 
     /**
@@ -669,6 +735,13 @@ class TableOrderViewModel @Inject constructor(
         // Nueva carga en vuelo — cualquier fallo VIEJO ya no aplica.
         _checkLoadFailed.value = false
         try {
+            // hz:14c40593:D5: con algo separado de ella en la cola, la cuenta que lee el SERVIDOR todavía trae lo que ya se fue.
+            if (repository.esperaSuSeparacion(vId, session.orderId)) {
+                pintarElSaldoDeLaCola(vId, session)
+                programarRelecturaDeLaMesa()
+                return
+            }
+            _saldoSinRed.value = null
             // D86 (Codex r5 #2, r6 #2): «Por sincronizar» se va sólo si esta terminal no tenía nada sin subir de esta cuenta
             // ANTES de leer (así la lectura ya trae todo lo propio) ni lo tiene después. Si no, se conserva y se relee sola.
             val colaAntes = ultimaDeLaCola(vId)
@@ -753,6 +826,7 @@ class TableOrderViewModel @Inject constructor(
                     if (queuedLines.value.isNotEmpty() || recienEnviadas.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
                 },
             )
+            revisarSiSeSepara(vId, session)
         } finally {
             _isLoadingCheck.value = false
         }
@@ -922,7 +996,12 @@ class TableOrderViewModel @Inject constructor(
             EnvioDeRondas.Desenlace.Encolada -> {
                 // La cola pudo confirmarla antes de que se viera aquí (hz:ad478f92:D1).
                 if (session.isProvisional) recalcularSaldoSinRed() else programarRelecturaDeLaMesa()
-                _notice.value = "Sin conexión — ronda guardada; se sincronizará sola"
+                val esperaLaSeparacion = (_saldoSinRed.value as? SaldoSinRed.Conocido)?.separada == true && _isOnline.value && servidorContesta.value
+                _notice.value = if (esperaLaSeparacion) {
+                    "Ronda guardada: sale en cuanto suba la separación."
+                } else {
+                    "Sin conexión — ronda guardada; se sincronizará sola"
+                }
             }
             is EnvioDeRondas.Desenlace.Devuelta -> {
                 val e = desenlace.error
@@ -1019,9 +1098,6 @@ class TableOrderViewModel @Inject constructor(
     // afecta el TOTAL de la cuenta, su lugar natural es "Cobrar").
     // ══════════════════════════════════════════════════════════════════
 
-    private val _isSplitting = MutableStateFlow(false)
-    val isSplitting: StateFlow<Boolean> = _isSplitting.asStateFlow()
-
     private val _isComping = MutableStateFlow(false)
     val isComping: StateFlow<Boolean> = _isComping.asStateFlow()
 
@@ -1068,41 +1144,53 @@ class TableOrderViewModel @Inject constructor(
         return true
     }
 
-    /**
-     * "Separar cuenta" — manda TODOS los [itemIds] seleccionados en UNA sola
-     * llamada (todo-o-nada, ver KDoc de [TablesRepository.splitOrder]). Solo
-     * alcanzable con el cheque cargado — [check] siempre trae un `orderId`
-     * real en ese momento (ver KDoc de la clase).
-     */
-    fun splitOrder(itemIds: Set<String>) {
-        if (blockedByOwnership()) return
-        val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
-        if (itemIds.isEmpty()) {
-            _error.value = "Selecciona al menos un producto para separar"
-            return
-        }
-        val vId = venueId ?: run { _error.value = "No hay sucursal configurada en esta terminal"; return }
-        if (_isSplitting.value) return
+    private suspend fun revisarSiSeSepara(venueId: String, session: TableSession.Active) {
+        val revisada = separarCuenta.revisar(venueId, session, _check.value, selloDeLaPintada)
+        if (tableSession.current()?.orderId != session.orderId) return
+        _separable.value = revisada
+        _separar.update { it?.copy(cuenta = revisada?.cuenta ?: it.cuenta) }
+    }
 
-        _isSplitting.value = true
+    /** «Separar cuenta» de ⋮: se mira la cola otra vez y se abre la hoja, o se dice por qué no. */
+    fun abrirSeparar() {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
         viewModelScope.launch {
-            repository.splitOrder(vId, session.orderId, itemIds.toList()).fold(
-                onSuccess = { outcome ->
-                    _isSplitting.value = false
-                    _notice.value = if (outcome.queued) {
-                        "Sin conexión — separación guardada; se sincronizará sola"
-                    } else {
-                        // Dónde quedó, no su folio («ORD-0000000000230»), que en la terminal no sale en ningún lado.
-                        "Cuenta separada: la nueva está en esta misma mesa"
-                    }
-                    if (!outcome.queued) releerLoCambiado()
-                },
-                onFailure = { e ->
-                    _isSplitting.value = false
-                    if (e is CancellationException) throw e
-                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudo separar la cuenta"
-                },
-            )
+            revisarSiSeSepara(vId, session)
+            val revisada = _separable.value ?: return@launch
+            if (revisada.motivo != null) {
+                _error.value = revisada.motivo
+            } else {
+                _separar.value = HojaDeSeparar(revisada.cuenta, sinRed = !_isOnline.value || !servidorContesta.value)
+            }
+        }
+    }
+
+    fun cerrarSeparar() = _separar.update { hoja -> hoja?.takeIf { it.separando } }
+
+    /** «Separar y cobrar»: [elegidos] se van a una cuenta nueva y se abre su «Cobrar» ([cuentaNueva]). */
+    fun separar(elegidos: Set<String>) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        if (_separar.value?.separando != false) return
+        val epoca = tableSession.epoch
+        _separar.update { it?.copy(separando = true, fallo = null) }
+        viewModelScope.launch {
+            when (val desenlace = separarCuenta.separar(vId, session, epoca, _check.value, selloDeLaPintada, elegidos)) {
+                SepararCuenta.Desenlace.Abierta -> {
+                    _separar.value = null
+                    _cuentaNueva.value = true
+                }
+                is SepararCuenta.Desenlace.NoSeSeparo -> {
+                    _separar.update { it?.copy(separando = false, fallo = desenlace.motivo) }
+                    loadCheck() // la cuenta pudo cambiar: la hoja enseña la de ahora
+                }
+                is SepararCuenta.Desenlace.SoloAvisa -> {
+                    _separar.value = null
+                    _error.value = desenlace.aviso
+                    releerLoCambiado()
+                }
+            }
         }
     }
 
@@ -1583,7 +1671,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                     // Refresca `check.servedBy` — si la propiedad de mesa está
                     // encendida, quien reasignó puede quedar en solo-lectura
-                    // de inmediato (mismo criterio que splitOrder/compOrder/applyDiscount).
+                    // de inmediato (mismo criterio que compOrder/applyDiscount).
                     if (!outcome.queued) loadCheck()
                 },
                 onFailure = { e ->
@@ -1625,6 +1713,11 @@ class TableOrderViewModel @Inject constructor(
 
         _isSplittingBySeat.value = true
         viewModelScope.launch {
+            separarCuenta.revisar(vId, session, _check.value, selloDeLaPintada)?.motivo?.let { motivo ->
+                _isSplittingBySeat.value = false
+                _error.value = motivo
+                return@launch
+            }
             repository.splitOrderBySeat(vId, session.orderId).fold(
                 onSuccess = { outcome ->
                     _isSplittingBySeat.value = false

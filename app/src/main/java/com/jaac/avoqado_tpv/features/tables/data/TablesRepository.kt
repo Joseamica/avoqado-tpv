@@ -24,7 +24,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductCatalogDto
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
@@ -827,72 +826,6 @@ class TablesRepository @Inject constructor(
     // ══════════════════════════════════════════════════════════════════
 
     /**
-     * "Separar cuenta" — `POST tpv/venues/{venueId}/orders/{orderId}/split`.
-     * Solo alcanzable desde [com.jaac.avoqado_tpv.features.tables.presentation.TableOrderScreen]
-     * con el cheque YA cargado (nunca en sesión provisional — no hay items
-     * que mostrar todavía, ver KDoc de `TableOrderViewModel.loadCheck`), así
-     * que a diferencia de [openTable]/[payCash] este método siempre recibe un
-     * `orderId` real.
-     *
-     * 🔴 TODO-O-NADA es una garantía del SERVER (`resolveItemIds` en
-     * `sync.mobile.service.ts`: si falta una sola referencia, `REJECTED` con
-     * `ITEMS_NOT_RESOLVED` — nunca separa el subconjunto que sí resolvió). El
-     * cliente solo tiene que preservar esa garantía: manda [itemIds] completo
-     * en UNA sola llamada/intent, nunca en llamadas por artículo.
-     *
-     * Sin write-ahead — igual razonamiento que [openTable]/[clearTable]: la
-     * ruta online de split no acepta ninguna llave de idempotencia (a
-     * diferencia de `PAY_CASH`), así que escribir el intent antes no cierra
-     * ningún hueco adicional. Si la respuesta se pierde (`DROP_RESPONSE`) y
-     * el reintento offline llega a reproducirse, el server ya no encuentra
-     * los items bajo el `orderId` original (se movieron) → `REJECTED`
-     * `ITEMS_NOT_RESOLVED`, cuarentena visible — confuso pero NUNCA duplica
-     * dinero (nunca separa dos veces).
-     */
-    suspend fun splitOrder(venueId: String, orderId: String, itemIds: List<String>): Result<SplitOutcome> {
-        if (itemIds.isEmpty()) {
-            return Result.failure(IllegalArgumentException("splitOrder requiere al menos un producto"))
-        }
-        val onlineResult = try {
-            api.splitOrder(venueId, orderId, SplitOrderRequest(itemIds)).toSplitOrderResult()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            Timber.w(e, "⚠️ [Tables] Sin red en splitOrder (venue=%s, order=%s) — se encolará", venueId, orderId)
-            Result.failure(e)
-        } catch (e: Exception) {
-            Timber.e(e, "❌ [Tables] Fallo inesperado en splitOrder (venue=%s, order=%s)", venueId, orderId)
-            Result.failure(e)
-        }
-
-        onlineResult.onSuccess { result ->
-            return Result.success(
-                SplitOutcome(
-                    queued = false,
-                    createdOrderId = result.created.id,
-                    createdOrderNumber = result.created.orderNumber,
-                    sourceVersion = result.source.version,
-                ),
-            )
-        }
-
-        return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
-            is TablesSyncOutcome.Retryable -> {
-                val payload = JsonObject().apply {
-                    addProperty("orderId", orderId)
-                    add("itemRefs", gson.toJsonTree(itemIds))
-                    addProperty("newLocalOrderId", UUID.randomUUID().toString())
-                }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.SPLIT_ORDER, payload)
-                Timber.i("📤 [Tables] Sin conexión — SPLIT_ORDER encolado (venue=%s, order=%s)", venueId, orderId)
-                Result.success(SplitOutcome(queued = true, createdOrderId = null, createdOrderNumber = null, sourceVersion = null))
-            }
-
-            else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("splitOrder sin causa"))
-        }
-    }
-
-    /**
      * hz:14c40593:D5: «Separar cuenta», siempre por la cola como [payCash]: se guarda en la terminal ANTES de tocar la red, con la llave de
      * la cuenta nueva puesta aquí, así que ni una respuesta perdida ni un segundo envío la separan dos veces. El MESERO espera a lo más
      * [SyncOutbox.ESPERA_DE_LA_COLA_MS]; sin respuesta, la cuenta nueva nace provisional y ya se puede trabajar y cobrar.
@@ -1018,18 +951,6 @@ class TablesRepository @Inject constructor(
 
     /** Lo que se manda detrás de su separación cae en la misma rama que «sin red»: se encola y sube en orden (ver [esperaSuSeparacion]). */
     private fun detrasDeSuSeparacion(): Result<Nothing> = Result.failure(IOException("detrás de la separación que esta terminal tiene sin subir"))
-
-    private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResponse>.toSplitOrderResult():
-        Result<com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderResult> {
-        val data = body()?.data
-        return if (isSuccessful && data != null) {
-            Result.success(data)
-        } else {
-            Result.failure(
-                BackendHttpException(statusCode = code(), message = parseBackendErrorMessage(errorBody()?.string(), message())),
-            )
-        }
-    }
 
     /**
      * "Descuentos disponibles" — `GET tpv/venues/{venueId}/orders/{orderId}/discounts/available`.
@@ -1378,7 +1299,7 @@ class TablesRepository @Inject constructor(
      * [com.jaac.avoqado_tpv.features.tables.presentation.MergeOrdersSheet] de
      * una mesa OCUPADA distinta) y el origen queda `CANCELLED`.
      *
-     * Mismo criterio que [splitOrder]: solo alcanzable con AMBAS cuentas
+     * Mismo criterio que [separarCuenta]: solo alcanzable con AMBAS cuentas
      * REALES — el target porque la sesión no puede ser provisional (mismo
      * gate que `hasSentItems`/`!session.isProvisional` en el overflow menu),
      * el source porque siempre viene de [com.jaac.avoqado_tpv.features.tables.presentation.TableOrderViewModel.loadMergeCandidateTables]
@@ -1738,7 +1659,7 @@ class TablesRepository @Inject constructor(
      * — vive en "Cobrar" ([com.jaac.avoqado_tpv.features.tables.presentation.TableCheckoutViewModel],
      * no [TableOrderViewModel]) por el MISMO motivo que [applyDiscount]: afecta el
      * TOTAL que se está por cobrar, y solo se alcanza con el cheque YA cargado
-     * (`orderId` siempre real, nunca un UUID local — mismo criterio que [applyDiscount]/[splitOrder]).
+     * (`orderId` siempre real, nunca un UUID local — mismo criterio que [applyDiscount]).
      *
      * Online-first, se encola (`APPLY_SERVICE_CHARGE`) si la falla es transitoria
      * — mismo patrón exacto que [applyDiscount]. Sin write-ahead: la ruta online
@@ -1849,7 +1770,7 @@ class TablesRepository @Inject constructor(
      * más bajo se queda en la cuenta original, el resto se mueve a cuentas nuevas
      * (una por asiento), TODO dentro de una sola `prisma.$transaction` del lado
      * del server (`orderMobileService.splitOrderBySeat`) — o se dividen TODOS los
-     * asientos, o ninguno, mismo principio todo-o-nada que [splitOrder]/[mergeOrders]
+     * asientos, o ninguno, mismo principio todo-o-nada que [mergeOrders]
      * (contrato rules §2.5: "SPLIT_ORDER resuelve las referencias todo-o-nada").
      * Aquí no hay ninguna referencia (`itemIds`) que el cliente arme — la única
      * que existe es `orderId` mismo, resuelto una sola vez por
@@ -1869,7 +1790,7 @@ class TablesRepository @Inject constructor(
      * en que otro cliente (Android/iOS, que SÍ soportan `seat`) sembró los
      * asientos de esta cuenta antes de que la TPV la cobre.
      *
-     * Sin write-ahead — mismo razonamiento que [splitOrder]/[mergeOrders]: la
+     * Sin write-ahead — mismo razonamiento que [mergeOrders]: la
      * ruta online no acepta ninguna llave de idempotencia. Un DROP_RESPONSE
      * reproducido encuentra los items YA movidos → mismo rechazo de "menos de
      * dos asientos" en el segundo intento, cuarentena visible, nunca divide dos
@@ -2006,13 +1927,6 @@ class TablesRepository @Inject constructor(
     /** hz:14c40593:D5: la separación se guardó pero esta terminal no puede saber qué pasó con ella. Pudo entrar: no se abre la cuenta nueva. */
     class SeparacionSinConfirmarException(mesa: String) :
         Exception("No se pudo confirmar si la cuenta se separó. Revisa «$mesa» antes de intentarlo otra vez.")
-
-    data class SplitOutcome(
-        val queued: Boolean,
-        val createdOrderId: String?,
-        val createdOrderNumber: String?,
-        val sourceVersion: Int?,
-    )
 
     data class DiscountOutcome(val queued: Boolean, val amount: BigDecimal?, val newOrderTotal: BigDecimal?)
 

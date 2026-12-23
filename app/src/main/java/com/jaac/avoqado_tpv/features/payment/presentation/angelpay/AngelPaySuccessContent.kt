@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.components.rememberQrBitmapPainter
@@ -82,6 +83,8 @@ fun AngelPaySuccessContent(
     state: AngelPayPaymentState.Success,
     showReceiptScreen: Boolean,
     showPrintButton: Boolean = true,
+    /** El recibo está en la fila de la impresora o saliendo: el botón dice «Imprimiendo…» y no se puede tocar (hz:a5bfc2b4:D1). */
+    isPrinting: Boolean = false,
     onPrintReceipt: () -> Unit,
     onSendReceiptEmail: (String) -> Unit = {},
     onSendReceiptWhatsApp: (String) -> Unit = {},
@@ -141,7 +144,6 @@ fun AngelPaySuccessContent(
     val tipAmount = remember(state.tipAmount) { state.tipAmount?.toBigDecimalOrNull() ?: BigDecimal.ZERO }
     val totalAmount = remember(subtotalAmount, tipAmount) { subtotalAmount.add(tipAmount) }
 
-    var isPrinting by remember { mutableStateOf(false) }
     var showEmailDialog by remember { mutableStateOf(false) }
     var showWhatsAppDialog by remember { mutableStateOf(false) }
 
@@ -578,11 +580,7 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable(enabled = !isPrinting) {
-                                isPrinting = true
-                                onPrintReceipt()
-                                isPrinting = false
-                            },
+                            .clickable(enabled = !isPrinting, onClick = onPrintReceipt),
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(
@@ -605,7 +603,9 @@ fun AngelPaySuccessContent(
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (isPrinting) "..." else "Imprimir",
+                                text = if (isPrinting) "Imprimiendo…" else "Imprimir",
+                                maxLines = 1, // con letra grande no cabe entera: se corta, no se parte en dos renglones
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )

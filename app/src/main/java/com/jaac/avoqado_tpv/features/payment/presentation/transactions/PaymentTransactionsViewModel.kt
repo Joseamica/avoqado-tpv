@@ -11,7 +11,6 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +27,8 @@ data class PaymentTransactionsUiState(
     val isLoading: Boolean = false,
     val transactions: List<UnifiedTransaction> = emptyList(),
     val message: String? = null,
+    /** El ticket que va en camino a la impresora: un segundo toque no saca otro y su botón dice «Imprimiendo…» (hz:a5bfc2b4:D1). */
+    val imprimiendo: UnifiedTransaction? = null,
 )
 
 /**
@@ -167,19 +168,17 @@ class PaymentTransactionsViewModel @Inject constructor(
         }
     }
 
-    /** El ticket que va en camino: un segundo toque no saca otro (hz:a5bfc2b4:D1). */
-    private var ticketEnCamino: Job? = null
-
     fun printTicket(transaction: UnifiedTransaction) {
-        if (ticketEnCamino?.isActive == true) return
-        ticketEnCamino = viewModelScope.launch {
+        if (_uiState.value.imprimiendo != null) return
+        _uiState.value = _uiState.value.copy(imprimiendo = transaction)
+        viewModelScope.launch {
         val result = adapter.printTicket(transaction)
         result.fold(
             onSuccess = {
-                _uiState.value = _uiState.value.copy(message = "Ticket enviado a imprimir")
+                _uiState.value = _uiState.value.copy(imprimiendo = null, message = "Ticket enviado a imprimir")
             },
             onFailure = { error ->
-                _uiState.value = _uiState.value.copy(message = "Error imprimiendo: ${error.message}")
+                _uiState.value = _uiState.value.copy(imprimiendo = null, message = "Error imprimiendo: ${error.message}")
             }
         )
         }

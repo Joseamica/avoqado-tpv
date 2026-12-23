@@ -471,11 +471,13 @@ fun AngelPayPaymentScreen(
                 val proofOfSaleComplete by viewModel.proofOfSaleComplete.collectAsStateWithLifecycle()
                 val proofSlotStates by viewModel.proofSlotStates.collectAsStateWithLifecycle()
                 val linkingNumberEnabled by viewModel.linkingNumberEnabled.collectAsStateWithLifecycle()
+                val reciboEnCamino by viewModel.reciboEnCamino.collectAsStateWithLifecycle()
                 val proofPaymentId = com.jaac.avoqado_tpv.features.verification.presentation.proofOfSalePaymentId(successState.receipt)
                 AngelPaySuccessContent(
                     state = successState,
                     showReceiptScreen = viewModel.showReceiptScreen,
                     showPrintButton = viewModel.canPrintReceipt,
+                    isPrinting = reciboEnCamino != null,
                     onPrintReceipt = { viewModel.printReceipt(successState.receipt) },
                     onSendReceiptEmail = viewModel::sendReceiptByEmail,
                     onSendReceiptWhatsApp = viewModel::sendReceiptByWhatsApp,

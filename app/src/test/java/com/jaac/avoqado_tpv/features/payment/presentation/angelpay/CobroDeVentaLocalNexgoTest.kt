@@ -568,6 +568,65 @@ class CobroDeVentaLocalNexgoTest {
         seguir.complete(Unit)
     }
 
+    private val imprimiendo get() = vm.reciboEnCamino.value != null
+
+    @Test fun `D1 el boton sabe que el recibo va en camino y al salir vuelve a Imprimir`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val seguir = conLaImpresoraLenta()
+        cobrar()
+        assertThat(imprimiendo).isFalse()
+        vm.printReceipt(null)
+        assertThat(imprimiendo).isTrue() // desde el toque, no desde que le toca su turno
+        esperar("No llegó a imprimir") { tickets.isNotEmpty() }
+        assertThat(imprimiendo).isTrue()
+        seguir.complete(Unit)
+        esperar("Se quedó en «Imprimiendo…»") { !imprimiendo }
+        assertThat(vm.sendReceiptMessage.value).isNull()
+    }
+
+    @Test fun `D1 si el recibo no sale el boton vuelve a Imprimir y se avisa`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        coEvery { sdk.printTicket(any()) } answers { Result.failure(FalloDeImpresora(-1004, "La impresora está ocupada")) }
+        cobrar()
+        vm.printReceipt(null)
+        esperar("No avisó") { vm.sendReceiptMessage.value != null }
+        assertThat(vm.sendReceiptMessage.value).isEqualTo("La impresora está ocupada. Espera a que termine.")
+        esperar("Se quedó en «Imprimiendo…»") { !imprimiendo }
+    }
+
+    @Test fun `D1 el boton de la venta siguiente no hereda ni pierde su Imprimiendo por el recibo anterior`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val anterior = conLaImpresoraLenta()
+        cobrar()
+        vm.printReceipt(null)
+        esperar("No llegó a imprimir") { tickets.size == 1 }
+        val trabajoAnterior = checkNotNull(vm.reciboEnCamino.value)
+
+        vm.resetPayment()
+        assertThat(imprimiendo).isFalse()
+        cobrar(otraVenta())
+        val siguiente = conLaImpresoraLenta()
+        vm.printReceipt(null)
+        esperar("El de la otra venta se perdió") { tickets.size == 2 }
+        anterior.complete(Unit)
+        esperar("El anterior no terminó") { trabajoAnterior.isCompleted }
+        Thread.sleep(100)
+        assertThat(imprimiendo).isTrue()
+        siguiente.complete(Unit)
+        esperar("Se quedó en «Imprimiendo…»") { !imprimiendo }
+    }
+
+    @Test fun `D1 mientras imprime el boton dice Imprimiendo, no se puede tocar y lo decide el recibo en camino`() {
+        val base = "src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/angelpay"
+        val cobro = java.io.File("$base/AngelPayPaymentScreen.kt").readText()
+        assertThat(cobro).contains("isPrinting = reciboEnCamino != null,")
+        val exito = java.io.File("$base/AngelPaySuccessContent.kt").readText()
+        assertThat(exito).doesNotContain("var isPrinting")
+        val boton = exito.substringAfter("// 🖨️ Print button").substringBefore("// 📧 Email button")
+        assertThat(boton).contains(".clickable(enabled = !isPrinting, onClick = onPrintReceipt)")
+        assertThat(boton).contains("text = if (isPrinting) \"Imprimiendo…\" else \"Imprimir\"")
+    }
+
     private fun otraVenta(): VentaLocal {
         val key = "c000000000000000000000002"
         return venta.copy(llave = key, totalCents = 20000,

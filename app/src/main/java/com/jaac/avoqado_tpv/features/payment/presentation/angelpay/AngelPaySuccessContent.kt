@@ -83,6 +83,8 @@ fun AngelPaySuccessContent(
     showReceiptScreen: Boolean,
     showPrintButton: Boolean = true,
     onPrintReceipt: () -> Unit,
+    /** hz:7a1c7b0b:D2: el ticket sigue en camino (espera la cuenta o la impresora). */
+    isPrinting: Boolean = false,
     onSendReceiptEmail: (String) -> Unit = {},
     onSendReceiptWhatsApp: (String) -> Unit = {},
     isSendingReceipt: Boolean = false,
@@ -141,7 +143,6 @@ fun AngelPaySuccessContent(
     val tipAmount = remember(state.tipAmount) { state.tipAmount?.toBigDecimalOrNull() ?: BigDecimal.ZERO }
     val totalAmount = remember(subtotalAmount, tipAmount) { subtotalAmount.add(tipAmount) }
 
-    var isPrinting by remember { mutableStateOf(false) }
     var showEmailDialog by remember { mutableStateOf(false) }
     var showWhatsAppDialog by remember { mutableStateOf(false) }
 
@@ -578,11 +579,7 @@ fun AngelPaySuccessContent(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(receiptChromeFill())
-                            .clickable(enabled = !isPrinting) {
-                                isPrinting = true
-                                onPrintReceipt()
-                                isPrinting = false
-                            },
+                            .clickable(enabled = !isPrinting) { onPrintReceipt() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Row(

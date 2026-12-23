@@ -705,6 +705,9 @@ class LectorChipTest {
             val lector = lector()
             assertEquals(ResultadoDeLectura.Cortada(RetCode.ICC_CMD_ERR, Cierre.ACREDITADO, causa), lector.cobrarConChip())
             assertEquals("no hay segundo intento", 1, pax.sondeosDeAmbos().size)
+            assertEquals(Causa.KERNEL, lector.informes.value!!.causa)
+            lector.alDia()
+            assertEquals("la consulta, antes de cerrar", listOf("chip:ranura") + CIERRE_CON_CHIP + "chip:ranura", pax.pasosSinTags().drop(5))
         }
     }
 

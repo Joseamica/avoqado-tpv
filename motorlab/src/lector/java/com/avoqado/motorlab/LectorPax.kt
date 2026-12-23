@@ -218,7 +218,7 @@ internal sealed interface AvisoDelLector {
     data class NoRetiresLaTarjeta(val folio: AttemptId) : AvisoDelLector
 
     /**
-     * El chip no contestó al arrancar: hay que sacar la tarjeta y meterla otra vez, en la misma venta. Dura hasta que gane el chip, acabe la
+     * El chip no contestó antes del NIP: hay que sacar la tarjeta y meterla otra vez, en la misma venta. Dura hasta que gane el chip, acabe la
      * venta o ya no se pueda preparar el contacto.
      */
     data class MeteOtraVez(val folio: AttemptId) : AvisoDelLector

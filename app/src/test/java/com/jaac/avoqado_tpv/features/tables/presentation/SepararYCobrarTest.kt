@@ -487,6 +487,7 @@ class SepararYCobrarTest {
     }
 
     @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
     fun `P1 si otro aparato quita un producto el toque que ya iba no elige el que queda en su lugar`() {
         val lista = listaParaSeparar()
         val cuenta = mutableStateOf(lista.separable!!.cuenta)

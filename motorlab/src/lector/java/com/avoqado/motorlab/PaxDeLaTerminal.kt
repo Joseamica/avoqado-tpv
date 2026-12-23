@@ -12,6 +12,7 @@ import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.RetCode
 import com.pax.jemv.device.DeviceManager
 import com.pax.jemv.emv.api.EMVApi
+import com.pax.jemv.emv.api.EMVCallback
 import com.paxsz.module.emv.param.EmvProcessParam
 import com.paxsz.module.emv.param.EmvTransParam
 import com.paxsz.module.emv.process.contact.EmvProcess
@@ -113,7 +114,13 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
         return AppManager.dal.icc.detect(RANURA)
     }
 
-    /** Si `getEmvAidList` no estuviera en el AAR, esto no compila: ALTO (no se abre el AAR ni se arma la lista a mano). */
+    /**
+     * Si `getEmvAidList` no estuviera en el AAR, esto no compila: ALTO (no se abre el AAR ni se arma la lista a mano).
+     *
+     * N81: `preTransProcess` deja que el teclado acepte la verde sin números, y con eso el kernel apunta «no se tecleó el NIP» y ya no lo
+     * quita aunque después lo tecleen bien. Los largos se ponen otra vez, sin el 0 y con su mismo minuto. Regresa lo que dijo
+     * `preTransProcess`: si esta llamada falla, el teclado se queda como PAX lo dejó y la venta sigue con chip.
+     */
     override fun prepararContacto(importeCentavos: Long): Int {
         iniciar()
         val p = AppManager.emvParams
@@ -122,7 +129,7 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
             EmvProcessParam.Builder(venta(importeCentavos, config), config, p.getCapkParams())
                 .setEmvAidList(p.getEmvAidList(CountryConstants.MEX))
                 .create(),
-        )
+        ).also { EMVCallback.EMVSetPCIModeParam(1, "4,5,6,7,8,9,10,11,12".toByteArray(), 60_000) }
     }
 
     override fun cerrarIcc() {

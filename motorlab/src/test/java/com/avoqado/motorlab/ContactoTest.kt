@@ -137,6 +137,21 @@ class ContactoTest {
         assertFalse("no arma otra respuesta", "IssuerRspData(" in terminal)
     }
 
+    /**
+     * N81: con el `0` que pone PAX, la verde sin números deja la marca «no se tecleó el NIP» y un NIP bueno después ya no la quita. Los largos
+     * nuestros valen porque van después de los suyos: si PAX los pusiera también al leer, volvería el `0` y esto tiene que tronar.
+     */
+    @Test fun `p3d el teclado del NIP no acepta la verde sin numeros`() {
+        val cuerpo = metodo("prepararContacto")
+        val nuestra = "EMVCallback.EMVSetPCIModeParam(1, \"${(4..12).joinToString(",")}\".toByteArray(), 60_000)"
+        assertTrue(cuerpo, cuerpo.indexOf(".preTransProcess(") in 0 until cuerpo.indexOf(nuestra))
+
+        val dePax = File("../emv/src/main/java/com/paxsz/module/emv/process/contact/EmvProcess.java").readText()
+        assertEquals("PAX configura el teclado una sola vez", 1, dePax.split("EMVSetPCIModeParam(").size - 1)
+        val preparacion = dePax.substringAfter("public int preTransProcess(").substringBefore("\n    }")
+        assertTrue("PAX ya no lo configura en preTransProcess", "EMVSetPCIModeParam(" in preparacion)
+    }
+
     @Test fun `p7a PaxDeLaTerminal inicia antes de tocar la ranura`() {
         for (nombre in listOf("ranuraOcupada", "prepararContacto", "cerrarIcc", "tagDelChip")) {
             val cuerpo = metodo(nombre)

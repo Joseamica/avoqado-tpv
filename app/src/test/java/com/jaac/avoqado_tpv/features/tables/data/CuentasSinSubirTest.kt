@@ -136,6 +136,9 @@ class CuentasSinSubirTest {
         val pagoDeLaOriginal = SyncIntentTypes.PAY_CASH to """{"orderId":"orden-4","amountCents":15840}"""
 
         assertThat(con(pagoDeLaNueva).seVe()).containsExactly("orden-4 $158.40 5 productos")
+        val abono = con(SyncIntentTypes.PAY_CASH to """{"localOrderId":"K1","amountCents":5000}""")
+        assertThat(abono.seVe()).containsExactly("orden-4 $158.40 5 productos", "K1 $39.10 1 producto").inOrder() // lo que falta
+        assertThat(abono.openChecksTotalDisplay).isEqualTo("$197.50")
         assertThat(con(pagoDeLaOriginal).seVe()).containsExactly("K1 $89.10 1 producto")
         assertThat(con(pagoDeLaNueva, pagoDeLaOriginal).isAvailable).isTrue()
         assertThat(con(SyncIntentTypes.CANCEL_ORDER to """{"localOrderId":"K1"}""").seVe()).containsExactly("orden-4 $158.40 5 productos")

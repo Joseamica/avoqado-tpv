@@ -1170,7 +1170,9 @@ class TableCheckoutViewModel @Inject constructor(
         val vigente = _state.value.remaining
         if (restanteDeLaPantalla == null) return false
         val aviso = when {
-            restanteDeLaPantalla.enCentavos() != vigente.enCentavos() -> cuentaCambio(vigente)
+            // hz:14c40593:D5: recién subida, lo que falta se está leyendo: todavía no es cero.
+            restanteDeLaPantalla.enCentavos() != vigente.enCentavos() ->
+                if (_state.value.run { check == null && !isProvisional }) CUENTA_SE_ACTUALIZA else cuentaCambio(vigente)
             amount != null && amount.enCentavos() != chargeableAmount().enCentavos() -> DIVISION_CAMBIO
             else -> return false
         }

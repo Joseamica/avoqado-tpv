@@ -6,6 +6,7 @@ import androidx.compose.material3.SnackbarHostState
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonParser
+import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.PlanoGuardado
 import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_POR_CONFIRMAR
 import com.jaac.avoqado_tpv.features.tables.data.SEPARADA_SIN_RED
@@ -30,7 +31,10 @@ import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.seLleva
 import io.mockk.coEvery
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -186,6 +190,67 @@ class SepararYCobrarTest {
         assertThat(cobros.map { it.get("orderId").asString }.distinct()).containsExactly(ORIGINAL)
         assertThat(cobros.map { it.get("amountCents").asLong to it.get("expectedBalanceBeforeCents").asLong })
             .containsExactly(5_000L to 15_840L, 10_840L to 10_840L).inOrder()
+    }
+
+    // ── Sube con el cobro abierto ───────────────────────────────────────────
+
+    /** En el POS salía directo con la llave de la terminal y el SERVIDOR no la conocía (H38). Aquí, por la cola y con la que valga al tocar. */
+    @Test
+    fun `P1 la separación sube con «Cobrar» abierto y se cobra en la cuenta del SERVIDOR, en efectivo o con tarjeta`() {
+        for (conTarjeta in listOf(false, true)) {
+            val m = otraMesa()
+            val nueva = separadaSinInternet(m)
+            m.ponerInternet(true)
+            m.subirLaCola()
+            m.hasta("se enciende la tarjeta") { nueva.state.value.cardPaymentEnabled && nueva.debe() == "89.10" }
+
+            if (conTarjeta) {
+                assertThat(m.correr { nueva.prepararCobroConTarjeta(BigDecimal("89.10")) }?.orderId).isEqualTo("cuenta-nueva-1")
+            } else {
+                m.pagarEnEfectivo(nueva)
+                assertThat(m.servidor.cuentas.getValue("cuenta-nueva-1").pagos).containsExactly(8_910L)
+            }
+            assertThat(m.rechazadas()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `P1 la separación sube después de tocar «Efectivo» y el cobro cae en la cuenta nueva, entero o en partes`() {
+        for (centavos in listOf(8_910L, 5_000L)) {
+            val m = otraMesa()
+            val nueva = separadaSinInternet(m)
+            val contesta = CompletableDeferred<Unit>()
+            m.servidor.alRecibir = { contesta.await() }
+            m.servidor.conRed = true
+            CoroutineScope(Dispatchers.Main).launch { m.coordinador.replay(MesaDePrueba.VENUE) }
+            m.hasta("la separación va en camino") { m.servidor.peticiones == 1 }
+
+            nueva.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+            nueva.setCustomAmountInput(BigDecimal.valueOf(centavos, 2).toPlainString())
+            nueva.payCash(BigDecimal.valueOf(centavos, 2), restanteDeLaPantalla = BigDecimal("89.10"))
+            m.hasta("se guarda el efectivo") { m.cobrosEnLaCola().size == 1 }
+            assertThat(m.session.current()?.isProvisional).isTrue()
+            contesta.complete(Unit)
+            m.hasta("sale el recibo") { nueva.state.value.cashReceipt != null }
+
+            assertThat(m.servidor.cuentas.getValue("cuenta-nueva-1").pagos).containsExactly(centavos)
+            assertThat(m.rechazadas()).isEmpty()
+            if (centavos == 5_000L) m.hasta("dice lo que falta") { nueva.debe() == "39.10" }
+        }
+    }
+
+    /** La hoja «Calcular el cambio» se cierra porque el importe se vuelve a leer: decía «ahora falta $0.00». */
+    @Test
+    fun `si sube con «Calcular el cambio» abierto, dice que la cuenta se actualiza y no un importe que no es`() {
+        val nueva = separadaSinInternet(mesa)
+        servidor.alLeer = { awaitCancellation() }
+        mesa.ponerInternet(true)
+        mesa.subirLaCola()
+        mesa.hasta("ya es la del SERVIDOR") { mesa.session.current()?.orderId == "cuenta-nueva-1" && !nueva.state.value.isProvisional }
+
+        nueva.avisarSiCambioLaCuenta(BigDecimal("89.10"))
+
+        assertThat(nueva.state.value.avisoDelCobro).isEqualTo(CUENTA_SE_ACTUALIZA)
     }
 
     // ── El SERVIDOR tarda ───────────────────────────────────────────────────
@@ -481,11 +546,20 @@ class SepararYCobrarTest {
     private fun otraMesa() = MesaDePrueba().also { abiertas += it }
 
     /** «Cobrar» de la «Mesa 4», leída con internet. */
-    private fun leida(): TableCheckoutViewModel {
-        mesa.tocarEnElPlano()
-        val cobrar = mesa.entrarACobrar()
-        mesa.hasta("lee la cuenta") { cobrar.state.value.check != null }
+    private fun leida(m: MesaDePrueba = mesa): TableCheckoutViewModel {
+        m.tocarEnElPlano()
+        val cobrar = m.entrarACobrar()
+        m.hasta("lee la cuenta") { cobrar.state.value.check != null }
         return cobrar
+    }
+
+    /** El Pozole separado sin internet, con su «Cobrar» abierto. */
+    private fun separadaSinInternet(m: MesaDePrueba): TableCheckoutViewModel {
+        val cobrar = leida(m)
+        m.ponerInternet(false)
+        val nueva = m.separar(cobrar, POZOLE)
+        m.hasta("sabe cuánto debe") { nueva.debe() == "89.10" }
+        return nueva
     }
 
     /** Con internet, el Pozole separado y el SERVIDOR todavía haciéndolo. */

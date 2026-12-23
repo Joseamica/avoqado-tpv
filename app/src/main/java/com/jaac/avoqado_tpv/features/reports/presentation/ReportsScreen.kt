@@ -151,17 +151,20 @@ fun ReportsScreen(
     var printIncludeStaffSales by remember { mutableStateOf(false) }
     val isReviewsEnabled = remember { viewModel.isReviewsEnabled }
 
+    val context = LocalContext.current
     // Un cobro de otro aparato recarga el reporte y quita el filtro. Si pasa con esta ventana abierta, se cierra: si no,
     // «Imprimir» sacaría lo de todos cuando se pidió lo de un mesero.
     LaunchedEffect(filteredSummary) {
-        if (filteredSummary == null) showPrintOptionsDialog = false
+        if (filteredSummary == null && showPrintOptionsDialog) {
+            showPrintOptionsDialog = false
+            Toast.makeText(context, "El reporte se actualizó y se quitó el filtro. Elige otra vez al mesero.", Toast.LENGTH_LONG).show()
+        }
     }
 
     // 🔴 Los reportes de la terminal NO llevan candado de plan (founder, 2-nov-2026): un negocio sin
     // plan tiene que poder ver lo que vendió ayer. Antes, a partir de la medianoche, cambiar de día,
     // la comparación y la pestaña Historial pedían «Plan Pro» (ADVANCED_REPORTS) y el cajero ya no
     // podía sacar el reporte del día anterior (Quesabirrias). El dashboard decide su propio candado.
-    val context = LocalContext.current
 
     // 🔴 Un fallo al imprimir tiene que VERSE. Antes sólo quedaba en el log: el cajero
     // tocaba "Imprimir", no salía papel y la pantalla callaba — y en una Nexgo eso pasa

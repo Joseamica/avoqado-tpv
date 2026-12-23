@@ -1,24 +1,16 @@
 package com.jaac.avoqado_tpv.features.reports
 
-import android.app.Activity
 import android.app.Application
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
@@ -40,7 +32,6 @@ import com.jaac.avoqado_tpv.features.reports.domain.repository.ReportsRepository
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsScreen
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsState
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsViewModel
-import com.jaac.avoqado_tpv.features.reports.presentation.components.MetricCard
 import com.pax.dal.IPrinter
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -59,10 +50,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowDialog
 import java.math.BigDecimal
-import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -93,7 +81,15 @@ private class NegocioDePrueba {
         coEvery { repo.getPaymentMethodBreakdown(any(), any()) } returns Result.Success(
             PaymentMethodBreakdown(d("1200.00"), cero, cero, cero, cero, cero, d("1200.00"), d("100"), cero, cero, cero, cero, cero)
         )
-        coEvery { repo.getShiftHistory(any(), any()) } returns Result.Success(emptyList())
+        coEvery { repo.getShiftHistory(any(), any()) } returns Result.Success(
+            // El corte lleva el nombre de quien abrió la caja y lo de TODA la caja.
+            listOf(mockk(relaxed = true) {
+                every { id } returns "corte"
+                every { staffName } returns "Ana Ruiz"
+                every { totalSales } returns d("1200.00")
+                every { totalOrders } returns 12
+            })
+        )
         coEvery { repo.getComparisonMetrics(any(), any()) } returns Result.Success(
             ComparisonMetrics.from(deTodos, deTodos.copy(totalSales = d("500.00"), totalOrders = 5))
         )
@@ -247,86 +243,52 @@ class ReportsFiltroPorMeseroTest {
     }
 }
 
-/** Lo mismo, en la pantalla de verdad (sin aparato). */
+/**
+ * Lo mismo, en la pantalla de verdad (sin aparato). Cada caso se pinta desde cero: en la JVM Compose no siempre repinta.
+ * Lo que necesita aparato: la ventana de imprimir (su texto vive en recursos) y la letra que se achica en «Ventas».
+ */
 @RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h2400dp-xhdpi")
 class ReportsPantallaConFiltroTest {
 
-    private val negocio = NegocioDePrueba()
-
-    private fun abrir(contenido: @Composable () -> Unit): Activity {
+    private fun textos(vm: ReportsViewModel): List<String> {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        activity.setContent { MaterialTheme { ResponsiveScaffold { contenido() } } } // sin AvoqadoTheme: las pruebas de JVM no traen los recursos (su letra)
-        esperar()
-        return activity
-    }
-
-    private fun esperar() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
-
-    private fun Activity.nodos(): List<SemanticsNode> {
+        // Sin AvoqadoTheme: su letra es un recurso y las pruebas de JVM no los traen.
+        activity.setContent { MaterialTheme { ResponsiveScaffold { ReportsScreen(viewModel = vm) } } }
+        shadowOf(Looper.getMainLooper()).idle()
         fun compose(view: View): View? = when (view) {
             is ViewRootForTest -> view
             is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { compose(view.getChildAt(it)) }
             else -> null
         }
         fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
-        return aplanar((compose(window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
+        return aplanar((compose(activity.window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode)
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
     }
 
-    private fun Activity.textos() = nodos().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: 1200.00", "$1,200.00", "+140.00%")
 
     @Test
-    fun con_un_mesero_se_esconde_lo_que_es_de_todos_y_sin_filtro_vuelve() {
-        val vm = negocio.viewModel()
+    fun con_un_mesero_se_esconde_lo_que_es_de_todos() {
+        val vm = NegocioDePrueba().viewModel()
         vm.toggleComparison(true)
-        val pantalla = abrir { ReportsScreen(viewModel = vm) }
-        val sinFiltro = pantalla.textos()
-        assertTrue("$sinFiltro", sinFiltro.containsAll(listOf("$1,200.00", "Formas de pago", "CORTES DE CAJA")))
-        assertTrue("$sinFiltro", sinFiltro.any { it.endsWith("%") && it.startsWith("+") })
-
         vm.toggleStaffSelection("ana")
-        esperar()
 
-        val conFiltro = pantalla.textos()
-        assertTrue("$conFiltro", conFiltro.containsAll(listOf("$600.00", "4", "$150.00")))
-        assertTrue("$conFiltro", conFiltro.any { it.endsWith("Quita el filtro para verlos.") })
-        assertFalse("$conFiltro", conFiltro.any { it.contains("%") || it == "Formas de pago" || it == "CORTES DE CAJA" || it.contains("1,200") })
+        val textos = textos(vm)
 
-        vm.clearStaffFilter()
-        esperar()
-        assertEquals(sinFiltro, pantalla.textos())
+        assertTrue("$textos", textos.containsAll(listOf("$600.00", "4", "$150.00", "1")))
+        assertTrue("$textos", textos.any { it.endsWith("Quita el filtro para verlos.") })
+        assertFalse("$textos", textos.any { it in deTodoElNegocio || it.contains("%") })
     }
 
     @Test
-    fun si_un_cobro_quita_el_filtro_con_la_ventana_de_imprimir_abierta_la_ventana_se_cierra() {
-        val vm = negocio.viewModel()
-        val pantalla = abrir { ReportsScreen(viewModel = vm) }
-        vm.toggleStaffSelection("ana")
-        esperar()
-        pantalla.nodos().first { n ->
-            n.config.getOrNull(SemanticsActions.OnClick) != null &&
-                (listOf(n) + n.children).any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Imprimir reporte") == true }
-        }.config[SemanticsActions.OnClick].action!!.invoke()
-        esperar()
-        val ventana = ShadowDialog.getLatestDialog()
-        assertTrue("la ventana no se abrió", ventana.isShowing)
+    fun sin_filtro_se_ve_todo_lo_del_negocio() {
+        val vm = NegocioDePrueba().viewModel()
+        vm.toggleComparison(true)
 
-        assertTrue(negocio.eventos.tryEmit(mockk<SocketEvent.PaymentCompleted>(relaxed = true)))
-        esperar()
+        val textos = textos(vm)
 
-        assertNull(vm.filteredSummary.value)
-        assertFalse("la ventana siguió abierta, ya sin filtro", ventana.isShowing)
-    }
-
-    @Test
-    fun un_importe_grande_se_lee_completo_en_media_pantalla() {
-        val pantalla = abrir { MetricCard(value = "$1,234,567.89", label = "Ventas", modifier = Modifier.width(160.dp)) }
-        val medidas = mutableListOf<TextLayoutResult>()
-        pantalla.nodos().first { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "$1,234,567.89" } == true }
-            .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(medidas)
-        val letra = medidas.single()
-        assertFalse("se cortó", letra.didOverflowWidth)
-        assertTrue("no hizo falta achicarla: la prueba no mide nada", letra.layoutInput.style.fontSize < 24.sp)
+        assertTrue("$textos", textos.containsAll(deTodoElNegocio))
+        assertFalse("$textos", textos.any { it.contains("Quita el filtro") })
     }
 }

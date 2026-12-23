@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 class SyncOutboxSecuenciaNoSeReutilizaTest {
 
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "term-1" }
+    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "term-1"; every { it.getFirmaDeAutor() } returns null }
     private val abiertas = mutableListOf<AvoqadoDatabase>()
 
     @After

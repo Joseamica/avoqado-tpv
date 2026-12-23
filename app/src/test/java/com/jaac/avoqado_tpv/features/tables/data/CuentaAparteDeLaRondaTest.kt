@@ -39,7 +39,7 @@ import java.math.BigDecimal
 class CuentaAparteDeLaRondaTest {
 
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-N860W175781" }
+    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-N860W175781"; every { it.getFirmaDeAutor() } returns null }
     private val api = mockk<TablesApiService>()
     private val db: AvoqadoDatabase = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java)
         .allowMainThreadQueries()

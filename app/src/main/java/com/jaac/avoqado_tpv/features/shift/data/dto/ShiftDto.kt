@@ -177,7 +177,9 @@ data class OpenShiftRequest(
     @SerializedName("operationId") val operationId: String? = null,
     @SerializedName("localId") val localId: String? = null,
     @SerializedName("openedAt") val openedAt: String? = null,
-    @SerializedName("isOfflineReplay") val isOfflineReplay: Boolean? = null
+    @SerializedName("isOfflineReplay") val isOfflineReplay: Boolean? = null,
+    /** hz:14c40593:D7: la firma de quien abrió (`SecureStorage.getFirmaDeAutor`): con ella vale SU permiso aunque la suba otra persona. */
+    @SerializedName("firmaDeAutor") val firmaDeAutor: String? = null
 )
 
 /**

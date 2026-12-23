@@ -868,7 +868,8 @@ class ShiftRepository(
             val row = LocalShiftSessionEntity(
                 localSessionId = id, venueId = venueId, openingKind = "LOCAL", openingOperationId = id,
                 openingRequestJson = localGson.toJson(OpenShiftRequest(venueId, staffId, cash.toDouble(), stationId,
-                    operationId = id, localId = id, openedAt = openedAt, isOfflineReplay = true)),
+                    operationId = id, localId = id, openedAt = openedAt, isOfflineReplay = true,
+                    firmaDeAutor = secureStorage.getFirmaDeAutor()?.takeIf(String::isNotBlank))),
                 openingStatus = "PENDING", originalOpenedAt = openedAt, startingCash = cash,
                 openedByStaffId = staffId, localStatus = "OPEN", createdAt = createdAt, updatedAt = now,
             )
@@ -1304,13 +1305,14 @@ class ShiftRepository(
         venueId: String, localSessionId: String, response: com.jaac.avoqado_tpv.features.shift.data.dto.ShiftDto,
         claimToken: String? = null,
     ): Result<LocalShiftSessionEntity> = resultadoLocal {
-        val authority = autoridadLocal(venueId, "shifts:read")
+        // hz:14c40593:D7: quien sube la caja que otra persona abrió sin red puede no ver turnos; guardar CUÁL quedó no pide permiso (4d-3).
+        val authority = autoridadParaVerLaCaja(venueId)
         check(response.venueId == venueId && response.id.isNotBlank() && !response.cashDrawerSessionId.isNullOrBlank()) { "La respuesta no identifica la pareja de esta caja." }
         val disposition = response.openingDisposition
         check(disposition in listOf("OWN", "ADOPTED")) { "Falta el resultado de la apertura." }
         val applied = response.fondoAplicado?.toBigDecimalOrNull()?.let(::canonicalCashCount) ?: error("Falta el fondo aplicado por el servidor.")
         database.withTransaction {
-            verificarAutoridad(authority, "shifts:read")
+            verificarParaVerLaCaja(authority)
             val dao = database.localShiftSessionDao()
             val original = dao.leer(venueId, localSessionId) ?: error("No se encontró la apertura local.")
             check(original.openingKind == "LOCAL" && original.openingOperationId == localSessionId) { "La respuesta no corresponde a una apertura local." }
@@ -1320,14 +1322,14 @@ class ShiftRepository(
             if (original.openingStatus == "CONFIRMED") {
                 check(original.serverShiftId == response.id && original.cashDrawerSessionId == response.cashDrawerSessionId &&
                     original.openingDisposition == disposition && original.remoteStartingCash == applied) { "La respuesta contradice la apertura ya acreditada." }
-                verificarAutoridad(authority, "shifts:read")
+                verificarParaVerLaCaja(authority)
                 return@withTransaction original // No reescribir evidencia original ni conteos por una repetición.
             }
             val notice = if (disposition == "ADOPTED") "Ya había una caja abierta con fondo $applied. Tu apertura de ${original.startingCash} no se registró como una caja nueva." else null
             check(dao.confirmarApertura(venueId, localSessionId, response.id, response.cashDrawerSessionId!!, disposition!!,
                 applied, localGson.toJson(response), notice, System.currentTimeMillis(), claimToken) == 1) { "La apertura cambió. Vuelve a consultar su estado." }
             val saved = dao.leer(venueId, localSessionId)!!
-            verificarAutoridad(authority, "shifts:read")
+            verificarParaVerLaCaja(authority)
             saved
         }
     }
@@ -1368,19 +1370,29 @@ class ShiftRepository(
         var completed = 0
         for (candidate in database.localShiftSessionDao().porReproducir(venueId)) {
             if (candidate.openingStatus !in listOf("PENDING", "SYNCING")) continue
+            // El SERVIDOR ya dijo que ni quien la abrió ni quien está adentro pueden abrir caja: espera a alguien que pueda, sin insistir en
+            // cada pasada (cada 403 es una nota en la bitácora del dueño).
+            if (candidate.lastError?.startsWith("Apertura HTTP 403") == true && runCatching { autoridadLocal(venueId, "tpv-shifts:create") }.isFailure) continue
             val row = reclamarSesion(candidate, opening = true) ?: continue
             val token = requireNotNull(row.claimToken)
             try {
-                val authority = autoridadLocal(venueId, "tpv-shifts:create")
                 val request = localGson.fromJson(row.openingRequestJson, OpenShiftRequest::class.java)
+                // hz:14c40593:D7: con la firma de quien abrió, el SERVIDOR mide SU permiso; a quien está adentro no se le pide. Sin ella, como antes.
+                val firmada = request.firmaDeAutor != null
+                val authority = if (firmada) autoridadDeLaSesion(venueId) else autoridadLocal(venueId, "tpv-shifts:create")
+                suspend fun verificar() {
+                    if (!firmada) return verificarAutoridad(authority, "tpv-shifts:create")
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    check(autoridadDeLaSesion(venueId) == authority) { "La sesión o configuración cambió. Vuelve a abrir Caja." }
+                }
                 check(request.operationId == row.openingOperationId && request.localId == row.localSessionId && request.staffId == row.openedByStaffId)
-                verificarAutoridad(authority, "tpv-shifts:create")
+                verificar()
                 val response = apiService.openShift(venueId, request)
                 if (!response.isSuccessful || response.body()?.success != true) {
                     soltarSesion(row, if (response.code() in listOf(400, 404, 422)) "REVIEW" else "PENDING", "Apertura HTTP ${response.code()}: consulta o reintenta con la misma llave.")
                     continue
                 }
-                verificarAutoridad(authority, "tpv-shifts:create")
+                verificar()
                 database.withTransaction {
                     registrarResultadoAperturaLocal(venueId, row.localSessionId, response.body()!!.data, token).getOrThrow()
                     check(database.localShiftSessionDao().liberar(venueId, row.localSessionId, token, "PENDING", null, System.currentTimeMillis()) == 1)

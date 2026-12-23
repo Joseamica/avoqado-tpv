@@ -45,6 +45,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 // 📊 Task 6 — local telemetry of authorization attempts (fire-and-forget, rides the heartbeat)
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptTelemetryStore
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.serialParaAngelPay
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.avisoDeImpresion
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthRepository
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AuthErrorKind
@@ -5636,7 +5637,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                 val propinaCents = exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
                 impresoraDeVentaGuardada.imprimir(venta, propinaCents).onFailure {
                     withContext(Dispatchers.Main.immediate) {
-                        if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = "No se pudo imprimir. Intenta de nuevo."
+                        if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = avisoDeImpresion(it)
                     }
                 }
                 return@launch
@@ -5734,6 +5735,11 @@ class AngelPayPaymentViewModel @Inject constructor(
                     throw cancelled
                 } catch (e: Exception) {
                     Timber.e(e, "🔶 [AngelPay] Failed to print receipt")
+                    // D6: por referencia y no con ===, porque el recibo puede llegar mientras imprime (copia del mismo éxito).
+                    withContext(Dispatchers.Main.immediate) {
+                        val actual = _state.value as? AngelPayPaymentState.Success
+                        if (actual != null && actual.referenceNumber == referenceNumber) _sendReceiptMessage.value = avisoDeImpresion(e)
+                    }
                 }
             }
         }

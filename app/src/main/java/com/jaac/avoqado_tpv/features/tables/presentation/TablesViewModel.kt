@@ -775,7 +775,7 @@ class TablesViewModel @Inject constructor(
                         _isOpeningTable.value = false
                         return@fold
                     }
-                    val sinBorrador = !pendingCart.tieneSinEnviar(outcome.orderId)
+                    val sinBorrador = nadaCapturado(lugar.id, outcome.orderId)
                     if (outcome.isProvisional) {
                         tableSession.open(
                             tableId = lugar.id,
@@ -809,6 +809,10 @@ class TablesViewModel @Inject constructor(
             )
         }
     }
+
+    /** Al entrar no hay nada sin enviar de esa cuenta, ni de una abierta sin red en esa mesa que todavía no pasa a su folio (auditoría r2 #2). */
+    private fun nadaCapturado(mesa: String, cuenta: String): Boolean =
+        !pendingCart.tieneSinEnviar(cuenta) && !pendingCart.tieneSinEnviarSinRed(mesa)
 
     /**
      * "Ver cuenta" — mesa ocupada con dinero vivo. Lee `table.primaryCheck`,
@@ -844,7 +848,7 @@ class TablesViewModel @Inject constructor(
         } else {
             vigente.openChecks.firstOrNull { it.id == check.id }
         } ?: return
-        val sinBorrador = !pendingCart.tieneSinEnviar(order.id)
+        val sinBorrador = nadaCapturado(vigente.id, order.id)
         if (order.sinSubir) {
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(

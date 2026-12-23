@@ -1355,6 +1355,22 @@ class TablesViewModelTest {
         }
     }
 
+    /** Auditoría r2 #2: lo de una cuenta abierta sin red sigue con su folio local un rato después de confirmarse; no se da por «no había nada». */
+    @Test
+    fun D4_lo_capturado_en_una_cuenta_abierta_sin_red_tambien_cuenta_como_borrador() = runTest {
+        pendingCart.ensureOrder("local-1", mesaSinRed = "mesa-A")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        pendingCart.ensureOrder("otra-cuenta")
+        val vm = createViewModel()
+        val yaConfirmada = OpenCheckSummary(id = "orden-1", total = BigDecimal("50.00"))
+
+        listOf("mesa-A" to false, "mesa-B" to true).forEach { (mesa, limpia) ->
+            tableSession.clear()
+            vm.viewExistingCheck(table(id = mesa, number = mesa).copy(openOrders = listOf(yaConfirmada))) {}
+            assertThat(tableSession.current()?.sinBorradorAlEntrar).isEqualTo(limpia)
+        }
+    }
+
     // endregion
 
     // region — viewExistingCheck: primaryCheck, NUNCA currentOrder directo

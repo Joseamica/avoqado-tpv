@@ -421,6 +421,7 @@ fun TableOrderScreen(
         LaunchedEffect(productosSinEnviar) { if (productosSinEnviar == 0) preguntaAlSalir = false }
         ProductosSinEnviarDialog(
             cantidad = productosSinEnviar,
+            seQuedan = viewModel.esDeOtroMesero(),
             onVolver = { preguntaAlSalir = false },
             onDescartar = {
                 preguntaAlSalir = false
@@ -471,13 +472,20 @@ fun TableOrderScreen(
     }
 }
 
-/** Lo que dice la pregunta de salir con productos capturados y sin mandar. Mismas palabras que el POS de ANDROID. */
-internal fun textoDeProductosSinEnviar(cantidad: Int): String =
-    if (cantidad == 1) "Tienes 1 producto sin enviar a cocina. Si sales ahora se descarta."
-    else "Tienes $cantidad productos sin enviar a cocina. Si sales ahora se descartan."
+/**
+ * Lo que dice la pregunta de salir con productos capturados y sin mandar. Mismas palabras que el POS de ANDROID. [seQuedan]: no se sabe
+ * todavía si son de otro mesero, y ahí [TableOrderViewModel.exitToFloor] no los borra (auditoría r2 #3).
+ */
+internal fun textoDeProductosSinEnviar(cantidad: Int, seQuedan: Boolean = false): String {
+    val pasa = when {
+        seQuedan -> if (cantidad == 1) "se queda guardado en esta mesa" else "se quedan guardados en esta mesa"
+        else -> if (cantidad == 1) "se descarta" else "se descartan"
+    }
+    return "Tienes ${if (cantidad == 1) "1 producto" else "$cantidad productos"} sin enviar a cocina. Si sales ahora $pasa."
+}
 
 @Composable
-private fun ProductosSinEnviarDialog(cantidad: Int, onVolver: () -> Unit, onDescartar: () -> Unit) {
+private fun ProductosSinEnviarDialog(cantidad: Int, seQuedan: Boolean = false, onVolver: () -> Unit, onDescartar: () -> Unit) {
     AlertDialog(
         onDismissRequest = onVolver,
         // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
@@ -486,13 +494,13 @@ private fun ProductosSinEnviarDialog(cantidad: Int, onVolver: () -> Unit, onDesc
             ImmersiveSystemUiEffect()
             Text("Productos sin enviar")
         },
-        text = { Text(textoDeProductosSinEnviar(cantidad)) },
+        text = { Text(textoDeProductosSinEnviar(cantidad, seQuedan)) },
         confirmButton = { TextButton(onClick = onVolver) { Text("Volver a la cuenta") } },
         dismissButton = {
             TextButton(
                 onClick = onDescartar,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text("Descartar y salir") }
+                colors = if (seQuedan) ButtonDefaults.textButtonColors() else ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(if (seQuedan) "Salir" else "Descartar y salir") }
         },
     )
 }

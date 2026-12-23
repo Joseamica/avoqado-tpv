@@ -337,6 +337,8 @@ data class TableCheckoutState(
             }
             check != null -> pendienteSinSubir ?: CUENTA_SE_ACTUALIZA.takeIf { cambiosEnCamino > 0 }
             isLoading -> "Cargando la cuenta…"
+            // Auditoría r2 #1 (hz:9a3fa1e1:D4): con un cobro propio sin subir se dice ESO; si no, se lo vuelven a pedir al cliente.
+            pendienteSinSubir != null -> pendienteSinSubir
             !isOnline -> SIN_CUENTA_SIN_RED
             else -> "No se pudo cargar la cuenta: toca Reintentar."
         }

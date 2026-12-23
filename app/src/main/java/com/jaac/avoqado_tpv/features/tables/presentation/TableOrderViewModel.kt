@@ -948,7 +948,7 @@ class TableOrderViewModel @Inject constructor(
      * pudo quedarse atrás): salir no pregunta ni borra, y lo capturado sigue ahí al volver a entrar (Codex r3 #2, r4 #2, r5 #2).
      * hz:9a3fa1e1:D4: si al entrar no había nada, lo que hay es de quien está aquí: se manda, y al salir se pregunta.
      */
-    private fun esDeOtroMesero(): Boolean {
+    fun esDeOtroMesero(): Boolean {
         val sesion = tableSession.current()
         if (sesion?.sinBorradorAlEntrar == true) return false
         return readOnly.value || (

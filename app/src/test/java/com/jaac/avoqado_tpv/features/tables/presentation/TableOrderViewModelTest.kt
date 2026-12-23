@@ -3073,6 +3073,10 @@ class TableOrderViewModelTest {
         coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
         assertThat(vm.porMandar.value).isTrue()
         assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+        // Auditoría r2 #3: salir no los borra, y la pregunta lo dice.
+        assertThat(vm.esDeOtroMesero()).isTrue()
+        vm.exitToFloor()
+        assertThat(pendingCart.tieneSinEnviar("orden-1")).isTrue()
     }
 
     @Test

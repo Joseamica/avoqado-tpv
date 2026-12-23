@@ -163,6 +163,18 @@ class TableCheckoutAvisosDelPieTest {
         assertThat(porRevisar?.puedeReintentar).isFalse()
     }
 
+    /** Auditoría r2 #1: sólo decía «No se pudo cargar la cuenta», y el MESERO podía pedirle el dinero otra vez al cliente. */
+    @Test
+    fun D4_sin_la_cuenta_y_con_un_cobro_propio_sin_subir_la_razon_es_ese_cobro() {
+        listOf(TARJETA_SUBIENDOSE, TARJETA_SIN_REGISTRAR, MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR).forEach { motivo ->
+            listOf(true, false).forEach { conRed ->
+                val pie = sinNadaQueCobrar(TableCheckoutState(isLoading = false, isOnline = conRed, pendienteSinSubir = motivo))
+                assertThat(pie?.aviso).isEqualTo(motivo)
+                assertThat(pie?.puedeReintentar).isTrue()
+            }
+        }
+    }
+
     @Test
     fun D4_con_la_cuenta_o_su_saldo_la_pantalla_de_cobrar_sale_completa() {
         val sinInternet = TableCheckoutState(isLoading = false, isOnline = false)

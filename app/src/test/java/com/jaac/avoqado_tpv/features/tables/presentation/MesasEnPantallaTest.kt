@@ -230,17 +230,17 @@ class MesasEnPantallaTest {
         val guardando = mutableStateOf(true)
         var cerradas = 0
         nodos(enVentana = true) { HojaDeMesas(titulo = "Separar cuenta", onDismiss = { cerradas++ }, ocupada = guardando.value) { Text("Café") } }
-        fun altura() = laVentanaAhora().first { it.dice("Café") }.positionInRoot.y
-        val abierta = altura()
+        fun atras() {
+            ShadowDialog.getLatestDialog().onBackPressed()
+            esperar(2)
+        }
 
-        ShadowDialog.getLatestDialog().onBackPressed()
-        assertThat(altura()).isEqualTo(abierta)
+        atras()
         assertThat(cerradas).isEqualTo(0)
 
         guardando.value = false
         esperar()
-        ShadowDialog.getLatestDialog().onBackPressed()
-        esperar()
+        atras()
         assertThat(cerradas).isEqualTo(1)
     }
 

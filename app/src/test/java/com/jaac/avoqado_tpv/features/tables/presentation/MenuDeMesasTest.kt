@@ -1,7 +1,8 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
-import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
@@ -12,10 +13,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.math.BigDecimal
-import java.util.concurrent.TimeUnit
 
 /** hz:9a3fa1e1:D4 (22-dic): el menú de Mesas y «Por enviar», pintados de verdad: qué se lee y qué responde al dedo. */
 @RunWith(RobolectricTestRunner::class)
@@ -98,14 +97,17 @@ class MenuDeMesasTest {
         var agregados = 0
         val hoja = nodos(enVentana = true) { HojaDeExtras(tacos, onDismiss = {}, onConfirm = { _, _ -> agregados++ }) }
         val salsa = hoja.first { it.dice("Roja") }
-        val antes = salsa.positionInRoot.y
-
         val boton = hoja.queSeTocan().single { it.dice("Selecciona Salsas") }
+        // En estas pruebas `positionInRoot` no se mueve al deslizar: se le resta lo que bajó la lista.
+        val lista = hoja.firstNotNullOf { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }
+        fun tapadaPorElBoton() = salsa.positionInRoot.y + salsa.size.height - lista.value() > boton.positionInRoot.y
+        assertThat(tapadaPorElBoton()).isTrue()
+
         assertThat(boton.apagado()).isFalse()
         boton.tocar()
-        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        esperar(2)
 
-        assertThat(salsa.positionInRoot.y).isLessThan(antes)
+        assertThat(tapadaPorElBoton()).isFalse()
         assertThat(agregados).isEqualTo(0)
     }
 

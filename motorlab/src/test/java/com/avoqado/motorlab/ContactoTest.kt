@@ -140,11 +140,15 @@ class ContactoTest {
     /**
      * N81: con el `0` que pone PAX, la verde sin números deja la marca «no se tecleó el NIP» y un NIP bueno después ya no la quita. Los largos
      * nuestros valen porque van después de los suyos: si PAX los pusiera también al leer, volvería el `0` y esto tiene que tronar.
+     * N83: y porque el aparato ya está registrado: sin él se pierden callados y la primera tarjeta del proceso va con el `0`.
      */
     @Test fun `p3d el teclado del NIP no acepta la verde sin numeros`() {
         val cuerpo = metodo("prepararContacto")
         val nuestra = "EMVCallback.EMVSetPCIModeParam(1, \"${(4..12).joinToString(",")}\".toByteArray(), 60_000)"
         assertTrue(cuerpo, cuerpo.indexOf(".preTransProcess(") in 0 until cuerpo.indexOf(nuestra))
+        val aparato = cuerpo.indexOf("DeviceManager.getInstance().setIDevice(DeviceImplNeptune.getInstance())")
+        val aTiempo = cuerpo.indexOf("iniciar()") in 0 until aparato && aparato < cuerpo.indexOf(".preTransProcess(")
+        assertTrue("el aparato no se registra entre iniciar() y preTransProcess:\n$cuerpo", aTiempo)
 
         val dePax = File("../emv/src/main/java/com/paxsz/module/emv/process/contact/EmvProcess.java").readText()
         assertEquals("PAX configura el teclado una sola vez", 1, dePax.split("EMVSetPCIModeParam(").size - 1)

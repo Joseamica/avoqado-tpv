@@ -120,9 +120,13 @@ internal class PaxDeLaTerminal(private val contexto: Context) : Pax {
      * N81: `preTransProcess` deja que el teclado acepte la verde sin números, y con eso el kernel apunta «no se tecleó el NIP» y ya no lo
      * quita aunque después lo tecleen bien. Los largos se ponen otra vez, sin el 0 y con su mismo minuto. Regresa lo que dijo
      * `preTransProcess`: si esta llamada falla, el teclado se queda como PAX lo dejó y la venta sigue con chip.
+     *
+     * N83: el aparato se registra antes. Sin él, los largos se pierden callados y la primera tarjeta del proceso usaría los de fábrica,
+     * con el 0. [leerChip] lo registra otra vez y no los borra: es el mismo objeto.
      */
     override fun prepararContacto(importeCentavos: Long): Int {
         iniciar()
+        DeviceManager.getInstance().setIDevice(DeviceImplNeptune.getInstance())
         val p = AppManager.emvParams
         val config = p.getConfigParam(CountryConstants.MEX)
         return EmvProcess.getInstance().preTransProcess(

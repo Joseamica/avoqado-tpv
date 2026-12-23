@@ -6,7 +6,7 @@ import com.avoqado.motorlab.AvisoDelLector
 internal object TextosDelChip {
     const val TECLEA_TU_NIP = "Teclea tu NIP en la terminal"
 
-    /** El segundo aviso y los que sigan: el lector no sabe si el NIP estuvo mal o si se tocó «Enter» sin teclearlo. */
+    /** El segundo aviso y los que sigan: el NIP anterior no valió; el lector no sabe por qué. */
     const val VUELVE_A_TECLEAR_TU_NIP = "Vuelve a teclear tu NIP"
     const val NO_RETIRES_LA_TARJETA = "No retires la tarjeta"
 

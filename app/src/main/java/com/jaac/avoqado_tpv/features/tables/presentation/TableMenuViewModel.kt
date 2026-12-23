@@ -107,12 +107,14 @@ class TableMenuViewModel @Inject constructor(
                 onSuccess = { products ->
                     // Fuera del `update`: éste puede reintentarse si otro hilo escribe a la vez.
                     val familias = reglasDeMesas.familiasDe(products)
+                    val conProductos = products.mapTo(mutableSetOf()) { it.categoryId }
                     _uiState.update { current ->
                         current.copy(
                             isLoading = false,
                             products = products,
                             familias = familias,
-                            categories = categoriesResult.getOrElse { current.categories },
+                            // Una categoría vacía no sirve para pedir, y el menú guardado no la trae: aparecería a media captura.
+                            categories = categoriesResult.getOrElse { current.categories }.filter { it.id in conProductos },
                             errorMessage = null,
                             esElGuardado = false,
                             avisoCatalogo = null,

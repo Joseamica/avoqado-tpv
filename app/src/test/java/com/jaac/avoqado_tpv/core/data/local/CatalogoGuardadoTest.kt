@@ -6,7 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.Gson
-import com.jaac.avoqado_tpv.core.data.local.entities.ProductCategoryEntity
 import com.jaac.avoqado_tpv.core.data.local.mappers.toDomain
 import com.jaac.avoqado_tpv.core.data.local.mappers.toEntity
 import com.jaac.avoqado_tpv.core.domain.variantes.DatosDeFamilia
@@ -231,14 +230,15 @@ class CatalogoGuardadoTest {
             producto("apagado-con-5", false, 5), producto("apagado-en-0", false, 0), producto("apagado-sin-dato", false, null),
             productoJson("sin-inventario", "null"),
         )
+        assertThat(recienBajado(todos).disponibles("v1").map { it.id })
+            .containsExactly("con-5", "en-0", "en-negativo", "sin-dato", "sin-inventario")
+    }
+
+    private suspend fun recienBajado(productos: List<String>): CatalogoGuardado {
         val api = mockk<ApiService>()
         coEvery { api.getProducts("v1", null) } returns
-            Response.success(Gson().fromJson("""{"message":"ok","correlationId":"x","data":[${todos.joinToString()}]}""", ProductsResponse::class.java))
-
-        val delDia = CatalogoGuardado(ProductRepositoryImpl(api), db.productDao()).apply { refrescar("v1").getOrThrow() }
-
-        assertThat(delDia.disponibles("v1").map { it.id })
-            .containsExactly("con-5", "en-0", "en-negativo", "sin-dato", "sin-inventario")
+            Response.success(Gson().fromJson("""{"message":"ok","correlationId":"x","data":[${productos.joinToString()}]}""", ProductsResponse::class.java))
+        return CatalogoGuardado(ProductRepositoryImpl(api), db.productDao()).apply { refrescar("v1").getOrThrow() }
     }
 
     private fun productoJson(id: String, gtin: String) = """{
@@ -248,18 +248,16 @@ class CatalogoGuardadoTest {
         "inventory":null,"modifierGroups":[],"availableQuantity":null
     }"""
 
-    /** hz:9a3fa1e1:D4: por el id de la categoría salían en el orden en que se crearon, y sin internet el menú de Mesas cambiaba de orden. */
-    @Test fun `D4 sin red el menu sale en el orden de sus categorias`() = runTest {
+    /**
+     * hz:9a3fa1e1:D4: por el id de la categoría salían en el orden en que se crearon, y sin internet el menú de Mesas cambiaba de orden. Por el
+     * camino real: el lugar de cada categoría viene con sus productos; el que guarda el Inicio aparte es siempre 0.
+     */
+    @Test fun `D4 sin red el menu sale en el mismo orden que con red`() = runTest {
         fun de(id: String, categoria: String, lugar: Int) =
-            playera(id, "x").copy(id = id, name = id, categoryId = categoria, categoryName = categoria, displayOrder = lugar, familia = null)
-        fun categoria(id: String, lugar: Int) =
-            ProductCategoryEntity(categoryId = id, venueId = "v1", name = id, displayOrder = lugar, productCount = 0, emoji = "", cachedAt = 100L)
-        guardar("v1", de("tacos", "a-comida", 1), de("agua", "z-bebidas", 2), de("te", "z-bebidas", 1), de("nueva", "m-sin-guardar", 0))
-        db.productCategoryDao().upsertCategories(listOf(categoria("z-bebidas", 0), categoria("a-comida", 1)))
-        // La misma categoría en otro negocio no cuenta.
-        db.productCategoryDao().upsertCategories(listOf(categoria("m-sin-guardar", 0).copy(venueId = "v2")))
+            productoJson(id, "null").replace("cat1", categoria).replace("\"venueId\":\"v1\",\"displayOrder\":1", "\"venueId\":\"v1\",\"displayOrder\":$lugar")
+        val delServidor = listOf(de("tacos", "a-comida", 1), de("te", "z-bebidas", 0), de("pastor", "a-comida", 1), de("agua", "z-bebidas", 0))
 
-        assertThat(catalogo.disponibles("v1").map { it.id }).containsExactly("te", "agua", "tacos", "nueva").inOrder()
+        assertThat(recienBajado(delServidor).disponibles("v1").map { it.id }).containsExactly("te", "agua", "tacos", "pastor").inOrder()
     }
 
     private suspend fun guardar(venueId: String, vararg productos: Product) {

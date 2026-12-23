@@ -59,6 +59,7 @@ fun ProductDto.toDomain(catalogAt: String? = null): Product {
         // Category active status (from dashboard toggle)
         // Used to filter inactive categories in getCategories()
         categoryIsActive = category.isActive,
+        categoryDisplayOrder = category.displayOrder ?: 0,
         // ✅ FASE 2: ingredient shortage detail (RECIPE only; null on older backends)
         limitingIngredient = limitingIngredient?.toDomain(),
         insufficientIngredients = insufficientIngredients?.map { it.toDomain() } ?: emptyList(),

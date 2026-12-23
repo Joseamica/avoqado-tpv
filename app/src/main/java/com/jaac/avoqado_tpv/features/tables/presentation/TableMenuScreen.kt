@@ -657,7 +657,7 @@ private fun MenuDeMuestra(entradas: List<EntradaDeCatalogo<MenuProduct>>, cantid
             topBar = {
                 AvoqadoTopBar(title = "Agregar productos", onNavigationClick = {}, actions = { IconButton(onClick = {}) { Icon(Icons.Default.Search, null) } })
             },
-            bottomBar = { PieDelMenu(total = BigDecimal("1250.00"), enviando = false, onVerCuenta = {}, onEnviar = {}) },
+            bottomBar = { PieDelMenu(total = BigDecimal("1250.00"), enviando = false, aviso = null, onVerCuenta = {}, onEnviar = {}) },
         ) { padding ->
             Column(Modifier.padding(padding)) {
                 CategoriasDelMenu(categories = previewCategories, selectedCategoryId = null, onSelect = {})

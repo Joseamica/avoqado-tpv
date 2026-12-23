@@ -56,6 +56,9 @@ data class Product(
     // Used to filter out inactive categories when extracting from products
     val categoryIsActive: Boolean = true,
 
+    /** El lugar de su categoría en el menú (hz:9a3fa1e1:D4). */
+    val categoryDisplayOrder: Int = 0,
+
     // ✅ FASE 2 (RECIPE only): which raw material limits availability, and which
     // ones are fully depleted. Populated by backend; empty on QUANTITY products
     // or older backends. Used by the "SIN INSUMOS" info modal to say WHAT ran out.

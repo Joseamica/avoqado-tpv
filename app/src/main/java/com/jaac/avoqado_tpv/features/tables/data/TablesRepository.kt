@@ -375,7 +375,7 @@ class TablesRepository @Inject constructor(
         if (response.isSuccessful && data != null) {
             Result.success(
                 data.filter { it.active }
-                    .sortedBy { it.displayOrder ?: 0 }
+                    .sortedWith(compareBy({ it.displayOrder ?: 0 }, { it.id })) // el mismo desempate que el menú guardado
                     .map { MenuCategory(id = it.id, name = it.name, displayOrder = it.displayOrder ?: 0, color = it.color, active = it.active) },
             )
         } else {

@@ -248,6 +248,25 @@ class TableMenuViewModelTest {
     }
 
     @Test
+    fun D4_al_llegar_el_menu_del_servidor_ningun_boton_cambia_de_lugar() = runTest {
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"), guardado("Taco", "30.00", "cat-2"))
+        val servidor = CompletableDeferred<Result<List<MenuProduct>>>()
+        coEvery { repository.getProducts(venueId) } coAnswers { servidor.await() }
+        coEvery { repository.getCategories(venueId) } returns Result.success(
+            listOf(MenuCategory(id = "cat-1", name = "Bebidas"), MenuCategory(id = "vacia", name = "Postres"), MenuCategory(id = "cat-2", name = "Comida")),
+        )
+        val vm = createViewModel()
+        val antes = vm.uiState.value
+
+        servidor.complete(Result.success(listOf(producto("Taco", "cat-2"), producto("Agua", "cat-1"))))
+        val despues = vm.uiState.value
+
+        assertThat(despues.esElGuardado).isFalse()
+        assertThat(despues.enPantalla()).isEqualTo(antes.enPantalla())
+        assertThat(despues.categories.map { it.id }).isEqualTo(antes.categories.map { it.id })
+    }
+
+    @Test
     fun D4_si_el_servidor_contesta_con_error_se_vende_con_el_guardado_y_se_dice() = runTest {
         coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"))
         coEvery { repository.getProducts(venueId) } returns Result.failure(IllegalStateException("500"))
@@ -260,8 +279,8 @@ class TableMenuViewModelTest {
         assertThat(vm.uiState.value.avisoCatalogo).isEqualTo(AVISO_CATALOGO_SIN_ACTUALIZAR)
     }
 
-    private fun guardado(nombre: String, precio: String) = com.jaac.avoqado_tpv.core.data.local.ProductoGuardado(
-        id = nombre, nombre = nombre, precio = BigDecimal(precio), categoriaId = "cat-1", categoriaNombre = "Bebidas",
+    private fun guardado(nombre: String, precio: String, categoria: String = "cat-1") = com.jaac.avoqado_tpv.core.data.local.ProductoGuardado(
+        id = nombre, nombre = nombre, precio = BigDecimal(precio), categoriaId = categoria, categoriaNombre = categoria,
         categoriaColor = null, imagenUrl = null, familia = null, grupos = emptyList(),
     )
 

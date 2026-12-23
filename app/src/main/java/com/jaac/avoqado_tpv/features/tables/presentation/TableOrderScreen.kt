@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -702,8 +704,13 @@ private fun TableOrderScreenContent(
                         }
                     }
 
-                    yaMandadas("Enviada a cocina", recienEnviadas, onActualizar.takeUnless { isLoadingCheck })
-                    yaMandadas("Por sincronizar", queuedLines, onActualizar.takeUnless { session.isProvisional })
+                    // Sin la cuenta leída, «Reintentar» va en su renglón de abajo.
+                    yaMandadas("Enviada a cocina", recienEnviadas, onActualizar.takeUnless { isLoadingCheck || check == null })
+                    yaMandadas("Por sincronizar", queuedLines, onActualizar.takeUnless { check == null })
+
+                    if (check == null && !session.isProvisional && (isLoadingCheck || checkLoadFailed)) {
+                        item(key = "falta-cargar") { FaltaCargarLaCuenta(cargando = isLoadingCheck, onReintentar = onActualizar) }
+                    }
 
                     if (mandadoSinVer && (rounds.isNotEmpty() || pendingLines.isNotEmpty())) {
                         item(key = "mandado-sin-ver") {
@@ -766,6 +773,24 @@ private fun LazyListScope.yaMandadas(titulo: String, lineas: List<PendingRoundCa
         }
     }
     items(lineas, key = { "mandada-${it.lineId}" }) { QueuedLineRow(line = it) }
+}
+
+/** Lo que se ve es sólo lo de esta terminal: la cuenta no ha llegado. Al releerse sola cambia la rueda, no el alto del renglón. */
+@Composable
+private fun FaltaCargarLaCuenta(cargando: Boolean, onReintentar: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(
+            text = "Falta cargar el resto de la cuenta.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (cargando) {
+            CircularProgressIndicator(modifier = Modifier.padding(end = Spacing.Space3).size(20.dp), strokeWidth = 2.dp)
+        } else {
+            TextButton(onClick = onReintentar) { Text("Reintentar") }
+        }
+    }
 }
 
 @Composable
@@ -1218,7 +1243,8 @@ internal enum class TableOrderBodyState { LOADING, LOAD_FAILED, CONTENT }
  *   tapar el carrito de un mesero que agregó productos ANTES de que la carga
  *   inicial fallara: el peor momento posible para esconderle lo que ya
  *   tecleó. La pantalla de "no se pudo cargar" es el último recurso — solo
- *   cuando literalmente no hay nada más que mostrar.
+ *   cuando literalmente no hay nada más que mostrar. Y lo mismo «Cargando cuenta…» (hz:9a3fa1e1:D4, en la N86): con el servidor
+ *   colgado tapaba más de dos minutos la ronda recién mandada, una relectura tras otra.
  */
 internal fun resolveTableOrderBodyState(
     isLoadingCheck: Boolean,
@@ -1227,7 +1253,7 @@ internal fun resolveTableOrderBodyState(
     isProvisional: Boolean,
     hasPendingOrQueuedLines: Boolean,
 ): TableOrderBodyState = when {
-    isLoadingCheck && check == null && !isProvisional -> TableOrderBodyState.LOADING
+    isLoadingCheck && check == null && !isProvisional && !hasPendingOrQueuedLines -> TableOrderBodyState.LOADING
     // Solo mientras no hay NINGÚN cheque cargado NI nada local que mostrar —
     // ver KDoc de TableOrderViewModel.checkLoadFailed: un refresh fallido
     // sobre una cuenta YA visible (o sobre un carrito con algo dentro) nunca

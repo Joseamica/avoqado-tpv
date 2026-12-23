@@ -76,7 +76,9 @@ class CatalogoGuardado @Inject constructor(
     suspend fun refrescar(venueId: String): Result<List<Product>> = candado.withLock {
         val cachedAt = System.currentTimeMillis()
         productRepository.getProducts(venueId).onSuccess { productos ->
-            withContext(Dispatchers.IO) { productDao.reemplazarCatalogo(venueId, productos.toEntities(venueId, cachedAt)) }
+            // En el orden del menú, que es como los lee `getAvailableProducts`: al llegar el del SERVIDOR ningún botón cambia de lugar.
+            val enOrden = productos.sortedWith(compareBy({ it.categoryDisplayOrder }, { it.categoryId }))
+            withContext(Dispatchers.IO) { productDao.reemplazarCatalogo(venueId, enOrden.toEntities(venueId, cachedAt)) }
         }
     }
 }

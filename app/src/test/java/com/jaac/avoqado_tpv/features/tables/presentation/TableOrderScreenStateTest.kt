@@ -160,6 +160,21 @@ class TableOrderScreenStateTest {
         assertThat(state).isEqualTo(TableOrderBodyState.CONTENT)
     }
 
+    /** hz:9a3fa1e1:D4 (N86 con el servidor colgado, 23-dic): más de 2 min de «Cargando cuenta…» encima de la ronda recién mandada. */
+    @Test
+    fun D4_mientras_carga_se_sigue_viendo_lo_capturado_o_lo_recien_mandado() {
+        fun cargando(conAlgoDeEstaTerminal: Boolean) = resolveTableOrderBodyState(
+            isLoadingCheck = true,
+            check = null,
+            checkLoadFailed = false,
+            isProvisional = false,
+            hasPendingOrQueuedLines = conAlgoDeEstaTerminal,
+        )
+
+        assertThat(cargando(conAlgoDeEstaTerminal = true)).isEqualTo(TableOrderBodyState.CONTENT)
+        assertThat(cargando(conAlgoDeEstaTerminal = false)).isEqualTo(TableOrderBodyState.LOADING)
+    }
+
     @Test
     fun sesion_provisional_cargando_nunca_muestra_el_spinner_de_LOADING() {
         // Mesa abierta offline: check siempre null a propósito (ver KDoc de

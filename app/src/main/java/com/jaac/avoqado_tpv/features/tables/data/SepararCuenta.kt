@@ -104,7 +104,7 @@ class SepararCuenta @Inject constructor(
      */
     suspend fun preguntar(venueId: String, sesion: TableSession.Active): Boolean = try {
         val enEspera = saldos.separacionEnEspera(venueId, sesion.orderId)
-        enEspera?.let { repository.resolverSeparacion(venueId, it, sesion.orderId, sesion.etiqueta) }
+        enEspera?.let { repository.resolverSeparacion(venueId, it.id, sesion.orderId, sesion.etiqueta) }
         enEspera != null
     } catch (e: CancellationException) {
         throw e

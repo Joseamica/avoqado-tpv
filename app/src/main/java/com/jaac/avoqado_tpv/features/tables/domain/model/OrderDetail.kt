@@ -254,6 +254,12 @@ data class OrderDetailAllocation(val orderItemId: String? = null)
 
 /**
  * hz:14c40593:D5: la cuenta de la que se separó una que sigue abierta. [newLocalOrderId] es la llave que le puso la terminal que la separó:
- * a nombre de ella está en su cola hasta el acuse. `null` si nació sin llave o con un SERVIDOR que no la manda.
+ * a nombre de ella está en su cola hasta el acuse. `null` si nació sin llave o con un SERVIDOR que no la manda. [noSePuedeDeshacer] = por qué
+ * el SERVIDOR ya no deja deshacer la separación, con el texto para el mesero; `null` si se puede.
  */
-data class SeparadaDe(val orderId: String = "", val orderNumber: String = "", val newLocalOrderId: String? = null)
+data class SeparadaDe(
+    val orderId: String = "",
+    val orderNumber: String = "",
+    val newLocalOrderId: String? = null,
+    val noSePuedeDeshacer: String? = null,
+)

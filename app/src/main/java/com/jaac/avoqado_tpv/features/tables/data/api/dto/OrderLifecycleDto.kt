@@ -52,8 +52,15 @@ data class OrderMoneySummary(
  *
  * hz:9a3fa1e1:D4: [porCuenta] = se eligió UNA cuenta («Juan»), no la mesa entera. Sin él, el SERVIDOR rechaza la de un lugar de barra con
  * dos cuentas vivas (`TAB_SLOT_MERGE_NEEDS_UPDATE`). La cola manda lo mismo: es parte de la huella de la llave.
+ *
+ * hz:14c40593:D5: [deshacerSeparacion] = `true` si es «Deshacer separación»; si no, no viaja.
  */
-data class MergeOrdersRequest(val sourceOrderId: String, val httpOperation: HttpOperationToken? = null, val porCuenta: Boolean = true)
+data class MergeOrdersRequest(
+    val sourceOrderId: String,
+    val httpOperation: HttpOperationToken? = null,
+    val porCuenta: Boolean = true,
+    val deshacerSeparacion: Boolean? = null,
+)
 
 /**
  * `{ success, data: { target, merged, tableFreed } }` — `orderMobileService.mergeOrders`.

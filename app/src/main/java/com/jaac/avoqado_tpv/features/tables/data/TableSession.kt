@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicLong
@@ -83,6 +84,8 @@ class TableSession @Inject constructor() {
         val lugarDeOrigen: Int = 1,
         val meseroId: String? = null,
         val mesero: String? = null,
+        /** hz:14c40593:D5: qué pasó para llegar a esta cuenta («Separación deshecha»): lo dice la pantalla que se abre ([tomarAviso]). */
+        val aviso: String? = null,
     ) {
         val label: String get() = titulo(nombre)
 
@@ -130,6 +133,9 @@ class TableSession @Inject constructor() {
     val epoch: Long get() = _epoch.get()
 
     fun current(): Active? = _active.value
+
+    /** El [Active.aviso] de la sesión, una sola vez. */
+    fun tomarAviso(): String? = _active.getAndUpdate { it?.copy(aviso = null) }?.aviso
 
     /** Arranca la sesión directo con un [Active] ya completo (camino ONLINE feliz — id real desde el inicio). */
     fun start(session: Active) {

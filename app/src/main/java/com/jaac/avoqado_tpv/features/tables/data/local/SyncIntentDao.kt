@@ -117,10 +117,10 @@ interface SyncIntentDao {
     suspend fun ultimaSecuencia(venueId: String): Long?
 
     /**
-     * hz:403fe421:D5: cuántas aperturas (y, desde hz:ad478f92:D3, movimientos de mesa; desde hz:14c40593:D5, separaciones) se han
-     * confirmado. Sólo sube: las filas confirmadas no se borran.
+     * hz:403fe421:D5: cuántas aperturas (y, desde hz:ad478f92:D3, movimientos de mesa; desde hz:14c40593:D5, separaciones y cuentas
+     * juntadas) se han confirmado. Sólo sube: las filas confirmadas no se borran.
      */
-    @Query("SELECT COUNT(*) FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'MOVE_ORDER', 'SPLIT_ORDER') AND status = 'ACKED'")
+    @Query("SELECT COUNT(*) FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'MOVE_ORDER', 'SPLIT_ORDER', 'MERGE_ORDERS') AND status = 'ACKED'")
     suspend fun aperturasConfirmadas(venueId: String): Int
 
     /**

@@ -918,14 +918,7 @@ class TablesRepository @Inject constructor(
             SyncOutbox.DesenlaceDelIntent.EnEspera ->
                 Result.success(TableOpenOutcome(orderId = nueva, orderNumber = null, version = 1, isProvisional = true))
             is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
-                // El MESERO lo lee en la hoja: en «Acciones rechazadas» ya no hay nada que resolver.
-                try {
-                    syncOutbox.dismissRejected(venueId, intentId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Timber.w(e, "⚠️ [Tables] La separación rechazada %s se queda en «Acciones rechazadas»", intentId)
-                }
+                quitarDeRechazadas(venueId, intentId)
                 val motivo = desenlace.message?.takeIf { it.isNotBlank() }
                     ?: ("El sistema no aceptó separar la cuenta" + desenlace.errorCode?.let { " ($it)" }.orEmpty() + ".")
                 Result.failure(CuentaNoSeparadaException(motivo))
@@ -935,6 +928,17 @@ class TablesRepository @Inject constructor(
                 Result.failure(SeparacionSinConfirmarException(mesa))
             }
         }
+
+    /** El MESERO ya leyó por qué no: en «Acciones rechazadas» no hay nada que resolver. */
+    private suspend fun quitarDeRechazadas(venueId: String, intentId: String) {
+        try {
+            syncOutbox.dismissRejected(venueId, intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [Tables] El rechazo %s se queda en «Acciones rechazadas»", intentId)
+        }
+    }
 
     /**
      * hz:14c40593:D5: ¿la cola trae una separación de la cuenta [orderId], o un «Deshacer» suyo, que todavía no sube? Entonces nada de esa
@@ -1324,6 +1328,13 @@ class TablesRepository @Inject constructor(
         detrasDeLaCola: Boolean = false,
         /** El PIN de un gerente vale UNA vez y no viaja en la cola: con él, o se juntan ahora o se dice que no. */
         overrideToken: String? = null,
+        /**
+         * hz:14c40593:D5: es «Deshacer separación» y ésta es la mesa («Mesa 4»). Con [detrasDeLaCola], el MESERO espera el desenlace como al
+         * separar ([resolverSeparacion]), y un «no» le sale a él: no queda en «Acciones rechazadas».
+         */
+        deshacerEn: String? = null,
+        /** hz:14c40593:D5: [sourceOrderId] es la llave que le puso esta terminal: el SERVIDOR todavía no la conoce por otro nombre. */
+        origenProvisional: Boolean = false,
     ): Result<MergeOutcome> {
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
@@ -1331,7 +1342,8 @@ class TablesRepository @Inject constructor(
         val toque = UUID.randomUUID().toString()
         val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
-            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave), overrideToken).toMergeOrdersResult()
+            val pedido = MergeOrdersRequest(sourceOrderId, llave, deshacerSeparacion = if (deshacerEn != null) true else null)
+            api.mergeOrders(venueId, targetOrderId, pedido, overrideToken).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1358,12 +1370,37 @@ class TablesRepository @Inject constructor(
                 if (overrideToken != null) return Result.failure(NoConfirmadaException(if (detrasDeLaCola) JUNTAR_FALTA_SUBIR else JUNTAR_SIN_CONFIRMAR))
                 val payload = JsonObject().apply {
                     addProperty("orderId", targetOrderId)
-                    addProperty("sourceOrderId", sourceOrderId)
+                    addProperty(if (origenProvisional) "sourceLocalOrderId" else "sourceOrderId", sourceOrderId)
                     addProperty("porCuenta", true)
+                    if (deshacerEn != null) {
+                        addProperty("deshacerSeparacion", true)
+                        addProperty(SyncOutbox.DESCRIPCION_LOCAL, "Deshacer separación · $deshacerEn")
+                    }
                 }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
-                Timber.i("📤 [Tables] Sin conexión — MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
-                Result.success(MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null))
+                try {
+                    syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "❌ [Tables] No se pudo guardar MERGE_ORDERS (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
+                    return Result.failure(e)
+                }
+                Timber.i("📤 [Tables] MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
+                val enEspera = MergeOutcome(queued = true, targetTotal = null, mergedOrderNumber = null, tableFreed = null)
+                if (deshacerEn == null || !detrasDeLaCola) return Result.success(enEspera)
+                when (val desenlace = syncOutbox.resolverSinEsperarDeMas(venueId, toque)) {
+                    is SyncOutbox.DesenlaceDelIntent.Aceptado -> Result.success(enEspera.copy(queued = false))
+                    SyncOutbox.DesenlaceDelIntent.EnEspera -> Result.success(enEspera)
+                    is SyncOutbox.DesenlaceDelIntent.Rechazado -> {
+                        quitarDeRechazadas(venueId, toque)
+                        val motivo = desenlace.message?.takeIf { it.isNotBlank() } ?: rechazoSinMotivo(desenlace.errorCode)
+                        Result.failure(BackendHttpException(statusCode = 409, message = motivo, errorCode = desenlace.errorCode))
+                    }
+                    is SyncOutbox.DesenlaceDelIntent.NoSeSabe -> {
+                        Timber.e("❌ [Tables] «Deshacer separación» %s sin desenlace conocido: %s", toque, desenlace.motivo)
+                        Result.failure(NoConfirmadaException(DESHACER_SIN_CONFIRMAR))
+                    }
+                }
             }
 
             else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("mergeOrders sin causa"))
@@ -1378,7 +1415,9 @@ class TablesRepository @Inject constructor(
         } else {
             val raw = errorBody()?.string()
             val texto = parseBackendErrorMessage(raw, message())
-            Result.failure(permisoRequeridoDe(code(), raw, texto) ?: BackendHttpException(statusCode = code(), message = texto))
+            Result.failure(
+                permisoRequeridoDe(code(), raw, texto) ?: BackendHttpException(code(), message = texto, errorCode = parseBackendErrorCode(raw)),
+            )
         }
     }
 
@@ -2047,6 +2086,7 @@ class TablesRepository @Inject constructor(
         const val PERMISSION_MANAGE_ALL = "tables:manage-all"
 
         internal const val JUNTAR_SIN_CONFIRMAR = "No pudimos confirmar si las cuentas se juntaron. Revisa la cuenta"
+        internal const val DESHACER_SIN_CONFIRMAR = "No pudimos confirmar si la separación se deshizo. Revisa la cuenta"
         internal const val JUNTAR_FALTA_SUBIR = "No se juntaron: falta subir lo de estas cuentas. Intenta otra vez en un momento"
 
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"

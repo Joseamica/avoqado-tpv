@@ -19,6 +19,8 @@ import com.jaac.avoqado_tpv.core.util.NetworkInfo
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
 import com.jaac.avoqado_tpv.core.util.NetworkType
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.tables.data.DineroDeTarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.EnvioDeRondas
@@ -29,7 +31,12 @@ import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersResult
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergedOrderSummary
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderMoneySummary
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SimpleSuccessResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentInput
@@ -65,6 +72,7 @@ internal fun sinSeparar(): SepararCuenta = mockk {
     coEvery { revisar(any(), any(), any(), any()) } returns null
     coEvery { preguntar(any(), any()) } returns false
     coEvery { regresarSiNoSeSeparo(any(), any()) } returns null
+    coEvery { paraDeshacer(any(), any(), any()) } returns null
 }
 
 /**
@@ -91,6 +99,7 @@ internal class MesaDePrueba {
         coEvery { api.syncIntents(VENUE, any()) } coAnswers { servidor.recibir(secondArg()) }
         coEvery { api.getOrder(VENUE, any()) } coAnswers { servidor.leer(secondArg()) }
         coEvery { api.clearTable(VENUE, any()) } coAnswers { servidor.liberar() }
+        coEvery { api.mergeOrders(VENUE, any(), any(), any()) } coAnswers { servidor.juntar(secondArg(), thirdArg(), arg(3)) }
     }
     private val secureStorage = mockk<SecureStorage>(relaxed = true).also {
         every { it.getSerialNumber() } returns "AVQD-PRUEBA"
@@ -101,7 +110,9 @@ internal class MesaDePrueba {
     val repository = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
     val saldos = SaldoDeMesaSinRed(outbox)
     val coordinador = TableSyncCoordinator(outbox, session, pendingCart)
-    private val separarCuenta = SepararCuenta(repository, saldos, pendingCart, dineroDeTarjeta, session, coordinador)
+    /** El PIN del gerente: mientras no se diga otra cosa, esta persona no lo necesita. */
+    val gerente = mockk<AutorizacionDeGerente>().also { coEvery { it.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.NoHaceFalta }
+    private val separarCuenta = SepararCuenta(repository, saldos, pendingCart, dineroDeTarjeta, session, coordinador, gerente)
     private val cambiosDeRed = MutableSharedFlow<NetworkInfo>(extraBufferCapacity = 8)
     private val red = mockk<NetworkMonitor>().also {
         every { it.isConnected() } answers { servidor.conRed }
@@ -151,6 +162,14 @@ internal class MesaDePrueba {
         abrirLaHoja(cobrar)
         cobrar.separar(seVan.map { it.id }.toSet())
         hasta("se separa") { cobrar.state.value.cuentaNueva }
+        return entrarACobrar()
+    }
+
+    /** «Deshacer separación»: regresa el «Cobrar» de la cuenta original. */
+    fun deshacer(cobrar: TableCheckoutViewModel): TableCheckoutViewModel {
+        hasta("«Deshacer separación» se puede tocar") { cobrar.state.value.let { it.deshacer != null && it.motivoParaNoDeshacer == null } }
+        cobrar.deshacer()
+        hasta("se deshace") { cobrar.state.value.cuentaNueva }
         return entrarACobrar()
     }
 
@@ -236,6 +255,10 @@ internal class MesaDePrueba {
         val REFRESCO = RenglonDeCuenta("item-refresco", "Refresco", cantidad = 1, parteCents = 3_960)
         val POZOLE = RenglonDeCuenta("item-pozole", "Pozole", cantidad = 1, parteCents = 8_910)
 
+        /** La «Mesa 4 - 2» que otra terminal separó de la [ORIGINAL]. */
+        fun cuentaSeparada(vararg renglones: RenglonDeCuenta) =
+            ServidorDeMesas.Cuenta("A-102", 3, mutableListOf(*renglones), separadaDe = ORIGINAL to "llave-de-otra-terminal")
+
         fun SyncIntentInput.seLleva(renglon: RenglonDeCuenta) =
             type == SyncIntentTypes.SPLIT_ORDER && payload.getAsJsonArray("itemRefs").any { it.asString == renglon.id }
     }
@@ -249,6 +272,9 @@ internal class ServidorDeMesas {
 
     class Cuenta(val folio: String, var version: Int, val renglones: MutableList<RenglonDeCuenta>, val separadaDe: Pair<String, String>? = null) {
         val pagos = mutableListOf<Long>()
+
+        /** La cuenta con la que ésta se juntó: quedó cancelada. */
+        var juntadaCon: String? = null
         val total get() = renglones.sumOf { it.parteCents!! }
         val debe get() = total - pagos.sum()
     }
@@ -264,6 +290,15 @@ internal class ServidorDeMesas {
 
     /** Esa fila todavía la está haciendo: contesta «en curso» y corta ahí. */
     var enCurso: (SyncIntentInput) -> Boolean = { false }
+
+    /** El «no» del SERVIDOR a juntar dos cuentas (`true` = deshacer), igual por la ruta directa que por la cola: código y texto. */
+    var noJunta: (Boolean) -> Pair<String, String>? = { null }
+
+    /** Lo que se pidió por la ruta directa de juntar, con el PIN de gerente que traía. */
+    val juntadas = mutableListOf<Pair<MergeOrdersRequest, String?>>()
+
+    /** La respuesta de la ruta directa, ya con el cambio hecho: puede tardar o perderse. */
+    var alContestarJuntar: suspend () -> Unit = {}
 
     /** Cada petición de la cola pasa antes por aquí: puede tardar, colgarse o perder la respuesta. */
     var alRecibir: suspend (SyncIntentsRequest) -> Unit = {}
@@ -338,14 +373,31 @@ internal class ServidorDeMesas {
                 SyncIntentAck(fila.id, "ACKED", result = json(acuse))
             }
             fila.type == SyncIntentTypes.MERGE_ORDERS -> {
-                val origen = cuentas.getValue(deLaLlave.getValue(datos.get("sourceLocalOrderId").asString))
-                cuenta.renglones += origen.renglones
-                origen.renglones.clear()
+                noJunta(datos.has("deshacerSeparacion"))?.let { (codigo, texto) -> return no(codigo, texto) }
+                val origen = datos.get("sourceOrderId")?.asString ?: deLaLlave[datos.get("sourceLocalOrderId").asString]
+                val seVa = cuentas[origen]?.takeIf { it !== cuenta } ?: return no("BUSINESS_RULE", "La cuenta de origen no existe.")
+                cuenta.renglones += seVa.renglones
                 cuenta.version++
-                SyncIntentAck(fila.id, "ACKED", result = json("""{"orderId":"$id"}"""))
+                seVa.renglones.clear()
+                seVa.juntadaCon = id
+                SyncIntentAck(fila.id, "ACKED", result = json("""{"orderId":"$id","version":${cuenta.version}}"""))
             }
             else -> no("NADIE_LO_ESPERABA_${fila.type}")
         }
+    }
+
+    /** La ruta directa: guarda el mismo recibo que la fila de la cola con esa llave. */
+    suspend fun juntar(destino: String, pedido: MergeOrdersRequest, pin: String?): Response<MergeOrdersResponse> {
+        if (!conRed) throw IOException("sin red")
+        juntadas += pedido to pin
+        val llave = pedido.httpOperation!!.id
+        val datos = Gson().toJsonTree(pedido).asJsonObject.apply { addProperty("orderId", destino) }
+        val acuse = acuses.getOrPut(llave) { aplicar(SyncIntentInput(llave, 0, SyncIntentTypes.MERGE_ORDERS, datos)) }
+        alContestarJuntar()
+        if (acuse.status != "ACKED") return Response.error(409, """{"code":"${acuse.errorCode}","message":"${acuse.message}"}""".toResponseBody())
+        val quedo = cuentas.getValue(destino).run { OrderMoneySummary(destino, folio, BigDecimal.valueOf(total, 2), version) }
+        val seFue = cuentas.getValue(pedido.sourceOrderId).run { MergedOrderSummary(pedido.sourceOrderId, folio) }
+        return Response.success(MergeOrdersResponse(data = MergeOrdersResult(quedo, seFue)))
     }
 
     suspend fun leer(id: String): Response<OrderDetailResponse> {
@@ -375,6 +427,11 @@ internal class ServidorDeMesas {
             )
         }
         cuenta.separadaDe?.let { (de, llave) -> leida.add("separadaDe", json("""{"orderId":"$de","orderNumber":"A-101","newLocalOrderId":"$llave"}""")) }
+        cuenta.juntadaCon?.let {
+            leida.addProperty("status", "CANCELLED")
+            leida.addProperty("mergedIntoOrderId", it)
+            leida.add("juntadaCon", json("""{"orderId":"$it","orderNumber":"${cuentas.getValue(it).folio}"}"""))
+        }
         leida.ademas()
         return Response.success(OrderDetailResponse(data = Gson().fromJson(leida, OrderDetail::class.java)))
     }

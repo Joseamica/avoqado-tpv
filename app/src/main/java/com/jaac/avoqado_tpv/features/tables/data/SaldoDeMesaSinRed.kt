@@ -412,7 +412,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         val idReal = idsReales(venueId, filas)
         val enCola = filas.mapNotNull { fila ->
             parsear(fila.payloadJson)?.asJsonObject?.let { it.texto("orderId") ?: idReal[it.texto("localOrderId")] }
-        }.filter { separacionesPorSubir(it, filas).isEmpty() } // hz:14c40593:D5: ésa ya sale con lo que le quedó (ver [cuentasSinSubir])
+        }.filter { cuentaSeparadaDe(it, filas) == null } // hz:14c40593:D5: ésa ya sale con lo que le quedó (ver [cuentasSinSubir])
         return (enCola + colaDePagos?.cuentasConCobroSinSubir(venueId).orEmpty()).toSet()
     }
 
@@ -499,11 +499,23 @@ class SaldoDeMesaSinRed @Inject constructor(
         return ids to (conSusSeparadas(venueId, sesion.orderId) + vivasDe(venueId, ids)).distinctBy { it.id }.sortedBy { it.seq }
     }
 
-    /** hz:14c40593:D5: el id de la separación que va a crear la cuenta [nueva], si todavía no sube. */
-    suspend fun separacionEnEspera(venueId: String, nueva: String): String? =
+    /** hz:14c40593:D5: la separación que va a crear la cuenta [nueva], si todavía no sube. */
+    suspend fun separacionEnEspera(venueId: String, nueva: String): SyncIntentEntity? =
         syncOutbox.separacionesQueMencionan(venueId, nueva).firstOrNull {
             it.status == SyncIntentEntity.STATUS_PENDING && parsear(it.payloadJson)?.asJsonObject?.texto("newLocalOrderId") == nueva
-        }?.id
+        }
+
+    /** hz:14c40593:D5: de qué cuenta se separó una, para [motivoParaNoDeshacer]. [separacion] = su lugar en la cola; `null` si ya subió. */
+    class DeDondeSeSeparo(val original: String, val separacion: Long?, val ids: List<String>, val filas: List<SyncIntentEntity>)
+
+    /** `null` = la cuenta de [sesion] no salió de otra: la separación no está en la cola ni la trae [leida]. Lanza si la cola no se puede leer. */
+    suspend fun deDondeSeSeparo(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): DeDondeSeSeparo? {
+        val separacion = separacionEnEspera(venueId, sesion.orderId)
+        val original = separacion?.let { parsear(it.payloadJson)?.asJsonObject?.texto("orderId") } ?: leida?.separadaDe?.orderId ?: return null
+        val suyos = listOfNotNull(sesion.localOrderId, leida?.separadaDe?.newLocalOrderId)
+        val ids = cuentasDe(venueId, sesion.orderId, suyos, origenesDelServidor(leida?.tarjeta)) + cuentasDe(venueId, original, emptyList(), emptyList())
+        return DeDondeSeSeparo(original, separacion?.seq, ids, vivasDe(venueId, ids))
+    }
 
     /** ¿Salió de las colas algo de la cuenta [orderId] desde el [sello]? Un cobro de la pantalla de tarjeta no dice de cuál es: cuenta como suyo. */
     private suspend fun salioAlgoDe(venueId: String, orderId: String, local: String?, sello: Long): Boolean {

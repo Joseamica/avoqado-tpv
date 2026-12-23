@@ -13,6 +13,9 @@ import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepo
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsResponse
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
@@ -377,8 +380,23 @@ class SaldoDeCuentaSeparadaTest {
     }
 
     @Test
+    fun `P1 la separación subió sin avisarle a la pantalla y la lectura de antes no vuelve a ofrecer el Pozole`() = runBlocking<Unit> {
+        separar(MESA_4, POZOLE) // se queda en la cola; la pantalla sigue con la cuenta que leyó, en la versión 7
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            val acuseDe = mapOf(SyncIntentTypes.SPLIT_ORDER to json(ACUSE_DEL_POZOLE).asJsonObject)
+            Response.success(SyncIntentsResponse(data = secondArg<SyncIntentsRequest>().intents.map { SyncIntentAck(it.id, "ACKED", result = acuseDe[it.type]) }))
+        }
+        repo.updateOrderDetails(VENUE, ORIGINAL, isProvisional = false, name = null, covers = 3).getOrThrow() // esto sube toda la cola
+
+        assertThat(paraSeparar(LEIDA)).isNull()
+
+        val sinPozole = json(LEIDA_JSON).asJsonObject.getAsJsonArray("items").apply { remove(2) }
+        assertThat(paraSeparar(leida("version" to 8, "total" to 158.40, "items" to sinPozole))).isEqualTo(MESA_4.sin(POZOLE))
+    }
+
+    @Test
     fun `P1 una lectura de antes de lo último que se supo de la cuenta no cuenta como leída`() = runBlocking<Unit> {
-        // La separación del Pozole ya subió (la cuenta va en la 8) y la pantalla sigue con la lectura 7, que todavía lo trae.
+        // Una ronda dejó la cuenta en la 8, y eso sí lo sabe la sesión: la lectura 7 ya no dice qué productos hay.
         assertThat(paraSeparar(LEIDA, version = 8)).isNull()
         assertThat(paraSeparar(leida("version" to 8), version = 8)).isEqualTo(MESA_4)
     }

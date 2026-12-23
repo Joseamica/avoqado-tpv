@@ -465,7 +465,11 @@ class SaldoDeMesaSinRed @Inject constructor(
             val cobrable = saldo != null && saldo.cobrado.signum() == 0 && sumanJusto(separada.renglones, saldo.rondas)
             return CuentaParaSeparar(separada.renglones, separada.sinAjustes, cobrable).takeIf { separada.renglones.isNotEmpty() }
         }
-        if (leida == null || leida.version < sesion.version) return null
+        // La separación pudo subir sin avisarle a la sesión (el acuse de otro cambio reproduce toda la cola): el suyo está en disco.
+        val trasSepararla = syncOutbox.aperturasConfirmadasConResultado(venueId, cuenta).mapNotNull { fila ->
+            fila.resultJson?.let(::parsear)?.asJsonObject?.takeIf { it.texto("orderId") == cuenta }?.numero("sourceVersion")?.toInt()
+        }
+        if (leida == null || leida.version < (trasSepararla + sesion.version).max()) return null
         val renglones = leida.items.map { RenglonDeCuenta(it.id, it.productName ?: "Producto", it.quantity, it.parteCents, it.orderPromotionId) }
         val abonado = leida.tarjeta?.let { it.pagado + it.enCurso } ?: leida.paidAmount
         return CuentaParaSeparar(

@@ -289,6 +289,29 @@ class ComandaNexgoResultadoFinalTest {
         coVerify(exactly = 1) { folios.confirmarImpresion("v1", "ord-1") }
     }
 
+    /** hz:a5bfc2b4:D1: iban directo al SDK, que contesta antes de que acabe el papel: la comanda siguiente encontraba la impresora ocupada. */
+    @Test fun `la copia y el resumen de Pagos hacen la misma fila que el recibo`() {
+        val pago = com.jaac.avoqado_tpv.features.payments.domain.models.Payment(
+            id = "pago-1", orderId = null, orderNumber = null, venueId = "v1",
+            amount = java.math.BigDecimal("90.00"), tipAmount = java.math.BigDecimal.ZERO, totalAmount = java.math.BigDecimal("90.00"),
+            method = com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod.CASH, processedBy = null,
+            createdAt = java.time.Instant.parse("2026-12-22T18:00:00Z"),
+            status = com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus.COMPLETED, tableName = null,
+        )
+        val copia = { manager.printPaymentHistoryReceipt(pago).isSuccess }
+        val resumen = { manager.printPaymentsSummary(listOf(pago), "Hoy").isSuccess }
+        for ((papel, titulo) in listOf(copia to "COMPROBANTE DE PAGO", resumen to "RESUMEN DE PAGOS")) {
+            fun esElPapel(renglones: List<String>) = renglones.any { it.contains(titulo) } && "RECIBO" !in renglones
+            val (detras, papelesDetras) = elSegundoEsperaSuTurno(primero = imprimirRecibo, segundo = papel)
+            assertEquals(listOf(true, true), detras)
+            assertTrue("$papelesDetras", esElRecibo(papelesDetras[0]) && esElPapel(papelesDetras[1]))
+            val (delante, papelesDelante) = elSegundoEsperaSuTurno(primero = papel, segundo = imprimirRecibo)
+            assertEquals(listOf(true, true), delante)
+            assertTrue("$papelesDelante", esElPapel(papelesDelante[0]) && esElRecibo(papelesDelante[1]))
+        }
+        verify(exactly = 0) { AngelPaySDK.printTicket(any()) }
+    }
+
     @Test fun `la comanda cuyo reclamo vencio esperando el recibo no sale`() {
         val impresora = ImpresoraALaVista()
         val reloj = java.util.concurrent.atomic.AtomicLong(0L)

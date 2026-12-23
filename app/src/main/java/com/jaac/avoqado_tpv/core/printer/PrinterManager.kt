@@ -148,6 +148,15 @@ class PrinterManager @Inject constructor(
         get() = if (esHardwarePax) impresoraPax else ImpresoraAngelPay.paraEstaTerminal()
 
     /**
+     * La de la copia y el resumen de «Pagos»: en la Nexgo hacen la fila del recibo y la comanda. El SDK directo contesta antes de que
+     * acabe el papel, y la comanda siguiente encontraba la impresora ocupada (hz:a5bfc2b4:D1).
+     */
+    private val printerEnFila: ImpresoraTermica?
+        get() = if (esHardwarePax) impresoraPax else ImpresoraAngelPay.paraEstaTerminal { ticket ->
+            kotlinx.coroutines.runBlocking { angelPaySdkGateway.get().printTicket(ticket) }
+        }
+
+    /**
      * 🔴 La PAX tiene UNA impresora ([impresoraPax]) y cada impresión la usa de `init()` a `start()`. Sin candado, dos a la vez
      * se encimaban: el `init()` de una borra lo que la otra ya dictó (el recibo baja el logo a media impresión), sale un papel
      * revuelto y el `start()` contesta 0 igual — la comanda de apoyo de un folio (P4, hilo de IO) se daba por impresa (R83).
@@ -1435,7 +1444,7 @@ class PrinterManager @Inject constructor(
         autofacturaAvailable: Boolean = false,
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printer ?: return Result.failure(
+            val printerInstance = printerEnFila ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1567,7 +1576,7 @@ class PrinterManager @Inject constructor(
         venueName: String? = null
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printer ?: return Result.failure(
+            val printerInstance = printerEnFila ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 

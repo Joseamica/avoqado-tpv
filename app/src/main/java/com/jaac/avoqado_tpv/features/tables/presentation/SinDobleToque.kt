@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -23,6 +26,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -47,21 +51,29 @@ private var ultimoToqueMs = 0L
  * saliera. En otro lugar entra siempre, y dos toques seguidos al mismo producto también: quien trabaja rápido no pierde toques.
  *
  * [loQueSeVe]: lo que cambia debajo del dedo sin abrir otra ventana ni otra pantalla: una lista que por fin llega, un renglón que se quita.
+ * El teclado no hace falta decirlo: al salir o guardarse mueve los botones, y cuenta solo.
  */
 internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed {
     // `composed`: en una ventana tiene que leer SU foco, no el de la pantalla que la abre.
     val ventana = LocalWindowInfo.current
+    val teclado = WindowInsets.ime.getBottom(LocalDensity.current)
     val desde = remember { mutableLongStateOf(TAPADA) }
     // En el mismo cuadro del cambio: lo de abajo corre después de pintar, y el toque que caía en medio entraba.
-    DisposableEffect(ventana, loQueSeVe) {
+    DisposableEffect(ventana, loQueSeVe, teclado) {
         desde.longValue = TAPADA
         onDispose {}
     }
-    LaunchedEffect(ventana, loQueSeVe) {
+    LaunchedEffect(ventana, loQueSeVe, teclado) {
         snapshotFlow { ventana.isWindowFocused }.collect { alFrente -> desde.longValue = if (alFrente) SystemClock.uptimeMillis() else TAPADA }
     }
+    val cambios = remember { mutableIntStateOf(0) }
+    DisposableEffect(loQueSeVe) {
+        cambios.intValue++
+        onDispose {}
+    }
     // El teclado es otra ventana y lo que se toca en él no se anota: dos toques en su lupa lo guardaban y mandaban la ronda, que quedaba debajo.
-    val teclado = WindowInsets.ime.getBottom(LocalDensity.current)
+    val tapaAhora by rememberUpdatedState(teclado)
+    val vista = LocalView.current
     val destapado = remember { mutableStateOf(0 to 0L) } // cuánto tapaba, desde abajo, y cuándo se movió
     DisposableEffect(teclado) {
         onDispose {
@@ -78,13 +90,21 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
             val aqui = coordenadas.localToScreen(toque.position)
             val esElDeAntes = ultimoToqueMs < desde.longValue && ultimoToque.isSpecified && (aqui - ultimoToque).getDistance() < MISMO_LUGAR.toPx()
             val (alto, cuando) = destapado.value
-            val ibaAlTeclado = toque.uptimeMillis - cuando < RECIEN_ABIERTO_MS &&
-                coordenadas.localToRoot(toque.position).y > coordenadas.findRootCoordinates().size.height - alto
+            // También lo que la pantalla cree tapado todavía: el teclado deja de tomar toques un instante antes de que Android lo avise.
+            val tapado = maxOf(tapaAhora, if (toque.uptimeMillis - cuando < RECIEN_ABIERTO_MS) alto else 0)
+            val ibaAlTeclado = coordenadas.localToRoot(toque.position).y > coordenadas.findRootCoordinates().size.height - tapado
             if (!ibaAlTeclado && (!esElDeAntes || toque.uptimeMillis - desde.longValue >= RECIEN_ABIERTO_MS)) {
                 ultimoToque = aqui
                 ultimoToqueMs = toque.uptimeMillis
+                // Un botón hace lo suyo al SOLTAR. Si con el dedo abajo llegó la cuenta o terminó el cobro, ese final ya cae en otro botón.
+                val antes = cambios.intValue
+                do {
+                    val sigue = awaitPointerEvent(PointerEventPass.Initial).changes
+                    if (cambios.intValue != antes) sigue.forEach { if (!it.pressed) it.consume() }
+                } while (sigue.any { it.pressed })
                 return@awaitEachGesture
             }
+            if (ibaAlTeclado) vista.requestApplyInsets() // si el aviso de Android se perdió, el siguiente toque ya entra
             toque.consume()
             do {
                 val sigue = awaitPointerEvent(PointerEventPass.Initial).changes.onEach { it.consume() }

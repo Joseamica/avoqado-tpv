@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -20,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -626,9 +629,50 @@ class MesasEnPantallaTest {
         tocarConElDedo(efectivo)
         esperar(3)
         pantalla.value = debe90
-        justoCuandoDiga("Efectivo")
+        justoCuandoDiga("\$90.00") // «Efectivo» ya lo decía, apagado, mientras cargaba
         tocarConElDedo(efectivo, yaMismo = true)
         assertThat(cobros).isEqualTo(0)
+    }
+
+    /** Auditoría r8 #1: el botón cobra al SOLTAR. El dedo ya estaba en el botón apagado, terminaba el cobro anterior y al levantarlo cobraba otra parte. */
+    @Test
+    fun D4_el_dedo_que_ya_estaba_abajo_cuando_termina_el_cobro_no_cobra_otra_parte() {
+        var cobros = 0
+        val pantalla = mutableStateOf(debe90.copy(isProcessingCash = true))
+        val efectivo = nodos { Cobro(debe90) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        pantalla.value = debe90
+        tocarConElDedo(efectivo, yaMismo = true)
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** Auditoría r8 #2: dos toques en «Propina»; el teclado salía entre los dos y subía «Efectivo» hasta debajo del dedo. */
+    @Test
+    fun D4_el_boton_que_el_teclado_sube_debajo_del_dedo_no_toma_el_segundo_toque() {
+        var propina = 0
+        var efectivo = 0
+        val vista = nodos {
+            Column(Modifier.sinDobleToque().fillMaxSize().imePadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth().clickable { propina++ })
+                Box(Modifier.height(100.dp).fillMaxWidth().clickable { efectivo++ })
+            }
+        }
+        val dondeQueda = vista.queSeTocan().last().boundsInRoot.center.let { it.copy(y = it.y - 500) }
+        yaTeniaRato()
+        tocarConElDedo(dondeQueda)
+        assertThat(propina).isEqualTo(1)
+        elTecladoMide(500)
+        tocarConElDedo(dondeQueda)
+        assertThat(efectivo).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(dondeQueda)
+        assertThat(efectivo).isEqualTo(1)
     }
 
     /** Auditoría r7 #4: en $0.00 no hay «Efectivo» y el toque impaciente cerraba la cuenta en cuanto llegaba. */
@@ -660,17 +704,18 @@ class MesasEnPantallaTest {
     fun D4_lo_que_el_teclado_acaba_de_destapar_no_toma_el_toque_que_iba_al_teclado() {
         var arriba = 0
         var abajo = 0
-        nodos {
+        val (enLaLista, enElPie) = nodos {
             Column(Modifier.sinDobleToque().fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().clickable { arriba++ })
                 Box(Modifier.weight(1f).fillMaxWidth().clickable { abajo++ })
             }
-        }
-        val enLaLista = Offset(360f, 300f)
-        val enElPie = Offset(600f, 1200f)
+        }.queSeTocan().map { it.boundsInRoot.center }
         yaTeniaRato()
         elTecladoMide(500)
         esperar()
+        // Auditoría r8 #3: el teclado ya no toma toques y Android todavía no lo avisa.
+        tocarConElDedo(enElPie)
+        assertThat(abajo).isEqualTo(0)
         elTecladoMide(0)
         tocarConElDedo(enElPie)
         assertThat(abajo).isEqualTo(0)

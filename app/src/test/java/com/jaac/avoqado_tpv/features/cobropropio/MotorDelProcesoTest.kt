@@ -682,7 +682,7 @@ class MotorDelProcesoTest {
 
         assertEquals(RelojesDelLector(), relojes())
         File(context.noBackupFilesDir, "qa-vigia-corto").writeText("")
-        assertEquals(RelojesDelLector(tramoDelKernelMs = 300), relojes())
+        assertEquals(RelojesDelLector(tramoDelKernelMs = 300, nipMs = 300), relojes())
     }
 
     // ---------------------------------------------------------------- bloque 2 · T23

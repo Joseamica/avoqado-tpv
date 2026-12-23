@@ -72,7 +72,7 @@ class MotorDelProceso @Inject constructor(
     internal var crearLector: () -> LectorPax = {
         LectorPax(
             PaxDeLaTerminal(contexto), red,
-            relojes = if (qa.vigiaCorto) RelojesDelLector(tramoDelKernelMs = 300) else RelojesDelLector(),
+            relojes = if (qa.vigiaCorto) RelojesDelLector(tramoDelKernelMs = 300, nipMs = 300) else RelojesDelLector(),
         )
     }
     internal val lector: LectorPax by lazy {

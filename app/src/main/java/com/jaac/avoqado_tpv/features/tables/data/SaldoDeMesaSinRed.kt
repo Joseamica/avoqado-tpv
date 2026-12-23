@@ -82,7 +82,7 @@ sealed interface SaldoSinRed {
  * ÚNICO número con el que se cobra una mesa provisional. Todo lo que no se puede asegurar queda en gris con su razón:
  *
  * - sin su OPEN_TABLE PENDING (sin él, el SERVIDOR ya pudo conocerla, o la app murió a media apertura);
- * - cualquier fila de la cuenta que no sea OPEN_TABLE/ADD_ITEMS/PAY_CASH PENDING (mover, cancelar, descuento, liberar, un
+ * - cualquier fila de la cuenta que no sea OPEN_TABLE/ADD_ITEMS/PAY_CASH PENDING, o sólo su nombre (mover, cancelar, descuento, liberar, un
  *   rechazo…): la cuenta ya no es la suma de lo que le mandó esta terminal;
  * - un ADD_ITEMS sin su valor (la app se reinició: la libreta murió con el proceso) o un valor sin su ADD_ITEMS PENDING;
  * - un PAY_CASH con un importe ilegible.
@@ -96,7 +96,10 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
     if (deLaCuenta.any { (fila, _) -> fila.status == SyncIntentEntity.STATUS_REJECTED && fila.type == SyncIntentTypes.PAY_CASH }) {
         return SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR)
     }
-    if (deLaCuenta.any { (fila, _) -> fila.status != SyncIntentEntity.STATUS_PENDING || fila.type !in permitidos }) {
+    // hz:d5513640:D2: corregir sólo el nombre no mueve lo que se debe. Las personas sí pueden: el cargo por grupo del SERVIDOR.
+    fun sinMoverElImporte(fila: SyncIntentEntity, payload: com.google.gson.JsonElement) =
+        fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !payload.asJsonObject.has("covers"))
+    if (deLaCuenta.any { (fila, payload) -> fila.status != SyncIntentEntity.STATUS_PENDING || !sinMoverElImporte(fila, payload) }) {
         return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     }
     if (enCamino.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
@@ -518,6 +521,10 @@ class SaldoDeMesaSinRed @Inject constructor(
         faltaConfirmarSuApertura(venueId, mesa, abiertaEn) ||
             vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
                 .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING && it.id !in yaVienen }
+
+    /** [rondaSinSubir] de una cuenta que se abrió sin red aquí: todas las suyas van con su id local. */
+    suspend fun rondaDeProvisional(venueId: String, cuenta: String): Boolean =
+        vivasDe(venueId, listOf(cuenta)).any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING }
 
     /**
      * hz:9a3fa1e1:D4: ¿espera en la cola algo que cambia el total de [orderId] y no es una ronda ni efectivo, que ya se dicen aparte (una

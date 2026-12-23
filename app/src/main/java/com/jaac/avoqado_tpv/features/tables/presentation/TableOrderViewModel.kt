@@ -507,6 +507,7 @@ class TableOrderViewModel @Inject constructor(
         }
         val miCalculo = ++calculosDeSaldo
         viewModelScope.launch {
+            var conRonda = true // si la cola no se deja leer, no se dice «Todavía no hay nada en esta cuenta»
             val saldo = try {
                 // D86 (Codex r0 #2): si el ACK de la apertura llegó por otro camino (p. ej. el cobro en efectivo reprodujo la
                 // cola), la cola en disco lo guardó: se promueve aquí y la pantalla lee la cuenta del SERVIDOR.
@@ -517,7 +518,9 @@ class TableOrderViewModel @Inject constructor(
                 }
                 // Con la apertura rechazada, su ronda ya está en «Acciones rechazadas»: aquí deja de decir «Por sincronizar» (Codex r7 #7).
                 rondasQueYaSubieron(vId, session)
-                saldoDeMesaSinRed.saldo(vId, session.orderId)
+                val calculado = saldoDeMesaSinRed.saldo(vId, session.orderId)
+                conRonda = saldoDeMesaSinRed.rondaDeProvisional(vId, session.orderId)
+                calculado
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -528,6 +531,7 @@ class TableOrderViewModel @Inject constructor(
             val actual = tableSession.current()
             if (miCalculo == calculosDeSaldo && actual != null && actual.orderId == session.orderId && actual.isProvisional) {
                 _saldoSinRed.value = saldo
+                _rondaSinSubir.value = conRonda
             }
         }
     }
@@ -1668,6 +1672,7 @@ class TableOrderViewModel @Inject constructor(
                     _isUpdatingDetails.value = false
                     // Lo que se ve ya dice lo nuevo, aunque no haya internet para volver a leer la cuenta.
                     name?.let { tableSession.renombrar(session.orderId, it) }
+                    covers?.let { tableSession.cambiarPersonas(session.orderId, it) }
                     _check.update { c ->
                         c?.takeIf { it.id == session.orderId }?.let {
                             it.copy(customerName = if (name == null) it.customerName else name.ifBlank { null }, covers = covers ?: it.covers)

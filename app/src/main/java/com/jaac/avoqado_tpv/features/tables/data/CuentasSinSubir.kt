@@ -46,7 +46,7 @@ internal fun cuentasSinSubir(
                 // El último que le pusieron: el de «Nombre y personas» también espera en la cola.
                 name = suyas.mapNotNull { (fila, p) -> p.texto(if (fila.type == SyncIntentTypes.UPDATE_DETAILS) "name" else "customerName") }
                     .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET,
-                covers = datos.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() },
+                covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
                 itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0

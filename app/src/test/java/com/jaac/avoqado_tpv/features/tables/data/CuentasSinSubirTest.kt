@@ -60,6 +60,8 @@ class CuentasSinSubirTest {
 
         assertThat(leer(listOf(abrirJuan, ronda(), cambia("Pedro"), ronda())).single().cuenta.name).isEqualTo("Pedro")
         assertThat(leer(listOf(abrirJuan, cambia(""))).single().cuenta.name).isEqualTo("Abierta sin internet")
+        val yaSonCinco = fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"local-1","covers":5}""")
+        assertThat(leer(listOf(abrirJuan, ronda(), yaSonCinco, ronda())).single().cuenta.covers).isEqualTo(5)
     }
 
     @Test

@@ -81,7 +81,6 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
-import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
@@ -480,7 +479,7 @@ fun TableOrderScreen(
     if (showEditDetailsSheet) {
         EditDetailsSheet(
             initialName = nombreDeLaCuenta(check, session),
-            initialCovers = check?.covers,
+            initialCovers = check?.covers ?: session?.personas,
             isSaving = isUpdatingDetails,
             onDismiss = { if (!isUpdatingDetails) showEditDetailsSheet = false },
             onConfirm = { name, covers ->
@@ -598,11 +597,7 @@ internal fun TableOrderScreenContent(
     val saldoProvisional = (saldoSinRed as? SaldoSinRed.Conocido)?.porPagar
     val regaladaCompleta = !session.isProvisional && check?.regaladaCompleta() == true
     // hz:403fe421:D5: la app se reinició con rondas en la cola: aquí ya no se pueden listar (la cola no trae nombres), pero se dice.
-    val mandadoSinVer = queuedLines.isEmpty() && !isSending && if (session.isProvisional) {
-        (saldoSinRed as? SaldoSinRed.EnGris)?.motivo == SALDO_NO_RECUPERADO
-    } else {
-        rondaSinSubir
-    }
+    val mandadoSinVer = queuedLines.isEmpty() && !isSending && rondaSinSubir
     val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer || totalPorCambiar
     val motivoSinPagar = if (session.isProvisional && porSincronizar) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo

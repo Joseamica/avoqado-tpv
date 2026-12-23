@@ -75,6 +75,8 @@ class TableSession @Inject constructor() {
         val sinBorradorAlEntrar: Boolean = false,
         /** hz:9a3fa1e1:D4: cómo se llama y quién la atiende, según el plano. Mientras la cuenta no carga es lo único que lo dice. */
         val nombre: String? = null,
+        /** hz:d5513640:D2: cuántas personas, según el plano. Sin internet «Nombre y personas» decía 1 en una cuenta de 3. */
+        val personas: Int? = null,
         /** hz:9a3fa1e1:D4: «Cuenta 000243», si la mesa tenía varias al entrar y ésta no tiene nombre: el encabezado dice cuál es, como la ventana. */
         val cuenta: String? = null,
         val meseroId: String? = null,
@@ -144,6 +146,7 @@ class TableSession @Inject constructor() {
         mode: Mode = Mode.ORDERING,
         sinBorradorAlEntrar: Boolean = false,
         nombre: String? = null,
+        personas: Int? = null,
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -155,6 +158,7 @@ class TableSession @Inject constructor() {
             isProvisional = true,
             sinBorradorAlEntrar = sinBorradorAlEntrar,
             nombre = nombre,
+            personas = personas,
         )
     }
 
@@ -183,6 +187,10 @@ class TableSession @Inject constructor() {
     /** hz:d5513640:D2: «Nombre y personas» u otro aparato se lo cambió: el menú y, sin internet, el encabezado dicen el nuevo, no el de cuando se abrió. */
     fun renombrar(orderId: String, nombre: String?) {
         _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(nombre = nombre) ?: a }
+    }
+
+    fun cambiarPersonas(orderId: String, personas: Int) {
+        _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(personas = personas) ?: a }
     }
 
     fun clear() {

@@ -77,6 +77,16 @@ class SaldoDeMesaSinRedTest {
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
     }
 
+    /** N86 sin internet, 23-dic: corregir «Ana» por «Pedro» dejaba la cuenta sin poder cobrarse en efectivo. Las personas sí pueden mover el total. */
+    @Test
+    fun D2_cambiar_solo_el_nombre_no_impide_cobrar() {
+        fun con(cambio: String) = saldoDeCuentaProvisional(
+            cuenta, listOf(apertura(), ronda("r1"), fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"$cuenta",$cambio}""")), mapOf("r1" to BigDecimal("45.00")),
+        )
+        assertThat((con("\"name\":\"Pedro\"") as SaldoSinRed.Conocido).porPagar).isEqualTo(BigDecimal("45.00"))
+        assertThat(con("\"name\":\"Pedro\",\"covers\":8")).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
+    }
+
     @Test
     fun un_rechazo_de_la_cuenta_queda_en_gris() {
         val rechazada = fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"$cuenta","items":[]}""", estado = SyncIntentEntity.STATUS_REJECTED, id = "r9")

@@ -840,6 +840,7 @@ class TablesViewModel @Inject constructor(
                             areaName = lugar.areaName,
                             sinBorradorAlEntrar = sinBorrador,
                             nombre = suNombre,
+                            personas = covers,
                         )
                     } else {
                         tableSession.start(
@@ -852,6 +853,7 @@ class TablesViewModel @Inject constructor(
                                 version = outcome.version,
                                 sinBorradorAlEntrar = sinBorrador,
                                 nombre = suNombre,
+                                personas = covers.takeIf { outcome.isNewOrder },
                             ),
                         )
                     }
@@ -911,7 +913,7 @@ class TablesViewModel @Inject constructor(
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(
                 tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
-                sinBorradorAlEntrar = sinBorrador, nombre = order.name.takeIf { it != ABIERTA_SIN_INTERNET },
+                sinBorradorAlEntrar = sinBorrador, nombre = order.name.takeIf { it != ABIERTA_SIN_INTERNET }, personas = order.covers,
             )
             onReady()
             return
@@ -928,6 +930,7 @@ class TablesViewModel @Inject constructor(
                 total = order.porCobrar,
                 sinBorradorAlEntrar = sinBorrador,
                 nombre = order.name,
+                personas = order.covers,
                 cuenta = order.etiqueta.takeIf { order.name.isNullOrBlank() && vigente.openChecks.size > 1 },
                 meseroId = order.waiterId,
                 mesero = order.waiterName,

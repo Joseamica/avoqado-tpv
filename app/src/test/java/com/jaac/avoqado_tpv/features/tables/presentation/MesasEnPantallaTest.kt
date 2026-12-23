@@ -1052,7 +1052,7 @@ class MesasEnPantallaTest {
         // El que cae pasado el medio segundo, sin pausa desde «Listo», tampoco (founder: «B»).
         laPantallaQueda(alFrente = false)
         laPantallaQueda(alFrente = true)
-        esperarMs(550)
+        esperarMs(450)
         tocarConElDedo(efectivo)
         assertThat(cobros).isEqualTo(2)
     }

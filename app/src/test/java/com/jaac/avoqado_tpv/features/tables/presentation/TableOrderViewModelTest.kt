@@ -2528,6 +2528,30 @@ class TableOrderViewModelTest {
         assertThat(checkoutButtonVisible(readOnlyForPayment = false, isProvisional = true, checkTotal = null, saldoProvisional = saldo.porPagar)).isTrue()
     }
 
+    /** N86 sin internet, 23-dic: con la app reabierta y una ronda en la cola, tras cambiar las personas decía «Todavía no hay nada en esta cuenta». */
+    @Test
+    fun D2_reabierta_sin_red_dice_que_hay_una_ronda_y_cuantas_personas_son() = runTest {
+        tableSession.open(tableId = "mesa-1", localOrderId = "local-1", personas = 3)
+        val cola = mutableListOf(
+            SyncIntentEntity(id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1","covers":3}"""),
+            SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[]}"""),
+        )
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } answers { cola.toList() }
+        coEvery { repository.updateOrderDetails(venueId, "local-1", true, null, 4) } answers {
+            cola += SyncIntentEntity(id = "p", venueId = venueId, seq = 3, type = SyncIntentTypes.UPDATE_DETAILS, payloadJson = """{"localOrderId":"local-1","covers":4}""")
+            Result.success(TablesRepository.UpdateDetailsOutcome(queued = true))
+        }
+        val viewModel = createViewModel()
+        assertThat(viewModel.rondaSinSubir.value).isTrue()
+
+        viewModel.updateOrderDetails(null, 4)
+        viewModel.recalcularSaldoSinRed()
+
+        assertThat(viewModel.saldoSinRed.value).isInstanceOf(SaldoSinRed.EnGris::class.java)
+        assertThat(viewModel.rondaSinSubir.value).isTrue()
+        assertThat(tableSession.current()?.personas).isEqualTo(4)
+    }
+
     @Test
     fun D86_al_confirmarse_la_apertura_la_pantalla_lee_la_cuenta_sola() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")

@@ -132,7 +132,7 @@ class EnvioDeRondas @Inject constructor(
         }
         if (tableSession.current()?.orderId == ronda.cuenta) tableSession.updateVersion(detalle.version)
         val encolada = TablesRepository.wasQueuedOffline(detalle)
-        pendingCart.terminar(ronda, enLaColaComo = intentId.takeIf { encolada })
+        pendingCart.terminar(ronda, enLaColaComo = intentId, yaEntro = !encolada)
         return if (encolada) Desenlace.Encolada else Desenlace.Enviada
     }
 

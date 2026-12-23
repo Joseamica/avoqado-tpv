@@ -193,6 +193,9 @@ class TableOrderViewModel @Inject constructor(
      */
     val queuedLines: StateFlow<List<PendingRoundCart.Line>> = pendingCart.porSincronizar
 
+    /** Ver [PendingRoundCart.recienEnviadas]. */
+    val recienEnviadas: StateFlow<List<PendingRoundCart.Line>> = pendingCart.recienEnviadas
+
     // Antes del `init`: la primera lectura de la cuenta lo consulta (hz:1fe59a0f:D2).
     private val _isMoving = MutableStateFlow(false)
     val isMoving: StateFlow<Boolean> = _isMoving.asStateFlow()
@@ -674,7 +677,8 @@ class TableOrderViewModel @Inject constructor(
                     // D1 (Codex D88-D90 r7): algo propio que nació Y subió mientras esta lectura viajaba no está en ella y no lo ve
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
                     // incluido: «Por sincronizar» se queda y se relee sola.
-                    _rondaSinSubir.value = hayRondaSinSubir(vId, session)
+                    // La que va en camino también está en la cola, por si se cae la red: no es una mandada sin conexión (hz:9a3fa1e1:D4).
+                    _rondaSinSubir.value = hayRondaSinSubir(vId, session) && !pendingCart.vaEnCamino(session.orderId)
                     val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
@@ -714,7 +718,7 @@ class TableOrderViewModel @Inject constructor(
                     // D16 (Codex r1 #1): el ACK ya está en la cola aunque la cuenta no se pudo leer: el aviso sale igual.
                     revisarCuentaAparte(vId, session)
                     // D86 (Codex r6 #3, r7 H4): con algo propio sin subir, una lectura fallida no detiene la relectura.
-                    if (queuedLines.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
+                    if (queuedLines.value.isNotEmpty() || recienEnviadas.value.isNotEmpty() || habiaPendienteSinSubir) programarRelecturaDeLaMesa()
                 },
             )
         } finally {

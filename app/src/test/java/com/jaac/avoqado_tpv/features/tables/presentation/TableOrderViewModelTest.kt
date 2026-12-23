@@ -3174,6 +3174,47 @@ class TableOrderViewModelTest {
         coVerify(exactly = 2) { repository.addItems(any(), any(), any(), any(), any(), any()) }
     }
 
+    /** N86 con red lenta, 23-dic: la ronda ya estaba en cocina y durante 3 s la cuenta decía que no había nada o que se mandó sin conexión. */
+    @Test
+    fun D4_la_ronda_que_ya_entro_sigue_a_la_vista_hasta_que_la_cuenta_la_trae_aunque_una_lectura_falle() = runTest {
+        val vm = mesaConDosCafes()
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns Result.success(OrderDetail(id = "orden-1", version = 2))
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { relectura.await() }
+
+        vm.sendRound()
+
+        assertThat(vm.isSending.value).isFalse()
+        assertThat(vm.queuedLines.value).isEmpty()
+        assertThat(vm.recienEnviadas.value.single().quantity).isEqualTo(2)
+
+        relectura.complete(Result.failure(java.io.IOException("sin red")))
+        assertThat(vm.recienEnviadas.value.single().quantity).isEqualTo(2)
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1", version = 2, total = BigDecimal("80.00")))
+        testDispatcher.scheduler.advanceTimeBy(RELECTURA_MS + 1)
+        testDispatcher.scheduler.runCurrent()
+        assertThat(vm.recienEnviadas.value).isEmpty()
+        assertThat(vm.check.value?.total).isEqualTo(BigDecimal("80.00"))
+    }
+
+    /** La ronda se guarda en la cola antes de mandarla; si la rechazan, la cuenta no puede decir que está guardada y va a subir. */
+    @Test
+    fun D4_la_ronda_en_camino_no_cuenta_como_mandada_sin_conexion() = runTest {
+        val servidor = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns rondaSinSubir("orden-1")
+
+        vm.sendRound()
+        vm.loadCheck()
+        assertThat(vm.rondaSinSubir.value).isFalse()
+
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns emptyList()
+        servidor.complete(Result.failure(RondaNoGuardadaException(IllegalStateException("disco lleno"))))
+        assertThat(vm.pendingLines.value.single().quantity).isEqualTo(2)
+        assertThat(vm.rondaSinSubir.value).isFalse()
+    }
+
     @Test
     fun D6_si_la_terminal_no_pudo_guardar_la_ronda_vuelve_a_su_cuenta_aunque_ya_haya_salido() = runTest {
         // Codex r5 #1: no salió de la terminal ni está en la cola.

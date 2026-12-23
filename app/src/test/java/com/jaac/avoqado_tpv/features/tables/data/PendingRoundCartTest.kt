@@ -358,4 +358,17 @@ class PendingRoundCartTest {
         cart.ensureOrder("A")
         assertThat(cart.porSincronizar.value.map { it.name }).containsExactly("té")
     }
+
+    @Test
+    fun D4_la_ronda_que_ya_entro_no_dice_por_sincronizar_y_sigue_a_la_vista_hasta_leer_la_cuenta() {
+        cart.ensureOrder("A")
+        cart.addSimple(productId = "café", name = "café", unitPrice = BigDecimal.TEN)
+        cart.terminar(cart.apartar("A")!!, enLaColaComo = "r1", yaEntro = true)
+
+        assertThat(cart.porSincronizar.value).isEmpty()
+        assertThat(cart.recienEnviadas.value.map { it.name }).containsExactly("café")
+
+        cart.yaSubieron("A", cart.idsPorSincronizar("A"))
+        assertThat(cart.recienEnviadas.value).isEmpty()
+    }
 }

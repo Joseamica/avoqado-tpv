@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -124,6 +125,7 @@ fun TableOrderScreen(
     val pendingLines by viewModel.pendingLines.collectAsStateWithLifecycle()
     val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
     val queuedLines by viewModel.queuedLines.collectAsStateWithLifecycle()
+    val recienEnviadas by viewModel.recienEnviadas.collectAsStateWithLifecycle()
     val rondaSinSubir by viewModel.rondaSinSubir.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -309,6 +311,7 @@ fun TableOrderScreen(
         sendTakingLong = sendTakingLong,
         pendingLines = pendingLines,
         queuedLines = queuedLines,
+        recienEnviadas = recienEnviadas,
         readOnly = readOnly,
         esperaSaberDeQuienEs = esperaSaberDeQuienEs,
         readOnlyForPayment = readOnlyForPayment,
@@ -527,6 +530,8 @@ private fun TableOrderScreenContent(
     sendTakingLong: Boolean,
     pendingLines: List<PendingRoundCart.Line>,
     queuedLines: List<PendingRoundCart.Line>,
+    /** Ver [PendingRoundCart.recienEnviadas]. */
+    recienEnviadas: List<PendingRoundCart.Line> = emptyList(),
     readOnly: Boolean,
     /**
      * 🔴 NO es `readOnly`. Rige SÓLO el botón "Pagar" — ver KDoc de
@@ -603,7 +608,7 @@ private fun TableOrderScreenContent(
         check = check,
         ajenaDe = if (readOnly) lockOwnerName ?: OTRO_MESERO else null,
         isProvisional = session.isProvisional,
-        enviando = isSending,
+        enviando = isSending || recienEnviadas.isNotEmpty(),
     )
     val puedeEditar = !readOnly && !esperaSaberDeQuienEs
 
@@ -645,7 +650,7 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 puedeEditar = puedeEditar,
-                cargando = isLoadingCheck && check == null && !session.isProvisional,
+                cargando = isLoadingCheck && (check == null || recienEnviadas.isNotEmpty()) && !session.isProvisional,
                 canCheckout = canCheckout,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
@@ -653,7 +658,7 @@ private fun TableOrderScreenContent(
                     saldoProvisional = saldoProvisional,
                     porConfirmar = efectivoPorConfirmar,
                 ),
-                faltaPorSubir = porSincronizar && !session.isProvisional,
+                faltaPorSubir = (porSincronizar || recienEnviadas.isNotEmpty()) && !session.isProvisional,
                 motivoSinPagar = motivoSinPagar,
                 onAddProducts = onAddProducts,
                 onSendRound = onSendRound,
@@ -671,7 +676,7 @@ private fun TableOrderScreenContent(
                 check = check,
                 checkLoadFailed = checkLoadFailed,
                 isProvisional = session.isProvisional,
-                hasPendingOrQueuedLines = pendingLines.isNotEmpty() || queuedLines.isNotEmpty(),
+                hasPendingOrQueuedLines = pendingLines.isNotEmpty() || queuedLines.isNotEmpty() || recienEnviadas.isNotEmpty(),
             )
         ) {
             TableOrderBodyState.LOADING -> {
@@ -697,20 +702,8 @@ private fun TableOrderScreenContent(
                         }
                     }
 
-                    if (queuedLines.isNotEmpty()) {
-                        item(key = "queued-header") {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Box(modifier = Modifier.weight(1f)) { SectionHeader("Por sincronizar") }
-                                // D86: la pantalla se relee sola; si se agotan las relecturas automáticas, se puede a mano.
-                                if (!session.isProvisional) {
-                                    androidx.compose.material3.TextButton(onClick = onActualizar) { Text("Actualizar") }
-                                }
-                            }
-                        }
-                        items(queuedLines, key = { "queued-${it.lineId}" }) { line ->
-                            QueuedLineRow(line = line)
-                        }
-                    }
+                    yaMandadas("Enviada a cocina", recienEnviadas, onActualizar.takeUnless { isLoadingCheck })
+                    yaMandadas("Por sincronizar", queuedLines, onActualizar.takeUnless { session.isProvisional })
 
                     if (mandadoSinVer && (rounds.isNotEmpty() || pendingLines.isNotEmpty())) {
                         item(key = "mandado-sin-ver") {
@@ -741,10 +734,10 @@ private fun TableOrderScreenContent(
                                 porConfirmar = efectivoPorConfirmar,
                             )
                         }
-                        if (porSincronizar) {
+                        if (porSincronizar || recienEnviadas.isNotEmpty()) {
                             item(key = "total-sin-lo-que-falta") {
                                 Text(
-                                    text = "El total no incluye lo que está por sincronizar.",
+                                    text = if (porSincronizar) "El total no incluye lo que está por sincronizar." else "El total todavía no incluye la última ronda.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -752,7 +745,7 @@ private fun TableOrderScreenContent(
                         }
                     }
 
-                    if (rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty()) {
+                    if (rounds.isEmpty() && pendingLines.isEmpty() && queuedLines.isEmpty() && recienEnviadas.isEmpty()) {
                         item(key = "empty") {
                             EmptyOrderState(mandadoSinVer)
                         }
@@ -761,6 +754,18 @@ private fun TableOrderScreenContent(
             }
         }
     }
+}
+
+/** Lo que ya salió de aquí y la cuenta todavía no trae. La pantalla se relee sola (D86); si se agotan los intentos, «Actualizar». */
+private fun LazyListScope.yaMandadas(titulo: String, lineas: List<PendingRoundCart.Line>, onActualizar: (() -> Unit)?) {
+    if (lineas.isEmpty()) return
+    item(key = titulo) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.weight(1f)) { SectionHeader(titulo) }
+            onActualizar?.let { androidx.compose.material3.TextButton(onClick = it) { Text("Actualizar") } }
+        }
+    }
+    items(lineas, key = { "mandada-${it.lineId}" }) { QueuedLineRow(line = it) }
 }
 
 @Composable

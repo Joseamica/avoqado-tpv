@@ -5334,6 +5334,40 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.faltanPartes).isFalse()
     }
 
+    /** hz:9a3fa1e1:D4 (N86, 23-dic): tras cobrar $200 de una persona, la casilla seguía en 200 y «Efectivo $200.00» listo para otro toque. */
+    @Test
+    fun D4_el_monto_de_quien_ya_pago_en_efectivo_no_se_queda_para_la_siguiente_persona() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("50")
+
+        viewModel.cobraEfectivo()
+
+        assertThat(viewModel.state.value.splitType).isEqualTo(CheckoutSplitType.CUSTOMAMOUNT)
+        assertThat(viewModel.state.value.customAmountInput).isEmpty()
+        assertThat(viewModel.chargeableAmount()).isEqualTo(BigDecimal.ZERO)
+    }
+
+    @Test
+    fun D4_el_monto_de_la_tarjeta_se_vacia_al_entrar_y_si_la_rechazaron_se_queda() = runTest {
+        val viewModel = mesaEnPartes(personas = 4)
+        viewModel.selectSplitType(CheckoutSplitType.CUSTOMAMOUNT)
+        viewModel.setCustomAmountInput("50")
+        suspend fun conTarjeta(queda: String) {
+            assertThat(viewModel.prepararCobroConTarjeta(viewModel.chargeableAmount())).isNotNull()
+            viewModel.cobroConTarjetaEntregado()
+            coEvery { repository.getOrder(venueId, "orden-1") } returns cuentaEnPartes(queda)
+            viewModel.alVolverAlFrente()
+        }
+
+        conTarjeta(queda = "300.00")
+        assertThat(viewModel.state.value.customAmountInput).isEqualTo("50")
+
+        conTarjeta(queda = "250.00")
+        assertThat(viewModel.state.value.customAmountInput).isEmpty()
+        viewModel.viewModelScope.cancel()
+    }
+
     @Test
     fun partes_lo_que_el_mesero_ajusta_a_mano_manda_sobre_lo_recordado() = runTest {
         val viewModel = mesaEnPartes(personas = 4)

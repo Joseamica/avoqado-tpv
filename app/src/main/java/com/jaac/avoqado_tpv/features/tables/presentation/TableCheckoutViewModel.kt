@@ -721,9 +721,15 @@ class TableCheckoutViewModel @Inject constructor(
                     // Con algo propio sin subir, la lectura todavía no trae todo lo de aquí: las partes esperan a la siguiente.
                     if (pendiente == null) revisarLasPartes(detail.cobradoSinPropina() + (porConfirmar ?: BigDecimal.ZERO), detail)
                     tableSession.updateTotal(freshRemaining)
+                    // hz:9a3fa1e1:D4: la tarjeta entregada ya entró: su monto era de esa persona, la siguiente escribe el suyo.
+                    val yaCobrado = entrega?.solicitud?.amount
+                        ?.takeIf { confirmaElSaldo && _state.value.saldoPorConfirmar && freshRemaining < _state.value.remaining }
                     _state.update {
                         it.copy(
                             isLoading = false,
+                            customAmountInput = it.customAmountInput
+                                .takeUnless { monto -> yaCobrado != null && monto.trim().toBigDecimalOrNull()?.compareTo(yaCobrado) == 0 }
+                                .orEmpty(),
                             check = detail,
                             selectedItemIds = it.selectedItemIds intersect detail.renglonesPorCobrar(),
                             remaining = freshRemaining,
@@ -1700,8 +1706,10 @@ class TableCheckoutViewModel @Inject constructor(
                             } else {
                                 it.pendienteSinSubir
                             },
-                            // D9: la propina ya se cobró con ESTE pago; la siguiente parte de la cuenta no la repite.
+                            // D9: la propina ya se cobró con ESTE pago; la siguiente parte de la cuenta no la repite. Tampoco el monto:
+                            // se quedaba en 200 y «Efectivo $200.00» listo para tocarse otra vez (hz:9a3fa1e1:D4).
                             tipInput = "",
+                            customAmountInput = "",
                             notice = when {
                                 outcome.queued -> "Sin conexión — cobro guardado; se sincronizará solo"
                                 else -> "Cobro registrado"

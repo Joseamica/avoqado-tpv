@@ -444,7 +444,8 @@ class LedgerApprovalRecovery(
                             capturadoEnAparato = row.createdAt)
                 row.recordingRoute == PaymentAttemptEntity.ROUTE_ORDER ->
                     gson.fromJson(row.paymentContextJson, PaymentContext.OrderPayment::class.java)
-                        .copy(blumonOperationNumber = operation)
+                        // hz:nube0000:na45839e: la hora del intento, para que la cocina no diga la hora en que llegó.
+                        .copy(blumonOperationNumber = operation, capturadoEnAparato = row.createdAt)
                 row.recordingRoute == PaymentAttemptEntity.ROUTE_FAST ->
                     gson.fromJson(row.paymentContextJson, PaymentContext.FastPayment::class.java)
                         // D7: la hora del intento viaja para que el servidor avise si en medio se cobró en efectivo.

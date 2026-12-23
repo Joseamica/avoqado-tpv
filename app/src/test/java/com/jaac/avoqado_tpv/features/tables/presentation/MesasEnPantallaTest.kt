@@ -910,7 +910,8 @@ class MesasEnPantallaTest {
         }
         val dedo = vista.queSeTocan().first().boundsInRoot.center
         yaTeniaRato()
-        conElPulgarApoyado(Offset(700f, 1200f)) { toca ->
+        val laOrilla = vista.first().boundsInRoot.let { Offset(it.right - 20f, it.bottom - 20f) }
+        conElPulgarApoyado(laOrilla) { toca ->
             toca(dedo)
             esperarMs(300)
             listo.value = true

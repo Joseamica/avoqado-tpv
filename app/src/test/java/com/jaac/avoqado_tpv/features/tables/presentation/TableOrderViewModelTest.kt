@@ -1302,7 +1302,7 @@ class TableOrderViewModelTest {
         assertThat(tableSession.current()?.tableId).isEqualTo("barra-4")
 
         tableSession.cambiarDeMesa("orden-1", "barra-4", "mesa-8", "8", null) // lo que deja un «Mover mesa» en línea
-        viewModel.consumeNotice()
+        viewModel.notice.value?.let(viewModel::consumeNotice)
         plano.complete(Result.success(listOf(DiningTable(id = "barra-4", number = "Barra 4", areaName = "Barra", status = "OCCUPIED"))))
 
         assertThat(tableSession.current()?.tableId).isEqualTo("mesa-8")
@@ -3151,6 +3151,18 @@ class TableOrderViewModelTest {
         cuenta.complete(Result.success(OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "yo", firstName = "Ana", lastName = "Ruiz"))))
         coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) }
         assertThat(vm.pendingLines.value).isEmpty()
+    }
+
+    /** El aviso que se quedó a medias al salir a «Cobrar» se vacía, y no se lleva uno más nuevo. */
+    @Test
+    fun D4_vaciar_el_aviso_que_ya_se_mostro_no_borra_uno_mas_nuevo() = runTest {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns Result.success(OrderDetail(id = "orden-1", version = 2))
+        val vm = mesaConDosCafes().apply { sendRound() }
+
+        vm.consumeNotice("Cuenta separada")
+        assertThat(vm.notice.value).isEqualTo("Ronda enviada a cocina")
+        vm.consumeNotice("Ronda enviada a cocina")
+        assertThat(vm.notice.value).isNull()
     }
 
     /** N86, 23-dic: la caja acababa de cobrar la mesa, y el SERVIDOR dijo que no en 30 ms, antes de que la cuenta terminara de entrar. */

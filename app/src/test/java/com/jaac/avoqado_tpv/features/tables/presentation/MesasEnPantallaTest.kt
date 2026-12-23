@@ -260,6 +260,28 @@ class MesasEnPantallaTest {
     }
 
     @Test
+    fun D4_en_cobrar_la_cuenta_que_otro_aparato_ya_cobro_solo_se_ve_y_se_vuelve_a_mesas() {
+        var volver = 0
+        fun cobrar(state: TableCheckoutState) = nodos {
+            TableCheckoutScreenContent(
+                session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
+                state = state, chargeableAmount = state.remaining, snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {},
+                onSelectSplitType = {}, onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
+                onTipChanged = {}, onPayCash = {}, onPayCard = {}, onVolverAMesas = { volver++ },
+            )
+        }
+        val pagada = TableCheckoutState(isLoading = false, check = deTres.copy(paymentStatus = "PAID", total = BigDecimal("100.00")), remaining = BigDecimal.ZERO)
+
+        val cerrada = cobrar(pagada)
+        assertThat(cerrada.textos()).containsAtLeast("Esta cuenta ya está cobrada.", "Volver a Mesas")
+        assertThat(cerrada.textos()).containsNoneOf("Descuento", "Cargo", "Cómo dividir el cobro", "Propina (opcional)", "Efectivo", "Tarjeta")
+        cerrada.queSeTocan().single { it.dice("Volver a Mesas") }.tocar()
+        assertThat(volver).isEqualTo(1)
+        // El aviso del SERVIDOR puede llegar antes que la respuesta de un cobro hecho aquí: no se adelanta al recibo.
+        assertThat(cobrar(pagada.copy(isProcessingCash = true)).textos()).doesNotContain("Volver a Mesas")
+    }
+
+    @Test
     fun D4_el_nombre_de_la_cuenta_se_ve_desde_que_abre() {
         assertThat(cuentaDe(check = null, cargando = true).textos()).contains("Mesa M10 · Comida de Luis")
         // Lo que manda es la cuenta: otro aparato le pudo quitar el nombre.

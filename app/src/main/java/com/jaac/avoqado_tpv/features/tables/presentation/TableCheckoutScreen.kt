@@ -86,6 +86,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.BuildConfig
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
@@ -390,6 +391,7 @@ fun TableCheckoutScreen(
         onRemoveDiscount = { discountId -> viewModel.removeDiscount(discountId) },
         isRemovingServiceCharge = isRemovingServiceCharge,
         onRemoveServiceCharge = { chargeId -> viewModel.removeServiceCharge(chargeId) },
+        onVolverAMesas = viewModel::volverAMesas,
     )
 
     fotoDelCambio?.let { foto ->
@@ -452,7 +454,7 @@ fun TableCheckoutScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TableCheckoutScreenContent(
+internal fun TableCheckoutScreenContent(
     modifier: Modifier = Modifier,
     session: TableSession.Active,
     state: TableCheckoutState,
@@ -477,9 +479,11 @@ private fun TableCheckoutScreenContent(
     onRemoveDiscount: (String) -> Unit = {},
     isRemovingServiceCharge: Boolean = false,
     onRemoveServiceCharge: (String) -> Unit = {},
+    onVolverAMesas: () -> Unit = {},
 ) {
     val check = state.check
     val sinCobro = sinNadaQueCobrar(state)
+    val cerrada = cerradaEnOtroAparato(state)
     TecladoSinEmpujarEffect()
 
     Scaffold(
@@ -503,6 +507,7 @@ private fun TableCheckoutScreenContent(
                 onRetryLoad = onRetryLoad,
                 onEntendidoAvisoDelCobro = onEntendidoAvisoDelCobro,
                 onEntendidoDescuentoSinConexion = onEntendidoDescuentoSinConexion,
+                onVolverAMesas = onVolverAMesas,
             )
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -555,6 +560,7 @@ private fun TableCheckoutScreenContent(
                             onRemoveDiscount = onRemoveDiscount,
                             isRemovingServiceCharge = isRemovingServiceCharge || state.isProcessingCash || state.isHandingOffToCard,
                             onRemoveServiceCharge = onRemoveServiceCharge,
+                            conQuitar = !cerrada,
                             porConfirmar = state.efectivoPorConfirmar,
                         )
                     }
@@ -565,7 +571,7 @@ private fun TableCheckoutScreenContent(
                     // `state.isOnline`: si cae la red justo después de abrir el
                     // sheet, `DiscountPickerSheet` simplemente se queda cargando
                     // y el error real (si lo hay) sale por el snackbar compartido.
-                    if (check != null) {
+                    if (check != null && !cerrada) {
                         // "Cargo por servicio" (Fase 3, APPLY_SERVICE_CHARGE): mismo criterio. Los dos cambian el TOTAL antes de cobrar.
                         item(key = "descuento-y-cargo") {
                             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
@@ -592,7 +598,7 @@ private fun TableCheckoutScreenContent(
                     }
 
                     // hz:f0b1dac7:D1 (Codex r2 #4): una cuenta en $0.00 se cierra entera; no hay nada que dividir.
-                    if (!state.cierraEnCero) {
+                    if (!state.cierraEnCero && !cerrada) {
                         item(key = "split-header") {
                             Text(
                                 text = "Cómo dividir el cobro",
@@ -673,7 +679,7 @@ private fun TableCheckoutScreenContent(
                     }
 
                     // hz:f0b1dac7:D1: el cierre en $0.00 no lleva propina (con ella sería un cobro): no se ofrece.
-                    if (!state.cierraEnCero) item(key = "tip") {
+                    if (!state.cierraEnCero && !cerrada) item(key = "tip") {
                         CampoDeDinero(
                             titulo = "Propina (opcional)",
                             valor = state.tipInput,
@@ -1302,6 +1308,13 @@ internal fun avisoDelCobroVisible(state: TableCheckoutState): String? = state.av
         (it == CIERRE_SIN_CONFIRMAR || it == TablesRepository.CIERRE_SIN_RESPUESTA || it == CUENTA_EN_CERO_SIN_RED)
 }
 
+/**
+ * hz:9a3fa1e1:D4 (N86, 23-dic): la caja cobró la mesa que el mesero tenía en «Cobrar» y ahí seguían el descuento, la división, la propina y
+ * dos botones apagados. Sin un cobro de aquí en curso: el aviso del SERVIDOR puede llegar antes que su respuesta, y lo que toca es el recibo.
+ */
+internal fun cerradaEnOtroAparato(state: TableCheckoutState): Boolean =
+    state.yaNoSeCobra != null && !state.isProcessingCash && !state.isHandingOffToCard && !state.saldoPorConfirmar
+
 /** Lo que el pie enseña arriba de los botones: el [aviso] (con «Reintentar» si [puedeReintentar]) y la [razonDeLaTarjeta]. */
 internal data class AvisosDelPie(
     val aviso: String?,
@@ -1330,7 +1343,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
             (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
     }
     val razonDeLaTarjeta = when {
-        state.cierraEnCero -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.
+        state.cierraEnCero || cerradaEnOtroAparato(state) -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.
         !state.cardPaymentEnabled -> state.cardPaymentDisabledReason
         !cardSupportsThisSplit -> "Sólo cobra la cuenta completa"
         else -> null
@@ -1367,7 +1380,9 @@ private fun CheckoutBottomBar(
     onRetryLoad: () -> Unit = {},
     onEntendidoAvisoDelCobro: () -> Unit = {},
     onEntendidoDescuentoSinConexion: () -> Unit = {},
+    onVolverAMesas: () -> Unit = {},
 ) {
+    val cerrada = cerradaEnOtroAparato(state)
     // 🔴 Contrato verificado, no asumido (Task 8): la pantalla de pago con
     // tarjeta de Nexgo (`AngelPayPaymentScreen`) NO expone `splitType` /
     // `equalPartsPartySize` / `paidProductIds` — solo `initialAmount` +
@@ -1432,7 +1447,7 @@ private fun CheckoutBottomBar(
             ) {
                 Text(
                     text = aviso,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = if (cerrada) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
@@ -1454,7 +1469,12 @@ private fun CheckoutBottomBar(
                 modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space1),
             )
         }
-        Row(
+        if (cerrada) AvoqadoButton(
+            text = "Volver a Mesas",
+            onClick = onVolverAMesas,
+            fullWidth = true,
+            modifier = Modifier.padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
+        ) else Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),
             horizontalArrangement = Arrangement.spacedBy(Spacing.Space3),
         ) {

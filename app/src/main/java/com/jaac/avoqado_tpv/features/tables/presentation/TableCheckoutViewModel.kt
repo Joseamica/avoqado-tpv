@@ -2015,6 +2015,9 @@ class TableCheckoutViewModel @Inject constructor(
     /** El reloj de [puedeSalir], en ms; las pruebas lo cambian. */
     internal var reloj: () -> Long = { System.nanoTime() / 1_000_000 }
 
+    /** La cuenta se cerró en otro aparato: no hay a qué regresar. Sin sesión, la pantalla salta sola al plano. */
+    fun volverAMesas() = tableSession.clear()
+
     fun onExit() {
         tableSession.current()?.let { session ->
             if (session.mode == TableSession.Mode.PAYING) {

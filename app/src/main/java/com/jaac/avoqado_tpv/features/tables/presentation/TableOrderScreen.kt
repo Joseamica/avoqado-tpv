@@ -283,8 +283,12 @@ fun TableOrderScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
         notice?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.consumeNotice()
+            // También si se sale a media frase: al volver de «Cobrar» salía otra vez «Ronda enviada a cocina» (N86, 23-dic).
+            try {
+                snackbarHostState.showSnackbar(it)
+            } finally {
+                viewModel.consumeNotice(it)
+            }
         }
     }
     // También con el contador de cortesías (D4, Codex r1 y r3): si la 2.ª cortesía negada trae el mismo texto con el

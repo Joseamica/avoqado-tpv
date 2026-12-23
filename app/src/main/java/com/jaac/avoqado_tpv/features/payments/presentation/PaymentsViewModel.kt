@@ -584,7 +584,8 @@ class PaymentsViewModel @Inject constructor(
                             // 🔴 La liga del recibo NO viaja en el historial: se pide por cobro para
                             // poder dibujar el QR de facturación. Nunca bloquea la impresión — sin
                             // liga el ticket sale igual, sólo que sin QR (y sin la leyenda).
-                            val liga = venueId?.let { paymentRepository.getReceiptLink(it, payment.id) }
+                            // Ya cancelada, la siguiente liga (hasta 5 s) no se pide.
+                            val liga = venueId?.takeUnless { _deteniendo.value }?.let { paymentRepository.getReceiptLink(it, payment.id) }
                             val obtenida = liga as? ResultadoLigaRecibo.Obtenida
                             if (obtenida == null) {
                                 Timber.w("🧾 [PaymentsViewModel] Sin liga de recibo para ${payment.id} — ticket sin QR")
@@ -637,8 +638,8 @@ class PaymentsViewModel @Inject constructor(
                 Timber.e(e, "❌ [PaymentsViewModel] Unexpected error during printing")
                 avisar(null)
             } finally {
-                _imprimiendo.value = false
                 _deteniendo.value = false
+                _imprimiendo.value = false
             }
         }
     }

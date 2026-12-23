@@ -43,7 +43,7 @@ import retrofit2.Response
 class SyncOutboxSecuenciaTrasReinstalarTest {
 
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-2841548417" }
+    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-2841548417"; every { it.getFirmaDeAutor() } returns null }
     private val api = mockk<TablesApiService>()
     private val enviados = mutableListOf<SyncIntentsRequest>()
     private val db: AvoqadoDatabase = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java)

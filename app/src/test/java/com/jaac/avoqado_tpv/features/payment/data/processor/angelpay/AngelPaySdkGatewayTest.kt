@@ -482,6 +482,7 @@ class AngelPayPublicPrinterTest {
             val result = pending.await()
             assertTrue(result.isFailure)
             assertTrue(result.exceptionOrNull()!!.message!!.contains(code.toString()))
+            assertEquals(code, (result.exceptionOrNull() as FalloDeImpresora).codigo) // D6: con él se elige el aviso de la cajera
         }
     }
 
@@ -532,7 +533,9 @@ class AngelPayPublicPrinterTest {
         assertTrue("$label: antes de los 20 s sigue esperando", !espera.isCompleted)
         runCurrent()
         assertTrue("$label: a los 20 s contesta", espera.isCompleted)
-        assertEquals("La impresora está ocupada", espera.await().exceptionOrNull()?.message)
+        val fallo = espera.await().exceptionOrNull() as FalloDeImpresora
+        assertEquals("La impresora está ocupada", fallo.message)
+        assertEquals(-1004, fallo.codigo) // D6: con él se elige el aviso de la cajera
     }
 
     /** Con la impresora libre, el siguiente papel sale. */

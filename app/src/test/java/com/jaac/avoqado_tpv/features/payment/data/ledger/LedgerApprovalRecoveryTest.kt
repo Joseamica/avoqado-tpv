@@ -200,4 +200,49 @@ class LedgerApprovalRecoveryTest {
         assertEquals(0, LedgerApprovalRecovery(dao, fast, order).recover("venue", 1000000))
         coVerify(exactly = 0) { fast.recordPayment(any(), any(), any(), any()) }
     }
+
+    // hz:nube0000:na45839e: un cobro de CUENTA que la libreta registra tarde dice hace cuánto se abrió el intento. Con el registrador
+    // real, para mirar el cuerpo que sale. El contexto guardado no trae el campo (como los que ya están en las terminales).
+    // runBlocking y no runTest: el registrador real trabaja en Dispatchers.IO, y el reloj virtual vencería el tope de 240 s de `recover`.
+    private val hace40min = 40 * 60_000L
+
+    private suspend fun cuentaRecuperada(fila: PaymentAttemptEntity): com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest {
+        val api = mockk<com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService>()
+        val enviado = slot<com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest>()
+        coEvery { api.recordOrderPayment(venueId = any(), orderId = any(), request = capture(enviado)) } returns retrofit2.Response.error(
+            500, okhttp3.ResponseBody.create(null, ""),
+        )
+        assertFalse(fila.paymentContextJson.contains("capturadoEnAparato"))
+        coEvery { dao.getApprovalRecoveryCandidates("venue", any(), any()) } returns listOf(fila)
+        coEvery { dao.claimRecovery(any(), any(), any(), any()) } returns 1
+        LedgerApprovalRecovery(dao, fast, OrderPaymentRecorder(api)).recover("venue", System.currentTimeMillis())
+        return enviado.captured
+    }
+
+    private fun assertEdadDe40Min(enviado: com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest) {
+        val edad = enviado.edadDelIntentoMs
+        assertNotNull(edad)
+        assertTrue(edad!! >= hace40min && edad < hace40min + 60_000L)
+        assertNull(enviado.createdAtLocal)
+        assertNull(enviado.isOfflineReplay)
+    }
+
+    @Test
+    fun `una cuenta PAX que registra la libreta dice hace cuanto se abrio el intento`() = kotlinx.coroutines.runBlocking<Unit> {
+        val cuenta = PaymentContext.OrderPayment(
+            venueId = "venue", staffId = "staff", orderId = "order", amount = BigDecimal("100.00"), tip = BigDecimal("10.00"),
+            merchantAccountId = "merchant", deviceSerialNumber = "terminal", idempotencyKey = "attempt",
+        )
+        assertEdadDe40Min(cuentaRecuperada(approved.copy(
+            recordingRoute = "ORDER", paymentContextJson = Gson().toJson(cuenta), createdAt = System.currentTimeMillis() - hace40min,
+        )))
+    }
+
+    @Test
+    fun `una cuenta Nexgo que registra la libreta dice hace cuanto se abrio el intento`() = kotlinx.coroutines.runBlocking<Unit> {
+        assertEdadDe40Min(cuentaRecuperada(approvedAngelPay.copy(
+            recordingRoute = "ORDER", paymentContextJson = Gson().toJson(angelPayContext.copy(orderId = "order")),
+            createdAt = System.currentTimeMillis() - hace40min,
+        )))
+    }
 }

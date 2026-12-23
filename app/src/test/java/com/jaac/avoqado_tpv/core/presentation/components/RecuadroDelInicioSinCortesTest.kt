@@ -42,7 +42,7 @@ import java.io.File
 
 /**
  * hz:16b4e757:D5. En 360 dp (PAX A910S y N86, 720 px a 320 dpi) el recuadro «Pedidos por pagar» del Inicio cortaba a la mitad su
- * renglón de abajo. Se mide el texto ya acomodado, con las letras reales (la variable de la PAX y la estática de la Nexgo).
+ * renglón de abajo. Se mide el texto ya acomodado, con las letras reales: la PAX y la Nexgo usan las mismas (hz:9a3fa1e1:D4).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h640dp-xhdpi")
@@ -70,11 +70,11 @@ class RecuadroDelInicioSinCortesTest {
         Caso("1 pagado en línea", motivo = "Registra tu entrada"),
     )
 
-    private val letras = mapOf("PAX" to listOf("dmsans_variable"), "Nexgo" to listOf("dmsans_regular", "dmsans_medium", "dmsans_bold"))
+    private val letras = mapOf("PAX y Nexgo" to listOf("dmsans_regular", "dmsans_medium", "dmsans_bold"))
 
     private var caso by mutableStateOf(casos[0])
     private var escala by mutableStateOf(1f)
-    private var letra by mutableStateOf("PAX")
+    private var letra by mutableStateOf("PAX y Nexgo")
 
     private fun familia(nombre: String): FontFamily {
         val pesos = listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)

@@ -2459,6 +2459,22 @@ class TableOrderViewModelTest {
         coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") }
     }
 
+    /** PAX, 23-dic: el Wi‑Fi nunca se cayó, sólo el SERVIDOR dejó de contestar: la cuenta se quedaba en «No se pudo cargar» hasta «Reintentar». */
+    @Test
+    fun D4_al_volver_a_contestar_el_servidor_la_cuenta_se_lee_sola() = runTest {
+        conexion.updateState(hasInternet = true, hasServer = false)
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.failure(java.io.IOException("timeout"))
+        val viewModel = createViewModel()
+        assertThat(viewModel.checkLoadFailed.value).isTrue()
+
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
+        conexion.updateState(hasInternet = true, hasServer = true)
+
+        assertThat(viewModel.check.value?.id).isEqualTo("orden-1")
+        assertThat(viewModel.checkLoadFailed.value).isFalse()
+    }
+
     // endregion
 
     @Test

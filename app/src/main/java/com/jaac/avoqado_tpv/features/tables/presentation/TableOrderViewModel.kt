@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -421,6 +422,11 @@ class TableOrderViewModel @Inject constructor(
                 }
                 conectadaAntes = info.isConnected
             }
+        }
+        viewModelScope.launch {
+            // hz:9a3fa1e1:D4 (PAX, 23-dic): con el Wi‑Fi arriba y el SERVIDOR mudo, la cuenta se quedaba en «No se pudo cargar…» aunque ya
+            // contestara. Como «Cobrar» (hz:d9cc7052:D2), se relee sola.
+            servidorContesta.drop(1).collect { contesta -> if (contesta) actualizarCuenta() }
         }
         viewModelScope.launch {
             // D86: el ACK de OPEN_TABLE promueve la sesión (mismo epoch): la cuenta ya existe en el SERVIDOR y se lee sola;

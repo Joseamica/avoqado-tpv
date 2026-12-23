@@ -55,7 +55,8 @@ fun SplitOrderSheet(
                     seVan.size == productos.size -> "Deja al menos uno en esta cuenta"
                     else -> "Separar ${contarProductos(seVan)} · ${pesos(sumaDe(seVan))}"
                 },
-                onClick = { onConfirm(elegidos) },
+                // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
+                onClick = { onConfirm(seVan.mapTo(mutableSetOf()) { it.id }) },
                 enabled = seVan.isNotEmpty() && seVan.size < productos.size,
                 loading = isSplitting,
                 fullWidth = true,

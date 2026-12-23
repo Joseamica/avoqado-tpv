@@ -68,6 +68,11 @@ class TableSession @Inject constructor() {
         val localOrderId: String? = null,
         /** hz:d0449812:D1: las personas que faltan por pagar si el último cobro fue en «Partes iguales»; `null` = ninguna. */
         val partes: PartesPorCobrar? = null,
+        /**
+         * hz:9a3fa1e1:D4: al entrar, esta cuenta no tenía nada sin enviar: lo que haya después lo capturó quien está aquí. Se anota al entrar
+         * porque, del plano directo al menú, «Ver cuenta» nace cuando ya hay productos. `false` = no se sabe.
+         */
+        val sinBorradorAlEntrar: Boolean = false,
     ) {
         val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
     }
@@ -124,6 +129,7 @@ class TableSession @Inject constructor() {
         tableNumber: String? = null,
         areaName: String? = null,
         mode: Mode = Mode.ORDERING,
+        sinBorradorAlEntrar: Boolean = false,
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -133,6 +139,7 @@ class TableSession @Inject constructor() {
             orderId = localOrderId,
             mode = mode,
             isProvisional = true,
+            sinBorradorAlEntrar = sinBorradorAlEntrar,
         )
     }
 

@@ -1,9 +1,9 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -83,6 +83,8 @@ internal fun HojaDeMesas(
     )
     val alcance = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = estado, modifier = modifier) {
+        // Con «atrás», Material la esconde sin preguntarle a `confirmValueChange`.
+        BackHandler(enabled = ocupada) {}
         ImmersiveSystemUiEffect()
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
             Row(verticalAlignment = if (detalle == null) Alignment.CenterVertically else Alignment.Top) {
@@ -139,9 +141,9 @@ internal fun ColumnScope.ListaDeLaHoja(
     }
 }
 
-/** Un aviso centrado con su botón para volver a intentar. */
+/** Un aviso centrado con su botón para volver a intentar ([onClick] `null` = reintentar no sirve). */
 @Composable
-internal fun AvisoConReintento(texto: String, boton: String, onClick: () -> Unit, conNube: Boolean = false) {
+internal fun AvisoConReintento(texto: String, boton: String, onClick: (() -> Unit)?, conNube: Boolean = false) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space4)) {
         if (conNube) {
             Icon(
@@ -152,10 +154,12 @@ internal fun AvisoConReintento(texto: String, boton: String, onClick: () -> Unit
             )
         }
         Text(texto, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(Spacing.Space2))
-        TextButton(onClick = onClick) {
-            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(boton, modifier = Modifier.padding(start = Spacing.Space2))
+        onClick?.let {
+            Spacer(Modifier.height(Spacing.Space2))
+            TextButton(onClick = it) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(boton, modifier = Modifier.padding(start = Spacing.Space2))
+            }
         }
     }
 }
@@ -199,18 +203,18 @@ internal fun OpcionDeTexto(texto: String, elegida: Boolean, onClick: () -> Unit,
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FilaDeOpciones(opciones: List<Pair<String?, String>>, elegida: String?, onElegir: (String?) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
-    ) {
-        opciones.forEach { (id, nombre) ->
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = Spacing.Space2)) {
+        opciones.forEachIndexed { i, (id, nombre) ->
             key(id) {
                 val aLaVista = remember { BringIntoViewRequester() }
-                LaunchedEffect(id == elegida) { if (id == elegida) aLaVista.bringIntoView() }
-                OpcionDeTexto(nombre, id == elegida, { onElegir(id) }, Modifier.bringIntoViewRequester(aLaVista))
+                // Con otras opciones (en la lista de Mesas se agrega «Todas») la elegida cambia de lugar.
+                LaunchedEffect(id == elegida, opciones.size) { if (id == elegida) aLaVista.bringIntoView() }
+                // El margen va dentro de lo que se trae a la vista: sin él, la elegida quedaba pegada a la orilla.
+                val margen = Modifier.padding(
+                    start = if (i == 0) Spacing.Space3 else Spacing.Space1,
+                    end = if (i == opciones.lastIndex) Spacing.Space3 else Spacing.Space1,
+                )
+                OpcionDeTexto(nombre, id == elegida, { onElegir(id) }, Modifier.bringIntoViewRequester(aLaVista).then(margen))
             }
         }
     }

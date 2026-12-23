@@ -100,7 +100,7 @@ private fun ContenidoDeCalcularElCambio(importe: BigDecimal, propina: BigDecimal
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
             billetesParaElCambio(total).forEach { billete ->
                 OutlinedButton(onClick = { texto = billete.toString() }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
-                    Text("$$billete", maxLines = 1)
+                    Text(pesos(billete.toBigDecimal()).removeSuffix(".00"), maxLines = 1)
                 }
             }
         }

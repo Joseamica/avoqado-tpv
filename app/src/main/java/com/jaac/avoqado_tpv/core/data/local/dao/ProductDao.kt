@@ -54,17 +54,17 @@ interface ProductDao {
     suspend fun getProductsByCategory(venueId: String, categoryId: String): List<ProductEntity>
 
     /**
-     * Get only available products (for order creation), en el orden del menú: primero el de sus categorías (hz:9a3fa1e1:D4: por
-     * `category_id` salían en el orden en que se crearon y, sin internet, el menú de Mesas cambiaba de orden).
+     * Lo que se puede vender, en el orden del menú: primero el de sus categorías (hz:9a3fa1e1:D4: por `category_id` salían en el orden en
+     * que se crearon y, sin internet, el menú de Mesas cambiaba de orden). Incluye lo activo sin existencia: con internet también se vende, y
+     * esconderlo dejaba a un restaurante con el inventario sin capturar con medio menú. Un 0 guardado es de algo activo (`ProductDto.toDomain`).
      *
      * @param venueId Venue ID (tenant isolation)
-     * @return List of available products
      */
     @Query(
         """
         SELECT p.* FROM products p
         LEFT JOIN product_categories c ON c.venue_id = p.venue_id AND c.category_id = p.category_id
-        WHERE p.venue_id = :venueId AND p.available = 1
+        WHERE p.venue_id = :venueId AND (p.available = 1 OR (p.track_inventory = 1 AND p.available_quantity <= 0))
         ORDER BY c.display_order IS NULL, c.display_order ASC, p.category_id ASC, p.display_order ASC
         """
     )

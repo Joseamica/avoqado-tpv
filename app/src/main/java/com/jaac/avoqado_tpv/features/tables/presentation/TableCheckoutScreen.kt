@@ -69,7 +69,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.BuildConfig
-import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
@@ -288,7 +287,8 @@ fun TableCheckoutScreen(
     }
     LaunchedEffect(state.error) {
         state.error?.let {
-            snackbarHostState.showSnackbar(it)
+            // Sin la cuenta, el centro de la pantalla ya lo dice y se queda.
+            if (sinNadaQueCobrar(state) == null) snackbarHostState.showSnackbar(it)
             viewModel.consumeError()
         }
     }
@@ -458,6 +458,7 @@ private fun TableCheckoutScreenContent(
     onRemoveServiceCharge: (String) -> Unit = {},
 ) {
     val check = state.check
+    val sinCobro = sinNadaQueCobrar(state)
     TecladoSinEmpujarEffect()
 
     Scaffold(
@@ -472,7 +473,7 @@ private fun TableCheckoutScreenContent(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            CheckoutBottomBar(
+            if (sinCobro == null) CheckoutBottomBar(
                 chargeableAmount = chargeableAmount,
                 state = state,
                 onPayCash = onPayCash,
@@ -490,18 +491,14 @@ private fun TableCheckoutScreenContent(
                 AvoqadoFullScreenLoading(message = "Cargando cuenta…", modifier = Modifier.padding(padding))
             }
 
-            check == null && state.errorMessage != null -> {
-                Column(
-                    modifier = Modifier
-                        .padding(padding)
-                        .fillMaxSize()
-                        .padding(Spacing.Space4),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(text = state.errorMessage, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(Spacing.Space3))
-                    AvoqadoButton(text = "Reintentar", onClick = onRetryLoad)
+            sinCobro != null -> {
+                Box(Modifier.padding(padding).fillMaxSize().padding(horizontal = Spacing.Space4), contentAlignment = Alignment.Center) {
+                    AvisoConReintento(
+                        texto = sinCobro.aviso.orEmpty(),
+                        boton = "Reintentar",
+                        onClick = onRetryLoad.takeIf { sinCobro.puedeReintentar },
+                        conNube = state.sinPermisoDeCobrar == null,
+                    )
                 }
             }
 
@@ -1145,11 +1142,14 @@ private fun ProductoRegalado(item: OrderDetailItem) {
     }
 }
 
-/** Lo que dice arriba «Cobrar mesa». D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto. */
+/**
+ * Lo que dice arriba «Cobrar mesa». D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto; por qué no lo hay lo
+ * dice la pantalla ([sinNadaQueCobrar]).
+ */
 internal fun subtituloDelCobro(state: TableCheckoutState): String? = when {
     // hz:d9cc7052:D2 (N86, 16-dic): mientras carga decía «sin conexión» con internet bueno.
     state.check == null && state.isLoading && !state.isProvisional -> "Cargando…"
-    state.check == null && state.efectivoBloqueadoPor != null -> "Restante: sin conexión"
+    state.check == null && state.efectivoBloqueadoPor != null -> null
     // hz:80ad6cb1:D2 (Codex r1 #4): sin abono, el Total de la tarjeta ya lo dice: no se repite arriba.
     state.check != null && !restanteDistintoDelTotal(state.check, state.remaining) -> null
     // Sin la cuenta leída (mesa abierta sin internet) no hubo abono que restar.
@@ -1253,6 +1253,18 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
         puedeReintentar = puedeReintentar,
         razonDeLaTarjeta = razonDeLaTarjeta?.takeIf { it != aviso },
     )
+}
+
+/**
+ * hz:9a3fa1e1:D4 (N86 sin internet, 22-dic): sin la cuenta (ni un saldo seguro) no hay nada que cobrar; `null` = sí se ve la cuenta. La misma
+ * razón salía en la tarjeta y en el pie, junto a una división y una propina que no servían y dos botones apagados.
+ */
+internal fun sinNadaQueCobrar(state: TableCheckoutState): AvisosDelPie? = avisosDelPie(state, cardSupportsThisSplit = true).takeIf {
+    state.check == null && !state.isLoading && state.efectivoBloqueadoPor != null &&
+        // Mesa abierta aquí sin internet: su saldo se calcula de la cola en un instante.
+        !(state.isProvisional && state.saldoSinRed == null) &&
+        // Estos dos esperan un «Entendido» en el pie.
+        avisoDelCobroVisible(state) == null && state.descuentoSinConexion == null
 }
 
 @Composable

@@ -127,6 +127,7 @@ fun TableMenuScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pendingLines by viewModel.pendingCart.lines.collectAsStateWithLifecycle()
     val enCamino by viewModel.pendingCart.enCamino.collectAsStateWithLifecycle()
+    val mesa by viewModel.tableSession.active.collectAsStateWithLifecycle()
     var productoConExtras by remember { mutableStateOf<MenuProduct?>(null) }
     // `groupId` de la familia cuya hoja de tallas está abierta (null = cerrada).
     var familiaAbierta by remember { mutableStateOf<String?>(null) }
@@ -147,6 +148,7 @@ fun TableMenuScreen(
             topBar = {
                 AvoqadoTopBar(
                     title = "Agregar productos",
+                    subtitle = mesa?.label,
                     onNavigationClick = onNavigateBack,
                     actions = {
                         if (busqueda == null && uiState.products.isNotEmpty()) {

@@ -119,6 +119,7 @@ fun TableOrderScreen(
     val isLoadingCheck by viewModel.isLoadingCheck.collectAsStateWithLifecycle()
     val checkLoadFailed by viewModel.checkLoadFailed.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
+    val porMandar by viewModel.porMandar.collectAsStateWithLifecycle()
     val sendTakingLong by viewModel.sendTakingLong.collectAsStateWithLifecycle()
     val pendingLines by viewModel.pendingLines.collectAsStateWithLifecycle()
     val productosSinEnviar by viewModel.productosSinEnviar.collectAsStateWithLifecycle()
@@ -304,7 +305,7 @@ fun TableOrderScreen(
         check = check,
         isLoadingCheck = isLoadingCheck,
         checkLoadFailed = checkLoadFailed,
-        isSending = isSending,
+        isSending = isSending || porMandar,
         sendTakingLong = sendTakingLong,
         pendingLines = pendingLines,
         queuedLines = queuedLines,
@@ -568,7 +569,8 @@ private fun TableOrderScreenContent(
     } else {
         rondaSinSubir
     }
-    val motivoSinPagar = if (session.isProvisional && (queuedLines.isNotEmpty() || mandadoSinVer)) {
+    val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer
+    val motivoSinPagar = if (session.isProvisional && porSincronizar) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
     } else {
         CUENTA_EN_CERO_SIN_RED.takeIf { regaladaCompleta && !isOnline }
@@ -640,6 +642,7 @@ private fun TableOrderScreenContent(
                     saldoProvisional = saldoProvisional,
                     porConfirmar = efectivoPorConfirmar,
                 ),
+                faltaPorSubir = porSincronizar && !session.isProvisional,
                 motivoSinPagar = motivoSinPagar,
                 onAddProducts = onAddProducts,
                 onSendRound = onSendRound,
@@ -726,6 +729,15 @@ private fun TableOrderScreenContent(
                                 conQuitar = false,
                                 porConfirmar = efectivoPorConfirmar,
                             )
+                        }
+                        if (porSincronizar) {
+                            item(key = "total-sin-lo-que-falta") {
+                                Text(
+                                    text = "El total no incluye lo que está por sincronizar.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
 
@@ -830,7 +842,7 @@ private fun QueuedLineRow(line: PendingRoundCart.Line) {
         quantity = line.quantity,
         total = line.lineTotal,
         modifiersLabel = etiquetaDeExtras(line.modifiers.map { it.id to it.name }),
-        trailingBadge = "Por sincronizar" to MaterialTheme.avoqadoColors.offlineOrange,
+        trailingBadge = null,
     )
 }
 
@@ -1083,6 +1095,8 @@ private fun TableOrderBottomBar(
     cargando: Boolean,
     canCheckout: Boolean,
     checkTotal: BigDecimal?,
+    /** Una ronda de esta terminal todavía no sube: [checkTotal] no la incluye. */
+    faltaPorSubir: Boolean,
     /** D86: por qué una mesa abierta sin red todavía no se puede pagar aquí. */
     motivoSinPagar: String? = null,
     onAddProducts: () -> Unit,
@@ -1137,10 +1151,8 @@ private fun TableOrderBottomBar(
                         AvoqadoSecondaryButton(text = "Agregar", onClick = onAddProducts, icon = Icons.Default.Add, modifier = Modifier.weight(1f))
                     }
                     if (canCheckout) {
-                        // En $0.00 sólo llega la cuenta regalada completa: ahí no se cobra, se cierra.
-                        val porCobrar = checkTotal ?: BigDecimal.ZERO
                         AvoqadoButton(
-                            text = if (porCobrar.signum() > 0) "Cobrar ${pesos(porCobrar)}" else "Cerrar cuenta",
+                            text = textoDeCobrarLaCuenta(checkTotal ?: BigDecimal.ZERO, faltaPorSubir),
                             onClick = onNavigateToCheckout,
                             modifier = Modifier.weight(1.4f),
                         )
@@ -1151,6 +1163,13 @@ private fun TableOrderBottomBar(
             }
         }
     }
+}
+
+/** Con algo por subir el importe no es el de verdad: no se promete. En $0.00 sólo llega la cuenta regalada completa: no se cobra, se cierra. */
+internal fun textoDeCobrarLaCuenta(porCobrar: BigDecimal, faltaPorSubir: Boolean): String = when {
+    faltaPorSubir -> "Cobrar"
+    porCobrar.signum() > 0 -> "Cobrar ${pesos(porCobrar)}"
+    else -> "Cerrar cuenta"
 }
 
 /** "Ronda 3" (más reciente) → "Ronda 1" (primera) — o la hora si se puede parsear. */

@@ -37,14 +37,14 @@ class CatalogoGuardado @Inject constructor(
     private val candado = Mutex()
 
     /**
-     * D86: lo que se puede vender del catálogo guardado de [venueId], sin red — `available` (activo y con existencia: lo
-     * guardado no separa las dos) y de una categoría activa —, en una forma neutral que no obliga a nadie a depender de
+     * D86: lo que se puede vender del catálogo guardado de [venueId], sin red — lo activo, tenga o no existencia
+     * ([ProductDao.getAvailableProducts]), de una categoría activa —, en una forma neutral que no obliga a nadie a depender de
      * `features.ordering` (Mesas no puede, por regla). Nunca lanza por una fila rara: el mapeo de extras ya es tolerante.
      */
     suspend fun disponibles(venueId: String): List<ProductoGuardado> =
         productDao.getAvailableProducts(venueId)
             .map { it.toDomain() }
-            .filter { it.available && it.categoryIsActive }
+            .filter { it.categoryIsActive }
             .map { p ->
                 ProductoGuardado(
                     id = p.id,

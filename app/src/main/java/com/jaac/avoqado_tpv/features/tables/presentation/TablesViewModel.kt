@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_AREA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
+import com.jaac.avoqado_tpv.features.tables.domain.model.lugarLibre
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -736,11 +737,11 @@ class TablesViewModel @Inject constructor(
 
     /**
      * "Abrir mesa y ordenar" — abre (o reusa) la orden de [table] y arranca la
-     * sesión activa; [onReady] navega, y recibe si la cuenta ya tenía movimientos: otro aparato la abrió antes. Ver KDoc de
+     * sesión activa; [onReady] navega, y recibe si la cuenta ya existía: otro aparato la abrió antes. Ver KDoc de
      * [TablesRepository.openTable] para el manejo offline (sesión provisional
      * con UUID local, promovida por [TableSyncCoordinator] al llegar el ack).
      */
-    fun openTableAndOrder(table: DiningTable, covers: Int, onReady: (yaTeniaAlgo: Boolean) -> Unit) {
+    fun openTableAndOrder(table: DiningTable, covers: Int, onReady: (yaExistia: Boolean) -> Unit) {
         val venueId = deviceInfoManager.getVenueId() ?: return
         if (_isOpeningTable.value) return
         // Si al responder alguien ya arrancó o limpió una sesión (el mesero entró a otra cuenta —o a la MISMA otra vez— con
@@ -750,45 +751,58 @@ class TablesViewModel @Inject constructor(
         viewModelScope.launch {
             _isOpeningTable.value = true
             _openTableError.value = null
-            tablesRepository.openTable(venueId, table.id, covers).fold(
+            // hz:9a3fa1e1:D4: «Abrir cuenta» no es de un lugar de barra en particular: si otro aparato acaba de ocupar ése, se toma el
+            // siguiente, como en el POS. Antes salía «Ese lugar de barra ya lo ocupa otra cuenta» y había que empezar otra vez.
+            val intentados = mutableSetOf(table.id)
+            var lugar = table
+            var resultado = tablesRepository.openTable(venueId, lugar.id, covers)
+            while (table.isTabSlot && intentados.size < 3 && (resultado.exceptionOrNull() as? BackendHttpException)?.errorCode == TablesRepository.TAB_SLOT_TAKEN) {
+                loadTables(silent = true)?.join()
+                lugar = _uiState.value.tables.lugarLibre(excepto = intentados) ?: break
+                intentados += lugar.id
+                resultado = tablesRepository.openTable(venueId, lugar.id, covers)
+            }
+            resultado.fold(
                 onSuccess = { outcome ->
                     if (!outcome.isProvisional) {
                         // hz:ad478f92:D3: el plano que se ve es de antes de abrirla; si al volver no hay red, que no salga libre. Desde
                         // ya, sin esperar otro plano, y aunque el mesero ya esté en otra cuenta: ésta ya existe (Codex B r1 H3).
                         val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
-                        abiertasConRed = abiertasConRed + (outcome.orderId to Triple(table.id, cuenta, cargasDelPlano))
+                        abiertasConRed = abiertasConRed + (outcome.orderId to Triple(lugar.id, cuenta, cargasDelPlano))
                         pintando.withLock { _uiState.update { it.copy(tables = pintarConTraslados(sinTraslados, null)) } }
                     }
                     if (tableSession.epoch != epocaAlTocar) {
                         _isOpeningTable.value = false
                         return@fold
                     }
+                    val sinBorrador = !pendingCart.tieneSinEnviar(outcome.orderId)
                     if (outcome.isProvisional) {
                         tableSession.open(
-                            tableId = table.id,
+                            tableId = lugar.id,
                             localOrderId = outcome.orderId,
-                            tableNumber = table.number,
-                            areaName = table.areaName,
+                            tableNumber = lugar.number,
+                            areaName = lugar.areaName,
+                            sinBorradorAlEntrar = sinBorrador,
                         )
                     } else {
                         tableSession.start(
                             TableSession.Active(
-                                tableId = table.id,
-                                tableNumber = table.number,
-                                areaName = table.areaName,
+                                tableId = lugar.id,
+                                tableNumber = lugar.number,
+                                areaName = lugar.areaName,
                                 orderId = outcome.orderId,
                                 orderNumber = outcome.orderNumber,
                                 version = outcome.version,
+                                sinBorradorAlEntrar = sinBorrador,
                             ),
                         )
                     }
                     _isOpeningTable.value = false
-                    // Una cuenta nueva nace en la versión 1; cada ronda, abono o cambio la sube.
-                    onReady(outcome.version > 1)
+                    onReady(!outcome.isNewOrder)
                 },
                 onFailure = { e ->
                     if (e is CancellationException) throw e
-                    Timber.w(e, "❌ [Tables] No se pudo abrir la mesa %s", table.id)
+                    Timber.w(e, "❌ [Tables] No se pudo abrir la mesa %s", lugar.id)
                     _isOpeningTable.value = false
                     _openTableError.value = (e as? BackendHttpException)?.message ?: "No se pudo abrir la mesa"
                 },
@@ -830,9 +844,13 @@ class TablesViewModel @Inject constructor(
         } else {
             vigente.openChecks.firstOrNull { it.id == check.id }
         } ?: return
+        val sinBorrador = !pendingCart.tieneSinEnviar(order.id)
         if (order.sinSubir) {
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
-            tableSession.open(tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName)
+            tableSession.open(
+                tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
+                sinBorradorAlEntrar = sinBorrador,
+            )
             onReady()
             return
         }
@@ -846,6 +864,7 @@ class TablesViewModel @Inject constructor(
                 version = order.version,
                 // hz:d9cc7052:D2: lo que falta; «Cobrar mesa» lo pinta mientras relee la cuenta.
                 total = order.porCobrar,
+                sinBorradorAlEntrar = sinBorrador,
             ),
         )
         onReady()

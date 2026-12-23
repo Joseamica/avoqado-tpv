@@ -48,7 +48,9 @@ fun ProductDto.toDomain(catalogAt: String? = null): Product {
         // Inventory tracking (Toast POS pattern - unified field)
         trackInventory = trackInventory,
         inventoryMethod = inventoryMethod,
-        availableQuantity = availableQuantity,  // ✅ Backend calculates for both QUANTITY and RECIPE
+        // hz:9a3fa1e1:D4: la terminal sólo guarda `available` (activo Y con existencia). Un 0 queda escrito sólo en lo activo: así Mesas, sin
+        // internet, ofrece también lo que está en 0 (se vende igual, hz:bddf63f4:D2) y no lo que el dueño apagó (`getAvailableProducts`).
+        availableQuantity = if (active && trackInventory) availableQuantity ?: 0 else availableQuantity?.takeIf { it > 0 },
         // Modifier groups (for product customization)
         modifierGroups = modifierGroups?.map { it.group.toDomain() } ?: emptyList(),
         // Category color for visual distinction (Square/Toast pattern)

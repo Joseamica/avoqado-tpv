@@ -21,7 +21,6 @@ import com.jaac.avoqado_tpv.features.tables.data.api.dto.CancelOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableRequest
-import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenedOrder
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductCatalogDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SplitOrderRequest
@@ -303,11 +302,7 @@ class TablesRepository @Inject constructor(
             Result.failure(e)
         }
 
-        onlineResult.onSuccess { order ->
-            return Result.success(
-                TableOpenOutcome(orderId = order.id, orderNumber = order.orderNumber, version = order.version, isProvisional = false),
-            )
-        }
+        if (onlineResult.isSuccess) return onlineResult
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
@@ -326,15 +321,18 @@ class TablesRepository @Inject constructor(
         }
     }
 
-    private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse>.toOpenedOrderResult(): Result<OpenedOrder> {
-        val order = body()?.data?.order
+    private fun Response<com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse>.toOpenedOrderResult(): Result<TableOpenOutcome> {
+        val data = body()?.data
+        val order = data?.order
         return if (isSuccessful && order != null) {
-            Result.success(order)
+            Result.success(TableOpenOutcome(order.id, order.orderNumber, order.version, isProvisional = false, isNewOrder = data.isNewOrder))
         } else {
+            val cuerpo = errorBody()?.string()
             Result.failure(
                 BackendHttpException(
                     statusCode = code(),
-                    message = parseBackendErrorMessage(errorBody()?.string(), message()),
+                    message = parseBackendErrorMessage(cuerpo, message()),
+                    errorCode = parseBackendErrorCode(cuerpo),
                 ),
             )
         }
@@ -1275,6 +1273,7 @@ class TablesRepository @Inject constructor(
                 val payload = JsonObject().apply {
                     addProperty("orderId", targetOrderId)
                     addProperty("sourceOrderId", sourceOrderId)
+                    addProperty("porCuenta", true)
                 }
                 syncOutbox.enqueue(venueId, SyncIntentTypes.MERGE_ORDERS, payload, id = toque)
                 Timber.i("📤 [Tables] Sin conexión — MERGE_ORDERS encolado (venue=%s, target=%s, source=%s)", venueId, targetOrderId, sourceOrderId)
@@ -1958,6 +1957,8 @@ class TablesRepository @Inject constructor(
         val orderNumber: String?,
         val version: Int,
         val isProvisional: Boolean,
+        /** `false` = la mesa ya tenía cuenta (otro aparato la abrió antes, haya mandado algo o no) y es ésa. */
+        val isNewOrder: Boolean = true,
     )
 
     companion object {
@@ -1972,6 +1973,9 @@ class TablesRepository @Inject constructor(
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
+
+        /** Al abrir una cuenta sin mesa: ese lugar de barra ya lo ocupó otra. */
+        const val TAB_SLOT_TAKEN = "TAB_SLOT_TAKEN"
 
         /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =

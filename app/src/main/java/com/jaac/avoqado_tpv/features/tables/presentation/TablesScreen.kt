@@ -79,6 +79,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
+import com.jaac.avoqado_tpv.features.tables.domain.model.lugarLibre
 import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
 import kotlinx.coroutines.delay
@@ -161,7 +162,14 @@ fun TablesScreen(
     val mesaDeLaHoja = selectedTable?.let { copia ->
         // hz:518a5782:D7 (Codex r1 #1): una lista vacía YA LEÍDA (el DUEÑO quitó la última mesa) también cierra la hoja; sólo
         // mientras carga se conserva la copia.
-        if (uiState.tables.isEmpty() && uiState.isLoading) copia else uiState.tables.firstOrNull { it.id == copia.id }
+        val vigente = uiState.tables.firstOrNull { it.id == copia.id }
+        when {
+            uiState.tables.isEmpty() && uiState.isLoading -> copia
+            // hz:9a3fa1e1:D4: «Abrir cuenta» no es de un lugar en particular: si otro aparato lo ocupó, la ventana sigue con el siguiente
+            // libre. Antes se volvía la cuenta de ese otro cliente, con «Agregar productos».
+            copia.isTabSlot && copia.isAvailable && vigente?.isAvailable != true -> uiState.tables.lugarLibre()
+            else -> vigente
+        }
     }
     LaunchedEffect(selectedTable, mesaDeLaHoja) {
         if (selectedTable != null && mesaDeLaHoja == null) selectedTable = null
@@ -191,11 +199,12 @@ fun TablesScreen(
             isOpening = isOpeningTable,
             openError = openTableError,
             onOpenTable = { covers ->
-                viewModel.openTableAndOrder(table, covers) { yaTeniaAlgo ->
+                val abierta = selectedTable
+                viewModel.openTableAndOrder(table, covers) { yaExistia ->
                     // Si cerró la ventana mientras abría, la mesa queda abierta en el plano y nadie lo mueve de donde está.
-                    if (selectedTable?.id == table.id) {
+                    if (abierta != null && selectedTable == abierta) {
                         selectedTable = null
-                        if (yaTeniaAlgo) onNavigateToTableOrder() else onNavigateToTableMenu()
+                        if (yaExistia) onNavigateToTableOrder() else onNavigateToTableMenu()
                     }
                 }
             },
@@ -566,13 +575,13 @@ private fun TableListRow(table: DiningTable, isMySession: Boolean, espera: Esper
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (isMySession) {
-                        Text(" · Tu mesa", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, softWrap = false)
+                    // Una cuenta sin mesa se llama por su nombre («Juan»): en chico, cuál lugar de barra es.
+                    listOfNotNull(etiquetaDeMesa(table.number).takeIf { it != nombre }, "Tu mesa".takeIf { isMySession }).forEach {
+                        Text(" · $it", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, softWrap = false)
                     }
                 }
                 QuienYCuanto(
-                    // En un lugar de barra con nombre, también cuál es: «Barra 7 · Luis».
-                    quien = listOfNotNull(etiquetaDeMesa(table.number).takeIf { it != nombre }, cuenta?.waiterName).joinToString(" · "),
+                    quien = cuenta?.waiterName,
                     cuanto = listOfNotNull(
                         "${cuentas.size} cuentas".takeIf { cuentas.size > 1 },
                         cuenta?.covers?.takeIf { it > 0 }?.let(::personas),

@@ -76,7 +76,8 @@ fun CompOrderSheet(
                     todaLaCuenta -> "Aplicar cortesía a toda la cuenta"
                     else -> "Aplicar cortesía · ${pesos(sumaDe(seRegalan))}"
                 },
-                onClick = { if (todaLaCuenta) onConfirmWhole(porQue) else onConfirmItems(elegidos, porQue) },
+                // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
+                onClick = { if (todaLaCuenta) onConfirmWhole(porQue) else onConfirmItems(seRegalan.mapTo(mutableSetOf()) { it.id }, porQue) },
                 enabled = seRegalan.isNotEmpty() && porQue.isNotEmpty() && !faltaInternet,
                 loading = isComping,
                 fullWidth = true,

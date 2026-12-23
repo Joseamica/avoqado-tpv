@@ -79,6 +79,9 @@ class ReciboDelEfectivoViewModel @Inject constructor(
     private val _papel = MutableStateFlow(EstadoDelPapel())
     val papel: StateFlow<EstadoDelPapel> = _papel.asStateFlow()
 
+    /** Cuál recibo está en pantalla: con un papel que tarda, «Listo» y otro cobro llegan antes de que acabe de salir. */
+    private var recibo = 0
+
     init {
         viewModelScope.launch {
             val hay = impresora.hayImpresora()
@@ -87,14 +90,19 @@ class ReciboDelEfectivoViewModel @Inject constructor(
     }
 
     /** Otro cobro de la misma cuenta: su recibo no arrastra el «Ticket impreso» del anterior. */
-    fun empezar() = _papel.update { it.copy(conTicket = ajustes.getCurrentSettings().showReceiptScreen, aviso = null, fallo = false) }
+    fun empezar() {
+        recibo++
+        _papel.update { it.copy(conTicket = ajustes.getCurrentSettings().showReceiptScreen, aviso = null, fallo = false) }
+    }
 
     fun imprimir(receipt: CashReceiptSummary) {
         if (_papel.value.imprimiendo) return
+        val deEste = recibo
         _papel.update { it.copy(imprimiendo = true, aviso = null, fallo = false) }
         viewModelScope.launch {
             val resultado = impresora.imprimir(ticketDelEfectivo(receipt))
             _papel.update {
+                if (recibo != deEste) return@update it.copy(imprimiendo = false)
                 it.copy(
                     imprimiendo = false,
                     aviso = resultado.fold({ "Ticket impreso" }, { e -> e.message?.takeIf(String::isNotBlank) ?: "No se pudo imprimir el ticket" }),

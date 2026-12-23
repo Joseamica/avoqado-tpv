@@ -156,8 +156,8 @@ class TableMenuViewModel @Inject constructor(
     }
 
     /**
-     * D86 (Codex r0 #3): sólo lo que se puede vender — `available` (activo y con existencia; el guardado no separa las dos) y de
-     * una categoría activa. Lo inactivo nunca aparece: Mesas no lo deshabilita en la cuadrícula, sólo no lo muestra.
+     * D86 (Codex r0 #3): sólo lo que se puede vender — lo activo, también sin existencia, como con red (hz:9a3fa1e1:D4) — y de una
+     * categoría activa. Lo inactivo nunca aparece: Mesas no lo deshabilita en la cuadrícula, sólo no lo muestra.
      */
     private suspend fun leerCatalogoGuardado(venueId: String): List<ProductoGuardado> = try {
         // Room: las consultas `suspend` ya corren fuera del hilo principal.

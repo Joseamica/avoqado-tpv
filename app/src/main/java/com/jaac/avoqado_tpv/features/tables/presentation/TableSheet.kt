@@ -109,7 +109,7 @@ fun TableSheet(
         },
     ) {
         if (table.isAvailable) {
-            CuantasPersonas(mesaId = table.id, abriendo = isOpening, error = openError, onElegir = onOpenTable)
+            CuantasPersonas(abriendo = isOpening, error = openError, onElegir = onOpenTable)
             return@HojaDeMesas
         }
         // hz:ad478f92:D3: la cuenta que salió sin confirmar: no se abre otra aquí, se llega a la misma en su mesa nueva.
@@ -165,10 +165,10 @@ private fun Pastilla(texto: String, fondo: Color, letra: Color) {
     )
 }
 
-/** Un toque abre la mesa con esas personas. Si se equivocó, se corrige en «Ver cuenta» › «Editar cuenta». */
+/** Un toque abre la mesa con esas personas. Si se equivocó, se corrige en «Ver cuenta» › ⋮ › «Nombre y personas». */
 @Composable
-private fun CuantasPersonas(mesaId: String, abriendo: Boolean, error: String?, onElegir: (Int) -> Unit) {
-    var tocada by rememberSaveable(mesaId) { mutableStateOf<Int?>(null) }
+private fun CuantasPersonas(abriendo: Boolean, error: String?, onElegir: (Int) -> Unit) {
+    var tocada by rememberSaveable { mutableStateOf<Int?>(null) }
 
     Text(text = if (abriendo) "Abriendo…" else "¿Cuántas personas?", style = MaterialTheme.typography.titleMedium)
     Spacer(Modifier.height(Spacing.Space2))
@@ -239,7 +239,7 @@ private fun UnaCuenta(
     Spacer(Modifier.height(Spacing.Space3))
     // Una sola acción fuerte: «Cobrar»; si no se ofrece, la que sigue.
     if (textoDeCobrar != null) {
-        AvoqadoButton(textoDeCobrar, onClick = onCobrar)
+        AvoqadoButton(textoDeCobrar, onClick = onCobrar, fullWidth = true)
         Spacer(Modifier.height(Spacing.Space2))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
@@ -266,7 +266,7 @@ private fun CuentaTrasladada(saliendo: CuentaSaliendo, onVer: () -> Unit) {
     )
     // Ya subió o se rechazó: hasta que llegue el plano no se sabe en cuál de las dos está (Codex B r1 H5).
     if (!saliendo.actualizando) {
-        AvoqadoButton("Ver cuenta en $destino", onClick = onVer, modifier = Modifier.padding(top = Spacing.Space3))
+        AvoqadoButton("Ver cuenta en $destino", onClick = onVer, modifier = Modifier.padding(top = Spacing.Space3), fullWidth = true)
     }
     Spacer(Modifier.height(Spacing.Space4))
 }
@@ -331,10 +331,16 @@ private fun RenglonDeCuenta(cuenta: OpenCheckSummary, espera: EsperaDeMesa?, onC
     }
 }
 
-/** «María González · 4 personas · 2 h 41» en un renglón: si no cabe, lo único que se corta es el nombre. */
+/** «María González» → «María G.»: junto a las personas y el tiempo, el nombre completo salía cortado («María Gonz…»). */
+internal fun nombreCorto(nombre: String): String {
+    val partes = nombre.trim().split(Regex("\\s+"))
+    return partes.first() + partes.getOrNull(1)?.let { " ${it.first()}." }.orEmpty()
+}
+
+/** «María G. · 4 personas · 2 h 41» en un renglón: si no cabe, lo único que se corta es el nombre. */
 @Composable
 internal fun QuienYCuanto(quien: String?, cuanto: List<String>, color: Color) {
-    val nombre = quien?.trim()?.ifBlank { null }
+    val nombre = quien?.trim()?.ifBlank { null }?.let(::nombreCorto)
     Row {
         nombre?.let {
             Text(it, Modifier.weight(1f, fill = false), color, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

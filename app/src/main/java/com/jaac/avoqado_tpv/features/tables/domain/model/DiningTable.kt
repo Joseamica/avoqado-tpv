@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
+import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -150,6 +151,10 @@ data class DiningTable(
 /** Las pestañas que no son un área del DUEÑO, con llave propia: un `areaId` vacío se confundía con «Todas». */
 internal const val SIN_AREA = "sin_area"
 internal const val SIN_MESA = "sin_mesa"
+
+/** El lugar de barra que toma «Abrir cuenta»: el primero libre. */
+internal fun List<DiningTable>.lugarLibre(excepto: Set<String> = emptySet()): DiningTable? =
+    filter { it.isTabSlot && it.isAvailable && it.id !in excepto }.minWithOrNull(compareBy(ordenDeMesas) { it.number })
 
 /**
  * Resumen ligero de una cuenta abierta en la mesa (picker multi-cheque) — espejo

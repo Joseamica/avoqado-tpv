@@ -224,9 +224,13 @@ class TableOrderViewModel @Inject constructor(
         ownership.isLockedForMe(check?.servedBy?.id)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /** hz:9a3fa1e1:D4: «Enviar ronda» del menú ya se tocó y espera su turno ([enviarDesdeElMenu]). */
+    private val _porMandar = MutableStateFlow(false)
+    val porMandar: StateFlow<Boolean> = _porMandar.asStateFlow()
+
     /** hz:403fe421:D6: cuántos productos se perderían al salir de la mesa; con alguno, la pantalla pregunta antes. Los de otro mesero (solo lectura) no los puede tirar. */
-    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _check, readOnly) { lineas, _, _ ->
-        if (esDeOtroMesero()) 0 else lineas.sumOf { it.quantity }
+    val productosSinEnviar: StateFlow<Int> = combine(pendingCart.lines, _check, readOnly, _porMandar) { lineas, _, _, porMandar ->
+        if (esDeOtroMesero() && !porMandar) 0 else lineas.sumOf { it.quantity }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     /** Lo que ya estaba capturado al entrar puede ser de otro mesero. */
@@ -354,6 +358,7 @@ class TableOrderViewModel @Inject constructor(
                         isProvisional = false,
                         localOrderId = null,
                         partes = null,
+                        sinBorradorAlEntrar = false,
                     ),
                 )
                 _cuentaAparte.value = null
@@ -506,7 +511,7 @@ class TableOrderViewModel @Inject constructor(
     private var fueACobrar = false
 
     /** Ver [EnvioDeRondas.cuentaALaVista]. */
-    private val cuentaALaVista: () -> String? = { if (esDeOtroMesero()) null else tableSession.current()?.orderId }
+    private val cuentaALaVista: () -> String? = { if (readOnly.value || esDeOtroMesero()) null else tableSession.current()?.orderId }
 
     /** Otra pantalla la tapó, o se salió. Sólo se quita la suya: al volver a entrar, la nueva pudo registrarse antes. */
     fun alDejarElFrente() {
@@ -835,11 +840,17 @@ class TableOrderViewModel @Inject constructor(
      * camino, y ahí [sendRound] no manda nada ni lo dice: se espera a que pueda y se manda.
      */
     fun enviarDesdeElMenu() {
+        if (_porMandar.value) return
+        _porMandar.value = true
         viewModelScope.launch {
-            combine(esperaSaberDeQuienEs, pendingCart.enCamino, _abriendoCuentaAparte) { deQuienEs, enCamino, cuentaAparte ->
-                !deQuienEs && enCamino.isEmpty() && !cuentaAparte
-            }.first { it }
-            if (pendingCart.lines.value.isNotEmpty()) sendRound()
+            try {
+                combine(esperaSaberDeQuienEs, pendingCart.enCamino, _abriendoCuentaAparte) { deQuienEs, enCamino, cuentaAparte ->
+                    !deQuienEs && enCamino.isEmpty() && !cuentaAparte
+                }.first { it }
+                if (pendingCart.lines.value.isNotEmpty()) sendRound()
+            } finally {
+                _porMandar.value = false
+            }
         }
     }
 
@@ -935,11 +946,15 @@ class TableOrderViewModel @Inject constructor(
     /**
      * Lo capturado en la mesa de otro no se tira. Con mesas por mesero, mientras la cuenta no carga no se sabe de quién es (el plano
      * pudo quedarse atrás): salir no pregunta ni borra, y lo capturado sigue ahí al volver a entrar (Codex r3 #2, r4 #2, r5 #2).
+     * hz:9a3fa1e1:D4: si al entrar no había nada, lo que hay es de quien está aquí: se manda, y al salir se pregunta.
      */
-    private fun esDeOtroMesero(): Boolean = readOnly.value || (
-        _check.value == null && tableSession.current()?.isProvisional == false &&
-            repository.ownership.value.run { enforced && !canManageAll }
-        )
+    private fun esDeOtroMesero(): Boolean {
+        val sesion = tableSession.current()
+        if (sesion?.sinBorradorAlEntrar == true) return false
+        return readOnly.value || (
+            _check.value == null && sesion?.isProvisional == false && repository.ownership.value.run { enforced && !canManageAll }
+            )
+    }
 
     // ══════════════════════════════════════════════════════════════════
     // Fase 1 (2026-08-03) — SPLIT_ORDER · COMP_ORDER · MOVE_ORDER

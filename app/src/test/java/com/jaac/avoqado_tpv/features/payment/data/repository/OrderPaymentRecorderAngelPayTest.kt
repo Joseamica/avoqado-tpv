@@ -170,4 +170,61 @@ class OrderPaymentRecorderAngelPayTest {
 
         assertThat(Gson().toJsonTree(captured.captured).asJsonObject["method"].asString).isEqualTo("DEBIT_CARD")
     }
+
+    // hz:nube0000:na45839e: una tarjeta que se registra tarde desde la cola dice HACE CUÁNTO fue (duración con el reloj de la terminal).
+    private val tarjetaDeCocina = com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails(
+        maskedPan = "411111******1111",
+        cardBrand = com.jaac.avoqado_tpv.features.payment.domain.model.CardBrand.VISA,
+        entryMode = com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode.CHIP,
+        cardNature = com.jaac.avoqado_tpv.features.payment.domain.model.CardNature.CREDIT,
+    )
+
+    private suspend fun enviadoDesdeLaCola(vivo: PaymentContext, tarjeta: CardDetails, guardadaEn: Long): OrderPaymentRequest {
+        val captured = slot<OrderPaymentRequest>()
+        coEvery { apiService.recordOrderPayment(venueId = any(), orderId = any(), request = capture(captured)) } returns successResponse()
+        // La cola reconoce el efectivo por sus marcas (EFECTIVO / CASH-…), no por lo que diga el contexto.
+        val autorizacion = if (tarjeta.isCash) "EFECTIVO" else "067718"
+        val referencia = if (tarjeta.isCash) "CASH-edad" else "000000067718"
+        val fila = QueuedPayment.desdeContexto(vivo, null, tarjeta, autorizacion, referencia, null, createdAt = guardadaEn)
+        recorder.recordPayment(fila.toPaymentContext(), fila.toCardDetails(), autorizacion, referencia).getOrThrow()
+        return captured.captured
+    }
+
+    @Test
+    fun `cobro de cuenta AngelPay con TARJETA desde la cola dice hace cuanto se guardo, sin hora`() = runTest {
+        val hace40min = 40 * 60_000L
+        val enviado = enviadoDesdeLaCola(angelPayOrderContext().copy(merchantAccountId = "cmlah9251000ik628rhkkwhp0").copy(idempotencyKey = "k-edad"), tarjetaDeCocina, System.currentTimeMillis() - hace40min)
+
+        assertThat(enviado.edadDelIntentoMs).isAtLeast(hace40min)
+        assertThat(enviado.edadDelIntentoMs).isLessThan(hace40min + 60_000L)
+        assertThat(enviado.createdAtLocal).isNull()
+    }
+
+    @Test
+    fun `cobro de cuenta AngelPay con reloj atrasado despues de guardar manda 0, nunca negativo`() = runTest {
+        val enviado = enviadoDesdeLaCola(angelPayOrderContext().copy(merchantAccountId = "cmlah9251000ik628rhkkwhp0").copy(idempotencyKey = "k-atras"), tarjetaDeCocina, System.currentTimeMillis() + 10 * 60_000L)
+
+        assertThat(enviado.edadDelIntentoMs).isEqualTo(0L)
+    }
+
+    @Test
+    fun `cobro de cuenta AngelPay en EFECTIVO desde la cola no manda edad y conserva la hora de la venta`() = runTest {
+        val enviado = enviadoDesdeLaCola(angelPayOrderContext().copy(merchantAccountId = "cmlah9251000ik628rhkkwhp0").copy(idempotencyKey = "k-efectivo"), CardDetails.CASH, 1_762_900_000_000L)
+
+        assertThat(enviado.edadDelIntentoMs).isNull()
+        assertThat(enviado.createdAtLocal).isEqualTo(1_762_900_000_000L)
+    }
+
+    @Test
+    fun `cobro de cuenta AngelPay en linea manda el cuerpo de siempre, letra por letra`() = runTest {
+        val captured = slot<OrderPaymentRequest>()
+        coEvery { apiService.recordOrderPayment(venueId = any(), orderId = any(), request = capture(captured)) } returns successResponse()
+
+        // Con createdAtLocal pero SIN venir de la cola: la edad sólo sale de un reenvío.
+        recorder.recordPayment(angelPayOrderContext().copy(merchantAccountId = "cmlah9251000ik628rhkkwhp0").copy(createdAtLocal = 1_762_900_000_000L), tarjetaDeCocina, "067718", "000000067718").getOrThrow()
+
+        assertThat(Gson().toJson(captured.captured)).isEqualTo(
+            """{"venueId":"venue_1","amount":10000,"tip":0,"status":"COMPLETED","method":"CREDIT_CARD","source":"AVOQADO_TPV","splitType":"FULLPAYMENT","staffId":"staff_1","paidProductsId":[],"authorizationNumber":"067718","referenceNumber":"000000067718","maskedPan":"411111******1111","cardBrand":"VISA","entryMode":"CHIP","currency":"MXN","isInternational":false,"merchantAccountId":"cmlah9251000ik628rhkkwhp0"}""",
+        )
+    }
 }

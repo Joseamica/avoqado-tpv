@@ -104,7 +104,6 @@ fun TableSheet(
             }
         },
         detalle = table.datosDeLaVentana(status).ifBlank { null },
-        loQueSeVe = openError,
     ) {
         if (table.isAvailable) {
             var nombre by remember { mutableStateOf("") }

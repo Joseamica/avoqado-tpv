@@ -26,7 +26,7 @@ data class QuarantineItem(
     val resolutionHint: String,
     val message: String?,
     val createdAt: Long,
-    /** De qué mesa y productos era; sólo las rondas la traen. */
+    /** De qué mesa era, con los productos si es una ronda y el importe si es efectivo. */
     val descripcion: String? = null,
 )
 

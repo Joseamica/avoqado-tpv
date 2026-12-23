@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -335,14 +337,40 @@ class MesasEnPantallaTest {
         assertThat(cobrar(pagada.copy(isProcessingCash = true)).textos()).doesNotContain("Volver a Mesas")
     }
 
-    private fun cobrar(state: TableCheckoutState, onVolverAMesas: () -> Unit = {}) = nodos {
-        TableCheckoutScreenContent(
-            session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
-            state = state, chargeableAmount = state.remaining, snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {},
-            onSelectSplitType = {}, onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
-            onTipChanged = {}, onPayCash = {}, onPayCard = {}, onVolverAMesas = onVolverAMesas,
-        )
+    /**
+     * N86, 23-dic, sin internet: «12.5» de propina quedó «1.52». La lista se recorría entre una cifra y otra, el campo se pintaba con el texto
+     * de antes y el cursor se quedaba atrás. Aquí la pantalla recibe lo escrito un cuadro tarde.
+     */
+    @Test
+    fun D4_la_propina_y_el_monto_quedan_como_se_teclean_aunque_la_pantalla_se_atrase() {
+        fun escribir(estado: TableCheckoutState, conLoEscrito: TableCheckoutState.(String) -> TableCheckoutState): String {
+            var state by mutableStateOf(estado)
+            var llega = {}
+            val alEscribir: (String) -> Unit = { texto -> llega = { state = state.conLoEscrito(texto) } }
+            nodos { Cobro(state, alEscribir) }
+            fun elCampo() = laPantallaAhora().first { it.config.getOrNull(SemanticsProperties.EditableText) != null }.config
+            "12.5".forEach { cifra ->
+                elCampo()[SemanticsActions.InsertTextAtCursor].action!!(AnnotatedString(cifra.toString()))
+                esperar()
+                llega()
+            }
+            return elCampo()[SemanticsProperties.EditableText].text
+        }
+        val porCobrar = TableCheckoutState(isLoading = false, check = deTres.copy(total = BigDecimal("100.00")), remaining = BigDecimal("100.00"))
+
+        assertThat(escribir(porCobrar) { copy(tipInput = it) }).isEqualTo("12.5")
+        assertThat(escribir(porCobrar.copy(splitType = CheckoutSplitType.CUSTOMAMOUNT)) { copy(customAmountInput = it) }).isEqualTo("12.5")
     }
+
+    private fun cobrar(state: TableCheckoutState, onVolverAMesas: () -> Unit = {}) = nodos { Cobro(state, onVolverAMesas = onVolverAMesas) }
+
+    @Composable
+    private fun Cobro(state: TableCheckoutState, alEscribir: (String) -> Unit = {}, onVolverAMesas: () -> Unit = {}) = TableCheckoutScreenContent(
+        session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
+        state = state, chargeableAmount = state.remaining, snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {},
+        onSelectSplitType = {}, onCustomAmountChanged = alEscribir, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
+        onTipChanged = alEscribir, onPayCash = {}, onPayCard = {}, onVolverAMesas = onVolverAMesas,
+    )
 
     /** N86, 23-dic, internet lento: ya decía «Descuento quitado» y el renglón viejo todavía dejaba tocar «Quitar». */
     @Test

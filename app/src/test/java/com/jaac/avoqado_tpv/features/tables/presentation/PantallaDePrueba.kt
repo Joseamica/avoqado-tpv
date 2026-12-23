@@ -53,6 +53,12 @@ internal fun cerrarPantallas() {
     esperar()
 }
 
+/** Lo mismo, de la última pantalla. */
+internal fun laPantallaAhora(): List<SemanticsNode> {
+    esperar()
+    return leer(abiertas.last().get().window.decorView)
+}
+
 /** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. */
 internal fun laVentanaAhora(): List<SemanticsNode> {
     esperar()

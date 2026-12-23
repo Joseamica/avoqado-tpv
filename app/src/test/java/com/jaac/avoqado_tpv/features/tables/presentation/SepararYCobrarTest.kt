@@ -153,6 +153,7 @@ class SepararYCobrarTest {
         val cobro = mesa.cobrosEnLaCola().single()
         assertThat(cobro.get("localOrderId")).isNotNull() // el SERVIDOR todavía no le pone folio
         assertThat(cobro.get("expectedBalanceBeforeCents").asLong).isEqualTo(8_910)
+        assertThat(cobro.get("descripcionLocal").asString).isEqualTo("Mesa 4 - 2 · $89.10") // así sale en «Acciones rechazadas»
     }
 
     @Test

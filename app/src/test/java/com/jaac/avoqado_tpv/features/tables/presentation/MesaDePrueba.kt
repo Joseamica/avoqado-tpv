@@ -97,7 +97,7 @@ internal class MesaDePrueba {
         every { it.getFirmaDeAutor() } returns null
         every { it.getStaffId() } returns "staff-1"
     }
-    val outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = legacyShiftBoundaryFixture())
+    val outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = legacyShiftBoundaryFixture(), tableSession = session)
     val repository = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
     val saldos = SaldoDeMesaSinRed(outbox)
     val coordinador = TableSyncCoordinator(outbox, session, pendingCart)

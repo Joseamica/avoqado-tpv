@@ -387,7 +387,7 @@ private fun AvisosDeLaTiendaPreview() {
             )
             BandaDePagadosEnLinea(AvisoDePagados(TextosPorPagar.avisoDePagadosEnLinea(2), llevaAPorPagar = true)) {}
             BandaDePagadosEnLinea(AvisoDePagados(TextosPorPagar.abreTuTurno(1), llevaAPorPagar = false)) {}
-            BandaDeComandaSinSalir(TextosPorPagar.comandasNoSalieron(2)) {}
+            BandaDeComandaSinSalir(TextosPorPagar.comandasNoSalieron(listOf("WDY2C", "W6QYG", "WFEGW", "W7K3P", "W494E", "WAB12", "WCD34"))) {}
         }
     }
 }

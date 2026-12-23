@@ -279,9 +279,25 @@ class RecuadroPorPagarTest {
             avisoDeComandasSinSalir(listOf(ComandaPorImprimir("x", "T-0042"))),
         )
         assertEquals(
-            "3 comandas no salieron en esta terminal: avísale a cocina",
+            "Las comandas de los pedidos T-0042, T-0043 y T-0044 no salieron en esta terminal: avísale a cocina",
             avisoDeComandasSinSalir(listOf(ComandaPorImprimir("x", "T-0042"), ComandaPorImprimir("y", "T-0043"), ComandaPorImprimir("z", "T-0044"))),
         )
+    }
+
+    /** hz:a5bfc2b4:D1: la cajera tiene que saber qué avisarle a cocina, y en «Por entregar» nada las distingue. */
+    @Test fun `D1 la franja dice cuales - hasta seis todas y de mas las primeras cinco`() {
+        val folios = listOf("WDY2C", "W6QYG", "WFEGW", "W7K3P", "W494E", "WYB8X", "WAB12", "WCD34", "WEF56", "WGH78")
+        val esperado = mapOf(
+            1 to "La comanda del pedido WDY2C no salió",
+            2 to "Las comandas de los pedidos WDY2C y W6QYG no salieron",
+            3 to "Las comandas de los pedidos WDY2C, W6QYG y WFEGW no salieron",
+            6 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W7K3P, W494E y WYB8X no salieron",
+            7 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W7K3P, W494E y 2 más no salieron",
+            10 to "Las comandas de los pedidos WDY2C, W6QYG, WFEGW, W7K3P, W494E y 5 más no salieron",
+        )
+        for ((cuantas, texto) in esperado) {
+            assertEquals("$texto en esta terminal: avísale a cocina", avisoDeComandasSinSalir(folios.take(cuantas).map { ComandaPorImprimir(it, it) }))
+        }
     }
 
     // endregion

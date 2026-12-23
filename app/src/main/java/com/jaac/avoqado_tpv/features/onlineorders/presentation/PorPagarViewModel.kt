@@ -266,7 +266,11 @@ object TextosPorPagar {
         if (n > 1) "Registra tu entrada para abrir los $n pedidos pagados" else "Registra tu entrada para abrir el pedido pagado"
     /** Ruling 69 · hz:a5bfc2b4:D1: las comandas que no salieron ([EstadoDeFolios.comandasSinSalir]). */
     fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta terminal: avísale a cocina"
-    fun comandasNoSalieron(n: Int) = "$n comandas no salieron en esta terminal: avísale a cocina"
+    /** Dice cuáles, para avisarle a cocina; con más de seis, las primeras cinco y cuántas más. */
+    fun comandasNoSalieron(folios: List<String>): String {
+        val (nombrados, ultimo) = if (folios.size > 6) folios.take(5) to "${folios.size - 5} más" else folios.dropLast(1) to folios.last()
+        return "Las comandas de los pedidos ${nombrados.joinToString()} y $ultimo no salieron en esta terminal: avísale a cocina"
+    }
     /** Ruling 70: el pedido abierto ya no vino en la lista: se relee antes de volver a ofrecer «Listo» o «Entregado». */
     const val ACTUALIZANDO = "Actualizando…"
 

@@ -2194,7 +2194,7 @@ class VigiaDeFoliosTest {
             vigia.pregunta(-60_000, lista(-60_000, tres))
             vigia.pregunta(150_000, lista(150_000, tres))
             assertThat(avisoDeComandasSinSalir(vigia.estado.value.comandasSinSalir))
-                .isEqualTo("3 comandas no salieron en esta terminal: avísale a cocina")
+                .isEqualTo("Las comandas de los pedidos Wp1, Wp2 y Wp3 no salieron en esta terminal: avísale a cocina")
             vigia.descartarComandasSinSalir(vigia.franja())
             assertThat(vigia.pregunta(180_000, lista(180_000, tres))).isEmpty()
         }

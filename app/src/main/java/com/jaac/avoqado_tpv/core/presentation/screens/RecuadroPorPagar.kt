@@ -131,7 +131,7 @@ fun avisoALaVista(ruta: String?, ventaEnCurso: Boolean, bloqueada: Boolean, mant
 fun avisoDeComandasSinSalir(comandas: List<ComandaPorImprimir>): String? = when (comandas.size) {
     0 -> null
     1 -> TextosPorPagar.comandaNoSalio(comandas.single().folio)
-    else -> TextosPorPagar.comandasNoSalieron(comandas.size)
+    else -> TextosPorPagar.comandasNoSalieron(comandas.map { it.folio })
 }
 
 /** D12 (Codex r1 #2, r3): el almacén cifrado no se pudo leer; no se sabe si hay un cobro con saldo en duda. */

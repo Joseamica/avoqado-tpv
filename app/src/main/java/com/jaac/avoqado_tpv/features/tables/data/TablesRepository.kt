@@ -365,7 +365,9 @@ class TablesRepository @Inject constructor(
         val response = api.getProducts(venueId)
         val data = response.body()?.data
         if (response.isSuccessful && data != null) {
-            Result.success(data.filter { it.active }.map { it.toMenuProduct() })
+            // hz:d5513640:D1: lo de una categoría desactivada en el panel no se ofrece, igual que en el menú guardado
+            // ([CatalogoGuardado.disponibles]). Sin el dato, se vende.
+            Result.success(data.filter { it.active && it.category?.active != false }.map { it.toMenuProduct() })
         } else {
             Result.failure(
                 BackendHttpException(

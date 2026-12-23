@@ -113,6 +113,15 @@ class CheckoutFamiliasTest {
         assertThat(accionAlElegirEnCobro(agotadaConExtras)).isEqualTo(AccionAlElegir.NoDisponible(agotadaConExtras))
     }
 
+    /** hz:d5513640:D1: también lo leído con la cámara, que se resuelve con esta misma regla. */
+    @Test fun `D1 un producto de una categoria desactivada no se agrega y dice por que`() {
+        val apagado = playera("p-m", "M", extras = true).copy(categoryIsActive = false, categoryName = "Temporada pasada")
+
+        assertThat(accionAlElegirEnCobro(apagado)).isEqualTo(AccionAlElegir.NoDisponible(apagado))
+        assertThat(avisoDeCategoriaDesactivada(apagado))
+            .isEqualTo("«${apagado.name}» no está a la venta: su categoría «Temporada pasada» está desactivada.")
+    }
+
     @Test fun `la hoja dice Agotado si no esta disponible y si no cuantas quedan`() {
         val base = playera("p-m", "M")
         // Agotada: se ve marcada (como hoy un agotado se muestra), con la palabra corta y no con «se puede vender igual».

@@ -165,7 +165,7 @@ class MesasEnPantallaTest {
     fun D4_con_una_cuenta_la_ventana_dice_lo_que_se_debe_y_ofrece_cobrar_agregar_y_verla() {
         val conCuenta = ventana(m1, cobrar = "Cobrar $124.00")
 
-        assertThat(conCuenta.textos()).containsAtLeast("Mesa M1", "Barra · 4 personas · Atiende Luis", "Total", "$124.00")
+        assertThat(conCuenta.textos()).containsAtLeast("Mesa M1", "Barra\n4 personas · Atiende Luis", "Total", "$124.00")
         assertThat(conCuenta.queSeTocan().flatMap { listOf(it).textos() }).containsExactly("Cobrar $124.00", "Agregar productos", "Ver cuenta").inOrder()
     }
 

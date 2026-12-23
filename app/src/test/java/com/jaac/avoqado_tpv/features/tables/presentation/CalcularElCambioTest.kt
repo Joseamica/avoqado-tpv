@@ -82,8 +82,8 @@ class CalcularElCambioTest {
             queued = true,
             isSettlingPayment = true,
         )
-        assertThat(lineaDelCambio(recibo)).isNull()
-        assertThat(lineaDelCambio(recibo.copy(recibido = pesos("100")))).isEqualTo("Recibió $100.00 · Cambio $18.50")
-        assertThat(lineaDelCambio(recibo.copy(recibido = pesos("81.50")))).isEqualTo("Recibió $81.50 · Sin cambio")
+        assertThat(recibidoYCambio(recibo)).isNull()
+        assertThat(recibidoYCambio(recibo.copy(recibido = pesos("100")))).isEqualTo("Recibió $100.00" to "Cambio $18.50")
+        assertThat(recibidoYCambio(recibo.copy(recibido = pesos("81.50")))).isEqualTo("Recibió $81.50" to "Sin cambio")
     }
 }

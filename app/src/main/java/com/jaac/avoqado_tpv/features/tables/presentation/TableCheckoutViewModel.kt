@@ -305,8 +305,8 @@ data class TableCheckoutState(
         get() = when {
             sinPermisoDeCobrar != null -> sinPermisoDeCobrar
             mesaDeOtro != null -> mesaDeOtro
-            isProvisional -> "La mesa aún no se sincroniza"
             !isOnline || !letreroConInternet -> "Necesita conexión"
+            isProvisional -> "La mesa aún no se sincroniza"
             pendienteSinSubir != null -> pendienteSinSubir
             cambiosEnCamino > 0 -> CUENTA_SE_ACTUALIZA
             check == null -> if (esperaLaCuenta) "Cargando la cuenta…" else "No se pudo cargar la cuenta"

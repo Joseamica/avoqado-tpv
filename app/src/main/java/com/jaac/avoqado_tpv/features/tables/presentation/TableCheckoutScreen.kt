@@ -1241,10 +1241,10 @@ internal fun efectivoDisponible(state: TableCheckoutState, chargeableAmount: Big
 internal fun laHojaDelCambioSigue(foto: TableCheckoutState, ahora: TableCheckoutState, importe: BigDecimal): Boolean =
     efectivoDisponible(ahora, importe) && foto.remaining.compareTo(ahora.remaining) == 0 && foto.tipAmount.compareTo(ahora.tipAmount) == 0
 
-/** hz:d9cc7052:D2 (3b): lo que el mesero entrega de cambio; `null` = cobró el efectivo exacto (no usó «Calcular el cambio»). */
-internal fun lineaDelCambio(receipt: CashReceiptSummary): String? = receipt.recibido?.let { recibido ->
+/** hz:d9cc7052:D2 (3b): lo que le dieron al mesero y lo que entrega de cambio; `null` = cobró el efectivo exacto (no usó «Calcular el cambio»). */
+internal fun recibidoYCambio(receipt: CashReceiptSummary): Pair<String, String>? = receipt.recibido?.let { recibido ->
     val cambio = recibido - totalEnEfectivo(receipt.amount, receipt.tipAmount)
-    "Recibió ${pesos(recibido)} · " + if (cambio.signum() > 0) "Cambio ${pesos(cambio)}" else "Sin cambio"
+    "Recibió ${pesos(recibido)}" to if (cambio.signum() > 0) "Cambio ${pesos(cambio)}" else "Sin cambio"
 }
 
 /** hz:f0b1dac7:D1: el mismo texto que ANDROID (`CobroDeCuentaScreen.TEXTO_CERRAR_EN_CERO`). */

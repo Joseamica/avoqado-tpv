@@ -139,23 +139,23 @@ fun TableSheet(
 internal fun DiningTable.nombre(): String =
     openChecks.singleOrNull()?.name?.trim()?.ifBlank { null }?.takeIf { isTabSlot } ?: etiquetaDeMesa(number)
 
-/** Debajo del nombre: dónde está, cómo se llama la cuenta, cuántos son y quién la atiende (lo que haya). */
+/** Debajo del nombre: dónde está y cómo se llama la cuenta; en otro renglón, cuántos son y quién la atiende (lo que haya). */
 private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {
     val cuenta = openChecks.singleOrNull()
-    return listOfNotNull(
+    val donde = listOfNotNull(
         etiquetaDeMesa(number).takeIf { isTabSlot },
         areaName?.trim()?.ifBlank { null },
         cuenta?.name?.trim()?.ifBlank { null }?.takeIf { !isTabSlot },
-        cuenta?.covers?.takeIf { it > 0 }?.let { personas(it).enUnRenglon() },
-        cuenta?.waiterName?.trim()?.ifBlank { null }?.let { "Atiende ${nombreCorto(it)}".enUnRenglon() },
         "${openChecks.size} cuentas".takeIf { openChecks.size > 1 },
         ((if (diceRestante) "Restante " else "") + openChecksTotalDisplay).takeIf { openChecks.size > 1 },
         status.label().takeIf { openChecks.isEmpty() && !enTraslado && !isTabSlot },
-    ).joinToString(" · ")
+    )
+    val quienes = listOfNotNull(
+        cuenta?.covers?.takeIf { it > 0 }?.let { personas(it) },
+        cuenta?.waiterName?.trim()?.ifBlank { null }?.let { "Atiende ${nombreCorto(it)}" },
+    )
+    return listOf(donde, quienes).filter { it.isNotEmpty() }.joinToString("\n") { it.joinToString(" · ") }
 }
-
-/** Con espacios que no se parten: si no cabe, baja completo. Antes: «… · Atiende» y abajo, solo, «María G.». */
-private fun String.enUnRenglon() = replace(' ', '\u00A0')
 
 @Composable
 private fun Pastilla(texto: String, fondo: Color, letra: Color) {

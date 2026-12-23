@@ -1596,6 +1596,9 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.cardPaymentEnabled).isFalse()
         assertThat(viewModel.state.value.cardPaymentDisabledReason).isEqualTo("La mesa aún no se sincroniza")
         coVerify(exactly = 0) { repository.getOrder(any(), any()) } // nada que cargar todavía
+        // PAX sin Wi‑Fi, 23-dic (hz:9a3fa1e1:D4): lo que le falta al mesero es internet, no «sincronizar».
+        letrero.updateState(hasInternet = false, hasServer = false)
+        assertThat(viewModel.state.value.cardPaymentDisabledReason).isEqualTo("Necesita conexión")
     }
 
     @Test
@@ -4593,7 +4596,7 @@ class TableCheckoutViewModelTest {
         val recibo = viewModel.state.value.cashReceipt!!
         assertThat(recibo.totalAmount).isEqualTo(BigDecimal("110.00"))
         assertThat(recibo.recibido).isEqualTo(BigDecimal("200"))
-        assertThat(lineaDelCambio(recibo)).isEqualTo("Recibió \$200.00 · Cambio \$90.00")
+        assertThat(recibidoYCambio(recibo)).isEqualTo("Recibió \$200.00" to "Cambio \$90.00")
         viewModel.viewModelScope.cancel()
     }
 

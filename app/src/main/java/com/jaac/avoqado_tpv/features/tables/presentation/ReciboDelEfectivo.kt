@@ -193,6 +193,8 @@ internal fun ReciboDelEfectivo(
 ) {
     AlertDialog(
         onDismissRequest = onListo,
+        // Como las hojas: sobre el gris de fábrica de una ventana, el contorno de «Listo» no se ve.
+        containerColor = MaterialTheme.colorScheme.surface,
         // Aquí se lee el cambio que hay que entregar: un toque afuera no lo borra.
         properties = DialogProperties(dismissOnClickOutside = false),
         icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.avoqadoColors.statusSuccess) },
@@ -213,10 +215,11 @@ internal fun ReciboDelEfectivo(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (receipt.tipAmount.signum() > 0) Renglon("Con ${pesos(receipt.tipAmount)} de propina")
-                lineaDelCambio(receipt)?.let {
+                recibidoYCambio(receipt)?.let { (recibio, cambio) ->
+                    Renglon(recibio)
                     Text(
-                        text = it,
-                        style = MaterialTheme.typography.titleMedium,
+                        text = cambio,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
@@ -225,7 +228,7 @@ internal fun ReciboDelEfectivo(
                 if (falta.signum() > 0) Renglon("Falta cobrar ${pesos(falta)}")
                 val url = receipt.receiptUrl?.takeIf { QrDelRecibo.debeIntentarse(it) }
                 when {
-                    receipt.queued -> Renglon("Sin internet: se guardó en la terminal y se sube solo.")
+                    receipt.queued -> Renglon("Sin conexión: se guardó en la terminal y se sube solo.")
                     url != null && papel.conTicket -> {
                         // Fondo blanco con margen también en el tema oscuro: sin él, la cámara no lee el código.
                         Box(Modifier.background(Color.White, RoundedCornerShape(12.dp)).padding(Spacing.Space3)) {

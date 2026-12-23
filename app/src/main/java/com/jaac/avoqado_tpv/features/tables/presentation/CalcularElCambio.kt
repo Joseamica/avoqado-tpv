@@ -76,7 +76,7 @@ fun CalcularElCambioSheet(
     HojaDeMesas(
         titulo = "¿Con cuánto paga?",
         onDismiss = onDismiss,
-        boton = { AvoqadoButton("Cobrar ${pesos(total)}", onClick = { alcanza?.let(onCobrar) }, enabled = alcanza != null, fullWidth = true) },
+        boton = { AvoqadoButton("Cobrar ${pesos(total)}", onClick = { alcanza?.let(onCobrar) }, enabled = alcanza != null, fullWidth = true, modifier = Modifier.sinToquesDeAntes(alcanza != null)) },
     ) {
         Column(
             modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -94,7 +94,7 @@ fun CalcularElCambioSheet(
             }
             OutlinedTextField(
                 value = texto,
-                onValueChange = { texto = it },
+                onValueChange = { if (!loEscribioElDobleToque(texto, it)) texto = it },
                 label = { Text("Otro monto") },
                 prefix = { Text("$") },
                 singleLine = true,

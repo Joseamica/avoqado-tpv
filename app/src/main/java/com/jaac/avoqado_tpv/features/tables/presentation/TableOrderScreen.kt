@@ -1208,7 +1208,7 @@ private fun TableOrderBottomBar(
                         onClick = onSendRound,
                         enabled = puedeEditar && !isSending,
                         loading = isSending,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).sinToquesDeAntes(puedeEditar && !isSending),
                     )
                 } else {
                     if (puedeEditar && !canCheckout && !cargando) {

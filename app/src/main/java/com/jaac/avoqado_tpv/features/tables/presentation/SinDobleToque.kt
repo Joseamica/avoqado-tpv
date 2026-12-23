@@ -24,6 +24,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -43,6 +44,22 @@ private const val TAPADA = Long.MAX_VALUE
 /** Dónde y cuándo entró el último toque, en la pantalla del aparato: una hoja o el recibo son otra ventana, con sus propias coordenadas. */
 private var ultimoToque = Offset.Unspecified
 private var ultimoToqueMs = 0L
+
+/** Entre un toque impaciente y el siguiente pasa menos que esto; quien ya vio el botón y lo quiere, hace una pausa mayor. */
+internal const val SIN_PAUSA_MS = 1_000L
+
+/** Los toques seguidos en un mismo lugar, hayan entrado o no: dónde van, desde cuándo y cuándo fue el último. Desde 0: ya se rechazó uno. */
+private var rachaDonde = Offset.Unspecified
+private var rachaDesde = 0L
+private var rachaHasta = 0L
+private var seRepite = false
+
+private fun anotaEnLaRacha(aqui: Offset, ahora: Long, cerca: Float) {
+    seRepite = rachaDonde.isSpecified && (aqui - rachaDonde).getDistance() < cerca
+    if (!seRepite || ahora - rachaHasta >= SIN_PAUSA_MS) rachaDesde = ahora
+    rachaDonde = aqui
+    rachaHasta = ahora
+}
 
 /**
  * hz:9a3fa1e1:D4 (N86, 23-dic): el segundo toque de un doble toque caía en lo que acababa de salir debajo del dedo. «Listo» del recibo cobraba en
@@ -88,6 +105,7 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
             val toque = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val coordenadas = lugar.value?.takeIf { it.isAttached } ?: return@awaitEachGesture
             val aqui = coordenadas.localToScreen(toque.position)
+            anotaEnLaRacha(aqui, toque.uptimeMillis, MISMO_LUGAR.toPx())
             val esElDeAntes = ultimoToqueMs < desde.longValue && ultimoToque.isSpecified && (aqui - ultimoToque).getDistance() < MISMO_LUGAR.toPx()
             val (alto, cuando) = destapado.value
             // También lo que la pantalla cree tapado todavía: el teclado deja de tomar toques un instante antes de que Android lo avise.
@@ -105,6 +123,7 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
                 return@awaitEachGesture
             }
             if (ibaAlTeclado) vista.requestApplyInsets() // si el aviso de Android se perdió, el siguiente toque ya entra
+            rachaDesde = 0
             toque.consume()
             do {
                 val sigue = awaitPointerEvent(PointerEventPass.Initial).changes.onEach { it.consume() }
@@ -112,6 +131,53 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
         }
     }
 }
+
+/**
+ * hz:9a3fa1e1:D4 (founder, 23-dic: «B»): lo que además llevan los botones que cobran, mandan la ronda o cancelan la cuenta. Va dentro de una pantalla
+ * con [sinDobleToque], que anota los toques. Con internet lento, picando sin parar sobre «Cargando cuenta…» (16 toques, N86), uno caía en «Efectivo»
+ * pasado su medio segundo. Aquí no entra ninguno de esos: los que ya venían de antes de que el botón saliera, se destapara, se moviera o se prendiera ([prendido])
+ * se rechazan hasta que haya una pausa. El botón lo sabe solo, sin que nadie escriba una clave. Un toque nuevo, o en otro lugar, entra siempre.
+ */
+internal fun Modifier.sinToquesDeAntes(prendido: Boolean): Modifier = composed {
+    val alFrente = LocalWindowInfo.current.isWindowFocused // al cerrarse el recibo, el botón que tapaba acaba de salir
+    val desde = remember { mutableLongStateOf(0L) }
+    DisposableEffect(prendido, alFrente) {
+        desde.longValue = SystemClock.uptimeMillis()
+        onDispose {}
+    }
+    val lugar = remember { mutableStateOf(Offset.Unspecified) }
+    onGloballyPositioned {
+        val aqui = it.localToScreen(Offset.Zero)
+        if (aqui != lugar.value) {
+            lugar.value = aqui
+            desde.longValue = SystemClock.uptimeMillis()
+        }
+    }.pointerInput(Unit) {
+        awaitEachGesture {
+            val toque = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val salio = desde.longValue
+            val deAntes = rachaDesde < salio || (seRepite && toque.uptimeMillis - salio < RECIEN_ABIERTO_MS)
+            if (deAntes) {
+                rachaDesde = 0
+                toque.consume()
+            }
+            do {
+                val sigue = awaitPointerEvent(PointerEventPass.Initial).changes
+                if (deAntes || desde.longValue != salio) sigue.forEach { it.consume() }
+            } while (sigue.any { it.pressed })
+        }
+    }
+}
+
+/**
+ * hz:9a3fa1e1:D4 (N86): dos toques en «Propina» y el segundo caía en el «4» del teclado que acababa de salir: $4 de propina que nadie escribió. El
+ * teclado es otra ventana y ahí no se puede rechazar el toque, pero nadie escribe a propósito tan pronto después de tocar el campo.
+ */
+internal fun loEscribioElDobleToque(antes: String, ahora: String): Boolean =
+    ahora.length > antes.length && SystemClock.uptimeMillis() - ultimoToqueMs < DOBLE_TOQUE_MS
+
+/** Lo que Android da entre los dos toques de un doble toque (300 ms), más lo que dura el segundo. */
+private const val DOBLE_TOQUE_MS = 400L
 
 /**
  * hz:9a3fa1e1:D4: el botón físico de «atrás», una pantalla por toque. Mientras ésta va entrando (0.7 s) no hace nada: el segundo de dos seguidos en

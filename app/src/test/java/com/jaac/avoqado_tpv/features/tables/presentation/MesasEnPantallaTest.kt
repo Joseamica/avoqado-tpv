@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -32,6 +34,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
@@ -786,6 +789,96 @@ class MesasEnPantallaTest {
         assertThat(cobros).isEqualTo(1)
     }
 
+    /** N86, 23-dic: picando sin parar (uno cada medio segundo), el toque que caía pasado el medio segundo cobraba. Con una pausa, cobra (founder: «B»). */
+    @Test
+    fun D4_picar_sin_parar_no_cobra_aunque_pase_el_medio_segundo() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        repeat(16) { i ->
+            if (i == 6) pantalla.value = debe90
+            tocarConElDedo(efectivo)
+            esperarMs(400)
+        }
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** Lo que la pantalla no sabe que cambió (falta en su clave) lo sabe el botón: salió, se movió o se prendió debajo del dedo. */
+    @Test
+    fun D4_el_boton_que_sale_se_mueve_o_se_prende_no_toma_los_toques_que_ya_venian() {
+        listOf("sale", "se mueve", "se prende").forEach { caso ->
+            var cobros = 0
+            val listo = mutableStateOf(false)
+            val vista = nodos {
+                Box(Modifier.sinDobleToque().fillMaxSize()) {
+                    Box(Modifier.size(200.dp).clickable {})
+                    val prendido = listo.value || caso != "se prende"
+                    if (listo.value || caso != "sale") Box(
+                        Modifier.offset(y = if (caso == "se mueve" && !listo.value) 300.dp else 0.dp).size(200.dp)
+                            .sinToquesDeAntes(prendido).clickable(enabled = prendido) { cobros++ },
+                    )
+                }
+            }
+            val dedo = vista.queSeTocan().first().boundsInRoot.center
+            yaTeniaRato()
+            tocarConElDedo(dedo)
+            esperarMs(300)
+            listo.value = true
+            repeat(5) {
+                tocarConElDedo(dedo)
+                esperarMs(400)
+            }
+            assertWithMessage(caso).that(cobros).isEqualTo(0)
+
+            esperar()
+            tocarConElDedo(dedo)
+            assertWithMessage(caso).that(cobros).isEqualTo(1)
+        }
+    }
+
+    /** Quien llega a un botón que ya estaba ahí no espera nada: el primer toque entra, y dos seguidos los resuelve quien cobra. */
+    @Test
+    fun D4_el_primer_toque_en_un_boton_que_ya_estaba_entra() {
+        var cobros = 0
+        val efectivo = nodos { Cobro(debe90, onPayCash = { cobros++ }) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        yaTeniaRato()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
+    /** Los que cobran, mandan la ronda o cancelan la cuenta. Uno nuevo que haga eso va aquí, con su seguro. */
+    @Test
+    fun D4_los_seis_botones_delicados_llevan_su_seguro() {
+        val carpeta = File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation")
+        val conSeguro = carpeta.listFiles()!!.filter { it.name != "SinDobleToque.kt" }
+            .associate { it.name to it.readText().split(".sinToquesDeAntes(").size - 1 }.filterValues { it > 0 }
+        assertThat(conSeguro).containsExactly(
+            "CalcularElCambio.kt", 1, "CancelOrderSheet.kt", 1, "TableMenuScreen.kt", 1, "TableOrderScreen.kt", 1, "TableCheckoutScreen.kt", 2,
+        )
+    }
+
+    /** N86, 23-dic: dos toques en «Propina» y el segundo caía en el «4» del teclado: $4 que nadie escribió. */
+    @Test
+    fun D4_el_segundo_toque_en_propina_no_escribe_una_cifra() {
+        var propina = ""
+        val campo = nodos { Cobro(debe90, alEscribir = { propina = it }) }.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        yaTeniaRato()
+        tocarConElDedo(campo.boundsInRoot.center)
+        fun escribe(texto: String) = campo.config[SemanticsActions.SetText].action!!(AnnotatedString(texto))
+        escribe("4")
+        assertThat(propina).isEmpty()
+
+        esperar()
+        escribe("15")
+        assertThat(propina).isEqualTo("15")
+    }
+
     /** Auditoría r7 #1: el medio segundo se empezaba a contar después de pintar, y el toque que caía en ese mismo cuadro todavía cobraba. */
     @Test
     fun D4_el_toque_que_cae_justo_cuando_llega_la_cuenta_tampoco_cobra() {
@@ -953,6 +1046,13 @@ class MesasEnPantallaTest {
         assertThat(cobros).isEqualTo(1)
 
         esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(2)
+
+        // El que cae pasado el medio segundo, sin pausa desde «Listo», tampoco (founder: «B»).
+        laPantallaQueda(alFrente = false)
+        laPantallaQueda(alFrente = true)
+        esperarMs(550)
         tocarConElDedo(efectivo)
         assertThat(cobros).isEqualTo(2)
     }

@@ -743,7 +743,12 @@ private fun CampoDeDinero(
     var texto by remember(valor) { mutableStateOf(valor) }
     OutlinedTextField(
         value = texto,
-        onValueChange = { texto = it; onCambio(it) },
+        onValueChange = {
+            if (!loEscribioElDobleToque(texto, it)) {
+                texto = it
+                onCambio(it)
+            }
+        },
         enabled = enabled,
         label = { Text(titulo) },
         prefix = { Text("$") },
@@ -1514,12 +1519,13 @@ private fun CheckoutBottomBar(
         ) {
             // hz:f0b1dac7:D1: una cuenta regalada completa (Total $0.00) no tenía con qué cerrarse; se cierra con un efectivo de $0.00.
             if (state.cierraEnCero) {
+                val puedeCerrar = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null
                 AvoqadoButton(
                     text = TEXTO_CERRAR_EN_CERO,
                     onClick = onPayCash,
-                    enabled = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null,
+                    enabled = puedeCerrar,
                     loading = state.isProcessingCash,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).sinToquesDeAntes(puedeCerrar),
                 )
             } else {
                 CheckoutChargeButton(
@@ -1529,7 +1535,7 @@ private fun CheckoutBottomBar(
                     enabled = cashEnabled,
                     loading = state.isProcessingCash,
                     icon = Icons.Default.Payments,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = Modifier.weight(1f).fillMaxHeight().sinToquesDeAntes(cashEnabled),
                 )
                 CheckoutChargeButton(
                     label = "Tarjeta",

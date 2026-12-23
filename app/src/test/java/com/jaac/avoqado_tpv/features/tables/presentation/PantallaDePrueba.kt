@@ -65,6 +65,8 @@ private val abiertas = mutableListOf<ActivityController<out ComponentActivity>>(
 internal fun cerrarPantallas() {
     abiertas.forEach { it.pause().stop().destroy() }
     abiertas.clear()
+    // El reloj de Robolectric empieza de cero en cada prueba: los toques de la anterior no cuentan.
+    listOf("rachaHasta", "ultimoToqueMs").forEach { ReflectionHelpers.setStaticField(Class.forName("com.jaac.avoqado_tpv.features.tables.presentation.SinDobleToqueKt"), it, -SIN_PAUSA_MS) }
     esperar()
 }
 
@@ -102,6 +104,8 @@ internal fun laVentanaAhora(espera: Boolean = true): List<SemanticsNode> {
 private fun acomodarLaVentana() = (vistaDeCompose(ShadowDialog.getLatestDialog().window!!.decorView) as RootForTest).measureAndLayoutForTest()
 
 internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
+
+internal fun esperarMs(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
 
 /**
  * Un toque con el dedo (no la acción que usa TalkBack) en la última pantalla, o en la última ventana, y 90 ms: lo que tarda el segundo de un doble

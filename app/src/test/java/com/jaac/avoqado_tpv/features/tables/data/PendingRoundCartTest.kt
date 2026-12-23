@@ -371,4 +371,39 @@ class PendingRoundCartTest {
         cart.yaSubieron("A", cart.idsPorSincronizar("A"))
         assertThat(cart.recienEnviadas.value).isEmpty()
     }
+
+    /** Auditoría r4 #2: con red lenta la cuenta se relee antes de que conteste el envío, y ya trae la ronda. */
+    @Test
+    fun D4_la_ronda_que_la_cuenta_ya_trae_no_se_ve_otra_vez_ni_en_camino_ni_al_terminar() {
+        cart.ensureOrder("A")
+        cart.addSimple(productId = "café", name = "café", unitPrice = BigDecimal.TEN)
+        val ronda = cart.apartar("A")!!
+        cart.addSimple(productId = "té", name = "té", unitPrice = BigDecimal.TEN)
+
+        cart.yaVienen("A", setOf(ronda.intentId))
+        assertThat(cart.porEnviar.value.map { it.name }).containsExactly("té")
+        // El envío sigue sin contestar: la siguiente ronda espera.
+        assertThat(cart.enCamino.value.map { it.name }).containsExactly("café")
+        assertThat(cart.apartar("A")).isNull()
+
+        cart.terminar(ronda, enLaColaComo = ronda.intentId, yaEntro = true)
+        assertThat(cart.recienEnviadas.value).isEmpty()
+        assertThat(cart.porSincronizar.value).isEmpty()
+        assertThat(cart.porEnviar.value.map { it.name }).containsExactly("té")
+    }
+
+    /** Auditoría r4 #3: el DUEÑO apagó el aguachile y le subió al taco; el menú guardado todavía no lo sabía. */
+    @Test
+    fun D4_con_el_menu_nuevo_lo_que_se_agrego_del_guardado_toma_su_precio_o_sale_de_la_ronda() {
+        cart.ensureOrder("A")
+        cart.addSimple(productId = "agua", name = "Agua", unitPrice = BigDecimal("20.00"))
+        cart.addSimple(productId = "taco", name = "Taco", unitPrice = BigDecimal("30.00"))
+        repeat(2) { cart.addSimple(productId = "aguachile", name = "Aguachile", unitPrice = BigDecimal("180.00")) }
+
+        val salieron = cart.ponerAlDia(setOf("taco", "aguachile"), mapOf("taco" to BigDecimal("35.00")))
+
+        assertThat(salieron).containsExactly("Aguachile")
+        // El agua se capturó antes, con un menú del SERVIDOR: se queda como estaba aunque tampoco venga.
+        assertThat(cart.lines.value.map { it.name to it.unitPrice }).containsExactly("Agua" to BigDecimal("20.00"), "Taco" to BigDecimal("35.00"))
+    }
 }

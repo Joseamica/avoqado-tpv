@@ -80,6 +80,9 @@ class TableMenuViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TableMenuUiState())
     val uiState: StateFlow<TableMenuUiState> = _uiState.asStateFlow()
 
+    /** hz:9a3fa1e1:D4: lo que se agregó viendo el menú guardado; se revisa al llegar el del SERVIDOR ([revisarLoDelGuardado]). */
+    private val delGuardado = mutableSetOf<String>()
+
     init {
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         load()
@@ -108,16 +111,20 @@ class TableMenuViewModel @Inject constructor(
                     // Fuera del `update`: éste puede reintentarse si otro hilo escribe a la vez.
                     val familias = reglasDeMesas.familiasDe(products)
                     val conProductos = products.mapTo(mutableSetOf()) { it.categoryId }
+                    val aviso = revisarLoDelGuardado(products)
                     _uiState.update { current ->
+                        // Una categoría vacía no sirve para pedir, y el menú guardado no la trae: aparecería a media captura.
+                        val categorias = categoriesResult.getOrElse { current.categories }.filter { it.id in conProductos }
                         current.copy(
                             isLoading = false,
                             products = products,
                             familias = familias,
-                            // Una categoría vacía no sirve para pedir, y el menú guardado no la trae: aparecería a media captura.
-                            categories = categoriesResult.getOrElse { current.categories }.filter { it.id in conProductos },
+                            categories = categorias,
+                            // Si la elegida ya no viene, a «Todos»: la cuadrícula se quedaba vacía.
+                            selectedCategoryId = current.selectedCategoryId?.takeIf { id -> categorias.any { it.id == id } },
                             errorMessage = null,
                             esElGuardado = false,
-                            avisoCatalogo = null,
+                            avisoCatalogo = aviso,
                         )
                     }
                     refrescarMenuGuardado(vId)
@@ -198,6 +205,27 @@ class TableMenuViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:9a3fa1e1:D4: con el menú guardado se alcanza a tocar algo que el DUEÑO ya apagó, y a cocina le llegaba sin que nadie lo dijera. Al
+     * llegar el del SERVIDOR eso sale de la ronda y se avisa; lo demás toma su precio de ahora. Sólo lo que se agregó en ese rato: lo de
+     * antes ya salió de un menú del SERVIDOR. Una respuesta vacía no quita nada.
+     */
+    private fun revisarLoDelGuardado(vigentes: List<MenuProduct>): String? {
+        if (vigentes.isEmpty()) return null
+        val salieron = pendingCart.ponerAlDia(delGuardado, vigentes.associate { it.id to it.price })
+        delGuardado.clear()
+        return when (salieron.size) {
+            0 -> null
+            1 -> "${salieron.single()} ya no está disponible: se quitó de la ronda."
+            else -> "Ya no están disponibles y se quitaron de la ronda: ${salieron.joinToString()}."
+        }
+    }
+
+    /** Se tocó con el menú guardado y, al elegir su talla o sus extras, el del SERVIDOR ya no lo trae: no se agregó. */
+    fun avisarQueYaNoEsta(nombre: String) {
+        _uiState.update { it.copy(avisoCatalogo = listOfNotNull(it.avisoCatalogo, "$nombre ya no está disponible.").joinToString(" ")) }
+    }
+
     fun selectCategory(categoryId: String?) {
         _uiState.update { it.copy(selectedCategoryId = categoryId) }
     }
@@ -210,11 +238,13 @@ class TableMenuViewModel @Inject constructor(
 
     /** Tap simple — solo para productos SIN grupos de modificadores. */
     fun addSimple(product: MenuProduct) {
+        if (_uiState.value.esElGuardado) delGuardado += product.id
         pendingCart.addSimple(productId = product.id, name = product.name, unitPrice = product.price)
     }
 
     /** Alta desde el sheet de modificadores. */
     fun addWithModifiers(product: MenuProduct, quantity: Int, selected: List<PendingRoundCart.Modifier>) {
+        if (_uiState.value.esElGuardado) delGuardado += product.id
         pendingCart.addWithModifiers(
             productId = product.id,
             name = product.name,

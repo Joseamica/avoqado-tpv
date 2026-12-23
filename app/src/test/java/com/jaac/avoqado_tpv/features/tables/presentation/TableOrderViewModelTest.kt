@@ -3214,6 +3214,78 @@ class TableOrderViewModelTest {
         assertThat(vm.check.value?.total).isEqualTo(BigDecimal("80.00"))
     }
 
+    /** Auditoría r4 #2: con red lenta la lectura que sale durante el envío ya trae la ronda y llega antes o después que su respuesta. */
+    @Test
+    fun D4_con_red_lenta_la_ronda_no_se_ve_dos_veces_aunque_la_lectura_salga_antes_de_que_conteste_el_envio() = runTest {
+        val envio = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        val lecturas = List(2) { CompletableDeferred<Result<OrderDetail>>() }
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas[0].await() } coAndThen { lecturas[1].await() }
+
+        vm.sendRound()
+        vm.loadCheck() // la dispara la cola, medio segundo después de guardar la ronda
+        val ronda = slot<String>()
+        coVerify { repository.addItems(venueId, "orden-1", any(), any(), capture(ronda), any()) }
+        val conLaRonda = Result.success(
+            OrderDetail(
+                id = "orden-1", version = 2, total = BigDecimal("80.00"),
+                items = listOf(OrderDetailItem(id = "i1", productName = "Café", quantity = 2, externalId = "sync:${ronda.captured}:0")),
+            ),
+        )
+
+        // El envío contesta primero: queda en «Enviada a cocina» hasta que llega ESA lectura, sin esperar otra.
+        envio.complete(Result.success(OrderDetail(id = "orden-1", version = 2)))
+        assertThat(vm.recienEnviadas.value).hasSize(1)
+        lecturas[0].complete(conLaRonda)
+        assertThat(vm.check.value?.items).hasSize(1)
+        assertThat(vm.recienEnviadas.value).isEmpty()
+    }
+
+    @Test
+    fun D4_si_la_cuenta_llega_antes_que_la_respuesta_del_envio_la_ronda_se_ve_solo_en_la_cuenta() = runTest {
+        val envio = servidorQueTarda()
+        val vm = mesaConDosCafes()
+        vm.sendRound()
+        val ronda = slot<String>()
+        coVerify { repository.addItems(venueId, "orden-1", any(), any(), capture(ronda), any()) }
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(
+            OrderDetail(id = "orden-1", version = 2, items = listOf(OrderDetailItem(id = "i1", externalId = "sync:${ronda.captured}:0"))),
+        )
+        assertThat(vm.pendingLines.value).hasSize(1)
+
+        vm.loadCheck()
+        assertThat(vm.pendingLines.value).isEmpty()
+        assertThat(vm.isSending.value).isTrue()
+
+        // Se perdió la respuesta: la cola la va a repetir con la misma llave, pero la cuenta ya la trae.
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } returns
+            rondaSinSubir("orden-1").map { it.copy(id = ronda.captured) }
+        envio.complete(Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = "pending-0")))))
+        assertThat(vm.queuedLines.value).isEmpty()
+        assertThat(vm.recienEnviadas.value).isEmpty()
+        vm.loadCheck()
+        assertThat(vm.rondaSinSubir.value).isFalse()
+    }
+
+    /** Auditoría r4 #4: sin internet la cuenta de otro mesero no carga y se dejaba capturar con «Lo que agregues se guarda y sube solo.» */
+    @Test
+    fun D4_mientras_la_cuenta_no_carga_el_plano_dice_de_quien_es() = runTest {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", meseroId = "luis", mesero = "Luis Paz"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.failure(java.io.IOException("sin red"))
+        val vm = createViewModel()
+
+        assertThat(vm.readOnly.value).isTrue()
+        assertThat(vm.lockOwnerName.value).isEqualTo("Luis Paz")
+
+        // La cuenta ya leída manda: otro aparato me la pasó y el plano todavía no lo sabía.
+        coEvery { repository.getOrder(venueId, "orden-1") } returns
+            Result.success(OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "yo", firstName = "Ana", lastName = "Ruiz")))
+        vm.loadCheck()
+        assertThat(vm.readOnly.value).isFalse()
+        assertThat(vm.lockOwnerName.value).isNull()
+    }
+
     /** La ronda se guarda en la cola antes de mandarla; si la rechazan, la cuenta no puede decir que está guardada y va a subir. */
     @Test
     fun D4_la_ronda_en_camino_no_cuenta_como_mandada_sin_conexion() = runTest {

@@ -920,6 +920,8 @@ class TablesViewModel @Inject constructor(
                 // hz:d9cc7052:D2: lo que falta; «Cobrar mesa» lo pinta mientras relee la cuenta.
                 total = order.porCobrar,
                 sinBorradorAlEntrar = sinBorrador,
+                meseroId = order.waiterId,
+                mesero = order.waiterName,
             ),
         )
         onReady()
@@ -963,12 +965,13 @@ class TablesViewModel @Inject constructor(
     }
 
     /**
-     * ¿El importe de [cuenta] que trae el plano se puede poner en el botón? No con el último plano guardado, sin respuesta del SERVIDOR
-     * ni con algo propio sin subir (Codex r1 #5). Quien cobra es «Cobrar mesa», que relee la cuenta: esto sólo decide el texto.
+     * ¿El importe de [cuenta] que trae el plano se puede poner en el botón? No con el último plano guardado (también mientras llega el
+     * nuevo: `isLoading`), sin respuesta del SERVIDOR ni con algo propio sin subir (Codex r1 #5). Quien cobra es «Cobrar mesa», que relee
+     * la cuenta: esto sólo decide el texto.
      */
     suspend fun importeAlDia(cuenta: OpenCheckSummary): Boolean {
         val venueId = deviceInfoManager.getVenueId() ?: return false
-        if (_uiState.value.isOffline || !servidorContesta.value) return false
+        if (_uiState.value.run { isOffline || isLoading } || !servidorContesta.value) return false
         return try {
             !saldoDeMesaSinRed.tieneAlgoSinSubir(venueId, cuenta.id, cuenta.cuentaAparteDe)
         } catch (e: CancellationException) {

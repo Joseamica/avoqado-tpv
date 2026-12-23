@@ -607,9 +607,12 @@ private fun TableOrderScreenContent(
         check = check,
         ajenaDe = if (readOnly) lockOwnerName ?: OTRO_MESERO else null,
         isProvisional = session.isProvisional,
-        enviando = isSending || recienEnviadas.isNotEmpty(),
+        enviando = isSending,
+        actualizando = recienEnviadas.isNotEmpty(),
     )
     val puedeEditar = !readOnly && !esperaSaberDeQuienEs
+    // La cuenta ya trae la ronda y su envío todavía no contesta: «Cobrar» espera a que termine.
+    val esperaElEnvio = isSending && pendingLines.isEmpty()
 
     Scaffold(
         modifier = modifier,
@@ -649,8 +652,8 @@ private fun TableOrderScreenContent(
                 isSending = isSending,
                 sendTakingLong = sendTakingLong,
                 puedeEditar = puedeEditar,
-                cargando = isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty()) && !session.isProvisional,
-                canCheckout = canCheckout,
+                cargando = esperaElEnvio || isLoadingCheck && isOnline && (check == null || recienEnviadas.isNotEmpty()) && !session.isProvisional,
+                canCheckout = canCheckout && !esperaElEnvio,
                 checkTotal = montoDePagar(
                     isProvisional = session.isProvisional,
                     check = check,
@@ -1008,9 +1011,16 @@ internal data class MotivosDelMenu(
     val cancelar: String?,
 )
 
-internal fun motivosDelMenu(check: OrderDetail?, ajenaDe: String?, isProvisional: Boolean, enviando: Boolean): MotivosDelMenu {
+internal fun motivosDelMenu(
+    check: OrderDetail?,
+    ajenaDe: String?,
+    isProvisional: Boolean,
+    enviando: Boolean,
+    /** La ronda ya entró y la cuenta que se ve todavía no la trae. */
+    actualizando: Boolean = false,
+): MotivosDelMenu {
     val ajena = ajenaDe?.let { "Cuenta de $it" }
-    val ronda = "La ronda se está enviando".takeIf { enviando }
+    val ronda = if (enviando) "La ronda se está enviando" else "La cuenta se está actualizando".takeIf { actualizando }
     val enviados = check?.items.orEmpty()
     // Separar y regalar van contra productos que el SERVIDOR ya conoce.
     val sinEnviados = when {

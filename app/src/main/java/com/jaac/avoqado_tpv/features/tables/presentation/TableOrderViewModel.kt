@@ -29,6 +29,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
+import com.jaac.avoqado_tpv.features.tables.domain.model.rondasQueTrae
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -220,13 +221,18 @@ class TableOrderViewModel @Inject constructor(
      * refuerza la regla en el reducer de replay (`assertOwnership` en
      * `sync.mobile.service.ts`) de todos modos — esto es UX, no el candado real.
      *
-     * `check?.servedBy?.id == null` (mesa recién abierta / sesión provisional
-     * sin cheque cargado todavía) siempre da `false` aquí — [TableOwnership.isLockedForMe]
-     * exige `ownerId != null` — nunca bloquea antes de saber quién es el dueño.
+     * Mientras la cuenta no carga manda lo que dice el plano ([duenoDe]). Sin dueño (mesa recién abierta) siempre da `false` —
+     * [TableOwnership.isLockedForMe] exige `ownerId != null` —: nunca bloquea antes de saber quién es.
      */
     val readOnly: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
-        ownership.isLockedForMe(check?.servedBy?.id)
+        ownership.isLockedForMe(duenoDe(check))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /**
+     * hz:9a3fa1e1:D4: sin internet la cuenta de otro mesero no carga; se dejaba capturar con «Lo que agregues se guarda y sube solo.» y al
+     * volver la red el SERVIDOR la rechazaba.
+     */
+    private fun duenoDe(check: OrderDetail?): String? = if (check == null) tableSession.current()?.meseroId else check.servedBy?.id
 
     /** hz:9a3fa1e1:D4: «Enviar ronda» del menú ya se tocó y espera su turno ([enviarDesdeElMenu]). */
     private val _porMandar = MutableStateFlow(false)
@@ -264,14 +270,14 @@ class TableOrderViewModel @Inject constructor(
      * sigue colgando de [readOnly] y de [blockedByOwnership].
      */
     val readOnlyForPayment: StateFlow<Boolean> = combine(_check, repository.ownership) { check, ownership ->
-        ownership.isLockedForPayment(check?.servedBy?.id)
+        ownership.isLockedForPayment(duenoDe(check))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Nombre del dueño para el aviso de arriba y las razones de ⋮. */
     val lockOwnerName: StateFlow<String?> = combine(_check, repository.ownership) { check, ownership ->
-        if (!ownership.isLockedForMe(check?.servedBy?.id)) return@combine null
-        val served = check?.servedBy ?: return@combine null
-        "${served.firstName} ${served.lastName}".trim().ifBlank { null }
+        if (!ownership.isLockedForMe(duenoDe(check))) return@combine null
+        if (check == null) return@combine tableSession.current()?.mesero
+        check.servedBy?.run { "$firstName $lastName".trim().ifBlank { null } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val venueId: String? get() = deviceInfoManager.getVenueId()
@@ -368,6 +374,7 @@ class TableOrderViewModel @Inject constructor(
                 _cuentaAparte.value = null
                 _efectivoPorConfirmar.value = porConfirmar
                 selloDeLaPintada = sello
+                pendingCart.yaVienen(leida.id, leida.rondasQueTrae)
                 _check.value = leida
                 loadCheck()
             } finally {
@@ -676,6 +683,7 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { detail ->
                     selloDeLaPintada = sello
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
+                    pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
                     _check.value = detail
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
@@ -684,7 +692,7 @@ class TableOrderViewModel @Inject constructor(
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
                     // incluido: «Por sincronizar» se queda y se relee sola.
                     // La que va en camino también está en la cola, por si se cae la red: no es una mandada sin conexión (hz:9a3fa1e1:D4).
-                    _rondaSinSubir.value = hayRondaSinSubir(vId, session) && !pendingCart.vaEnCamino(session.orderId)
+                    _rondaSinSubir.value = hayRondaSinSubir(vId, session, detail) && !pendingCart.vaEnCamino(session.orderId)
                     val pendiente = pendienteAntes ?: pendienteDeLaMesa(vId, session)
                         ?: if (ultimaDeLaCola(vId) != colaAntes) com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA else null
                     habiaPendienteSinSubir = pendiente != null
@@ -783,9 +791,9 @@ class TableOrderViewModel @Inject constructor(
         com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
     }
 
-    private suspend fun hayRondaSinSubir(venueId: String, session: TableSession.Active): Boolean = try {
+    private suspend fun hayRondaSinSubir(venueId: String, session: TableSession.Active, detail: OrderDetail): Boolean = try {
         saldoDeMesaSinRed.rondaSinSubir(
-            venueId, session.orderId, listOfNotNull(session.localOrderId), session.tableId, _check.value?.clientCreatedAt,
+            venueId, session.orderId, listOfNotNull(session.localOrderId), session.tableId, detail.clientCreatedAt, detail.rondasQueTrae,
         )
     } catch (e: CancellationException) {
         throw e

@@ -523,6 +523,8 @@ private fun TableCheckoutScreenContent(
 
             else -> {
                 val lista = rememberLazyListState()
+                // Lo que ya se está cobrando no se cambia: lo que se escribiera en ese rato se borraba al terminar.
+                val sePuedeEscribir = !state.isProcessingCash && !state.isHandingOffToCard
                 // Una vez por elección: la lista vuelve a armar el renglón del monto cada vez que lo saca y lo regresa, y el teclado brincaba
                 // de la propina al monto (auditoría r3 #2).
                 var abrirTeclado by rememberSaveable(state.splitType) { mutableStateOf(true) }
@@ -616,6 +618,7 @@ private fun TableCheckoutScreenContent(
                                 CampoDeDinero(
                                     titulo = "Monto a cobrar",
                                     valor = state.customAmountInput,
+                                    enabled = sePuedeEscribir,
                                     onCambio = onCustomAmountChanged,
                                     // hz:80ad6cb1:D2: más de dos decimales no se cobra; se dice aquí, no en silencio.
                                     malEscrito = !montoConCentavos(state.customAmountInput),
@@ -630,7 +633,7 @@ private fun TableCheckoutScreenContent(
                                     payingFor = state.equalPartsPayingFor,
                                     faltan = state.faltanPartes,
                                     perPart = state.remaining.divide(BigDecimal(state.equalParts), 2, RoundingMode.UP),
-                                    enabled = !state.isProcessingCash && !state.isHandingOffToCard,
+                                    enabled = sePuedeEscribir,
                                     onPartsChanged = onEqualPartsChanged,
                                     onPayingForChanged = onEqualPartsPayingForChanged,
                                 )
@@ -671,6 +674,7 @@ private fun TableCheckoutScreenContent(
                         CampoDeDinero(
                             titulo = "Propina (opcional)",
                             valor = state.tipInput,
+                            enabled = sePuedeEscribir,
                             onCambio = onTipChanged,
                             malEscrito = state.propinaMalEscrita,
                             debajo = when {
@@ -696,6 +700,7 @@ private fun TableCheckoutScreenContent(
 private fun CampoDeDinero(
     titulo: String,
     valor: String,
+    enabled: Boolean,
     onCambio: (String) -> Unit,
     malEscrito: Boolean,
     debajo: String?,
@@ -712,6 +717,7 @@ private fun CampoDeDinero(
     OutlinedTextField(
         value = valor,
         onValueChange = onCambio,
+        enabled = enabled,
         label = { Text(titulo) },
         prefix = { Text("$") },
         singleLine = true,

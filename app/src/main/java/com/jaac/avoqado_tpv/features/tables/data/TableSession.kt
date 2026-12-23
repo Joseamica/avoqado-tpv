@@ -73,6 +73,9 @@ class TableSession @Inject constructor() {
          * porque, del plano directo al menú, «Ver cuenta» nace cuando ya hay productos. `false` = no se sabe.
          */
         val sinBorradorAlEntrar: Boolean = false,
+        /** hz:9a3fa1e1:D4: quién la atiende, según el plano. Sin internet la cuenta no carga y es lo único que dice de quién es. */
+        val meseroId: String? = null,
+        val mesero: String? = null,
     ) {
         val label: String get() = titulo(null)
 

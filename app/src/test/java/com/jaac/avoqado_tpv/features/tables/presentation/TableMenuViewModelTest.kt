@@ -266,6 +266,50 @@ class TableMenuViewModelTest {
         assertThat(despues.categories.map { it.id }).isEqualTo(antes.categories.map { it.id })
     }
 
+    /** Auditoría r4 #3: el DUEÑO apaga el aguachile y la mesera lo alcanza a tocar en el menú guardado. */
+    @Test
+    fun D4_lo_que_se_toco_del_menu_guardado_y_el_del_servidor_ya_no_trae_sale_de_la_ronda_y_se_dice() = runTest {
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"), guardado("Aguachile", "180.00", "cat-2"))
+        val servidor = CompletableDeferred<Result<List<MenuProduct>>>()
+        coEvery { repository.getProducts(venueId) } coAnswers { servidor.await() }
+        coEvery { repository.getCategories(venueId) } returns Result.success(listOf(MenuCategory(id = "cat-1", name = "Bebidas")))
+        val vm = createViewModel()
+        vm.selectCategory("cat-2")
+        vm.addSimple(vm.productoVigente("Agua")!!)
+        vm.addWithModifiers(vm.productoVigente("Aguachile")!!, 2, emptyList())
+
+        servidor.complete(Result.success(listOf(producto("Agua", "cat-1").copy(price = BigDecimal("22.00")))))
+
+        assertThat(pendingCart.lines.value.map { it.name to it.unitPrice }).containsExactly("Agua" to BigDecimal("22.00"))
+        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo("Aguachile ya no está disponible: se quitó de la ronda.")
+        // Su categoría se fue con él: a «Todos», no a una cuadrícula vacía.
+        assertThat(vm.uiState.value.selectedCategoryId).isNull()
+        assertThat(vm.uiState.value.enPantalla()).isNotEmpty()
+
+        vm.avisarQueYaNoEsta("Tostada")
+        assertThat(vm.uiState.value.avisoCatalogo).endsWith("se quitó de la ronda. Tostada ya no está disponible.")
+    }
+
+    @Test
+    fun D4_lo_capturado_con_el_menu_del_servidor_no_sale_de_la_ronda_y_una_respuesta_vacia_no_quita_nada() = runTest {
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Aguachile", "cat-1")))
+        val vm = createViewModel()
+        vm.addSimple(vm.productoVigente("Aguachile")!!)
+        coEvery { repository.getProducts(venueId) } returns Result.success(listOf(producto("Agua", "cat-1")))
+        vm.load()
+        assertThat(pendingCart.lines.value.map { it.name }).containsExactly("Aguachile")
+
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"))
+        val servidor = CompletableDeferred<Result<List<MenuProduct>>>()
+        coEvery { repository.getProducts(venueId) } coAnswers { servidor.await() }
+        val otra = createViewModel()
+        otra.addSimple(otra.productoVigente("Agua")!!)
+        servidor.complete(Result.success(emptyList()))
+        assertThat(pendingCart.lines.value.map { it.name }).containsExactly("Aguachile", "Agua")
+        assertThat(otra.uiState.value.avisoCatalogo).isNull()
+    }
+
     @Test
     fun D4_si_el_servidor_contesta_con_error_se_vende_con_el_guardado_y_se_dice() = runTest {
         coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"))

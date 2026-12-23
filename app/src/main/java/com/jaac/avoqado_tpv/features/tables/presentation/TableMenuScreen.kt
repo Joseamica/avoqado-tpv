@@ -90,6 +90,7 @@ import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
 import com.jaac.avoqado_tpv.features.tables.domain.alCarrito
 import com.jaac.avoqado_tpv.features.tables.domain.alternarExtra
+import com.jaac.avoqado_tpv.features.tables.domain.conElMenuDeAhora
 import com.jaac.avoqado_tpv.features.tables.domain.dejaRepetir
 import com.jaac.avoqado_tpv.features.tables.domain.faltaElegir
 import com.jaac.avoqado_tpv.features.tables.domain.minimoExigido
@@ -227,7 +228,7 @@ fun TableMenuScreen(
                         when (val accion = accionAlElegirEnMesas(viewModel.productoVigente(elegida.id))) {
                             is AccionAlElegir.Agregar -> viewModel.addSimple(accion.variante)
                             is AccionAlElegir.AbrirExtras -> productoConExtras = accion.variante
-                            is AccionAlElegir.NoDisponible, AccionAlElegir.Cerrar -> Unit
+                            is AccionAlElegir.NoDisponible, AccionAlElegir.Cerrar -> viewModel.avisarQueYaNoEsta(elegida.name)
                         }
                     },
                 )
@@ -235,15 +236,24 @@ fun TableMenuScreen(
         }
     }
 
-    productoConExtras?.let { product ->
-        HojaDeExtras(
-            product = product,
-            onDismiss = { productoConExtras = null },
-            onConfirm = { quantity, selected ->
-                viewModel.addWithModifiers(product, quantity, selected)
+    productoConExtras?.let { tocado ->
+        // El menú del SERVIDOR puede llegar con la hoja abierta: se sigue con el producto de AHORA y, si ya no está, se cierra y se dice.
+        val product = uiState.products.firstOrNull { it.id == tocado.id }
+        if (product == null) {
+            LaunchedEffect(tocado.id) {
+                viewModel.avisarQueYaNoEsta(tocado.name)
                 productoConExtras = null
-            },
-        )
+            }
+        } else {
+            HojaDeExtras(
+                product = product,
+                onDismiss = { productoConExtras = null },
+                onConfirm = { quantity, selected ->
+                    viewModel.addWithModifiers(product, quantity, selected)
+                    productoConExtras = null
+                },
+            )
+        }
     }
 }
 
@@ -466,7 +476,8 @@ internal fun HojaDeExtras(
 ) {
     var cantidad by rememberSaveable(product.id) { mutableIntStateOf(1) }
     // hz:5fad4f26:D12: una entrada por VEZ que se elige (la misma regla que «Cobrar» y ANDROID): «Verde ×2» son dos entradas.
-    var elegidos by remember(product.id) { mutableStateOf(emptyList<ExtraElegido>()) }
+    var tocados by remember(product.id) { mutableStateOf(emptyList<ExtraElegido>()) }
+    val elegidos = conElMenuDeAhora(product.modifierGroups, tocados)
     val pendiente = product.modifierGroups.firstOrNull { faltaElegir(it, elegidos) }
     val alPendiente = remember { BringIntoViewRequester() }
     val alcance = rememberCoroutineScope()
@@ -499,7 +510,7 @@ internal fun HojaDeExtras(
             }
             product.modifierGroups.forEach { group ->
                 Column(if (group === pendiente) Modifier.bringIntoViewRequester(alPendiente) else Modifier) {
-                    GrupoDeExtras(group, elegidos, onCambio = { elegidos = it })
+                    GrupoDeExtras(group, elegidos, onCambio = { tocados = it })
                 }
             }
         }

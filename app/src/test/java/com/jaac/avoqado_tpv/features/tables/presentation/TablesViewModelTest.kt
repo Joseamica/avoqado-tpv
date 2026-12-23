@@ -1525,6 +1525,8 @@ class TablesViewModelTest {
         vm.viewExistingCheck(table(id = "m12").copy(openOrders = listOf(conAbono)), conAbono) {}
 
         assertThat(tableSession.current()?.total).isEqualTo(BigDecimal("39.00"))
+        // Sin internet la cuenta no carga: de quién es lo dice el plano (hz:9a3fa1e1:D4).
+        assertThat(tableSession.current()?.meseroId).isEqualTo("mesero-1")
     }
 
     @Test
@@ -2190,10 +2192,13 @@ class TablesViewModelTest {
 
         assertThat(vm.uiState.value.tables.single().number).isEqualTo("7")
         assertThat(vm.uiState.value.isLoading).isTrue() // el encabezado dice «Actualizando…»
+        // Es de la última vez: el botón de la ventana dice «Cobrar», sin prometer un importe viejo (auditoría r4).
+        assertThat(vm.importeAlDia(conAbono)).isFalse()
 
         viaja.complete(Result.success(listOf(table(number = "8"))))
         assertThat(vm.uiState.value.tables.single().number).isEqualTo("8")
         assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.importeAlDia(conAbono)).isTrue()
         assertThat(vm.uiState.value.isOffline).isFalse()
         assertThat(plano!!.mesas.single().number).isEqualTo("8")
     }

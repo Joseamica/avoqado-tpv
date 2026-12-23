@@ -335,6 +335,10 @@ class TableOrderScreenStateTest {
         assertThat(enCamino.juntar).isEqualTo("La ronda se está enviando")
         assertThat(enCamino.cancelar).isEqualTo("La ronda se está enviando")
         assertThat(enCamino.separar).isNull()
+        // Ya entró: decir que se está enviando invita a esperarla o a mandarla otra vez.
+        val yaEntro = motivosDelMenu(orderWithItems(), ajenaDe = null, isProvisional = false, enviando = false, actualizando = true)
+        assertThat(yaEntro.juntar).isEqualTo("La cuenta se está actualizando")
+        assertThat(yaEntro.cancelar).isEqualTo("La cuenta se está actualizando")
     }
 
     @Test

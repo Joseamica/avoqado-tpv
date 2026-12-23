@@ -3,6 +3,8 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import android.app.Application
 import android.database.sqlite.SQLiteException
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonParser
@@ -443,17 +445,8 @@ class SepararYCobrarTest {
     @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
     fun `«Por producto» abre la hoja, se apaga diciendo por qué y no sale con un solo producto`() {
         var separar = 0
-        fun pantalla(state: TableCheckoutState) = nodos {
-            TableCheckoutScreenContent(
-                session = mesa.session.current()!!, state = state, chargeableAmount = state.remaining,
-                snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {}, onSelectSplitType = {},
-                onSeparar = { separar++ }, onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
-                onTipChanged = {}, onPayCash = {}, onPayCard = {},
-            )
-        }
-        val cobrar = leida()
-        mesa.hasta("revisa") { cobrar.state.value.separable != null }
-        val lista = cobrar.state.value
+        fun pantalla(state: TableCheckoutState) = nodos { Cobro(state, onSeparar = { separar++ }) }
+        val lista = listaParaSeparar()
 
         pantalla(lista).queSeTocan().single { it.dice("Por producto") }.tocar()
         assertThat(separar).isEqualTo(1)
@@ -465,6 +458,31 @@ class SepararYCobrarTest {
 
         val conUno = lista.separable!!.run { copy(cuenta = cuenta.copy(renglones = listOf(TACOS))) }
         assertThat(pantalla(lista.copy(separable = conUno)).textos()).doesNotContain("Por producto")
+        cerrarPantallas()
+    }
+
+    /** «Efectivo» sale donde estaba la hoja: el segundo toque de un doble toque caería ahí. */
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `P1 el segundo toque en la hoja de separar no cobra la cuenta nueva que sale debajo`() {
+        var cobros = 0
+        val separada = mutableStateOf(false)
+        val lista = listaParaSeparar()
+        val efectivo = nodos { Cobro(lista) }.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        nodos {
+            if (separada.value) Cobro(lista, onPayCash = { cobros++ })
+            else SplitOrderSheet(HojaDeSeparar(lista.separable!!.cuenta), lista.check!!.items, onDismiss = {}, onConfirm = {})
+        }
+
+        tocarConElDedo(efectivo, enVentana = true)
+        separada.value = true
+        laPantallaQueda(alFrente = true)
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(1)
         cerrarPantallas()
     }
 
@@ -552,6 +570,21 @@ class SepararYCobrarTest {
         m.hasta("lee la cuenta") { cobrar.state.value.check != null }
         return cobrar
     }
+
+    /** Lo que ve «Cobrar» de la «Mesa 4» cuando ya sabe si se puede separar. */
+    private fun listaParaSeparar(): TableCheckoutState {
+        val cobrar = leida()
+        mesa.hasta("revisa") { cobrar.state.value.separable != null }
+        return cobrar.state.value
+    }
+
+    @Composable
+    private fun Cobro(state: TableCheckoutState, onSeparar: () -> Unit = {}, onPayCash: () -> Unit = {}) = TableCheckoutScreenContent(
+        session = mesa.session.current()!!, state = state, chargeableAmount = state.remaining,
+        snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {}, onSelectSplitType = {},
+        onSeparar = onSeparar, onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
+        onTipChanged = {}, onPayCash = onPayCash, onPayCard = {},
+    )
 
     /** El Pozole separado sin internet, con su «Cobrar» abierto. */
     private fun separadaSinInternet(m: MesaDePrueba): TableCheckoutViewModel {

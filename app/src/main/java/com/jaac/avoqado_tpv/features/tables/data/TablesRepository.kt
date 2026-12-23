@@ -868,7 +868,7 @@ class TablesRepository @Inject constructor(
             }
             add("renglones", gson.toJsonTree(cuenta.renglones))
             addProperty("tableId", tableId)
-            addProperty(SyncOutbox.DESCRIPCION_LOCAL, "$mesa · " + seVan.joinToString { "${it.cantidad} × ${it.nombre}" })
+            addProperty(SyncOutbox.DESCRIPCION_LOCAL, "$mesa · " + seVan.joinToString { "${it.cantidad}× ${it.nombre}" })
         }
         try {
             // Una separación de esos mismos productos que sigue en la cola es la que no se pudo confirmar: otra fila los separaría dos veces.

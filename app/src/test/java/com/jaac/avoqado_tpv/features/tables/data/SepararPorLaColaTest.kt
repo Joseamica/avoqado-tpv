@@ -92,7 +92,7 @@ class SepararPorLaColaTest {
         assertThat(guardado.get("restoCents").asLong).isEqualTo(15_840)
         assertThat(guardado.get("sinAjustes").asBoolean).isFalse()
         assertThat(guardado.get("tableId").asString).isEqualTo(MESA)
-        assertThat(guardado.get(SyncOutbox.DESCRIPCION_LOCAL).asString).isEqualTo("Mesa 4 · 1 × Pozole")
+        assertThat(guardado.get(SyncOutbox.DESCRIPCION_LOCAL).asString).isEqualTo("Mesa 4 · 1× Pozole")
         // La foto es de TODA la cuenta, no sólo de lo que se va: de ella salen la hoja y los importes mientras no haya internet.
         assertThat(guardado.get("renglones")).isEqualTo(
             JsonParser.parseString(

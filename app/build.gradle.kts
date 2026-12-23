@@ -887,7 +887,7 @@ val checkNoEmojiInTestNames by tasks.registering {
 
 tasks.withType<Test>().configureEach {
     dependsOn(checkNoEmojiInTestNames)
-    // ChipCerradoEnLaAppTest lee los fuentes de todos los sabores como TEXTO: sin declararlos, un cambio en uno que no se compila aquí
+    // QuienAbreElChipTest lee los fuentes de todos los sabores como TEXTO: sin declararlos, un cambio en uno que no se compila aquí
     // saldría verde del caché.
     inputs.files(fileTree("src") { include("**/*.kt", "**/*.java"); exclude("test/**", "androidTest/**") })
         .withPropertyName("guardaFuentes").withPathSensitivity(PathSensitivity.RELATIVE)

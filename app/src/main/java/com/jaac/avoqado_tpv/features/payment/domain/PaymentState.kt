@@ -500,6 +500,7 @@ sealed class PaymentState {
      * @param canRetry true if user can retry with same context
      * @param showOpenShiftButton true if error is "no shift open" - shows "Abrir caja" button
      * @param showCashFallback true if error should offer "Cobrar en Efectivo" fallback action
+     * @param showRestartButton true if the card reader hung: only restarting the app frees it - shows "Reiniciar" button
      */
     data class Error(
         val message: String,
@@ -508,7 +509,8 @@ sealed class PaymentState {
         val showOpenShiftButton: Boolean = false,  // Show "Abrir caja" button for shift validation errors
         val showCashFallback: Boolean = false,
         /** Saved PAX attempt whose SDK call has ended; never offered during authorization. */
-        val unresolvedAttemptId: String? = null
+        val unresolvedAttemptId: String? = null,
+        val showRestartButton: Boolean = false,
     ) : PaymentState()
     data object Cancelled : PaymentState()
 

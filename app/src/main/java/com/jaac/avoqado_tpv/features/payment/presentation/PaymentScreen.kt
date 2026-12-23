@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import timber.log.Timber
+import com.avoqado.motorlab.AvisoDelLector
 import com.jaac.avoqado_tpv.R
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoCard
@@ -70,6 +71,10 @@ import com.jaac.avoqado_tpv.core.presentation.components.consumirToques
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTextField
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
+import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
+import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
+import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
+import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
@@ -105,6 +110,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Search
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.runningFold
 
 /**
  * PaymentScreen - EMV chip card payment with online authorization via Blumon Momentum
@@ -818,10 +824,21 @@ fun PaymentScreen(
                             elapsedSeconds++
                         }
                     }
-                    PaymentDetectingCard(
+                    val aviso by viewModel.avisoDelLector.collectAsStateWithLifecycle()
+                    val soloAntena by viewModel.soloAntena.collectAsStateWithLifecycle()
+                    // Dura lo que esta espera. No es el «WithLifecycle»: ése olvidaría lo leído si el teclado del NIP detiene la pantalla.
+                    val conElChip by remember(viewModel) { viewModel.avisoDelLector.runningFold(false, ::sigueConElChip) }.collectAsState(false)
+                    // Con el motor propio leyendo el chip, lo mismo que con el SDK. Sin el aviso rojo: el cliente puede estar tecleando su NIP.
+                    // Con `soloAntena` esta venta ya no lee chip, aunque la pantalla no haya alcanzado a ver el aviso de meterla otra vez.
+                    if (conElChip && !soloAntena) PaymentLoadingContent(
+                        message = "Procesando chip...",
+                        onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
+                    ) else PaymentDetectingCard(
                         amount = currentState.amount,
                         desglose = resumenDelCobro?.takeIf { puerta.esDeMesa }?.let { desgloseDelCobro(it.subtotal, it.tipAmount) },
                         isRefund = isRefundMode,
+                        soloAntena = soloAntena,
+                        aviso = aviso,
                         showTimeoutWarning = elapsedSeconds >= 30,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     )
@@ -1094,6 +1111,8 @@ fun PaymentScreen(
                         showCashFallback = currentState.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
                         isRefund = isRefundMode,  // 💸 Show "Error en el Reembolso" for refunds
+                        showRestartButton = currentState.showRestartButton,
+                        onRestart = { reiniciarLaApp(context) },
                         onRetry = {
                             // 🔄 Smart Retry: Restore context if available, otherwise reset
                             val contexto = currentState.context
@@ -1468,6 +1487,8 @@ private fun PaymentDetectingCard(
     amount: String,
     desglose: String? = null,
     isRefund: Boolean = false,
+    soloAntena: Boolean = false,
+    aviso: AvisoDelLector = AvisoDelLector.Nada,
     showTimeoutWarning: Boolean = false,
     onCancel: (() -> Unit)? = null
 ) {
@@ -1531,7 +1552,7 @@ private fun PaymentDetectingCard(
 
             // Instructions (smaller, below amount)
             Text(
-                text = if (isRefund) "Acerca o inserta la tarjeta para reembolso" else "Acerca o inserta la tarjeta",
+                text = textoDeEspera(soloAntena, isRefund, aviso),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center
@@ -2901,6 +2922,8 @@ private fun PaymentErrorContent(
     showOpenShiftButton: Boolean = false,  // 🆕 Show "Abrir caja" instead of "Reintentar"
     showCashFallback: Boolean = false,
     isRefund: Boolean = false,  // 💸 Show "Error en el Reembolso" instead of "Error en el Pago"
+    showRestartButton: Boolean = false,
+    onRestart: () -> Unit = {},
     title: String? = null,  // 🖨️ Errores que NO son del cobro (impresora): no decir «Error en el Pago»
     /** D13 (Codex r11): el aviso de «no se pudo guardar», en el mismo ámbar que el éxito, debajo del mensaje. */
     aviso: String? = null,
@@ -2989,6 +3012,7 @@ private fun PaymentErrorContent(
                     .padding(top = 24.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                BotonReiniciar(visible = showRestartButton, onRestart = onRestart)
                 // ⭐ SHIFT VALIDATION: Show "Abrir caja" button when no shift is open
                 if (showOpenShiftButton) {
                     AvoqadoButton(

@@ -187,7 +187,10 @@ internal data class RelojesDelLector(
     val vigiaDelSondeoExtraMs: Long = 5_000,
     /** Lo más que puede tardar cualquier otra llamada a la PAX, o la consulta de la red. */
     val tramoDelKernelMs: Long = 20_000,
-    /** Lo más que puede tardar `leerChip` desde el ÚLTIMO aviso de NIP. */
+    /**
+     * Lo más que un teclado de NIP puede detener a la PAX: a `leerChip`, desde su ÚLTIMO aviso; y al arranque, que puede encontrarse abierto el
+     * del proceso anterior (es de la PAX y vence solo al minuto).
+     */
     val nipMs: Long = 90_000,
     /** Cuántas veces puede la tarjeta pedir el NIP en una venta; la siguiente la cancela. */
     val avisosDeNip: Int = 3,
@@ -209,7 +212,7 @@ internal sealed interface AvisoDelLector {
     data object Nada : AvisoDelLector
     data class PideNip(val folio: AttemptId, val n: Int) : AvisoDelLector
 
-    /** La sesión de chip, fuera del teclado. */
+    /** La sesión de chip, fuera del teclado. Ya leída, se quita al ver la ranura vacía. */
     data class NoRetiresLaTarjeta(val folio: AttemptId) : AvisoDelLector
 
     /**
@@ -226,7 +229,7 @@ internal sealed interface AvisoDelLector {
 /** Los dos que dicen que la ranura está ocupada: los pone [LectorPax] en un solo lugar y los quita al verla vacía. */
 private fun AvisoDelLector.esDeRanura() = this is AvisoDelLector.RetiraLaTarjeta || this is AvisoDelLector.RetiraLaAnterior
 
-/** Los de la sesión de chip de [folio]: los pone su guion y los quita [LectorPax] al cerrarlo. */
+/** Los de la sesión de chip de [folio]: los pone su guion y los quita [LectorPax], a más tardar al cerrarlo. */
 private fun AvisoDelLector.esDeLaSesionDe(folio: AttemptId) =
     this == AvisoDelLector.NoRetiresLaTarjeta(folio) || this == AvisoDelLector.MeteOtraVez(folio) ||
         (this is AvisoDelLector.PideNip && this.folio == folio)
@@ -542,11 +545,12 @@ internal class LectorPax(
 
     /**
      * Al abrir la app: lo de [arrancar] y una mirada a la ranura, para que la tarjeta que entre antes de la primera venta ya sea de ella. Con
-     * una adentro no avisa: lo dirá esa reserva. No espera ni lanza; con un dueño, o con el lector colgado, no hace nada.
+     * una adentro no avisa: lo dirá esa reserva. No espera ni lanza; con un dueño, o con el lector colgado, no hace nada. Esa mirada tiene el
+     * plazo del arranque: no se sabe cuál de las llamadas es la que detiene un teclado ajeno.
      */
     fun alistar() = hilo.execute {
         val libre = synchronized(candado) { turno == null && !seColgo }
-        if (libre && arrancar(null) && runCatching { consultarLaRanura(null) }.getOrNull() == false) vistaVacia = true
+        if (libre && arrancar(null) && runCatching { consultarLaRanura(null, relojes.nipMs) }.getOrNull() == false) vistaVacia = true
     }
 
     /**
@@ -585,12 +589,12 @@ internal class LectorPax(
     /**
      * El proceso anterior pudo morir con la ranura abierta: [alistar] o la primera reserva con chip la cierra antes de consultarla. `false` =
      * falló: esa venta va sólo por antena y su informe trae la clase del error (a meses no sigue, y no hay informe); la siguiente con chip lo
-     * reintenta.
+     * reintenta. N82: también pudo morir con el teclado del NIP abierto; por eso espera [RelojesDelLector.nipMs] antes de darse por colgado.
      */
     private fun arrancar(t: Turno?): Boolean {
         if (!ranuraCerradaAlArrancar) {
             val t0 = ahoraMs()
-            val arranque = runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.iniciar(); pax.cerrarIcc() } }
+            val arranque = runCatching { nativa(t, relojes.nipMs) { pax.iniciar(); pax.cerrarIcc() } }
             t?.tiempos = t?.tiempos?.copy(arranqueMs = ahoraMs() - t0)
             t?.errorDelArranque = arranque.exceptionOrNull()?.let { "${it.javaClass.simpleName} (arranque)" }
             ranuraCerradaAlArrancar = arranque.isSuccess
@@ -623,8 +627,8 @@ internal class LectorPax(
     }
 
     /** Todas las consultas de la ranura pasan por aquí: la que la ve ocupada, o lanza, reinicia [vaciaUnaVez]. */
-    private fun consultarLaRanura(t: Turno?): Boolean =
-        runCatching { nativa(t, relojes.tramoDelKernelMs) { pax.ranuraOcupada() } }
+    private fun consultarLaRanura(t: Turno?, plazoMs: Long = relojes.tramoDelKernelMs): Boolean =
+        runCatching { nativa(t, plazoMs) { pax.ranuraOcupada() } }
             .also { if (it.getOrDefault(true)) vaciaUnaVez = false }.getOrThrow()
 
     /** `icc.close`, en el hilo del lector. `false` = falló, y queda en [contactoPendiente]. */
@@ -1199,6 +1203,8 @@ internal class LectorPax(
                 ocupada == null || hueco > relojes.ventanaDeContinuidadMs -> RegresoDelChip.SinAcreditar
                 else -> null
             }
+            // Ya la sacaron: no se puede pedir que no la retiren. Con `SinAcreditar` no se sabe, y el aviso se queda.
+            if (falta == RegresoDelChip.Retirada) avisoVigente.compareAndSet(AvisoDelLector.NoRetiresLaTarjeta(t.folio), AvisoDelLector.Nada)
             ultimoPositivo = ahora
             return falta == null
         }

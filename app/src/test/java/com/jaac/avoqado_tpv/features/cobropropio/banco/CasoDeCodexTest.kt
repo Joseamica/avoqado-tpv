@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.LoQueVe
 import com.avoqado.cobropropio.libreta.TextoDeLaCajera
 import com.avoqado.cobropropio.libreta.textoDeLaCajera
+import com.avoqado.cobropropio.motor.LimiteDelFolio
 import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.REVERSO
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
@@ -92,7 +93,7 @@ class CasoDeCodexTest {
         return runBlocking {
             salidaPorLaFilaDelMotor(
                 b.libreta, reloj, true, b.motor.resolucionesTardias, this, {}, b.reloj::ahora,
-                trabajoVivo = { b.motor.trabajaEn(s.id) }, cortar = null,
+                trabajoVivo = { b.motor.trabajaEn(s.id) }, cortar = null, limite = { LimiteDelFolio.DelToque },
             )
         }
     }

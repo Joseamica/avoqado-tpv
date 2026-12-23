@@ -30,6 +30,7 @@ import com.jaac.avoqado_tpv.BuildConfig
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.Size
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import kotlinx.coroutines.delay
 
@@ -157,7 +158,7 @@ fun AvoqadoTopBar(
             // Custom actions
             actions()
         },
-        expandedHeight = 48.dp,
+        expandedHeight = Size.TopBarHeight,
         windowInsets = WindowInsets(0.dp),
         colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,

@@ -131,7 +131,7 @@ class FabricaTest {
         assertTrue(m.cola.campo("servidor") is ReversoDelServidorHttp) // bloque S: el SERVIDOR sólo lo usa la cola
     }
 
-    /** Bloque 2: el chip se abre sólo con el parámetro, en las dos fábricas. */
+    /** Bloque 2: el chip se abre sólo con el parámetro, en las dos fábricas; con él, también en producción. */
     @Test fun `ab0 crearMotorDeCobro sin el parametro deja perfiles igual a MEDIDOS y con el parametro agrega el de chip`() {
         fun paraPruebas(abrir: Boolean?): MotorDeCobro {
             val libreta = Libreta.abrir(context)
@@ -144,6 +144,7 @@ class FabricaTest {
         val casos = listOf<Pair<() -> MotorDeCobro, List<PerfilMedido>>>(
             { crear() } to Perfiles.MEDIDOS,
             { crear(abrirChipMastercard = true) } to conChip,
+            { crear(ambiente = Ambiente.PRODUCCION, abrirChipMastercard = true) } to conChip,
             { paraPruebas(null) } to Perfiles.MEDIDOS,
             { paraPruebas(true) } to conChip,
         )

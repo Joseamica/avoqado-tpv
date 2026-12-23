@@ -13,25 +13,24 @@ import com.avoqado.cobropropio.dominio.RespuestaDelBanco.SinRespuesta
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Bloque 2 · T1: los tipos del chip en el dominio (la evidencia en texto, lo que se le entrega a la tarjeta, la privacidad). */
 class ChipTest {
 
-    private val regresos = listOf(
-        RegresoDelChip.Ok(TipoDeCriptograma.TC), RegresoDelChip.Ok(TipoDeCriptograma.AAC), RegresoDelChip.Codigo(-11),
-        RegresoDelChip.Codigo(0), RegresoDelChip.Codigo(12345), RegresoDelChip.Retirada, RegresoDelChip.SinAcreditar,
-        RegresoDelChip.OmitidoPorPlazo, RegresoDelChip.NoSeLlamo,
+    private val regresos = mapOf(
+        RegresoDelChip.Ok(TipoDeCriptograma.TC) to "OK:TC", RegresoDelChip.Ok(TipoDeCriptograma.AAC) to "OK:AAC",
+        RegresoDelChip.Codigo(-11) to "CODIGO:-11", RegresoDelChip.Codigo(0) to "CODIGO:0", RegresoDelChip.Codigo(12345) to "CODIGO:12345",
+        RegresoDelChip.Retirada to "RETIRADA", RegresoDelChip.SinAcreditar to "SIN_ACREDITAR",
+        RegresoDelChip.OmitidoPorPlazo to "OMITIDO_POR_PLAZO", RegresoDelChip.NoSeLlamo to "NO_SE_LLAMO",
     )
 
-    @Test fun `p8a el texto de la evidencia va y vuelve para cada combinacion`() {
-        for (entrega in EntregaAlChip.entries) for (regreso in regresos) {
-            val e = EvidenciaDelChip(entrega, regreso)
-            val texto = e.aTexto()
+    @Test fun `p8a cada combinacion de la evidencia da su texto exacto y tiene la FORMA`() {
+        for (entrega in EntregaAlChip.entries) for ((regreso, dice) in regresos) {
+            val texto = EvidenciaDelChip(entrega, regreso).aTexto()
+            assertEquals("${entrega.name}|$dice", texto)
             assertTrue(texto, EvidenciaDelChip.FORMA.matches(texto))
-            assertEquals(texto, e, EvidenciaDelChip.deTexto(texto))
         }
         assertEquals("SIN_RESPUESTA|CODIGO:-11", EvidenciaDelChip(SIN_RESPUESTA, RegresoDelChip.Codigo(-11)).aTexto())
         assertEquals("COMPLETA|RETIRADA", EvidenciaDelChip(COMPLETA, RegresoDelChip.Retirada).aTexto())
@@ -42,11 +41,11 @@ class ChipTest {
         )
     }
 
-    @Test fun `p8b deTexto rechaza lo que no tiene forma`() {
+    @Test fun `p8b la FORMA rechaza lo que no es una evidencia`() {
         for (malo in listOf(
             "", "COMPLETA", "COMPLETA|OK:ARQC", "X|RETIRADA", "COMPLETA|0A1B2C3D4E5F6A7B", "0A1B2C3D4E5F6A7B",
             "COMPLETA|CODIGO:123456", "COMPLETA|CODIGO:", "completa|RETIRADA", "COMPLETA|RETIRADA|", " COMPLETA|RETIRADA",
-        )) assertNull(malo, EvidenciaDelChip.deTexto(malo))
+        )) assertFalse(malo, EvidenciaDelChip.FORMA.matches(malo))
     }
 
     @Test fun `p10a entrega de una aprobada completa, sin arpc y con dato invalido`() {

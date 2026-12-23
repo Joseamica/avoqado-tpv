@@ -77,23 +77,6 @@ public data class EvidenciaDelChip(val entrega: EntregaAlChip, val regreso: Regr
             "^(COMPLETA|SIN_ARPC|DATO_INVALIDO|CARGA_RECHAZADA|SIN_RESPUESTA)\\|" +
                 "(OK:(TC|AAC)|CODIGO:-?[0-9]{1,5}|RETIRADA|SIN_ACREDITAR|OMITIDO_POR_PLAZO|NO_SE_LLAMO)$",
         )
-
-        /** `null` si el texto no tiene la [FORMA]. */
-        public fun deTexto(texto: String): EvidenciaDelChip? {
-            val m = FORMA.matchEntire(texto) ?: return null
-            val regreso = m.groupValues[2]
-            return EvidenciaDelChip(
-                EntregaAlChip.valueOf(m.groupValues[1]),
-                when {
-                    regreso.startsWith("OK:") -> RegresoDelChip.Ok(TipoDeCriptograma.valueOf(m.groupValues[3]))
-                    regreso.startsWith("CODIGO:") -> RegresoDelChip.Codigo(regreso.removePrefix("CODIGO:").toInt())
-                    regreso == "RETIRADA" -> RegresoDelChip.Retirada
-                    regreso == "SIN_ACREDITAR" -> RegresoDelChip.SinAcreditar
-                    regreso == "OMITIDO_POR_PLAZO" -> RegresoDelChip.OmitidoPorPlazo
-                    else -> RegresoDelChip.NoSeLlamo
-                },
-            )
-        }
     }
 }
 

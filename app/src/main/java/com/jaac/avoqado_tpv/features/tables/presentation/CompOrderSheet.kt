@@ -4,21 +4,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 /**
@@ -51,6 +55,8 @@ fun CompOrderSheet(
     val porQue = if (motivo == OTRO_MOTIVO) otroMotivo.trim() else motivo.orEmpty()
     val seRegalan = if (todaLaCuenta) seCobran else seCobran.filter { it.id in elegidos }
     val faltaInternet = !todaLaCuenta && !isOnline
+    val lista = rememberLazyListState()
+    val alcance = rememberCoroutineScope()
 
     HojaDeMesas(
         titulo = "Cortesía",
@@ -63,19 +69,28 @@ fun CompOrderSheet(
         modifier = modifier,
         ocupada = isComping,
         boton = {
-            AvoqadoButton(
-                text = when {
-                    seRegalan.isEmpty() -> "Elige qué productos"
-                    porQue.isEmpty() -> "Elige el motivo"
-                    todaLaCuenta -> "Aplicar cortesía a toda la cuenta"
-                    else -> "Aplicar cortesía · ${pesos(sumaDe(seRegalan))}"
-                },
-                // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
-                onClick = { if (todaLaCuenta) onConfirmWhole(porQue) else onConfirmItems(seRegalan.mapTo(mutableSetOf()) { it.id }, porQue) },
-                enabled = seRegalan.isNotEmpty() && porQue.isNotEmpty() && !faltaInternet,
-                loading = isComping,
-                fullWidth = true,
-            )
+            if (seRegalan.isNotEmpty() && motivo == null && !faltaInternet && lista.canScrollForward) {
+                // Con muchos productos los motivos quedan abajo, fuera de la vista: el botón que lo pide lleva ahí, como en los extras de un producto.
+                AvoqadoSecondaryButton(
+                    text = "Elige el motivo",
+                    onClick = { alcance.launch { lista.animateScrollToItem(lista.layoutInfo.totalItemsCount - 1) } },
+                    fullWidth = true,
+                )
+            } else {
+                AvoqadoButton(
+                    text = when {
+                        seRegalan.isEmpty() -> "Elige qué productos"
+                        porQue.isEmpty() -> if (motivo == null) "Elige el motivo" else "Escribe el motivo"
+                        todaLaCuenta -> "Aplicar cortesía a toda la cuenta"
+                        else -> "Aplicar cortesía · ${pesos(sumaDe(seRegalan))}"
+                    },
+                    // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
+                    onClick = { if (todaLaCuenta) onConfirmWhole(porQue) else onConfirmItems(seRegalan.mapTo(mutableSetOf()) { it.id }, porQue) },
+                    enabled = seRegalan.isNotEmpty() && porQue.isNotEmpty() && !faltaInternet,
+                    loading = isComping,
+                    fullWidth = true,
+                )
+            }
         },
     ) {
         if (seCobran.size > 1) {
@@ -85,13 +100,13 @@ fun CompOrderSheet(
                 }
             }
         }
-        ListaQueSeDesliza {
+        ListaQueSeDesliza(lista) {
             if (faltaInternet) {
                 item {
                     Text(
                         text = "Sin internet sólo se puede regalar toda la cuenta.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

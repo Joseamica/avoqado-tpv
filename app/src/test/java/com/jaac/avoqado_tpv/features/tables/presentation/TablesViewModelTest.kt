@@ -1531,6 +1531,20 @@ class TablesViewModelTest {
         assertThat(tableSession.current()?.nombre).isEqualTo("Cumpleaños de Ana")
     }
 
+    /** hz:9a3fa1e1:D4: con dos cuentas sin nombre en la mesa, el encabezado dice cuál se abrió, como la ventana. */
+    @Test
+    fun D4_con_varias_cuentas_el_encabezado_dice_cual_es() {
+        val vm = createViewModel()
+        val sinNombre = conAbono.copy(name = null)
+        val mesa = table(id = "m12").copy(openOrders = listOf(sinNombre, sinNombre.copy(id = "orden-13", orderNumber = "ORD-13")))
+
+        vm.viewExistingCheck(mesa, sinNombre) {}
+        assertThat(tableSession.current()?.titulo(null)).endsWith(" · ${sinNombre.etiqueta}")
+
+        vm.viewExistingCheck(mesa.copy(openOrders = listOf(sinNombre)), sinNombre) {}
+        assertThat(tableSession.current()?.cuenta).isNull()
+    }
+
     @Test
     fun D2_se_ofrece_cobrar_si_falta_dinero_y_no_si_ya_no_debe_nada() {
         val vm = createViewModel()

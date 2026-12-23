@@ -3153,6 +3153,24 @@ class TableOrderViewModelTest {
         assertThat(vm.pendingLines.value).isEmpty()
     }
 
+    /** N86, 23-dic: la caja acababa de cobrar la mesa, y el SERVIDOR dijo que no en 30 ms, antes de que la cuenta terminara de entrar. */
+    @Test
+    fun D4_la_ronda_del_menu_que_rechazan_vuelve_a_por_enviar_en_espanol_y_ya_no_se_manda_otra_vez() = runTest {
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 400, message = "Cannot add items to a paid order"))
+        val vm = mesaConDosCafes()
+        vm.alDejarElFrente() // el menú encima
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1", paymentStatus = "PAID"))
+
+        vm.enviarDesdeElMenu()
+
+        assertThat(vm.pendingLines.value.single().quantity).isEqualTo(2)
+        assertThat(vm.error.value).isEqualTo("Esta cuenta ya está cobrada.")
+        assertThat(vm.check.value?.paymentStatus).isEqualTo("PAID")
+        vm.sendRound()
+        coVerify(exactly = 1) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+    }
+
     /** Mesas por mesero, una ronda capturada en el menú y el SERVIDOR que no contesta de quién es la mesa. */
     private fun rondaDelMenuConElServidorMudo(sinBorradorAlEntrar: Boolean): TableOrderViewModel {
         ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")

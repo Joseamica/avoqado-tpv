@@ -29,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -176,7 +175,7 @@ internal fun CashReceiptDialog(
     receipt: CashReceiptSummary,
     falta: BigDecimal,
     onDismiss: () -> Unit,
-    viewModel: ReciboDelEfectivoViewModel = hiltViewModel(),
+    viewModel: ReciboDelEfectivoViewModel,
 ) {
     val papel by viewModel.papel.collectAsStateWithLifecycle()
     LaunchedEffect(receipt) { viewModel.empezar() }

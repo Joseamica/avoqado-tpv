@@ -108,6 +108,8 @@ data class OrderDetail(
     val tarjeta: TarjetaDeLaCuenta? = null,
     /** La hora exacta, al milisegundo, en que un aparato abrió esta cuenta sin red (ISO). Con ella se reconoce aunque la muevan de mesa. */
     val clientCreatedAt: String? = null,
+    /** La cuenta con la que se juntó ésta: quedó cancelada y sus productos se cobran allá. */
+    val mergedIntoOrderId: String? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */

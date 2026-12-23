@@ -1480,13 +1480,11 @@ private fun CheckoutBottomBar(
         ) {
             // hz:f0b1dac7:D1: una cuenta regalada completa (Total $0.00) no tenía con qué cerrarse; se cierra con un efectivo de $0.00.
             if (state.cierraEnCero) {
-                CheckoutChargeButton(
-                    label = TEXTO_CERRAR_EN_CERO,
-                    amountText = null,
+                AvoqadoButton(
+                    text = TEXTO_CERRAR_EN_CERO,
                     onClick = onPayCash,
                     enabled = !cobroEnCurso && efectivoBloqueadoPor == null && state.cierreEnCeroEsperaPor == null,
                     loading = state.isProcessingCash,
-                    icon = Icons.Default.Payments,
                     modifier = Modifier.weight(1f),
                 )
             } else {

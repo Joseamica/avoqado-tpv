@@ -373,7 +373,6 @@ class MesasEnPantallaTest {
         assertThat(motivos).containsExactly(null, "El artículo ya no está disponible", null, null, "Se fueron").inOrder()
     }
 
-    /** Auditoría r1 #4: con «atrás», Material escondía la hoja que estaba guardando y su ventana transparente seguía tapando la pantalla. */
     @Test
     fun D4_la_hoja_del_cambio_marca_el_billete_y_cobra_con_lo_que_dieron() {
         var recibido: BigDecimal? = null
@@ -389,6 +388,7 @@ class MesasEnPantallaTest {
         assertThat(recibido).isEqualToIgnoringScale(BigDecimal("200"))
     }
 
+    /** Auditoría r1 #4: con «atrás», Material escondía la hoja que estaba guardando y su ventana transparente seguía tapando la pantalla. */
     @Test
     fun D4_con_atras_la_hoja_no_se_esconde_mientras_guarda() {
         val guardando = mutableStateOf(true)

@@ -50,9 +50,10 @@ class MesasEnPantallaTest {
         onMesa: (DiningTable) -> Unit = {},
         sinConexion: Boolean = false,
         avisa: Boolean = false,
+        cargando: Boolean = false,
     ) = nodos {
         TablesScreenContent(
-            uiState = TablesUiState(isLoading = false, tables = mesas, selectedAreaId = area, isOffline = sinConexion),
+            uiState = TablesUiState(isLoading = cargando, tables = mesas, selectedAreaId = area, isOffline = sinConexion),
             avisaDelPlano = avisa,
             viewMode = modo,
             onNavigateBack = {},
@@ -127,6 +128,14 @@ class MesasEnPantallaTest {
 
         val conAviso = pantalla(TableViewMode.CANVAS, sinConexion = true, avisa = true).textos()
         assertThat(conAviso).containsAtLeast("Mostrando el último plano guardado", "Reintentar", "2 libres · 1 ocupada")
+    }
+
+    @Test
+    fun D4_mientras_llega_el_plano_se_ven_las_mesas_guardadas_y_el_encabezado_lo_dice() {
+        val textos = pantalla(TableViewMode.CANVAS, cargando = true).textos()
+
+        assertThat(textos).containsAtLeast("Actualizando…", "M1")
+        assertThat(textos).doesNotContain("Cargando plano de mesas…")
     }
 
     private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =

@@ -269,7 +269,11 @@ internal fun TablesScreenContent(
                 AvoqadoTopBar(
                     title = "Mesas",
                     // Sin conexión lo que se ve es de antes: se dice aquí, sin otra franja.
-                    subtitle = if (uiState.isOffline && !avisaDelPlano) "Último plano guardado" else tablesSubtitle(uiState.tables),
+                    subtitle = when {
+                        uiState.isLoading && uiState.tables.isNotEmpty() -> "Actualizando…"
+                        uiState.isOffline && !avisaDelPlano -> "Último plano guardado"
+                        else -> tablesSubtitle(uiState.tables)
+                    },
                     onNavigationClick = onNavigateBack,
                     actions = {
                         // Oculto con count=0 (QuarantineBadgeButton se auto-esconde) — nunca

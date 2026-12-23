@@ -12,6 +12,7 @@ import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.Latido
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.PlanoGuardado
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
@@ -30,6 +31,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -77,6 +79,13 @@ class TablesViewModelTest {
     private val secureStorage = mockk<SecureStorage> {
         every { putString(any(), any()) } answers { guardado[firstArg()] = secondArg() }
         every { getString(any(), any()) } answers { guardado[firstArg()] ?: secondArg() }
+        every { getStaffId() } returns "mesero-1"
+    }
+    /** El último plano que quedó en la terminal ([PlanoGuardado]). */
+    private var plano: PlanoGuardado.Plano? = null
+    private val planoGuardado = mockk<PlanoGuardado> {
+        coEvery { guardar(any()) } answers { plano = firstArg() }
+        coEvery { leer(any()) } answers { plano?.takeIf { it.venueId == firstArg<String>() } }
     }
     private val cambiosDeLaCola = MutableSharedFlow<Unit>()
     private val ownership = MutableStateFlow(TablesRepository.TableOwnership())
@@ -99,6 +108,7 @@ class TablesViewModelTest {
         every { connectionStateManager.connectionState } returns red
         ownership.value = TablesRepository.TableOwnership()
         every { repository.ownership } returns ownership
+        every { repository.propiedadSinServidor(any(), any()) } returns Unit
         coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
         every { saldoDeMesaSinRed.cambiosDeLaCola(any(), any()) } returns cambiosDeLaCola
         coEvery { saldoDeMesaSinRed.cuentasSinSubir(any(), any()) } returns emptyList()
@@ -134,6 +144,7 @@ class TablesViewModelTest {
         pendingCart = pendingCart,
         saldoDeMesaSinRed = saldoDeMesaSinRed,
         secureStorage = secureStorage,
+        planoGuardado = planoGuardado,
     )
 
     private fun table(
@@ -2135,6 +2146,55 @@ class TablesViewModelTest {
 
         assertThat(vm.uiState.value.tables[0].isAvailable).isFalse()
         assertThat(vm.uiState.value.tables[0].primaryCheck!!.id).isEqualTo("orden-1")
+    }
+
+    /** N86, 23-dic: con el SERVIDOR sin contestar, el MESERO salía al Inicio y al volver a Mesas no había ninguna mesa. */
+    @Test
+    fun D4_volver_a_mesas_sin_internet_ensena_el_ultimo_plano_con_lo_de_esta_terminal() = runTest {
+        val abierta = OpenCheckSummary(id = "orden-7", total = BigDecimal("50.00"))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns
+            Result.success(listOf(table(), table(id = "t2", number = "2").copy(status = "OCCUPIED", openOrders = listOf(abierta))))
+        coEvery { repository.openTable(venueId, "t1", 2) } returns
+            Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-1", orderNumber = "ORD-1", version = 1, isProvisional = false))
+        createViewModel().apply {
+            initialize(ScreenProfile.CompactPortrait)
+            openTableAndOrder(uiState.value.tables[0], covers = 2) {}
+        }
+
+        // Se cae la red, sale de Mesas y vuelve a entrar.
+        coEvery { repository.getTables(venueId) } returns Result.failure(IOException("sin red"))
+        coEvery { saldoDeMesaSinRed.cuentasPorSincronizar(venueId) } returns setOf("orden-7")
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        val estado = vm.uiState.value
+        assertThat(estado.errorMessage).isNull()
+        assertThat(estado.isOffline).isTrue()
+        assertThat(estado.isLoading).isFalse()
+        // La que esta terminal abrió después de leer el plano no sale libre, y la que tiene algo sin subir lo dice.
+        assertThat(estado.tables.map { it.primaryCheck?.id }).containsExactly("orden-1", "orden-7").inOrder()
+        assertThat(estado.tables[1].openChecksTotalDisplay).isEqualTo("Sin subir")
+        verify { repository.propiedadSinServidor(false, "mesero-1") }
+    }
+
+    @Test
+    fun D4_entrar_a_mesas_ensena_el_plano_guardado_mientras_llega_el_del_servidor() = runTest {
+        plano = PlanoGuardado.Plano(venueId, listOf(table(number = "7")), emptyList(), mesasPorMesero = false)
+        val viaja = CompletableDeferred<Result<List<DiningTable>>>()
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } coAnswers { viaja.await() }
+        val vm = createViewModel()
+        vm.initialize(ScreenProfile.CompactPortrait)
+
+        assertThat(vm.uiState.value.tables.single().number).isEqualTo("7")
+        assertThat(vm.uiState.value.isLoading).isTrue() // el encabezado dice «Actualizando…»
+
+        viaja.complete(Result.success(listOf(table(number = "8"))))
+        assertThat(vm.uiState.value.tables.single().number).isEqualTo("8")
+        assertThat(vm.uiState.value.isLoading).isFalse()
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        assertThat(plano!!.mesas.single().number).isEqualTo("8")
     }
 
     /** N86, 23-dic: con una ronda guardada sin subir, la mesa decía «$0.00» y parecía que se perdió. */

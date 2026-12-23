@@ -51,6 +51,26 @@ class TablesRepositoryReadsTest {
 
     private val venueId = "venue-1"
 
+    /** hz:9a3fa1e1:D4: con el plano guardado manda quien usa la terminal ahora, con su última lista de permisos. */
+    @Test
+    fun D4_sin_servidor_la_mesa_es_de_quien_usa_la_terminal_ahora() {
+        every { permissions.ultimaListaGuardada() } returns setOf("tables:pay-any")
+
+        repo.propiedadSinServidor(mesasPorMesero = true, staffId = "mesero-2")
+
+        val propiedad = repo.ownership.value
+        assertThat(propiedad.isLockedForMe("mesero-1")).isTrue()
+        assertThat(propiedad.isLockedForMe("mesero-2")).isFalse()
+        assertThat(propiedad.isLockedForPayment("mesero-1")).isFalse()
+
+        // Lo ya dicho de esta persona se queda; al entrar un gerente, se calcula otra vez.
+        every { permissions.ultimaListaGuardada() } returns setOf("tables:manage-all")
+        repo.propiedadSinServidor(mesasPorMesero = false, staffId = "mesero-2")
+        assertThat(repo.ownership.value).isEqualTo(propiedad)
+        repo.propiedadSinServidor(mesasPorMesero = true, staffId = "gerente")
+        assertThat(repo.ownership.value.isLockedForMe("mesero-1")).isFalse()
+    }
+
     // region — getTables
 
     @Test

@@ -159,6 +159,21 @@ class TablesRepository @Inject constructor(
     private val _ownership = MutableStateFlow(TableOwnership())
     val ownership: StateFlow<TableOwnership> = _ownership.asStateFlow()
 
+    /**
+     * hz:9a3fa1e1:D4: con el plano guardado ([PlanoGuardado]) y sin SERVIDOR, la misma regla para quien usa la terminal AHORA, no para quien
+     * lo guardó. Lo que el SERVIDOR ya dijo de esta persona en este arranque se queda.
+     */
+    fun propiedadSinServidor(mesasPorMesero: Boolean, staffId: String?) {
+        if (staffId != null && _ownership.value.staffId == staffId) return
+        val permisos = permissionsRepository.ultimaListaGuardada().orEmpty()
+        _ownership.value = TableOwnership(
+            enforced = mesasPorMesero,
+            canManageAll = PERMISSION_MANAGE_ALL in permisos,
+            staffId = staffId,
+            canPayAny = PERMISSION_PAY_ANY in permisos,
+        )
+    }
+
     private val turnosDelPlano = AtomicLong()
     private val _tiempoEnMesa = MutableStateFlow(TiempoEnMesa())
 
@@ -1955,6 +1970,9 @@ class TablesRepository @Inject constructor(
          * en una constante y no suelto en la línea de la llamada.
          */
         const val PERMISSION_PAY_ANY = "tables:pay-any"
+
+        /** Con el que el SERVIDOR calcula `viewer.canManageAllTables`. */
+        const val PERMISSION_MANAGE_ALL = "tables:manage-all"
 
         internal const val JUNTAR_SIN_CONFIRMAR = "No pudimos confirmar si las cuentas se juntaron. Revisa la cuenta"
         internal const val JUNTAR_FALTA_SUBIR = "No se juntaron: falta subir lo de estas cuentas. Intenta otra vez en un momento"

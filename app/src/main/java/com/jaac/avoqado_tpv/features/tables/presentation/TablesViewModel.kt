@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.PlanoGuardado
 import com.jaac.avoqado_tpv.features.tables.data.conCuentasSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.conLoQueFaltaSubir
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
@@ -209,15 +210,9 @@ data class TablesUiState(
  * estado normal, no error"): si el refresco falla pero YA había un plano
  * cargado, se sigue mostrando ese plano ([TablesUiState.isOffline] = true,
  * `errorMessage` = null) — nunca se tapa una pantalla que funcionaba con un
- * error. Solo un arranque en frío sin nada cacheado (ni siquiera en memoria)
- * produce [TablesUiState.errorMessage].
- *
- * Este caché es EN MEMORIA (el `StateFlow` sobrevive rotación porque el
- * ViewModel sobrevive rotación) — no hay una tabla Room de mesas/plano en
- * este módulo todavía (Task 3 solo construyó el outbox). Decisión de scope
- * de esta tarea: agregar una tabla Room de solo-lectura para el plano es
- * trabajo de una tarea futura si el arranque-en-frío-sin-red-nunca resulta
- * insuficiente en campo.
+ * error. Solo una terminal que nunca ha visto el plano de este negocio
+ * produce [TablesUiState.errorMessage]: el último queda guardado
+ * ([PlanoGuardado]) y se ve al entrar mientras llega el del SERVIDOR.
  */
 @HiltViewModel
 class TablesViewModel @Inject constructor(
@@ -232,6 +227,7 @@ class TablesViewModel @Inject constructor(
     private val pendingCart: PendingRoundCart,
     private val saldoDeMesaSinRed: SaldoDeMesaSinRed,
     private val secureStorage: SecureStorage,
+    private val planoGuardado: PlanoGuardado,
 ) : ViewModel() {
 
     private val _viewMode = MutableStateFlow(TableViewMode.LIST)
@@ -307,6 +303,14 @@ class TablesViewModel @Inject constructor(
         decidirElAvisoDelPlano()
         deviceInfoManager.getVenueId()?.let { venueId ->
             abrirComoSeDejo(venueId)
+            viewModelScope.launch {
+                _uiState.map { it.tables to it.floorElements }.distinctUntilChanged().collect { (mesas, decoracion) ->
+                    // Sin los traslados ni lo que falta por subir: eso sale de la cola cada vez que se pinta.
+                    if (mesas.isNotEmpty() || planoPintado > 0L) {
+                        planoGuardado.guardar(PlanoGuardado.Plano(venueId, sinTraslados, decoracion, tablesRepository.ownership.value.enforced))
+                    }
+                }
+            }
             viewModelScope.launch {
                 saldoDeMesaSinRed.cambiosDeLaCola(venueId).collect {
                     // Un rechazo que se guarda con el plano ya en pantalla también prende «Acciones rechazadas» (hz:403fe421:D6).
@@ -396,6 +400,21 @@ class TablesViewModel @Inject constructor(
             sinTraslados.conCuentasSinSubir(cuentas, confirmadas), trasladosSinSubir(venueId), cuentasPorSincronizar(venueId),
         )
         _uiState.update { it.copy(tables = tables) }
+    }
+
+    /**
+     * hz:9a3fa1e1:D4: el último plano de esta terminal mientras contesta el SERVIDOR. Entrar a Mesas no espera «Cargando…», y sin internet hay
+     * mesas que atender aunque se haya salido al Inicio o se haya cerrado la app.
+     */
+    private suspend fun mostrarElGuardado(venueId: String) {
+        val guardado = planoGuardado.leer(venueId) ?: return
+        pintando.withLock {
+            if (planoPintado > 0L) return // el del SERVIDOR llegó mientras se leía
+            tablesRepository.propiedadSinServidor(guardado.mesasPorMesero, secureStorage.getStaffId())
+            sinTraslados = guardado.mesas
+            _uiState.update { it.copy(floorElements = guardado.decoracion) }
+        }
+        pintarCuentasSinSubir(venueId)
     }
 
     /** hz:ad478f92:D3: ver [SaldoDeMesaSinRed.trasladosSinSubir]. `null` = la cola no se pudo leer. */
@@ -579,6 +598,7 @@ class TablesViewModel @Inject constructor(
             if (!silent) {
                 _uiState.update { it.copy(isLoading = !conRuedita, isRefreshing = conRuedita) }
             }
+            if (_uiState.value.tables.isEmpty()) mostrarElGuardado(venueId)
 
             // Best-effort: drena el outbox antes de refrescar para que el GET
             // que sigue ya vea las mutaciones hechas sin red. replay() nunca

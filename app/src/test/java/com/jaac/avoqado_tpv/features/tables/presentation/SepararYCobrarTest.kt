@@ -459,10 +459,12 @@ class SepararYCobrarTest {
         mesa.separar(cobrar, POZOLE)
         val nueva = mesa.entrarAVerCuenta()
         mesa.hasta("dice cuánto debe la nueva") { nueva.debe() == "89.10" }
+        mesa.pasan(10) // primero pinta lo de la cola y luego vuelve a leer: tampoco entonces
         assertThat(nueva.totalPorCambiar.value).isFalse()
         mesa.tocarEnElPlano(ORIGINAL)
         val original = mesa.entrarAVerCuenta()
         mesa.hasta("dice cuánto debe la original") { original.debe() == "158.40" }
+        mesa.pasan(10)
         assertThat(original.totalPorCambiar.value).isFalse()
 
         val otra = otraMesa()

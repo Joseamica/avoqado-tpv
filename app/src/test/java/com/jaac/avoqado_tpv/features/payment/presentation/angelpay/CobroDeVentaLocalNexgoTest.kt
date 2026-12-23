@@ -30,6 +30,8 @@ import com.jaac.avoqado_tpv.features.payment.data.api.VentaGuardadaApi
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.FalloDeImpresora
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.avisoDeImpresion
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder
 import com.jaac.avoqado_tpv.features.payment.data.repository.PaymentQueueRepositoryImpl
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
@@ -448,6 +450,57 @@ class CobroDeVentaLocalNexgoTest {
     @Test fun `error tardio de impresora no aparece en otra venta`() = runTest {
         Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
         comprobarImpresionTardia(Result.failure(IOException("sin papel")))
+    }
+
+    // hz:16b4e757:D6: en la N86 sin papel, «Imprimir» no decía nada: el fallo sólo iba al registro.
+    private val sinPapel = "No salió el ticket. Revisa que la impresora tenga papel y que la tapa esté bien cerrada."
+
+    @Test fun `D6 cobro registrado sin papel dice la causa en cada toque y conserva el cobro`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        coEvery { sdk.printTicket(any()) } answers { Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")) }
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        val exito = vm.state.value as AngelPayPaymentState.Success
+        repeat(2) {
+            vm.printReceipt(exito.receipt)
+            esperar("No avisó que falta papel") { vm.sendReceiptMessage.value != null }
+            assertThat(vm.sendReceiptMessage.value).isEqualTo(sinPapel)
+            assertThat(vm.state.value).isEqualTo(exito)
+            vm.clearSendReceiptMessage()
+        }
+    }
+
+    @Test fun `D6 venta guardada sin red y sin papel dice la misma causa`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        coEvery { sdk.printTicket(any()) } answers { Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")) }
+        cobrar()
+        vm.printReceipt(null)
+        esperar("No avisó que falta papel") { vm.sendReceiptMessage.value != null }
+        assertThat(vm.sendReceiptMessage.value).isEqualTo(sinPapel)
+    }
+
+    @Test fun `D6 el fallo del ticket anterior no avisa sobre el cobro siguiente`() = runTest {
+        Assume.assumeFalse(BuildConfig.ENABLE_PAX_SDK)
+        val entro = CompletableDeferred<Unit>()
+        val seguir = CompletableDeferred<Result<Unit>>()
+        coEvery { sdk.printTicket(any()) } coAnswers { entro.complete(Unit); seguir.await() }
+        vm.initPayment("100.00", skipReview = true); vm.startCashPayment(); fin()
+        val raiz = checkNotNull(vm.viewModelScope.coroutineContext[Job])
+        val previos = raiz.children.toSet()
+        vm.printReceipt((vm.state.value as AngelPayPaymentState.Success).receipt)
+        esperar("No llegó a imprimir") { entro.isCompleted }
+        val impresion = raiz.children.single { it !in previos }
+        vm.resetPayment(); iniciar(otraVenta())
+        seguir.complete(Result.failure(FalloDeImpresora(-1005, "La impresora no tiene papel (-1005)")))
+        esperar("La impresión no terminó") { impresion.isCompleted }
+        assertThat(vm.sendReceiptMessage.value).isNull()
+    }
+
+    @Test fun `D6 cada fallo de la impresora tiene su texto y ninguno enseña el codigo`() {
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1005, "x"))).isEqualTo(sinPapel)
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1004, "x"))).isEqualTo("La impresora está ocupada. Espera a que termine.")
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1008, "x"))).isEqualTo("La impresora está muy caliente: espera un momento.")
+        assertThat(avisoDeImpresion(FalloDeImpresora(-1999, "x (-1999)"))).isEqualTo("No se pudo imprimir. Intenta de nuevo.")
+        assertThat(avisoDeImpresion(IOException("timeout"))).isEqualTo("No se pudo imprimir. Intenta de nuevo.")
     }
 
     private suspend fun comprobarImpresionTardia(resultado: Result<Unit>) {

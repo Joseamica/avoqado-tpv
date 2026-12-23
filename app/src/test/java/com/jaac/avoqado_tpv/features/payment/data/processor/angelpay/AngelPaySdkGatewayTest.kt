@@ -478,6 +478,7 @@ class AngelPayPublicPrinterTest {
             val result = pending.await()
             assertTrue(result.isFailure)
             assertTrue(result.exceptionOrNull()!!.message!!.contains(code.toString()))
+            assertEquals(code, (result.exceptionOrNull() as FalloDeImpresora).codigo) // D6: con él se elige el aviso de la cajera
         }
     }
 
@@ -512,6 +513,7 @@ class AngelPayPublicPrinterTest {
         val remote = gateway.printTicket(ticket("remote"))
         assertTrue(remote.isFailure)
         assertEquals(listOf("local"), text)
+        assertEquals(-1004, (remote.exceptionOrNull() as FalloDeImpresora).codigo)
         callbacks.removeAt(0).onPrintResult(0)
         assertTrue(local.await().isSuccess)
         val next = async { gateway.printTicket(ticket("remote")) }

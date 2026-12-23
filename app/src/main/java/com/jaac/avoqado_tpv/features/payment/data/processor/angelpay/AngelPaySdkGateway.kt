@@ -7,6 +7,7 @@ import com.angelpay.angelpaysdk.models.MerchantOption
 import com.angelpay.angelpaysdk.models.MerchantSummary
 import com.angelpay.angelpaysdk.models.PaymentRequest
 import com.angelpay.angelpaysdk.models.SessionInfo
+import com.jaac.avoqado_tpv.core.printer.textoDeLaImpresora
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -59,7 +60,7 @@ class AngelPaySdkGateway() {
         withContext(receiptPrintDispatcher) {
             val owner = Any()
             if (!receiptPrintMutex.tryLock(owner)) {
-                return@withContext Result.failure(IllegalStateException("La impresora está ocupada"))
+                return@withContext Result.failure(FalloDeImpresora(com.nexgo.oaf.apiv3.SdkResult.Printer_Busy, "La impresora está ocupada"))
             }
             var callbackOwnsPrinter = false
             try {
@@ -135,10 +136,12 @@ class AngelPaySdkGateway() {
         }
 
     private fun checkPrinterResult(code: Int) {
-        check(code == com.nexgo.oaf.apiv3.SdkResult.Success) {
+        if (code == com.nexgo.oaf.apiv3.SdkResult.Success) return
+        throw FalloDeImpresora(
+            code,
             if (code == com.nexgo.oaf.apiv3.SdkResult.Printer_PaperLack) "La impresora no tiene papel ($code)"
-            else "No se pudo imprimir en la TPV ($code)"
-        }
+            else "No se pudo imprimir en la TPV ($code)",
+        )
     }
 
     /** Public model emitted by our existing builder; no SDK internals or financial calculation. */
@@ -561,3 +564,14 @@ class AngelPayNetworkError(cause: Throwable? = null) :
 
 /** D661 · Ruling 107: [AngelPaySdkGateway.printTicket] no arrancó porque, justo antes de `startPrint`, ya no tocaba. Nada salió. */
 class ImpresionNoEmpezada : Exception("La impresión no se empezó: ya no tocaba al arrancar")
+
+/** La impresora de la Nexgo contestó [codigo] (`SdkResult.Printer_*`). El mensaje es para el registro; a la cajera, [avisoDeImpresion]. */
+internal class FalloDeImpresora(val codigo: Int, message: String) : IllegalStateException(message)
+
+/** hz:16b4e757:D6: lo que lee la CAJERA cuando «Imprimir» falla en la Nexgo, con las palabras de la PAX. */
+internal fun avisoDeImpresion(error: Throwable): String = when ((error as? FalloDeImpresora)?.codigo) {
+    com.nexgo.oaf.apiv3.SdkResult.Printer_PaperLack -> "No salió el ticket. ${textoDeLaImpresora(2)}"
+    com.nexgo.oaf.apiv3.SdkResult.Printer_Busy -> "La impresora está ocupada. Espera a que termine."
+    com.nexgo.oaf.apiv3.SdkResult.Printer_TooHot -> textoDeLaImpresora(8)!!
+    else -> "No se pudo imprimir. Intenta de nuevo."
+}

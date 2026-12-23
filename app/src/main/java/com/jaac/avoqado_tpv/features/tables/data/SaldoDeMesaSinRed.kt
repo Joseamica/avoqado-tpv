@@ -412,7 +412,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         val idReal = idsReales(venueId, filas)
         val enCola = filas.mapNotNull { fila ->
             parsear(fila.payloadJson)?.asJsonObject?.let { it.texto("orderId") ?: idReal[it.texto("localOrderId")] }
-        }
+        }.filter { separacionesPorSubir(it, filas).isEmpty() } // hz:14c40593:D5: ésa ya sale con lo que le quedó (ver [cuentasSinSubir])
         return (enCola + colaDePagos?.cuentasConCobroSinSubir(venueId).orEmpty()).toSet()
     }
 

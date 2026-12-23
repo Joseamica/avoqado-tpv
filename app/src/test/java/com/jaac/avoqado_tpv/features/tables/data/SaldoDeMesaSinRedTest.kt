@@ -303,6 +303,26 @@ class SaldoDeMesaSinRedTest {
             .containsExactly("ronda", "efectivo", "descuento", "abierta-sin-red", "tarjeta")
     }
 
+    @Test
+    fun hz14c40593_D5_la_cuenta_que_se_separo_sin_red_no_dice_sin_subir_porque_el_plano_ya_dice_lo_que_le_quedo() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        val pagos = mockk<PendingPaymentDao>()
+        coEvery { outbox.porSubir("v") } returns listOf(
+            fila(SyncIntentTypes.SPLIT_ORDER, """{"orderId":"orden-4","newLocalOrderId":"K1"}"""),
+            fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"K1"}"""),
+            fila(SyncIntentTypes.PAY_CASH, """{"orderId":"orden-4"}"""),
+        )
+        coEvery { outbox.aperturasConfirmadasQueMencionan("v", "K1") } returns emptyList()
+        coEvery { pagos.cuentasConCobroSinSubir("v") } returns emptyList()
+        val saldo = SaldoDeMesaSinRed(outbox, pagos)
+
+        assertThat(saldo.cuentasPorSincronizar("v")).isEmpty()
+
+        // La tarjeta que falta registrar no está en ese resto: ahí sí lo dice.
+        coEvery { pagos.cuentasConCobroSinSubir("v") } returns listOf("orden-4")
+        assertThat(saldo.cuentasPorSincronizar("v")).containsExactly("orden-4")
+    }
+
     /** hz:d9cc7052:D2 (Codex código r3 #3): quien ya consultó la cola antes de escucharla necesita también la primera foto. */
     @Test
     fun los_cambios_de_la_cola_traen_la_primera_foto_solo_si_se_pide() = runTest {

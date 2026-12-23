@@ -553,14 +553,16 @@ internal fun TableCheckoutScreenContent(
                     verticalArrangement = Arrangement.spacedBy(Spacing.Space3),
                 ) {
                     item(key = "summary") {
+                        // D92: con un cobro en curso, «Quitar» espera (el cobro ya salió con el importe de antes). Y mientras la cuenta se vuelve
+                        // a leer, también: tras «Descuento quitado», el renglón viejo seguía ofreciendo «Quitar» (hz:9a3fa1e1:D4).
+                        val ocupada = state.isProcessingCash || state.isHandingOffToCard || state.lecturasALaVista > 0
                         CheckSummaryCard(
                             check = check,
                             remaining = state.remaining,
                             sinCuenta = state.avisoSinRed ?: state.efectivoBloqueadoPor ?: SIN_CUENTA_SIN_RED,
-                            // D92: con un cobro en curso, «Quitar» espera (el cobro ya salió con el importe de antes).
-                            isRemovingDiscount = isRemovingDiscount || state.isProcessingCash || state.isHandingOffToCard,
+                            isRemovingDiscount = isRemovingDiscount || ocupada,
                             onRemoveDiscount = onRemoveDiscount,
-                            isRemovingServiceCharge = isRemovingServiceCharge || state.isProcessingCash || state.isHandingOffToCard,
+                            isRemovingServiceCharge = isRemovingServiceCharge || ocupada,
                             onRemoveServiceCharge = onRemoveServiceCharge,
                             conQuitar = !cerrada,
                             porConfirmar = state.efectivoPorConfirmar,

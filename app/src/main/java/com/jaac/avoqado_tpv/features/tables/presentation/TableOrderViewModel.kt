@@ -294,6 +294,10 @@ class TableOrderViewModel @Inject constructor(
     private val _rondaSinSubir = MutableStateFlow(false)
     val rondaSinSubir: StateFlow<Boolean> = _rondaSinSubir.asStateFlow()
 
+    /** hz:9a3fa1e1:D4: ver [SaldoDeMesaSinRed.totalPorCambiar]: el total que se ve todavía no trae, p. ej., la cortesía guardada sin conexión. */
+    private val _totalPorCambiar = MutableStateFlow(false)
+    val totalPorCambiar: StateFlow<Boolean> = _totalPorCambiar.asStateFlow()
+
     private val _saldoSinRed = MutableStateFlow<SaldoSinRed?>(null)
     val saldoSinRed: StateFlow<SaldoSinRed?> = _saldoSinRed.asStateFlow()
 
@@ -669,6 +673,9 @@ class TableOrderViewModel @Inject constructor(
             // ANTES de leer (así la lectura ya trae todo lo propio) ni lo tiene después. Si no, se conserva y se relee sola.
             val colaAntes = ultimaDeLaCola(vId)
             val pendienteAntes = pendienteDeLaMesa(vId, session)
+            // Se dice ya, aunque la lectura tarde o falle; se deja de decir cuando ya subió y una lectura lo trae.
+            val totalPorCambiar = hayCambioDelTotal(vId, session)
+            if (totalPorCambiar) _totalPorCambiar.value = true
             // Lo que ya salió de la cola ANTES de leer viene en esta lectura.
             val subieron = rondasQueYaSubieron(vId, session)
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
@@ -695,6 +702,7 @@ class TableOrderViewModel @Inject constructor(
                     pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
                     _check.value = detail
                     _porActualizar.value = false
+                    _totalPorCambiar.value = totalPorCambiar
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
                     revisarCuentaAparte(vId, session)
@@ -809,6 +817,15 @@ class TableOrderViewModel @Inject constructor(
         throw e
     } catch (e: Exception) {
         Timber.w(e, "⚠️ [TableOrder] No se pudo revisar si falta subir una ronda")
+        false
+    }
+
+    private suspend fun hayCambioDelTotal(venueId: String, session: TableSession.Active): Boolean = try {
+        saldoDeMesaSinRed.totalPorCambiar(venueId, session.orderId, listOfNotNull(session.localOrderId))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableOrder] No se pudo revisar si falta subir un cambio del total")
         false
     }
 

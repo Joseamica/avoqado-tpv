@@ -1095,6 +1095,32 @@ class TableOrderViewModelTest {
         assertThat(viewModel.error.value).isNull()
     }
 
+    @Test
+    fun D4_la_cortesia_guardada_sin_conexion_se_dice_hasta_que_una_lectura_la_trae() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
+        var cola = emptyList<SyncIntentEntity>()
+        var lectura = Result.success(OrderDetail(id = "orden-1"))
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "orden-1") } coAnswers { cola }
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lectura }
+        val viewModel = createViewModel()
+        assertThat(viewModel.totalPorCambiar.value).isFalse()
+
+        cola = listOf(
+            SyncIntentEntity(id = "c1", venueId = venueId, seq = 1, type = SyncIntentTypes.COMP_ORDER, payloadJson = """{"orderId":"orden-1"}"""),
+        )
+        lectura = Result.failure(java.io.IOException("sin red"))
+        viewModel.loadCheck()
+        assertThat(viewModel.totalPorCambiar.value).isTrue()
+
+        cola = emptyList() // ya subió, pero la cuenta que se ve sigue siendo la de antes
+        viewModel.loadCheck()
+        assertThat(viewModel.totalPorCambiar.value).isTrue()
+
+        lectura = Result.success(OrderDetail(id = "orden-1"))
+        viewModel.loadCheck()
+        assertThat(viewModel.totalPorCambiar.value).isFalse()
+    }
+
     /**
      * "Comp de un artículo ya enviado se rechaza offline con una razón clara"
      * — pedido explícito del enunciado. [TablesRepository.compOrder] es quien

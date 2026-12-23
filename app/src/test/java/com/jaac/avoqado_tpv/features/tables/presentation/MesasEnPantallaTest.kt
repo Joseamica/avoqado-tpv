@@ -20,6 +20,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDiscountLine
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import org.junit.After
@@ -273,11 +274,11 @@ class MesasEnPantallaTest {
         assertThat(abierta.textos().take(4)).containsExactly("Mesa M1", "32 min", "Tu mesa", "Barra\n4 personas · Atiende Luis").inOrder()
     }
 
-    private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false) = nodos {
+    private fun cuentaDe(check: OrderDetail?, cargando: Boolean = false, porActualizar: Boolean = false, totalPorCambiar: Boolean = false) = nodos {
         TableOrderScreenContent(
             session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1", nombre = "Comida de Luis"),
             check = check, isLoadingCheck = cargando, checkLoadFailed = false, isSending = false, sendTakingLong = false,
-            pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = porActualizar,
+            pendingLines = emptyList(), queuedLines = emptyList(), porActualizar = porActualizar, totalPorCambiar = totalPorCambiar,
             readOnly = false, readOnlyForPayment = false, lockOwnerName = null, snackbarHostState = SnackbarHostState(),
             onNavigateBack = {}, onAddProducts = {}, onSendRound = {}, onRetryLoad = {}, onNavigateToCheckout = {},
         )
@@ -291,6 +292,15 @@ class MesasEnPantallaTest {
         assertThat(cuentaDe(deAntes).textos()).contains("Cobrar $100.00")
         assertThat(cuentaDe(deAntes, cargando = true, porActualizar = true).textos()).doesNotContain("Cobrar $100.00")
         assertThat(cuentaDe(deAntes, porActualizar = true).textos()).contains("Cobrar") // no se pudo volver a leer: no se queda girando
+    }
+
+    /** N86 sin internet, 23-dic: la lista decía «Sin subir» y la ventana «Cobrar» a secas; la cuenta seguía con «Cobrar $107.10». */
+    @Test
+    fun D4_con_una_cortesia_sin_subir_la_cuenta_lo_dice_y_el_boton_no_promete_importe() {
+        val textos = cuentaDe(deTres.copy(total = BigDecimal("100.00"), amountLeft = BigDecimal("100.00")), totalPorCambiar = true).textos()
+
+        assertThat(textos).containsAtLeast(TOTAL_SIN_LO_DE_LA_COLA, "Cobrar")
+        assertThat(textos).doesNotContain("Cobrar $100.00")
     }
 
     /** N86, 23-dic: la caja cobró la cuenta que el mesero tenía abierta: no lo decía y dejaba capturar productos que el SERVIDOR rechaza. */
@@ -314,23 +324,37 @@ class MesasEnPantallaTest {
     @Test
     fun D4_en_cobrar_la_cuenta_que_otro_aparato_ya_cobro_solo_se_ve_y_se_vuelve_a_mesas() {
         var volver = 0
-        fun cobrar(state: TableCheckoutState) = nodos {
-            TableCheckoutScreenContent(
-                session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
-                state = state, chargeableAmount = state.remaining, snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {},
-                onSelectSplitType = {}, onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
-                onTipChanged = {}, onPayCash = {}, onPayCard = {}, onVolverAMesas = { volver++ },
-            )
-        }
         val pagada = TableCheckoutState(isLoading = false, check = deTres.copy(paymentStatus = "PAID", total = BigDecimal("100.00")), remaining = BigDecimal.ZERO)
 
-        val cerrada = cobrar(pagada)
+        val cerrada = cobrar(pagada) { volver++ }
         assertThat(cerrada.textos()).containsAtLeast("Esta cuenta ya está cobrada.", "Volver a Mesas")
         assertThat(cerrada.textos()).containsNoneOf("Descuento", "Cargo", "Cómo dividir el cobro", "Propina (opcional)", "Efectivo", "Tarjeta")
         cerrada.queSeTocan().single { it.dice("Volver a Mesas") }.tocar()
         assertThat(volver).isEqualTo(1)
         // El aviso del SERVIDOR puede llegar antes que la respuesta de un cobro hecho aquí: no se adelanta al recibo.
         assertThat(cobrar(pagada.copy(isProcessingCash = true)).textos()).doesNotContain("Volver a Mesas")
+    }
+
+    private fun cobrar(state: TableCheckoutState, onVolverAMesas: () -> Unit = {}) = nodos {
+        TableCheckoutScreenContent(
+            session = TableSession.Active(tableId = "m10", tableNumber = "M10", areaName = "Salón", orderId = "orden-1"),
+            state = state, chargeableAmount = state.remaining, snackbarHostState = SnackbarHostState(), onNavigateBack = {}, onRetryLoad = {},
+            onSelectSplitType = {}, onCustomAmountChanged = {}, onEqualPartsChanged = {}, onEqualPartsPayingForChanged = {}, onToggleItem = {},
+            onTipChanged = {}, onPayCash = {}, onPayCard = {}, onVolverAMesas = onVolverAMesas,
+        )
+    }
+
+    /** N86, 23-dic, internet lento: ya decía «Descuento quitado» y el renglón viejo todavía dejaba tocar «Quitar». */
+    @Test
+    fun D4_quitar_espera_mientras_la_cuenta_se_vuelve_a_leer() {
+        val conRebaja = TableCheckoutState(
+            isLoading = false, remaining = BigDecimal("90.00"),
+            check = deTres.copy(total = BigDecimal("90.00"), orderDiscounts = listOf(OrderDiscountLine("d1", "Cliente frecuente", BigDecimal("10.00")))),
+        )
+        fun quitar(state: TableCheckoutState) = cobrar(state).queSeTocan().single { it.dice("Quitar") }
+
+        assertThat(quitar(conRebaja).apagado()).isFalse()
+        assertThat(quitar(conRebaja.copy(lecturasALaVista = 1)).apagado()).isTrue()
     }
 
     @Test

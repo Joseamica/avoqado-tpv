@@ -2213,6 +2213,56 @@ class VigiaDeFoliosTest {
     @Test
     fun conSuRelojAtrasadoYSinRedAvisaALaHoraDelServidor() = conElRelojCorrido(-20 * 60_000L, conRed = false)
 
+    /** Alguien la marcó «Listo»: el SERVIDOR sigue pidiendo su papel. */
+    private fun yaLista(ms: Long) = lista(ms).map { p -> p.copy(porEntregar = p.porEntregar.map { it.copy(estado = "READY") }) }
+
+    @Test
+    fun laQueYaEstaListaNoSeAvisa() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            for (ms in listOf(60_000L, 150_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, yaLista(ms))).isEmpty()
+            assertThat(vigia.pregunta(450_000, sinRed)).isEmpty()
+        }
+    }
+
+    @Test
+    fun alMarcarlaListaLaFranjaSeQuita() = runTest {
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            assertThat(vigia.pregunta(150_000)).containsExactly("s")
+            assertThat(vigia.pregunta(180_000, yaLista(180_000))).isEmpty()
+            assertThat(vigia.pregunta(400_000, yaLista(400_000))).isEmpty()
+        }
+    }
+
+    @Test
+    fun laQueSeCobroAquiYYaEstaListaTampocoSeAvisaNiSiSuPapelFalla() = runTest {
+        conPapel(sinPapel)
+        conVigia { vigia ->
+            vigia.abiertoAqui("s", "Ws")
+            vigia.pregunta(-60_000)
+            assertThat(vigia.pregunta(0)).containsExactly("s")
+            assertThat(vigia.pregunta(30_000, yaLista(30_000))).isEmpty()
+            assertThat(vigia.pregunta(180_000, yaLista(180_000))).isEmpty() // a los 3 min lo vuelve a intentar, y vuelve a fallar
+            intentosDePapel(2)
+        }
+    }
+
+    /** Lo demás sigue igual: un pagado en línea que se abrió aquí y no es de salida se avisa aunque ya esté «Listo». */
+    @Test
+    fun laListaQueNoEsDeSalidaSeAvisaComoHoy() = runTest {
+        conVigia { vigia ->
+            vigia.abiertoAqui("s", "Ws")
+            val normal = pagina(
+                porPagar = emptyList(), porEntregar = listOf(cobrado("s", estado = "READY")), serverTime = ocho45,
+                comandas = listOf(ComandaPorImprimir("s", "Ws")),
+            )
+            assertThat(vigia.pregunta(0, Result.success(normal))).containsExactly("s")
+        }
+    }
+
     @Test
     fun laDevueltaCompletaQueEsperaNuncaSeAvisa() = runTest {
         fun devuelta(ms: Long) = Result.success(
@@ -2342,6 +2392,16 @@ class VigiaDeFoliosTest {
             assertThat(vigia.pregunta(0, sinSuFila(0))).containsExactly("s")
             vigia.descartarComandasSinSalir(vigia.franja())
             for (ms in listOf(180_000L, 400_000L)) assertWithMessage("$ms ms").that(vigia.pregunta(ms, sinSuFila(ms))).isEmpty()
+        }
+    }
+
+    @Test
+    fun elQueNoVieneEnLaPrimeraPaginaYYaEstaListoNoSeAvisa() = runTest {
+        conPapel(sinPapel)
+        coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s", estado = "READY").copy(esDeSalida = true))
+        conVigia { vigia ->
+            assertThat(vigia.pregunta(0, sinSuFila(0))).isEmpty()
+            intentosDePapel(1)
         }
     }
 

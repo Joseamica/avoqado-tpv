@@ -233,8 +233,8 @@ class VigiaDeFolios internal constructor(
     /**
      * hz:a5bfc2b4:D1: los pedidos de salida que vio esta terminal → cuándo debió salir su papel, en hora del SERVIDOR: su `sale` si llegó a
      * verlo esperando; si no, o si se soltó antes («Preparar ya» en otra caja), la primera vez que lo vio por imprimir. [NUNCA] =
-     * «Entendido», o ya salió aquí. Que el SERVIDOR deje de pedirlo no lo borra: puede tenerlo apartado otra que tampoco pueda. Los
-     * últimos [MAX_DE_SALIDA].
+     * «Entendido», ya salió aquí o alguien lo marcó «Listo». Que el SERVIDOR deje de pedirlo no lo borra: puede tenerlo apartado otra
+     * que tampoco pueda. Los últimos [MAX_DE_SALIDA].
      */
     private val debioSalir = object : LinkedHashMap<String, Long>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_DE_SALIDA
@@ -281,6 +281,8 @@ class VigiaDeFolios internal constructor(
         val vivas = lista.mapTo(HashSet()) { it.orderId }
         val enElServidor = pagina.horaDelServidor?.toEpochMilli() ?: ahora
         val esperan = mutableListOf<ComandaPorImprimir>()
+        // Ya está hecha: no hay a quién avisarle, aunque el SERVIDOR siga pidiendo su papel.
+        descartarComandasSinSalir(pagina.porEntregar.filter { it.esDeSalida && it.estado == LISTO }.map { it.orderId })
         for (p in pagina.porEntregar) {
             // Sin `sale` y con [Folio.salida] = se devolvió completo: ya no se prepara, y nunca avisa.
             val sale = p.salida?.sale
@@ -619,8 +621,9 @@ class VigiaDeFolios internal constructor(
                     }
                 if (pedido == null || !pedido.necesitaImprimir || negocioActual != venueId) continue
                 // hz:a5bfc2b4:D1: uno que no viene en la primera página de «Por entregar» apenas aquí se sabe que es de salida.
-                if (pedido.esDeSalida) synchronized(candadoDeAvisos) {
-                    debioSalir.putIfAbsent(c.orderId, reloj() + _estado.value.desfaseDelServidorMs)
+                if (pedido.esDeSalida) {
+                    if (pedido.estado == LISTO) descartarComandasSinSalir(listOf(c.orderId))
+                    else synchronized(candadoDeAvisos) { debioSalir.putIfAbsent(c.orderId, reloj() + _estado.value.desfaseDelServidorMs) }
                 }
                 if (pedido.productos.isEmpty()) {
                     descansar(c.orderId)
@@ -766,6 +769,7 @@ class VigiaDeFolios internal constructor(
         /** hz:a5bfc2b4:D1: cuántos pedidos de salida se recuerdan (los más nuevos). */
         const val MAX_DE_SALIDA = 200
         private const val NUNCA = Long.MAX_VALUE
+        private const val LISTO = "READY"
     }
 }
 

@@ -55,6 +55,14 @@ class PlanoGuardadoTest {
         assertThat(PlanoGuardado(context).leer("v2")).isNull()
     }
 
+    /** Al actualizar la app, lo que trae una mesa pudo cambiar: lo que le faltara al archivo tronaría la pantalla. */
+    @Test
+    fun el_que_guardo_otra_version_de_la_app_no_se_usa() = runTest {
+        PlanoGuardado(context).guardar(plano.copy(version = plano.version - 1))
+
+        assertThat(PlanoGuardado(context).leer("v1")).isNull()
+    }
+
     @Test
     fun sin_archivo_o_con_uno_que_no_se_entiende_no_hay_plano_y_se_puede_guardar_otro() = runTest {
         assertThat(PlanoGuardado(context).leer("v1")).isNull()

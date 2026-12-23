@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import androidx.core.util.readText
 import androidx.core.util.writeText
 import com.google.gson.Gson
+import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
@@ -33,6 +34,8 @@ class PlanoGuardado @Inject constructor(@ApplicationContext private val context:
         val decoracion: List<FloorElement>,
         val mesasPorMesero: Boolean,
         val colores: TableTimeColors?,
+        /** La app que lo guardó. La siguiente pudo cambiar lo que trae una mesa, y lo que al archivo le falte Gson lo deja en `null`. */
+        val version: Int = BuildConfig.VERSION_CODE,
     )
 
     private val gson = Gson()
@@ -50,11 +53,11 @@ class PlanoGuardado @Inject constructor(@ApplicationContext private val context:
         }
     }
 
-    /** `null` = no hay, es de otro negocio o no se puede leer. */
+    /** `null` = no hay, es de otro negocio, lo guardó otra versión de la app o no se puede leer. */
     suspend fun leer(venueId: String): Plano? = turno.withLock {
         if (ultimo == null) {
             ultimo = withContext(Dispatchers.IO) { runCatching { gson.fromJson(archivo.readText(), Plano::class.java) }.getOrNull() }
         }
-        ultimo?.takeIf { it.venueId == venueId }
+        ultimo?.takeIf { it.venueId == venueId && it.version == BuildConfig.VERSION_CODE }
     }
 }

@@ -252,6 +252,21 @@ class MesasEnPantallaTest {
 
     /** Auditoría r1 #4: con «atrás», Material escondía la hoja que estaba guardando y su ventana transparente seguía tapando la pantalla. */
     @Test
+    fun D4_la_hoja_del_cambio_marca_el_billete_y_cobra_con_lo_que_dieron() {
+        var recibido: BigDecimal? = null
+        nodos(enVentana = true) { CalcularElCambioSheet(BigDecimal("149.00"), BigDecimal("12.50"), onDismiss = {}, onCobrar = { recibido = it }) }
+        fun boton(texto: String) = laVentanaAhora().queSeTocan().single { it.dice(texto) }
+        assertThat(boton("Cobrar $161.50").apagado()).isTrue()
+
+        boton("$200").tocar()
+
+        assertThat(laVentanaAhora().queSeTocan().filter { it.elegido() }.textos()).containsExactly("$200")
+        assertThat(laVentanaAhora().textos()).contains("Cambio $38.50")
+        boton("Cobrar $161.50").tocar()
+        assertThat(recibido).isEqualToIgnoringScale(BigDecimal("200"))
+    }
+
+    @Test
     fun D4_con_atras_la_hoja_no_se_esconde_mientras_guarda() {
         val guardando = mutableStateOf(true)
         var cerradas = 0

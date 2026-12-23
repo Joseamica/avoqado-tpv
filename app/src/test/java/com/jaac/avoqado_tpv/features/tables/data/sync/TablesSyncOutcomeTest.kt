@@ -30,6 +30,15 @@ class TablesSyncOutcomeTest {
             .isInstanceOf(TablesSyncOutcome.Retryable::class.java)
     }
 
+    /** Auditoría r5 #1 de hz:9a3fa1e1:D4: tampoco los contesta el SERVIDOR. Como «no», la ronda que ya entró regresaba a «Por enviar». */
+    @Test
+    fun `520 a 526 del intermediario de internet son reintentables`() {
+        for (code in 520..526) {
+            assertThat(classifyTablesSyncFailure(BackendHttpException(code, "sin respuesta del origen")))
+                .isInstanceOf(TablesSyncOutcome.Retryable::class.java)
+        }
+    }
+
     @Test
     fun `408 request timeout es reintentable`() {
         assertThat(classifyTablesSyncFailure(BackendHttpException(408, "Request Timeout")))

@@ -132,6 +132,8 @@ class TableOrderViewModel @Inject constructor(
 
     /** hz:9a3fa1e1:D4: algo de aquí ya la cambió y la que se ve es la de antes: «Cobrar» no promete su importe hasta releerla. */
     private val _porActualizar = MutableStateFlow(false)
+    /** Cuántos cambios de aquí van: una lectura que salió antes del último trae la cuenta de antes. */
+    private var cambiosDeAqui = 0
     val porActualizar: StateFlow<Boolean> = _porActualizar.asStateFlow()
 
     /**
@@ -592,6 +594,7 @@ class TableOrderViewModel @Inject constructor(
     fun loadCheck() = cargar(reproducir = true)
 
     private fun releerLoCambiado() {
+        cambiosDeAqui++
         _porActualizar.value = true
         loadCheck()
     }
@@ -753,6 +756,7 @@ class TableOrderViewModel @Inject constructor(
             val subieron = rondasQueYaSubieron(vId, session)
             // hz:80ad6cb1:D2: el sello de esta lectura, justo antes de pedirla (ver [SaldoDeMesaSinRed.efectivoPorConfirmar]).
             val sello = saldoDeMesaSinRed.sello()
+            val cambiosAntes = cambiosDeAqui
             val leida = repository.getOrder(vId, session.orderId)
             // Antes de enseñar la cuenta y su «Pagar»: lo capturado cuando la mesa todavía no tenía internet (hz:403fe421:D6, Codex r5 #3).
             pasarLoGuardadoASuCuenta(vId)
@@ -774,7 +778,7 @@ class TableOrderViewModel @Inject constructor(
                     _efectivoPorConfirmar.value = porConfirmar ?: java.math.BigDecimal.ZERO
                     pendingCart.yaVienen(session.orderId, detail.rondasQueTrae)
                     _check.value = detail
-                    _porActualizar.value = false
+                    if (cambiosAntes == cambiosDeAqui) _porActualizar.value = false
                     _totalPorCambiar.value = totalPorCambiar
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
@@ -1754,9 +1758,9 @@ class TableOrderViewModel @Inject constructor(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false
                     _notice.value = if (outcome.queued) {
-                        "Sin conexión — detalles guardados; se sincronizarán solos"
+                        "Sin conexión — cambios guardados; se sincronizarán solos"
                     } else {
-                        "Detalles actualizados"
+                        "Cambios guardados"
                     }
                     if (!outcome.queued) loadCheck()
                 },

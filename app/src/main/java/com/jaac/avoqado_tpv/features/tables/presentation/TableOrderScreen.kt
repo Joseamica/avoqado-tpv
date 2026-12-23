@@ -1060,11 +1060,11 @@ internal fun motivosDelMenu(
         check == null -> SIN_CARGAR
         else -> "Primero envía la ronda a cocina"
     }
-    // El SERVIDOR rechaza cortesía, juntar y cancelar con un abono: el dinero ya quedó amarrado a esta cuenta.
+    // El SERVIDOR rechaza separar, cortesía, juntar y cancelar con un abono: el dinero ya quedó amarrado a esta cuenta.
     val conPago = "Ya tiene un pago".takeIf { (check?.tarjeta?.pagado ?: check?.paidAmount ?: BigDecimal.ZERO).signum() > 0 }
     return MotivosDelMenu(
         cambiar = ajena,
-        separar = ajena ?: when {
+        separar = ajena ?: conPago ?: when {
             separable == null -> sinEnviados ?: SIN_CARGAR
             // Uno se va y otro se queda: con uno solo la hoja se abría y nunca dejaba confirmar.
             !separable.tieneQueSeparar -> "Necesita dos productos o más"

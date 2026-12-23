@@ -345,11 +345,12 @@ class TableOrderScreenStateTest {
         assertThat(motivos(check = combo).separar).isEqualTo("Necesita dos productos o más")
     }
 
-    /** El SERVIDOR rechaza las tres con un abono; antes se elegía todo y el rechazo salía al final. */
+    /** El SERVIDOR rechaza las cuatro con un abono; antes se elegía todo y el rechazo salía al final. */
     @Test
-    fun D4_con_un_abono_ni_cortesia_ni_juntar_ni_cancelar() {
+    fun D4_con_un_abono_ni_separar_ni_cortesia_ni_juntar_ni_cancelar() {
         val conTarjeta = orderWithItems().copy(tarjeta = com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta(pagado = BigDecimal("50.00")))
         listOf(orderWithItems().copy(paidAmount = BigDecimal("50.00")), conTarjeta).forEach { cuenta ->
+            assertThat(motivos(check = cuenta).separar).isEqualTo("Ya tiene un pago")
             assertThat(motivos(check = cuenta).cortesia).isEqualTo("Ya tiene un pago")
             assertThat(motivos(check = cuenta).juntar).isEqualTo("Ya tiene un pago")
             assertThat(motivos(check = cuenta).cancelar).isEqualTo("Ya tiene un pago")

@@ -953,6 +953,41 @@ class TableCheckoutViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    /**
+     * hz:14c40593:D5: la cuenta separada se cobró aquí sin red ($89.10, a su llave) y sigue sin subir. La primera lectura no dijo con qué
+     * llave nació y la de «Efectivo» sí: ni la cuenta completa, ni un abono, ni una parte se cobran encima.
+     */
+    @Test
+    fun hz14c40593_D5_si_al_releer_se_sabe_que_ya_se_cobro_aqui_el_efectivo_no_se_cobra_otra_vez() = runTest {
+        coEvery { syncOutbox.vivasQueMencionan(venueId, "llave-k") } returns
+            listOf(filaD86("c1", SyncIntentTypes.PAY_CASH, """{"orderId":"llave-k","amountCents":8910,"tipCents":0}"""))
+        coEvery { repository.payCash(any(), any(), any(), any(), any(), any()) } returns cobroRegistrado()
+        coEvery { repository.clearTable(any(), any(), any(), any()) } returns Result.success(Unit)
+
+        for ((forma, importe) in listOf(
+            CheckoutSplitType.FULLPAYMENT to "89.10", CheckoutSplitType.CUSTOMAMOUNT to "40", CheckoutSplitType.EQUALPARTS to "44.55",
+        )) {
+            val orden = "orden-$forma"
+            var lecturas = 0
+            coEvery { repository.getOrder(venueId, orden) } coAnswers {
+                if (++lecturas == 2) reloj.nacioCon(orden, "llave-k") // lo que hace TablesRepository con `separadaDe`
+                Result.success(OrderDetail(id = orden, total = BigDecimal("89.10"), amountLeft = BigDecimal("89.10")))
+            }
+            tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = orden, total = BigDecimal("89.10")))
+            val viewModel = createViewModel()
+            viewModel.selectSplitType(forma)
+            viewModel.setCustomAmountInput("40")
+            assertThat(viewModel.state.value.efectivoBloqueadoPor).isNull()
+
+            viewModel.payCash(BigDecimal(importe))
+
+            assertWithMessage("$forma, tras $lecturas lecturas").that(viewModel.state.value.avisoDelCobro).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+            assertThat(viewModel.state.value.isProcessingCash).isFalse()
+            viewModel.viewModelScope.cancel()
+        }
+        coVerify(exactly = 0) { repository.payCash(any(), any(), any(), any(), any(), any()) }
+    }
+
     // endregion
 
     // region — 🧾 recibo de EFECTIVO: cierra la asimetría con TARJETA (propina ya

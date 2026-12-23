@@ -961,6 +961,9 @@ class TableCheckoutViewModel @Inject constructor(
         // después con las llaves que trae ([laLecturaNoTraeDineroPropio]). Sin foto no hay con qué comparar: la tarjeta no sale.
         if (tarjeta) fotoAlCobrar = fotoDelDinero(venueId, session, origenesDeLaCuenta(cuentaDeLaPantalla ?: s.check)) ?: return TARJETA_SIN_CONFIRMAR
         val leida = withTimeoutOrNull(plazo) { repository.getOrder(venueId, session.orderId) }
+        // hz:14c40593:D5: esta lectura pudo decir con qué llave nació la cuenta (se separó aquí sin red), y a esa llave haber un cobro sin
+        // subir: el efectivo le pregunta otra vez a la cola. La tarjeta lo hace después, con su foto ([motivoParaNoSacarLaTarjeta]).
+        val porSubir = if (tarjeta) null else leida?.getOrNull()?.let { pendienteDeSubirSeguro(venueId, session, it) }
         if (tableSession.epoch != epocaAlTocar || tableSession.current()?.orderId != session.orderId) return SALISTE_DE_LA_CUENTA
         val detalle = leida?.getOrNull() ?: return if (cierre) CIERRE_SIN_CONFIRMAR else if (tarjeta) TARJETA_SIN_CONFIRMAR else null
         lecturaAlCobrar = detalle
@@ -977,7 +980,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         // Sin `amountLeft` el total no dice cuánto queda tras un abono (Codex r1): el efectivo se cobra como siempre; la tarjeta no sale
         // con un saldo que no se pudo confirmar (Codex c-plan-b, compatibilidad).
-        if (!cierre && !anulada && !cobrada && detalle.amountLeft == null) return if (tarjeta) TARJETA_SIN_CONFIRMAR else null
+        if (!cierre && !anulada && !cobrada && detalle.amountLeft == null) return if (tarjeta) TARJETA_SIN_CONFIRMAR else porSubir
         val saldo = saldoDeLaCuenta(detalle)
         val mismaCuentaParaCerrar = !cierre || (detalle.regaladaCompleta() && detalle.renglones() == (cuentaDeLaPantalla ?: s.check)?.renglones())
         if (!anulada && !cobrada && saldo.enCentavos() == restanteMostrado.enCentavos() && amount.enCentavos() <= saldo.enCentavos() &&
@@ -987,7 +990,7 @@ class TableCheckoutViewModel @Inject constructor(
             // Codex c-r5 #5 y c-r6 #4: el mismo saldo con otra cuenta (otros renglones, otro descuento; la traía la lectura de fondo que
             // «Tarjeta» canceló): se pinta y sigue.
             if (tarjeta && detalle != s.check) pintarLaLecturaDelCobro(detalle, saldo, sello)
-            return null
+            return porSubir
         }
         pintarLaLecturaDelCobro(detalle, saldo, sello)
         return when {

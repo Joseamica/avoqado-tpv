@@ -43,6 +43,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.payment.data.ImpresoraDelCobroEnEfectivo
 import com.jaac.avoqado_tpv.features.payment.data.TicketDeEfectivo
+import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.nombre
@@ -59,6 +60,8 @@ import javax.inject.Inject
 
 /** Cómo va el papel del recibo que está en pantalla. */
 data class EstadoDelPapel(
+    /** «Opciones de ticket» de Configuración («Mostrar QR y botón de imprimir»): apagado, ni QR ni papel, igual que al cobrar con tarjeta. */
+    val conTicket: Boolean = true,
     val hayImpresora: Boolean = false,
     val imprimiendo: Boolean = false,
     /** «Ticket impreso» o por qué no salió. */
@@ -70,6 +73,7 @@ data class EstadoDelPapel(
 @HiltViewModel
 class ReciboDelEfectivoViewModel @Inject constructor(
     private val impresora: ImpresoraDelCobroEnEfectivo,
+    private val ajustes: TpvSettingsRepository,
 ) : ViewModel() {
 
     private val _papel = MutableStateFlow(EstadoDelPapel())
@@ -83,7 +87,7 @@ class ReciboDelEfectivoViewModel @Inject constructor(
     }
 
     /** Otro cobro de la misma cuenta: su recibo no arrastra el «Ticket impreso» del anterior. */
-    fun empezar() = _papel.update { it.copy(aviso = null, fallo = false) }
+    fun empezar() = _papel.update { it.copy(conTicket = ajustes.getCurrentSettings().showReceiptScreen, aviso = null, fallo = false) }
 
     fun imprimir(receipt: CashReceiptSummary) {
         if (_papel.value.imprimiendo) return
@@ -214,7 +218,7 @@ internal fun ReciboDelEfectivo(
                 val url = receipt.receiptUrl?.takeIf { QrDelRecibo.debeIntentarse(it) }
                 when {
                     receipt.queued -> Renglon("Sin internet: se guardó en la terminal y se sube solo.")
-                    url != null -> {
+                    url != null && papel.conTicket -> {
                         // Fondo blanco con margen también en el tema oscuro: sin él, la cámara no lee el código.
                         Box(Modifier.background(Color.White, RoundedCornerShape(12.dp)).padding(Spacing.Space3)) {
                             Image(
@@ -238,7 +242,7 @@ internal fun ReciboDelEfectivo(
         },
         confirmButton = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
-                if (papel.hayImpresora) {
+                if (papel.hayImpresora && papel.conTicket) {
                     AvoqadoButton(
                         text = if (papel.imprimiendo) "Imprimiendo…" else "Imprimir ticket",
                         onClick = onImprimir,

@@ -3,7 +3,9 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.payment.data.ImpresoraDelCobroEnEfectivo
 import com.jaac.avoqado_tpv.features.payment.data.TicketDeEfectivo
+import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 import com.jaac.avoqado_tpv.features.payment.domain.model.DescuentoConNombre
+import com.jaac.avoqado_tpv.features.payment.domain.model.TpvSettings
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
@@ -13,6 +15,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.TarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.soltarMain
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +33,7 @@ import java.math.BigDecimal
 class ReciboDelEfectivoTest {
 
     private val impresora = mockk<ImpresoraDelCobroEnEfectivo>()
+    private val ajustes = mockk<TpvSettingsRepository> { every { getCurrentSettings() } returns TpvSettings.DEFAULT }
 
     @Before
     fun setUp() {
@@ -134,7 +138,7 @@ class ReciboDelEfectivoTest {
     fun D4_dos_toques_a_Imprimir_sacan_un_solo_papel_y_despues_se_puede_repetir() = runTest {
         val saliendo = CompletableDeferred<Result<Unit>>()
         coEvery { impresora.imprimir(any()) } coAnswers { saliendo.await() }
-        val vm = ReciboDelEfectivoViewModel(impresora)
+        val vm = ReciboDelEfectivoViewModel(impresora, ajustes)
 
         vm.imprimir(recibo("141.50"))
         vm.imprimir(recibo("141.50"))
@@ -151,7 +155,7 @@ class ReciboDelEfectivoTest {
     @Test
     fun D4_si_no_sale_el_papel_se_dice_por_que_y_el_siguiente_cobro_empieza_limpio() = runTest {
         coEvery { impresora.imprimir(any()) } returns Result.failure(Exception("La impresora no tiene papel"))
-        val vm = ReciboDelEfectivoViewModel(impresora)
+        val vm = ReciboDelEfectivoViewModel(impresora, ajustes)
 
         vm.imprimir(recibo("141.50"))
         assertThat(vm.papel.value.aviso).isEqualTo("La impresora no tiene papel")
@@ -167,10 +171,21 @@ class ReciboDelEfectivoTest {
     }
 
     @Test
+    fun D4_con_Opciones_de_ticket_apagado_el_efectivo_tampoco_ofrece_QR_ni_papel() = runTest {
+        val vm = ReciboDelEfectivoViewModel(impresora, ajustes)
+        vm.empezar()
+        assertThat(vm.papel.value.conTicket).isTrue()
+
+        every { ajustes.getCurrentSettings() } returns TpvSettings.DEFAULT.copy(showReceiptScreen = false)
+        vm.empezar() // el siguiente cobro
+        assertThat(vm.papel.value.conTicket).isFalse()
+    }
+
+    @Test
     fun D4_en_una_terminal_sin_impresora_no_se_ofrece_imprimir() = runTest {
         coEvery { impresora.hayImpresora() } returns false
 
-        assertThat(ReciboDelEfectivoViewModel(impresora).papel.value.hayImpresora).isFalse()
+        assertThat(ReciboDelEfectivoViewModel(impresora, ajustes).papel.value.hayImpresora).isFalse()
     }
 
     @Test

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
@@ -182,12 +183,26 @@ class MesasEnPantallaTest {
         assertThat(apagados(partes = 3, cobrando = 2)).isEmpty()
     }
 
+    private val cobro = CashReceiptSummary(
+        amount = BigDecimal("90.00"), tipAmount = BigDecimal.ZERO, totalAmount = BigDecimal("90.00"), orderNumber = null, receiptUrl = null,
+        autofacturaAvailable = false, queued = false, isSettlingPayment = true,
+    )
+
+    @Test
+    fun D4_con_Opciones_de_ticket_apagado_el_recibo_sale_sin_QR_ni_Imprimir() {
+        val recibo = nodos(enVentana = true) {
+            ReciboDelEfectivo(
+                cobro.copy(receiptUrl = "https://example.com/r/demo"), falta = BigDecimal.ZERO,
+                papel = EstadoDelPapel(conTicket = false, hayImpresora = true), onImprimir = {}, onListo = {},
+            )
+        }.textos()
+
+        assertThat(recibo).containsAtLeast("Cobro registrado", "$90.00", "Listo")
+        assertThat(recibo).containsNoneOf("Imprimir ticket", QrDelRecibo.leyenda(false).trim())
+    }
+
     @Test
     fun D4_mientras_sale_el_ticket_el_boton_lo_dice_y_Listo_sigue_a_la_mano() {
-        val cobro = CashReceiptSummary(
-            amount = BigDecimal("90.00"), tipAmount = BigDecimal.ZERO, totalAmount = BigDecimal("90.00"), orderNumber = null, receiptUrl = null,
-            autofacturaAvailable = false, queued = false, isSettlingPayment = true,
-        )
         val recibo = nodos(enVentana = true) {
             ReciboDelEfectivo(cobro, falta = BigDecimal.ZERO, papel = EstadoDelPapel(hayImpresora = true, imprimiendo = true), onImprimir = {}, onListo = {})
         }

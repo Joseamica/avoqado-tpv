@@ -100,6 +100,22 @@ class MesasEnPantallaTest {
         assertThat(mesa).isEqualTo(lugarLibre)
     }
 
+    /** N86, 23-dic: la caja cobró la mesa con la ventana abierta en la del mesero, y «¿Cuántas personas?» quedó donde estaba «Cobrar». */
+    @Test
+    fun D4_la_ventana_de_una_mesa_que_otro_aparato_cobro_se_cierra_y_no_ofrece_abrirla() {
+        val libre = m1.copy(openOrders = emptyList())
+        fun plano(vararg mesas: DiningTable) = TablesUiState(isLoading = false, tables = mesas.toList())
+
+        assertThat(mesaDeLaVentana(m1, plano(libre))).isNull()
+        assertThat(mesaDeLaVentana(deJuan, plano(deJuan.copy(openOrders = emptyList()), lugarLibre))).isNull()
+        // Lo de siempre: con su cuenta sigue al día, la libre que alguien ocupó lo dice, y «Abrir cuenta» pasa al siguiente lugar.
+        val conOtra = m1.copy(openOrders = listOf(cuenta("c9")))
+        assertThat(mesaDeLaVentana(m1, plano(conOtra))).isEqualTo(conOtra)
+        assertThat(mesaDeLaVentana(libre, plano(m1))).isEqualTo(m1)
+        assertThat(mesaDeLaVentana(lugarLibre, plano(lugarLibre.copy(openOrders = listOf(cuenta("c3"))), deJuan))).isNull()
+        assertThat(mesaDeLaVentana(m1, TablesUiState(isLoading = true))).isEqualTo(m1)
+    }
+
     @Test
     fun D4_sin_cuentas_sin_mesa_se_dice() {
         assertThat(pantalla(TableViewMode.LIST, area = SIN_MESA, mesas = listOf(m1, lugarLibre)).textos()).contains("No hay cuentas sin mesa")

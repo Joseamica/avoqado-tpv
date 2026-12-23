@@ -32,6 +32,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.lugarLibre
 import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Mesas — plano en vivo (Plan C, Task 6). Toggle canvas ⇄ lista EN la misma
@@ -124,6 +128,7 @@ fun TablesScreen(
 
     var selectedTable by remember { mutableStateOf<DiningTable?>(null) }
     var showQuarantineSheet by remember { mutableStateOf(false) }
+    val avisos = remember { SnackbarHostState() }
 
     TablesScreenContent(
         modifier = modifier,
@@ -140,6 +145,7 @@ fun TablesScreen(
         esperaDe = esperaDe,
         onQuarantineClick = { showQuarantineSheet = true },
         avisaDelPlano = avisaDelPlano,
+        avisos = avisos,
     )
 
     // Cuarentena visible (Plan C, Task 9) — badge en la topbar de
@@ -156,23 +162,16 @@ fun TablesScreen(
         )
     }
 
-    // La hoja pinta la mesa del plano VIGENTE (Codex r1 #1, D85): si la cola sube mientras está abierta y el SERVIDOR deja
-    // aparte la cuenta de la terminal, aparece ahí mismo sin cerrarla y abrirla otra vez. Si la mesa sale del plano (una
-    // archivada que sólo se veía por una cuenta que se movió, Codex r2 #1), la hoja se cierra: no se revive la copia.
-    val mesaDeLaHoja = selectedTable?.let { copia ->
-        // hz:518a5782:D7 (Codex r1 #1): una lista vacía YA LEÍDA (el DUEÑO quitó la última mesa) también cierra la hoja; sólo
-        // mientras carga se conserva la copia.
-        val vigente = uiState.tables.firstOrNull { it.id == copia.id }
-        when {
-            uiState.tables.isEmpty() && uiState.isLoading -> copia
-            // hz:9a3fa1e1:D4: «Abrir cuenta» no es de un lugar en particular: si otro aparato lo ocupó, la ventana sigue con el siguiente
-            // libre. Antes se volvía la cuenta de ese otro cliente, con «Agregar productos».
-            copia.isTabSlot && copia.isAvailable && vigente?.isAvailable != true -> uiState.tables.lugarLibre()
-            else -> vigente
-        }
-    }
+    val mesaDeLaHoja = selectedTable?.let { mesaDeLaVentana(it, uiState) }
+    val alcance = rememberCoroutineScope()
     LaunchedEffect(selectedTable, mesaDeLaHoja) {
-        if (selectedTable != null && mesaDeLaHoja == null) selectedTable = null
+        val copia = selectedTable
+        if (copia != null && mesaDeLaHoja == null) {
+            selectedTable = null
+            if (copia.hasOpenCheck) alcance.launch {
+                avisos.showSnackbar(if (copia.isTabSlot) "Esa cuenta ya no está aquí." else "${etiquetaDeMesa(copia.number)} ya está libre.")
+            }
+        }
     }
     mesaDeLaHoja?.let { table ->
         // hz:d9cc7052:D2: con varias cuentas, cada renglón abre la suya, como hoy.
@@ -229,6 +228,27 @@ fun TablesScreen(
 }
 
 /**
+ * La ventana pinta la mesa del plano VIGENTE (Codex r1 #1, D85): si la cola sube mientras está abierta y el SERVIDOR deja aparte la
+ * cuenta de la terminal, aparece ahí mismo sin cerrarla y abrirla otra vez. `null` = se cierra: la mesa salió del plano (una archivada
+ * que sólo se veía por una cuenta que se movió, Codex r2 #1; no se revive la copia) o ya no tiene la cuenta que enseñaba.
+ */
+internal fun mesaDeLaVentana(copia: DiningTable, plano: TablesUiState): DiningTable? {
+    val vigente = plano.tables.firstOrNull { it.id == copia.id }
+    return when {
+        // hz:518a5782:D7 (Codex r1 #1): una lista vacía YA LEÍDA (el DUEÑO quitó la última mesa) también cierra; sólo mientras carga
+        // se conserva la copia.
+        plano.tables.isEmpty() && plano.isLoading -> copia
+        // hz:9a3fa1e1:D4: «Abrir cuenta» no es de un lugar en particular: si otro aparato lo ocupó, la ventana sigue con el siguiente
+        // libre. Antes se volvía la cuenta de ese otro cliente, con «Agregar productos».
+        copia.isTabSlot && copia.isAvailable && vigente?.isAvailable != true -> plano.tables.lugarLibre()
+        // hz:9a3fa1e1:D4 (N86, 23-dic): otro aparato la cobró con la ventana abierta, y «¿Cuántas personas?» quedaba justo donde estaba
+        // «Cobrar»: el toque que ya iba abría la mesa otra vez.
+        copia.hasOpenCheck && vigente?.isAvailable == true -> null
+        else -> vigente
+    }
+}
+
+/**
  * hz:d9cc7052:D2: la hora (del SERVIDOR) con que se cuenta lo que lleva cada mesa. Avanza sola cada 30 s, también sin red. Se vuelve a leer
  * en el momento con un [tiempo] nuevo (el DUEÑO cambió los minutos) y al regresar a la pantalla o despertar la terminal.
  */
@@ -259,6 +279,7 @@ internal fun TablesScreenContent(
     onQuarantineClick: () -> Unit = {},
     esperaDe: (DiningTable) -> EsperaDeMesa? = { null },
     avisaDelPlano: Boolean = true,
+    avisos: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val areas = remember(uiState.tables) { uiState.areas }
     val area = uiState.areaALaVista(viewMode)
@@ -291,6 +312,7 @@ internal fun TablesScreenContent(
                 }
             }
         },
+        snackbarHost = { SnackbarHost(avisos) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         when {

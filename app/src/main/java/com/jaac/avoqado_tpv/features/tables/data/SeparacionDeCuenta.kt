@@ -1,8 +1,11 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+
+private val gson = Gson()
 
 /**
  * hz:14c40593:D5: un producto de la cuenta como lo enseña la hoja «Separar cuenta». [parteCents] = lo que le toca del total, con su parte
@@ -30,3 +33,57 @@ internal fun deshaceUnaSeparacion(fila: SyncIntentEntity, datos: JsonObject): Bo
 /** ¿Esta separación no procedió? El SERVIDOR la rechazó, aunque ya esté marcada como resuelta: la cuenta que iba a nacer no existe. */
 internal val SyncIntentEntity.noSeSeparo: Boolean
     get() = type == SyncIntentTypes.SPLIT_ORDER && status != SyncIntentEntity.STATUS_PENDING && status != SyncIntentEntity.STATUS_ACKED
+
+/** Los productos que se lleva una separación. */
+private fun productosDe(datos: JsonObject): Set<String> =
+    runCatching { datos.getAsJsonArray("itemRefs").map { it.asString }.toSet() }.getOrNull().orEmpty()
+
+/**
+ * hz:14c40593:D5: lo que la cola sabe de una cuenta que se separó sin red. [centavos] = lo que debía al quedar así (`null` si no se sabe); lo
+ * que va detrás de la fila [desde] se le suma o se le cobra. [renglones] = los productos con que se quedó (ninguno: no se sabe).
+ */
+internal class CuentaSeparada(
+    val desde: Long,
+    val centavos: Long?,
+    val sinAjustes: Boolean,
+    val esLaOriginal: Boolean,
+    val renglones: List<RenglonDeCuenta>,
+)
+
+/**
+ * De [filas] (la cola en orden, con lo de las cuentas que salieron de ella y con sus separaciones en cualquier estado), cómo quedó [cuenta] tras
+ * su última separación que sigue en espera; `null` si no tiene ninguna. La nueva se lleva sus productos y su importe; la original, el resto que
+ * dejó ESA separación: ya cuenta las de antes, hayan subido o no. Si justo detrás viene su «Deshacer», la original recupera todo; con algo en
+ * medio ese «Deshacer» no se adivina.
+ */
+internal fun cuentaSeparadaDe(cuenta: String, filas: List<SyncIntentEntity>): CuentaSeparada? {
+    val leidas = filas.mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
+    val suyas = leidas.filter { (fila, datos) ->
+        fila.type == SyncIntentTypes.SPLIT_ORDER && fila.status == SyncIntentEntity.STATUS_PENDING &&
+            (datos.texto("orderId") == cuenta || datos.texto("newLocalOrderId") == cuenta)
+    }
+    val (fila, datos) = suyas.lastOrNull() ?: return null
+    val nueva = datos.texto("newLocalOrderId")
+    // La versión anterior no guardaba la foto: sin ella no se sabe qué productos se fueron.
+    val foto = runCatching { gson.fromJson(datos.get("renglones"), Array<RenglonDeCuenta>::class.java).toList() }.getOrNull().orEmpty()
+    val seVan = productosDe(datos)
+    val sinAjustes = runCatching { datos.get("sinAjustes").asBoolean }.getOrDefault(false)
+    val importe = datos.centavos("importeCents")
+    if (nueva == cuenta) return CuentaSeparada(fila.seq, importe, sinAjustes, esLaOriginal = false, foto.filter { it.id in seVan })
+
+    // Una de antes no procedió: sus productos siguen en la original. Si esta foto ya no los traía, ni se fueron luego en otra, su resto está corto.
+    val antes = leidas.filter { (otra, d) -> otra.type == SyncIntentTypes.SPLIT_ORDER && otra.seq < fila.seq && d.texto("orderId") == cuenta }
+    val restoCorto = antes.any { (otra, d) ->
+        val contados = foto.map { it.id } + antes.filter { (p, _) -> p.seq > otra.seq && !p.noSeSeparo }.flatMap { (_, p) -> productosDe(p) }
+        otra.noSeSeparo && !contados.containsAll(productosDe(d))
+    }
+    if (restoCorto) return CuentaSeparada(fila.seq, centavos = null, sinAjustes, esLaOriginal = true, renglones = emptyList())
+
+    val resto = datos.centavos("restoCents").takeIf { suyas.all { (_, d) -> d.centavos("importeCents") != null && d.centavos("restoCents") != null } }
+    val siguiente = leidas.firstOrNull { (otra, d) -> otra.seq > fila.seq && (nombra(d, cuenta) || nueva != null && nombra(d, nueva)) }
+    val deshecha = siguiente?.takeIf { (otra, d) ->
+        otra.status == SyncIntentEntity.STATUS_PENDING && deshaceUnaSeparacion(otra, d) && d.texto("sourceLocalOrderId") == nueva
+    } ?: return CuentaSeparada(fila.seq, resto, sinAjustes, esLaOriginal = true, foto.filter { it.id !in seVan })
+    val completa = if (resto != null && importe != null) resto + importe else null
+    return CuentaSeparada(deshecha.first.seq, completa, sinAjustes, esLaOriginal = true, foto)
+}

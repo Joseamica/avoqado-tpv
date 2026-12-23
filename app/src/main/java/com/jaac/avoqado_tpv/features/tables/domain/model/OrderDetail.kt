@@ -185,6 +185,10 @@ data class OrderDetailItem(
      * devoluciones). `null` sin descuentos, con un SERVIDOR que no lo manda o si no se puede repartir: cuenta [total].
      */
     val chargedTotal: BigDecimal? = null,
+    /** hz:14c40593:D5: lo que le toca del total de la cuenta, en centavos; `null` si el SERVIDOR no lo manda o no lo puede repartir. */
+    val parteCents: Long? = null,
+    /** hz:14c40593:D5: el combo o la promoción de la que es parte: esos renglones se separan juntos. */
+    val orderPromotionId: String? = null,
     val notes: String? = null,
     val modifiers: List<OrderDetailModifier> = emptyList(),
     /** Curso/tiempo bajo el que se envió la línea. Null = "Inmediato". */

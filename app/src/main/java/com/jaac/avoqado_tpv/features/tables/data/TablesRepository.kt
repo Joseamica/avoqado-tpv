@@ -660,9 +660,9 @@ class TablesRepository @Inject constructor(
         amount: BigDecimal,
         tip: BigDecimal = BigDecimal.ZERO,
         /**
-         * D86: lo que la terminal creía que debía la cuenta ANTES de este cobro (pesos). Sólo para una cuenta del SERVIDOR
-         * (como ANDROID: la provisional no lo manda). El SERVIDOR lo usa sólo como rastro (`COBRO_SIN_RED_CON_DIFERENCIA`
-         * si su saldo es otro); nunca cambia ni rechaza el cobro, y uno viejo lo ignora.
+         * D86: lo que la terminal creía que debía la cuenta ANTES de este cobro (pesos). La mesa abierta sin red no lo manda (como
+         * ANDROID); una cuenta del SERVIDOR sí, y desde hz:14c40593:D5 también la nueva de una separación, aunque no haya subido. El SERVIDOR
+         * lo usa sólo como rastro (`COBRO_SIN_RED_CON_DIFERENCIA` si su saldo es otro); nunca cambia ni rechaza el cobro, y uno viejo lo ignora.
          */
         saldoEsperado: BigDecimal? = null,
     ): Result<PayCashOutcome> {
@@ -672,7 +672,7 @@ class TablesRepository @Inject constructor(
             addProperty("amountCents", amount.toCents())
             addProperty("tipCents", tip.toCents())
             addProperty("method", "CASH")
-            if (!isProvisional && saldoEsperado != null && saldoEsperado >= BigDecimal.ZERO) {
+            if (saldoEsperado != null && saldoEsperado >= BigDecimal.ZERO) {
                 addProperty("expectedBalanceBeforeCents", saldoEsperado.toCents())
             }
         }

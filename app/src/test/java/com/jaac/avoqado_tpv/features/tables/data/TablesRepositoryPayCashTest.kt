@@ -206,6 +206,20 @@ class TablesRepositoryPayCashTest {
         assertThat(payloadSlot.captured.has("localOrderId")).isTrue()
         assertThat(payloadSlot.captured.get("localOrderId").asString).isEqualTo("local-uuid-123")
         assertThat(payloadSlot.captured.has("orderId")).isFalse()
+        assertThat(payloadSlot.captured.has("expectedBalanceBeforeCents")).isFalse()
+    }
+
+    /** hz:14c40593:D5 (T3): la cuenta nueva de una separación sin red sí sabe cuánto debe, aunque el SERVIDOR todavía no la conozca. */
+    @Test
+    fun una_cuenta_separada_sin_red_manda_lo_que_debia_antes_del_cobro() = runTest {
+        val payloadSlot = slot<JsonObject>()
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.PAY_CASH, capture(payloadSlot), any()) } returns "intent-1"
+        coEvery { outbox.reproducirYResolver(venueId, any()) } returns SyncOutbox.DesenlaceDelIntent.EnEspera
+
+        repo.payCash(venueId, "K1", isProvisional = true, amount = BigDecimal("100.00"), saldoEsperado = BigDecimal("128.70"))
+
+        assertThat(payloadSlot.captured.get("localOrderId").asString).isEqualTo("K1")
+        assertThat(payloadSlot.captured.get("expectedBalanceBeforeCents").asLong).isEqualTo(12_870)
     }
 
     // endregion

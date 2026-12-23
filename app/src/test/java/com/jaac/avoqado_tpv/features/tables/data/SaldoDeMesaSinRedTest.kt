@@ -1,10 +1,13 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -19,6 +22,8 @@ import java.math.BigDecimal
  * terminal le mandó (rondas, valuadas al mandarlas) menos el efectivo que ya encoló; lo que no se puede asegurar queda en gris.
  */
 class SaldoDeMesaSinRedTest {
+
+    @get:org.junit.Rule val mainDispatcherRule = MainDispatcherRule()
 
     private val cuenta = "local-1"
     private var seq = 0L
@@ -147,6 +152,40 @@ class SaldoDeMesaSinRedTest {
         assertThat(idsLocalesDe("orden-1", listOf(aceptada))).isEmpty()
         val enLaCola = aceptada.copy(status = SyncIntentEntity.STATUS_PENDING, resultJson = null)
         assertThat(aperturaConfirmadaDe(cuenta, listOf(enLaCola))).isNull()
+    }
+
+    /** hz:14c40593:D5 (T3): lo cobrado en una cuenta que no se pudo separar casi siempre cae en la original: se busca también con esa llave. */
+    @Test
+    fun la_llave_de_una_separacion_que_no_procedio_tambien_es_de_la_original() {
+        val separacion = fila(SyncIntentTypes.SPLIT_ORDER, """{"orderId":"orden-1","newLocalOrderId":"$cuenta"}""")
+        for (estado in listOf(SyncIntentEntity.STATUS_REJECTED, SyncIntentEntity.STATUS_DISMISSED, SyncIntentEntity.STATUS_DISCARDED)) {
+            assertThat(idsLocalesDe("orden-1", listOf(separacion.copy(status = estado)))).containsExactly(cuenta)
+            assertThat(idsLocalesDe("orden-2", listOf(separacion.copy(status = estado)))).isEmpty()
+        }
+        assertThat(idsLocalesDe("orden-1", listOf(separacion))).isEmpty() // en la cola, la nueva sigue siendo otra cuenta
+    }
+
+    /** hz:14c40593:D5 (T3): la cola no trae precios; sin esto, una ronda sin red en la cuenta original la deja en gris. */
+    @Test
+    fun la_ronda_que_se_queda_en_la_cola_anota_su_valor_tambien_en_una_cuenta_del_SERVIDOR() = runTest {
+        for ((llego, anotadas) in listOf(false to 1, true to 0)) {
+            val sesion = TableSession.Active(tableId = "m1", orderId = "orden-1", version = 3)
+            val carrito = PendingRoundCart().apply {
+                ensureOrder(sesion)
+                repeat(2) { addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("45.00")) }
+            }
+            val repository = mockk<TablesRepository>()
+            var llave = ""
+            coEvery { repository.addItems("v", "orden-1", any(), any(), any(), any()) } coAnswers {
+                llave = arg(4)
+                Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = if (llego) "item-1" else "pending-0"))))
+            }
+            val saldo = SaldoDeMesaSinRed(mockk())
+
+            EnvioDeRondas(carrito, TableSession(), repository, mockk(), saldo).enviar("v", sesion)
+
+            assertThat(saldo.libreta.rondasDe("orden-1").toList()).isEqualTo(listOf(llave to BigDecimal("90.00")).take(anotadas))
+        }
     }
 
     @Test

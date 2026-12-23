@@ -92,16 +92,20 @@ class EnvioDeRondas @Inject constructor(
         } catch (e: Exception) {
             return devolver(ronda, RondaNoGuardadaException(e))
         }
-        // D86: la cola no trae precios; el valor de la ronda al mandarla se anota aparte, por id del intent, para que «Pagar» de esta mesa
-        // abierta sin red sepa cuánto cobrar (ver SaldoDeMesaSinRed).
-        saldoDeMesaSinRed.libreta.anotarRonda(
-            sesion.orderId,
-            enCola,
-            ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal },
-        )
+        anotarValor(ronda, enCola)
         pendingCart.terminar(ronda, enLaColaComo = enCola)
         return Desenlace.Encolada
     }
+
+    /**
+     * D86: la cola no trae precios; el valor de la ronda al mandarla se anota aparte, por id del intent, para que «Pagar» sepa cuánto cobrar en
+     * una mesa abierta sin red (ver SaldoDeMesaSinRed) y, desde hz:14c40593:D5, en una cuenta del SERVIDOR que se separó sin red.
+     */
+    private fun anotarValor(ronda: PendingRoundCart.RondaEnCamino, intentId: String) = saldoDeMesaSinRed.libreta.anotarRonda(
+        ronda.cuenta,
+        intentId,
+        ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal },
+    )
 
     private suspend fun mandar(
         venueId: String,
@@ -132,6 +136,7 @@ class EnvioDeRondas @Inject constructor(
         }
         if (tableSession.current()?.orderId == ronda.cuenta) tableSession.updateVersion(detalle.version)
         val encolada = TablesRepository.wasQueuedOffline(detalle)
+        if (encolada) anotarValor(ronda, intentId)
         pendingCart.terminar(ronda, enLaColaComo = intentId.takeIf { encolada })
         return if (encolada) Desenlace.Encolada else Desenlace.Enviada
     }

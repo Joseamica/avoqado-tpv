@@ -976,23 +976,18 @@ class PrinterManager @Inject constructor(
         totalOrders: Int,
         avgOrderValue: String,
         /**
-         * Desglose por metodo CON propina — el MISMO dato que el corte de la tablet.
-         * Es lo que imprime los tres numeros (Venta / Propina / Total) por metodo.
+         * Renglones de [ReportPaymentBlock]: `lines` (el desglose por forma de pago de todo el negocio) o
+         * `linesFiltradas` (solo los totales de las personas del filtro).
          */
-        tenderBreakdown: com.jaac.avoqado_tpv.features.reports.domain.models.TenderBreakdownResult,
-        /**
-         * Respaldo desde `shifts-summary` (venta SIN propina, credito y debito ya
-         * separados). Solo se imprime si [tenderBreakdown] no se pudo consultar, y
-         * entonces el ticket DICE que le falta la propina.
-         */
-        paymentBreakdown: com.jaac.avoqado_tpv.features.reports.domain.models.PaymentMethodBreakdown,
+        bloqueDePagos: List<String>,
         comparisonText: String? = null,
         venueName: String? = null,
         averageTipPercentage: String? = null,
         waiterTips: List<WaiterTipPrint>? = null,
         ratingsCount: Int? = null,
         staffSales: List<StaffSalesPrint>? = null,
-        staffFilterLabel: String? = null
+        /** Nombres del filtro por mesero; vacio = reporte de todo el negocio. */
+        filtradoPor: List<String> = emptyList()
     ): Result<Unit> {
         return synchronized(candado) { try {
             val printerInstance = printer ?: return Result.failure(
@@ -1017,6 +1012,13 @@ class PrinterManager @Inject constructor(
 
             printerInstance.printStr("$dateRange\n", null)
             printerInstance.printStr("($periodLabel)\n\n", null)
+
+            // Uno por renglon: juntos no caben en 32 columnas y la impresora los corta sin avisar.
+            if (filtradoPor.isNotEmpty()) {
+                printerInstance.printStr("Filtrado por:\n", null)
+                filtradoPor.forEach { printerInstance.printStr("  ${it.take(LINE_WIDTH - 2)}\n", null) }
+                printerInstance.printStr("\n", null)
+            }
 
             // Print timestamp
             val dateFormat = java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale("es", "ES")).apply { timeZone = venueTimeZone }
@@ -1046,7 +1048,7 @@ class PrinterManager @Inject constructor(
             // ========================================
             // Todo el bloque lo arma `ReportPaymentBlock`, que es puro y SI se puede
             // probar sin una impresora enfrente. Aqui solo se imprime lo que devuelve.
-            ReportPaymentBlock.lines(tenderBreakdown, paymentBreakdown).forEach { line ->
+            bloqueDePagos.forEach { line ->
                 printerInstance.printStr(line + "\n", null)
             }
 
@@ -1093,11 +1095,7 @@ class PrinterManager @Inject constructor(
             // ========================================
             if (!staffSales.isNullOrEmpty()) {
                 printerInstance.printStr("--------------------------------\n", null)
-                printerInstance.printStr("VENTAS POR USUARIO\n", null)
-                if (staffFilterLabel != null) {
-                    printerInstance.printStr("($staffFilterLabel)\n", null)
-                }
-                printerInstance.printStr("\n", null)
+                printerInstance.printStr("VENTAS POR USUARIO\n\n", null)
 
                 for (ss in staffSales) {
                     val name = if (ss.name.length > 20) ss.name.take(19) + "." else ss.name

@@ -194,7 +194,7 @@ fun ReportsScreen(
                             colors = switchColors()
                         )
                     }
-                    if (isReviewsEnabled) {
+                    if (isReviewsEnabled && filteredSummary == null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -569,6 +569,11 @@ private fun ReportsSuccessContent(
     // Use filtered summary when staff filter is active
     val displaySummary = filteredSummary ?: summary
 
+    // 🔴 La comparación, las formas de pago y los cortes sólo existen para todo el negocio: con un mesero elegido se
+    // esconden, para que nadie los lea como suyos (hz:3f3a16d1:D2).
+    val hayFiltro = filteredSummary != null
+    val comparisonVisible = comparison.takeUnless { hayFiltro }
+
     // Memoize expensive formatting operations
     val formattedSales = remember(displaySummary.totalSales) { displaySummary.formatTotalSales() }
     val formattedAvgOrder = remember(displaySummary.averageOrderValue) { displaySummary.formatAverageOrderValue() }
@@ -632,8 +637,8 @@ private fun ReportsSuccessContent(
                     value = formattedSales,
                     label = "Ventas",
                     icon = Icons.Default.AttachMoney,
-                    comparisonText = comparison?.salesChange?.let { formatComparisonText(it) },
-                    comparisonTrend = comparison?.getSalesComparison()?.trend?.toComparisonTrend()
+                    comparisonText = comparisonVisible?.salesChange?.let { formatComparisonText(it) },
+                    comparisonTrend = comparisonVisible?.getSalesComparison()?.trend?.toComparisonTrend()
                         ?: ComparisonTrend.NEUTRAL,
                     modifier = Modifier.weight(1f)
                 )
@@ -642,8 +647,8 @@ private fun ReportsSuccessContent(
                     value = displaySummary.totalOrders.toString(),
                     label = "Órdenes",
                     icon = Icons.Default.Receipt,
-                    comparisonText = comparison?.ordersChange?.let { formatComparisonText(it) },
-                    comparisonTrend = comparison?.getOrdersComparison()?.trend?.toComparisonTrend()
+                    comparisonText = comparisonVisible?.ordersChange?.let { formatComparisonText(it) },
+                    comparisonTrend = comparisonVisible?.getOrdersComparison()?.trend?.toComparisonTrend()
                         ?: ComparisonTrend.NEUTRAL,
                     modifier = Modifier.weight(1f)
                 )
@@ -662,8 +667,8 @@ private fun ReportsSuccessContent(
                     value = formattedAvgOrder,
                     label = "Ticket Promedio",
                     icon = Icons.Default.Assessment,
-                    comparisonText = comparison?.avgOrderValueChange?.let { formatComparisonText(it) },
-                    comparisonTrend = comparison?.getAvgOrderValueComparison()?.trend?.toComparisonTrend()
+                    comparisonText = comparisonVisible?.avgOrderValueChange?.let { formatComparisonText(it) },
+                    comparisonTrend = comparisonVisible?.getAvgOrderValueComparison()?.trend?.toComparisonTrend()
                         ?: ComparisonTrend.NEUTRAL,
                     modifier = Modifier.weight(1f)
                 )
@@ -672,14 +677,21 @@ private fun ReportsSuccessContent(
 
         // Payment methods section — extra top padding for section separation
         item {
-            PaymentMethodsChart(
-                breakdown = paymentBreakdown,
-                modifier = Modifier.padding(
-                    top = sizes.spacingSmall,
-                    start = sizes.paddingScreen,
-                    end = sizes.paddingScreen
-                )
+            val modifierDeSeccion = Modifier.padding(
+                top = sizes.spacingSmall,
+                start = sizes.paddingScreen,
+                end = sizes.paddingScreen
             )
+            if (hayFiltro) {
+                Text(
+                    text = "La comparación, las formas de pago y los cortes de caja son de todo el negocio. Quita el filtro para verlos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = modifierDeSeccion
+                )
+            } else {
+                PaymentMethodsChart(breakdown = paymentBreakdown, modifier = modifierDeSeccion)
+            }
         }
 
         // Staff sales breakdown (always visible — collapsible section)
@@ -692,7 +704,7 @@ private fun ReportsSuccessContent(
         }
 
         // Shift history section — extra top padding for section separation
-        item {
+        if (!hayFiltro) item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -721,7 +733,7 @@ private fun ReportsSuccessContent(
 
         // Shift cards
         items(
-            items = shifts,
+            items = if (hayFiltro) emptyList() else shifts,
             key = { shift -> shift.id }
         ) { shift ->
             androidx.compose.material3.Card(

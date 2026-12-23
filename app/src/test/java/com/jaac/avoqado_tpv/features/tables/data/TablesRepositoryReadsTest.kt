@@ -286,6 +286,23 @@ class TablesRepositoryReadsTest {
 
     // endregion
 
+    // region — getProducts
+
+    /** hz:d5513640:D1: el DUEÑO apaga «Desayunos» y sus productos no salen en «Todos» ni en el buscador, igual que sin internet. */
+    @Test
+    fun D1_lo_de_una_categoria_apagada_no_sale_en_el_menu_y_sin_el_dato_se_queda() = runTest {
+        val json = """{"data":[
+            {"id":"p-cafe","name":"Café","price":45,"categoryId":"c-1","active":true,"category":{"id":"c-1","name":"Bebidas","active":true}},
+            {"id":"p-chilaquiles","name":"Chilaquiles","price":120,"categoryId":"c-2","active":true,"category":{"id":"c-2","name":"Desayunos","active":false}},
+            {"id":"p-sin-dato","name":"Pan","price":10,"categoryId":"c-3","active":true}]}"""
+        coEvery { api.getProducts(venueId) } returns
+            Response.success(com.google.gson.Gson().fromJson(json, com.jaac.avoqado_tpv.features.tables.data.api.dto.ProductsCatalogResponse::class.java))
+
+        assertThat(repo.getProducts(venueId).getOrThrow().map { it.id }).containsExactly("p-cafe", "p-sin-dato").inOrder()
+    }
+
+    // endregion
+
     // region — getFloorElements
 
     @Test

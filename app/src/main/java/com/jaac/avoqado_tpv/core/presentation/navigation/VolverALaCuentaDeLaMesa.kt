@@ -46,8 +46,12 @@ internal fun NavController.abrirMenuDeLaMesa() {
     navigate(NavRoute.TableMenu.route)
 }
 
-/** hz:14c40593:D5: se separó una cuenta desde «Cobrar»: se vuelve a entrar para cobrar la nueva, sin propina ni nada de la anterior. */
-internal fun NavController.volverAEntrarACobrar() {
+/**
+ * hz:14c40593:D5: se separó una cuenta desde «Cobrar»: se vuelve a entrar para cobrar la nueva, sin propina ni nada de la anterior. Sólo si
+ * ese «Cobrar» ([entrada]) sigue al frente: el que ya se está yendo no abre nada.
+ */
+internal fun NavController.volverAEntrarACobrar(entrada: NavBackStackEntry) {
+    if (currentBackStackEntry != entrada) return
     navigate(NavRoute.TableCheckout.route) {
         popUpTo(NavRoute.TableCheckout.route) { inclusive = true }
     }

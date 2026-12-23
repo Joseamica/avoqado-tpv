@@ -169,15 +169,19 @@ class VolverALaCuentaDeLaMesaTest {
         // hz:14c40593:D5: «atrás» caía en el cobro de la cuenta original, con lo que debía antes de separarla.
         val nav = controladorEnElPlano()
         nav.abrirCobroDeLaMesa()
-        val anterior = nav.currentBackStackEntry?.id
+        val anterior = nav.currentBackStackEntry!!
 
-        nav.volverAEntrarACobrar()
+        nav.volverAEntrarACobrar(anterior)
 
         assertEquals(NavRoute.TableCheckout.route, nav.currentDestination?.route)
-        assertFalse("Es la misma pantalla, con la propina de la otra cuenta", nav.currentBackStackEntry?.id == anterior)
+        assertFalse("Es la misma pantalla, con la propina de la otra cuenta", nav.currentBackStackEntry?.id == anterior.id)
         assertTrue(nav.popBackStack())
         assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
         assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
+
+        // El MESERO ya se salió: el cobro que se iba no lo regresa.
+        nav.volverAEntrarACobrar(anterior)
         assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
     }
 

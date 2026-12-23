@@ -504,6 +504,8 @@ internal class BlumonDelDueno : PuertoBlumon {
     /** Lo que salió en cada venta, y cuántos reversos salieron. */
     val cuerpos = mutableListOf<String>()
     var reversos = 0
+    /** Lo que saldría en cada reverso: el de la venta con su motivo, como lo manda `ClienteBlumon`. */
+    val cuerposDeReverso = mutableListOf<String>()
     /** Task 13: Blumon no da sesión (el paso 2 sale `SIN_LLAVES`). */
     var sinSesion = false
     /** Blumon tampoco renueva el token. */
@@ -528,6 +530,7 @@ internal class BlumonDelDueno : PuertoBlumon {
 
     override suspend fun reversar(congelado: CuerpoCongelado, espera: Duration, limites: LimitesDelEnvio, alLeer: (Respuesta) -> Unit): Respuesta {
         reversos++
+        cuerposDeReverso += texto(congelado.cuerpo.conMotivoDeReverso())
         return reverso(referenciaDe(congelado.cuerpo))
     }
 

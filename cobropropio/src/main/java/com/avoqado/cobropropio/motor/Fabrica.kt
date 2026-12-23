@@ -36,7 +36,7 @@ import javax.crypto.SecretKey
  * en PRODUCCION; [pinDelServidor] opcional (hoy la app lo tiene apagado a propósito, `NetworkModule.provideCertificatePinner`),
  * pero si trae pines, alguno aplica al host y la URL es `https://` (OkHttp sólo revisa el pin en TLS).
  * Una segunda llamada sobre la misma libreta truena.
- * [abrirChip] (bloque 2): la venta Mastercard por chip con NIP. La abren la app y el laboratorio.
+ * [abrirChip] (bloque 2): la venta por chip con NIP, de Mastercard, Visa y Amex. La abren la app y el laboratorio.
  * [formaDelSobre], sólo del laboratorio, recibe, una vez por venta por chip con respuesta, las rutas, tipos y largos del sobre del banco
  * (nunca un valor). [perderLaRespuesta], del laboratorio y de un APK depurable de la app (`CompuertasDeQa`), nunca del de los negocios, se
  * pregunta en cada cobro y con `true` tira la respuesta que llegó a ESE cobro.

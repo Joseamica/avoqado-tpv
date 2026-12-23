@@ -83,15 +83,6 @@ object LecturasDePrueba {
     fun mastercardCelularCancelacion(importe: Long = PESO) =
         lectura(Marca.MASTERCARD, ResultadoKernel.NEGADA_SIN_BANCO, 0, Cvm.SIN_CVM, mc(importe, true, false, "3F0002"))
 
-    /**
-     * Bloque 2: Mastercard por CHIP con el NIP verificado por la tarjeta (9F34 440302: NIP cifrado fuera de línea, exitoso), 95 en
-     * ceros, ARQC y el AID de Mastercard. `cvm = PIN` y `entrada = CHIP`: lo que el perfil del chip admitirá.
-     */
-    fun mastercardChipVenta(importe: Long = PESO) = Lectura(
-        Marca.MASTERCARD, Entrada.CHIP, ResultadoKernel.PIDE_BANCO, 0, Cvm.PIN,
-        mc(importe, false, true, "440302") - 0x9F03 + (0x84 to "A0000000041010"), // el kernel de contacto no lo devuelve (PAX, 21-dic)
-    )
-
     // ── Amex: ARQC en venta y en cancelación, sin 9F03; el plástico trae 9F67 y el celular trae 9F71 sin 9F67 ──
     private fun amex(importe: Long, cancelacion: Boolean, celular: Boolean) =
         tags(PAN_AMEX, importe, cancelacion, true, "1F0002") - 0x9F03 + (0x84 to "A000000025010801") + (0x9F6E to "20700000") +
@@ -108,6 +99,19 @@ object LecturasDePrueba {
 
     fun amexCelularCancelacion(importe: Long = PESO) =
         lectura(Marca.AMEX, ResultadoKernel.PIDE_BANCO, 0, Cvm.SIN_CVM, amex(importe, true, true) - 0x9F67)
+
+    // ── Por CHIP (bloque 2): el NIP verificado por la tarjeta (9F34 440302: cifrado fuera de línea, exitoso), ARQC, el AID de la
+    // marca y sin 9F03, que el kernel de contacto no devuelve (PAX, 21-dic). El 95 de Visa y Amex es el medido el 22-dic ──
+    private fun chip(marca: Marca, pan: String, aid: String, tvr: String, importe: Long) = Lectura(
+        marca, Entrada.CHIP, ResultadoKernel.PIDE_BANCO, 0, Cvm.PIN,
+        tags(pan, importe, false, true, "440302") - 0x9F03 + mapOf(0x84 to aid, 0x95 to tvr),
+    )
+
+    fun mastercardChipVenta(importe: Long = PESO) = chip(Marca.MASTERCARD, PAN_MASTERCARD, "A0000000041010", "0000000000", importe)
+
+    fun visaChipVenta(importe: Long = PESO) = chip(Marca.VISA, PAN_VISA, "A0000000031010", "0080008000", importe)
+
+    fun amexChipVenta(importe: Long = PESO) = chip(Marca.AMEX, PAN_AMEX, "A000000025010801", "0000008000", importe)
 
     // ── Sin medir o ambiguas ──
 

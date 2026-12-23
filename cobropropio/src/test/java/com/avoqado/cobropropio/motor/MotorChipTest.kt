@@ -18,6 +18,7 @@ import com.avoqado.cobropropio.dominio.EventoDeCobro.PorConfirmar
 import com.avoqado.cobropropio.dominio.EvidenciaCapturada
 import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.Lectura
+import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.RegresoDelChip
 import com.avoqado.cobropropio.dominio.RespuestaDelBanco
@@ -94,13 +95,16 @@ class MotorChipTest {
     }
 
     /** El chip gana el sondeo de cada folio y su `Leida` llega con la ranura abierta. `orden` cuenta desde esa `Leida`. */
-    private fun MundoDelDueno.porChip(cambio: (Lectura) -> Lectura = { it }) {
+    private fun MundoDelDueno.porChip(tarjeta: (Long) -> Lectura = LecturasDePrueba::mastercardChipVenta, cambio: (Lectura) -> Lectura = { it }) {
         lector.chip = { it in lector.reservados }
         lector.lectura = { importe ->
             orden.clear()
-            ResultadoDeLectura.Leida(cambio(LecturasDePrueba.mastercardChipVenta(importe).toque(lector.lecturas)), SIN_ACREDITAR)
+            ResultadoDeLectura.Leida(cambio(tarjeta(importe).toque(lector.lecturas)), SIN_ACREDITAR)
         }
     }
+
+    /** La tarjeta pide que el banco revise el NIP: ninguna marca lo admite por chip. */
+    private fun conNipEnLinea(l: Lectura) = l.con(tags = mapOf(0x9F34 to "420302"))
 
     private fun MundoDelDueno.fila(s: SolicitudDeVenta): IntentoEntity = requireNotNull(libreta.buscar(s.id))
 
@@ -167,9 +171,7 @@ class MotorChipTest {
             },
             Triple("aprobación con la base ocupada más de 30 s", EstadoDelIntento.APROBADO) { bancoAprueba(); baseOcupadaAlAprobar(35_000) },
             Triple("cero bytes", EstadoDelIntento.NO_SALIO) { blumon.venta = { Respuesta.NoEnviada } },
-            Triple("chip no admitido", EstadoDelIntento.NO_SALIO) {
-                lector.lectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).con(entrada = Entrada.CHIP), SIN_ACREDITAR) }
-            },
+            Triple("chip no admitido", EstadoDelIntento.NO_SALIO) { porChip(cambio = ::conNipEnLinea) },
             Triple("corte antes de salir", EstadoDelIntento.NO_SALIO) { s ->
                 motor.antesDelPuntoSinRetorno = { withContext(NonCancellable) { motor.cortar(s) } }
             },
@@ -379,9 +381,10 @@ class MotorChipTest {
     }
 
     @Test fun `a14 chip no admitido es NO_SALIO CHIP_NO_ADMITIDO y no sale al banco`() = prueba {
-        lector.chip = { it in lector.reservados }
-        lector.lectura = { ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(it).con(entrada = Entrada.CHIP), SIN_ACREDITAR) }
-        noSale("Visa por chip", MotivoNoSalio.CHIP_NO_ADMITIDO, MotivoNoAdmitida.CHIP_TODAVIA_NO)
+        porChip(LecturasDePrueba::visaChipVenta, ::conNipEnLinea)
+        noSale("Visa con NIP en línea", MotivoNoSalio.CHIP_NO_ADMITIDO, MotivoNoAdmitida.NIP_NO_PERMITIDO)
+        porChip { it.con(sin = setOf(0x84)) }
+        noSale("sin 84 no se sabe la marca", MotivoNoSalio.CHIP_NO_ADMITIDO, MotivoNoAdmitida.CHIP_TODAVIA_NO)
     }
 
     @Test fun `a14b Mastercard por chip con NIP invalido que llega como Leida no sale al banco`() = prueba {
@@ -932,6 +935,45 @@ class MotorChipTest {
         for (abierto in listOf(true, false)) prueba(chipAbierto = abierto) {
             assertTrue(cobrar(solicitud()).last() is Aprobado)
             assertEquals(listOf(abierto), lector.reservasConChip)
+        }
+    }
+
+    // ───────────── Visa y Amex por chip (bloque 4B): el mismo camino que la Mastercard de arriba ─────────────
+
+    private val visaYAmex = listOf<Pair<Marca, (Long) -> Lectura>>(
+        Marca.VISA to LecturasDePrueba::visaChipVenta, Marca.AMEX to LecturasDePrueba::amexChipVenta,
+    )
+
+    @Test fun `a31 una venta Visa y una Amex por chip salen al banco, se aprueban y dan CHIP`() {
+        for ((marca, tarjeta) in visaYAmex) prueba {
+            porChip(tarjeta)
+            bancoAprueba()
+            val s = solicitud()
+            val final = cobrar(s).last()
+            assertEquals("$final", marca to Entrada.CHIP, (final as? Aprobado)?.let { it.marca to it.entrada })
+            prueba.advanceUntilIdle()
+            assertEquals("$marca", 1, blumon.ventas)
+            assertTrue("$marca: ${dejadas(s)}", dejadas(s).first() is RespuestaDelBanco.Aprobada)
+            val f = fila(s)
+            assertEquals(Triple(EstadoDelIntento.APROBADO, marca, Entrada.CHIP), Triple(f.estado, f.marca, f.entrada))
+            assertEquals("$marca: sólo la Amex no gasta contador", marca == Marca.AMEX, f.contadorUsado == null)
+        }
+    }
+
+    /** Blumon encuentra por folio y contador la venta que se reversa; el de la Amex sólo va en `plainData`, así que su reverso lo tiene que copiar. */
+    @Test fun `a32 con la respuesta perdida sale el reverso de la Visa y el de la Amex, con el mismo contador de su venta`() {
+        for ((marca, tarjeta) in visaYAmex) prueba {
+            porChip(tarjeta)
+            blumon.venta = { SIN_RESPUESTA }
+            val s = solicitud()
+            assertEquals("$marca", EventoDeCobro.NoSeCobro, cobrar(s).last())
+            prueba.advanceUntilIdle()
+            val (venta, reverso) = listOf(blumon.cuerpos, blumon.cuerposDeReverso).map { JsonParser.parseString(it.single()).asJsonObject }
+            for (campo in listOf("reference", "entryMode", "authentication", "presentCardData", "dukptData", "plainData"))
+                assertEquals("$marca $campo", venta.get(campo), reverso.get(campo))
+            assertEquals("$marca", if (marca == Marca.AMEX) 1 else null, reverso.getAsJsonObject("plainData")?.get("realCounter")?.asInt)
+            assertEquals("$marca", marca != Marca.AMEX, reverso.has("dukptData"))
+            soloSinRespuesta("$marca", s)
         }
     }
 

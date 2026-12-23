@@ -248,7 +248,7 @@ fun PaymentDetailBottomSheet(
                                 color = MaterialTheme.colorScheme.error
                             )
                             Text(
-                                text = "$${payment.refundedAmount.setScale(2)}",
+                                text = "$" + String.format(java.util.Locale.US, "%,.2f", payment.refundedAmount),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.error

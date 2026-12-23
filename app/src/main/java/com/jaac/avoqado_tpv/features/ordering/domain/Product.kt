@@ -78,7 +78,7 @@ data class Product(
      * Used in ProductCard: "$12.00"
      */
     val formattedPrice: String
-        get() = String.format(java.util.Locale.US, "$%.2f", price)
+        get() = String.format(java.util.Locale.US, "$%,.2f", price)
 
     /**
      * Convenience property: Is product currently orderable?
@@ -231,8 +231,8 @@ data class ProductModifier(
         get() = when {
             // signum y no `==`: un extra gratis llega del SERVIDOR como 0.0 o 0.00 y con `==` salía «-$0.00» (hoja y ticket).
             priceAdjustment.signum() == 0 -> "Gratis"
-            priceAdjustment > BigDecimal.ZERO -> String.format(java.util.Locale.US, "+$%.2f", priceAdjustment)
-            else -> String.format(java.util.Locale.US, "-$%.2f", priceAdjustment.abs())  // Discount (rare)
+            priceAdjustment > BigDecimal.ZERO -> String.format(java.util.Locale.US, "+$%,.2f", priceAdjustment)
+            else -> String.format(java.util.Locale.US, "-$%,.2f", priceAdjustment.abs())  // Discount (rare)
         }
 }
 

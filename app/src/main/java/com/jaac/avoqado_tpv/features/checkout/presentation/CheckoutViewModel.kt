@@ -6,6 +6,7 @@ import com.google.gson.Gson
 import com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
+import com.jaac.avoqado_tpv.core.printer.ReportPaymentBlock
 import com.jaac.avoqado_tpv.features.checkout.domain.model.VentaGuardadaVista
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
@@ -126,7 +127,7 @@ internal fun nombreParaElDescuento(c: Customer?): String =
 /** `10 %`, `12.5 %` (sin ceros de más) o `$50.00`, como lo leen los avisos del descuento del cliente. */
 fun textoDelValor(d: DescuentoDelCliente): String = when (d.tipo) {
     DiscountType.PERCENTAGE -> BigDecimal.valueOf(d.valor).stripTrailingZeros().toPlainString() + " %"
-    DiscountType.FIXED -> "$" + BigDecimal.valueOf(d.valor).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+    DiscountType.FIXED -> ReportPaymentBlock.money(BigDecimal.valueOf(d.valor))
 }
 
 @HiltViewModel
@@ -1665,7 +1666,7 @@ class CheckoutViewModel @Inject constructor(
      * `descuento-venta` del POS (D21). `null` = el coordinador falló.
      */
     private suspend fun pedirPinDelDescuento(venueId: String, llave: String, d: DescuentoConPin, forzar: Boolean): Autorizacion? = try {
-        val importe = "\$" + d.centavos.centsToPesos().setScale(2).toPlainString()
+        val importe = ReportPaymentBlock.money(d.centavos.centsToPesos())
         autorizacionDeGerente.paraPermiso(
             venueId = venueId,
             permisoLocal = d.permiso,

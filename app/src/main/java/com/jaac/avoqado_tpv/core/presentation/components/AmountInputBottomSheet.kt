@@ -25,6 +25,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.jaac.avoqado_tpv.core.presentation.screens.conComaDeMiles
 import java.math.BigDecimal
 
 /**
@@ -57,7 +58,7 @@ fun AmountInputBottomSheet(
 
     // Display amount as typed (no forced decimals while typing)
     val formattedAmount = remember(amount) {
-        "$$amount"
+        "$" + conComaDeMiles(amount)
     }
 
     // Check if amount is valid (> 0)

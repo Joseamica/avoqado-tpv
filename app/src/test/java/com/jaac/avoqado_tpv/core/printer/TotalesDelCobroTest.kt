@@ -26,7 +26,7 @@ class TotalesDelCobroTest {
     fun `PAX money at database limits keeps every digit and currency on one line`() {
         val p = TotalesDelCobro.desdeLoCobrado(d("0.01"), d("0"), d("99999999.98"), listOf(d("99999999.99")))
         val rows = TotalesDelCobro.renglonesPax(p, emptyList())
-        assertEquals(listOf("Subtotal: $99999999.99 MXN", "Descuento: -$99999999.98 MXN"), rows.map { it.replace(Regex(" +"), " ") })
+        assertEquals(listOf("Subtotal: $99,999,999.99 MXN", "Descuento: -$99,999,999.98 MXN"), rows.map { it.replace(Regex(" +"), " ") })
         assertTrue("Money would wrap on PAX: $rows", rows.all { it.length <= 32 && it.endsWith(" MXN") })
     }
 

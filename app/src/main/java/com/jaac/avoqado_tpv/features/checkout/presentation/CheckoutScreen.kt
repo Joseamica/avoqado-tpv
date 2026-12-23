@@ -725,11 +725,11 @@ fun CheckoutScreen(
         val venta = vista.venta
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Esta venta ya quedó cobrada y guardada: $${String.format(java.util.Locale.US, "%.2f", (venta.totalCents.toLong() + vista.propinaCents) / 100.0)}") },
+            title = { Text("Esta venta ya quedó cobrada y guardada: $${String.format(java.util.Locale.US, "%,.2f", (venta.totalCents.toLong() + vista.propinaCents) / 100.0)}") },
             text = {
                 Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
                     venta.renglones.forEach { renglon ->
-                        Text("${renglon.cantidad}× ${renglon.nombre} · $${String.format(java.util.Locale.US, "%.2f", renglon.totalCents / 100.0)}")
+                        Text("${renglon.cantidad}× ${renglon.nombre} · $${String.format(java.util.Locale.US, "%,.2f", renglon.totalCents / 100.0)}")
                         renglon.extras.forEach { Text("  + ${it.nombre}", style = MaterialTheme.typography.bodySmall) }
                         renglon.nota?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     }

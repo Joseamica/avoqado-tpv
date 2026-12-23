@@ -548,16 +548,17 @@ class SaldoDeMesaSinRed @Inject constructor(
     }
 
     /**
-     * ¿Cancelar o fusionar [cuentas] le ganaría a algo sin subir? Las rondas y aperturas cuentan sean de la mesa que sean: sin el acuse
-     * no se sabe de qué cuenta son (Codex r9 #1). Lo demás (un abono), sólo si es de ellas: el de otra mesa, detenido por su caja, no
-     * debe frenar a ésta (r10 #1, r11 #2).
+     * ¿Cancelar o fusionar [cuentas] le ganaría a algo sin subir? Las rondas, aperturas y separaciones cuentan sean de la mesa que sean:
+     * sin el acuse no se sabe de qué cuenta son (Codex r9 #1). Lo demás (un abono), sólo si es de ellas: el de otra mesa, detenido por su
+     * caja, no debe frenar a ésta (r10 #1, r11 #2).
      */
     suspend fun faltaSubirAlgo(venueId: String, cuentas: List<String>): Boolean {
         // Primero la cola y luego los ids: si la apertura se confirma en medio, todavía sale en la cola (Codex r12 #1).
         val porSubir = syncOutbox.porSubir(venueId)
         val ids = cuentas.flatMap { idsDe(venueId, it, emptyList()) }
         return porSubir.any { fila ->
-            fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || ids.any { it in fila.payloadJson }
+            fila.type == SyncIntentTypes.ADD_ITEMS || fila.type == SyncIntentTypes.OPEN_TABLE || fila.type == SyncIntentTypes.SPLIT_ORDER ||
+                ids.any { it in fila.payloadJson }
         }
     }
 
@@ -660,9 +661,11 @@ class SaldoDeMesaSinRed @Inject constructor(
     private suspend fun cuentasDe(venueId: String, orderId: String, otrosIds: List<String>, origenes: List<String>): List<String> =
         (idsDe(venueId, orderId, otrosIds) + origenesDe(venueId, orderId, origenes)).distinct()
 
-    /** Los ids de la cuenta [orderId] en las colas: el real, [otrosIds] y los que da [idsLocalesDe]. */
-    private suspend fun idsDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> =
-        (listOf(orderId) + otrosIds + idsLocalesDe(orderId, syncOutbox.aperturasConfirmadasConResultado(venueId, orderId))).distinct()
+    /** Los ids de la cuenta [orderId] en las colas: el real, [otrosIds], la llave que dice su lectura ([RelojDeLaCola.nacioCon]) y los de [idsLocalesDe]. */
+    private suspend fun idsDe(venueId: String, orderId: String, otrosIds: List<String>): List<String> = (
+        listOf(orderId) + otrosIds + listOfNotNull(syncOutbox.reloj.llaveDe(orderId)) +
+            idsLocalesDe(orderId, syncOutbox.aperturasConfirmadasConResultado(venueId, orderId))
+    ).distinct()
 
     /**
      * hz:80ad6cb1:D2 (Codex c-r3 #4, c-plan-b #1, c-r5 #3): las cuentas de las que [orderId] salió como cuenta aparte, con sus ids locales:

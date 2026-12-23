@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
+import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -257,6 +258,7 @@ class SaldoDeMesaSinRedTest {
         val outbox = mockk<SyncOutbox>()
         val pagos = mockk<PendingPaymentDao>()
         val saldo = SaldoDeMesaSinRed(outbox, pagos)
+        every { outbox.reloj } returns RelojDeLaCola()
         coEvery { outbox.aperturasConfirmadasConResultado("v", cuenta) } returns emptyList()
         coEvery { outbox.vivasQueMencionan("v", cuenta) } returns emptyList()
         coEvery { pagos.deLasCuentas("v", listOf(cuenta)) } returns emptyList()

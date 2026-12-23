@@ -108,6 +108,8 @@ data class OrderDetail(
     val tarjeta: TarjetaDeLaCuenta? = null,
     /** La hora exacta, al milisegundo, en que un aparato abrió esta cuenta sin red (ISO). Con ella se reconoce aunque la muevan de mesa. */
     val clientCreatedAt: String? = null,
+    /** hz:14c40593:D5: de qué cuenta se separó ésta; `null` si de ninguna, si la separación se deshizo o con un SERVIDOR que no lo manda. */
+    val separadaDe: SeparadaDe? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
@@ -234,3 +236,9 @@ data class OrderDetailPayment(
 )
 
 data class OrderDetailAllocation(val orderItemId: String? = null)
+
+/**
+ * hz:14c40593:D5: la cuenta de la que se separó una que sigue abierta. [newLocalOrderId] es la llave que le puso la terminal que la separó:
+ * a nombre de ella está en su cola hasta el acuse. `null` si nació sin llave o con un SERVIDOR que no la manda.
+ */
+data class SeparadaDe(val orderId: String = "", val orderNumber: String = "", val newLocalOrderId: String? = null)

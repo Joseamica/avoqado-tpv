@@ -12,10 +12,13 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.SeparadaDe
+import com.jaac.avoqado_tpv.features.tables.presentation.TableCheckoutState
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import retrofit2.Response
 import java.io.IOException
 import java.math.BigDecimal
 
@@ -290,6 +294,70 @@ class SaldoDeCuentaSeparadaTest {
         assertThat(saldos.pendienteDeSubir(VENUE, ORIGINAL)).isNull()
     }
 
+    // ── El SERVIDOR sí la separó y se perdió la respuesta: la misma cuenta llega con su folio antes que el acuse ──
+
+    @Test
+    fun `P1 cobrada con su llave, la misma cuenta ya con folio no se cobra otra vez mientras no suba`() = runBlocking<Unit> {
+        val nueva = separar(MESA_4, POZOLE)
+        val efectivo = cobrar("localOrderId", nueva, 8_910)
+
+        val conFolio = leerConFolio(separadaCon(nueva))
+
+        assertThat(conFolio.separadaDe).isEqualTo(SeparadaDe(ORIGINAL, "A-101", nueva))
+        assertThat(efectivoYTarjeta(conFolio)).containsExactly(MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_SIN_SINCRONIZAR)
+        assertThat(saldos.fotoDelDinero(VENUE, CON_FOLIO, emptyList(), emptyList()).keys).containsExactly(efectivo)
+        assertThat(saldos.estadosEnLaCola(VENUE, CON_FOLIO)).containsKey(efectivo)
+        assertThat(saldos.tieneAlgoSinSubir(VENUE, CON_FOLIO)).isTrue() // «Cobrar» del plano no le pone importe
+    }
+
+    @Test
+    fun `P1 sin cobrar todavía, la cuenta con folio tampoco se cobra mientras su separación siga en la cola`() = runBlocking<Unit> {
+        val conFolio = leerConFolio(separadaCon(separar(MESA_4, POZOLE)))
+
+        assertThat(efectivoYTarjeta(conFolio)).containsExactly(CAMBIOS_SIN_SINCRONIZAR, CAMBIOS_SIN_SINCRONIZAR)
+    }
+
+    @Test
+    fun `P1 antes y después del acuse, la cuenta con folio cuenta ese efectivo una sola vez`() = runBlocking<Unit> {
+        val nueva = separar(MESA_4, POZOLE)
+        val efectivo = cobrar("localOrderId", nueva, 8_910)
+        val sello = saldos.sello()
+        val conFolio = leerConFolio(separadaCon(nueva))
+        suspend fun porConfirmar() = saldos.efectivoPorConfirmar(VENUE, CON_FOLIO, emptyList(), sello, conFolio).toPlainString()
+        assertThat(porConfirmar()).isEqualTo("89.10")
+
+        subio(separacionDe(nueva), ACUSE_DEL_POZOLE)
+        assertThat(porConfirmar()).isEqualTo("89.10") // ahora la conocen su llave y su acuse
+        subio(efectivo)
+        assertThat(porConfirmar()).isEqualTo("89.10") // esa lectura salió antes de que subiera
+        assertThat(saldos.pendienteDeSubir(VENUE, CON_FOLIO)).isNull()
+    }
+
+    @Test
+    fun `la cuenta que separó otra terminal se cobra, aunque ésta tenga otra separación de la misma mesa en la cola`() = runBlocking<Unit> {
+        separar(MESA_4, POZOLE)
+
+        assertThat(efectivoYTarjeta(leerConFolio(separadaCon("llave-de-otra-terminal")))).containsExactly(null, null)
+    }
+
+    @Test
+    fun `con un SERVIDOR que todavía no manda la llave, la cuenta con folio se cobra como hoy`() = runBlocking<Unit> {
+        separar(MESA_4, POZOLE)
+
+        for (sinLlave in listOf("null", """{"orderId":"$ORIGINAL","orderNumber":"A-101"}""", """{"orderId":"$ORIGINAL","orderNumber":"A-101","newLocalOrderId":null}""")) {
+            assertThat(efectivoYTarjeta(leerConFolio(sinLlave))).containsExactly(null, null)
+        }
+    }
+
+    @Test
+    fun `cancelar o fusionar cualquier cuenta espera a que suba la separación, como con una mesa abierta sin red`() = runBlocking<Unit> {
+        val separacion = separacionDe(separar(MESA_4, POZOLE))
+        assertThat(saldos.faltaSubirAlgo(VENUE, listOf("otra-cuenta"))).isTrue()
+
+        subio(separacion)
+        assertThat(saldos.faltaSubirAlgo(VENUE, listOf("otra-cuenta"))).isFalse()
+    }
+
     // ── La hoja: qué productos hay y si se sabe cuánto debe cada parte ──────
 
     @Test
@@ -382,9 +450,25 @@ class SaldoDeCuentaSeparadaTest {
 
     private suspend fun separacionDe(nueva: String): String = db.syncIntentDao().separacionesQueMencionan(VENUE, nueva).single().id
 
-    private suspend fun subio(id: String) = outbox.applyAck(id, SyncIntentEntity.STATUS_ACKED, null)
+    private suspend fun subio(id: String, acuse: String? = null) = outbox.applyAck(id, SyncIntentEntity.STATUS_ACKED, null, resultJson = acuse)
 
     private suspend fun rechazar(id: String) = outbox.applyAck(id, SyncIntentEntity.STATUS_REJECTED, "ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE")
+
+    /** De dónde salió una cuenta, como lo dice el SERVIDOR al leerla: la [llave] es la que le puso la terminal que la separó. */
+    private fun separadaCon(llave: String) = """{"orderId":"$ORIGINAL","orderNumber":"A-101","newLocalOrderId":"$llave"}"""
+
+    /** El Pozole ya separado, leído por su folio como lo leen «Cobrar mesa», «Ver cuenta» y el plano. */
+    private suspend fun leerConFolio(separadaDe: String): OrderDetail {
+        val cuenta = """{"id":"$CON_FOLIO","orderNumber":"A-102","version":3,"total":89.10,"payments":[],"tarjeta":{"total":89.10,"restante":89.10},"separadaDe":$separadaDe}"""
+        coEvery { api.getOrder(VENUE, CON_FOLIO) } returns Response.success(OrderDetailResponse(data = Gson().fromJson(cuenta, OrderDetail::class.java)))
+        return repo.getOrder(VENUE, CON_FOLIO).getOrThrow()
+    }
+
+    /** Por qué esperan «Efectivo» y «Tarjeta» en «Cobrar mesa» con la cuenta [leida]; `null` = se puede cobrar. */
+    private suspend fun efectivoYTarjeta(leida: OrderDetail): List<String?> {
+        val pantalla = TableCheckoutState(check = leida, pendienteSinSubir = saldos.pendienteDeSubir(VENUE, leida.id, mesa = MESA))
+        return listOf(pantalla.efectivoBloqueadoPor, pantalla.cardPaymentDisabledReason)
+    }
 
     /** La cuenta como la contesta el SERVIDOR, con esos campos cambiados. */
     private fun leida(vararg cambios: Pair<String, Any>): OrderDetail {
@@ -398,7 +482,12 @@ class SaldoDeCuentaSeparadaTest {
     private companion object {
         const val VENUE = "venue-1"
         const val ORIGINAL = "cuenta-original"
+        const val CON_FOLIO = "cuenta-nueva"
         const val MESA = "mesa-4"
+
+        /** Lo que contesta el SERVIDOR al separar el Pozole: la original queda en la 8 y nace la cuenta con folio. */
+        const val ACUSE_DEL_POZOLE =
+            """{"orderId":"$ORIGINAL","sourceVersion":8,"createdOrderId":"$CON_FOLIO","createdOrderNumber":"A-102","createdVersion":3}"""
         const val FALTA_SU_IMPORTE = "Esta cuenta se separó sin internet y falta confirmar su importe: cóbrala cuando vuelva la conexión."
 
         val TACOS = RenglonDeCuenta("item-tacos", "Tacos", cantidad = 1, parteCents = 11_880)

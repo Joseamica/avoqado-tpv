@@ -584,6 +584,8 @@ class TablesRepository @Inject constructor(
     private fun Response<OrderDetailResponse>.toOrderDetailResult(): Result<OrderDetail> {
         val data = body()?.data
         return if (isSuccessful && data != null) {
+            // hz:14c40593:D5: por aquí pasa toda lectura con la que se cobra (ver [SaldoDeMesaSinRed.pendienteDeSubir]).
+            data.separadaDe?.newLocalOrderId?.let { syncOutbox.reloj.nacioCon(data.id, it) }
             Result.success(data)
         } else {
             val cuerpo = errorBody()?.string()

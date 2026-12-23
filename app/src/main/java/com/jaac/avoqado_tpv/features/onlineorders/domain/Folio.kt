@@ -49,9 +49,10 @@ data class ComandaDeFolio(
 
 /**
  * hz:a5bfc2b4:D1: un pedido para cuando termine una clase: se paga al llegar y el SERVIDOR lo suelta solo a su hora. [sale] = a qué hora;
- * sólo viene mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara).
+ * sólo viene mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara). [prepararA] = a qué hora se prepararía uno
+ * por pagar; no espera nada todavía.
  */
-data class Salida(val hora: Instant, val clase: String?, val sale: Instant? = null)
+data class Salida(val hora: Instant, val clase: String?, val sale: Instant? = null, val prepararA: Instant? = null)
 
 /** S14 (parte 2): una fila de descuento de la cuenta del folio (premio, cupón, puntos…), en pesos. */
 data class BeneficioDeFolio(val nombre: String, val monto: BigDecimal)
@@ -286,7 +287,8 @@ data class EstadoDeFolios(
     val sinEntrada: Boolean = false,
     /**
      * D661 (Ruling 69): lo que ESTA terminal abrió y cuya comanda no salió aquí, mientras el SERVIDOR siga pidiendo su papel.
-     * hz:a5bfc2b4:D1: y las de salida que no han salido, las haya cobrado quien las haya cobrado (también sin red).
+     * hz:a5bfc2b4:D1: y las de salida que no han salido, las haya cobrado quien las haya cobrado (también sin red). Uno
+     * de «Por pagar» sólo está aquí si esta terminal lo cobró sin red y ya es su hora.
      */
     val comandasSinSalir: List<ComandaPorImprimir> = emptyList(),
     /** «Se prepara al llegar»: fuera de [SeccionDeFolios] a propósito (ver [Guardado]). */

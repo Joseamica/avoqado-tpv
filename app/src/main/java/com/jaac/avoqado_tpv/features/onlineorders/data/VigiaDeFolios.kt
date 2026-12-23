@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
+import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
 import com.jaac.avoqado_tpv.core.data.manager.LockScreenManager
 import com.jaac.avoqado_tpv.core.data.manager.MaintenanceManager
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
@@ -37,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.IOException
+import java.math.BigDecimal
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,6 +92,8 @@ class VigiaDeFolios internal constructor(
     private val anunciaQueAvisa: (String?) -> Boolean,
     /** D661: la comanda de lo cobrado en línea (reclamo + papel + confirmación). */
     private val comanda: ComandaDeApoyo,
+    /** hz:a5bfc2b4:D1: los cobros de ESTA terminal que el SERVIDOR puede no tener todavía ([cobradosAqui]). */
+    private val cola: PendingPaymentDao,
 ) {
     @Inject
     constructor(
@@ -103,9 +108,10 @@ class VigiaDeFolios internal constructor(
         cobro: PaymentStateProvider,
         bloqueo: LockScreenManager,
         mantenimiento: MaintenanceManager,
+        cola: PendingPaymentDao,
     ) : this(
         folios, shifts, asistencia, ajustes, storage, System::currentTimeMillis, timbre::sonar, despertador::poner,
-        cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda,
+        cajaQueAvisa(::appAlFrente, cobro, bloqueo, mantenimiento), comanda, cola,
     )
 
     /** D661 (Ruling 68): la pantalla que la cajera tiene enfrente (la ruta); la escribe la navegación. */
@@ -310,15 +316,42 @@ class VigiaDeFolios internal constructor(
 
     /**
      * hz:a5bfc2b4:D1: esta vuelta no pudo leer la lista (red, 5xx o 4xx). Lo que se avisaba se queda, y se agrega lo de salida que ya debió
-     * salir según lo último que se leyó: sin red tampoco salió aquí.
+     * salir según lo último que se leyó (o que se cobró aquí, [cobradosAqui]): sin red tampoco salió aquí.
      */
-    private fun avisarSinLista() {
+    private suspend fun avisarSinLista(venueId: String) {
         val enElServidor = reloj() + _estado.value.desfaseDelServidorMs
+        val cobrados = cobradosAqui(venueId, enElServidor)
         val tarde = synchronized(candadoDeAvisos) {
             if (sinListaDesde == null) sinListaDesde = enElServidor
-            porSalir.filter { yaDebioSalir(it.orderId, enElServidor) && comandasQueNoSalieron.putIfAbsent(it.orderId, it.folio) == null }
+            for ((c, hora) in cobrados) if (debioSalir[c.orderId] != NUNCA) debioSalir[c.orderId] = hora
+            (porSalir + cobrados.keys).filter { yaDebioSalir(it.orderId, enElServidor) && comandasQueNoSalieron.putIfAbsent(it.orderId, it.folio) == null }
         }
         if (tarde.isNotEmpty()) _estado.update { it.copy(comandasSinSalir = it.comandasSinSalir + tarde) }
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: los de salida que la última lista trajo por pagar, cuya hora ya llegó y que ESTA terminal ya cobró completos (su cobro
+     * sigue en la cola, o subió después de esa lista), con su hora. Sin red nadie más lo sabe.
+     */
+    private suspend fun cobradosAqui(venueId: String, enElServidor: Long): Map<ComandaPorImprimir, Long> {
+        val leida = _estado.value
+        val yaEsHora = leida.porPagar.filter { f -> f.salida?.prepararA?.let { it.toEpochMilli() <= enElServidor } == true }
+        if (yaEsHora.isEmpty()) return emptyMap()
+        val filas = try {
+            cola.deLasCuentas(venueId, yaEsHora.map { it.orderId })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "[Folios] no se pudo leer la cola de cobros: no se sabe qué se cobró aquí")
+            return emptyMap()
+        }
+        // Uno que subió antes de esa lista ya viene restado en `falta`; uno que el SERVIDOR rechazó lo revisa un gerente.
+        val cobros = filas.filter {
+            !it.permanent && (it.syncStatus != PendingPaymentEntity.SYNC_STATUS_SUCCESS || it.createdAt > (leida.actualizadoEnMs ?: 0L))
+        }
+        return yaEsHora
+            .filter { f -> cobros.filter { it.orderId == f.orderId }.sumOf { it.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO } >= f.falta }
+            .associate { ComandaPorImprimir(it.orderId, it.folio) to it.salida!!.prepararA!!.toEpochMilli() }
     }
 
     /**
@@ -502,7 +535,7 @@ class VigiaDeFolios internal constructor(
         val pagina = folios.listar(venueId, cobra, avisaTarjetas = anunciaQueAvisa(rutaALaVista)).getOrElse { error ->
             // Red caída o 5xx = «sin conexión»; un 4xx (401/403/404) sí es respuesta: la lista ya no es fiable y se dice «desactualizado».
             _estado.value = if (esRespuesta(error)) _estado.value.copy(desactualizado = true) else _estado.value.copy(sinConexion = true)
-            avisarSinLista()
+            avisarSinLista(venueId)
             // Sin ninguna lista todavía (arranque sin red): el recuadro sale con «Sin conexión» sólo si este negocio ya lo había visto.
             if (_estado.value.actualizadoEnMs == null) {
                 _estado.value = _estado.value.copy(recuadroVistoAntes = storage.getRecuadroPorPagarVisto(venueId))

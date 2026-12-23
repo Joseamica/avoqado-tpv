@@ -869,6 +869,18 @@ class FoliosRepositoryTest {
     }
 
     @Test
+    fun `uno por pagar dice a que hora se prepararia y eso no es que espere`() = runTest {
+        fun salida(prepararA: String) =
+            ""","esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga","prepararA":"$prepararA"}"""
+        server.enqueue(listaJson(porPagar = folioJson(salida("2026-12-24T14:45:00.000Z")), porEntregar = folioJson(salida("al rato"))))
+
+        val lista = repo.listar("v1", puedeCobrar = true).getOrThrow()
+
+        assertThat(lista.porPagar.single().salida).isEqualTo(Salida(hora, "Yoga", sale = null, prepararA = sale))
+        assertThat(lista.porEntregar.single().salida).isEqualTo(Salida(hora, "Yoga"))
+    }
+
+    @Test
     fun `con la clase cancelada llega esDeSalida sin salida y sigue siendo de salida`() = runTest {
         server.enqueue(listaJson(porPagar = folioJson(""","esDeSalida":true""")))
 

@@ -417,5 +417,10 @@ private fun JsonElement?.aTexto(): String? = this?.takeIf { it.isJsonPrimitive }
 private fun JsonElement?.aSalida(): Salida? {
     val s = this?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
     return s.get("hora").aTexto().aInstante()
-        ?.let { Salida(it, s.get("clase").aTexto()?.takeIf { c -> c.isNotBlank() }, s.get("sale").aTexto().aInstante()) }
+        ?.let {
+            Salida(
+                it, s.get("clase").aTexto()?.takeIf { c -> c.isNotBlank() }, s.get("sale").aTexto().aInstante(),
+                s.get("prepararA").aTexto().aInstante(),
+            )
+        }
 }

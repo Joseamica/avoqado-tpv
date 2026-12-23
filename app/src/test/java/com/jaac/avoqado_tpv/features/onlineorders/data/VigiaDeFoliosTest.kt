@@ -157,6 +157,7 @@ class VigiaDeFoliosTest {
     private fun nuevoVigia(anuncia: (String?) -> Boolean = anunciaPorDefecto) = VigiaDeFolios(
         folios, shifts, asistencia, ajustes, storage, { hora }, { timbres++ }, { ponerAlarma(it) }, anuncia,
         ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { monotonico },
+        cola = mockk(), // sin `prepararA` ni se consulta (ver CobradoSinRedAvisaRoomTest)
     )
 
     /** El vigía con el scope de la prueba; se cancela al final (memoria de la TPV, líneas 33-34). */

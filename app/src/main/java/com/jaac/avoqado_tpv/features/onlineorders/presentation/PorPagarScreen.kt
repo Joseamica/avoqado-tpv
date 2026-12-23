@@ -328,7 +328,10 @@ private fun Lista(
                     items(ui.tarjetasPorAbrir, key = { "t-" + it.orderId }) { FilaPagadoEnLinea(it, ui, zona, onAbrirYCobrar) }
                 }
                 val filaPorPagar: @Composable (Folio) -> Unit = {
-                    FilaPorPagar(it, ahora, e.sinConexion, zona, marcaDeSaldo = marcaDeSaldo(ui, it.orderId), onAbrir = onAbrir)
+                    FilaPorPagar(
+                        it, ahora, e.sinConexion, zona, marcaDeSaldo = marcaDeSaldo(ui, it.orderId),
+                        yaEsSuHora = e.comandasSinSalir.any { c -> c.orderId == it.orderId }, onAbrir = onAbrir,
+                    )
                 }
                 val filaPorEntregar: @Composable (Folio) -> Unit = {
                     FilaPorEntregar(it, ui, ahora, zona, onAbrir, onListo, onEntregado, onPrepararYa)
@@ -384,7 +387,9 @@ private fun LazyListScope.cargarMas(e: EstadoDeFolios, seccion: SeccionDeFolios,
 }
 
 @Composable
-private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zona: ZoneId, marcaDeSaldo: String?, onAbrir: (Folio) -> Unit) {
+private fun FilaPorPagar(
+    folio: Folio, ahora: Instant, sinConexion: Boolean, zona: ZoneId, marcaDeSaldo: String?, yaEsSuHora: Boolean, onAbrir: (Folio) -> Unit,
+) {
     Tarjeta(onClick = { onAbrir(folio) }) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             FolioYNombre(folio, Modifier.weight(1f))
@@ -401,6 +406,12 @@ private fun FilaPorPagar(folio: Folio, ahora: Instant, sinConexion: Boolean, zon
             }
         }
         LineaDeSalida(folio.salida, ahora, zona)
+        // hz:a5bfc2b4:D1: se cobró aquí sin red (el SERVIDOR todavía lo ve por pagar) y ya es su hora.
+        if (yaEsSuHora) {
+            Text(
+                TextosPorPagar.ES_SU_HORA_SIN_RED, Modifier.padding(top = 4.dp), fontSize = 14.sp, color = Warning, fontWeight = FontWeight.SemiBold,
+            )
+        }
         // Parte 2 (S14): «Con cuenta: Ana L. · Premio −$45.00» cuando el SERVIDOR lo manda; sin eso, como hoy.
         LineaDeLaCuenta(folio, Modifier.padding(top = 4.dp), maxLines = 1)
         // Full-testing H2: que la cajera lo vea antes de abrirlo.

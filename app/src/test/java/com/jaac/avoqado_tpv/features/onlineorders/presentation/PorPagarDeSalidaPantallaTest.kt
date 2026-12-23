@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaPorImprimir
 import com.jaac.avoqado_tpv.features.onlineorders.domain.EstadoDeFolios
 import com.jaac.avoqado_tpv.features.onlineorders.domain.Folio
 import com.jaac.avoqado_tpv.features.onlineorders.domain.FolioProducto
@@ -160,6 +161,15 @@ class PorPagarDeSalidaPantallaTest {
         assertThat(textos.filter { it.startsWith("Vence") }).isEmpty()
         // El que ya soltaron llega sin su salida: se entrega como cualquiera.
         assertThat(textos).containsAtLeast("Listo", "Entregado")
+    }
+
+    @Test
+    fun `sin internet el que se cobro aqui y ya es su hora lo dice en su tarjeta y el que no se cobro no`() {
+        val ui = lista(porPagar = listOf(porPagar("W1P2G", salida = deManana), porPagar("W2E3N", salida = deManana)))
+        fun avisos(sinSalir: List<ComandaPorImprimir>) =
+            textos(ui.copy(folios = ui.folios.copy(sinConexion = true, comandasSinSalir = sinSalir))).count { it == TextosPorPagar.ES_SU_HORA_SIN_RED }
+        assertThat(avisos(emptyList())).isEqualTo(0)
+        assertThat(avisos(listOf(ComandaPorImprimir("W1P2G", "W1P2G")))).isEqualTo(1)
     }
 
     @Test

@@ -1429,6 +1429,24 @@ class TableOrderViewModelTest {
         assertThat(viewModel.isMerging.value).isFalse()
     }
 
+    /** Con PIN no se guarda para después: si lo que faltaba subió mientras llegaba el gerente, se juntan y no se le dice que no. */
+    @Test
+    fun D4_si_lo_que_faltaba_subio_mientras_llegaba_el_gerente_se_juntan() = runTest {
+        var falta = rondaSinSubir("orden-1")
+        coEvery { syncOutbox.porSubir(venueId) } answers { falta }
+        coEvery { autorizacion.paraPermiso(venueId, "orders:merge", "orders:merge", any(), any(), false) } coAnswers {
+            falta = emptyList()
+            Autorizacion.ConPin("tok-1")
+        }
+        coEvery { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-1") } returns juntadas
+        val viewModel = conCuenta()
+
+        viewModel.mergeOrders(cuentaDeOtraMesa)
+
+        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-1") }
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta de Mesa 7 se juntó con ésta")
+    }
+
     @Test
     fun D4_si_cierran_el_PIN_no_se_junta_nada_y_se_puede_volver_a_intentar() = runTest {
         conPinAlJuntar(forzar = false, Autorizacion.Cancelada)

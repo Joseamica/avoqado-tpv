@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -511,6 +512,9 @@ private fun TableCheckoutScreenContent(
 
             else -> {
                 val lista = rememberLazyListState()
+                // Una vez por elección: la lista vuelve a armar el renglón del monto cada vez que lo saca y lo regresa, y el teclado brincaba
+                // de la propina al monto (auditoría r3 #2).
+                var abrirTeclado by rememberSaveable(state.splitType) { mutableStateOf(true) }
                 // Lo que pide cada forma de dividir sale debajo, medio tapado por los botones de cobro: se sube para que se vea completo.
                 LaunchedEffect(state.splitType) {
                     if (state.splitType == CheckoutSplitType.FULLPAYMENT) return@LaunchedEffect
@@ -594,7 +598,10 @@ private fun TableCheckoutScreenContent(
                             CheckoutSplitType.CUSTOMAMOUNT -> item(key = "custom-amount") {
                                 // Lo único que se hace aquí es escribir: se abre ya con el teclado.
                                 val foco = remember { FocusRequester() }
-                                LaunchedEffect(Unit) { foco.requestFocus() }
+                                LaunchedEffect(Unit) {
+                                    if (abrirTeclado) foco.requestFocus()
+                                    abrirTeclado = false
+                                }
                                 OutlinedTextField(
                                     value = state.customAmountInput,
                                     onValueChange = onCustomAmountChanged,

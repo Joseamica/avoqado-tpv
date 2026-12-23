@@ -1375,14 +1375,19 @@ class TableOrderViewModel @Inject constructor(
 
         _isMerging.value = true
         viewModelScope.launch {
-            val detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
+            var detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
             // El mesero no puede juntar por su cuenta: un gerente lo autoriza con su PIN, como la cortesía (hz:9a3fa1e1:D4). Antes sólo le
             // salía «Permission 'orders:merge' required».
             val resultado = conGerente(
                 permiso = PERMISO_DE_JUNTAR,
                 sinConfirmar = TablesRepository.NoConfirmadaException(TablesRepository.JUNTAR_SIN_CONFIRMAR),
                 pedir = { forzar -> autorizacionDeGerente.paraPermiso(vId, PERMISO_DE_JUNTAR, PERMISO_DE_JUNTAR, MOTIVO_PIN_JUNTAR, forzar = forzar) },
-                accion = { token -> repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras, overrideToken = token) },
+                accion = { token ->
+                    // Con PIN no se guarda para después. Mientras llegaba el gerente casi siempre ya subió lo que faltaba: se vuelve a ver, o
+                    // tecleaba su PIN en balde (auditoría r3 #1).
+                    if (detras && token != null) detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
+                    repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras, overrideToken = token)
+                },
             ) ?: run { _isMerging.value = false; return@launch }
             resultado.fold(
                 onSuccess = { outcome ->

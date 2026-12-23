@@ -146,13 +146,16 @@ private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {
         etiquetaDeMesa(number).takeIf { isTabSlot },
         areaName?.trim()?.ifBlank { null },
         cuenta?.name?.trim()?.ifBlank { null }?.takeIf { !isTabSlot },
-        cuenta?.covers?.takeIf { it > 0 }?.let(::personas),
-        cuenta?.waiterName?.trim()?.ifBlank { null }?.let { "Atiende ${nombreCorto(it)}" },
+        cuenta?.covers?.takeIf { it > 0 }?.let { personas(it).enUnRenglon() },
+        cuenta?.waiterName?.trim()?.ifBlank { null }?.let { "Atiende ${nombreCorto(it)}".enUnRenglon() },
         "${openChecks.size} cuentas".takeIf { openChecks.size > 1 },
         ((if (diceRestante) "Restante " else "") + openChecksTotalDisplay).takeIf { openChecks.size > 1 },
         status.label().takeIf { openChecks.isEmpty() && !enTraslado && !isTabSlot },
     ).joinToString(" · ")
 }
+
+/** Con espacios que no se parten: si no cabe, baja completo. Antes: «… · Atiende» y abajo, solo, «María G.». */
+private fun String.enUnRenglon() = replace(' ', '\u00A0')
 
 @Composable
 private fun Pastilla(texto: String, fondo: Color, letra: Color) {

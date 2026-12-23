@@ -85,5 +85,7 @@ internal fun SemanticsNode.seLlama(texto: String) = config.getOrNull(SemanticsPr
 internal fun SemanticsNode.apagado() = config.getOrNull(SemanticsProperties.Disabled) != null
 internal fun SemanticsNode.elegido() = config.getOrNull(SemanticsProperties.Selected) == true
 internal fun SemanticsNode.tocar() = config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
-internal fun List<SemanticsNode>.textos() = flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+/** Como se leen: un espacio que no se parte es un espacio. */
+internal fun List<SemanticsNode>.textos() =
+    flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text.replace('\u00A0', ' ') }
 internal fun List<SemanticsNode>.queSeTocan() = filter { it.config.getOrNull(SemanticsActions.OnClick) != null }

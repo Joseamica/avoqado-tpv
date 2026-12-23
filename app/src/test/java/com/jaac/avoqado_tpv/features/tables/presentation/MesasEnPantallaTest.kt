@@ -153,6 +153,11 @@ class MesasEnPantallaTest {
         assertThat(mesaDeLaVentana(libre, plano(m1))).isEqualTo(m1)
         assertThat(mesaDeLaVentana(lugarLibre, plano(lugarLibre.copy(openOrders = listOf(cuenta("c3"))), deJuan))).isNull()
         assertThat(mesaDeLaVentana(m1, TablesUiState(isLoading = true))).isEqualTo(m1)
+        // Mientras abre no se mueve: esa cuenta es la suya.
+        val siguiente = lugarLibre.copy(id = "b9", number = "Barra 9")
+        val yaAbierta = plano(lugarLibre.copy(openOrders = listOf(cuenta("c3"))), siguiente)
+        assertThat(mesaDeLaVentana(lugarLibre, yaAbierta)).isEqualTo(siguiente)
+        assertThat(mesaDeLaVentana(lugarLibre, yaAbierta, abriendo = true)).isEqualTo(lugarLibre)
     }
 
     /** N86, 23-dic: puesto por fuera del botón, al número lo cortaban la orilla de la pantalla y el botón de al lado. */

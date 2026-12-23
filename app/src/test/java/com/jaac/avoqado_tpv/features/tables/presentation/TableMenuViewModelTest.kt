@@ -2,6 +2,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
@@ -56,7 +57,10 @@ class TableMenuViewModelTest {
         pendingCart = pendingCart,
         deviceInfoManager = deviceInfoManager,
         catalogoGuardado = catalogoGuardado,
+        conexion = conexion,
     )
+
+    private val conexion = ConnectionStateManager()
 
     private val catalogoGuardado = io.mockk.mockk<com.jaac.avoqado_tpv.core.data.local.CatalogoGuardado>().also {
         io.mockk.coEvery { it.disponibles(any()) } returns emptyList()
@@ -214,7 +218,7 @@ class TableMenuViewModelTest {
         coEvery { repository.getProducts(any()) } returns Result.failure(IOException("sin red"))
         coEvery { repository.getCategories(any()) } returns Result.failure(IOException("sin red"))
 
-        val vm = TableMenuViewModel(repository = repository, tableSession = tableSession, pendingCart = pendingCart, deviceInfoManager = deviceInfoManager, catalogoGuardado = catalogo)
+        val vm = TableMenuViewModel(repository = repository, tableSession = tableSession, pendingCart = pendingCart, deviceInfoManager = deviceInfoManager, catalogoGuardado = catalogo, conexion = conexion)
 
         val estado = vm.uiState.value
         assertThat(estado.products.map { it.id }).containsExactly("p1")
@@ -225,6 +229,26 @@ class TableMenuViewModelTest {
         assertThat(estado.categories.map { it.name }).containsExactly("Bebidas")
         assertThat(estado.avisoCatalogo).isEqualTo(AVISO_CATALOGO_GUARDADO)
         assertThat(estado.errorMessage).isNull()
+    }
+
+    /** hz:9a3fa1e1:D4 (N86, 23-dic): con la red de vuelta seguía «Sin conexión: menú guardado…» hasta salir y volver a entrar. */
+    @Test
+    fun D4_al_volver_la_red_el_menu_se_pone_al_dia_solo_y_con_red_no_se_pide_de_mas() = runTest {
+        coEvery { catalogoGuardado.disponibles(venueId) } returns listOf(guardado("Agua", "20.00"))
+        coEvery { repository.getProducts(venueId) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.getCategories(venueId) } returns Result.success(emptyList())
+        val vm = createViewModel()
+        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo(AVISO_CATALOGO_GUARDADO)
+
+        coEvery { repository.getProducts(venueId) } returns Result.success(emptyList())
+        conexion.updateState(hasInternet = true, hasServer = false)
+        assertThat(vm.uiState.value.avisoCatalogo).isEqualTo(AVISO_CATALOGO_GUARDADO)
+        conexion.updateState(hasInternet = true, hasServer = true)
+        conexion.updateState(hasInternet = true, hasServer = true)
+
+        assertThat(vm.uiState.value.avisoCatalogo).isNull()
+        assertThat(vm.uiState.value.esElGuardado).isFalse()
+        io.mockk.coVerify(exactly = 2) { repository.getProducts(venueId) }
     }
 
     /** hz:9a3fa1e1:D4 (N86 con red lenta, 23-dic): 6 s de «Cargando menú…» en cada mesa con el mismo menú ya guardado en la terminal. */

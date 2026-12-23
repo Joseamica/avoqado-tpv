@@ -8,6 +8,7 @@ import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.domain.variantes.Familia
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
+import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
@@ -21,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -75,6 +77,7 @@ class TableMenuViewModel @Inject constructor(
     private val deviceInfoManager: DeviceInfoManager,
     /** D86: el catálogo que la terminal ya guarda, para pedir sin red. */
     private val catalogoGuardado: CatalogoGuardado,
+    private val conexion: ConnectionStateManager,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TableMenuUiState())
@@ -86,6 +89,12 @@ class TableMenuViewModel @Inject constructor(
     init {
         tableSession.current()?.let { pendingCart.ensureOrder(it) }
         load()
+        // hz:9a3fa1e1:D4 (N86, 23-dic): con la red de vuelta seguía «Sin conexión: menú guardado…» hasta salir y volver a entrar.
+        viewModelScope.launch {
+            conexion.latido.drop(1).collect { latido ->
+                if (latido.contesto && _uiState.value.run { errorMessage != null || esElGuardado && avisoCatalogo != null }) load()
+            }
+        }
     }
 
     fun load() {

@@ -1538,11 +1538,13 @@ class TablesViewModelTest {
         val sinNombre = conAbono.copy(name = null)
         val mesa = table(id = "m12").copy(openOrders = listOf(sinNombre, sinNombre.copy(id = "orden-13", orderNumber = "ORD-13")))
 
-        vm.viewExistingCheck(mesa, sinNombre) {}
-        assertThat(tableSession.current()?.titulo(null)).endsWith(" · ${sinNombre.etiqueta}")
+        vm.viewExistingCheck(mesa, mesa.openOrders.last()) {}
+        assertThat(tableSession.current()?.titulo(null)).startsWith("Mesa 1 - 2")
+        assertThat(tableSession.current()?.cuentas).isEqualTo(2)
 
-        vm.viewExistingCheck(mesa.copy(openOrders = listOf(sinNombre)), sinNombre) {}
-        assertThat(tableSession.current()?.cuenta).isNull()
+        vm.viewExistingCheck(mesa, sinNombre) {}
+        assertThat(tableSession.current()?.titulo(null)).startsWith("Mesa 1")
+        assertThat(tableSession.current()?.titulo(null)).doesNotContain(" - ")
     }
 
     @Test

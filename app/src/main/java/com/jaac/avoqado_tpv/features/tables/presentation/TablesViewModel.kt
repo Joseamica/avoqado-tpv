@@ -904,7 +904,7 @@ class TablesViewModel @Inject constructor(
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(
                 tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
-                sinBorradorAlEntrar = sinBorrador,
+                sinBorradorAlEntrar = sinBorrador, lugar = vigente.lugarDe(order.id), cuentas = vigente.openChecks.size,
             )
             onReady()
             return
@@ -921,7 +921,8 @@ class TablesViewModel @Inject constructor(
                 total = order.porCobrar,
                 sinBorradorAlEntrar = sinBorrador,
                 nombre = order.name,
-                cuenta = order.etiqueta.takeIf { order.name.isNullOrBlank() && vigente.openChecks.size > 1 },
+                lugar = vigente.lugarDe(order.id),
+                cuentas = vigente.openChecks.size,
                 meseroId = order.waiterId,
                 mesero = order.waiterName,
             ),

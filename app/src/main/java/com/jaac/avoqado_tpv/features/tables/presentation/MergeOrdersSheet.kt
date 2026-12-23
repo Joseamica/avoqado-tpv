@@ -22,7 +22,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
-import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
@@ -41,10 +41,13 @@ data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary)
             else -> null
         }
 
-    /** «Cumpleaños de Ana · 3 productos · María G.». El nombre de la cuenta (o su folio) sólo si hace falta para distinguirla. */
+    /** «Mesa 6 - 2»: cuál de las cuentas de la mesa es. */
+    val mesaYLugar: String get() = etiquetaDeCuenta(mesa.number, mesa.lugarDe(cuenta.id))
+
+    /** «Cumpleaños de Ana · 3 productos · María G.». */
     val detalle: String
         get() = listOfNotNull(
-            cuenta.etiqueta.takeIf { mesa.openChecks.size > 1 || !cuenta.name.isNullOrBlank() },
+            cuenta.name?.trim()?.ifBlank { null },
             motivo ?: cuenta.productosDisplay,
             cuenta.waiterName?.trim()?.ifBlank { null }?.let(::nombreCorto),
         ).joinToString(" · ")
@@ -85,7 +88,7 @@ fun MergeOrdersSheet(
         boton = if (cuentas.isEmpty()) null else {
             {
                 AvoqadoButton(
-                    text = origen?.let { "Juntar con ${etiquetaDeMesa(it.mesa.number)} · ${it.cuenta.porCobrarDisplay}" } ?: "Elige una cuenta",
+                    text = origen?.let { "Juntar con ${it.mesaYLugar} · ${it.cuenta.porCobrarDisplay}" } ?: "Elige una cuenta",
                     onClick = { origen?.let(onSelect) },
                     enabled = origen != null,
                     loading = isMerging,
@@ -125,7 +128,7 @@ private fun RenglonParaJuntar(opcion: CuentaParaJuntar, elegida: Boolean, enable
             val color = LocalContentColor.current.copy(alpha = if (opcion.motivo == null) 1f else 0.6f)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = etiquetaDeMesa(opcion.mesa.number),
+                    text = opcion.mesaYLugar,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = color,

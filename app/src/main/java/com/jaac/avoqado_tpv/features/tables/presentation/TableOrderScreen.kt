@@ -81,6 +81,7 @@ import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
+import com.jaac.avoqado_tpv.features.tables.data.paraSeparar
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtras
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeExtrasEnviados
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -353,10 +354,10 @@ fun TableOrderScreen(
         onEditDetailsClick = { showEditDetailsSheet = true },
     )
 
-    if (showSplitSheet) {
+    if (showSplitSheet) check?.let { cuenta ->
         SplitOrderSheet(
-            check = check,
-            isSplitting = isSplitting,
+            hoja = HojaDeSeparar(cuenta.paraSeparar(cobrable = false), separando = isSplitting),
+            productos = cuenta.items,
             onDismiss = { if (!isSplitting) showSplitSheet = false },
             onConfirm = { itemIds ->
                 splitTriggered = true

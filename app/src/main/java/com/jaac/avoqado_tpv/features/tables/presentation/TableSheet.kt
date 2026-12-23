@@ -101,11 +101,11 @@ fun TableSheet(
             return@HojaDeMesas
         }
         // hz:ad478f92:D3: la cuenta que salió sin confirmar: no se abre otra aquí, se llega a la misma en su mesa nueva.
-        table.saliendo.orEmpty().forEach { CuentaTrasladada(it, onVer = { onVerCuentaTrasladada(it) }) }
+        table.saliendo.orEmpty().forEach { CuentaTrasladada(table.nombreDe(it.cuenta), it, onVer = { onVerCuentaTrasladada(it) }) }
         when {
             // Varias cuentas (D85): la que la terminal abrió sin red queda aparte junto a la de otro mesero, y una separada queda junto a
             // la original. Cada una con su renglón, como el selector de cuentas de ANDROID.
-            cuentas.size > 1 -> VariasCuentas(cuentas, esperaDeLaCuenta, onViewCheck)
+            cuentas.size > 1 -> VariasCuentas(cuentas, table::nombreDe, esperaDeLaCuenta, onViewCheck)
             cuentas.size == 1 -> UnaCuenta(
                 cuenta = cuentas.single(),
                 avisoAjena = avisoAjena,
@@ -249,9 +249,9 @@ private fun Boton(texto: String, fuerte: Boolean, onClick: () -> Unit, modifier:
 }
 
 @Composable
-private fun CuentaTrasladada(saliendo: CuentaSaliendo, onVer: () -> Unit) {
+private fun CuentaTrasladada(nombre: String, saliendo: CuentaSaliendo, onVer: () -> Unit) {
     val destino = etiquetaDeMesa(saliendo.destinoNumero)
-    Text(text = saliendo.cuenta.etiqueta, style = MaterialTheme.typography.titleMedium)
+    Text(text = nombre, style = MaterialTheme.typography.titleMedium)
     Text(
         text = if (saliendo.actualizando) "Actualizando mesas…" else "Se movió a $destino sin internet. Se confirma al volver la conexión.",
         style = MaterialTheme.typography.bodyMedium,
@@ -279,6 +279,7 @@ private fun RenglonDelSaldo(etiqueta: String, monto: String, destacado: Boolean 
 @Composable
 private fun ColumnScope.VariasCuentas(
     cuentas: List<OpenCheckSummary>,
+    nombreDe: (OpenCheckSummary) -> String,
     esperaDeLaCuenta: (OpenCheckSummary) -> EsperaDeMesa?,
     onViewCheck: (OpenCheckSummary) -> Unit,
 ) {
@@ -286,7 +287,7 @@ private fun ColumnScope.VariasCuentas(
         modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
     ) {
-        cuentas.forEach { cuenta -> RenglonDeCuenta(cuenta, esperaDeLaCuenta(cuenta), onClick = { onViewCheck(cuenta) }) }
+        cuentas.forEach { cuenta -> RenglonDeCuenta(nombreDe(cuenta), cuenta, esperaDeLaCuenta(cuenta), onClick = { onViewCheck(cuenta) }) }
     }
     Text(
         text = "Toca la cuenta que quieres ver o cobrar.",
@@ -298,7 +299,7 @@ private fun ColumnScope.VariasCuentas(
 }
 
 @Composable
-private fun RenglonDeCuenta(cuenta: OpenCheckSummary, espera: EsperaDeMesa?, onClick: () -> Unit) {
+private fun RenglonDeCuenta(nombre: String, cuenta: OpenCheckSummary, espera: EsperaDeMesa?, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CardDefaults.shape,
@@ -311,7 +312,7 @@ private fun RenglonDeCuenta(cuenta: OpenCheckSummary, espera: EsperaDeMesa?, onC
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(cuenta.etiqueta, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(nombre, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 QuienYCuanto(
                     quien = cuenta.waiterName,
                     cuanto = listOfNotNull(cuenta.productosDisplay.ifEmpty { null }, espera?.texto),

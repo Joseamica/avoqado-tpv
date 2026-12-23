@@ -37,11 +37,21 @@ class DiningTableTest {
     }
 
     @Test
-    fun D4_la_cuenta_se_llama_por_su_nombre_o_por_el_folio_corto_del_ticket() {
-        assertThat(check(id = "c", orderNumber = "ORD-1700000000193").etiqueta).isEqualTo("Cuenta 000193")
-        assertThat(check(id = "c", orderNumber = "ORD-1700000000193").copy(name = " Cumpleaños de Ana ").etiqueta).isEqualTo("Cumpleaños de Ana")
-        assertThat(check(id = "c", orderNumber = "ORD-1700000000193").copy(name = "  ").etiqueta).isEqualTo("Cuenta 000193")
-        assertThat(check(id = "c").etiqueta).isEqualTo("Cuenta")
+    fun D5_cada_cuenta_se_llama_por_su_nombre_o_por_su_lugar_en_la_mesa_como_en_el_POS() {
+        fun nombres(vararg cuentas: OpenCheckSummary) = DiningTable(id = "m4", number = "4", openOrders = cuentas.toList()).let { mesa -> cuentas.map(mesa::nombreDe) }
+
+        assertThat(nombres(check(id = "a"))).containsExactly("Mesa 4")
+        assertThat(nombres(check(id = "a"), check(id = "b"))).containsExactly("Mesa 4", "Mesa 4 - 2").inOrder()
+        assertThat(nombres(check(id = "a").copy(name = "  "), check(id = "b").copy(name = " Cumpleaños de Ana "), check(id = "c")))
+            .containsExactly("Mesa 4", "Cumpleaños de Ana", "Mesa 4 - 3").inOrder()
+    }
+
+    /** La que se ve primero (la de la mesa) no cambia cómo se llaman: el lugar es el de la lista del SERVIDOR, el mismo en todos los aparatos. */
+    @Test
+    fun D5_el_lugar_no_depende_de_cual_cuenta_se_ve_primero() {
+        val mesa = DiningTable(id = "m4", number = "4", currentOrder = order(id = "b"), openOrders = listOf(check(id = "a"), check(id = "b")))
+
+        assertThat(mesa.openChecks.map(mesa::nombreDe)).containsExactly("Mesa 4 - 2", "Mesa 4").inOrder()
     }
 
     /** 12.5 % se leía «13%», y se cobraba 12.5. */

@@ -52,6 +52,7 @@ class SaldoDeCuentaSeparadaTest {
     private val outbox = SyncOutbox(db.syncIntentDao(), api, secureStorage, shiftRepository = legacyShiftBoundaryFixture())
     private val repo = TablesRepository(api, outbox, mockk<PermissionsRepository>(relaxed = true), mockk(relaxed = true))
     private var saldos = SaldoDeMesaSinRed(outbox)
+    private val alLeer = saldos.sello()
 
     @After
     fun cerrar() = db.close()
@@ -391,7 +392,22 @@ class SaldoDeCuentaSeparadaTest {
         assertThat(paraSeparar(LEIDA)).isNull()
 
         val sinPozole = json(LEIDA_JSON).asJsonObject.getAsJsonArray("items").apply { remove(2) }
-        assertThat(paraSeparar(leida("version" to 8, "total" to 158.40, "items" to sinPozole))).isEqualTo(MESA_4.sin(POZOLE))
+        assertThat(paraSeparar(leida("version" to 8, "total" to 158.40, "items" to sinPozole), sello = saldos.sello())).isEqualTo(MESA_4.sin(POZOLE))
+    }
+
+    @Test
+    fun `P1 la ronda subió con otro cambio y la lectura de antes ya no sirve para separar, la de otra mesa sí`() = runBlocking<Unit> {
+        pedirCafe("orderId", ORIGINAL)
+        coEvery { api.syncIntents(VENUE, any()) } coAnswers {
+            Response.success(SyncIntentsResponse(data = secondArg<SyncIntentsRequest>().intents.map { SyncIntentAck(it.id, "ACKED", result = json("{}").asJsonObject) }))
+        }
+        repo.updateOrderDetails(VENUE, "otra-cuenta", isProvisional = false, name = null, covers = 3).getOrThrow() // esto sube toda la cola
+
+        assertThat(paraSeparar(LEIDA)).isNull() // sin el café: se cobraría de menos
+
+        val alReleer = saldos.sello()
+        repo.updateOrderDetails(VENUE, "otra-cuenta", isProvisional = false, name = null, covers = 4).getOrThrow()
+        assertThat(paraSeparar(LEIDA, sello = alReleer)).isEqualTo(MESA_4)
     }
 
     @Test
@@ -448,9 +464,9 @@ class SaldoDeCuentaSeparadaTest {
         is SaldoSinRed.EnGris -> saldo.motivo
     }
 
-    /** Con la sesión en la [version] de la cuenta que esta terminal conoce. */
-    private suspend fun paraSeparar(leida: OrderDetail?, version: Int = 7): CuentaParaSeparar? =
-        saldos.paraSeparar(VENUE, TableSession.Active(tableId = MESA, orderId = ORIGINAL, version = version), leida)
+    /** Con la sesión en la [version] de la cuenta que esta terminal conoce y [leida] pedida con ese [sello]. */
+    private suspend fun paraSeparar(leida: OrderDetail?, version: Int = 7, sello: Long = alLeer): CuentaParaSeparar? =
+        saldos.paraSeparar(VENUE, TableSession.Active(tableId = MESA, orderId = ORIGINAL, version = version), leida, sello)
 
     private suspend fun cobrar(llave: String, cuenta: String, centavos: Long): String =
         encolar(SyncIntentTypes.PAY_CASH, """{"$llave":"$cuenta","amountCents":$centavos,"tipCents":1000,"method":"CASH"}""")

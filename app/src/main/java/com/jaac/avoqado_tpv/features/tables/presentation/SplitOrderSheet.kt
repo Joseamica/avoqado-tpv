@@ -1,16 +1,22 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
-import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
+import com.jaac.avoqado_tpv.features.tables.data.CuentaParaSeparar
+import com.jaac.avoqado_tpv.features.tables.data.RenglonDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import java.math.BigDecimal
@@ -23,55 +29,88 @@ internal fun contarProductos(items: List<OrderDetailItem>): String =
 internal fun sumaDe(items: List<OrderDetailItem>): BigDecimal =
     items.fold(BigDecimal.ZERO) { suma, item -> if (item.isCortesia) suma else suma + item.total }
 
+/** Lo que enseña [SplitOrderSheet]: la cuenta como está ahora ([cuenta]) y cómo va la separación. */
+data class HojaDeSeparar(
+    val cuenta: CuentaParaSeparar,
+    val separando: Boolean = false,
+    /** La última vez que se supo, el SERVIDOR no contestaba. */
+    val sinRed: Boolean = false,
+    /** Por qué no se separó. Se lee aquí y se puede corregir lo elegido. */
+    val fallo: String? = null,
+)
+
+internal const val SE_MOVIO_UN_PRODUCTO = "Otro aparato movió un producto que habías elegido."
+internal const val SEPARAR_SIN_RED = "Sin internet: se cobra en efectivo y se sube sola al volver la conexión."
+
 /**
- * «Separar cuenta» (`SPLIT_ORDER`): los productos ya enviados que se van a una cuenta nueva. Sin lo que ya se cobró: no se puede separar.
- * Todo-o-nada es garantía del SERVIDOR (ver
- * [TablesRepository.splitOrder][com.jaac.avoqado_tpv.features.tables.data.TablesRepository.splitOrder]): aquí sólo se manda la selección.
+ * «Separar cuenta» (`SPLIT_ORDER`): los productos ya enviados que se van a una cuenta nueva de la misma mesa, que se abre para cobrarla. Es la
+ * misma hoja en «Ver cuenta» y en «Cobrar». Todo-o-nada es garantía del SERVIDOR (ver
+ * [TablesRepository.separarCuenta][com.jaac.avoqado_tpv.features.tables.data.TablesRepository.separarCuenta]): aquí sólo se manda la selección.
+ *
+ * [productos] = la cuenta que se leyó, para los extras, la cortesía y el precio de los que no traen su parte.
  */
 @Composable
 fun SplitOrderSheet(
-    check: OrderDetail?,
-    isSplitting: Boolean,
+    hoja: HojaDeSeparar,
+    productos: List<OrderDetailItem>,
     onDismiss: () -> Unit,
     onConfirm: (Set<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var elegidos by remember(check?.id) { mutableStateOf(emptySet<String>()) }
-    val productos = check?.items.orEmpty().filter { it.id !in check?.paidItemIds.orEmpty() }
-    val seVan = productos.filter { it.id in elegidos }
+    var elegidos by remember { mutableStateOf(emptySet<String>()) }
+    val renglones = hoja.cuenta.renglones
+    val leidos = productos.associateBy { it.id }
+    // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
+    val seVan = renglones.filter { it.id in elegidos }
+    val partes = seVan.mapNotNull { it.parteCents }
     HojaDeMesas(
         titulo = "Separar cuenta",
-        explicacion = if (isSplitting) "Separando la cuenta…" else "Elige qué productos se van a una cuenta nueva, en esta misma mesa.",
+        explicacion = if (hoja.separando) "Separando la cuenta…" else "Elige qué productos se van a una cuenta nueva, en esta misma mesa.",
         onDismiss = onDismiss,
         modifier = modifier,
-        ocupada = isSplitting,
+        ocupada = hoja.separando,
         boton = {
             AvoqadoButton(
                 text = when {
                     seVan.isEmpty() -> "Elige qué productos"
-                    seVan.size == productos.size -> "Deja al menos uno en esta cuenta"
-                    else -> "Separar ${contarProductos(seVan)} · ${pesos(sumaDe(seVan))}"
+                    seVan.size == renglones.size -> "Deja al menos uno en esta cuenta"
+                    partes.size < seVan.size -> "Separar y cobrar"
+                    else -> "Separar y cobrar ${pesos(BigDecimal.valueOf(partes.sum(), 2))}"
                 },
-                // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
                 onClick = { onConfirm(seVan.mapTo(mutableSetOf()) { it.id }) },
-                enabled = seVan.isNotEmpty() && seVan.size < productos.size,
-                loading = isSplitting,
+                enabled = seVan.isNotEmpty() && seVan.size < renglones.size,
+                loading = hoja.separando,
                 fullWidth = true,
             )
         },
     ) {
         ListaQueSeDesliza {
-            items(productos, key = { it.id }) { item ->
+            items(renglones, key = { it.id }) { renglon ->
+                val item = leidos[renglon.id] ?: OrderDetailItem(id = renglon.id, productName = renglon.nombre, quantity = renglon.cantidad)
                 SelectableItemRow(
                     item = item,
-                    precio = item.total,
-                    selected = item.id in elegidos,
+                    precio = renglon.parteCents?.let { BigDecimal.valueOf(it, 2) } ?: item.total,
+                    selected = renglon.id in elegidos,
                     cortesiaSeElige = true,
-                    onToggle = { if (!isSplitting) elegidos = if (item.id in elegidos) elegidos - item.id else elegidos + item.id },
+                    onToggle = {
+                        // Un combo se va completo: el SERVIDOR no lo parte.
+                        val juntos = renglones.filter { it.id == renglon.id || it.combo != null && it.combo == renglon.combo }.map { it.id }.toSet()
+                        val vigentes = seVan.map { it.id }.toSet()
+                        if (!hoja.separando) elegidos = if (renglon.id in elegidos) vigentes - juntos else vigentes + juntos
+                    },
                 )
             }
         }
+        if (elegidos.size > seVan.size) Nota(SE_MOVIO_UN_PRODUCTO)
+        if (!hoja.cuenta.sinAjustes && renglones.all { it.parteCents != null }) Nota("Con descuentos y servicio incluidos.")
+        if (hoja.sinRed) Nota(SEPARAR_SIN_RED)
+        hoja.fallo?.let { Nota(it, MaterialTheme.colorScheme.error) }
     }
+}
+
+@Composable
+private fun Nota(texto: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Text(texto, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.padding(top = Spacing.Space2))
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -83,15 +122,18 @@ fun SplitOrderSheet(
 private fun SplitOrderSheetPreview() {
     AvoqadoTheme {
         SplitOrderSheet(
-            check = OrderDetail(
-                id = "order-1",
-                items = listOf(
-                    OrderDetailItem(id = "i1", productName = "Café americano", quantity = 2, total = BigDecimal("90.00")),
-                    OrderDetailItem(id = "i2", productName = "Croissant", quantity = 1, total = BigDecimal("55.00")),
-                    OrderDetailItem(id = "i3", productName = "Agua mineral", quantity = 2, total = BigDecimal.ZERO, isCortesia = true),
+            hoja = HojaDeSeparar(
+                CuentaParaSeparar(
+                    renglones = listOf(
+                        RenglonDeCuenta("i1", "Café americano", 2, 8_100),
+                        RenglonDeCuenta("i2", "Croissant", 1, 4_950),
+                        RenglonDeCuenta("i3", "Agua mineral", 2, 0),
+                    ),
+                    sinAjustes = false,
+                    cobrable = true,
                 ),
             ),
-            isSplitting = false,
+            productos = emptyList(),
             onDismiss = {},
             onConfirm = {},
         )

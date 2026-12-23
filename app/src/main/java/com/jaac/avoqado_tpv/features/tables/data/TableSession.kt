@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.data
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,19 +76,23 @@ class TableSession @Inject constructor() {
         val sinBorradorAlEntrar: Boolean = false,
         /** hz:9a3fa1e1:D4: cómo se llama y quién la atiende, según el plano. Mientras la cuenta no carga es lo único que lo dice. */
         val nombre: String? = null,
-        /** hz:9a3fa1e1:D4: «Cuenta 000243», si la mesa tenía varias al entrar y ésta no tiene nombre: el encabezado dice cuál es, como la ventana. */
-        val cuenta: String? = null,
+        /** hz:14c40593:D5: qué lugar tiene esta cuenta entre las [cuentas] que tenía la mesa al entrar: la segunda es «Mesa 4 - 2» ([titulo]). */
+        val lugar: Int = 1,
+        val cuentas: Int = 1,
         val meseroId: String? = null,
         val mesero: String? = null,
     ) {
-        val label: String get() = titulo(null)
+        val label: String get() = titulo(nombre)
 
         /**
-         * La mesa con el nombre de la cuenta; sin nombre, con [cuenta] o su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las personas y a quién
-         * atiende, y no cabía: «Comida de Luis · 3 personas · Atien…».
+         * La mesa con el nombre de la cuenta; sin nombre, con su lugar («Mesa 4 - 2») y su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las
+         * personas y a quién atiende, y no cabía: «Comida de Luis · 3 personas · Atien…».
          */
-        fun titulo(nombre: String?): String =
-            etiquetaDeMesa(tableNumber ?: tableId) + ((nombre?.trim()?.ifBlank { null } ?: cuenta ?: areaName)?.let { " · $it" } ?: "")
+        fun titulo(nombre: String?): String {
+            val mesa = tableNumber ?: tableId
+            nombre?.trim()?.ifBlank { null }?.let { return "${etiquetaDeMesa(mesa)} · $it" }
+            return etiquetaDeCuenta(mesa, lugar) + areaName?.let { " · $it" }.orEmpty()
+        }
     }
 
     /**
@@ -143,6 +148,8 @@ class TableSession @Inject constructor() {
         areaName: String? = null,
         mode: Mode = Mode.ORDERING,
         sinBorradorAlEntrar: Boolean = false,
+        lugar: Int = 1,
+        cuentas: Int = 1,
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -153,6 +160,8 @@ class TableSession @Inject constructor() {
             mode = mode,
             isProvisional = true,
             sinBorradorAlEntrar = sinBorradorAlEntrar,
+            lugar = lugar,
+            cuentas = cuentas,
         )
     }
 

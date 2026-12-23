@@ -1,7 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
-import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.ordenDeMesas
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -124,6 +124,12 @@ data class DiningTable(
             return listOf(principal) + openOrders.filter { it.id != principal.id }
         }
 
+    /** hz:14c40593:D5: qué lugar tiene la cuenta [id] en la mesa, por antigüedad; la primera si no se sabe. */
+    fun lugarDe(id: String): Int = openOrders.indexOfFirst { it.id == id }.coerceAtLeast(0) + 1
+
+    /** hz:14c40593:D5: cómo se llama [cuenta] cuando hay que distinguirla: su nombre o, si nadie le puso, «Mesa 4 - 2». */
+    fun nombreDe(cuenta: OpenCheckSummary): String = cuenta.name?.trim()?.ifBlank { null } ?: etiquetaDeCuenta(number, lugarDe(cuenta.id))
+
     /** Lo que debe la mesa entera: la suma de [openChecks] (pesos, `BigDecimal`), de cada una lo que le falta. */
     val openChecksTotal: BigDecimal
         get() = openChecks.fold(BigDecimal.ZERO) { acc, c -> acc + c.porCobrar }
@@ -193,10 +199,6 @@ data class OpenCheckSummary(
     val faltaSubir: Boolean = false,
 ) {
     val totalDisplay: String get() = pesos(total)
-
-    /** Cómo se llama la cuenta cuando hay que distinguirla: su nombre o, si nadie le puso, su folio corto (el del ticket). */
-    val etiqueta: String
-        get() = name?.trim()?.ifBlank { null } ?: "Cuenta ${OrderNumberFormatter.display(orderNumber).orEmpty()}".trim()
 
     /** Recién subida (ver [importeDesconocido]) tampoco se sabe cuántos productos trae: el renglón queda vacío. */
     val productosDisplay: String

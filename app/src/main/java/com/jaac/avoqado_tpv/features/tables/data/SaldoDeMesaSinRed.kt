@@ -470,12 +470,12 @@ class SaldoDeMesaSinRed @Inject constructor(
 
     /**
      * hz:14c40593:D5: la cuenta de [sesion] como está AHORA, para la hoja «Separar cuenta»; `null` si no se sabe qué productos tiene (falta
-     * leerla, [leida] es de antes de lo último que se supo de ella, o una separación de antes no procedió). Con una separación en la cola manda
-     * la foto de esa separación: [leida] todavía trae lo que ya se fue. Sólo es [CuentaParaSeparar.cobrable] si no debe nada por subir ni tiene
-     * abonos y las partes suman su total.
+     * leerla, [leida] —la que salió con ese [sello]— es de antes de lo último que se supo de ella, o una separación de antes no procedió). Con una
+     * separación en la cola manda la foto de esa separación: [leida] todavía trae lo que ya se fue. Sólo es [CuentaParaSeparar.cobrable] si no
+     * debe nada por subir ni tiene abonos y las partes suman su total.
      * Lanza si la cola no se puede leer: quien llama no separa.
      */
-    suspend fun paraSeparar(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): CuentaParaSeparar? {
+    suspend fun paraSeparar(venueId: String, sesion: TableSession.Active, leida: OrderDetail?, sello: Long): CuentaParaSeparar? {
         val cuenta = sesion.orderId
         val filas = conSusSeparadas(venueId, cuenta)
         cuentaSeparadaDe(cuenta, filas)?.let { separada ->
@@ -483,21 +483,24 @@ class SaldoDeMesaSinRed @Inject constructor(
             val cobrable = saldo != null && saldo.cobrado.signum() == 0 && sumanJusto(separada.renglones, saldo.rondas)
             return CuentaParaSeparar(separada.renglones, separada.sinAjustes, cobrable).takeIf { separada.renglones.isNotEmpty() }
         }
-        // La separación pudo subir sin avisarle a la sesión (el acuse de otro cambio reproduce toda la cola): el suyo está en disco.
-        val trasSepararla = syncOutbox.aperturasConfirmadasConResultado(venueId, cuenta).mapNotNull { fila ->
-            fila.resultJson?.let(::parsear)?.asJsonObject?.takeIf { it.texto("orderId") == cuenta }?.numero("sourceVersion")?.toInt()
-        }
-        if (leida == null || leida.version < (trasSepararla + sesion.version).max()) return null
-        val renglones = leida.items.map { RenglonDeCuenta(it.id, it.productName ?: "Producto", it.quantity, it.parteCents, it.orderPromotionId) }
+        // Lo suyo pudo subir sin avisarle a la sesión: el acuse de otro cambio reproduce toda la cola (codex-cola r2 #4).
+        if (leida == null || leida.version < sesion.version || salioAlgoDe(venueId, cuenta, sesion.localOrderId, sello)) return null
         val abonado = leida.tarjeta?.let { it.pagado + it.enCurso } ?: leida.paidAmount
-        return CuentaParaSeparar(
-            renglones = renglones,
-            sinAjustes = leida.orderDiscounts.isEmpty() && leida.serviceCharges.isEmpty() && leida.discountAmount.signum() == 0 &&
-                leida.serviceChargeAmount.signum() == 0 && leida.total.compareTo(leida.subtotal) == 0,
-            cobrable = abonado.signum() == 0 && sumanJusto(renglones, leida.tarjeta?.total ?: leida.total) && pendienteDeSubir(
-                venueId, cuenta, listOfNotNull(sesion.localOrderId), origenesDelServidor(leida.tarjeta), sesion.tableId, leida.clientCreatedAt,
-            ) == null,
-        )
+        val nadaPorSubir = pendienteDeSubir(
+            venueId, cuenta, listOfNotNull(sesion.localOrderId), origenesDelServidor(leida.tarjeta), sesion.tableId, leida.clientCreatedAt,
+        ) == null
+        val leidaAhora = leida.paraSeparar(cobrable = nadaPorSubir && abonado.signum() == 0)
+        return leidaAhora.copy(cobrable = leidaAhora.cobrable && sumanJusto(leidaAhora.renglones, leida.tarjeta?.total ?: leida.total))
+    }
+
+    /** ¿Salió de las colas algo de la cuenta [orderId] desde el [sello]? Un cobro de la pantalla de tarjeta no dice de cuál es: cuenta como suyo. */
+    private suspend fun salioAlgoDe(venueId: String, orderId: String, local: String?, sello: Long): Boolean {
+        val salieron = salidasDesde(sello).ifEmpty { return false }
+        val ids = idsDe(venueId, orderId, listOfNotNull(local))
+        return salieron.any { salida ->
+            val datos = syncOutbox.leer(venueId, salida)?.payloadJson?.let(::parsear) ?: return@any true
+            ids.any { nombra(datos, it) }
+        }
     }
 
     private fun sumanJusto(renglones: List<RenglonDeCuenta>, total: BigDecimal): Boolean =

@@ -282,20 +282,6 @@ class MesasEnPantallaTest {
     private val te = OrderDetailItem(id = "te", productName = "Té", total = BigDecimal("25.00"))
     private val deTres = OrderDetail(id = "orden-1", items = listOf(cafe, pan, te))
 
-    /** Auditoría r1 #7: con la hoja abierta, otro aparato quita el Pan ya elegido. Se mandaba también y el SERVIDOR rechazaba todo. */
-    @Test
-    fun D4_separar_manda_solo_lo_que_sigue_en_la_cuenta() {
-        val enPantalla = mutableStateOf(deTres)
-        var separados: Set<String>? = null
-        val hoja = nodos(enVentana = true) { SplitOrderSheet(enPantalla.value, isSplitting = false, onDismiss = {}, onConfirm = { separados = it }) }
-        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") }.forEach { it.tocar() }
-
-        enPantalla.value = deTres.copy(items = listOf(cafe, te))
-        laVentanaAhora().queSeTocan().single { it.dice("Separar 1 producto · $45.00") }.tocar()
-
-        assertThat(separados).containsExactly("cafe")
-    }
-
     @Test
     fun D4_la_cortesia_manda_solo_lo_que_sigue_en_la_cuenta() {
         val enPantalla = mutableStateOf(deTres)

@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 
 private val gson = Gson()
 
@@ -19,6 +20,14 @@ data class RenglonDeCuenta(val id: String, val nombre: String, val cantidad: Int
  * cuánto debe cada parte: si no, se separa igual, pero las dos esperan a la conexión para cobrarse.
  */
 data class CuentaParaSeparar(val renglones: List<RenglonDeCuenta>, val sinAjustes: Boolean, val cobrable: Boolean)
+
+/** La cuenta que se leyó del SERVIDOR, lista para separarse. */
+internal fun OrderDetail.paraSeparar(cobrable: Boolean) = CuentaParaSeparar(
+    renglones = items.map { RenglonDeCuenta(it.id, it.productName ?: "Producto", it.quantity, it.parteCents, it.orderPromotionId) },
+    sinAjustes = orderDiscounts.isEmpty() && serviceCharges.isEmpty() && discountAmount.signum() == 0 && serviceChargeAmount.signum() == 0 &&
+        total.compareTo(subtotal) == 0,
+    cobrable = cobrable,
+)
 
 /** De [filas] (la cola, en orden), las que separan la cuenta [original] o deshacen una separación suya y todavía no suben, con sus datos. */
 internal fun separacionesPorSubir(original: String, filas: List<SyncIntentEntity>): List<Pair<SyncIntentEntity, JsonObject>> =

@@ -58,7 +58,8 @@ class HojasDeMesasTest {
     fun D4_el_nombre_de_la_cuenta_solo_sale_si_hace_falta_para_distinguirla() {
         val una = cuenta("000193", mesero = "María González")
         assertThat(CuentaParaJuntar(mesa("M2", null, una), una).detalle).isEqualTo("2 productos · María\u00A0G.")
-        assertThat(CuentaParaJuntar(mesa("M6", null, una, cuenta("000194")), una).detalle).isEqualTo("Cuenta 000193 · 2 productos · María\u00A0G.")
+        val otra = cuenta("000194")
+        assertThat(listOf(una, otra).map { CuentaParaJuntar(mesa("M6", null, una, otra), it).mesaYLugar }).containsExactly("Mesa M6", "Mesa M6 - 2").inOrder()
         val conNombre = cuenta("000195", productos = 1, nombre = "Cumpleaños de Ana")
         assertThat(CuentaParaJuntar(mesa("M2", null, conNombre), conNombre).detalle).isEqualTo("Cumpleaños de Ana · 1 producto")
     }

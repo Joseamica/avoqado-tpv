@@ -2164,6 +2164,34 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** «Preparar ya» en otra caja, 50 min antes de su hora, y su papel no sale en ninguna. */
+    private fun adelantadaEnOtraCaja(sinRedAlAvisar: Boolean = false, suelta: (Long) -> Result<PaginaDeFolios> = { lista(it, sueltos = true) }) = runTest {
+        val seSuelta = -50 * 60_000L
+        conVigia { vigia ->
+            vigia.pregunta(seSuelta - 30_000)
+            for (ms in listOf(0L, 60_000L, 149_999L)) {
+                assertWithMessage("$ms ms").that(vigia.pregunta(seSuelta + ms, suelta(seSuelta + ms))).isEmpty()
+            }
+            val alos150 = seSuelta + 150_000
+            assertThat(vigia.pregunta(alos150, if (sinRedAlAvisar) sinRed else suelta(alos150))).containsExactly("s")
+            // «Entendido» sigue siendo para siempre, también cuando llega su hora de antes.
+            vigia.descartarComandasSinSalir(vigia.franja())
+            for (ms in listOf(seSuelta + 180_000, 0L, 150_000L)) {
+                assertWithMessage("$ms ms").that(vigia.pregunta(ms, suelta(ms))).isEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun laQueSeAdelantoEnOtraCajaCuentaDesdeQueSeSolto() = adelantadaEnOtraCaja()
+
+    @Test
+    fun laQueSeAdelantoEnOtraCajaTambienCuentaDesdeAhiSinRed() = adelantadaEnOtraCaja(sinRedAlAvisar = true)
+
+    /** Con más de una página «Por entregar» su fila ya no viene, pero esta terminal la vio esperando. */
+    @Test
+    fun laQueSeAdelantoYNoVieneEnLaPrimeraPaginaTambien() = adelantadaEnOtraCaja(suelta = ::sinSuFila)
+
     private fun conElRelojCorrido(desfase: Long, conRed: Boolean) = runTest {
         conVigia { vigia ->
             vigia.pregunta(-60_000, desfase = desfase)
@@ -2301,14 +2329,15 @@ class VigiaDeFoliosTest {
         }
     }
 
+    private fun sinSuFila(ms: Long) = Result.success(
+        pagina(porPagar = emptyList(), serverTime = ocho45.plusMillis(ms), comandas = listOf(ComandaPorImprimir("s", "Ws"))),
+    )
+
     /** Con más de una página «Por entregar» su fila no viene: el pedido se lee por su camino, y ahí dice que es de salida. */
     @Test
     fun elDeSalidaQueNoVieneEnLaPrimeraPaginaTambienSeAvisa() = runTest {
         conPapel(sinPapel)
         coEvery { folios.leerPedido("v1", "s") } returns Result.success(cobrado("s").copy(esDeSalida = true))
-        fun sinSuFila(ms: Long) = Result.success(
-            pagina(porPagar = emptyList(), serverTime = ocho45.plusMillis(ms), comandas = listOf(ComandaPorImprimir("s", "Ws"))),
-        )
         conVigia { vigia ->
             assertThat(vigia.pregunta(0, sinSuFila(0))).containsExactly("s")
             vigia.descartarComandasSinSalir(vigia.franja())

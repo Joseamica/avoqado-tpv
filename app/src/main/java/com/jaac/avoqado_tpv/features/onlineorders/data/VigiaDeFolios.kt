@@ -232,8 +232,9 @@ class VigiaDeFolios internal constructor(
     private val reclamoPropioDesde = HashMap<String, Long>()
     /**
      * hz:a5bfc2b4:D1: los pedidos de salida que vio esta terminal → cuándo debió salir su papel, en hora del SERVIDOR: su `sale` si llegó a
-     * verlo esperando; si no, la primera vez que lo vio por imprimir. [NUNCA] = «Entendido», o ya salió aquí. Que el SERVIDOR deje de
-     * pedirlo no lo borra: puede tenerlo apartado otra que tampoco pueda. Los últimos [MAX_DE_SALIDA].
+     * verlo esperando; si no, o si se soltó antes («Preparar ya» en otra caja), la primera vez que lo vio por imprimir. [NUNCA] =
+     * «Entendido», o ya salió aquí. Que el SERVIDOR deje de pedirlo no lo borra: puede tenerlo apartado otra que tampoco pueda. Los
+     * últimos [MAX_DE_SALIDA].
      */
     private val debioSalir = object : LinkedHashMap<String, Long>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_DE_SALIDA
@@ -291,7 +292,10 @@ class VigiaDeFolios internal constructor(
             }
         }
         sinListaDesde = null
-        for (c in lista) if (c.orderId in debioSalir) faltaDesde.putIfAbsent(c.orderId, enElServidor)
+        for (c in lista) if (c.orderId in debioSalir) {
+            debioSalir.computeIfPresent(c.orderId) { _, hora -> if (hora == NUNCA) hora else minOf(hora, enElServidor) }
+            faltaDesde.putIfAbsent(c.orderId, enElServidor)
+        }
         faltaDesde.keys.retainAll(debioSalir.keys)
         porSalir = esperan + lista.filter { it.orderId in debioSalir }
         for (c in lista) if (yaDebioSalir(c.orderId, enElServidor)) comandasQueNoSalieron.putIfAbsent(c.orderId, c.folio)

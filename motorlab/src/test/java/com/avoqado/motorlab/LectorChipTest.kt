@@ -611,7 +611,7 @@ class LectorChipTest {
         assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
     }
 
-    /** El kernel dice cuántos le quedan a la tarjeta ANTES de cada tecleo. Medido: la Visa y la Amex traen 3; la Mastercard, 9. */
+    /** El primer número es el de la tarjeta (medido: Visa y Amex, 3; Mastercard, 9); los siguientes los resta el puente de PAX por cada aviso. */
     @Test fun `l3c el aviso dice que es el ultimo intento solo cuando a la tarjeta le queda uno`() {
         for ((quedan, ultimos) in listOf(listOf(3, 2, 1) to listOf(false, false, true), listOf(9, 8, 7) to List(3) { false })) {
             val lector = lector(buzonCorto)

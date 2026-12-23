@@ -1279,7 +1279,7 @@ internal class LectorPax(
 
         /**
          * Bajo [candado]: o el NIP se pide primero, y un `detener` cierra su teclado, o el `detener` gana y ya no se pide. [leftTimes] = los
-         * intentos que le quedan a la tarjeta ANTES de este tecleo.
+         * intentos que quedan ANTES de este tecleo: el primero lo dice la tarjeta; de ahí el puente de PAX resta uno por aviso, se gaste o no.
          */
         private fun contestar(enLinea: Boolean, leftTimes: Int): Int {
             val sePuede = !enLinea && (t.fase == Fase.LEYENDO || t.fase == Fase.PIDE_NIP)

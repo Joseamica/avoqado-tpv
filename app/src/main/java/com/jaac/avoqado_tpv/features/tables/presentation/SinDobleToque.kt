@@ -45,8 +45,11 @@ private const val TAPADA = Long.MAX_VALUE
 private var ultimoToque = Offset.Unspecified
 private var ultimoToqueMs = 0L
 
-/** Entre un toque impaciente y el siguiente pasa menos que esto; quien ya vio el botón y lo quiere, hace una pausa mayor. */
-internal const val SIN_PAUSA_MS = 1_000L
+/**
+ * Entre un toque impaciente y el siguiente pasa menos que esto; quien ya vio el botón y lo quiere, hace una pausa mayor. Chrome usa 500 ms y Firefox
+ * de 500 a 1,000, y los dos la renuevan con cada toque que descartan. Con 1,000, quien cobra rápido sentía que «Efectivo» no agarraba.
+ */
+internal const val SIN_PAUSA_MS = 700L
 
 /** Los toques seguidos en un mismo lugar, hayan entrado o no: dónde van, desde cuándo y cuándo fue el último. Desde 0: ya se rechazó uno. */
 private var rachaDonde = Offset.Unspecified

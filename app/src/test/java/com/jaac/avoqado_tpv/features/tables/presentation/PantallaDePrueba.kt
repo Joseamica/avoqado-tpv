@@ -63,8 +63,9 @@ private val abiertas = mutableListOf<ActivityController<out ComponentActivity>>(
 
 /** Al terminar cada prueba: lo que se queda abierto le quita cuadros a la que sigue. */
 internal fun cerrarPantallas() {
-    abiertas.forEach { it.pause().stop().destroy() }
-    abiertas.clear()
+    val deEstaPrueba = abiertas.toList()
+    abiertas.clear() // antes: si una truena al cerrarse, no hace tronar a todas las que siguen
+    deEstaPrueba.forEach { it.pause().stop().destroy() }
     // El reloj de Robolectric empieza de cero en cada prueba: los toques de la anterior no cuentan.
     listOf("rachaHasta", "ultimoToqueMs").forEach { ReflectionHelpers.setStaticField(Class.forName("com.jaac.avoqado_tpv.features.tables.presentation.SinDobleToqueKt"), it, -SIN_PAUSA_MS) }
     esperar()

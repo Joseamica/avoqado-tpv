@@ -32,7 +32,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
@@ -49,7 +48,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -79,7 +77,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -738,25 +735,14 @@ private fun CampoDeDinero(
         // Cada vez que el teclado cambia de alto, y un cuadro después: antes de eso la pantalla todavía no se acomoda.
         if (escribiendo) snapshotFlow { teclado.getBottom(densidad) }.collectLatest { withFrameNanos { }; completo.bringIntoView() }
     }
-    // Lo que se teclea se ve desde aquí, no desde [valor]: al abrirse el teclado la lista se recorre y pinta el campo con el valor de antes, el
-    // cursor se quedaba atrás y «12.5» terminaba en «1.52». De afuera sólo se toma cuando cambia: al cobrar se vacía.
-    var texto by remember(valor) { mutableStateOf(valor) }
-    OutlinedTextField(
-        value = texto,
-        onValueChange = {
-            if (!loEscribioElDobleToque(texto, it)) {
-                texto = it
-                onCambio(it)
-            }
-        },
+    CampoDeCifras(
+        valor = valor,
+        onCambio = onCambio,
+        titulo = titulo,
+        malEscrito = malEscrito,
+        debajo = debajo,
         enabled = enabled,
-        label = { Text(titulo) },
-        prefix = { Text("$") },
-        singleLine = true,
-        isError = malEscrito,
-        supportingText = debajo?.let { { Text(it) } },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = modifier.fillMaxWidth().bringIntoViewRequester(completo).onFocusChanged { escribiendo = it.isFocused },
+        modifier = modifier.bringIntoViewRequester(completo).onFocusChanged { escribiendo = it.isFocused },
     )
 }
 

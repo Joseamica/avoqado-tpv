@@ -142,16 +142,22 @@ class TablesRepositoryOpenTableTest {
     @Test
     fun D4_un_lugar_de_barra_que_no_se_pudo_abrir_dice_por_que_y_no_queda_en_Acciones_rechazadas() = runTest {
         val llave = slot<String>()
+        var codigo: String? = null
         coEvery { outbox.enqueue(venueId, any(), any(), capture(llave)) } answers { llave.captured }
         coEvery { outbox.dismissRejected(venueId, any()) } returns true
         coEvery { outbox.replayNow(venueId, any()) } coAnswers {
             secondArg<suspend (SyncIntentEntity, SyncIntentAck) -> Unit>()(
                 SyncIntentEntity(id = llave.captured, venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = "{}"),
-                SyncIntentAck(id = llave.captured, status = "REJECTED", message = "Mesa reservada"),
+                SyncIntentAck(id = llave.captured, status = "REJECTED", errorCode = codigo, message = "Mesa reservada"),
             )
         }
         assertThat(repo.openTable(venueId, tableId, covers = 1, lugarDeBarra = true).exceptionOrNull()?.message).isEqualTo("Mesa reservada")
         coVerify(exactly = 1) { outbox.dismissRejected(venueId, llave.captured) }
+
+        // El SERVIDOR dice «No tienes permiso para reproducir OPEN_TABLE.»: eso no se le enseña al mesero.
+        codigo = "PERMISSION_DENIED"
+        assertThat(repo.openTable(venueId, tableId, covers = 1, lugarDeBarra = true).exceptionOrNull()?.message)
+            .isEqualTo("No tienes permiso para abrir cuentas. Pide a un gerente que la abra.")
 
         // Sin espacio en el aparato no se abre nada: tampoco se cierra la app.
         coEvery { outbox.enqueue(venueId, any(), any(), any()) } throws IllegalStateException("disco lleno")

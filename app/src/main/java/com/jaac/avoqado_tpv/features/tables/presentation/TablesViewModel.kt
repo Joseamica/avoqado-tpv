@@ -847,6 +847,17 @@ class TablesViewModel @Inject constructor(
                     }
                     _isOpeningTable.value = false
                     onReady(!outcome.isNewOrder)
+                    // La cola abre la cuenta sin el cargo automático por grupo («15 % desde 12 personas»): el SERVIDOR no sabe si ya se cobró sin red.
+                    // Ésta se abrió con red y no se ha cobrado nada: al fijar sus personas lo pone, como en una mesa. Queda en la cola si se corta.
+                    if (table.isTabSlot && outcome.isNewOrder && !outcome.isProvisional) {
+                        try {
+                            tablesRepository.updateOrderDetails(venueId, outcome.orderId, isProvisional = false, name = null, covers = covers)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.e(e, "❌ [Tables] La cuenta %s quedó abierta sin revisar su cargo por grupo", outcome.orderId)
+                        }
+                    }
                 },
                 onFailure = { e ->
                     if (e is CancellationException) throw e

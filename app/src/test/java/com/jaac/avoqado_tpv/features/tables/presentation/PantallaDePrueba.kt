@@ -4,6 +4,7 @@ import android.content.res.Resources
 import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -124,6 +125,27 @@ internal fun tocarConElDedo(donde: Offset, enVentana: Boolean = false, yaMismo: 
         MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, donde.x, donde.y, 0).also(vista::dispatchTouchEvent).recycle()
         shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
     }
+}
+
+/** Un dedo se queda apoyado en [pulgar] mientras [hace]; ahí `toca(donde)` es un toque con el otro. */
+internal fun conElPulgarApoyado(pulgar: Offset, hace: (toca: (Offset) -> Unit) -> Unit) {
+    val vista = vistaDeCompose(abiertas.last().get().window.decorView)!!
+    vista.dispatchWindowFocusChanged(true)
+    val baja = SystemClock.uptimeMillis()
+    fun manda(accion: Int, dedos: List<Offset>) {
+        val quienes = Array(dedos.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val donde = Array(dedos.size) { i -> MotionEvent.PointerCoords().apply { x = dedos[i].x; y = dedos[i].y; pressure = 1f; size = 1f } }
+        MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, dedos.size, quienes, donde, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            .also(vista::dispatchTouchEvent).recycle()
+        shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
+    }
+    val elSegundo = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+    manda(MotionEvent.ACTION_DOWN, listOf(pulgar))
+    hace { donde ->
+        manda(MotionEvent.ACTION_POINTER_DOWN or elSegundo, listOf(pulgar, donde))
+        manda(MotionEvent.ACTION_POINTER_UP or elSegundo, listOf(pulgar, donde))
+    }
+    manda(MotionEvent.ACTION_UP, listOf(pulgar))
 }
 
 /** Corre lo pendiente de una tarea en una hasta que la última pantalla ya diga [texto]: se queda en ese mismo cuadro, sin lo que sigue después de pintar. */

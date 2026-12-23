@@ -879,9 +879,48 @@ class MesasEnPantallaTest {
         escribe("4")
         assertThat(propina).isEmpty()
 
+        // Auditoría r9 #2: el campo se quedaba creyendo que ya había avisado ese «4», y al teclearlo otra vez no pasaba nada.
         esperar()
-        escribe("15")
-        assertThat(propina).isEqualTo("15")
+        escribe("4")
+        assertThat(propina).isEqualTo("4")
+    }
+
+    /** Auditoría r9 #2: con el teclado ya abierto no hay teclado que salga debajo del dedo: quien pasa a la casilla y teclea de inmediato no pierde la cifra. */
+    @Test
+    fun D4_con_el_teclado_abierto_la_primera_cifra_entra_aunque_se_teclee_de_inmediato() {
+        var propina = ""
+        val campo = nodos { Cobro(debe90, alEscribir = { propina = it }) }.single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        yaTeniaRato()
+        elTecladoMide(300)
+        tocarConElDedo(campo.boundsInRoot.center)
+        campo.config[SemanticsActions.SetText].action!!(AnnotatedString("4"))
+        assertThat(propina).isEqualTo("4")
+    }
+
+    /** Auditoría r9 #4: con el pulgar que sostiene la terminal apoyado en la orilla, los toques de la otra mano contaban como uno solo y el botón no respondía. */
+    @Test
+    fun D4_con_otro_dedo_apoyado_el_boton_responde_tras_la_pausa() {
+        var cobros = 0
+        val listo = mutableStateOf(false)
+        val vista = nodos {
+            Box(Modifier.sinDobleToque().fillMaxSize()) {
+                Box(Modifier.size(200.dp).clickable {})
+                if (listo.value) Box(Modifier.size(200.dp).sinToquesDeAntes(true).clickable { cobros++ })
+            }
+        }
+        val dedo = vista.queSeTocan().first().boundsInRoot.center
+        yaTeniaRato()
+        conElPulgarApoyado(Offset(700f, 1200f)) { toca ->
+            toca(dedo)
+            esperarMs(300)
+            listo.value = true
+            esperarMs(50)
+            toca(dedo)
+            assertThat(cobros).isEqualTo(0)
+            esperar()
+            toca(dedo)
+            assertThat(cobros).isEqualTo(1)
+        }
     }
 
     /** Auditoría r7 #1: el medio segundo se empezaba a contar después de pintar, y el toque que caía en ese mismo cuadro todavía cobraba. */

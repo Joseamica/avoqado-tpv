@@ -377,7 +377,8 @@ class TablesRepository @Inject constructor(
         return when {
             ack?.isRejected == true -> {
                 syncOutbox.dismissRejected(venueId, intentId) // se lo dice la hoja: no queda nada que un gerente revise
-                Result.failure(BackendHttpException(400, ack.message?.takeIf { it.isNotBlank() } ?: "No se pudo abrir la cuenta", errorCode = ack.errorCode))
+                val porque = if (ack.errorCode == "PERMISSION_DENIED") "No tienes permiso para abrir cuentas. Pide a un gerente que la abra." else ack.message
+                Result.failure(BackendHttpException(400, porque?.takeIf { it.isNotBlank() } ?: "No se pudo abrir la cuenta", errorCode = ack.errorCode))
             }
             orderId != null -> Result.success(
                 TableOpenOutcome(

@@ -5,7 +5,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -15,12 +19,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.findRootCoordinates
@@ -29,6 +35,9 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -44,6 +53,7 @@ private const val TAPADA = Long.MAX_VALUE
 /** Dónde y cuándo entró el último toque, en la pantalla del aparato: una hoja o el recibo son otra ventana, con sus propias coordenadas. */
 private var ultimoToque = Offset.Unspecified
 private var ultimoToqueMs = 0L
+private var ultimoToqueConTeclado = false
 
 /**
  * Entre un toque impaciente y el siguiente pasa menos que esto; quien ya vio el botón y lo quiere, hace una pausa mayor. Chrome usa 500 ms y Firefox
@@ -117,10 +127,13 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
             if (!ibaAlTeclado && (!esElDeAntes || toque.uptimeMillis - desde.longValue >= RECIEN_ABIERTO_MS)) {
                 ultimoToque = aqui
                 ultimoToqueMs = toque.uptimeMillis
+                ultimoToqueConTeclado = tapaAhora > 0
                 // Un botón hace lo suyo al SOLTAR. Si con el dedo abajo llegó la cuenta o terminó el cobro, ese final ya cae en otro botón.
                 val antes = cambios.intValue
                 do {
                     val sigue = awaitPointerEvent(PointerEventPass.Initial).changes
+                    // Con el pulgar que sostiene la terminal apoyado en la pantalla, los toques de la otra mano también cuentan.
+                    sigue.forEach { if (it.changedToDown()) anotaEnLaRacha(coordenadas.localToScreen(it.position), it.uptimeMillis, MISMO_LUGAR.toPx()) }
                     if (cambios.intValue != antes) sigue.forEach { if (!it.pressed) it.consume() }
                 } while (sigue.any { it.pressed })
                 return@awaitEachGesture
@@ -177,7 +190,48 @@ internal fun Modifier.sinToquesDeAntes(prendido: Boolean): Modifier = composed {
  * teclado es otra ventana y ahí no se puede rechazar el toque, pero nadie escribe a propósito tan pronto después de tocar el campo.
  */
 internal fun loEscribioElDobleToque(antes: String, ahora: String): Boolean =
-    ahora.length > antes.length && SystemClock.uptimeMillis() - ultimoToqueMs < DOBLE_TOQUE_MS
+    ahora.length > antes.length && !ultimoToqueConTeclado && SystemClock.uptimeMillis() - ultimoToqueMs < DOBLE_TOQUE_MS
+
+/**
+ * Una casilla de cifras. Lo que se teclea se ve desde aquí, no desde [valor]: al abrirse el teclado la lista se recorre y pinta el campo con el valor de
+ * antes, el cursor se quedaba atrás y «12.5» terminaba en «1.52». De afuera sólo se toma cuando cambia: al cobrar se vacía, un billete lo llena.
+ * Con [TextFieldValue]: el campo de puro texto recuerda la última cifra que avisó y, rechazada ([loEscribioElDobleToque]), esa tecla ya no respondía.
+ */
+@Composable
+internal fun CampoDeCifras(
+    valor: String,
+    onCambio: (String) -> Unit,
+    titulo: String,
+    malEscrito: Boolean,
+    debajo: String?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    var texto by remember { mutableStateOf(TextFieldValue(valor, TextRange(valor.length))) }
+    var deAfuera by remember { mutableStateOf(valor) }
+    if (valor != deAfuera) {
+        deAfuera = valor
+        if (valor != texto.text) texto = TextFieldValue(valor, TextRange(valor.length))
+    }
+    OutlinedTextField(
+        value = texto,
+        onValueChange = {
+            if (!loEscribioElDobleToque(texto.text, it.text)) {
+                val cambio = it.text != texto.text
+                texto = it
+                if (cambio) onCambio(it.text)
+            }
+        },
+        enabled = enabled,
+        label = { Text(titulo) },
+        prefix = { Text("$") },
+        singleLine = true,
+        isError = malEscrito,
+        supportingText = debajo?.let { { Text(it) } },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier.fillMaxWidth(),
+    )
+}
 
 /** Lo que Android da entre los dos toques de un doble toque (300 ms), más lo que dura el segundo. */
 private const val DOBLE_TOQUE_MS = 400L

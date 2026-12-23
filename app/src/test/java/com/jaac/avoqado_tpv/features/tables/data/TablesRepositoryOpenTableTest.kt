@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenTableResult
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OpenedOrder
@@ -84,6 +85,22 @@ class TablesRepositoryOpenTableTest {
         coVerify(exactly = 1) { outbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, any(), any()) }
     }
 
+    /** hz:d5513640:D2: «Abrir cuenta» con nombre, con red y sin ella. */
+    @Test
+    fun D2_el_nombre_viaja_al_abrir_y_sin_nombre_no_va_el_campo() = runTest {
+        val pedidos = mutableListOf<OpenTableRequest>()
+        val encolados = mutableListOf<JsonObject>()
+        coEvery { api.openTable(venueId, tableId, capture(pedidos)) } throws IOException("sin red")
+        coEvery { outbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, capture(encolados), any()) } returns "intent-id"
+
+        repo.openTable(venueId, tableId, covers = 2, nombre = "Juan")
+        repo.openTable(venueId, tableId, covers = 2)
+
+        assertThat(pedidos.map { it.customerName }).containsExactly("Juan", null).inOrder()
+        assertThat(encolados[0]["customerName"].asString).isEqualTo("Juan")
+        assertThat(encolados[1].has("customerName")).isFalse()
+    }
+
     @Test
     fun el_payload_encolado_trae_tableId_covers_y_el_localOrderId_generado() = runTest {
         coEvery { api.openTable(venueId, tableId, any()) } throws IOException("sin red")
@@ -134,13 +151,14 @@ class TablesRepositoryOpenTableTest {
     }
 
     @Test
-    fun D4_un_lugar_de_barra_ocupado_llega_con_su_codigo_y_su_mensaje() = runTest {
+    fun D4_un_lugar_de_barra_ocupado_llega_como_403_con_su_mensaje() = runTest {
+        // Así contesta el SERVIDOR publicado: sin `code`.
         coEvery { api.openTable(venueId, tableId, any()) } returns
-            errorResponse(403, """{"message":"Ese lugar ya lo ocupa otra cuenta","code":"TAB_SLOT_TAKEN"}""")
+            errorResponse(403, """{"success":false,"message":"Ese lugar ya lo ocupa otra cuenta"}""")
 
         val error = repo.openTable(venueId, tableId, covers = 2).exceptionOrNull() as BackendHttpException
 
-        assertThat(error.errorCode).isEqualTo(TablesRepository.TAB_SLOT_TAKEN)
+        assertThat(error.statusCode).isEqualTo(403)
         assertThat(error.message).isEqualTo("Ese lugar ya lo ocupa otra cuenta")
     }
 

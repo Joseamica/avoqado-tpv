@@ -17,14 +17,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -53,7 +58,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 
 /**
- * La ventana que sale al tocar una mesa. Libre: cuántas personas son, y con ese toque se abre y entra al menú. Con una cuenta: lo que se
+ * La ventana que sale al tocar una mesa. Libre: cuántas personas son, y con ese toque se abre y entra al menú; una cuenta sin mesa pide
+ * antes su nombre, que se puede dejar vacío. Con una cuenta: lo que se
  * debe y sus acciones; con varias, cuál. Todo sale del plano: se ve igual sin red.
  */
 @Composable
@@ -65,7 +71,7 @@ fun TableSheet(
     espera: EsperaDeMesa? = null,
     /** Con varias cuentas, lo que lleva cada una. */
     esperaDeLaCuenta: (OpenCheckSummary) -> EsperaDeMesa? = { null },
-    onOpenTable: (covers: Int) -> Unit = {},
+    onOpenTable: (covers: Int, nombre: String?) -> Unit = { _, _ -> },
     onViewCheck: (OpenCheckSummary) -> Unit = {},
     /** «Agregar productos», directo al menú. `null` = no se ofrece: es de otro mesero. */
     onAgregar: ((OpenCheckSummary) -> Unit)? = null,
@@ -98,9 +104,22 @@ fun TableSheet(
             }
         },
         detalle = table.datosDeLaVentana(status).ifBlank { null },
+        loQueSeVe = openError,
     ) {
         if (table.isAvailable) {
-            CuantasPersonas(abriendo = isOpening, error = openError, onElegir = onOpenTable)
+            var nombre by remember { mutableStateOf("") }
+            // Fijo y arriba: debajo de las personas lo tapaba el teclado, y parecía que no había pasado nada.
+            openError?.let {
+                Text(it, Modifier.padding(bottom = Spacing.Space2), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            // Con el teclado abierto no caben las cuatro filas: se deslizan.
+            val filas = rememberScrollState()
+            Column(Modifier.weight(1f, fill = false).desvanecidaSiSigue(filas).verticalScroll(filas)) {
+                // No se apaga mientras abre: se guardaba el teclado, la hoja bajaba y el segundo toque en las personas la cerraba.
+                // Lo que se escriba ya no va con la cuenta que se está abriendo: no se acepta.
+                if (table.isTabSlot) NombreDeLaCuenta(nombre, onNombre = { if (!isOpening) nombre = it })
+                CuantasPersonas(abriendo = isOpening, onElegir = { onOpenTable(it, nombre.trim().ifEmpty { null }) })
+            }
             return@HojaDeMesas
         }
         // hz:ad478f92:D3: la cuenta que salió sin confirmar: no se abre otra aquí, se llega a la misma en su mesa nueva.
@@ -126,9 +145,10 @@ fun TableSheet(
     }
 }
 
-/** Cómo se llama en la lista y en su ventana: la mesa o, en un lugar de barra, su cuenta («Juan»). */
+/** Cómo se llama en la lista y en su ventana: la mesa o, en un lugar de barra, su cuenta («Juan»). Sin internet dos aparatos toman el mismo lugar: «Juan · Ana». */
 internal fun DiningTable.nombre(): String =
-    openChecks.singleOrNull()?.name?.trim()?.ifBlank { null }?.takeIf { isTabSlot } ?: etiquetaDeMesa(number)
+    openChecks.mapNotNull { it.name?.trim()?.ifBlank { null } }.distinct().takeIf { isTabSlot && it.isNotEmpty() }?.joinToString(" · ")
+        ?: etiquetaDeMesa(number)
 
 /** Debajo del nombre: dónde está y cómo se llama la cuenta; en otro renglón, cuántos son y quién la atiende (lo que haya). */
 private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {
@@ -159,9 +179,23 @@ private fun Pastilla(texto: String, fondo: Color, letra: Color) {
     )
 }
 
+/** hz:d5513640:D2: como «+ Abrir cuenta» del POS. Sin nombre, un bar lleno sólo veía «Barra 7», «Barra 8»… */
+@Composable
+private fun NombreDeLaCuenta(nombre: String, onNombre: (String) -> Unit) {
+    OutlinedTextField(
+        value = nombre,
+        onValueChange = { onNombre(it.take(LARGO_DEL_NOMBRE)) },
+        label = { Text("Nombre (opcional)") },
+        placeholder = { Text("Juan") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.Space4),
+    )
+}
+
 /** Un toque abre la mesa con esas personas. Si se equivocó, se corrige en «Ver cuenta» › ⋮ › «Nombre y personas». */
 @Composable
-private fun CuantasPersonas(abriendo: Boolean, error: String?, onElegir: (Int) -> Unit) {
+private fun CuantasPersonas(abriendo: Boolean, onElegir: (Int) -> Unit) {
     var tocada by rememberSaveable { mutableStateOf<Int?>(null) }
 
     Text(text = if (abriendo) "Abriendo…" else "¿Cuántas personas?", style = MaterialTheme.typography.titleMedium)
@@ -189,14 +223,6 @@ private fun CuantasPersonas(abriendo: Boolean, error: String?, onElegir: (Int) -
                 }
             }
         }
-    }
-    error?.let {
-        Text(
-            text = it,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = Spacing.Space2),
-        )
     }
 }
 
@@ -369,6 +395,9 @@ fun TableDisplayStatus.label(): String = when (this) {
 }
 
 private const val MAX_PERSONAS = 20
+
+/** El SERVIDOR acepta de 1 a 30 letras. */
+private const val LARGO_DEL_NOMBRE = 30
 
 // ══════════════════════════════════════════════════════════════════════
 // PREVIEWS

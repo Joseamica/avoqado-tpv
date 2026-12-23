@@ -479,7 +479,7 @@ fun TableOrderScreen(
 
     if (showEditDetailsSheet) {
         EditDetailsSheet(
-            initialName = check?.customerName,
+            initialName = nombreDeLaCuenta(check, session),
             initialCovers = check?.covers,
             isSaving = isUpdatingDetails,
             onDismiss = { if (!isUpdatingDetails) showEditDetailsSheet = false },
@@ -640,7 +640,7 @@ internal fun TableOrderScreenContent(
         topBar = {
             Column {
                 AvoqadoTopBar(
-                    title = session.titulo(if (check == null) session.nombre else check.customerName),
+                    title = session.titulo(nombreDeLaCuenta(check, session)),
                     subtitle = subtituloDeLaCuenta(check, session.isProvisional),
                     onNavigationClick = onNavigateBack,
                     actions = {
@@ -966,6 +966,10 @@ private const val OTRO_MESERO = "otro mesero"
 /** Lo que dice la cuenta de otro mesero: qué sí se puede hacer aquí. */
 internal fun textoDeMesaAjena(dueno: String?, sePuedeCobrar: Boolean): String =
     "Cuenta de ${dueno ?: OTRO_MESERO}. " + if (sePuedeCobrar) "Puedes cobrarla, no cambiarla." else "Sólo puedes verla."
+
+/** hz:d5513640:D2: sin cargar o sin subir, el que dijo el plano o se escribió al abrirla. En blanco, «Nombre y personas» lo borraba al guardar. */
+internal fun nombreDeLaCuenta(check: OrderDetail?, session: TableSession.Active?): String? =
+    if (check == null) session?.nombre else check.customerName
 
 /** Debajo de la mesa y el nombre de la cuenta: cuántos son y quién la atiende (lo que haya). */
 internal fun subtituloDeLaCuenta(check: OrderDetail?, isProvisional: Boolean): String? = when {

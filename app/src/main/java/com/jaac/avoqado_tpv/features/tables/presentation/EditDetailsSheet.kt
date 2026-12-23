@@ -24,7 +24,8 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
  * «Nombre y personas» (`UPDATE_DETAILS`). `notes`, `customerId` y `orderType` existen en el reducer pero quedan fuera (ver
  * [com.jaac.avoqado_tpv.features.tables.data.TablesRepository.updateOrderDetails]).
  *
- * Viene con lo que ya tiene la cuenta y «Guardar» manda los DOS campos (nunca null): uno sin tocar se escribe con el mismo valor.
+ * Viene con lo que se sabe de la cuenta y «Guardar» manda sólo lo que se cambió (null = no tocar): sin internet puede ser lo de antes, y
+ * escribirlo otra vez regresaba el nombre viejo o dejaba la cuenta con 1 persona (hz:d5513640:D2).
  */
 @Composable
 fun EditDetailsSheet(
@@ -32,11 +33,18 @@ fun EditDetailsSheet(
     initialCovers: Int?,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, covers: Int) -> Unit,
+    onConfirm: (name: String?, covers: Int?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var name by remember(initialName) { mutableStateOf(initialName.orEmpty()) }
-    var covers by remember(initialCovers) { mutableIntStateOf(initialCovers?.coerceIn(1, 200) ?: 1) }
+    val nombreDeAntes = initialName.orEmpty().trim()
+    val personasDeAntes = initialCovers?.coerceIn(1, 200) ?: 1
+    var name by remember(initialName) { mutableStateOf(nombreDeAntes) }
+    var covers by remember(initialCovers) { mutableIntStateOf(personasDeAntes) }
+    val guardar = {
+        val nombreNuevo = name.trim().takeIf { it != nombreDeAntes }
+        val personasNuevas = covers.takeIf { it != personasDeAntes }
+        if (nombreNuevo == null && personasNuevas == null) onDismiss() else onConfirm(nombreNuevo, personasNuevas)
+    }
 
     HojaDeMesas(
         titulo = "Nombre y personas",
@@ -44,7 +52,7 @@ fun EditDetailsSheet(
         modifier = modifier,
         ocupada = isSaving,
         boton = {
-            AvoqadoButton(text = "Guardar", onClick = { onConfirm(name.trim(), covers) }, loading = isSaving, fullWidth = true)
+            AvoqadoButton(text = "Guardar", onClick = guardar, loading = isSaving, fullWidth = true)
         },
     ) {
         OutlinedTextField(

@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.tables.data.ABIERTA_SIN_INTERNET
 import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.PlanoGuardado
@@ -790,9 +791,9 @@ class TablesViewModel @Inject constructor(
      * "Abrir mesa y ordenar" — abre (o reusa) la orden de [table] y arranca la
      * sesión activa; [onReady] navega, y recibe si la cuenta ya existía: otro aparato la abrió antes. Ver KDoc de
      * [TablesRepository.openTable] para el manejo offline (sesión provisional
-     * con UUID local, promovida por [TableSyncCoordinator] al llegar el ack).
+     * con UUID local, promovida por [TableSyncCoordinator] al llegar el ack). [nombre]: el de «Abrir cuenta» («Juan»), si lo escribió.
      */
-    fun openTableAndOrder(table: DiningTable, covers: Int, onReady: (yaExistia: Boolean) -> Unit) {
+    fun openTableAndOrder(table: DiningTable, covers: Int, nombre: String? = null, onReady: (yaExistia: Boolean) -> Unit) {
         val venueId = deviceInfoManager.getVenueId() ?: return
         if (_isOpeningTable.value) return
         // Si al responder alguien ya arrancó o limpió una sesión (el mesero entró a otra cuenta —o a la MISMA otra vez— con
@@ -806,19 +807,23 @@ class TablesViewModel @Inject constructor(
             // siguiente, como en el POS. Antes salía «Ese lugar de barra ya lo ocupa otra cuenta» y había que empezar otra vez.
             val intentados = mutableSetOf(table.id)
             var lugar = table
-            var resultado = tablesRepository.openTable(venueId, lugar.id, covers)
-            while (table.isTabSlot && intentados.size < 3 && (resultado.exceptionOrNull() as? BackendHttpException)?.errorCode == TablesRepository.TAB_SLOT_TAKEN) {
+            var resultado = tablesRepository.openTable(venueId, lugar.id, covers, nombre)
+            // hz:d5513640:D2: el SERVIDOR lo dice con un 403 y su texto, sin código: es ése si en el plano nuevo el lugar ya no está libre.
+            while (table.isTabSlot && intentados.size < 3 && (resultado.exceptionOrNull() as? BackendHttpException)?.statusCode == 403) {
                 loadTables(silent = true)?.join()
+                if (_uiState.value.tables.any { it.id == lugar.id && it.isAvailable }) break
                 lugar = _uiState.value.tables.lugarLibre(excepto = intentados) ?: break
                 intentados += lugar.id
-                resultado = tablesRepository.openTable(venueId, lugar.id, covers)
+                resultado = tablesRepository.openTable(venueId, lugar.id, covers, nombre)
             }
             resultado.fold(
                 onSuccess = { outcome ->
+                    // Si ya existía (la abrió otro aparato), se llama como le pusieron allá: lo dice la cuenta al cargar.
+                    val suNombre = nombre.takeIf { outcome.isProvisional || outcome.isNewOrder }
                     if (!outcome.isProvisional) {
                         // hz:ad478f92:D3: el plano que se ve es de antes de abrirla; si al volver no hay red, que no salga libre. Desde
                         // ya, sin esperar otro plano, y aunque el mesero ya esté en otra cuenta: ésta ya existe (Codex B r1 H3).
-                        val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, importeDesconocido = true)
+                        val cuenta = OpenCheckSummary(id = outcome.orderId, orderNumber = outcome.orderNumber.orEmpty(), version = outcome.version, name = suNombre, importeDesconocido = true)
                         abiertasConRed = abiertasConRed + (outcome.orderId to Triple(lugar.id, cuenta, cargasDelPlano))
                         pintando.withLock { _uiState.update { it.copy(tables = pintarConTraslados(sinTraslados, null, null)) } }
                     }
@@ -834,6 +839,7 @@ class TablesViewModel @Inject constructor(
                             tableNumber = lugar.number,
                             areaName = lugar.areaName,
                             sinBorradorAlEntrar = sinBorrador,
+                            nombre = suNombre,
                         )
                     } else {
                         tableSession.start(
@@ -845,6 +851,7 @@ class TablesViewModel @Inject constructor(
                                 orderNumber = outcome.orderNumber,
                                 version = outcome.version,
                                 sinBorradorAlEntrar = sinBorrador,
+                                nombre = suNombre,
                             ),
                         )
                     }
@@ -904,7 +911,7 @@ class TablesViewModel @Inject constructor(
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(
                 tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
-                sinBorradorAlEntrar = sinBorrador,
+                sinBorradorAlEntrar = sinBorrador, nombre = order.name.takeIf { it != ABIERTA_SIN_INTERNET },
             )
             onReady()
             return

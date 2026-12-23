@@ -389,6 +389,15 @@ class TableOrderScreenStateTest {
         assertThat(subtituloDeLaCuenta(null, isProvisional = true)).isEqualTo("Abierta sin internet")
     }
 
+    /** hz:d5513640:D2: sin internet «Nombre y personas» salía vacío y «Guardar» le borraba el nombre a la cuenta. */
+    @Test
+    fun D2_mientras_la_cuenta_no_carga_se_llama_como_se_escribio_al_abrirla() {
+        val sesion = com.jaac.avoqado_tpv.features.tables.data.TableSession.Active(tableId = "b7", orderId = "local-1", nombre = "Juan")
+        assertThat(nombreDeLaCuenta(null, sesion)).isEqualTo("Juan")
+        assertThat(nombreDeLaCuenta(orderWithItems().copy(customerName = "Ana"), sesion)).isEqualTo("Ana")
+        assertThat(nombreDeLaCuenta(orderWithItems().copy(customerName = null), sesion)).isNull() // se lo quitaron en la caja
+    }
+
     // endregion
 
     private fun orderWithItems(): OrderDetail = OrderDetail(

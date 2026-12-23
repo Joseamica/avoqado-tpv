@@ -1305,13 +1305,30 @@ class TablesViewModelTest {
     private fun lugarDeBarra(n: Int) = table(id = "b$n", number = "Barra $n", areaId = null, areaName = null).copy(isTabSlot = true)
 
     private val lugarOcupado = Result.failure<TablesRepository.TableOpenOutcome>(
-        BackendHttpException(statusCode = 403, message = "Ese lugar ya lo ocupa otra cuenta", errorCode = TablesRepository.TAB_SLOT_TAKEN),
+        BackendHttpException(statusCode = 403, message = "Ese lugar ya lo ocupa otra cuenta"),
     )
+
+    /** El plano después de que otro aparato ganó «Barra 1». */
+    private val lugarGanado = lugarDeBarra(1).copy(openOrders = listOf(OpenCheckSummary(id = "la-de-otro")))
+
+    /** hz:d5513640:D2: el nombre sigue a la cuenta aunque otro aparato gane el lugar; una que ya existía conserva el suyo. */
+    @Test
+    fun D2_el_nombre_escrito_queda_en_la_cuenta_que_nace() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarGanado, lugarDeBarra(2)))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.openTable(venueId, "b1", 2, "Juan") } returns lugarOcupado
+        for ((nueva, esperado) in listOf(true to "Juan", false to null)) {
+            coEvery { repository.openTable(venueId, "b2", 2, "Juan") } returns
+                Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-b2", orderNumber = "B-2", version = 1, isProvisional = false, isNewOrder = nueva))
+            createViewModel().openTableAndOrder(lugarDeBarra(1), covers = 2, nombre = "Juan") {}
+            assertThat(tableSession.current()?.nombre).isEqualTo(esperado)
+        }
+    }
 
     /** Auditoría r1 #2: dos meseros tocan «Abrir cuenta» a la vez y a los dos les toca el mismo lugar de barra. */
     @Test
     fun D4_si_otro_aparato_gana_el_lugar_Abrir_cuenta_toma_el_siguiente() = runTest {
-        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(10), lugarDeBarra(1), lugarDeBarra(2)))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(10), lugarGanado, lugarDeBarra(2)))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         coEvery { repository.openTable(venueId, "b1", 2) } returns lugarOcupado
         coEvery { repository.openTable(venueId, "b2", 2) } returns
@@ -1330,7 +1347,7 @@ class TablesViewModelTest {
 
     @Test
     fun D4_sin_otro_lugar_o_en_una_mesa_se_dice_por_que_y_no_se_abre_otra() = runTest {
-        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(1), table(id = "t1"), table(id = "t2")))
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarGanado, table(id = "t1"), table(id = "t2")))
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
         coEvery { repository.openTable(any(), any(), any()) } returns lugarOcupado
         val vm = createViewModel()
@@ -1345,6 +1362,21 @@ class TablesViewModelTest {
 
         assertThat(abiertas).isEqualTo(0)
         coVerify(exactly = 0) { repository.openTable(venueId, "t2", any()) }
+    }
+
+    /** hz:d5513640:D2: el 403 no dice por qué. Si el lugar sigue libre es otra cosa (un permiso), y en el siguiente saldría igual. */
+    @Test
+    fun D2_un_403_con_el_lugar_todavia_libre_no_prueba_en_otro() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(1), lugarDeBarra(2)))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.openTable(any(), any(), any()) } returns
+            Result.failure(BackendHttpException(statusCode = 403, message = "No tienes permiso para abrir mesas"))
+        val vm = createViewModel()
+
+        vm.openTableAndOrder(lugarDeBarra(1), covers = 2) {}
+
+        assertThat(vm.openTableError.value).isEqualTo("No tienes permiso para abrir mesas")
+        coVerify(exactly = 0) { repository.openTable(venueId, "b2", any()) }
     }
 
     /** Auditoría r1 #1: si al entrar no había nada sin enviar, lo que aparezca después es de quien está aquí, no de otro mesero. */
@@ -1924,6 +1956,23 @@ class TablesViewModelTest {
         assertThat(entro).isTrue()
         assertThat(tableSession.current()!!.orderId).isEqualTo("local-1")
         assertThat(tableSession.current()!!.isProvisional).isTrue()
+    }
+
+    /** hz:d5513640:D2: al volver a entrar sin internet (o tras cerrar la app), el encabezado sigue diciendo «Juan». */
+    @Test
+    fun D2_al_volver_a_entrar_a_la_cuenta_sin_subir_no_pierde_su_nombre() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        for ((enElPlano, enElEncabezado) in listOf("Juan" to "Juan", "Abierta sin internet" to null)) {
+            coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir.copy(cuenta = sinSubir.cuenta.copy(name = enElPlano)))
+            val vm = createViewModel()
+            vm.initialize(ScreenProfile.CompactPortrait)
+
+            vm.viewExistingCheck(vm.uiState.value.tables.single()) {}
+
+            assertThat(tableSession.current()!!.isProvisional).isTrue()
+            assertThat(tableSession.current()!!.nombre).isEqualTo(enElEncabezado)
+        }
     }
 
     @Test

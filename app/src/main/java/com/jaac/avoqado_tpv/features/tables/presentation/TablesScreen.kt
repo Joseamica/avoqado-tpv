@@ -198,9 +198,9 @@ fun TablesScreen(
             esperaDeLaCuenta = { it.espera(tiempo.ajuste, hora) },
             isOpening = isOpeningTable,
             openError = openTableError,
-            onOpenTable = { covers ->
+            onOpenTable = { covers, nombre ->
                 val abierta = selectedTable
-                viewModel.openTableAndOrder(table, covers) { yaExistia ->
+                viewModel.openTableAndOrder(table, covers, nombre) { yaExistia ->
                     // Si cerró la ventana mientras abría, la mesa queda abierta en el plano y nadie lo mueve de donde está.
                     if (abierta != null && selectedTable == abierta) {
                         selectedTable = null

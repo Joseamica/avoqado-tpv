@@ -306,9 +306,9 @@ class TablesRepository @Inject constructor(
      * - Rechazo de negocio (403 `TABLE_OWNED_BY_OTHER`, 404 mesa no existe, etc.)
      *   o throwable desconocido: se propaga tal cual, nunca se abre offline.
      */
-    suspend fun openTable(venueId: String, tableId: String, covers: Int): Result<TableOpenOutcome> {
+    suspend fun openTable(venueId: String, tableId: String, covers: Int, nombre: String? = null): Result<TableOpenOutcome> {
         val onlineResult = try {
-            api.openTable(venueId, tableId, OpenTableRequest(covers)).toOpenedOrderResult()
+            api.openTable(venueId, tableId, OpenTableRequest(covers, nombre)).toOpenedOrderResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -328,6 +328,7 @@ class TablesRepository @Inject constructor(
                     addProperty("tableId", tableId)
                     addProperty("covers", covers)
                     addProperty("localOrderId", localOrderId)
+                    if (nombre != null) addProperty("customerName", nombre)
                 }
                 syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
                 Timber.i("📤 [Tables] Sin conexión — OPEN_TABLE encolado (venue=%s, table=%s)", venueId, tableId)
@@ -1987,9 +1988,6 @@ class TablesRepository @Inject constructor(
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
-
-        /** Al abrir una cuenta sin mesa: ese lugar de barra ya lo ocupó otra. */
-        const val TAB_SLOT_TAKEN = "TAB_SLOT_TAKEN"
 
         /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =

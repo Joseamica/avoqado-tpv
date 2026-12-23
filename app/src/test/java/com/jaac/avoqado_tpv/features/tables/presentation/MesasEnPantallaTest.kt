@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
@@ -262,13 +263,15 @@ class MesasEnPantallaTest {
         assertThat(textos).doesNotContain("Cargando plano de mesas…")
     }
 
+    private var nombreAlAbrir: String? = null
+
     private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =
         nodos(enVentana = true) {
             TableSheet(
                 table = mesa,
                 isMySession = false,
                 onDismiss = {},
-                onOpenTable = onAbrir,
+                onOpenTable = { personas, nombre -> onAbrir(personas); nombreAlAbrir = nombre },
                 onAgregar = if (agregar) ({}) else null,
                 avisoAjena = aviso,
                 textoDeCobrar = cobrar,
@@ -283,6 +286,110 @@ class MesasEnPantallaTest {
         assertThat(libre.textos()).containsAtLeast("Mesa M10", "Salón · Libre", "¿Cuántas personas?", "1", "20")
         libre.queSeTocan().single { it.seLlama("4 personas") }.tocar()
         assertThat(personas).isEqualTo(4)
+    }
+
+    /** hz:d5513640:D2: como «+ Abrir cuenta» del POS; sin escribir nada, un toque la abre igual que antes. */
+    @Test
+    fun D2_una_cuenta_sin_mesa_pide_su_nombre_y_una_mesa_no() {
+        fun campo(hoja: List<SemanticsNode>) = hoja.filter { it.config.getOrNull(SemanticsActions.SetText) != null }
+        assertThat(campo(ventana(enSalon))).isEmpty()
+
+        val barra = enSalon.copy(number = "Barra 1", isTabSlot = true, areaName = null)
+        ventana(barra).queSeTocan().single { it.seLlama("2 personas") }.tocar()
+        assertThat(nombreAlAbrir).isNull()
+
+        val hoja = ventana(barra)
+        campo(hoja).single().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("  " + "Juan Pérez de la mesa del fondo y sus amigos"))
+        laVentanaAhora().queSeTocan().single { it.seLlama("2 personas") }.tocar()
+        assertThat(nombreAlAbrir).isEqualTo("Juan Pérez de la mesa del fo")
+    }
+
+    /** Al apagar el campo el teclado se guardaba, la hoja bajaba y el segundo toque caía en lo oscuro: se abría la cuenta y el mesero se quedaba en el plano. */
+    @Test
+    fun D2_mientras_abre_el_campo_no_suelta_el_teclado_ni_pierde_el_nombre_si_cambia_de_lugar() {
+        val lugar = mutableStateOf(lugarLibre)
+        val abriendo = mutableStateOf(false)
+        nodos(enVentana = true) { TableSheet(lugar.value, isMySession = false, onDismiss = {}, isOpening = abriendo.value) }
+        fun campo() = laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        campo().tocar()
+        campo().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Juan"))
+        assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+
+        abriendo.value = true
+        lugar.value = lugarLibre.copy(id = "b3", number = "Barra 3") // otro aparato ocupó el 2
+
+        assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+        // Y lo que se escriba ahora ya no va con la cuenta: no se enseña como si fuera.
+        campo().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Juan Carlos"))
+        assertThat(campo().config[SemanticsProperties.EditableText].text).isEqualTo("Juan")
+    }
+
+    /** Mandaba los dos siempre: sin internet eran los de antes, y regresaba el nombre viejo o dejaba la cuenta con 1 persona. */
+    @Test
+    fun D2_Nombre_y_personas_manda_solo_lo_que_se_cambio() {
+        val mandado = mutableListOf<Pair<String?, Int?>>()
+        var cerrada = 0
+        nodos(enVentana = true) {
+            EditDetailsSheet(initialName = "Juan", initialCovers = null, isSaving = false, onDismiss = { cerrada++ }, onConfirm = { n, p -> mandado += n to p })
+        }
+        fun guardar() = laVentanaAhora().queSeTocan().single { it.dice("Guardar") }.tocar()
+
+        guardar()
+        assertThat(mandado).isEmpty()
+        assertThat(cerrada).isEqualTo(1)
+        laVentanaAhora().queSeTocan().single { it.seLlama("Una persona más") }.tocar()
+        guardar()
+        laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(""))
+        guardar()
+        assertThat(mandado).containsExactly(null to 2, "" to 2).inOrder()
+    }
+
+    /** Sin internet dos aparatos toman el mismo lugar, y al subir quedan las dos: decía «Barra 1 · 2 cuentas» y no de quién. */
+    @Test
+    fun D2_dos_cuentas_en_el_mismo_lugar_de_barra_dicen_los_dos_nombres() {
+        val dos = deJuan.copy(openOrders = listOf(cuenta("c2", nombre = "Juan"), cuenta("c4", nombre = "Ana"), cuenta("c5", nombre = "Juan")))
+
+        assertThat(pantalla(TableViewMode.CANVAS, area = SIN_MESA, mesas = listOf(dos, lugarLibre)).textos()).containsAtLeast("Juan · Ana", " · Barra 1")
+        assertThat(dos.copy(openOrders = listOf(cuenta("c2"), cuenta("c4"))).nombre()).isEqualTo("Barra 1")
+        assertThat(m1.copy(openOrders = dos.openOrders).nombre()).isEqualTo("Mesa M1")
+    }
+
+    /** 380 dp es lo que deja el teclado en una pantalla de 640. El aviso de un rechazo iba debajo de las personas, donde el teclado lo tapaba. */
+    @Test
+    @Config(qualifiers = "w360dp-h380dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D2_con_el_teclado_y_la_letra_grande_se_ven_el_nombre_las_personas_y_por_que_no_se_abrio() {
+        conLetraGrande()
+        val rechazo = mutableStateOf<String?>(null)
+        nodos(enVentana = true) { TableSheet(lugarLibre, isMySession = false, onDismiss = {}, openError = rechazo.value) }
+        fun seVeCompleto(cual: (SemanticsNode) -> Boolean) = laVentanaAhora().last(cual).let { it.size.height > 0 && it.boundsInRoot.height >= it.size.height - 1 }
+
+        assertThat(seVeCompleto { it.config.getOrNull(SemanticsActions.SetText) != null }).isTrue()
+        assertThat(seVeCompleto { it.seLlama("1 persona") }).isTrue()
+        rechazo.value = "Ese lugar de barra ya lo ocupa otra cuenta. Actualiza y elige otro."
+        assertThat(seVeCompleto { it.dice(rechazo.value!!) }).isTrue()
+    }
+
+    /** Al salir el teclado la hoja sube: el segundo toque sobre «Nombre» abría la cuenta con las personas que quedaron bajo el dedo. */
+    @Test
+    fun D2_al_salir_o_guardarse_el_teclado_el_segundo_toque_no_entra_en_lo_que_quedo_ahi() {
+        var toques = 0
+        val donde = nodos(enVentana = true) {
+            HojaDeMesas(titulo = "Abrir cuenta", onDismiss = {}) { Box(Modifier.fillMaxSize().clickable { toques++ }) { Text("4") } }
+        }.queSeTocan().single { it.dice("4") }.boundsInRoot.topCenter + Offset(0f, 100f)
+        tocarConElDedo(donde, enVentana = true)
+        esperar()
+
+        for (altoDelTeclado in listOf(520, 0)) {
+            tocarConElDedo(donde, enVentana = true)
+            val antes = toques
+            elTecladoTapa(altoDelTeclado)
+            tocarConElDedo(donde, enVentana = true)
+            assertThat(toques).isEqualTo(antes)
+            esperar()
+            tocarConElDedo(donde, enVentana = true)
+            assertThat(toques).isEqualTo(antes + 1)
+        }
     }
 
     @Test
@@ -336,7 +443,7 @@ class MesasEnPantallaTest {
     fun D4_la_ventana_dice_el_tiempo_junto_al_nombre_de_la_mesa() {
         val abierta = nodos(enVentana = true) {
             TableSheet(
-                table = m1, isMySession = true, onDismiss = {}, onOpenTable = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
+                table = m1, isMySession = true, onDismiss = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
                 espera = EsperaDeMesa(32, NivelDeEspera.NORMAL),
             )
         }

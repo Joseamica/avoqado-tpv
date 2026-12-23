@@ -151,6 +151,12 @@ fun ReportsScreen(
     var printIncludeStaffSales by remember { mutableStateOf(false) }
     val isReviewsEnabled = remember { viewModel.isReviewsEnabled }
 
+    // Un cobro de otro aparato recarga el reporte y quita el filtro. Si pasa con esta ventana abierta, se cierra: si no,
+    // «Imprimir» sacaría lo de todos cuando se pidió lo de un mesero.
+    LaunchedEffect(filteredSummary) {
+        if (filteredSummary == null) showPrintOptionsDialog = false
+    }
+
     // 🔴 Los reportes de la terminal NO llevan candado de plan (founder, 2-nov-2026): un negocio sin
     // plan tiene que poder ver lo que vendió ayer. Antes, a partir de la medianoche, cambiar de día,
     // la comparación y la pestaña Historial pedían «Plan Pro» (ADVANCED_REPORTS) y el cajero ya no
@@ -177,7 +183,11 @@ fun ReportsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        "Selecciona las secciones adicionales:",
+                        if (filteredSummary == null) {
+                            "Selecciona las secciones adicionales:"
+                        } else {
+                            "Sale sólo lo del filtro, sin formas de pago, comparación ni reseñas. Selecciona las secciones adicionales:"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

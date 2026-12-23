@@ -471,7 +471,9 @@ class ReportsViewModel @Inject constructor(
             totalOrders = filteredTotalOrders,
             totalTips = filteredTotalTips,
             averageOrderValue = filteredAvgOrder,
-            averageTipPercentage = filteredAvgTipPct
+            averageTipPercentage = filteredAvgTipPct,
+            staffSales = selectedStaff,
+            waiterTips = currentState.summary.waiterTips.filter { it.staffId in selectedIds }
         )
     }
 
@@ -714,8 +716,6 @@ class ReportsViewModel @Inject constructor(
         // Se fija al tocar «Imprimir»: consultar el desglose tarda, y mientras tanto el filtro puede cambiar.
         val filtrado = _filteredSummary.value
         val resumen = filtrado ?: currentState.summary
-        val idsDelFiltro = if (filtrado != null) _selectedStaffIds.value else emptySet()
-        fun sale(staffId: String) = filtrado == null || staffId in idsDelFiltro
 
         viewModelScope.launch {
             try {
@@ -772,7 +772,7 @@ class ReportsViewModel @Inject constructor(
 
                 // Waiter tips (optional)
                 val waiterTipsPrint = if (includeWaiterTips) {
-                    resumen.waiterTips.filter { sale(it.staffId) }.map { wt ->
+                    resumen.waiterTips.map { wt ->
                         com.jaac.avoqado_tpv.core.printer.PrinterManager.WaiterTipPrint(
                             name = wt.name,
                             amount = wt.amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(),
@@ -789,7 +789,7 @@ class ReportsViewModel @Inject constructor(
 
                 // Staff sales (optional)
                 val staffSalesPrint = if (includeStaffSales) {
-                    resumen.staffSales.filter { sale(it.staffId) }.map { ss ->
+                    resumen.staffSales.map { ss ->
                         com.jaac.avoqado_tpv.core.printer.PrinterManager.StaffSalesPrint(
                             name = ss.name,
                             totalSales = ss.totalSales.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(),
@@ -799,9 +799,7 @@ class ReportsViewModel @Inject constructor(
                     }
                 } else null
 
-                val filtradoPor = if (filtrado != null) {
-                    resumen.staffSales.filter { sale(it.staffId) }.map { it.name }
-                } else emptyList()
+                val filtradoPor = filtrado?.staffSales.orEmpty().map { it.name }
 
                 // Get venue name (optional)
                 val venueName = secureStorage.getVenueName()

@@ -963,9 +963,6 @@ class PrinterManager @Inject constructor(
      * @param dateRange Rango de fechas (ej. "12 Nov - 19 Nov 2024")
      * @param totalOrders Numero de ordenes del periodo
      * @param avgOrderValue Ticket promedio, ya formateado y SIN el signo de pesos
-     * @param tenderBreakdown Desglose por metodo CON propina (mismo endpoint que el
-     *   corte de la tablet). `Unavailable` cuando no se pudo consultar
-     * @param paymentBreakdown Respaldo de `shifts-summary` (venta sin propina)
      * @param comparisonText Texto opcional de comparacion (ej. "Ventas: +12.5%")
      * @param venueName Nombre del negocio para el encabezado
      * @return Result.success si imprimio, Result.failure si la impresora no esta

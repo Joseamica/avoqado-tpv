@@ -240,9 +240,9 @@ internal fun ReciboDelEfectivo(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
                 if (papel.hayImpresora) {
                     AvoqadoButton(
-                        text = "Imprimir ticket",
+                        text = if (papel.imprimiendo) "Imprimiendo…" else "Imprimir ticket",
                         onClick = onImprimir,
-                        loading = papel.imprimiendo,
+                        enabled = !papel.imprimiendo,
                         icon = Icons.Default.Print,
                         fullWidth = true,
                     )

@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
@@ -167,5 +169,30 @@ class MesasEnPantallaTest {
 
         assertThat(dos.textos()).containsAtLeast("Barra · 2 cuentas · $169.00", "Ana", "$119.00", "Beto", "$50.00", "Toca la cuenta que quieres ver o cobrar.")
         assertThat(dos.queSeTocan().filter { it.dice("Ana") || it.dice("Beto") }).hasSize(2)
+    }
+
+    @Test
+    fun D4_en_partes_iguales_el_mas_y_el_menos_se_apagan_al_llegar_al_tope() {
+        fun apagados(partes: Int, cobrando: Int) = nodos {
+            EqualPartsPicker(partes, cobrando, faltan = false, perPart = BigDecimal("10.00"), enabled = true, onPartsChanged = {}, onPayingForChanged = {})
+        }.filter { it.apagado() }.flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+
+        assertThat(apagados(partes = 2, cobrando = 1)).containsExactly("Una parte menos", "Cobrar una parte menos")
+        assertThat(apagados(partes = 20, cobrando = 20)).containsExactly("Una parte más", "Cobrar una parte más")
+        assertThat(apagados(partes = 3, cobrando = 2)).isEmpty()
+    }
+
+    @Test
+    fun D4_mientras_sale_el_ticket_el_boton_lo_dice_y_Listo_sigue_a_la_mano() {
+        val cobro = CashReceiptSummary(
+            amount = BigDecimal("90.00"), tipAmount = BigDecimal.ZERO, totalAmount = BigDecimal("90.00"), orderNumber = null, receiptUrl = null,
+            autofacturaAvailable = false, queued = false, isSettlingPayment = true,
+        )
+        val recibo = nodos(enVentana = true) {
+            ReciboDelEfectivo(cobro, falta = BigDecimal.ZERO, papel = EstadoDelPapel(hayImpresora = true, imprimiendo = true), onImprimir = {}, onListo = {})
+        }
+
+        assertThat(recibo.queSeTocan().single { it.dice("Imprimiendo…") }.apagado()).isTrue()
+        assertThat(recibo.queSeTocan().single { it.dice("Listo") }.apagado()).isFalse()
     }
 }

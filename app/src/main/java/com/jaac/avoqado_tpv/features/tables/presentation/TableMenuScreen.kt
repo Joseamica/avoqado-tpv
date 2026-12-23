@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -46,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,6 +83,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.components.variantes.HojaDeVariantes
 import com.jaac.avoqado_tpv.core.presentation.components.variantes.textoDePrecio
+import com.jaac.avoqado_tpv.core.presentation.systemui.TecladoSinEmpujarEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
@@ -99,6 +104,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.restarExtra
 import com.jaac.avoqado_tpv.features.tables.domain.sumarExtra
 import com.jaac.avoqado_tpv.features.tables.domain.textoDelBoton
 import com.jaac.avoqado_tpv.features.tables.domain.vecesElegida
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 /**
@@ -133,6 +139,7 @@ fun TableMenuScreen(
     }
 
     BackHandler(enabled = busqueda != null) { busqueda = null }
+    TecladoSinEmpujarEffect()
 
     Box(modifier = modifier) {
         Scaffold(
@@ -445,8 +452,9 @@ internal fun textoParaAgregar(product: MenuProduct, cantidad: Int, elegidos: Lis
     return "Agregar${if (cantidad > 1) " $cantidad" else ""} · ${pesos(renglon.lineTotal)}"
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HojaDeExtras(
+internal fun HojaDeExtras(
     product: MenuProduct,
     onDismiss: () -> Unit,
     onConfirm: (quantity: Int, selected: List<PendingRoundCart.Modifier>) -> Unit,
@@ -454,6 +462,9 @@ private fun HojaDeExtras(
     var cantidad by rememberSaveable(product.id) { mutableIntStateOf(1) }
     // hz:5fad4f26:D12: una entrada por VEZ que se elige (la misma regla que «Cobrar» y ANDROID): «Verde ×2» son dos entradas.
     var elegidos by remember(product.id) { mutableStateOf(emptyList<ExtraElegido>()) }
+    val pendiente = product.modifierGroups.firstOrNull { faltaElegir(it, elegidos) }
+    val alPendiente = remember { BringIntoViewRequester() }
+    val alcance = rememberCoroutineScope()
 
     // El nombre y el botón quedan fijos (en la PAX, un producto con varios grupos dejaba «Agregar» fuera de la pantalla): sólo se deslizan los extras.
     HojaDeMesas(
@@ -461,12 +472,18 @@ private fun HojaDeExtras(
         explicacion = product.priceDisplay,
         onDismiss = onDismiss,
         boton = {
-            AvoqadoButton(
-                text = textoParaAgregar(product, cantidad, elegidos),
-                onClick = { onConfirm(cantidad, alCarrito(product.modifierGroups, elegidos)) },
-                enabled = product.modifierGroups.none { faltaElegir(it, elegidos) },
-                fullWidth = true,
-            )
+            val texto = textoParaAgregar(product, cantidad, elegidos)
+            if (pendiente == null || minimoInalcanzable(pendiente)) {
+                AvoqadoButton(
+                    text = texto,
+                    onClick = { onConfirm(cantidad, alCarrito(product.modifierGroups, elegidos)) },
+                    enabled = pendiente == null,
+                    fullWidth = true,
+                )
+            } else {
+                // Lo obligatorio puede estar abajo, fuera de la vista: el botón que lo pide lleva ahí.
+                AvoqadoSecondaryButton(text = texto, onClick = { alcance.launch { alPendiente.bringIntoView() } }, fullWidth = true)
+            }
         },
     ) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -474,7 +491,11 @@ private fun HojaDeExtras(
                 Text("Cantidad", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 MasMenos(cantidad, onCantidad = { cantidad = it }, menos = "Uno menos", mas = "Uno más", puedeMenos = cantidad > 1)
             }
-            product.modifierGroups.forEach { group -> GrupoDeExtras(group, elegidos, onCambio = { elegidos = it }) }
+            product.modifierGroups.forEach { group ->
+                Column(if (group === pendiente) Modifier.bringIntoViewRequester(alPendiente) else Modifier) {
+                    GrupoDeExtras(group, elegidos, onCambio = { elegidos = it })
+                }
+            }
         }
     }
 }

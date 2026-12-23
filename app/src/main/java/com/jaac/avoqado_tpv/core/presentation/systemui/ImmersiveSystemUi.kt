@@ -1,10 +1,13 @@
 package com.jaac.avoqado_tpv.core.presentation.systemui
 
+import android.app.Activity
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
@@ -31,6 +34,21 @@ fun applyTpvImmersiveMode(window: Window) {
         }
     }.onFailure { error ->
         Timber.w(error, "Could not apply TPV immersive mode")
+    }
+}
+
+/**
+ * Para una pantalla que ya se acomoda con `imePadding()`: que Android no la empuje además hacia arriba al salir el teclado. Con los dos, el
+ * encabezado se salía de la pantalla y quedaba un hueco sobre las teclas (PAX, 22-dic). Al salir de la pantalla queda como estaba.
+ */
+@Composable
+fun TecladoSinEmpujarEffect() {
+    val ventana = (LocalContext.current as? Activity)?.window ?: return
+    DisposableEffect(ventana) {
+        val antes = ventana.attributes.softInputMode
+        @Suppress("DEPRECATION")
+        ventana.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { ventana.setSoftInputMode(antes) }
     }
 }
 

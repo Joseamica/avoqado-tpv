@@ -1171,7 +1171,7 @@ class TableCheckoutViewModel @Inject constructor(
 
     /** hz:d0449812:D1 (Codex r3 #2, r4 #2): con un cobro saliendo no se cambia cuántas personas faltan ni por cuántas se cobra. */
     fun setEqualParts(parts: Int) {
-        val p = parts.coerceIn(2, 20)
+        val p = parts.coerceIn(PARTES)
         // Codex r6: «−» con 2 personas no cambia nada; no es una corrección.
         if (cobroEnCurso() || p == _state.value.equalParts) return
         // Codex r5 #1: el número que escribe el mesero manda: un cobro que todavía no se ve en la cuenta ya no se lo mueve al entrar.
@@ -2320,6 +2320,9 @@ class TableCheckoutViewModel @Inject constructor(
         }
     }
 }
+
+/** «Partes iguales»: entre cuántas personas se puede dividir. */
+internal val PARTES = 2..20
 
 /** D6: lo que ve la cajera si el efectivo de Mesas se rechaza por número (la cola no pudo renumerarlo con seguridad). */
 internal const val RECHAZO_POR_NUMERO =

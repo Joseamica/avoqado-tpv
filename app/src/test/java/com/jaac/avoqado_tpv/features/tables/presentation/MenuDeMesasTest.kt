@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import android.os.Looper
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.domain.ExtraElegido
@@ -11,8 +12,10 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.math.BigDecimal
+import java.util.concurrent.TimeUnit
 
 /** hz:9a3fa1e1:D4 (22-dic): el menú de Mesas y «Por enviar», pintados de verdad: qué se lee y qué responde al dedo. */
 @RunWith(RobolectricTestRunner::class)
@@ -84,6 +87,26 @@ class MenuDeMesasTest {
         assertThat(textoParaAgregar(tacos, 1, emptyList())).isEqualTo("Selecciona Salsas")
         assertThat(textoParaAgregar(tacos, 1, conRoja)).isEqualTo("Agregar · $64.00")
         assertThat(textoParaAgregar(tacos, 2, conRoja)).isEqualTo("Agregar 2 · $128.00")
+    }
+
+    @Test
+    fun D4_lo_obligatorio_puede_quedar_abajo_y_el_boton_que_lo_pide_lleva_ahi() {
+        val extras = MenuModifierGroup(
+            id = "extras", name = "Extras", type = "MULTIPLE_CHOICE", allowMultiple = true, modifiers = (1..14).map { MenuModifier("e$it", "Extra $it") },
+        )
+        val tacos = MenuProduct(id = "p", name = "Tacos", modifierGroups = listOf(extras, salsas(obligatorio = true, una = true)))
+        var agregados = 0
+        val hoja = nodos(enVentana = true) { HojaDeExtras(tacos, onDismiss = {}, onConfirm = { _, _ -> agregados++ }) }
+        val salsa = hoja.first { it.dice("Roja") }
+        val antes = salsa.positionInRoot.y
+
+        val boton = hoja.queSeTocan().single { it.dice("Selecciona Salsas") }
+        assertThat(boton.apagado()).isFalse()
+        boton.tocar()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+
+        assertThat(salsa.positionInRoot.y).isLessThan(antes)
+        assertThat(agregados).isEqualTo(0)
     }
 
     @Test

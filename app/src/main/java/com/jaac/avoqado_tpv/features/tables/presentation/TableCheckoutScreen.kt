@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,10 +33,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -77,6 +74,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoadin
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
+import com.jaac.avoqado_tpv.core.presentation.systemui.TecladoSinEmpujarEffect
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -460,6 +458,7 @@ private fun TableCheckoutScreenContent(
     onRemoveServiceCharge: (String) -> Unit = {},
 ) {
     val check = state.check
+    TecladoSinEmpujarEffect()
 
     Scaffold(
         modifier = modifier.imePadding(),
@@ -1019,7 +1018,7 @@ private fun SplitTypeChips(
 }
 
 @Composable
-private fun EqualPartsPicker(
+internal fun EqualPartsPicker(
     parts: Int,
     payingFor: Int,
     /** hz:d0449812:D1: [parts] son las personas que faltan por pagar, no todas las de la mesa. */
@@ -1038,11 +1037,13 @@ private fun EqualPartsPicker(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (faltan) "Faltan por pagar" else "Dividir entre", style = MaterialTheme.typography.bodyMedium)
-                Stepper(
-                    value = parts,
-                    enabled = enabled,
-                    onDecrement = { onPartsChanged(parts - 1) },
-                    onIncrement = { onPartsChanged(parts + 1) },
+                MasMenos(
+                    cantidad = parts,
+                    onCantidad = onPartsChanged,
+                    menos = "Una parte menos",
+                    mas = "Una parte más",
+                    puedeMenos = enabled && parts > PARTES.first,
+                    puedeMas = enabled && parts < PARTES.last,
                 )
             }
             Spacer(Modifier.height(Spacing.Space2))
@@ -1052,11 +1053,13 @@ private fun EqualPartsPicker(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Cobrando", style = MaterialTheme.typography.bodyMedium)
-                Stepper(
-                    value = payingFor,
-                    enabled = enabled,
-                    onDecrement = { onPayingForChanged(payingFor - 1) },
-                    onIncrement = { onPayingForChanged(payingFor + 1) },
+                MasMenos(
+                    cantidad = payingFor,
+                    onCantidad = onPayingForChanged,
+                    menos = "Cobrar una parte menos",
+                    mas = "Cobrar una parte más",
+                    puedeMenos = enabled && payingFor > 1,
+                    puedeMas = enabled && payingFor < parts,
                 )
             }
             Spacer(Modifier.height(Spacing.Space2))
@@ -1065,38 +1068,6 @@ private fun EqualPartsPicker(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-    }
-}
-
-@Composable
-private fun Stepper(value: Int, enabled: Boolean, onDecrement: () -> Unit, onIncrement: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.Space3)) {
-        FilledIconButton(
-            onClick = onDecrement,
-            enabled = enabled,
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-        ) {
-            Icon(Icons.Default.Remove, contentDescription = "Menos")
-        }
-        Text(
-            text = value.toString(),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = Spacing.Space2),
-        )
-        FilledIconButton(
-            onClick = onIncrement,
-            enabled = enabled,
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "Más")
         }
     }
 }

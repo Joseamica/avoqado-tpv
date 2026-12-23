@@ -49,7 +49,7 @@ data class ComandaDeFolio(
 
 /**
  * hz:a5bfc2b4:D1: un pedido para cuando termine una clase: se paga al llegar y el SERVIDOR lo suelta solo a su hora. [sale] = a qué hora;
- * sólo viene mientras espera, ya pagado.
+ * sólo viene mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara).
  */
 data class Salida(val hora: Instant, val clase: String?, val sale: Instant? = null)
 
@@ -99,6 +99,12 @@ data class Folio(
     /** Lo que ya abonó (total - falta), nunca negativo. */
     val abono: BigDecimal get() = (total - falta).coerceAtLeast(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
     val tieneAbono: Boolean get() = abono.signum() > 0 && falta.signum() > 0
+
+    /**
+     * hz:a5bfc2b4:D1: en «Por entregar», ya pagado y esperando la hora de su salida: el SERVIDOR lo manda con [salida] hasta que lo suelta
+     * (uno por pagar también la trae). Todavía no se prepara ni se entrega, y no cuenta como «Por entregar».
+     */
+    val esperaSuHora: Boolean get() = salida != null
 }
 
 private fun BigDecimal.centavos(): Long = setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact()
@@ -150,13 +156,17 @@ fun tarjetasQueAvisan(estado: EstadoDeFolios, ahoraMs: Long): List<TarjetaPorAbr
 
 /**
  * [alLlegar] = cuántos «Se prepara al llegar» vivos; [alLlegarCoincidencias] sólo viene con una búsqueda (`q`). Un SERVIDOR viejo: 0 y null.
+ * hz:a5bfc2b4:D1: [enEspera] = de [porEntregar], los que esperan su hora; [yaTocaEntregar], los demás.
  */
 data class ConteoDeFolios(
     val porPagar: Int = 0,
     val porEntregar: Int = 0,
     val alLlegar: Int = 0,
     val alLlegarCoincidencias: Int? = null,
-)
+    val enEspera: Int = 0,
+) {
+    val yaTocaEntregar: Int get() = porEntregar - enEspera
+}
 
 /** Cómo terminó un guardado que ya no espera: venció su vale o lo canceló la clienta. Sin desenlace = vivo. */
 enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }

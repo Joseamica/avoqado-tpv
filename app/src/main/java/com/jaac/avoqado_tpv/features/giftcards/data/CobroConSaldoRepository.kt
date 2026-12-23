@@ -113,8 +113,6 @@ object TextosDeSaldo {
     const val FOLIO_VENCIDO = "Este pedido ya venció. Cóbralo como venta normal en «Cobrar»."
     /** Full-testing H4 (mockup 2c·5, sin hora: el rechazo del SERVIDOR no la trae). */
     const val FOLIO_YA_PAGADO = "Este folio ya se pagó. Lo cobró otra caja; ya está en «Por entregar»."
-    /** hz:a5bfc2b4:D1: el de uno para la salida de su clase: mientras espera su hora no está en «Por entregar», y el rechazo no lo dice. */
-    const val FOLIO_DE_SALIDA_YA_PAGADO = "Este folio ya se pagó. Lo cobró otra caja."
     /** Full-testing H5: «Cobrar» en gris no enseña un monto que no se va a cobrar. */
     const val COBRAR = "Cobrar"
     /** Full-testing H5: el escáner de la tarjeta (QR de la liga o código de barras del certificado). */

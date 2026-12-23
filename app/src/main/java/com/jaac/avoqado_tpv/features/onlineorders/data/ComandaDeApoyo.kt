@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.onlineorders.data
 
 import android.os.SystemClock
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.printer.ComandaNoEmpezada
 import com.jaac.avoqado_tpv.core.printer.PrinterManager
 import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
@@ -27,7 +28,7 @@ enum class ResultadoDeComanda {
     /** Otra caja ganó el reclamo, no se pudo reclamar (sin red, error) o no hay nada que preparar (D7): aquí no se imprime. */
     OTRA_CAJA,
 
-    /** Aquí no salió: sin impresora o la impresora falló. */
+    /** Aquí no salió: sin impresora, la impresora falló o quien tiene la sesión no puede imprimir (403, hz:a5bfc2b4:D1). */
     NO_SALIO,
 
     /**
@@ -85,8 +86,12 @@ class ComandaDeApoyo internal constructor(
         // Ruling 50: la edad se cuenta desde ANTES de pedir el reclamo (el SERVIDOR lo concede después): nunca se queda corta.
         val pedidoEn = monotonico()
         val sigueVigente: (() -> Boolean)? = edadMaximaDelReclamo?.let { maxima -> { monotonico() - pedidoEn < maxima } }
-        val reclamo = folios.reclamarImpresion(venueId, folio.orderId).getOrNull()
-        if (reclamo?.reclamado != true) return@withContext ResultadoDeComanda.OTRA_CAJA
+        val reclamo = folios.reclamarImpresion(venueId, folio.orderId).getOrElse { e ->
+            // Un 403 no es «la sacó otra caja»: con esta sesión el papel no sale aquí.
+            val sinPermiso = (e as? BackendHttpException)?.statusCode == 403
+            return@withContext if (sinPermiso) ResultadoDeComanda.NO_SALIO else ResultadoDeComanda.OTRA_CAJA
+        }
+        if (!reclamo.reclamado) return@withContext ResultadoDeComanda.OTRA_CAJA
         val papel = try {
             impresora.printKitchenTicket(
                 orderNumber = folio.orderNumber,

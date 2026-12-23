@@ -17,7 +17,7 @@ import javax.inject.Singleton
  * Tienda híbrida (P4): lo que hace la terminal cuando el cobro de un folio YA quedó registrado en el SERVIDOR.
  *
  * El ViewModel de cobro (PAX y Nexgo) llama [alConfirmarse] UNA vez, con el pago registrado y antes del recibo de siempre:
- *  1. «aceptar» el folio (T2/T9): pasa a «Por entregar» ya; uno para la salida de su clase (hz:a5bfc2b4:D1), cuando llegue su hora. Si
+ *  1. «aceptar» el folio (T2/T9): pasa a «Por entregar»; uno para la salida de su clase (hz:a5bfc2b4:D1) espera ahí su hora. Si
  *     falla (sin red, sin permiso), no pasa nada: la sincronización del SERVIDOR (`syncPaidFolios`) lo acepta igual la próxima vez que
  *     alguien lee la lista. Por eso NO se encola ni se reintenta.
  *  2. La comanda de apoyo ([ComandaDeApoyo]), si hay impresora. El de la salida no imprime aquí: su papel lo saca el vigía a su hora con

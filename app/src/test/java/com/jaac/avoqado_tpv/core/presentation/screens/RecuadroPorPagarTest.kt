@@ -336,4 +336,23 @@ class RecuadroPorPagarTest {
         val r = recuadro(estado(porPagar = 3, porEntregar = 1).let { it.copy(counts = it.counts.copy(alLlegar = 2)) })!!
         assertEquals(2, r.renglonesDelSubtitulo)
     }
+
+    // hz:a5bfc2b4:D1: los pagados que esperan la hora de su salida no son trabajo pendiente, pero el recuadro sigue mientras haya uno.
+    private fun conEspera(porEntregar: Int, enEspera: Int, showTile: Boolean = true, alLlegar: Int = 0) = recuadro(
+        EstadoDeFolios(showTile = showTile, counts = ConteoDeFolios(porPagar = 0, porEntregar = porEntregar, alLlegar = alLlegar, enEspera = enEspera)),
+    )
+
+    @Test fun `los que esperan su hora no cuentan como por entregar`() {
+        assertEquals("2 por entregar", conEspera(porEntregar = 3, enEspera = 1)!!.subtitulo)
+        assertEquals("1 se prepara al llegar", conEspera(porEntregar = 2, enEspera = 2, alLlegar = 1)!!.subtitulo)
+        val soloEsperan = conEspera(porEntregar = 2, enEspera = 2)!!
+        assertTrue(soloEsperan.habilitado)
+        assertNull(soloEsperan.badge)
+        assertNull(soloEsperan.subtitulo)
+    }
+
+    @Test fun `el recuadro sigue mientras haya uno esperando su hora`() {
+        assertNotNull(conEspera(porEntregar = 1, enEspera = 1, showTile = false))
+        assertNull(conEspera(porEntregar = 0, enEspera = 0, showTile = false))
+    }
 }

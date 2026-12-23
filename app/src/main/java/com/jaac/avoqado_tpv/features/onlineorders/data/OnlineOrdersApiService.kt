@@ -33,6 +33,8 @@ interface OnlineOrdersApiService {
         @Header("x-online-orders-al-llegar") alLlegar: String? = "1",
         // Búsqueda de guardados; el SERVIDOR sólo la lee con section=alLlegar.
         @Query("q") q: String? = null,
+        // hz:a5bfc2b4:D1: «esta caja enseña y adelanta los pagados que esperan la salida de su clase»; en TODA lectura, como la de arriba.
+        @Header("x-online-orders-salida") salida: String? = "1",
     ): Response<ToPayEnvelope>
 
     /** «Ya llegó»: convierte el guardado en una cuenta. 200 con `outcome` para TODO desenlace; 404/403/400 son errores HTTP. */
@@ -74,6 +76,14 @@ interface OnlineOrdersApiService {
 
     @POST("tpv/venues/{venueId}/online-orders/{orderId}/delivered")
     suspend fun delivered(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body body: Map<String, String> = emptyMap(),
+    ): Response<AccionEnvelope>
+
+    /** hz:a5bfc2b4:D1: «Preparar ya»: adelanta un pagado que espera la hora de su salida; su comanda sale por el camino de siempre. */
+    @POST("tpv/venues/{venueId}/online-orders/{orderId}/preparar-ya")
+    suspend fun prepararYa(
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body body: Map<String, String> = emptyMap(),
@@ -178,7 +188,12 @@ data class YaLlegoDto(
  * ya lo había hecho antes (reenvío), `aplicadoAqui`. Un SERVIDOR viejo contesta `{}`: nada de esto.
  */
 data class AccionEnvelope(@SerializedName("data") val data: AccionDto?)
-data class AccionDto(@SerializedName("status") val status: String?, @SerializedName("aplicadoAqui") val aplicadoAqui: Boolean? = null)
+data class AccionDto(
+    @SerializedName("status") val status: String?,
+    @SerializedName("aplicadoAqui") val aplicadoAqui: Boolean? = null,
+    /** hz:a5bfc2b4:D1: «Preparar ya» de una venta que se devolvió completa (ISO): no se prepara. */
+    @SerializedName("refundedAt") val refundedAt: String? = null,
+)
 
 data class CancelarGuardadoEnvelope(@SerializedName("data") val data: CancelarGuardadoDto?)
 data class CancelarGuardadoDto(@SerializedName("outcome") val outcome: String?)
@@ -202,6 +217,8 @@ data class CountsDto(
     @SerializedName("toDeliver") val toDeliver: Int?,
     @SerializedName("alLlegar") val alLlegar: Int? = null,
     @SerializedName("alLlegarCoincidencias") val alLlegarCoincidencias: Int? = null,
+    // hz:a5bfc2b4:D1, opcional y crudo: de `toDeliver`, los que esperan su hora (los que traen `salida`).
+    @SerializedName("enEspera") val enEspera: JsonElement? = null,
 )
 
 data class NextCursorsDto(

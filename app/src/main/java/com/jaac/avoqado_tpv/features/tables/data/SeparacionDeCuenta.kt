@@ -26,3 +26,7 @@ internal fun separacionesPorSubir(original: String, filas: List<SyncIntentEntity
 /** «Deshacer» una separación es una fusión con esta marca: la cuenta nueva regresa a la original. */
 internal fun deshaceUnaSeparacion(fila: SyncIntentEntity, datos: JsonObject): Boolean =
     fila.type == SyncIntentTypes.MERGE_ORDERS && datos.get("deshacerSeparacion")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+
+/** ¿Esta separación no procedió? El SERVIDOR la rechazó, aunque ya esté marcada como resuelta: la cuenta que iba a nacer no existe. */
+internal val SyncIntentEntity.noSeSeparo: Boolean
+    get() = type == SyncIntentTypes.SPLIT_ORDER && status != SyncIntentEntity.STATUS_PENDING && status != SyncIntentEntity.STATUS_ACKED

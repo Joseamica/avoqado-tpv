@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.core.data.local.dao.PendingPaymentDao
 import com.jaac.avoqado_tpv.core.data.local.entity.PendingPaymentEntity
@@ -132,36 +133,40 @@ internal fun pendienteDeSubirEn(cuentas: Collection<String>, filas: List<SyncInt
     }
 }
 
-/**
- * D86 (Codex r1 #2): los ids locales con que ESTA terminal abrió sin red la cuenta [orderId], leídos de las aperturas
- * confirmadas de la cola (payload `localOrderId`, resultado `orderId`). No dependen de la sesión en memoria.
- */
-internal fun idsLocalesDe(orderId: String, filas: List<SyncIntentEntity>): List<String> =
-    filas.asSequence()
-        .filter { it.type == SyncIntentTypes.OPEN_TABLE && it.status == SyncIntentEntity.STATUS_ACKED }
-        .filter { fila -> fila.resultJson?.let(::parsear)?.asJsonObject?.get("orderId")?.takeIf { it.isJsonPrimitive }?.asString == orderId }
-        .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString }
-        .distinct()
-        .toList()
-
-/** D86: la apertura sin red de una cuenta ya confirmada por el SERVIDOR (lo que trae su ACK). */
+/** D86: una cuenta que nació sin red en esta terminal, ya confirmada por el SERVIDOR (lo que trae su ACK). */
 data class AperturaConfirmada(val orderId: String, val orderNumber: String?, val version: Int?)
 
-/** D86: de las filas ACKED de OPEN_TABLE, la de [cuenta] con su id real (del `result` del ACK); `null` si no hay. */
+/**
+ * hz:14c40593:D5: la cuenta que nació con este [acuse]: su id local y cómo quedó en el SERVIDOR; `null` si no nació ninguna. Nacen al
+ * abrir la mesa (`localOrderId` → `orderId`) y al separar (`newLocalOrderId` → `createdOrderId`; ahí `orderId` es la original).
+ */
+internal fun cuentaNacidaDe(tipo: String, datos: JsonObject?, acuse: JsonObject): Pair<String, AperturaConfirmada>? {
+    val (local, id, folio, version) = when (tipo) {
+        SyncIntentTypes.OPEN_TABLE -> listOf("localOrderId", "orderId", "orderNumber", "version")
+        SyncIntentTypes.SPLIT_ORDER -> listOf("newLocalOrderId", "createdOrderId", "createdOrderNumber", "createdVersion")
+        else -> return null
+    }
+    val llave = datos?.texto(local) ?: acuse.texto(local) ?: return null
+    val real = acuse.texto(id)?.takeIf { it.isNotBlank() } ?: return null
+    return llave to AperturaConfirmada(real, orderNumber = acuse.texto(folio), version = acuse.numero(version)?.toInt())
+}
+
+private fun cuentasNacidas(filas: List<SyncIntentEntity>): List<Pair<String, AperturaConfirmada>> =
+    filas.filter { it.status == SyncIntentEntity.STATUS_ACKED }.mapNotNull { fila ->
+        val acuse = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
+        cuentaNacidaDe(fila.type, parsear(fila.payloadJson)?.asJsonObject, acuse)
+    }
+
+/**
+ * D86 (Codex r1 #2): los ids locales con que nació sin red en ESTA terminal la cuenta [orderId], leídos de las confirmadas de la cola. No
+ * dependen de la sesión en memoria.
+ */
+internal fun idsLocalesDe(orderId: String, filas: List<SyncIntentEntity>): List<String> =
+    cuentasNacidas(filas).mapNotNull { (local, cuenta) -> local.takeIf { cuenta.orderId == orderId } }.distinct()
+
+/** D86: de las confirmadas, la de [cuenta] (su id local) con su id real; `null` si no hay. */
 internal fun aperturaConfirmadaDe(cuenta: String, filas: List<SyncIntentEntity>): AperturaConfirmada? =
-    filas.asSequence()
-        .filter { it.type == SyncIntentTypes.OPEN_TABLE && it.status == SyncIntentEntity.STATUS_ACKED }
-        .filter { fila -> parsear(fila.payloadJson)?.asJsonObject?.get("localOrderId")?.takeIf { it.isJsonPrimitive }?.asString == cuenta }
-        .mapNotNull { fila ->
-            val result = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
-            val orderId = result.get("orderId")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            AperturaConfirmada(
-                orderId = orderId,
-                orderNumber = result.get("orderNumber")?.takeIf { it.isJsonPrimitive }?.asString,
-                version = result.get("version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt,
-            )
-        }
-        .firstOrNull()
+    cuentasNacidas(filas).firstOrNull { (local, _) -> local == cuenta }?.second
 
 /**
  * D16: la cuenta aparte en la que el SERVIDOR puso una ronda que esta terminal mandó a [orderId] cuando otra caja ya la había
@@ -298,10 +303,10 @@ private fun destinoAparte(fila: SyncIntentEntity): String? =
     else fila.resultJson?.let(::parsear)?.takeIf { it.isJsonObject }?.asJsonObject?.get("cuentaAparte")
         ?.takeIf { it.isJsonObject }?.asJsonObject?.texto("orderId")
 
-internal fun com.google.gson.JsonObject.texto(clave: String): String? =
+internal fun JsonObject.texto(clave: String): String? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
-private fun com.google.gson.JsonObject.numero(clave: String): BigDecimal? =
+internal fun JsonObject.numero(clave: String): BigDecimal? =
     get(clave)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asBigDecimal
 
 internal fun parsear(json: String): JsonElement? = runCatching { JsonParser.parseString(json) }.getOrNull()?.takeIf { it.isJsonObject }

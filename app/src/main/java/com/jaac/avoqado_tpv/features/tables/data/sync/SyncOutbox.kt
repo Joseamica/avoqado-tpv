@@ -143,9 +143,9 @@ class SyncOutbox @Inject constructor(
         return id
     }
 
-    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención (`orderId`/`localOrderId`); `null` si ninguna. */
+    /** hz:80ad6cb1:D2 (Codex c-plan-b #6): las cuentas que nombra una intención, también la que nace o se deshace; `null` si ninguna. */
     private fun cuentasDe(payload: JsonObject): Set<String>? =
-        listOf("orderId", "localOrderId")
+        listOf("orderId", "localOrderId", "newLocalOrderId", "sourceLocalOrderId")
             .mapNotNull { campo -> payload.get(campo)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank) }
             .toSet()
             .ifEmpty { null }
@@ -605,6 +605,10 @@ class SyncOutbox @Inject constructor(
      */
     suspend fun vivasQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
         withContext(Dispatchers.IO) { dao.vivasQueMencionan(venueId, cuenta) }
+
+    /** hz:14c40593:D5: ver [SyncIntentDao.separacionesQueMencionan]. */
+    suspend fun separacionesQueMencionan(venueId: String, cuenta: String): List<SyncIntentEntity> =
+        withContext(Dispatchers.IO) { dao.separacionesQueMencionan(venueId, cuenta) }
 
     /** hz:403fe421:D5: todo lo que falta subir de [venueId], en orden. */
     suspend fun porSubir(venueId: String): List<SyncIntentEntity> = withContext(Dispatchers.IO) { dao.pendingForVenue(venueId) }

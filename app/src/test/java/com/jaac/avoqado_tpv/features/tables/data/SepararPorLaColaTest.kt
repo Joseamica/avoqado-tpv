@@ -348,6 +348,50 @@ class SepararPorLaColaTest {
         assertThat(repo.esperaSuSeparacion(VENUE, ORIGINAL)).isFalse()
     }
 
+    // ── T2: la cuenta nueva, después de que sube ────────────────────────────
+
+    @Test
+    fun `P1 la separación sube con el trabajador — la cuenta nueva se reconoce y su efectivo sigue contando`() = runBlocking<Unit> {
+        val separacion = encolarSeparacion("K1", POZOLE.id)
+        servidor { listOf(separada(separacion)) }
+        outbox.replayNow(VENUE)
+        outbox.enqueue(VENUE, SyncIntentTypes.PAY_CASH, json("localOrderId" to "K1", "amountCents" to 8_910)) // cobrado antes de enterarse
+        val saldos = SaldoDeMesaSinRed(outbox)
+
+        assertThat(saldos.aperturaConfirmada(VENUE, "K1")).isEqualTo(AperturaConfirmada("cuenta-nueva", "A-102", 3))
+        assertThat(saldos.pendienteDeSubir(VENUE, "cuenta-nueva")).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+        assertThat(saldos.pendienteDeSubir(VENUE, ORIGINAL)).isNull()
+        assertThat(saldos.aperturasSubidas(VENUE)).isEqualTo(1) // con esto el plano sabe que el suyo es de antes
+    }
+
+    @Test
+    fun `una mesa abierta sin red y separada muchas veces no olvida su efectivo sin subir`() = runBlocking<Unit> {
+        servidor { pedido ->
+            pedido.intents.map { if (it.type == SyncIntentTypes.OPEN_TABLE) SyncIntentAck(it.id, "ACKED", result = json("orderId" to ORIGINAL)) else separada(it.id) }
+        }
+        outbox.enqueue(VENUE, SyncIntentTypes.OPEN_TABLE, json("tableId" to MESA, "localOrderId" to "local-de-la-mesa"))
+        for (vez in 1..6) encolarSeparacion("K$vez", "item-$vez")
+        outbox.replayNow(VENUE)
+        outbox.enqueue(VENUE, SyncIntentTypes.PAY_CASH, json("localOrderId" to "local-de-la-mesa", "amountCents" to 5_000))
+
+        assertThat(SaldoDeMesaSinRed(outbox).pendienteDeSubir(VENUE, ORIGINAL)).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
+    }
+
+    @Test
+    fun `una separación se encuentra por cualquiera de sus dos cuentas, haya quedado como haya quedado`() = runBlocking<Unit> {
+        val yaSubio = encolarSeparacion("K1", POZOLE.id)
+        outbox.applyAck(yaSubio, SyncIntentEntity.STATUS_ACKED, null)
+        val resuelta = encolarSeparacion("K2", REFRESCO.id)
+        outbox.applyAck(resuelta, SyncIntentEntity.STATUS_REJECTED, "ITEMS_NOT_RESOLVED")
+        outbox.dismissRejected(VENUE, resuelta)
+        val enEspera = encolarSeparacion("K3", TACOS.id)
+        outbox.enqueue(VENUE, SyncIntentTypes.PAY_CASH, json("localOrderId" to "K1", "amountCents" to 8_910))
+
+        assertThat(outbox.separacionesQueMencionan(VENUE, "K1").map { it.id }).containsExactly(yaSubio)
+        assertThat(outbox.separacionesQueMencionan(VENUE, ORIGINAL).map { it.id }).containsExactly(yaSubio, resuelta, enEspera).inOrder()
+        assertThat(outbox.separacionesQueMencionan("otra-sucursal", ORIGINAL)).isEmpty()
+    }
+
     // ── Dobles ──────────────────────────────────────────────────────────────
 
     private suspend fun separar(vararg seVan: RenglonDeCuenta, cuenta: CuentaParaSeparar = MESA_4): Result<TableOpenOutcome> =

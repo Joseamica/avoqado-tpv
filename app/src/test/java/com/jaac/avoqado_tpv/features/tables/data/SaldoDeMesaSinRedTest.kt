@@ -136,6 +136,19 @@ class SaldoDeMesaSinRedTest {
         assertThat(pendienteDeSubirEn(listOf("orden-2"), listOf(ronda, cobroRechazado))).isNull()
     }
 
+    /** hz:14c40593:D5 (T2): al separar, `orderId` es la cuenta original; la que nació viene en `createdOrderId`. */
+    @Test
+    fun una_cuenta_tambien_nace_de_separar_otra() {
+        val aceptada = fila(SyncIntentTypes.SPLIT_ORDER, """{"orderId":"orden-1","newLocalOrderId":"$cuenta"}""", estado = SyncIntentEntity.STATUS_ACKED)
+            .copy(resultJson = """{"orderId":"orden-1","sourceVersion":8,"createdOrderId":"orden-2","createdOrderNumber":"A-102","createdVersion":3}""")
+
+        assertThat(aperturaConfirmadaDe(cuenta, listOf(aceptada))).isEqualTo(AperturaConfirmada("orden-2", "A-102", 3))
+        assertThat(idsLocalesDe("orden-2", listOf(aceptada))).containsExactly(cuenta)
+        assertThat(idsLocalesDe("orden-1", listOf(aceptada))).isEmpty()
+        val enLaCola = aceptada.copy(status = SyncIntentEntity.STATUS_PENDING, resultJson = null)
+        assertThat(aperturaConfirmadaDe(cuenta, listOf(enLaCola))).isNull()
+    }
+
     @Test
     fun los_ids_locales_de_una_cuenta_salen_de_su_apertura_confirmada() {
         val confirmada = apertura().copy(status = SyncIntentEntity.STATUS_ACKED, resultJson = """{"localOrderId":"$cuenta","orderId":"orden-1"}""")

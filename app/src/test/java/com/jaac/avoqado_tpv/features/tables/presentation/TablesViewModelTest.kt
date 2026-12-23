@@ -25,6 +25,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_AREA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableOrder
+import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -2195,6 +2196,23 @@ class TablesViewModelTest {
         assertThat(vm.uiState.value.isLoading).isFalse()
         assertThat(vm.uiState.value.isOffline).isFalse()
         assertThat(plano!!.mesas.single().number).isEqualTo("8")
+    }
+
+    /** N86, 23-dic: el SERVIDOR trajo las mismas mesas que ya estaban guardadas, y los minutos que puso el DUEÑO no se guardaban. */
+    @Test
+    fun D4_el_plano_guardado_lleva_los_colores_del_dueno_aunque_las_mesas_no_cambien() = runTest {
+        val tiempo = MutableStateFlow(TiempoEnMesa())
+        val delDueno = TableTimeColors(enabled = true, orangeMinutes = 30, redMinutes = 60)
+        every { repository.tiempoEnMesa } returns tiempo
+        plano = PlanoGuardado.Plano(venueId, listOf(table()), emptyList(), mesasPorMesero = false, colores = null)
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } coAnswers {
+            tiempo.value = TiempoEnMesa(ajuste = delDueno)
+            Result.success(listOf(table()))
+        }
+        createViewModel().initialize(ScreenProfile.CompactPortrait)
+
+        assertThat(plano!!.colores).isEqualTo(delDueno)
     }
 
     /** N86, 23-dic: con una ronda guardada sin subir, la mesa decía «$0.00» y parecía que se perdió. */

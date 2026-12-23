@@ -304,18 +304,14 @@ class TablesViewModel @Inject constructor(
         deviceInfoManager.getVenueId()?.let { venueId ->
             abrirComoSeDejo(venueId)
             viewModelScope.launch {
-                _uiState.map { it.tables to it.floorElements }.distinctUntilChanged().collect { (mesas, decoracion) ->
+                combine(
+                    _uiState.map { it.tables to it.floorElements }.distinctUntilChanged(),
+                    tablesRepository.ownership.map { it.enforced },
+                    tablesRepository.tiempoEnMesa.map { it.ajuste },
+                ) { (mesas, decoracion), mesasPorMesero, colores ->
                     // Sin los traslados ni lo que falta por subir: eso sale de la cola cada vez que se pinta.
-                    if (mesas.isNotEmpty() || planoPintado > 0L) {
-                        planoGuardado.guardar(
-                            PlanoGuardado.Plano(
-                                venueId, sinTraslados, decoracion,
-                                mesasPorMesero = tablesRepository.ownership.value.enforced,
-                                colores = tablesRepository.tiempoEnMesa.value.ajuste,
-                            ),
-                        )
-                    }
-                }
+                    PlanoGuardado.Plano(venueId, sinTraslados, decoracion, mesasPorMesero, colores).takeIf { mesas.isNotEmpty() || planoPintado > 0L }
+                }.collect { plano -> plano?.let { planoGuardado.guardar(it) } }
             }
             viewModelScope.launch {
                 saldoDeMesaSinRed.cambiosDeLaCola(venueId).collect {

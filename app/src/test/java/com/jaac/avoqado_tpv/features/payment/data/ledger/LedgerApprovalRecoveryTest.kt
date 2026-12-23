@@ -203,6 +203,7 @@ class LedgerApprovalRecoveryTest {
 
     // hz:nube0000:na45839e: un cobro de CUENTA que la libreta registra tarde dice hace cuánto se abrió el intento. Con el registrador
     // real, para mirar el cuerpo que sale. El contexto guardado no trae el campo (como los que ya están en las terminales).
+    // runBlocking y no runTest: el registrador real trabaja en Dispatchers.IO, y el reloj virtual vencería el tope de 240 s de `recover`.
     private val hace40min = 40 * 60_000L
 
     private suspend fun cuentaRecuperada(fila: PaymentAttemptEntity): com.jaac.avoqado_tpv.features.payment.data.dto.OrderPaymentRequest {
@@ -227,7 +228,7 @@ class LedgerApprovalRecoveryTest {
     }
 
     @Test
-    fun `una cuenta PAX que registra la libreta dice hace cuanto se abrio el intento`() = runTest {
+    fun `una cuenta PAX que registra la libreta dice hace cuanto se abrio el intento`() = kotlinx.coroutines.runBlocking<Unit> {
         val cuenta = PaymentContext.OrderPayment(
             venueId = "venue", staffId = "staff", orderId = "order", amount = BigDecimal("100.00"), tip = BigDecimal("10.00"),
             merchantAccountId = "merchant", deviceSerialNumber = "terminal", idempotencyKey = "attempt",
@@ -238,7 +239,7 @@ class LedgerApprovalRecoveryTest {
     }
 
     @Test
-    fun `una cuenta Nexgo que registra la libreta dice hace cuanto se abrio el intento`() = runTest {
+    fun `una cuenta Nexgo que registra la libreta dice hace cuanto se abrio el intento`() = kotlinx.coroutines.runBlocking<Unit> {
         assertEdadDe40Min(cuentaRecuperada(approvedAngelPay.copy(
             recordingRoute = "ORDER", paymentContextJson = Gson().toJson(angelPayContext.copy(orderId = "order")),
             createdAt = System.currentTimeMillis() - hace40min,

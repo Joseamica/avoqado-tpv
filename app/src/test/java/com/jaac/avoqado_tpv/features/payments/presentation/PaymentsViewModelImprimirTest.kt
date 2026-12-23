@@ -45,8 +45,8 @@ class PaymentsViewModelImprimirTest {
     )
 
     /** ViewModel con [ids] seleccionados y la ventana «Imprimir pagos» abierta. */
-    private fun conSeleccion(vararg ids: String): PaymentsViewModel {
-        val pagos = ids.map(::pago)
+    private fun conSeleccion(vararg ids: String, enLaLista: List<String> = ids.toList()): PaymentsViewModel {
+        val pagos = enLaLista.map(::pago)
         val storage = mockk<SecureStorage>()
         every { storage.getVenueId() } returns "venue"
         every { storage.getVenueName() } returns "Negocio de prueba"
@@ -58,7 +58,7 @@ class PaymentsViewModelImprimirTest {
         coEvery { repository.getReceiptLink(any(), any()) } returns ResultadoLigaRecibo.SinRed
         return PaymentsViewModel(repository, storage, permissions, printer).apply {
             togglePrintMode(true)
-            pagos.forEach(::togglePaymentSelection)
+            ids.map(::pago).forEach(::togglePaymentSelection)
             showPrintDialog()
         }
     }
@@ -166,6 +166,57 @@ class PaymentsViewModelImprimirTest {
         assertTrue(vm.showPrintDialog.value)
         assertTrue(vm.isPrintMode.value)
         assertEquals(sinPapel, vm.avisoDeImpresion.value)
+    }
+
+    @Test fun `un pago elegido que ya no esta en la lista se dice antes de imprimir`() {
+        imprimeUnoPorUno { null }
+        val vm = conSeleccion("a", "b", "c", enLaLista = listOf("a"))
+
+        vm.imprimirYEsperar(PaymentPrintMode.INDIVIDUAL)
+
+        assertTrue("no imprime hasta que la cajera lo sepa", mandados.isEmpty())
+        assertTrue(vm.showPrintDialog.value)
+        assertEquals(setOf("a"), vm.selectedPaymentsForPrint.value)
+        assertTrue(vm.avisoDeImpresion.value!!.startsWith("La lista cambió y algunos pagos que elegiste ya no están."))
+
+        vm.imprimirYEsperar(PaymentPrintMode.INDIVIDUAL)
+        assertEquals(listOf("a"), mandados)
+        assertFalse(vm.showPrintDialog.value)
+    }
+
+    @Test fun `si ninguno de los elegidos sigue en la lista pide elegirlos otra vez`() {
+        val vm = conSeleccion("b", enLaLista = listOf("a"))
+
+        vm.imprimirYEsperar(PaymentPrintMode.SUMMARY)
+
+        assertTrue(vm.selectedPaymentsForPrint.value.isEmpty())
+        assertEquals("Los pagos que elegiste ya no están en la lista. Elígelos otra vez.", vm.avisoDeImpresion.value)
+    }
+
+    @Test fun `cancelar a media tanda acaba el ticket en curso y deja elegidos los que faltan`() {
+        val empezo = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        every { printer.printPaymentHistoryReceipt(any(), any(), any(), any()) } answers {
+            mandados += firstArg<Payment>().id
+            empezo.countDown()
+            seguir.await(5, TimeUnit.SECONDS)
+            kotlin.Result.success(Unit)
+        }
+        val vm = conSeleccion("a", "b", "c")
+
+        vm.printSelectedPayments(PaymentPrintMode.INDIVIDUAL)
+        assertTrue(empezo.await(5, TimeUnit.SECONDS))
+        vm.dismissPrintDialog()
+        assertTrue(vm.deteniendo.value)
+        assertTrue("sigue a la vista hasta saber si salió el que está en curso", vm.showPrintDialog.value)
+        seguir.countDown()
+        runBlocking { withTimeout(5_000) { vm.imprimiendo.first { !it } } }
+
+        assertEquals(listOf("a"), mandados)
+        assertEquals(setOf("b", "c"), vm.selectedPaymentsForPrint.value)
+        assertFalse(vm.showPrintDialog.value)
+        assertTrue(vm.isPrintMode.value)
+        assertFalse(vm.deteniendo.value)
     }
 
     @Test fun `cerrar la ventana quita el aviso y conserva la seleccion`() {

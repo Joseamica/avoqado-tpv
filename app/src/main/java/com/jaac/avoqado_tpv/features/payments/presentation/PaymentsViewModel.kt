@@ -114,6 +114,10 @@ class PaymentsViewModel @Inject constructor(
     private val _imprimiendo = MutableStateFlow(false)
     val imprimiendo: StateFlow<Boolean> = _imprimiendo.asStateFlow()
 
+    /** «Cancelar» a media tanda: se acaba el ticket en curso y ya no se manda el siguiente. */
+    private val _deteniendo = MutableStateFlow(false)
+    val deteniendo: StateFlow<Boolean> = _deteniendo.asStateFlow()
+
     /** hz:7a1c7b0b:D1: por qué no salió el ticket, con las palabras que lee la CAJERA; null = nada que avisar. */
     private val _avisoDeImpresion = MutableStateFlow<String?>(null)
     val avisoDeImpresion: StateFlow<String?> = _avisoDeImpresion.asStateFlow()
@@ -506,10 +510,13 @@ class PaymentsViewModel @Inject constructor(
     }
 
     /**
-     * Dismiss print dialog
+     * Dismiss print dialog. A media impresión detiene la tanda; la ventana se cierra al terminar el ticket en curso.
      */
     fun dismissPrintDialog() {
-        if (_imprimiendo.value) return
+        if (_imprimiendo.value) {
+            _deteniendo.value = true
+            return
+        }
         _showPrintDialog.value = false
         _avisoDeImpresion.value = null
     }
@@ -524,6 +531,7 @@ class PaymentsViewModel @Inject constructor(
     fun printSelectedPayments(printMode: PaymentPrintMode) {
         if (_imprimiendo.value) return
         _imprimiendo.value = true
+        _deteniendo.value = false
         _avisoDeImpresion.value = null
         viewModelScope.launch {
             var salieron = 0
@@ -551,9 +559,14 @@ class PaymentsViewModel @Inject constructor(
                 val selectedIds = _selectedPaymentsForPrint.value
                 val selectedPayments = payments.filter { it.id in selectedIds }
 
-                if (selectedPayments.isEmpty()) {
-                    Timber.w("⚠️ [PaymentsViewModel] No payments found for selected IDs")
-                    avisar(null)
+                // La lista cambió con pagos ya elegidos (se actualizó, o un reembolso se juntó con su pago): se dice antes de imprimir.
+                if (selectedPayments.size < selectedIds.size || selectedPayments.isEmpty()) {
+                    Timber.w("⚠️ [PaymentsViewModel] ${selectedIds.size - selectedPayments.size} selected payments are no longer listed")
+                    _selectedPaymentsForPrint.value = selectedPayments.map { it.id }.toSet()
+                    avisar(
+                        if (selectedPayments.isEmpty()) "Los pagos que elegiste ya no están en la lista. Elígelos otra vez."
+                        else "La lista cambió y algunos pagos que elegiste ya no están. Toca «Imprimir» para sacar los que quedan, o «Cancelar» para elegir otra vez."
+                    )
                     return@launch
                 }
 
@@ -575,6 +588,11 @@ class PaymentsViewModel @Inject constructor(
                             val obtenida = liga as? ResultadoLigaRecibo.Obtenida
                             if (obtenida == null) {
                                 Timber.w("🧾 [PaymentsViewModel] Sin liga de recibo para ${payment.id} — ticket sin QR")
+                            }
+
+                            if (_deteniendo.value) {
+                                _showPrintDialog.value = false
+                                return@launch
                             }
 
                             val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { printerManager.printPaymentHistoryReceipt(
@@ -620,6 +638,7 @@ class PaymentsViewModel @Inject constructor(
                 avisar(null)
             } finally {
                 _imprimiendo.value = false
+                _deteniendo.value = false
             }
         }
     }

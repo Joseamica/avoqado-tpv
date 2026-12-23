@@ -81,6 +81,7 @@ fun PaymentsScreen(
     val selectedPaymentsForPrint by viewModel.selectedPaymentsForPrint.collectAsStateWithLifecycle()
     val showPrintDialog by viewModel.showPrintDialog.collectAsStateWithLifecycle()
     val imprimiendo by viewModel.imprimiendo.collectAsStateWithLifecycle()
+    val deteniendo by viewModel.deteniendo.collectAsStateWithLifecycle()
     val avisoDeImpresion by viewModel.avisoDeImpresion.collectAsStateWithLifecycle()
 
     // Payment detail states (for bottom sheet + refund)
@@ -280,6 +281,7 @@ fun PaymentsScreen(
             PaymentPrintDialog(
                 selectedCount = selectedPaymentsForPrint.size,
                 imprimiendo = imprimiendo,
+                deteniendo = deteniendo,
                 aviso = avisoDeImpresion,
                 onConfirm = { printMode ->
                     viewModel.printSelectedPayments(printMode)
@@ -891,6 +893,7 @@ private fun FilterDialog(
 private fun PaymentPrintDialog(
     selectedCount: Int,
     imprimiendo: Boolean,
+    deteniendo: Boolean,
     aviso: String?,
     onConfirm: (PaymentPrintMode) -> Unit,
     onDismiss: () -> Unit
@@ -898,7 +901,7 @@ private fun PaymentPrintDialog(
     var selectedMode by remember { mutableStateOf(PaymentPrintMode.SUMMARY) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!imprimiendo) onDismiss() }, // Un toque afuera no detiene la tanda; «Cancelar» sí.
         title = { Text("Imprimir pagos") },
         text = {
             Column(
@@ -923,7 +926,7 @@ private fun PaymentPrintDialog(
 
                 // Selection count
                 Text(
-                    text = "$selectedCount pago${if (selectedCount > 1) "s" else ""} seleccionado${if (selectedCount > 1) "s" else ""}",
+                    text = "$selectedCount pago${if (selectedCount != 1) "s" else ""} seleccionado${if (selectedCount != 1) "s" else ""}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1019,14 +1022,14 @@ private fun PaymentPrintDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(selectedMode) },
-                enabled = !imprimiendo
+                enabled = !imprimiendo && selectedCount > 0
             ) {
                 Text(if (imprimiendo) "Imprimiendo…" else "Imprimir")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !imprimiendo) {
-                Text("Cancelar")
+            TextButton(onClick = onDismiss, enabled = !deteniendo) {
+                Text(if (deteniendo) "Deteniendo…" else "Cancelar")
             }
         }
     )

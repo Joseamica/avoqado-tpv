@@ -629,9 +629,9 @@ class SyncOutbox @Inject constructor(
     /** D1 (Codex D88-D90 r7): ver [SyncIntentDao.ultimaSecuencia]. `0` con la cola vacía. */
     suspend fun ultimaSecuencia(venueId: String): Long = dao.ultimaSecuencia(venueId) ?: 0L
 
-    /** D86 (Codex r1 #2): las aperturas confirmadas cuyo resultado menciona [orderId] (el id real). */
+    /** D86 (Codex r1 #2): las aperturas confirmadas cuyo resultado menciona [orderId] (el id real) y sus separaciones que no procedieron. */
     suspend fun aperturasConfirmadasConResultado(venueId: String, orderId: String): List<SyncIntentEntity> =
-        withContext(Dispatchers.IO) { dao.aperturasConfirmadasConResultado(venueId, orderId) }
+        withContext(Dispatchers.IO) { dao.aperturasConfirmadasConResultado(venueId, orderId) + dao.separacionesQueNoProcedieron(venueId, orderId) }
 
     /** D16: las rondas confirmadas de [venueId] que el SERVIDOR puso en una cuenta aparte y mencionan [orderId] (filtro grueso). */
     suspend fun confirmadasConCuentaAparte(venueId: String, orderId: String): List<SyncIntentEntity> =

@@ -135,18 +135,25 @@ interface SyncIntentDao {
 
     /**
      * D86 (Codex r1 #2): aperturas (OPEN_TABLE y SPLIT_ORDER) confirmadas cuyo RESULTADO menciona [texto] — el id real de una cuenta —,
-     * para saber con qué id local nació en esta terminal aunque la sesión ya no lo recuerde («Ver cuenta» desde el plano). También las
-     * separaciones de esa cuenta que no procedieron: lo cobrado en la nueva casi siempre cae en ella
-     * ([com.jaac.avoqado_tpv.features.tables.data.idsLocalesDe]). Veinte: cada separación de esa cuenta la menciona, y la de su apertura es la
-     * más vieja.
+     * para saber con qué id local nació en esta terminal aunque la sesión ya no lo recuerde («Ver cuenta» desde el plano). Veinte: cada
+     * separación de esa cuenta la menciona, y la de su apertura es la más vieja.
      */
     @Query(
-        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND (" +
-            "(type IN ('OPEN_TABLE', 'SPLIT_ORDER') AND status = 'ACKED' AND result_json IS NOT NULL AND instr(result_json, :texto) > 0) " +
-            "OR (type = 'SPLIT_ORDER' AND status NOT IN ('PENDING', 'ACKED') AND instr(payload_json, :texto) > 0)) " +
-            "ORDER BY seq DESC LIMIT 20",
+        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type IN ('OPEN_TABLE', 'SPLIT_ORDER') AND status = 'ACKED' " +
+            "AND result_json IS NOT NULL AND instr(result_json, :texto) > 0 ORDER BY seq DESC LIMIT 20",
     )
     suspend fun aperturasConfirmadasConResultado(venueId: String, texto: String): List<SyncIntentEntity>
+
+    /**
+     * hz:14c40593:D5: las separaciones de la cuenta [texto] que no procedieron: lo cobrado en la nueva casi siempre cae en ella
+     * ([com.jaac.avoqado_tpv.features.tables.data.idsLocalesDe]). Aparte de la de arriba y sin ordenar para que las dos entren por el índice
+     * de `status`: juntas con un `OR`, o ésta con `ORDER BY seq`, SQLite recorría toda la cola, que nunca se borra.
+     */
+    @Query(
+        "SELECT * FROM sync_intents WHERE venue_id = :venueId AND type = 'SPLIT_ORDER' AND status IN ('REJECTED', 'DISMISSED') " +
+            "AND instr(payload_json, :texto) > 0",
+    )
+    suspend fun separacionesQueNoProcedieron(venueId: String, texto: String): List<SyncIntentEntity>
 
     /**
      * hz:14c40593:D5: las separaciones que mencionan [texto] —la cuenta original o la llave de la nueva— en CUALQUIER estado: la que no

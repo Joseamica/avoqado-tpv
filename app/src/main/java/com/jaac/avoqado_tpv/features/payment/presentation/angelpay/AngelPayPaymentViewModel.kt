@@ -45,6 +45,7 @@ import com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos
 // 📊 Task 6 — local telemetry of authorization attempts (fire-and-forget, rides the heartbeat)
 import com.jaac.avoqado_tpv.features.payment.data.local.AuthAttemptTelemetryStore
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.serialParaAngelPay
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.avisoDeImpresion
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthRepository
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AuthErrorKind
@@ -4780,10 +4781,12 @@ class AngelPayPaymentViewModel @Inject constructor(
         _state.value = AngelPayPaymentState.Cancelled
     }
 
-    /** Aviso visible aunque la app/SDK de AngelPay ocupe la pantalla. Nunca puede tumbar el cobro. */
+    /** Aviso visible aunque la app/SDK de AngelPay ocupe la pantalla, desde cualquier hilo. Nunca puede tumbar el cobro. */
     private fun avisarEnPantalla(texto: String) {
         runCatching {
-            android.widget.Toast.makeText(appContext, texto, android.widget.Toast.LENGTH_LONG).show()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { android.widget.Toast.makeText(appContext, texto, android.widget.Toast.LENGTH_LONG).show() }
+            }
         }
     }
 
@@ -5495,6 +5498,10 @@ class AngelPayPaymentViewModel @Inject constructor(
     private val _isSendingReceipt = MutableStateFlow(false)
     val isSendingReceipt: StateFlow<Boolean> = _isSendingReceipt.asStateFlow()
 
+    /** hz:7a1c7b0b:D2: hay un ticket esperando la cuenta o saliendo de la impresora (el botón «Imprimir» queda en «...»). */
+    private val _isPrinting = MutableStateFlow(false)
+    val isPrinting: StateFlow<Boolean> = _isPrinting.asStateFlow()
+
     private val _sendReceiptMessage = MutableStateFlow<String?>(null)
     val sendReceiptMessage: StateFlow<String?> = _sendReceiptMessage.asStateFlow()
 
@@ -5620,35 +5627,56 @@ class AngelPayPaymentViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:7a1c7b0b:D2: el ticket sobrevive a «Nuevo Pago» (cerrar la pantalla cancela [viewModelScope] y antes se perdía mientras
+     * esperaba la cuenta). [NonCancellable] no lo salva de que muera la app: el ticket se reimprime desde «Pagos».
+     */
+    private fun imprimirAunqueSalga(bloque: suspend () -> Unit) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                try { bloque() } finally { _isPrinting.value = false }
+            }
+        }
+    }
+
+    /** D6 y D2: el fallo se dice en la pantalla que esté puesta; si la cajera ya salió, se aclara que es del cobro anterior. */
+    private fun avisarQueNoSalio(error: Throwable, referencia: String?) {
+        // Por referencia y no con ===, porque el recibo puede llegar mientras imprime (copia del mismo éxito).
+        val actual = _state.value as? AngelPayPaymentState.Success
+        val sigueAhi = viewModelScope.isActive && actual != null && actual.referenceNumber == referencia
+        avisarEnPantalla(
+            if (sigueAhi) avisoDeImpresion(error) else "No salió el ticket del cobro anterior. Imprímelo después desde «Pagos».",
+        )
+    }
+
     fun printReceipt(receipt: PaymentReceipt?) {
+        if (!_isPrinting.compareAndSet(false, true)) return
         val venta = ventaLocal
         val exito = _state.value as? AngelPayPaymentState.Success
         // D50: de qué NEGOCIO es este cobro; sin él, el ticket sale sin razón social ni RFC.
         val negocioDelCobro = cachedVenueId
         // D15: de qué CUENTA es este cobro (null en Pago rápido): sus renglones van en el ticket de la Nexgo.
         val cuentaDelCobro = exito?.orderId
-        viewModelScope.launch {
+        // D2: se toma antes de esperar la cuenta; después, «Nuevo Pago» ya pudo borrarlo. Pago rápido: el número lo pone el SERVIDOR.
+        val folioDelCobro = pendingOrderNumber ?: receipt?.orderNumber
+        imprimirAunqueSalga {
             if (venta != null && exito?.isCash == true) {
                 if (!canPrintReceipt) {
                     if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = "Esta terminal no tiene impresora"
-                    return@launch
+                    return@imprimirAunqueSalga
                 }
                 val propinaCents = exito.tipAmount?.toBigDecimal()?.movePointRight(2)?.intValueExact() ?: 0
-                impresoraDeVentaGuardada.imprimir(venta, propinaCents).onFailure {
-                    withContext(Dispatchers.Main.immediate) {
-                        if (ventaLocal === venta && _state.value === exito) _sendReceiptMessage.value = "No se pudo imprimir. Intenta de nuevo."
-                    }
-                }
-                return@launch
+                impresoraDeVentaGuardada.imprimir(venta, propinaCents).onFailure { avisarQueNoSalio(it, exito.referenceNumber) }
+                return@imprimirAunqueSalga
             }
             if (receipt == null) {
                 Timber.w("🔶 [AngelPay] No receipt to print")
-                return@launch
+                return@imprimirAunqueSalga
             }
             if (!canPrintReceipt) {
                 Timber.i("🔶 [AngelPay] Print skipped: printer not available on this terminal")
                 _sendReceiptMessage.value = "Esta terminal no tiene impresora"
-                return@launch
+                return@imprimirAunqueSalga
             }
             val state = _state.value as? AngelPayPaymentState.Success
             val authCode = state?.authCode.orEmpty()
@@ -5668,7 +5696,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             referenceNumber = referenceNumber,
                             venueName = venueName,
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
+                            orderNumber = folioDelCobro,
                             autofacturaAvailable = receipt.autofacturaAvailable,
                         )
                     } else {
@@ -5702,7 +5730,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                             venueZipCode = secureStorage.getVenueZipCode(),
                             venueTimeZone = java.util.TimeZone.getTimeZone(venueZone),
                             staffName = staffName,
-                            orderNumber = pendingOrderNumber ?: receipt.orderNumber, // Pago rápido: el número lo pone el SERVIDOR
+                            orderNumber = folioDelCobro,
                             receiptUrl = receipt.receiptUrl,
                             appVersionName = BuildConfig.VERSION_NAME,
                             autofacturaAvailable = receipt.autofacturaAvailable,
@@ -5734,6 +5762,7 @@ class AngelPayPaymentViewModel @Inject constructor(
                     throw cancelled
                 } catch (e: Exception) {
                     Timber.e(e, "🔶 [AngelPay] Failed to print receipt")
+                    avisarQueNoSalio(e, referenceNumber)
                 }
             }
         }

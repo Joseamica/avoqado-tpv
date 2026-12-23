@@ -24,6 +24,8 @@ data class SyncIntentInput(
     val payload: JsonObject,
     /** Reloj local al crear el intent — informativo, NUNCA ordena. */
     val createdAtLocal: Long? = null,
+    /** hz:14c40593:D7: quién la hizo, firmado por el SERVIDOR. Uno anterior la ignora. */
+    val firmaDeAutor: String? = null,
 )
 
 /** `POST /tpv/venues/{venueId}/sync/intents`. Body: `{ deviceId, intents }`. */

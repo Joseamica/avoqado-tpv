@@ -74,7 +74,7 @@ import com.jaac.avoqado_tpv.features.checkout.domain.model.CartState
  * 1. Top row: [X close] [⋮ kebab]
  * 2. Customer header: "Agregar cliente" / customer name (tappable, large)
  *    + "X artículos" subtitle (small, gray)
- * 3. "En tienda" items card — list with stepper/delete + "Agregar impuesto"
+ * 3. "En el local" items card — list with stepper/delete + "Agregar impuesto"
  *    link
  * 4. Bottom row: [Guardar carrito] [Cobrar $X.XX]
  *
@@ -313,7 +313,7 @@ private fun ItemsCard(
     ) {
         // Section header
         Text(
-            text = "En tienda",
+            text = "En el local", // la palabra del POS: le queda a todos los giros (hz:7192648a:D3)
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

@@ -240,6 +240,55 @@ class CajaTrabadaSinPermisoRoomTest {
         assertThat(db.localShiftSessionDao().contar(venue)).isEqualTo(0)
     }
 
+    /** hz:14c40593:D7: la cajera abre la caja sin red y sale; al volver la red está adentro Cocina, que no puede abrir caja. */
+    private suspend fun abiertaSinRed(firma: String? = "firma-cajera") = run {
+        every { storage.getFirmaDeAutor() } returns firma
+        repo.guardarAperturaLocal(venue, "cajera", BigDecimal("2000.00")).getOrThrow().also {
+            entraCocina(conPermisoDeCobrar = false)
+            every { storage.getFirmaDeAutor() } returns "firma-cocina"
+        }
+    }
+
+    private fun aceptada(local: String) = Response.success(ShiftResponse(true, caja(nueva).copy(localId = local, openingDisposition = "OWN", fondoAplicado = "2000.00")))
+
+    @Test fun `la caja abierta sin red sube con la firma de quien la abrio aunque este adentro Cocina`() = runTest {
+        val local = abiertaSinRed()
+        val pedida = slot<OpenShiftRequest>()
+        coEvery { api.openShift(venue, capture(pedida)) } returns aceptada(local.localSessionId)
+
+        assertThat(repo.sincronizarAperturasLocales(venue)).isEqualTo(1)
+
+        assertThat(pedida.captured.firmaDeAutor).isEqualTo("firma-cajera")
+        assertThat(pedida.captured.staffId).isEqualTo("cajera")
+        val fila = db.localShiftSessionDao().leer(venue, local.localSessionId)!!
+        assertThat(fila.openingStatus).isEqualTo("CONFIRMED")
+        assertThat(fila.serverShiftId).isEqualTo(nueva)
+    }
+
+    @Test fun `sin firma (SERVIDOR o app anterior) la caja espera a quien pueda abrirla, como antes`() = runTest {
+        val local = abiertaSinRed(firma = null)
+
+        assertThat(repo.sincronizarAperturasLocales(venue)).isEqualTo(0)
+
+        coVerify(exactly = 0) { api.openShift(any(), any()) }
+        val fila = db.localShiftSessionDao().leer(venue, local.localSessionId)!!
+        assertThat(fila.openingStatus).isEqualTo("PENDING")
+        assertThat(fila.openingRequestJson).doesNotContain("firma")
+    }
+
+    @Test fun `si quien la abrio ya no puede, no insiste en cada pasada y sube en cuanto entra alguien que si`() = runTest {
+        val local = abiertaSinRed()
+        coEvery { api.openShift(venue, any()) } returns Response.error(403, """{"error":"Forbidden"}""".toResponseBody())
+        repeat(3) { repo.sincronizarAperturasLocales(venue) }
+        coVerify(exactly = 1) { api.openShift(any(), any()) }
+        assertThat(db.localShiftSessionDao().leer(venue, local.localSessionId)!!.openingStatus).isEqualTo("PENDING")
+
+        staff = "gerente"
+        permisos = "tpv-shifts:create,shifts:read,payments:create"
+        coEvery { api.openShift(venue, any()) } returns aceptada(local.localSessionId)
+        assertThat(repo.sincronizarAperturasLocales(venue)).isEqualTo(1)
+    }
+
     /** La caja de la N86 era «vinculada» (salía «Usar la caja vinculada»): D65 se la saltaba aunque el permiso sobrara. */
     @Test fun `una caja vinculada cerrada en otro aparato tambien pasa a la abierta del negocio`() = runTest {
         val local = repo.guardarAperturaLocal(venue, "cajera", BigDecimal("500.00")).getOrThrow()

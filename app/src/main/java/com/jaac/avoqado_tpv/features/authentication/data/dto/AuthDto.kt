@@ -68,7 +68,10 @@ data class AuthResponseDto(
     @SerializedName("isMasterLogin") val isMasterLogin: Boolean? = false,
 
     // Custom role display name configured in dashboard (e.g., "Bartender" instead of "Mesero")
-    @SerializedName("roleDisplayName") val roleDisplayName: String? = null
+    @SerializedName("roleDisplayName") val roleDisplayName: String? = null,
+
+    /** hz:14c40593:D7: quién entró, firmado por el SERVIDOR (`null` con uno anterior o con la entrada de soporte). */
+    @SerializedName("firmaDeAutor") val firmaDeAutor: String? = null
 )
 
 /**
@@ -208,7 +211,8 @@ fun AuthResponseDto.toDomain(): AuthResponse {
         issuedAt = issuedAt,
         loyaltyActive = loyaltyActive ?: false,
         isMasterLogin = isMasterLogin ?: false,
-        roleDisplayName = roleDisplayName
+        roleDisplayName = roleDisplayName,
+        firmaDeAutor = firmaDeAutor
     )
 }
 

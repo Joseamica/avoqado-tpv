@@ -212,7 +212,7 @@ fun AngelPayPaymentScreen(
     val context = LocalContext.current
     LaunchedEffect(sendReceiptMessage) {
         sendReceiptMessage?.let { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             viewModel.clearSendReceiptMessage()
         }
     }
@@ -467,6 +467,7 @@ fun AngelPayPaymentScreen(
             val successState = state as? AngelPayPaymentState.Success
             if (successState != null) {
                 LaunchedEffect(successState.referenceNumber) { viewModel.marcarExitoDeVentaLocalMostrado() }
+                val isPrinting by viewModel.isPrinting.collectAsStateWithLifecycle()
                 val isUploadingProofOfSale by viewModel.isUploadingProofOfSale.collectAsStateWithLifecycle()
                 val proofOfSaleComplete by viewModel.proofOfSaleComplete.collectAsStateWithLifecycle()
                 val proofSlotStates by viewModel.proofSlotStates.collectAsStateWithLifecycle()
@@ -477,6 +478,7 @@ fun AngelPayPaymentScreen(
                     showReceiptScreen = viewModel.showReceiptScreen,
                     showPrintButton = viewModel.canPrintReceipt,
                     onPrintReceipt = { viewModel.printReceipt(successState.receipt) },
+                    isPrinting = isPrinting,
                     onSendReceiptEmail = viewModel::sendReceiptByEmail,
                     onSendReceiptWhatsApp = viewModel::sendReceiptByWhatsApp,
                     isSendingReceipt = isSendingReceipt,

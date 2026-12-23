@@ -279,13 +279,14 @@ class VigiaDeFolios internal constructor(
     /**
      * Ruling 69: con cada lectura buena, lo que el SERVIDOR ya no pide (salió en otra terminal, o aquí) deja de avisarse. Ruling 108:
      * menos mientras viva el reclamo de ESTA terminal ([RECLAMO_DEL_SERVIDOR_MS] desde que su papel falló): el SERVIDOR la omite aunque su
-     * papel no haya salido (sin papel). Vencido el reclamo, si no regresó a la lista es que salió en otra o el pedido se cerró.
+     * papel no haya salido (sin papel). Vencido el reclamo, si no regresó a la lista es que salió en otra o el pedido se cerró. Se mide a la
+     * hora en que se PIDIÓ la lista ([pedidaEn]): con la de llegada, el que vencía en el camino se caía del aviso (N86, 23-dic).
      * hz:a5bfc2b4:D1: y las de salida que sigue pidiendo pasada su espera se agregan aquí, aunque esta terminal no haya podido ni intentarlo.
      */
-    private fun comandasSinSalir(pagina: PaginaDeFolios, ahora: Long): List<ComandaPorImprimir> = synchronized(candadoDeAvisos) {
+    private fun comandasSinSalir(pagina: PaginaDeFolios, pedidaEn: Long): List<ComandaPorImprimir> = synchronized(candadoDeAvisos) {
         val lista = pagina.comandasPorImprimir
         val vivas = lista.mapTo(HashSet()) { it.orderId }
-        val enElServidor = pagina.horaDelServidor?.toEpochMilli() ?: ahora
+        val enElServidor = pagina.horaDelServidor?.toEpochMilli() ?: pedidaEn
         val esperan = mutableListOf<ComandaPorImprimir>()
         // Ya está hecha: no hay a quién avisarle, aunque el SERVIDOR siga pidiendo su papel.
         descartarComandasSinSalir(pagina.porEntregar.filter { it.esDeSalida && it.estado == LISTO }.map { it.orderId })
@@ -308,7 +309,7 @@ class VigiaDeFolios internal constructor(
         porSalir = esperan + lista.filter { it.orderId in debioSalir }
         for (c in lista) if (yaDebioSalir(c.orderId, enElServidor)) comandasQueNoSalieron.putIfAbsent(c.orderId, c.folio)
         comandasQueNoSalieron.keys.retainAll { id ->
-            id in vivas || reclamoPropioDesde[id]?.let { ahora - it < RECLAMO_DEL_SERVIDOR_MS } == true
+            id in vivas || reclamoPropioDesde[id]?.let { pedidaEn - it < RECLAMO_DEL_SERVIDOR_MS } == true
         }
         reclamoPropioDesde.keys.retainAll(comandasQueNoSalieron.keys)
         comandasQueNoSalieron.map { (id, folio) -> lista.firstOrNull { it.orderId == id } ?: ComandaPorImprimir(id, folio) }
@@ -532,6 +533,7 @@ class VigiaDeFolios internal constructor(
         // Ronda 4: la entrada se mira también sin turno: el Inicio la pide primero, y el aviso lo dice en ese orden.
         val conEntrada = entradaCumplida(venueId)
         val cobra = conTurno && conEntrada
+        val pedidaEn = reloj()
         val pagina = folios.listar(venueId, cobra, avisaTarjetas = anunciaQueAvisa(rutaALaVista)).getOrElse { error ->
             // Red caída o 5xx = «sin conexión»; un 4xx (401/403/404) sí es respuesta: la lista ya no es fiable y se dice «desactualizado».
             _estado.value = if (esRespuesta(error)) _estado.value.copy(desactualizado = true) else _estado.value.copy(sinConexion = true)
@@ -553,7 +555,7 @@ class VigiaDeFolios internal constructor(
         val visto = pagina.showTile || pagina.alLlegar.isNotEmpty() || pagina.conteo.alLlegar > 0 || pagina.tarjetasPorAbrir.isNotEmpty()
         if (storage.getRecuadroPorPagarVisto(venueId) != visto) storage.setRecuadroPorPagarVisto(venueId, visto)
         _estado.value = componer(
-            pagina.aEstado(ahora, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
+            pagina.aEstado(ahora, pedidaEn, sinTurno = !conTurno, sinEntrada = !conEntrada).copy(errorAlCargarMas = _estado.value.errorAlCargarMas),
         )
         if (extras.values.any { it.isNotEmpty() }) releer.trySend(Unit)
         programarAlarma(pagina)
@@ -754,7 +756,7 @@ class VigiaDeFolios internal constructor(
     private fun esRespuesta(error: Throwable): Boolean =
         error is BackendHttpException && error.statusCode in 400..499
 
-    private fun PaginaDeFolios.aEstado(ahora: Long, sinTurno: Boolean, sinEntrada: Boolean) = EstadoDeFolios(
+    private fun PaginaDeFolios.aEstado(ahora: Long, pedidaEn: Long, sinTurno: Boolean, sinEntrada: Boolean) = EstadoDeFolios(
         showTile = showTile,
         counts = conteo,
         porPagar = porPagar,
@@ -766,7 +768,7 @@ class VigiaDeFolios internal constructor(
         tarjetasPorAbrir = tarjetasPorAbrir,
         sinTurno = sinTurno,
         sinEntrada = sinEntrada,
-        comandasSinSalir = comandasSinSalir(this, ahora),
+        comandasSinSalir = comandasSinSalir(this, pedidaEn),
     )
 
     private fun PaginaDeFolios.de(seccion: SeccionDeFolios) = if (seccion == SeccionDeFolios.POR_PAGAR) porPagar else porEntregar

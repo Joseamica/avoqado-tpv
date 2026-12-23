@@ -1193,7 +1193,11 @@ class VigiaDeFoliosTest {
             Result.failure(Exception("La impresora no tiene papel"))
         coEvery { folios.reclamarImpresion("v1", any()) } returns Result.success(ReclamoDeComanda(true))
         var comandas = emptyList<ComandaPorImprimir>()
-        respuesta = { Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas)) }
+        var demora = 0L
+        respuesta = {
+            hora += demora
+            Result.success(pagina(porPagar = emptyList(), porEntregar = listOf(cobrado("x")), comandas = comandas))
+        }
         conVigia { vigia ->
             vigia.abiertoAqui("x", "Wx")
             comandas = listOf(ComandaPorImprimir("x", "Wx"))
@@ -1207,8 +1211,10 @@ class VigiaDeFoliosTest {
             vigia.sondearYa()
             assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("x", "Wx"))
             hora += 59_000 // 89 s
+            demora = 2_000 // el SERVIDOR armó la lista con el reclamo vivo y llegó aquí a los 91 s (N86, 23-dic)
             vigia.sondearYa()
             assertThat(vigia.estado.value.comandasSinSalir).containsExactly(ComandaPorImprimir("x", "Wx"))
+            demora = 0
 
             // Vencido el reclamo, el pedido no regresó: salió en otra terminal o se cerró. El aviso se va.
             hora += 2_000 // 91 s

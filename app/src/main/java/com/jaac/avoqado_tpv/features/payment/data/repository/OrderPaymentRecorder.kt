@@ -313,7 +313,7 @@ class OrderPaymentRecorder @Inject constructor(
             isOfflineReplay = context.isOfflineReplay.takeIf { it },
             // Sólo efectivo: en una fila de tarjeta `createdAt` es la hora del encolado tras fallar el registro, no la del cobro.
             createdAtLocal = context.createdAtLocal.takeIf { context.isOfflineReplay && cardDetails.isCash },
-            edadDelIntentoMs = edadDesdeLaCola(context.createdAtLocal.takeIf { context.isOfflineReplay }, cardDetails),
+            edadDelIntentoMs = edadDelCobro(context.capturadoEnAparato, context.createdAtLocal.takeIf { context.isOfflineReplay }, cardDetails),
 
             // ⭐ SPLIT PAYMENT: Product IDs for PERPRODUCT mode
             paidProductsId = context.paidProductIds,
@@ -382,7 +382,7 @@ class OrderPaymentRecorder @Inject constructor(
             isOfflineReplay = context.isOfflineReplay.takeIf { it },
             // Sólo efectivo: en una fila de tarjeta `createdAt` es la hora del encolado tras fallar el registro, no la del cobro.
             createdAtLocal = context.createdAtLocal.takeIf { context.isOfflineReplay && cardDetails.isCash },
-            edadDelIntentoMs = edadDesdeLaCola(context.createdAtLocal.takeIf { context.isOfflineReplay }, cardDetails),
+            edadDelIntentoMs = edadDelCobro(context.capturadoEnAparato, context.createdAtLocal.takeIf { context.isOfflineReplay }, cardDetails),
             authorizationNumber = authorizationNumber,
             referenceNumber = referenceNumber,
             maskedPan = cardDetails.maskedPan,
@@ -404,11 +404,12 @@ class OrderPaymentRecorder @Inject constructor(
     }
 
     /**
-     * hz:nube0000:na45839e: una TARJETA que se registra tarde desde la cola dice hace cuántos ms se guardó (`QueuedPayment.createdAt`,
-     * en Room: sobrevive a reiniciar), para la hora de la cocina. Es una duración: un reloj corrido no la cambia; si lo atrasan, 0.
+     * hz:nube0000:na45839e: una TARJETA que se registra tarde dice hace cuántos ms fue, para la hora de la cocina. Desde que se abrió
+     * el intento (`capturadoEnAparato`, la libreta) o, si no viene, desde que se guardó en la cola (`QueuedPayment.createdAt`). Las dos
+     * están en Room: sobreviven a reiniciar. Es una duración: un reloj corrido no la cambia; si lo atrasan, 0.
      */
-    private fun edadDesdeLaCola(guardadoEnMs: Long?, cardDetails: CardDetails): Long? =
-        guardadoEnMs?.takeIf { !cardDetails.isCash }?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) }
+    private fun edadDelCobro(capturadoEnAparato: Long?, guardadoEnColaMs: Long?, cardDetails: CardDetails): Long? =
+        (capturadoEnAparato ?: guardadoEnColaMs)?.takeIf { !cardDetails.isCash }?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) }
 
     private fun OrderPaymentRequest.normalizedCashMerchantAccount(): OrderPaymentRequest {
         if (method != "CASH" || merchantAccountId.isNullOrBlank()) {

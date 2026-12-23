@@ -71,8 +71,8 @@ data class OrderPaymentRequest(
     @SerializedName("createdAtLocal")
     val createdAtLocal: Long? = null,
 
-    // Cuántos ms pasaron, con el reloj de ESTA terminal, desde que la venta con tarjeta se guardó en la cola hasta este reenvío
-    // (hz:nube0000:na45839e). Una duración, no una hora: el servidor la usa sólo para la hora de la cocina. Nulo se omite.
+    // Cuántos ms pasaron, con el reloj de ESTA terminal, desde que se abrió el intento de tarjeta (libreta) o se guardó la
+    // venta en la cola, hasta este envío tardío (hz:nube0000:na45839e). Una duración, no una hora: el servidor la usa sólo para la hora de la cocina. Nulo se omite.
     @SerializedName("edadDelIntentoMs")
     val edadDelIntentoMs: Long? = null,
 

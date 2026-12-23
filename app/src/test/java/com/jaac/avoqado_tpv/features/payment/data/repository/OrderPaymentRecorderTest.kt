@@ -415,4 +415,14 @@ class OrderPaymentRecorderTest {
             """{"venueId":"venue_123","amount":10000,"tip":500,"status":"COMPLETED","method":"CREDIT_CARD","source":"AVOQADO_TPV","splitType":"FULLPAYMENT","staffId":"staff_456","paidProductsId":[],"authorizationNumber":"067718","referenceNumber":"000000067718","maskedPan":"411111******1111","cardBrand":"VISA","entryMode":"CHIP","currency":"MXN","isInternational":false,"merchantAccountId":"cmlah9251000ik628rhkkwhp0"}""",
         )
     }
+
+    @Test
+    fun `cobro de cuenta PAX en EFECTIVO no manda edad aunque traiga la hora del intento`() = runTest {
+        val captured = slot<OrderPaymentRequest>()
+        coEvery { apiService.recordOrderPayment(venueId = any(), orderId = any(), request = capture(captured)) } returns successResponse()
+
+        recorder.recordPayment(cardContext().copy(capturadoEnAparato = 1_763_830_000_000L), CardDetails.CASH, "EFECTIVO", "CASH-1").getOrThrow()
+
+        assertThat(captured.captured.edadDelIntentoMs).isNull()
+    }
 }

@@ -1,0 +1,94 @@
+package com.jaac.avoqado_tpv.features.tables.data.sync
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.truth.Truth.assertThat
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
+import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsRequest
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentsResponse
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import retrofit2.Response
+import java.io.IOException
+
+/**
+ * hz:14c40593:D7: un MESERO cobra una mesa sin red, entra COCINA y vuelve la red. La cola sube con la sesión de COCINA, pero cada
+ * operación lleva la firma de quien la hizo, tomada al escribirla y no al mandarla.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+class SyncOutboxFirmaDeAutorTest {
+    private var firma: String? = "firma-mesero"
+    private val secureStorage = mockk<SecureStorage>().also {
+        every { it.getSerialNumber() } returns "AVQD-2841548417"
+        every { it.getFirmaDeAutor() } answers { firma }
+    }
+    private val api = mockk<TablesApiService>()
+    private val enviados = mutableListOf<SyncIntentsRequest>()
+    private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
+        .allowMainThreadQueries().build()
+    private val outbox = SyncOutbox(db.syncIntentDao(), api, secureStorage, shiftRepository = legacyShiftBoundaryFixture())
+
+    @After
+    fun cerrar() = db.close()
+
+    private fun servidor(hayRed: () -> Boolean) = coEvery { api.syncIntents("venue", any()) } answers {
+        if (!hayRed()) throw IOException("sin red")
+        val request = secondArg<SyncIntentsRequest>().also { enviados += it }
+        Response.success(SyncIntentsResponse(data = request.intents.map { SyncIntentAck(it.id, "ACKED") }))
+    }
+
+    private fun cobro() = JsonObject().apply { addProperty("orderId", "orden-1"); addProperty("amountCents", 16900) }
+
+    @Test
+    fun `lo que cobro el mesero sin red sube con SU firma aunque ya este adentro cocina`() = runTest {
+        var red = false
+        servidor { red }
+        val payload = cobro()
+        outbox.enqueue("venue", SyncIntentTypes.PAY_CASH, payload)
+        outbox.replayNow("venue")
+        firma = "firma-cocina"
+        outbox.enqueue("venue", SyncIntentTypes.CLEAR_TABLE, JsonObject())
+        red = true
+        outbox.replayNow("venue")
+
+        val intents = enviados.flatMap { it.intents }
+        assertThat(intents.map { it.firmaDeAutor }).containsExactly("firma-mesero", "firma-cocina").inOrder()
+        assertThat(intents.first().payload.keySet()).containsExactly("orderId", "amountCents")
+        assertThat(payload.keySet()).containsExactly("orderId", "amountCents")
+        assertThat(Gson().toJson(intents.first())).contains("\"firmaDeAutor\":\"firma-mesero\"")
+    }
+
+    @Test
+    fun `sin firma y con una fila de la app anterior la operacion viaja como siempre`() = runTest {
+        servidor { true }
+        firma = null
+        outbox.enqueue("venue", SyncIntentTypes.PAY_CASH, cobro())
+        db.syncIntentDao().insertWithSeq(
+            com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity(
+                id = "vieja", venueId = "venue", seq = 0, type = SyncIntentTypes.PAY_CASH, payloadJson = Gson().toJson(cobro()),
+            ),
+        )
+        outbox.replayNow("venue")
+
+        val intents = enviados.flatMap { it.intents }
+        assertThat(intents).hasSize(2)
+        assertThat(intents.map { it.firmaDeAutor }).containsExactly(null, null)
+        assertThat(Gson().toJson(intents.first())).doesNotContain("firma")
+        assertThat(intents.map { it.payload.keySet() }.toSet()).containsExactly(setOf("orderId", "amountCents"))
+    }
+}

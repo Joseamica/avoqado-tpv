@@ -1,6 +1,7 @@
 package com.avoqado.cobropropio.blumon
 
 import com.avoqado.cobropropio.admision.Admision
+import com.avoqado.cobropropio.admision.Combinacion
 import com.avoqado.cobropropio.admision.Perfiles
 import com.avoqado.cobropropio.admision.TablaDeAdmision
 import com.avoqado.cobropropio.cripto.Dukpt
@@ -13,6 +14,7 @@ import com.avoqado.cobropropio.dominio.IMPORTE_MAXIMO_CENTAVOS
 import com.avoqado.cobropropio.dominio.Identidad
 import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.Marca
+import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
@@ -132,10 +134,9 @@ class ArmadoDelMensajeTest {
     /** Blumon busca por folio y contador la venta que se reversa: sin él, el reverso de una Amex contesta `E_000` y nunca se confirma. */
     @Test fun `amex lleva plainData con contador 1 en la venta y su reverso, no en la cancelación`() {
         val contador = JsonObject().apply { addProperty("realCounter", 1) }
-        val amexPorChip = LecturasDePrueba.mastercardChipVenta(importe).con(
-            kernel = Marca.AMEX, tags = mapOf(0x57 to LecturasDePrueba.banda(LecturasDePrueba.PAN_AMEX), 0x84 to "A000000025010801"),
-        )
-        for (l in listOf(LecturasDePrueba.amexPlasticoVenta(importe), LecturasDePrueba.amexCelularVenta(importe), amexPorChip)) {
+        for (l in listOf(
+            LecturasDePrueba.amexPlasticoVenta(importe), LecturasDePrueba.amexCelularVenta(importe), LecturasDePrueba.amexChipVenta(importe),
+        )) {
             val c = armado.venta(id, importe, l, null, meses = null)
             assertEquals(contador, json(c).get("plainData"))
             assertEquals(contador, json(armado.reverso(c)).get("plainData"))
@@ -143,7 +144,7 @@ class ArmadoDelMensajeTest {
         }
         val conDukpt = listOf(
             LecturasDePrueba.visaPlasticoVenta(importe), LecturasDePrueba.visaCelularVenta(importe), LecturasDePrueba.mastercardPlasticoVenta(importe),
-            LecturasDePrueba.mastercardCelularVenta(importe), LecturasDePrueba.mastercardChipVenta(importe),
+            LecturasDePrueba.mastercardCelularVenta(importe), LecturasDePrueba.mastercardChipVenta(importe), LecturasDePrueba.visaChipVenta(importe),
         )
         for (l in conDukpt) {
             val c = armado.venta(id, importe, l, dukpt(), meses = null)
@@ -271,6 +272,16 @@ class ArmadoDelMensajeTest {
         assertEquals((esperados - "9F3306E0B8C8" - "50044D43").joinToString(""), tags(chipCompleta.con(sin = setOf(0x9F33, 0x50))))
     }
 
+    /**
+     * Los mismos 21 y en el mismo orden que k2, no los de la Amex sin contacto. Al fixture le faltan siete y ninguno se omite: seis van con
+     * largo 00, y el 9F03, que el kernel de contacto no devuelve, en ceros.
+     */
+    @Test fun `k2b chip Amex manda los mismos 21 tags en orden y el que falta va con largo 00`() = assertEquals(listOf(
+        "9F270280", "9F2616A1B2C3D4E5F60718", "9F3708A1B2C3D4", "9F36040001", "9C0200", "82042000", "9F3300", "9F3406440302",
+        "9A00", "5F2A03484", "9F0212000000012345", "9F0312000000000000", "9F3500", "5F3400", "9F101406010A03A00000",
+        "8416A000000025010801", "9F0900", "9F1A03484", "95100000008000", SERIE_9F1E, "5000",
+    ).joinToString(""), tags(LecturasDePrueba.amexChipVenta(importe)))
+
     @Test fun `k3 chip Mastercard lleva DUKPT`() {
         val l = LecturasDePrueba.mastercardChipVenta(importe)
         assertTrue(armado.necesitaDukpt(l))
@@ -300,12 +311,25 @@ class ArmadoDelMensajeTest {
         assertTrue(t.contains(SERIE_9F1E)); assertFalse(t.contains("4142434445"))
     }
 
+    /** Las tres marcas. Lo único que cambia por marca, además de su 84 y su BIN: la Amex va sin DUKPT y con el contador que copia su reverso. */
     @Test fun `k6 el cuerpo final de la lectura que la admision acepta trae 84 y su marca`() {
-        val l = LecturasDePrueba.mastercardChipVenta(importe)
-        val admision = TablaDeAdmision.evaluar(l, Operacion.VENTA, importe, Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP)
-        assertEquals(Marca.MASTERCARD, (admision as Admision.Admitida).combinacion.marca)
-        assertTrue(tags(l).contains("8414A0000000041010"))
-        assertEquals("555555", venta(l).getAsJsonObject("presentCardData").get("bin").asString)
+        for ((marca, lectura, esperado) in listOf(
+            Triple(Marca.MASTERCARD, LecturasDePrueba.mastercardChipVenta(importe), "8414A0000000041010" to "555555"),
+            Triple(Marca.VISA, LecturasDePrueba.visaChipVenta(importe), "8414A0000000031010" to "411111"),
+            Triple(Marca.AMEX, LecturasDePrueba.amexChipVenta(importe), "8416A000000025010801" to "378282"),
+        )) {
+            val l = lectura.con(tags = mapOf(0x9F6E to "20700000")) // sólo existe sin contacto: aunque viniera, por chip no va
+            assertEquals(
+                Admision.Admitida(Combinacion(marca, Medio.PLASTICO, Entrada.CHIP, Operacion.VENTA)),
+                TablaDeAdmision.evaluar(l, Operacion.VENTA, importe, Perfiles.MEDIDOS + Perfiles.CHIP),
+            )
+            val b = venta(l)
+            assertEquals("$marca", listOf("chip", "pin"), listOf("entryMode", "authentication").map { b.get(it).asString })
+            assertTrue("$marca", tags(l).contains(esperado.first)); assertFalse("$marca", tags(l).contains("9F6E"))
+            assertEquals(esperado.second, b.getAsJsonObject("presentCardData").get("bin").asString)
+            assertEquals("$marca", marca != Marca.AMEX, b.has("dukptData"))
+            assertEquals("$marca", if (marca == Marca.AMEX) 1 else null, b.getAsJsonObject("plainData")?.get("realCounter")?.asInt)
+        }
     }
 
     // ── Bloque 3: meses sin intereses ──
@@ -329,9 +353,7 @@ class ArmadoDelMensajeTest {
 
     /** El reverso de una venta a meses es el mismo que el de esa venta de contado. En una Amex, con el contador que Blumon busca. */
     @Test fun `msi6 ni el reverso ni la cancelacion llevan promotion`() {
-        val amexPorChip = LecturasDePrueba.mastercardChipVenta(importe).con(
-            kernel = Marca.AMEX, tags = mapOf(0x57 to LecturasDePrueba.banda(LecturasDePrueba.PAN_AMEX), 0x84 to "A000000025010801"),
-        )
+        val amexPorChip = LecturasDePrueba.amexChipVenta(importe)
         for ((lectura, llaves) in listOf(chipCompleta to dukpt(), amexPorChip to null)) {
             val aTres = armado.venta(id, importe, lectura, llaves, 3)
             assertEquals(texto(armado.reverso(armado.venta(id, importe, lectura, llaves, meses = null))), texto(armado.reverso(aTres)))

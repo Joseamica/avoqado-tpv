@@ -144,7 +144,7 @@ class MotorConLectorPaxTest {
             val viendo = launch(Dispatchers.Unconfined) { lector.aviso.collect { avisos += it } }
             try {
                 val motor = crearMotorDeCobroParaPruebas(
-                    lector, red, libreta, blumon.url, "http://127.0.0.1:1/", reloj::ahora, { Instant.EPOCH }, fondo, abrirChipMastercard = chip,
+                    lector, red, libreta, blumon.url, "http://127.0.0.1:1/", reloj::ahora, { Instant.EPOCH }, fondo, abrirChip = chip,
                 )
                 motor.recuperar()
                 val s = SolicitudDeVenta(AttemptId.nuevo(), "venue-de-prueba", IMPORTE, Origen.LOCAL_SIN_SOLICITUD, reloj.ahora(), meses = meses)

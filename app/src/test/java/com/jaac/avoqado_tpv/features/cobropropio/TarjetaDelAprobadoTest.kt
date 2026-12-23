@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.cobropropio
 
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.Marca
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardBrand
 import com.jaac.avoqado_tpv.features.payment.domain.model.CardDetails
@@ -34,6 +35,14 @@ class TarjetaDelAprobadoTest {
             assertEquals(CardEntryMode.CONTACTLESS, tarjeta.entryMode)
             assertEquals(CardNature.UNKNOWN, tarjeta.cardNature)
             assertEquals(null, tarjeta.issuerCountryCode)
+        }
+    }
+
+    /** Bloque 2 · T20: una fila sin `entrada` es de antes del chip, así que sólo pudo ser sin contacto. */
+    @Test fun `chip da CHIP y sin entrada sigue CONTACTLESS`() {
+        assertEquals(CardEntryMode.CHIP, tarjetaDelAprobado(Marca.MASTERCARD, "500000", "0010", Entrada.CHIP).entryMode)
+        for (entrada in listOf(Entrada.SIN_CONTACTO, null)) {
+            assertEquals(CardEntryMode.CONTACTLESS, tarjetaDelAprobado(Marca.MASTERCARD, "500000", "0010", entrada).entryMode)
         }
     }
 }

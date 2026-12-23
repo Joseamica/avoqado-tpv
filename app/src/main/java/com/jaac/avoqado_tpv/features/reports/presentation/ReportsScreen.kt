@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Receipt
-import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -573,9 +572,6 @@ private fun ReportsSuccessContent(
     // Memoize expensive formatting operations
     val formattedSales = remember(displaySummary.totalSales) { displaySummary.formatTotalSales() }
     val formattedAvgOrder = remember(displaySummary.averageOrderValue) { displaySummary.formatAverageOrderValue() }
-    val formattedProductsPerOrder = remember(displaySummary.averageProductsPerOrder) {
-        displaySummary.averageProductsPerOrder.setScale(1, java.math.RoundingMode.HALF_UP).toPlainString()
-    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -654,7 +650,7 @@ private fun ReportsSuccessContent(
             }
         }
 
-        // Metric cards row 2
+        // Metric cards row 2. Sin «Productos»: `shifts-summary` no los manda (founder, 3-sep-2026, igual que el ticket).
         item(key = "metrics_row_2") {
             Row(
                 modifier = Modifier
@@ -662,16 +658,6 @@ private fun ReportsSuccessContent(
                     .padding(horizontal = sizes.paddingScreen),
                 horizontalArrangement = Arrangement.spacedBy(sizes.spacingSmall)
             ) {
-                MetricCard(
-                    value = displaySummary.totalProductsSold.toString(),
-                    label = "Productos",
-                    icon = Icons.Default.ShoppingCart,
-                    comparisonText = comparison?.productsChange?.let { formatComparisonText(it) },
-                    comparisonTrend = comparison?.getProductsComparison()?.trend?.toComparisonTrend()
-                        ?: ComparisonTrend.NEUTRAL,
-                    modifier = Modifier.weight(1f)
-                )
-
                 MetricCard(
                     value = formattedAvgOrder,
                     label = "Ticket Promedio",
@@ -681,26 +667,6 @@ private fun ReportsSuccessContent(
                         ?: ComparisonTrend.NEUTRAL,
                     modifier = Modifier.weight(1f)
                 )
-            }
-        }
-
-        // Metric cards row 3
-        item(key = "metrics_row_3") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = sizes.paddingScreen),
-                horizontalArrangement = Arrangement.spacedBy(sizes.spacingSmall)
-            ) {
-                MetricCard(
-                    value = formattedProductsPerOrder,
-                    label = "Productos/Orden",
-                    comparisonText = null,
-                    modifier = Modifier.weight(1f)
-                )
-
-                // Empty card to maintain grid alignment
-                Spacer(modifier = Modifier.weight(1f))
             }
         }
 

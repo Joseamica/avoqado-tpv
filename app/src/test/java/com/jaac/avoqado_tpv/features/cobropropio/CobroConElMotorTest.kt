@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Medio
@@ -18,11 +19,13 @@ import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDao
+import com.avoqado.cobropropio.motor.LimiteDelFolio
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.motorlab.LectorPax
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptDao
+import com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -104,6 +107,8 @@ class CobroConElMotorTest {
     private val pasadas = mutableListOf<Long>()
     /** `MotorDeCobro.trabajaEn(folio)`: el motor falso sigue siendo el dueño del folio (su venta o su reverso). */
     @Volatile private var vivo = true
+    /** `MotorDeCobro.limiteDelFolio(folio)`: sin chip, el de siempre (el toque + 60 s). */
+    @Volatile private var limite: () -> LimiteDelFolio = { LimiteDelFolio.DelToque }
 
     /** Cada `Libreta.buscar` que llegó a la base; con [bloqueo], cada una espera (prueba t). */
     private val lecturas = AtomicInteger()
@@ -130,6 +135,7 @@ class CobroConElMotorTest {
         every { lector.detener(solicitud.id) } just Runs
         every { motor.resolucionesTardias } returns tardias
         every { motor.trabajaEn(solicitud.id) } answers { vivo }
+        every { motor.limiteDelFolio(solicitud.id) } answers { limite() }
         coEvery { motor.cortar(solicitud) } returns ResultadoDelCorte.CORTADO
     }
 
@@ -164,10 +170,10 @@ class CobroConElMotorTest {
 
     private fun anotar() = escribir { it }
     private fun enviar(enviadoEn: Long = ahora()) = escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = enviadoEn) }
-    private fun aprobar(operacion: Long = 4_321_000L) = escribir {
+    private fun aprobar(operacion: Long = 4_321_000L, entrada: Entrada? = null) = escribir {
         it.copy(
             estado = EstadoDelIntento.APROBADO, operationNumber = operacion, autorizacion = "AUT123", marca = Marca.VISA,
-            bin = "400000", ultimos4 = "0010",
+            bin = "400000", ultimos4 = "0010", entrada = entrada,
         )
     }
     private fun rechazar() = escribir { it.copy(estado = EstadoDelIntento.RECHAZADO, codigo = "51", leyenda = "FONDOS INSUFICIENTES") }
@@ -176,8 +182,8 @@ class CobroConElMotorTest {
     private fun salioElReverso() = escribir { it.copy(reverso = EstadoDelReverso.COMPROMETIDO, reversoSalio = true) }
     private fun noSalio(motivo: MotivoNoSalio) = escribir { it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo) }
 
-    private fun aprobado(operacion: Long = 4_321_000L) =
-        EventoDeCobro.Aprobado(operacion, "AUT123", null, Marca.VISA, Medio.PLASTICO, "400000", "0010", null)
+    private fun aprobado(operacion: Long = 4_321_000L, entrada: Entrada? = null) =
+        EventoDeCobro.Aprobado(operacion, "AUT123", null, Marca.VISA, Medio.PLASTICO, "400000", "0010", null, entrada)
 
     private val rechazado = EventoDeCobro.Rechazado("51", "FONDOS INSUFICIENTES")
 
@@ -200,9 +206,10 @@ class CobroConElMotorTest {
     private fun TestScope.enMarcha(c: CobroConElMotor = cobro(), reloj: RelojDelCobro = RelojDelCobro(Toque(solicitud.id, ahora()))) =
         async { c.cobrar(solicitud, reloj) { pintados += it } }
 
-    private suspend fun salida(reloj: RelojDelCobro, flujoTerminado: Boolean) =
+    private suspend fun salida(reloj: RelojDelCobro, flujoTerminado: Boolean, cortar: (suspend () -> ResultadoDelCorte)? = null) =
         salidaPorLaFilaDelMotor(
-            libreta, reloj, flujoTerminado, tardias, alcance, { pasadas += ahora() }, ::ahora, trabajoVivo = { vivo }, cortar = null, io = prueba,
+            libreta, reloj, flujoTerminado, tardias, alcance, { pasadas += ahora() }, ::ahora, trabajoVivo = { vivo }, cortar = cortar,
+            limite = { motor.limiteDelFolio(solicitud.id) }, io = prueba,
         )
 
     /** Lo que el cobro deja corriendo en el alcance de la app (el flujo del motor), con su tiempo virtual. */
@@ -605,6 +612,23 @@ class CobroConElMotorTest {
         assertEquals(110_000L, cuando)
     }
 
+    /** Reloj falso, como `w2`: tras el corte ya nadie lee los avisos del motor. Se mira a los 70 s, a media espera del final. */
+    @Test fun `w6 con YA_SALIO la pantalla dice que autoriza mientras espera el final, a la hora de hoy`() = runTest(prueba) {
+        var aMediaEspera = emptyList<PasoDelMotor>()
+        assertEquals(
+            FinalDelMotor.NoSePudo(antesDelBanco = false) to 120_000L,
+            discoTrabado({ ResultadoDelCorte.YA_SALIO }, antesDe = 120_000) { aMediaEspera = pintados.toList() },
+        )
+        assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), aMediaEspera)
+        assertEquals("una sola vez", aMediaEspera, pintados)
+    }
+
+    /** Reloj falso, como `w3`: el veto no se pudo guardar y no se sabe si salió. */
+    @Test fun `w7 con SIN_CONFIRMAR la pantalla no dice que autoriza`() = runTest(prueba) {
+        discoTrabado({ ResultadoDelCorte.SIN_CONFIRMAR }, antesDe = 120_000)
+        assertEquals(listOf(PasoDelMotor.PideTarjeta), pintados)
+    }
+
     @Test fun `x una reentrada no mueve el reloj`() = runTest(prueba) {
         escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = 5_000) }
         val reloj = RelojDelCobro(Toque(solicitud.id, 0)).apply { tAutorizando = 6_000 }
@@ -669,6 +693,271 @@ class CobroConElMotorTest {
         assertEquals(FinalDelMotor.Cobrado(AprobadoDelMotor(tarjeta, "AUT123", folio, 4_321_000)), r.await())
         assertTrue(ahora() < 17_000)
         assertEquals(1, pasadas.size)
+    }
+
+    // ───────────── Bloque 2 · T20: el límite del folio, un solo corte y por qué no se cobró ─────────────
+
+    @Test fun `z1 cancelar pasa por detener y luego cortar`() = runTest(prueba) {
+        val cortado = CompletableDeferred<Unit>()
+        coEvery { motor.cortar(solicitud) } coAnswers {
+            noSalio(MotivoNoSalio.INTERRUMPIDO)
+            cortado.complete(Unit)
+            ResultadoDelCorte.CORTADO
+        }
+        guion { anotar(); emit(EventoDeCobro.PideTarjeta); cortado.await(); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.INTERRUMPIDO, null)) }
+        val c = cobro()
+        val r = enMarcha(c)
+        arranco.await()
+        runCurrent()
+        assertEquals(ResultadoDelCorte.CORTADO, c.cortar()) // «Cancelar» o la flecha
+        assertEquals(FinalDelMotor.NoSeCobro, r.await())
+        assertEquals(ResultadoDelCorte.CORTADO, c.cortarFolio(solicitud)) // una reentrada: ya sin venta en curso, con su folio
+        coVerifyOrder { lector.detener(solicitud.id); motor.cortar(solicitud); lector.detener(solicitud.id); motor.cortar(solicitud) }
+    }
+
+    /** Reloj falso: el NIP tarda; el final llega a los 75 s del toque. */
+    @Test fun `z2 con chip leyendo no corta a los 60 s`() = runTest(prueba) {
+        limite = { LimiteDelFolio.MientrasLeeElChip }
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(75_000)
+            noSalio(MotivoNoSalio.NIP_NO_TECLEADO); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.NIP_NO_TECLEADO, null))
+        }
+        assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.NIP_NO_TECLEADO), enMarcha().await())
+        assertEquals(75_000L, ahora())
+        coVerify(exactly = 0) { motor.cortar(solicitud) }
+    }
+
+    /** Reloj falso: la espera arranca con `DelToque` y el chip gana a los 59 s; sin volver a preguntar, a los 60 cortaría con el límite viejo. */
+    @Test fun `z2b el chip gana durante la espera y la pantalla no corta con el limite viejo`() = runTest(prueba) {
+        limite = { if (ahora() < 59_000) LimiteDelFolio.DelToque else LimiteDelFolio.MientrasLeeElChip }
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(70_000)
+            noSalio(MotivoNoSalio.TARJETA_RETIRADA); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.TARJETA_RETIRADA, null))
+        }
+        assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.TARJETA_RETIRADA), enMarcha().await())
+        assertEquals(70_000L, ahora())
+        coVerify(exactly = 0) { motor.cortar(solicitud) }
+    }
+
+    /** Reloj falso: el lector se cuelga a los 58 s y el motor publica su final hasta los 70 s. */
+    @Test fun `z2c con un Colgada aun sin publicar el limite es MientrasLeeElChip y la pantalla espera el final`() = runTest(prueba) {
+        limite = { if (ahora() < 58_000) LimiteDelFolio.DelToque else LimiteDelFolio.MientrasLeeElChip }
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(70_000)
+            noSalio(MotivoNoSalio.LECTOR_COLGADO); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.LECTOR_COLGADO, null))
+        }
+        val final = enMarcha().await()
+        assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.REINICIAR), final)
+        assertEquals("No se cobró: la terminal necesita reiniciarse", mensajeDelFinal(final))
+        assertEquals(70_000L, ahora())
+        coVerify(exactly = 0) { motor.cortar(solicitud) }
+    }
+
+    /**
+     * Reloj falso, como el motor de verdad: a los 74.5 s cierra la fila y suelta el folio (su límite vuelve a ser `DelToque`, ya vencido), y
+     * su aviso llega hasta los 75.4 s. La pregunta de los 75 s corta, y a una fila que ya era `NO_SALIO` el motor le contesta `CORTADO`.
+     */
+    @Test fun `z2d el folio que termina antes que su aviso dice su causa y no un corte`() = runTest(prueba) {
+        limite = { if (ahora() < 74_500) LimiteDelFolio.MientrasLeeElChip else LimiteDelFolio.DelToque }
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(74_500)
+            noSalio(MotivoNoSalio.NIP_NO_TECLEADO); delay(900); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.NIP_NO_TECLEADO, null))
+        }
+        assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.NIP_NO_TECLEADO), enMarcha().await())
+        assertEquals(75_000L, ahora())
+    }
+
+    /** Reloj falso: `Autorizando` llega en el mismo instante en que vence la espera de 1 s; un `receive` que su tope cancela lo perdería. */
+    @Test fun `z2e un aviso que llega justo al volver a preguntar el limite no se pierde`() = runTest(prueba) {
+        limite = { LimiteDelFolio.MientrasLeeElChip }
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(5_000)
+            enviar(); emit(EventoDeCobro.Autorizando); delay(1_500); aprobar(); emit(aprobado())
+        }
+        assertTrue(enMarcha().await() is FinalDelMotor.Cobrado)
+        assertEquals(listOf(PasoDelMotor.PideTarjeta, PasoDelMotor.Autorizando), pintados)
+    }
+
+    /** Reloj falso, como `z2b`, pero el chip gana a los 59.5 s: con una pregunta por segundo, sólo lo ve la de justo antes de cortar. */
+    @Test fun `z2f el chip que gana en el ultimo segundo tampoco se corta con el limite viejo`() = runTest(prueba) {
+        limite = { if (ahora() < 59_500) LimiteDelFolio.DelToque else LimiteDelFolio.MientrasLeeElChip }
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); delay(70_000)
+            noSalio(MotivoNoSalio.TARJETA_RETIRADA); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.TARJETA_RETIRADA, null))
+        }
+        assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.TARJETA_RETIRADA), enMarcha().await())
+        assertEquals(70_000L, ahora())
+        coVerify(exactly = 0) { motor.cortar(solicitud) }
+    }
+
+    /** El corte como lo hace el motor de verdad: sólo contesta `CORTADO` con la fila ya vetada, y ese veto no dice por qué. */
+    private fun elCorteVeta() {
+        coEvery { motor.cortar(solicitud) } coAnswers { noSalio(MotivoNoSalio.INTERRUMPIDO); ResultadoDelCorte.CORTADO }
+    }
+
+    /** Reloj falso: el chip gana a los 50 s y se lee a los 80 s; el motor nunca contesta y la pantalla corta a los 95. */
+    @Test fun `z3 con chip leido corta a Leida mas 15 s por cortarFolio`() = runTest(prueba) {
+        elCorteVeta()
+        limite = {
+            when {
+                ahora() < 50_000 -> LimiteDelFolio.DelToque
+                ahora() < 80_000 -> LimiteDelFolio.MientrasLeeElChip
+                else -> LimiteDelFolio.Hasta(95_000)
+            }
+        }
+        guion { anotar(); emit(EventoDeCobro.PideTarjeta); awaitCancellation() }
+        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
+        assertEquals(95_000L, ahora())
+        coVerifyOrder { lector.detener(solicitud.id); motor.cortar(solicitud) }
+        coVerify(exactly = 1) { motor.cortar(solicitud) }
+    }
+
+    /** Reloj falso: el chip gana a los 5 s y se lee a los 8; quien se durmiera hasta los 60 del toque no se enteraría de que vence a los 23. */
+    @Test fun `z3b el chip que se lee a media espera corta a su Leida mas 15 s y no a los 60 s del toque`() = runTest(prueba) {
+        elCorteVeta()
+        limite = {
+            when {
+                ahora() < 5_000 -> LimiteDelFolio.DelToque
+                ahora() < 8_000 -> LimiteDelFolio.MientrasLeeElChip
+                else -> LimiteDelFolio.Hasta(23_000)
+            }
+        }
+        guion { anotar(); emit(EventoDeCobro.PideTarjeta); awaitCancellation() }
+        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
+        assertEquals(23_000L, ahora())
+        coVerify(exactly = 1) { motor.cortar(solicitud) }
+    }
+
+    /** Una reentrada de la pantalla (la guarda o el `catch` del VM), con el límite y el corte de ese folio. */
+    private fun TestScope.reentrada(c: CobroConElMotor = cobro()) =
+        async { salida(RelojDelCobro(Toque(solicitud.id, 0)), flujoTerminado = false, cortar = { c.cortarFolio(solicitud) }) }
+
+    /** Reloj falso: el NIP sigue abierto y la fila sigue `ANOTADO` a los 61, 75 y 90 s; el lector se cuelga y a los 90 el motor lo guarda. */
+    @Test fun `z4 por la fila con MientrasLeeElChip no hay NoSePudo ni corte aunque Room siga ANOTADO despues de 60 s, y el final real se pinta`() =
+        runTest(prueba) {
+            limite = { LimiteDelFolio.MientrasLeeElChip }
+            anotar()
+            val r = reentrada()
+            for (t in listOf(61_000L, 75_000L, 90_000L)) {
+                advanceTimeBy(t - ahora())
+                runCurrent()
+                assertEquals(EstadoDelIntento.ANOTADO, filaDelMotor().estado)
+                assertFalse("terminó a los $t ms", r.isCompleted)
+            }
+            noSalio(MotivoNoSalio.LECTOR_COLGADO)
+            assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.REINICIAR), r.await())
+            assertTrue(ahora() <= 91_000)
+            coVerify(exactly = 0) { motor.cortar(solicitud) }
+        }
+
+    /** Reloj falso: el flujo del motor se cae y manda la fila; el chip se leyó a los 70 s, así que corta a los 85. */
+    @Test fun `z4b por la fila con Hasta corta a Leida mas 15 s por cortarFolio y no a los 60 s`() = runTest(prueba) {
+        elCorteVeta()
+        limite = { LimiteDelFolio.Hasta(85_000) }
+        guion { anotar(); emit(EventoDeCobro.PideTarjeta); throw IllegalStateException("prueba") }
+        assertEquals(FinalDelMotor.NoSeCobro, enMarcha().await())
+        assertEquals(85_000L, ahora())
+        coVerifyOrder { lector.detener(solicitud.id); motor.cortar(solicitud) }
+        coVerify(exactly = 1) { motor.cortar(solicitud) }
+    }
+
+    /** Reloj falso: lo de `z2d` por la fila. El folio termina a los 75.5 s, entre dos lecturas, y la de los 76 s ya trae el límite vencido. */
+    @Test fun `z4c por la fila el folio que termina entre dos lecturas dice su causa y no un corte`() = runTest(prueba) {
+        limite = { if (ahora() < 75_500) LimiteDelFolio.MientrasLeeElChip else LimiteDelFolio.DelToque }
+        anotar()
+        val r = reentrada()
+        launch { delay(75_500); noSalio(MotivoNoSalio.LECTOR_COLGADO) }
+        assertEquals(FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.REINICIAR), r.await())
+        assertEquals(76_000L, ahora())
+    }
+
+    /**
+     * Reloj falso, como `z2d` y `z4c`: el lector termina `CANCELADA_EN_LECTOR` medio segundo antes de la pregunta que ya trae vencido el
+     * límite del toque, y a esa fila el motor le contesta `CORTADO`. Con chip es la tecla roja, a los 74.5 s; sin él, a los 59.5.
+     */
+    private suspend fun TestScope.cortaUnaCancelada(conChip: Boolean, enVivo: Boolean): Pair<FinalDelMotor, Long> {
+        val termina = if (conChip) 74_500L else 59_500L
+        limite = { if (conChip && ahora() < termina) LimiteDelFolio.MientrasLeeElChip else LimiteDelFolio.DelToque }
+        val r = if (enVivo) {
+            guion {
+                anotar(); emit(EventoDeCobro.PideTarjeta); delay(termina); noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR)
+                delay(900); emit(EventoDeCobro.NoSalioAlBanco(MotivoNoSalio.CANCELADA_EN_LECTOR, null))
+            }
+            enMarcha()
+        } else {
+            anotar()
+            launch { delay(termina); noSalio(MotivoNoSalio.CANCELADA_EN_LECTOR) }
+            reentrada()
+        }
+        val final = r.await() to ahora()
+        coVerify(exactly = 1) { motor.cortar(solicitud) }
+        return final
+    }
+
+    @Test fun `z11a en vivo la tecla roja pasados los 60 s dice No se cobro y no un corte`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSeCobro to 75_000L, cortaUnaCancelada(conChip = true, enVivo = true))
+    }
+
+    @Test fun `z11b por la fila la tecla roja pasados los 60 s dice No se cobro y no un corte`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSeCobro to 75_000L, cortaUnaCancelada(conChip = true, enVivo = false))
+    }
+
+    @Test fun `z11c en vivo sin chip el corte sobre una lectura cancelada dice lo de hoy`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true) to 60_000L, cortaUnaCancelada(conChip = false, enVivo = true))
+    }
+
+    @Test fun `z11d por la fila sin chip el corte sobre una lectura cancelada dice lo de hoy`() = runTest(prueba) {
+        assertEquals(FinalDelMotor.NoSePudo(antesDelBanco = true) to 60_000L, cortaUnaCancelada(conChip = false, enVivo = false))
+    }
+
+    /** Los dos finales de una fila `NO_SALIO` con [motivo]: en vivo, con el aviso del motor, y por la fila, sin él. */
+    private suspend fun TestScope.finalesDe(motivo: MotivoNoSalio): List<FinalDelMotor> {
+        guion { anotar(); emit(EventoDeCobro.PideTarjeta); noSalio(motivo); emit(EventoDeCobro.NoSalioAlBanco(motivo, null)) }
+        return listOf(enMarcha().await(), salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true))
+    }
+
+    private fun porque(causa: CausaDelNoSeCobro) = List(2) { FinalDelMotor.NoSeCobroPor(causa) }
+
+    @Test fun `z5 NO_SALIO NIP_NO_TECLEADO es NoSeCobroPor NIP_NO_TECLEADO`() = runTest(prueba) {
+        assertEquals(porque(CausaDelNoSeCobro.NIP_NO_TECLEADO), finalesDe(MotivoNoSalio.NIP_NO_TECLEADO))
+    }
+
+    @Test fun `z5 NO_SALIO NIP_INCORRECTO es NoSeCobroPor NIP_INCORRECTO`() = runTest(prueba) {
+        assertEquals(porque(CausaDelNoSeCobro.NIP_INCORRECTO), finalesDe(MotivoNoSalio.NIP_INCORRECTO))
+    }
+
+    @Test fun `z5 NO_SALIO TARJETA_RETIRADA es NoSeCobroPor TARJETA_RETIRADA`() = runTest(prueba) {
+        assertEquals(porque(CausaDelNoSeCobro.TARJETA_RETIRADA), finalesDe(MotivoNoSalio.TARJETA_RETIRADA))
+    }
+
+    @Test fun `z5 NO_SALIO CHIP_NO_ADMITIDO es NoSeCobroPor ACERCA_LA_TARJETA`() = runTest(prueba) {
+        assertEquals(porque(CausaDelNoSeCobro.ACERCA_LA_TARJETA), finalesDe(MotivoNoSalio.CHIP_NO_ADMITIDO))
+    }
+
+    @Test fun `z5 NO_SALIO LECTOR_COLGADO es NoSeCobroPor REINICIAR`() = runTest(prueba) {
+        assertEquals(porque(CausaDelNoSeCobro.REINICIAR), finalesDe(MotivoNoSalio.LECTOR_COLGADO))
+    }
+
+    @Test fun `z6 NO_SALIO con un motivo de hoy sigue siendo NoSeCobro`() = runTest(prueba) {
+        val delChip = setOf(
+            MotivoNoSalio.NIP_NO_TECLEADO, MotivoNoSalio.NIP_INCORRECTO, MotivoNoSalio.TARJETA_RETIRADA, MotivoNoSalio.CHIP_NO_ADMITIDO,
+            MotivoNoSalio.LECTOR_COLGADO,
+        )
+        for (motivo in MotivoNoSalio.entries - delChip) assertEquals("$motivo", List(2) { FinalDelMotor.NoSeCobro }, finalesDe(motivo))
+    }
+
+    @Test fun `z7 el aprobado de chip trae CardEntryMode CHIP en vivo y por la fila`() = runTest(prueba) {
+        guion {
+            anotar(); emit(EventoDeCobro.PideTarjeta); enviar(); emit(EventoDeCobro.Autorizando)
+            aprobar(entrada = Entrada.CHIP); emit(aprobado(entrada = Entrada.CHIP))
+        }
+        val enVivo = enMarcha().await() as FinalDelMotor.Cobrado
+        assertEquals(CardEntryMode.CHIP, enVivo.datos.tarjeta.entryMode)
+        assertEquals(enVivo, salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true))
+    }
+
+    @Test fun `z8 NO_SALIO SIN_RED pinta No se cobro, el texto de hoy`() = runTest(prueba) {
+        assertEquals(List(2) { "No se cobró" }, finalesDe(MotivoNoSalio.SIN_RED).map(::mensajeDelFinal))
     }
 
     @Test fun `el folio del motor se distingue del UUID del SDK sin leer la base`() {

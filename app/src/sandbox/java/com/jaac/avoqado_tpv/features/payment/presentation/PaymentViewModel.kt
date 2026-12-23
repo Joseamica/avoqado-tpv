@@ -17,8 +17,10 @@ import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.Ocupacion
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
+import com.avoqado.motorlab.AvisoDelLector
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.cobropropio.AprobadoDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.CausaDelNoSeCobro
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
 import com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.FinalDelMotor
@@ -390,6 +392,10 @@ class PaymentViewModel @Inject constructor(
         val recuperacion = recuperacionDeAprobados?.get()
         if (delProceso == null || recuperacion == null) null else RegistradorDelMotor(delProceso.libreta(), recuperacion).registrarYa(folio)
     }
+    /** Bloque 2: la venta del motor quedó sólo por antena y la espera lo dice. El camino del SDK nunca lo pone. */
+    val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)
+    /** Bloque 2: lo que pide el lector del motor; mientras lee el chip, la espera cambia. Sin motor vale `Nada`. */
+    internal val avisoDelLector: StateFlow<AvisoDelLector> = motorDelProceso?.avisoDelLector ?: MutableStateFlow(AvisoDelLector.Nada)
 
     // hz:b0c28cec:D20: con su resultado a la vista («Aprobado», error, recibo) una sesión que muere no saca a la cajera al PIN
     // hasta que sale de él. Se avisa en cada escritura (no en un colector, que se salta los intermedios).
@@ -846,7 +852,8 @@ class PaymentViewModel @Inject constructor(
                     s is PaymentState.Error ||
                     s is PaymentState.PrintError
                 if (resolved) {
-                    paymentStateHolder.setChargeAttemptActive(false)
+                    // Al lector colgado sólo lo suelta «Reiniciar»: mientras se vea ese botón, un cobro del POS no puede quitar la pantalla.
+                    paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)
                     paymentStateHolder.setCharging(false)
                 } else if (s !is PaymentState.Success) {
                     // Working (entering amount, rating, tip, merchant, detecting card, processing…)
@@ -5881,7 +5888,9 @@ class PaymentViewModel @Inject constructor(
         // Ronda 1 (D): «Cancelar» o la flecha con el corte limpio (el motor contestó CORTADO y el final dice que nada llegó al banco)
         // van a donde van hoy, sin pantalla de error. Si la venta ya había salido al banco, el final real del motor.
         val corte = corteDeLaCajera?.takeIf { it.folio == folio }
-        if (corte != null && (final == FinalDelMotor.NoSeCobro || final == FinalDelMotor.NoSePudo(antesDelBanco = true)) &&
+        if (corte != null &&
+            (final == FinalDelMotor.NoSeCobro || final is FinalDelMotor.NoSeCobroPor ||
+                final == FinalDelMotor.NoSePudo(antesDelBanco = true)) &&
             withTimeoutOrNull(ESPERA_DEL_CORTE_MS) { corte.resultado.await() } == ResultadoDelCorte.CORTADO
         ) {
             authorizationUnresolved = false
@@ -5911,7 +5920,7 @@ class PaymentViewModel @Inject constructor(
                     autorizacion = datos.autorizacion,
                     referencia = datos.referencia,
                     saleData = null,
-                    entryMode = CardEntryMode.CONTACTLESS,
+                    entryMode = datos.tarjeta.entryMode,
                     operacion = datos.operacion,
                     aprobadoDelMotor = datos,
                 )
@@ -5920,9 +5929,16 @@ class PaymentViewModel @Inject constructor(
                 negativeOutcomeEvidence = "PROCESSOR_DECLINED"
                 pintarAutorizacionFallida(blumonDeclineMessage(authorization = null, description = final.leyenda, isRefund = false))
             }
-            FinalDelMotor.NoSeCobro -> {
+            FinalDelMotor.NoSeCobro, is FinalDelMotor.NoSeCobroPor -> {
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"
-                _state.value = PaymentState.Error(message = checkNotNull(mensajeDelFinal(final)), context = createPaymentContext())
+                // El lector colgado sólo lo suelta un proceso nuevo: reintentar aquí terminaría igual.
+                val reiniciar = (final as? FinalDelMotor.NoSeCobroPor)?.causa == CausaDelNoSeCobro.REINICIAR
+                _state.value = PaymentState.Error(
+                    message = checkNotNull(mensajeDelFinal(final)),
+                    context = createPaymentContext(),
+                    canRetry = !reiniciar,
+                    showRestartButton = reiniciar,
+                )
             }
             is FinalDelMotor.NoSePudo -> _state.value = PaymentState.Error(
                 message = checkNotNull(mensajeDelFinal(final)),
@@ -5970,7 +5986,8 @@ class PaymentViewModel @Inject constructor(
             agendarPasada = ::agendarPasadaDeAprobados,
             relojMonotonico = { monotonicClockMs() },
             trabajoVivo = { venta.motor.trabajaEn(venta.solicitud.id) },
-            cortar = { venta.motor.cortar(venta.solicitud) },
+            cortar = { venta.cobro.cortarFolio(venta.solicitud) },
+            limite = { venta.motor.limiteDelFolio(venta.solicitud.id) },
         )
     }
 

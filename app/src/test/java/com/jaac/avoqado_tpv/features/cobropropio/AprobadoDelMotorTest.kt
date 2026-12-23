@@ -14,6 +14,7 @@ import com.avoqado.cobropropio.libreta.EstadoDelRegistro
 import com.avoqado.cobropropio.libreta.EstadoDelReverso
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.motor.LimiteDelFolio
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
@@ -110,6 +111,7 @@ class AprobadoDelMotorTest {
                 aprobada = db.libretaDao().buscar(folio)
                 salidaPorLaFilaDelMotor(
                     libreta, RelojDelCobro(Toque(solicitud.id, 0)), true, MutableSharedFlow(), CoroutineScope(Dispatchers.IO), {}, { 0L }, { false }, null,
+                    { LimiteDelFolio.DelToque },
                 )
             }
             armado.metodoDePago()

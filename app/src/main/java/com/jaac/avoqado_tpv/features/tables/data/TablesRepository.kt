@@ -305,8 +305,18 @@ class TablesRepository @Inject constructor(
      *   llegue el ack.
      * - Rechazo de negocio (403 `TABLE_OWNED_BY_OTHER`, 404 mesa no existe, etc.)
      *   o throwable desconocido: se propaga tal cual, nunca se abre offline.
+     *
+     * [lugarDeBarra] (hz:9a3fa1e1:D4, N86 23-dic): ahí el SERVIDOR nunca reusa la cuenta viva, porque es de OTRO cliente. Si se perdía la
+     * respuesta, la cola abría otra y quedaban dos «Rosa», una vacía. Va siempre por la cola, como en el POS: con la misma llave, una sola.
      */
-    suspend fun openTable(venueId: String, tableId: String, covers: Int, nombre: String? = null): Result<TableOpenOutcome> {
+    suspend fun openTable(
+        venueId: String,
+        tableId: String,
+        covers: Int,
+        nombre: String? = null,
+        lugarDeBarra: Boolean = false,
+    ): Result<TableOpenOutcome> {
+        if (lugarDeBarra) return abrirLugarDeBarra(venueId, tableId, covers, nombre)
         val onlineResult = try {
             api.openTable(venueId, tableId, OpenTableRequest(covers, nombre)).toOpenedOrderResult()
         } catch (e: CancellationException) {
@@ -323,19 +333,62 @@ class TablesRepository @Inject constructor(
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
-                val localOrderId = UUID.randomUUID().toString()
-                val payload = JsonObject().apply {
-                    addProperty("tableId", tableId)
-                    addProperty("covers", covers)
-                    addProperty("localOrderId", localOrderId)
-                    if (nombre != null) addProperty("customerName", nombre)
-                }
-                syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
+                val localOrderId = encolarApertura(venueId, tableId, covers, nombre)
                 Timber.i("📤 [Tables] Sin conexión — OPEN_TABLE encolado (venue=%s, table=%s)", venueId, tableId)
                 Result.success(TableOpenOutcome(orderId = localOrderId, orderNumber = null, version = 1, isProvisional = true))
             }
 
             else -> Result.failure(onlineResult.exceptionOrNull() ?: IllegalStateException("openTable sin causa"))
+        }
+    }
+
+    /** Deja la apertura en la cola y devuelve el id local de la cuenta. */
+    private suspend fun encolarApertura(
+        venueId: String,
+        tableId: String,
+        covers: Int,
+        nombre: String?,
+        intentId: String = UUID.randomUUID().toString(),
+    ): String {
+        val localOrderId = UUID.randomUUID().toString()
+        val payload = JsonObject().apply {
+            addProperty("tableId", tableId)
+            addProperty("covers", covers)
+            addProperty("localOrderId", localOrderId)
+            if (nombre != null) addProperty("customerName", nombre)
+        }
+        syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload, id = intentId)
+        return localOrderId
+    }
+
+    /** Mismo patrón que [moveOrder]: se guarda, se manda y se espera su acuse con tope; sin acuse, la cuenta sigue con su id local. */
+    private suspend fun abrirLugarDeBarra(venueId: String, tableId: String, covers: Int, nombre: String?): Result<TableOpenOutcome> {
+        val intentId = UUID.randomUUID().toString()
+        val localOrderId = try {
+            encolarApertura(venueId, tableId, covers, nombre, intentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "❌ [Tables] No se pudo guardar la apertura (venue=%s, table=%s)", venueId, tableId)
+            return Result.failure(e)
+        }
+        val ack = acuseConTope(venueId, intentId)
+        val orderId = ack?.takeIf { it.isAcked }?.result?.stringOrNull("orderId")
+        return when {
+            ack?.isRejected == true -> {
+                syncOutbox.dismissRejected(venueId, intentId) // se lo dice la hoja: no queda nada que un gerente revise
+                Result.failure(BackendHttpException(400, ack.message?.takeIf { it.isNotBlank() } ?: "No se pudo abrir la cuenta", errorCode = ack.errorCode))
+            }
+            orderId != null -> Result.success(
+                TableOpenOutcome(
+                    orderId = orderId,
+                    orderNumber = ack.result?.stringOrNull("orderNumber"),
+                    version = ack.result?.intOrNull("version") ?: 1,
+                    isProvisional = false,
+                    isNewOrder = ack.result?.booleanOrNull("isNewOrder") ?: true,
+                ),
+            )
+            else -> Result.success(TableOpenOutcome(orderId = localOrderId, orderNumber = null, version = 1, isProvisional = true))
         }
     }
 

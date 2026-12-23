@@ -17,7 +17,9 @@ import androidx.compose.ui.semantics.getOrNull
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /*
@@ -54,7 +56,17 @@ internal fun laVentanaAhora(): List<SemanticsNode> {
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
 
-internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
+/**
+ * Cuadro por cuadro. Con el reloj de fábrica de Robolectric cada cuadro da el siguiente en el acto: una pantalla con su ruedita girando no
+ * termina nunca de esperar y la corrida se queda colgada.
+ */
+internal fun esperar(segundos: Long = 1) {
+    ShadowChoreographer.setPaused(true)
+    ShadowChoreographer.setFrameDelay(Duration.ofMillis(CUADRO_MS))
+    repeat((segundos * 1_000 / CUADRO_MS).toInt() + 1) { shadowOf(Looper.getMainLooper()).idleFor(CUADRO_MS, TimeUnit.MILLISECONDS) }
+}
+
+private const val CUADRO_MS = 16L
 
 private fun leer(raiz: View): List<SemanticsNode> {
     fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)

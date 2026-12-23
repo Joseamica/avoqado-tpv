@@ -153,7 +153,7 @@ internal fun DiningTable.nombre(): String =
 private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {
     val cuenta = openChecks.singleOrNull()
     val donde = listOfNotNull(
-        etiquetaDeMesa(number).takeIf { it != nombre() },
+        etiquetaDeMesa(number).takeIf { it != nombre() || (isTabSlot && isAvailable) }, // libre, el título es «Abrir cuenta»
         areaName?.trim()?.ifBlank { null },
         cuenta?.name?.trim()?.ifBlank { null }?.takeIf { !isTabSlot },
         "${openChecks.size} cuentas".takeIf { openChecks.size > 1 },

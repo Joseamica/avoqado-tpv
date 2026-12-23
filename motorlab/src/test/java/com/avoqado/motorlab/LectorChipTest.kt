@@ -44,6 +44,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -610,6 +611,26 @@ class LectorChipTest {
         assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
     }
 
+    /** El primer número es el de la tarjeta (medido: Visa y Amex, 3; Mastercard, 9); los siguientes los resta el puente de PAX por cada aviso. */
+    @Test fun `l3c el aviso dice que es el ultimo intento solo cuando a la tarjeta le queda uno`() {
+        for ((quedan, ultimos) in listOf(listOf(3, 2, 1) to listOf(false, false, true), listOf(9, 8, 7) to List(3) { false })) {
+            val lector = lector(buzonCorto)
+            val vistos = mutableListOf<AvisoDelLector>()
+            pax.lecturaDelChip = { o -> for (n in quedan) { o.pideNip(n); vistos += lector.aviso.value }; PIDE_BANCO }
+            assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+            lector.alDia()
+            assertEquals(ultimos.mapIndexed { i, ultimo -> AvisoDelLector.PideNip(a, i + 1, ultimo) }, vistos)
+        }
+    }
+
+    @Test fun `l3d una tarjeta que llega con un solo intento lo dice desde el primer aviso`() {
+        val lector = lector(buzonCorto)
+        var visto: AvisoDelLector? = null
+        pax.lecturaDelChip = { o -> o.pideNip(quedan = 1); visto = lector.aviso.value; PIDE_BANCO }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertEquals(AvisoDelLector.PideNip(a, 1, ultimo = true), visto)
+    }
+
     /** También si el kernel ignora la cancelación y dice que todo salió bien: la respuesta es pegajosa. */
     @Test fun `l4 el cuarto aviso cancela y sale Cortada NIP_INCORRECTO`() {
         for (fin in listOf(codigo(RetCode.EMV_USER_CANCEL), PIDE_BANCO)) {
@@ -708,7 +729,9 @@ class LectorChipTest {
             pax.pasosSinTags(),
         )
         assertEquals(
-            listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.MeteOtraVez(a), noRetires, AvisoDelLector.PideNip(a, 1), noRetires), vistos,
+            "ya leída, la ranura se ve vacía",
+            listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.MeteOtraVez(a), noRetires, AvisoDelLector.PideNip(a, 1), noRetires, AvisoDelLector.Nada),
+            vistos,
         )
         assertTrue(lector.sesionDeChip(a))
     }
@@ -1117,6 +1140,27 @@ class LectorChipTest {
         assertEquals(ARRANQUE + CHIP_ARMADO, pax.pasosConChip())
     }
 
+    /**
+     * N82: la app murió con el teclado del NIP abierto. Es de la PAX y se queda hasta un minuto, y la llamada que lo encuentra no regresa antes:
+     * no se sabe cuál del arranque es. Aquí tarda 40 ms con un tramo de 20, contados en el hilo de los plazos; y con ese hilo ocupado, a la
+     * venta no la corta ninguno. Así nada depende de qué tan rápida es la máquina.
+     */
+    @Test fun `l43e el teclado que dejo abierto el proceso anterior no cuelga el lector al alistar`() {
+        for (alConsultar in listOf(false, true)) otraVuelta { _ ->
+            val lector = lector(buzonCorto.copy(tramoDelKernelMs = 20), arranque = true)
+            val plazos = campo(lector, "vigias") as ScheduledExecutorService
+            fun tarda() { plazos.schedule({}, 40, TimeUnit.MILLISECONDS).get() }
+            pax.alIniciar = { if (!alConsultar) tarda() }
+            pax.ranura = { if (alConsultar) tarda(); false }
+            lector.alistar()
+            lector.alDia()
+            assertFalse("al consultar $alConsultar", lector.colgado())
+            plazos.execute { regresaTarde.await() }
+            pax.ranura = { true }
+            lector.laLeePorChip(a)
+        }
+    }
+
     // ───────────── A meses: sólo por chip, en todas las vueltas del folio (bloque 3) ─────────────
 
     @Test fun `msi9 a meses sondea solo la ranura y entrega la Leida de chip`() {
@@ -1375,6 +1419,7 @@ class LectorChipTest {
 
     /** Un colector directo ve cada valor en el mismo hilo que lo pone: entre que gana el chip y la `Leida` nunca hay `Nada`. */
     @Test fun `l37 desde que gana el chip el aviso es NoRetiresLaTarjeta, con el NIP pasa por PideNip y vuelve al regresar leerChip`() {
+        tarjetaAdentro()
         val lector = lector()
         val noRetires = AvisoDelLector.NoRetiresLaTarjeta(a)
         val vistos = lector.avisosDurante {
@@ -1383,7 +1428,7 @@ class LectorChipTest {
             lector.dejar(a, RespuestaDelBanco.SinRespuesta)
             lector.alDia()
         }
-        assertEquals(listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.PideNip(a, 1), noRetires, AvisoDelLector.Nada), vistos)
+        assertEquals(listOf(AvisoDelLector.Nada, noRetires, AvisoDelLector.PideNip(a, 1), noRetires, AvisoDelLector.RetiraLaTarjeta(a)), vistos)
     }
 
     @Test fun `l37b antena con el chip armado nunca publica PideNip ni NoRetiresLaTarjeta`() {
@@ -1643,7 +1688,10 @@ class LectorChipTest {
         }
     }
 
-    /** Inyecta la ranura (adentro, vacía, adentro) y espera una tercera consulta que no debe llegar: con la marca ya no se mira. */
+    /**
+     * Inyecta la ranura (adentro, vacía, adentro) y espera una tercera consulta que no debe llegar: con la marca ya no se mira. El aviso se
+     * quita al verla vacía, sin esperar al banco; al cerrar se pide la que volvió a entrar.
+     */
     @Test fun `l2 ranura vacia una vez tras LEIDA omite la segunda generacion con RETIRADA aunque vuelva a estar puesta`() {
         val consultas = AtomicInteger()
         val segunda = CountDownLatch(1)
@@ -1657,19 +1705,25 @@ class LectorChipTest {
         val lector = lector(vigilanteRapido)
         assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
         aguanta(segunda)
+        lector.enElBuzon()
+        assertEquals("el banco no ha contestado", AvisoDelLector.Nada, lector.aviso.value)
         assertFalse(tercera.await(200, TimeUnit.MILLISECONDS))
         assertEquals(2, consultas.get())
         lector.dejar(a, APROBADA)
         assertEquals("COMPLETA|RETIRADA", lector.textoDe(a))
+        hasta(lector.aviso, AvisoDelLector.RetiraLaTarjeta(a))
         pax.ranura = { false }
+        assertEquals(Triple(Causa.LEIDA, Cierre.ACREDITADO, "COMPLETA|RETIRADA"), lector.informes.value!!.run { Triple(causa, cierre, evidencia) })
         assertEquals(0, pax.cargadas.size + pax.completadas.size)
     }
 
-    /** Inyecta la consulta: lanza una vez y después vuelve a ver la tarjeta. */
+    /** Inyecta la consulta: lanza una vez y después vuelve a ver la tarjeta. No se sabe si la sacaron: el aviso se queda hasta el cierre. */
     @Test fun `l2b consulta que lanza tras LEIDA omite con SIN_ACREDITAR`() {
         val primera = AtomicBoolean(true)
         tarjetaAdentro { check(!primera.getAndSet(false)); true }
-        assertEquals("COMPLETA|SIN_ACREDITAR", lector().cierraCon(APROBADA))
+        val lector = lector()
+        val vistos = lector.avisosDurante { assertEquals("COMPLETA|SIN_ACREDITAR", lector.cierraCon(APROBADA)) }
+        assertEquals(listOf(AvisoDelLector.NoRetiresLaTarjeta(a), AvisoDelLector.RetiraLaTarjeta(a)), vistos.takeLast(2))
         assertEquals(0, pax.cargadas.size + pax.completadas.size)
     }
 
@@ -1935,7 +1989,7 @@ class LectorChipTest {
     }
 
     /** El aviso se mira dentro de cada llamada; la tarjeta sale, o no, dentro de la segunda generación. */
-    @Test fun `l22c NoRetiresLaTarjeta se queda mientras espera al banco y durante la segunda generacion y solo alCerrar lo cambia`() {
+    @Test fun `l22c con la tarjeta adentro NoRetiresLaTarjeta se queda mientras espera al banco y durante la segunda generacion y solo alCerrar lo cambia`() {
         for ((puesta, final) in listOf(true to AvisoDelLector.RetiraLaTarjeta(a), false to AvisoDelLector.Nada)) {
             tarjetaAdentro()
             val lector = lector()
@@ -2772,7 +2826,7 @@ class LectorChipTest {
         return leerYa()
     }
 
-    private fun IEmvTransProcessListener.pideNip() = onCardHolderPwd(false, 3, byteArrayOf(0))
+    private fun IEmvTransProcessListener.pideNip(quedan: Int = 3) = onCardHolderPwd(false, quedan, byteArrayOf(0))
 
     private fun codigo(n: Int) = Kernel(null, n, null, null)
 

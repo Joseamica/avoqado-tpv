@@ -62,7 +62,7 @@ class MuerteConChipTest {
         }
 
     private fun muere(op: String, cuando: Compuerta, registrados: Int, queda: (IntentoEntity) -> Unit) =
-        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChipMastercard = true).use { p1 ->
+        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChip = true).use { p1 ->
             val copia = p1.copiarEn(op, cuando)
             val s = ventaConCaja(p1, 0)
             val final = p1.esperar(p1.cobrar(s)).last()

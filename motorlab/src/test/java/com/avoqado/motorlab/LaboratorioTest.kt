@@ -252,7 +252,7 @@ class LaboratorioTest {
         assertEquals(RelojesDelLector(), relojesDelLaboratorio(carpeta.root))
         carpeta.newFile("vigia-corto")
         val relojes = relojesDelLaboratorio(carpeta.root)
-        assertEquals(RelojesDelLector(tramoDelKernelMs = 300), relojes)
+        assertEquals(RelojesDelLector(tramoDelKernelMs = 300, nipMs = 300), relojes)
         val holgados = RelojesDelLector(tramoDelKernelMs = 2_000)
         val nunca = CountDownLatch(1)
         fun cuelga() { nunca.await() }

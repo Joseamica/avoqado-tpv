@@ -3,6 +3,7 @@ package com.avoqado.cobropropio.motor
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.NoSalioAlBanco
+import com.avoqado.cobropropio.dominio.Lectura
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
@@ -38,12 +39,17 @@ class ChipCerradoTest {
         abiertas.forEach { if (it.isOpen) it.close() }
     }
 
-    @Test fun `ab1 con el motor por omision una Mastercard por chip con NIP verificado no sale al banco`() = runTest {
+    @Test fun `ab1 con el motor por omision ninguna de las tres marcas por chip con NIP verificado sale al banco`() {
+        for (tarjeta in listOf(LecturasDePrueba::mastercardChipVenta, LecturasDePrueba::visaChipVenta, LecturasDePrueba::amexChipVenta))
+            noSaleAlBanco(tarjeta)
+    }
+
+    private fun noSaleAlBanco(tarjeta: (Long) -> Lectura) = runTest {
         val m = MundoDelDueno(this, File(carpeta.root, "${UUID.randomUUID()}.db")).also { abiertas += it.db }
         m.motor.recuperar()
         try {
             // La ranura sigue abierta tras leer por chip: `Leida` llega SIN_ACREDITAR.
-            m.lector.lectura = { ResultadoDeLectura.Leida(LecturasDePrueba.mastercardChipVenta(it), CierreDelLector.SIN_ACREDITAR) }
+            m.lector.lectura = { ResultadoDeLectura.Leida(tarjeta(it), CierreDelLector.SIN_ACREDITAR) }
             val s = m.solicitud()
             val eventos = m.cobrar(s)
             assertTrue("$eventos", eventos.last() is NoSalioAlBanco)
@@ -55,7 +61,7 @@ class ChipCerradoTest {
         }
     }
 
-    /** La pareja de `ab1`: la MISMA lectura y el mismo importe; lo único que cambia es el parámetro. */
+    /** La pareja de `ab1` con la Mastercard: la MISMA lectura y el mismo importe; lo único que cambia es el parámetro. Visa y Amex: `a31`. */
     @Test fun `ab1b con chipAbierto la misma lectura sale una vez con entryMode chip y authentication pin`() = runTest {
         val m = MundoDelDueno(this, File(carpeta.root, "${UUID.randomUUID()}.db"), chipAbierto = true).also { abiertas += it.db }
         m.motor.recuperar()

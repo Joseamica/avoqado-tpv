@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.Size
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import kotlinx.coroutines.delay
 
@@ -79,10 +80,10 @@ fun AvoqadoTopBar(
 
     // Con la letra grande del aparato, título y subtítulo miden más de 48 dp: a la barra le faltaba la orilla de abajo.
     val alto = if (subtitle == null) {
-        48.dp
+        Size.TopBarHeight
     } else {
         // El dp de más: cada renglón se redondea para arriba.
-        with(LocalDensity.current) { maxOf(48.dp, renglon(resolvedTitleStyle) + renglon(MaterialTheme.typography.bodyMedium) + 1.dp) }
+        with(LocalDensity.current) { maxOf(Size.TopBarHeight, renglon(resolvedTitleStyle) + renglon(MaterialTheme.typography.bodyMedium) + 1.dp) }
     }
 
     // 🔒 Throttle navigation clicks to prevent double-click navigation bugs

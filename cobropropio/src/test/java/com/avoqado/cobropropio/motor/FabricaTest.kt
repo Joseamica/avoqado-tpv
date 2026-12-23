@@ -111,12 +111,12 @@ class FabricaTest {
         url: String = "https://api.ejemplo.invalid/",
         pinner: CertificatePinner? = null,
         libreta: Libreta? = null,
-        abrirChipMastercard: Boolean = false,
+        abrirChip: Boolean = false,
         formaDelSobre: ((AttemptId, String) -> Unit)? = null,
         perderLaRespuesta: (() -> Boolean)? = null,
     ) = crearMotorDeCobro(
         contexto, identidad.copy(ambiente = ambiente), lector, red, CredencialDelCliente("usuario-de-prueba", "clave-de-prueba"),
-        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta, abrirChipMastercard, formaDelSobre,
+        url, jwt, pinner, SecretKeySpec(ByteArray(32) { 5 }, "HmacSHA256"), libreta, abrirChip, formaDelSobre,
         perderLaRespuesta,
     )
 
@@ -131,19 +131,20 @@ class FabricaTest {
         assertTrue(m.cola.campo("servidor") is ReversoDelServidorHttp) // bloque S: el SERVIDOR sólo lo usa la cola
     }
 
-    /** Bloque 2: el chip se abre sólo con el parámetro, en las dos fábricas. */
+    /** Bloque 2: el chip se abre sólo con el parámetro, en las dos fábricas; con él, también en producción. */
     @Test fun `ab0 crearMotorDeCobro sin el parametro deja perfiles igual a MEDIDOS y con el parametro agrega el de chip`() {
         fun paraPruebas(abrir: Boolean?): MotorDeCobro {
             val libreta = Libreta.abrir(context)
             val fondo = CoroutineScope(Job())
             val url = "https://localhost:1/"
             return if (abrir == null) crearMotorDeCobroParaPruebas(lector, red, libreta, url, url, { 0L }, { Instant.EPOCH }, fondo)
-            else crearMotorDeCobroParaPruebas(lector, red, libreta, url, url, { 0L }, { Instant.EPOCH }, fondo, abrirChipMastercard = abrir)
+            else crearMotorDeCobroParaPruebas(lector, red, libreta, url, url, { 0L }, { Instant.EPOCH }, fondo, abrirChip = abrir)
         }
-        val conChip = Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP
+        val conChip = Perfiles.MEDIDOS + Perfiles.CHIP
         val casos = listOf<Pair<() -> MotorDeCobro, List<PerfilMedido>>>(
             { crear() } to Perfiles.MEDIDOS,
-            { crear(abrirChipMastercard = true) } to conChip,
+            { crear(abrirChip = true) } to conChip,
+            { crear(ambiente = Ambiente.PRODUCCION, abrirChip = true) } to conChip,
             { paraPruebas(null) } to Perfiles.MEDIDOS,
             { paraPruebas(true) } to conChip,
         )

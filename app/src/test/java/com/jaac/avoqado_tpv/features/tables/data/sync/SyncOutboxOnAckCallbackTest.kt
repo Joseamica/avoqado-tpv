@@ -44,6 +44,7 @@ class SyncOutboxOnAckCallbackTest {
     fun setUp() {
         clearMocks(dao, api, secureStorage)
         every { secureStorage.getSerialNumber() } returns "term-1"
+        every { secureStorage.getFirmaDeAutor() } returns null
         coEvery { dao.resolve(any(), any(), any(), any(), any()) } returns 1
         outbox = SyncOutbox(dao, api, secureStorage, shiftRepository = com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture())
     }

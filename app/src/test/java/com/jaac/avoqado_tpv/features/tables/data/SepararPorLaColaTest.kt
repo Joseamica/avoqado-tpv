@@ -58,7 +58,7 @@ import java.io.IOException
 class SepararPorLaColaTest {
 
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-PRUEBA" }
+    private val secureStorage = mockk<SecureStorage>().also { every { it.getSerialNumber() } returns "AVQD-PRUEBA"; every { it.getFirmaDeAutor() } returns null }
     private val api = mockk<TablesApiService>()
     private val enviados = mutableListOf<SyncIntentsRequest>()
     private val db: AvoqadoDatabase = Room.inMemoryDatabaseBuilder(context, AvoqadoDatabase::class.java)

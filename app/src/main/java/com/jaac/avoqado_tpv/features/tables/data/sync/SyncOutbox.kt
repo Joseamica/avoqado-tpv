@@ -126,7 +126,7 @@ class SyncOutbox @Inject constructor(
             venueId = venueId,
             seq = 0, // reemplazado dentro de insertWithSeq, dentro de la misma transacción
             type = type,
-            payloadJson = gson.toJson(payload),
+            payloadJson = gson.toJson(payload.deepCopy().apply { addProperty(FIRMA_LOCAL, secureStorage.getFirmaDeAutor()) }),
         )
         // hz:80ad6cb1:D2 (paso C, Codex c-r3 #1): quien va a cobrar espera a que termine esta escritura antes de revisar la cola.
         val seq = reloj.escribiendo(cuentasDe(payload)) {
@@ -641,17 +641,22 @@ class SyncOutbox @Inject constructor(
     /** `false` si no había un rechazo [id] que quitar. */
     suspend fun dismissRejected(venueId: String, id: String): Boolean = dao.dismiss(id, venueId) > 0
 
-    private fun SyncIntentEntity.toWire(): SyncIntentInput = SyncIntentInput(
-        id = id,
-        seq = seq,
-        type = type,
-        payload = gson.fromJson(payloadJson, JsonObject::class.java).apply {
+    private fun SyncIntentEntity.toWire(): SyncIntentInput {
+        val payload = gson.fromJson(payloadJson, JsonObject::class.java).apply {
             remove(DESCRIPCION_LOCAL)
             // hz:14c40593:D5: con esto la terminal calcula y enseña las dos cuentas mientras no sube; al SERVIDOR no le toca.
             if (type == SyncIntentTypes.SPLIT_ORDER) listOf("restoCents", "renglones", "tableId").forEach { remove(it) }
-        },
-        createdAtLocal = createdAt,
-    )
+        }
+        val firma = payload.remove(FIRMA_LOCAL)
+        return SyncIntentInput(
+            id = id,
+            seq = seq,
+            type = type,
+            payload = payload,
+            createdAtLocal = createdAt,
+            firmaDeAutor = firma?.takeIf { it.isJsonPrimitive }?.asString,
+        )
+    }
 
     private fun SyncIntentEntity.descripcion(): String? = try {
         gson.fromJson(payloadJson, JsonObject::class.java)?.get(DESCRIPCION_LOCAL)?.asString
@@ -665,6 +670,12 @@ class SyncOutbox @Inject constructor(
 
         /** hz:403fe421:D6: campo del payload que se queda en la terminal (no viaja, ver [toWire]); dice de qué mesa y productos era. */
         const val DESCRIPCION_LOCAL = "descripcionLocal"
+
+        /**
+         * hz:14c40593:D7: la firma de quien hizo la operación (`SecureStorage.getFirmaDeAutor`). Se guarda en el payload de la fila, sin
+         * migrar la base, y viaja aparte ([toWire]): lo que sube con la sesión de otra persona sigue siendo de quien lo hizo.
+         */
+        const val FIRMA_LOCAL = "firmaDeAutorLocal"
 
         /**
          * NO vive en [SyncIntentEntity] porque `RETRY` nunca se persiste — no es

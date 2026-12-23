@@ -56,7 +56,10 @@ data class AuthResponse(
     val isMasterLogin: Boolean = false,
 
     // Custom role display name configured in dashboard (e.g., "Bartender" instead of "Mesero")
-    val roleDisplayName: String? = null
+    val roleDisplayName: String? = null,
+
+    /** hz:14c40593:D7: ver `SecureStorage.getFirmaDeAutor`. */
+    val firmaDeAutor: String? = null
 )
 
 /**

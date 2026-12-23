@@ -33,6 +33,7 @@
   - **Las pruebas contra el sandbox truenan si no encuentran su archivo (hz:4583764e:D3)**: con la ruta mal escrita salían «omitidas», igual que cuando no toca correrlas; ahora lo dicen, sin decir la ruta. Y otra prueba cuida que una terminal que se actualiza con un reverso a medias lo recupere igual que si no se hubiera actualizado. Nada cambia en lo que se cobra.
 
 ### **Changed**
+- **Cobrar: la lista del carrito dice «En el local» en lugar de «En tienda» (hz:7192648a:D3)**: la misma palabra que el POS, y le queda a una estética, un consultorio o un restaurante. Sólo cambia el texto.
 - **Entrar con PIN: ya no se hace fila (hz:d4e88578:D1)**: al aceptar el PIN, la terminal pedía cinco cosas una tras otra (ajustes, datos del ticket, permisos, funciones y configuración) antes de enseñar Inicio: ~20 s de «Autenticando...» con 3 s por respuesta. Ahora las pide a la vez y entra cuando contesta la última (~8 s). Si una falla se entra igual y las otras cuatro sí se guardan, como antes; con el PIN equivocado no se pide ninguna. La fila general de red deja 10 peticiones a la vez (eran 5), para que el latido y la renovación de la sesión no esperen a la entrada. En pantalla no cambia nada más que la espera.
 
 ### **Fixed**

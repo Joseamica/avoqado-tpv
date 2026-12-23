@@ -35,6 +35,19 @@ class TableCheckoutAvisosDelPieTest {
         pendienteSinSubir = motivo,
     )
 
+    /** hz:9a3fa1e1:D4 (N86, 23-dic): con 5200 escritos en una cuenta de $1,290, el botón cobraba $1,290 y nada decía por qué. */
+    @Test
+    fun D4_un_monto_mayor_a_lo_que_se_debe_dice_cuanto_falta() {
+        fun aviso(monto: String, debe: BigDecimal = falta) =
+            avisoDelMonto(TableCheckoutState(isLoading = false, check = cuentaLeida, remaining = debe, customAmountInput = monto))
+
+        assertThat(aviso("5200")).isEqualTo("Sólo faltan $78.00 por cobrar")
+        assertThat(aviso("78")).isNull()
+        assertThat(aviso("")).isNull()
+        assertThat(aviso("12.505")).isEqualTo(ESCRIBE_PESOS)
+        assertThat(aviso("10", debe = BigDecimal.ZERO)).isNull() // todavía no se sabe cuánto se debe
+    }
+
     @Test
     fun D17_con_un_cobro_con_tarjeta_subiendose_el_aviso_sale_una_sola_vez_y_con_reintentar() {
         val state = conAlgoSinSubir(TARJETA_SUBIENDOSE)

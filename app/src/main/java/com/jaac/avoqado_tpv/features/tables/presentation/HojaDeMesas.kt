@@ -57,6 +57,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -202,13 +204,16 @@ internal fun Motivos(
             }
         }
         if (elegido == OTRO_MOTIVO) {
+            // Lo único que sigue es escribirlo: se abre ya con el teclado.
+            val foco = remember { FocusRequester() }
+            LaunchedEffect(Unit) { foco.requestFocus() }
             OutlinedTextField(
                 value = otro,
                 onValueChange = onOtro,
                 label = { Text("¿Cuál?") },
                 singleLine = true,
                 enabled = enabled,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(foco),
             )
         }
     }

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,14 +61,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -602,17 +611,14 @@ private fun TableCheckoutScreenContent(
                                     if (abrirTeclado) foco.requestFocus()
                                     abrirTeclado = false
                                 }
-                                OutlinedTextField(
-                                    value = state.customAmountInput,
-                                    onValueChange = onCustomAmountChanged,
-                                    label = { Text("Monto a cobrar") },
-                                    prefix = { Text("$") },
-                                    singleLine = true,
+                                CampoDeDinero(
+                                    titulo = "Monto a cobrar",
+                                    valor = state.customAmountInput,
+                                    onCambio = onCustomAmountChanged,
                                     // hz:80ad6cb1:D2: más de dos decimales no se cobra; se dice aquí, no en silencio.
-                                    isError = !montoConCentavos(state.customAmountInput),
-                                    supportingText = if (montoConCentavos(state.customAmountInput)) null else { { Text(ESCRIBE_PESOS) } },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.fillMaxWidth().focusRequester(foco),
+                                    malEscrito = !montoConCentavos(state.customAmountInput),
+                                    debajo = avisoDelMonto(state),
+                                    modifier = Modifier.focusRequester(foco),
                                 )
                             }
 
@@ -660,27 +666,65 @@ private fun TableCheckoutScreenContent(
 
                     // hz:f0b1dac7:D1: el cierre en $0.00 no lleva propina (con ella sería un cobro): no se ofrece.
                     if (!state.cierraEnCero) item(key = "tip") {
-                        OutlinedTextField(
-                            value = state.tipInput,
-                            onValueChange = onTipChanged,
-                            label = { Text("Propina (opcional)") },
-                            prefix = { Text("$") },
-                            singleLine = true,
-                            isError = state.propinaMalEscrita,
-                            supportingText = when {
-                                state.propinaMalEscrita -> { { Text(ESCRIBE_PESOS) } }
+                        CampoDeDinero(
+                            titulo = "Propina (opcional)",
+                            valor = state.tipInput,
+                            onCambio = onTipChanged,
+                            malEscrito = state.propinaMalEscrita,
+                            debajo = when {
+                                state.propinaMalEscrita -> ESCRIBE_PESOS
                                 state.tipAmount.signum() > 0 && chargeableAmount.signum() > 0 ->
-                                    { { Text("Se cobran ${pesos(conLaPropina(state, chargeableAmount))} con la propina") } }
+                                    "Se cobran ${pesos(conLaPropina(state, chargeableAmount))} con la propina"
                                 else -> null
                             },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * «Monto a cobrar» y «Propina»: mientras se escribe, el campo se ve completo, también lo que dice debajo. Con el teclado abierto, «Se cobran
+ * $220.00 con la propina» quedaba medio tapado por los botones de cobro (hz:9a3fa1e1:D4).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CampoDeDinero(
+    titulo: String,
+    valor: String,
+    onCambio: (String) -> Unit,
+    malEscrito: Boolean,
+    debajo: String?,
+    modifier: Modifier = Modifier,
+) {
+    val completo = remember { BringIntoViewRequester() }
+    var escribiendo by remember { mutableStateOf(false) }
+    val teclado = WindowInsets.ime
+    val densidad = LocalDensity.current
+    LaunchedEffect(escribiendo, debajo) {
+        // Cada vez que el teclado cambia de alto, y un cuadro después: antes de eso la pantalla todavía no se acomoda.
+        if (escribiendo) snapshotFlow { teclado.getBottom(densidad) }.collectLatest { withFrameNanos { }; completo.bringIntoView() }
+    }
+    OutlinedTextField(
+        value = valor,
+        onValueChange = onCambio,
+        label = { Text(titulo) },
+        prefix = { Text("$") },
+        singleLine = true,
+        isError = malEscrito,
+        supportingText = debajo?.let { { Text(it) } },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier.fillMaxWidth().bringIntoViewRequester(completo).onFocusChanged { escribiendo = it.isFocused },
+    )
+}
+
+/** Debajo de «Monto a cobrar». Un monto mayor a lo que se debe se topaba en silencio: el campo decía $5,200 y el botón $1,290. */
+internal fun avisoDelMonto(state: TableCheckoutState): String? {
+    if (!montoConCentavos(state.customAmountInput)) return ESCRIBE_PESOS
+    val escrito = state.customAmountInput.trim().toBigDecimalOrNull() ?: return null
+    return "Sólo faltan ${pesos(state.remaining)} por cobrar".takeIf { state.remaining.signum() > 0 && escrito > state.remaining }
 }
 
 /** hz:80ad6cb1:D2: lo que se va a quitar de la cuenta, por su id, esperando el «Quitar» de la confirmación. */

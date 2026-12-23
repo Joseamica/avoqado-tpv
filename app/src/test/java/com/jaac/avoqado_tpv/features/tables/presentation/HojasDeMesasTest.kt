@@ -27,7 +27,7 @@ class HojasDeMesasTest {
 
     @Test
     fun D4_el_mesero_sale_con_su_nombre_y_la_inicial_de_su_apellido() {
-        assertThat(listOf("María González", " José  Luis Ruiz ", "Ana").map(::nombreCorto)).containsExactly("María G.", "José L.", "Ana").inOrder()
+        assertThat(listOf("María González", " José  Luis Ruiz ", "Ana").map(::nombreCorto)).containsExactly("María\u00A0G.", "José\u00A0L.", "Ana").inOrder()
     }
 
     @Test
@@ -57,8 +57,8 @@ class HojasDeMesasTest {
     @Test
     fun D4_el_nombre_de_la_cuenta_solo_sale_si_hace_falta_para_distinguirla() {
         val una = cuenta("000193", mesero = "María González")
-        assertThat(CuentaParaJuntar(mesa("M2", null, una), una).detalle).isEqualTo("2 productos · María G.")
-        assertThat(CuentaParaJuntar(mesa("M6", null, una, cuenta("000194")), una).detalle).isEqualTo("Cuenta 000193 · 2 productos · María G.")
+        assertThat(CuentaParaJuntar(mesa("M2", null, una), una).detalle).isEqualTo("2 productos · María\u00A0G.")
+        assertThat(CuentaParaJuntar(mesa("M6", null, una, cuenta("000194")), una).detalle).isEqualTo("Cuenta 000193 · 2 productos · María\u00A0G.")
         val conNombre = cuenta("000195", productos = 1, nombre = "Cumpleaños de Ana")
         assertThat(CuentaParaJuntar(mesa("M2", null, conNombre), conNombre).detalle).isEqualTo("Cumpleaños de Ana · 1 producto")
     }

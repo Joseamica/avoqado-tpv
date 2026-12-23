@@ -341,7 +341,7 @@ class TableOrderScreenStateTest {
             customerName = "Cumpleaños de Ana", covers = 4,
             servedBy = com.jaac.avoqado_tpv.features.tables.domain.model.OrderStaffSummary(id = "s", firstName = "María", lastName = "López"),
         )
-        assertThat(subtituloDeLaCuenta(completa, isProvisional = false)).isEqualTo("Cumpleaños de Ana · 4 personas · Atiende María L.")
+        assertThat(subtituloDeLaCuenta(completa, isProvisional = false)).isEqualTo("Cumpleaños de Ana · 4 personas · Atiende María\u00A0L.")
         assertThat(subtituloDeLaCuenta(orderWithItems().copy(covers = 1), isProvisional = false)).isEqualTo("1 persona")
         assertThat(subtituloDeLaCuenta(null, isProvisional = false)).isNull()
         assertThat(subtituloDeLaCuenta(null, isProvisional = true)).isEqualTo("Abierta sin internet")

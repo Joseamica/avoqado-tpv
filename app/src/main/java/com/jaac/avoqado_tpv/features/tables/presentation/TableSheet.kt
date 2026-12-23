@@ -334,10 +334,13 @@ private fun RenglonDeCuenta(cuenta: OpenCheckSummary, espera: EsperaDeMesa?, onC
     }
 }
 
-/** «María González» → «María G.», igual en toda Mesas: junto a las personas y el tiempo, el nombre completo salía cortado («María Gonz…»). */
+/**
+ * «María González» → «María G.», igual en toda Mesas: junto a las personas y el tiempo, el nombre completo salía cortado («María Gonz…»).
+ * Con un espacio que no se parte: la «G.» se quedaba sola en el renglón de abajo.
+ */
 internal fun nombreCorto(nombre: String): String {
     val partes = nombre.trim().split(Regex("\\s+"))
-    return partes.first() + partes.getOrNull(1)?.let { " ${it.first()}." }.orEmpty()
+    return partes.first() + partes.getOrNull(1)?.let { "\u00A0${it.first()}." }.orEmpty()
 }
 
 /** «María G. · 4 personas · 2 h 41» en un renglón: si no cabe, lo único que se corta es el nombre. */

@@ -2211,6 +2211,43 @@ class VigiaDeFoliosTest {
         }
     }
 
+    /** Sale el papel y la red se cae justo entonces: [perdida] es lo que le pasa a la confirmación. */
+    private fun saleUnaVezAunqueSePierdaLaConfirmacion(perdida: Result<Boolean>) = runTest {
+        conPapel(Result.success(Unit))
+        var contesta = perdida
+        val listasAntesDeConfirmar = mutableListOf<Int>()
+        coEvery { folios.confirmarImpresion("v1", "s") } answers { listasAntesDeConfirmar += cabeceras.size; contesta }
+        conVigia { vigia ->
+            vigia.pregunta(-60_000)
+            vigia.pregunta(0)
+            intentosDePapel(1)
+            vigia.pregunta(30_000, sinRed)
+            assertThat(listasAntesDeConfirmar).hasSize(2)
+
+            // El SERVIDOR no se enteró: a los 90 s se vence el reclamo y la vuelve a pedir. Aquí ya salió.
+            assertThat(vigia.pregunta(90_000)).isEmpty()
+            coVerify(exactly = 2) { folios.reclamarImpresion("v1", "s") }
+            intentosDePapel(1)
+
+            // Con respuesta: se confirma antes de leer la lista, y ya no se insiste.
+            contesta = Result.success(true)
+            val listas = cabeceras.size
+            val confirmaciones = listasAntesDeConfirmar.size
+            vigia.pregunta(120_000, lista(120_000, sacados = listOf("s")))
+            assertThat(listasAntesDeConfirmar.drop(confirmaciones)).containsExactly(listas)
+            vigia.pregunta(150_000, lista(150_000, sacados = listOf("s")))
+            assertThat(listasAntesDeConfirmar).hasSize(confirmaciones + 1)
+            intentosDePapel(1)
+        }
+    }
+
+    @Test
+    fun siSeCaeLaRedAlConfirmarSaleUnSoloPapel() = saleUnaVezAunqueSePierdaLaConfirmacion(Result.failure(IOException("sin red")))
+
+    @Test
+    fun siElServidorTruenaAlConfirmarSaleUnSoloPapel() =
+        saleUnaVezAunqueSePierdaLaConfirmacion(Result.failure(BackendHttpException(statusCode = 503, message = "HTTP 503")))
+
     @Test
     fun siLoApartaOtraQueTampocoPuedeSeEscondeYRegresaSinVolverAContar() = runTest {
         conVigia { vigia ->

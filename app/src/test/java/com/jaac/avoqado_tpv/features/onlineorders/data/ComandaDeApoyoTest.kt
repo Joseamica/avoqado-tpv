@@ -16,9 +16,12 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -28,6 +31,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * La comanda de apoyo de un folio ya cobrado (P4, decisión 18 del diseño): reclama, imprime y confirma sólo si el papel salió.
@@ -174,9 +178,10 @@ class ComandaDeApoyoTest {
         coEvery { folios.reclamarImpresion("v1", "ord-1") } returns Result.success(ReclamoDeComanda(false))
         assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.OTRA_CAJA)
 
+        // Otra terminal: en ésta su papel ya salió, y no se intenta de nuevo (hz:a5bfc2b4:D1).
         coEvery { folios.reclamarImpresion("v1", "ord-1") } returns Result.success(ReclamoDeComanda(true))
         imprime(Result.failure(Exception("Error al imprimir comanda (código: 2)")))
-        assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.NO_SALIO)
+        assertThat(ComandaDeApoyo(folios, impresora).intentar("v1", folio)).isEqualTo(ResultadoDeComanda.NO_SALIO)
 
         every { impresora.isPrinterAvailable() } returns false
         assertThat(comanda.puedeImprimir()).isFalse()
@@ -202,6 +207,139 @@ class ComandaDeApoyoTest {
         }
         verify(exactly = 0) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { folios.confirmarImpresion(any(), any()) }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // hz:a5bfc2b4:D1: lo que ya salió aquí no se vuelve a imprimir solo: se confirma.
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private val sinRed = Result.failure<Boolean>(IOException("sin red"))
+    private fun http(codigo: Int) = Result.failure<Boolean>(BackendHttpException(statusCode = codigo, message = "HTTP $codigo"))
+    private fun papeles(cuantos: Int) =
+        verify(exactly = cuantos) { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+
+    /** La confirmación de cada pedido contesta [respuesta]; lo que se confirmó queda aquí, en orden. */
+    private val confirmados = mutableListOf<String>()
+    private fun confirma(respuesta: () -> Result<Boolean>) {
+        coEvery { folios.reclamarImpresion(any(), any()) } returns Result.success(ReclamoDeComanda(true))
+        coEvery { folios.confirmarImpresion(any(), any()) } answers { confirmados += "${firstArg<String>()}/${secondArg<String>()}"; respuesta() }
+    }
+
+    @Test
+    fun `si la confirmacion se queda sin respuesta la siguiente vuelta la manda otra vez y ya no insiste`() = runTest {
+        for (perdida in listOf(sinRed, http(500), http(503))) {
+            val caja = ComandaDeApoyo(folios, impresora)
+            confirmados.clear()
+            confirma { perdida }
+            assertThat(caja.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.IMPRESA)
+            caja.confirmarPendientes("v1")
+            assertWithMessage("$perdida").that(confirmados).hasSize(2)
+
+            confirma { Result.success(true) }
+            caja.confirmarPendientes("v1")
+            caja.confirmarPendientes("v1")
+            assertWithMessage("$perdida: contestada, ya no se insiste").that(confirmados).hasSize(3)
+        }
+        papeles(3) // uno por caja
+    }
+
+    @Test
+    fun `lo que ya salio aqui y el servidor vuelve a pedir se reclama y se confirma sin otro papel`() = runTest {
+        confirma { sinRed }
+        comanda.intentar("v1", folio)
+        confirma { Result.success(true) }
+
+        assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.IMPRESA)
+        papeles(1)
+        coVerify(exactly = 2) { folios.reclamarImpresion("v1", "ord-1") }
+        assertThat(confirmados).containsExactly("v1/ord-1", "v1/ord-1")
+
+        // Si esa confirmación también se pierde, sigue pendiente; y si el SERVIDOR la pide después de haber contestado, tampoco sale otra.
+        confirma { sinRed }
+        assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.IMPRESA)
+        comanda.confirmarPendientes("v1")
+        assertThat(confirmados).hasSize(4)
+        papeles(1)
+    }
+
+    @Test
+    fun `mientras la confirmacion no contesta tampoco sale otra`() = runTest {
+        val caja = ComandaDeApoyo(folios, impresora, EmptyCoroutineContext) { 0L }
+        val colgada = CompletableDeferred<Result<Boolean>>()
+        coEvery { folios.confirmarImpresion("v1", "ord-1") } coAnswers { colgada.await() }
+        val veces = List(2) { async { caja.intentar("v1", folio) }.also { runCurrent() } }
+        try {
+            papeles(1)
+        } finally {
+            colgada.complete(Result.success(true)) // `intentar` no se cancela: sin respuesta, una falla de aquí se quedaría esperando
+        }
+        assertThat(veces.awaitAll()).containsExactly(ResultadoDeComanda.IMPRESA, ResultadoDeComanda.IMPRESA)
+        papeles(1)
+    }
+
+    @Test
+    fun `si el servidor contesta que no, tambien es respuesta y no se insiste`() = runTest {
+        for (contesta in listOf(Result.success(false), http(400), http(403), http(404), Result.failure(PedidoYaCambio("COMPLETED", null, "ya cambió")))) {
+            val caja = ComandaDeApoyo(folios, impresora)
+            confirmados.clear()
+            confirma { contesta }
+            caja.intentar("v1", folio)
+            caja.confirmarPendientes("v1")
+            assertWithMessage("$contesta").that(confirmados).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `el papel que no salio no se confirma despues y se vuelve a intentar`() = runTest {
+        confirma { Result.success(true) }
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.failure(Exception("sin papel"))
+        assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.NO_SALIO)
+        comanda.confirmarPendientes("v1")
+        assertThat(confirmados).isEmpty()
+
+        imprime(Result.success(Unit))
+        assertThat(comanda.intentar("v1", folio)).isEqualTo(ResultadoDeComanda.IMPRESA)
+        papeles(2)
+    }
+
+    @Test
+    fun `con el servidor colgado y varias pendientes se espera una sola por vuelta`() = runTest {
+        confirma { sinRed }
+        for (id in listOf("a", "b", "c")) comanda.intentar("v1", folio.copy(orderId = id))
+        confirmados.clear()
+
+        comanda.confirmarPendientes("v1")
+        assertThat(confirmados).containsExactly("v1/a")
+
+        confirma { Result.success(true) }
+        comanda.confirmarPendientes("v1")
+        assertThat(confirmados).containsExactly("v1/a", "v1/a", "v1/b", "v1/c").inOrder()
+    }
+
+    @Test
+    fun `solo se confirman las del negocio de la sesion y las del otro esperan a que regrese`() = runTest {
+        confirma { sinRed }
+        comanda.intentar("v1", folio)
+        comanda.intentar("v2", folio.copy(orderId = "ord-2"))
+        confirmados.clear()
+        confirma { Result.success(true) }
+
+        comanda.confirmarPendientes("v2")
+        assertThat(confirmados).containsExactly("v2/ord-2")
+        comanda.confirmarPendientes("v1")
+        assertThat(confirmados).containsExactly("v2/ord-2", "v1/ord-1").inOrder()
+    }
+
+    @Test
+    fun `recuerda los ultimos 200 papeles`() = runTest {
+        confirma { Result.success(true) }
+        for (n in 1..201) comanda.intentar("v1", folio.copy(orderId = "p$n"))
+        papeles(201)
+
+        comanda.intentar("v1", folio.copy(orderId = "p2")) // el más viejo de los 200
+        papeles(201)
+        comanda.intentar("v1", folio.copy(orderId = "p1")) // ya no se acuerda: sale otra
+        papeles(202)
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

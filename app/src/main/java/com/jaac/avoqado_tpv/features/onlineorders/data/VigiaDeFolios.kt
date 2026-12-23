@@ -472,6 +472,8 @@ class VigiaDeFolios internal constructor(
             olvidarListas()
             negocioActual = venueId
         }
+        // Antes de leer la lista: si el SERVIDOR ya sabe que salieron, no las vuelve a pedir (hz:a5bfc2b4:D1).
+        comanda.confirmarPendientes(venueId)
         // Ruling 45 · 68: «esta caja suena y enseña los pagados en línea» sólo con la app al frente y el aviso a la vista de la cajera
         // (se mira en cada vuelta, con la pantalla que tiene enfrente). Ruling 67: sin turno o sin entrada no cobra aquí, pero sigue
         // sonando, anunciándose y diciendo por dónde se entra.

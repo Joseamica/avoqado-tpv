@@ -69,6 +69,14 @@ class ComandaDeApoyo internal constructor(
     constructor(folios: FoliosRepository, impresora: PrinterManager) :
         this(folios, impresora, Dispatchers.IO, SystemClock::elapsedRealtime)
 
+    /**
+     * (negocio, pedido) cuyo papel ya salió aquí → si el SERVIDOR contestó su confirmación. En memoria y con tope: reiniciar la app lo
+     * olvida, y entonces sale otra con «POSIBLE REPETIDA» (hz:a5bfc2b4:D1).
+     */
+    private val salieronAqui = object : LinkedHashMap<Pair<String, String>, Boolean>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, Boolean>?) = size > TOPE_DE_SALIERON
+    }
+
     /** ¿Esta terminal tiene impresora? (un modelo sin impresora no lee ningún pedido para su comanda). */
     fun puedeImprimir(): Boolean = impresora.isPrinterAvailable()
 
@@ -95,6 +103,12 @@ class ComandaDeApoyo internal constructor(
             return@withContext if (sinPermiso) ResultadoDeComanda.SIN_PERMISO else ResultadoDeComanda.OTRA_CAJA
         }
         if (!reclamo.reclamado) return@withContext ResultadoDeComanda.OTRA_CAJA
+        // La vuelve a pedir porque su confirmación se perdió: se confirma sin sacar otro papel.
+        val pedido = venueId to folio.orderId
+        if (synchronized(salieronAqui) { pedido in salieronAqui }) {
+            confirmar(pedido)
+            return@withContext ResultadoDeComanda.IMPRESA
+        }
         val papel = try {
             impresora.printKitchenTicket(
                 orderNumber = folio.orderNumber,
@@ -118,13 +132,33 @@ class ComandaDeApoyo internal constructor(
             Timber.w(papel.exceptionOrNull(), "🧾 [Folios] La comanda de %s no salió: el folio sigue en «Por entregar»", folio.orderNumber)
             return@withContext ResultadoDeComanda.NO_SALIO
         }
-        folios.confirmarImpresion(venueId, folio.orderId)
+        synchronized(salieronAqui) { salieronAqui[pedido] = false }
+        confirmar(pedido)
         ResultadoDeComanda.IMPRESA
+    }
+
+    /**
+     * Vuelve a confirmar las de [venueId] que salieron aquí y se quedaron sin respuesta. A la primera que otra vez no la tiene, las demás
+     * esperan a la siguiente vuelta: con el SERVIDOR colgado no se espera una por una (hz:a5bfc2b4:D1).
+     */
+    suspend fun confirmarPendientes(venueId: String) {
+        val pendientes = synchronized(salieronAqui) { salieronAqui.filter { (pedido, contestada) -> pedido.first == venueId && !contestada }.keys }
+        for (pedido in pendientes) if (!confirmar(pedido)) return
+    }
+
+    /** true = el SERVIDOR contestó, diga sí o no (2xx o 4xx): no se insiste. Sin red o con un 5xx, falta su respuesta. */
+    private suspend fun confirmar(pedido: Pair<String, String>): Boolean {
+        val error = folios.confirmarImpresion(pedido.first, pedido.second).exceptionOrNull()
+        val contestada = error == null || error is PedidoYaCambio || (error is BackendHttpException && error.statusCode in 400..499)
+        if (!contestada) Timber.w(error, "🧾 [Folios] La comanda de %s salió y su confirmación quedó sin respuesta", pedido.second)
+        synchronized(salieronAqui) { salieronAqui[pedido] = contestada }
+        return contestada
     }
 
     companion object {
         /** D661 · Ruling 50: el reclamo dura 90 s en el SERVIDOR; con 15 s de margen, a los 75 s ya no se empieza el papel. */
         const val EDAD_MAXIMA_DEL_RECLAMO_MS = 75_000L
+        private const val TOPE_DE_SALIERON = 200
     }
 }
 

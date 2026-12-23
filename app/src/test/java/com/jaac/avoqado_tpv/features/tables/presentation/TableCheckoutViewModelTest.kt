@@ -2972,7 +2972,7 @@ class TableCheckoutViewModelTest {
 
     /** N86 con internet lento, 23-dic: ~3 s de «Falta confirmar el último cambio…» con «Reintentar» cuando la terminal ya la estaba leyendo. */
     @Test
-    fun D4_mientras_la_cuenta_se_vuelve_a_leer_el_pie_lo_dice_y_no_ofrece_reintentar() = runTest {
+    fun D4_mientras_la_cuenta_se_vuelve_a_leer_el_pie_dice_eso_y_no_que_falta_confirmar() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
         val lecturas = List(3) { CompletableDeferred<Result<OrderDetail>>() }
         var van = 0
@@ -2981,21 +2981,25 @@ class TableCheckoutViewModelTest {
             Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("10.00"), newOrderTotal = BigDecimal("90.00")))
         lecturas[0].complete(cuentaD92("100.00"))
         val viewModel = createViewModel()
-        fun pie() = avisosDelPie(viewModel.state.value, cardSupportsThisSplit = true)
-        val leyendo = AvisosDelPie(CUENTA_SE_ACTUALIZA, puedeReintentar = false, razonDeLaTarjeta = null)
+        fun elPieDice(aviso: String?, conRuedita: Boolean) {
+            val pie = avisosDelPie(viewModel.state.value, cardSupportsThisSplit = true)
+            assertThat(pie.aviso).isEqualTo(aviso)
+            assertThat(pie.enCamino).isEqualTo(conRuedita)
+            assertThat(pie.razonDeLaTarjeta).isNull() // la misma frase no sale dos veces
+            assertThat(viewModel.state.value.cardPaymentEnabled).isEqualTo(aviso == null)
+        }
 
         viewModel.applyDiscount("d1")
-        assertThat(pie()).isEqualTo(leyendo)
+        elPieDice(CUENTA_SE_ACTUALIZA, conRuedita = true)
 
         lecturas[1].complete(Result.failure(IOException("sin red")))
-        assertThat(pie()).isEqualTo(AvisosDelPie(CUENTA_POR_CONFIRMAR, puedeReintentar = true, razonDeLaTarjeta = null))
+        elPieDice(CUENTA_POR_CONFIRMAR, conRuedita = false)
 
         viewModel.reintentar()
-        assertThat(pie()).isEqualTo(leyendo)
+        elPieDice(CUENTA_SE_ACTUALIZA, conRuedita = true)
 
         lecturas[2].complete(cuentaD92("90.00"))
-        assertThat(pie()).isEqualTo(AvisosDelPie(null, puedeReintentar = false, razonDeLaTarjeta = null))
-        assertThat(viewModel.state.value.cardPaymentEnabled).isTrue()
+        elPieDice(null, conRuedita = false)
     }
 
     @Test

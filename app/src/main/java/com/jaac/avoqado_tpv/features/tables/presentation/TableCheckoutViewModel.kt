@@ -625,7 +625,7 @@ class TableCheckoutViewModel @Inject constructor(
         cargar(reproducir = true)
     }
 
-    /** hz:9a3fa1e1:D4: [loadCheck] con el mesero esperándola: mientras va en camino el pie lo dice y no ofrece «Reintentar». */
+    /** hz:9a3fa1e1:D4: [loadCheck] con el mesero esperándola: mientras va en camino, el pie trae la ruedita en vez de «Reintentar». */
     private fun leerALaVista() {
         val lectura = cargar(reproducir = true) ?: return
         _state.update { it.copy(lecturasALaVista = it.lecturasALaVista + 1) }

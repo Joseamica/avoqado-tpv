@@ -13,6 +13,7 @@ import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
+import com.avoqado.cobropropio.motor.LimiteDelFolio
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.motorlab.LectorPax
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
@@ -103,6 +104,7 @@ class CorteLimpioSobreLaBaseTest {
             armado.vm.fabricaDelCobro = { motor ->
                 val folio = AttemptId(checkNotNull(armado.folio()))
                 every { lector.detener(folio) } just Runs
+                every { motor.limiteDelFolio(folio) } returns LimiteDelFolio.DelToque
                 CobroConElMotor(motor, libreta, lector, armado.alcance, {})
             }
             armado.prueba()

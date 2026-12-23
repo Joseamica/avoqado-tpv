@@ -120,8 +120,8 @@ object Size {
     val TextFieldCornerRadius: Dp = 8.dp
 
     // ========== Top Bar Sizes ==========
-    /** Top bar height (64dp) - Standard app bar */
-    val TopBarHeight: Dp = 64.dp
+    /** Top bar height (48dp) - `AvoqadoTopBar`, and where anything placed right below it starts */
+    val TopBarHeight: Dp = 48.dp
 
     /** Top bar elevation (4dp) - Elevated surface */
     val TopBarElevation: Dp = 4.dp

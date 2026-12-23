@@ -2,14 +2,17 @@ package com.jaac.avoqado_tpv.features.cobropropio
 
 import android.os.SystemClock
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.Marca
+import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.TextoDeLaCajera
 import com.avoqado.cobropropio.libreta.textoDeLaCajera
+import com.avoqado.cobropropio.motor.LimiteDelFolio
 import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.motorlab.LectorPax
@@ -21,14 +24,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
@@ -46,8 +53,24 @@ sealed interface FinalDelMotor {
     data class Rechazado(val leyenda: String) : FinalDelMotor
     data object NoSeCobro : FinalDelMotor
 
+    /** Bloque 2: «No se cobró» y por qué, cuando la fila dice que lo decidió la tarjeta o el lector. */
+    data class NoSeCobroPor(val causa: CausaDelNoSeCobro) : FinalDelMotor
+
     /** `antesDelBanco`: «No se pudo preparar el cobro.»; si no, «No se pudo terminar el cobro.», sin «Reintentar» de ese cobro. */
     data class NoSePudo(val antesDelBanco: Boolean) : FinalDelMotor
+}
+
+/** Lo que la cajera puede hacer distinto en el siguiente cobro; su texto, en [textoDeLaCausa]. */
+enum class CausaDelNoSeCobro { NIP_NO_TECLEADO, NIP_INCORRECTO, TARJETA_RETIRADA, ACERCA_LA_TARJETA, REINICIAR }
+
+/** `null`: el motivo no es de la tarjeta ni del lector (sin red, un corte…) y se queda «No se cobró», el texto de hoy. */
+internal fun causaDelNoSeCobro(m: MotivoNoSalio?): CausaDelNoSeCobro? = when (m) {
+    MotivoNoSalio.NIP_NO_TECLEADO -> CausaDelNoSeCobro.NIP_NO_TECLEADO
+    MotivoNoSalio.NIP_INCORRECTO -> CausaDelNoSeCobro.NIP_INCORRECTO
+    MotivoNoSalio.TARJETA_RETIRADA -> CausaDelNoSeCobro.TARJETA_RETIRADA
+    MotivoNoSalio.CHIP_NO_ADMITIDO -> CausaDelNoSeCobro.ACERCA_LA_TARJETA
+    MotivoNoSalio.LECTOR_COLGADO -> CausaDelNoSeCobro.REINICIAR
+    else -> null
 }
 
 /** El aprobado que se pinta y se registra. `operacion` sólo si cabe en `Int` (D5); `referencia` es el folio. */
@@ -75,6 +98,27 @@ internal class RelojDelCobro(val toque: Toque) {
     /** Cuando la pantalla cortó por el plazo de preparación y el motor NO contestó `CORTADO`. */
     @Volatile var tCorte: Long? = null
 
+    /**
+     * Bloque 2: el motor contestó alguna vez un límite que no es el del toque: en este folio entró el chip (o se colgó el lector). El
+     * motor lo olvida al soltar el folio; aquí se queda. Se pregunta cada segundo; hueco aceptado: si el chip entró y el folio terminó en el
+     * último segundo antes de los 60, nadie preguntó con él adentro y se lee el texto de hoy.
+     */
+    @Volatile var conChip = false
+        private set
+
+    /**
+     * Hasta cuándo se prepara el folio antes de cortarlo, en el reloj del motor. `null` = la tarjeta manda: se vuelve a preguntar. No es
+     * sólo una pregunta: un límite que no es el del toque enciende [conChip], y sin esa marca un corte nunca dice «No se cobró» a secas.
+     */
+    fun plazoDePreparacion(limite: LimiteDelFolio): Long? {
+        if (limite != LimiteDelFolio.DelToque) conChip = true
+        return when (limite) {
+            LimiteDelFolio.DelToque -> tLlamada + PLAZO_MS
+            LimiteDelFolio.MientrasLeeElChip -> null
+            is LimiteDelFolio.Hasta -> limite.ms
+        }
+    }
+
     /** El límite de dinero: el más temprano de los conocidos. Todos son ≥ `t0 + 60 s` del motor. `null` = todavía en preparación. */
     fun limite(enviadoEnMs: Long?): Long? = listOfNotNull(enviadoEnMs, tAutorizando, tCorte).minOrNull()?.plus(PLAZO_MS)
 }
@@ -91,7 +135,8 @@ private const val CORTE_MS = 6_000L
 /**
  * Una venta de la pantalla con el motor propio: el flujo del motor y la regla de los 30 s (V20). Task 16: sin fila de la app; lo
  * que dice la pantalla sale de la fila del motor por `textoDeLaCajera` (o del `Aprobado`, que el motor publica después de su commit).
- * Ninguna espera es sin tope desde que el motor arranca, y la pantalla no escribe nada.
+ * Ninguna espera es sin tope desde que el motor arranca (con el chip leyendo, el tope lo pone el motor: [LimiteDelFolio]), y la
+ * pantalla no escribe nada.
  */
 internal class CobroConElMotor(
     private val motor: MotorDeCobro,
@@ -121,8 +166,10 @@ internal class CobroConElMotor(
      * Atrás o cancelar: detiene la lectura de ESTE folio y le pide el corte al motor (su respuesta; si lanza, `SIN_CONFIRMAR`).
      * Sin venta en curso, `null`. El final lo sigue pintando [cobrar].
      */
-    suspend fun cortar(): ResultadoDelCorte? {
-        val s = enCurso.get() ?: return null
+    suspend fun cortar(): ResultadoDelCorte? = enCurso.get()?.let { cortarFolio(it) }
+
+    /** El ÚNICO corte de la pantalla (cancelar, los plazos y las reentradas): sin detener al lector, el NIP se quedaría abierto. */
+    suspend fun cortarFolio(s: SolicitudDeVenta): ResultadoDelCorte {
         withContext(io) { lector.detener(s.id) }
         return try {
             motor.cortar(s)
@@ -148,22 +195,33 @@ internal class CobroConElMotor(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class) // onTimeout
     private suspend fun esperarElFinal(
         s: SolicitudDeVenta, reloj: RelojDelCobro, alPaso: (PasoDelMotor) -> Unit, eventos: ReceiveChannel<EventoDeCobro>,
     ): FinalDelMotor {
         val folio = s.id.valor
         while (true) {
-            // Sin `Autorizando`, el plazo de preparación (2b); con él, el del dinero. Lo que ya llegó se atiende antes del plazo.
-            val plazo = (reloj.tAutorizando ?: reloj.tLlamada) + PLAZO_MS
-            val llegada = eventos.tryReceive().takeIf { it.isSuccess || it.isClosed }
-                ?: withTimeoutOrNull(plazo - relojMonotonico()) { eventos.receiveCatching() }
+            // Con `Autorizando`, el plazo del dinero, completo; sin él, el de preparación (2b), que pone el motor y cambia cuando el chip
+            // entra y cuando ya se leyó: se vuelve a preguntar cada segundo. `select`: lo que ya llegó va antes que el plazo, y lo que
+            // llega justo al vencer no se pierde (un `receive` cancelado por su tope sí lo perdería).
+            val plazo = reloj.tAutorizando?.plus(PLAZO_MS) ?: reloj.plazoDePreparacion(motor.limiteDelFolio(s.id))
+            val resta = plazo?.minus(relojMonotonico()) ?: LECTURA_MS
+            val espera = if (reloj.tAutorizando == null) minOf(resta, LECTURA_MS) else resta
+            val llegada = select<ChannelResult<EventoDeCobro>?> {
+                eventos.onReceiveCatching { it }
+                onTimeout(espera) { null }
+            }
             if (llegada == null) {
                 if (reloj.tAutorizando != null) return salida(s, reloj, flujoTerminado = false)
-                // 2b: no salió en 60 s. Con `CORTADO` el veto ya está escrito y el motor nunca la manda.
-                if (cortarConTope(alcanceDeLaApp, io) { motor.cortar(s) } == ResultadoDelCorte.CORTADO) {
-                    return FinalDelMotor.NoSePudo(antesDelBanco = true)
-                }
+                // El chip pudo ganar durante la espera: sólo se corta con el límite de este momento.
+                val vigente = reloj.plazoDePreparacion(motor.limiteDelFolio(s.id))
+                if (vigente == null || relojMonotonico() < vigente) continue
+                // 2b: no salió a tiempo. Con `CORTADO` el veto ya está escrito y el motor nunca la manda.
+                val corte = cortarConTope(alcanceDeLaApp, io) { cortarFolio(s) }
+                if (corte == ResultadoDelCorte.CORTADO) return finalDelCorte(libreta, reloj, alcanceDeLaApp, io)
                 if (reloj.tCorte == null) reloj.tCorte = relojMonotonico()
+                // Ya va al banco, y desde aquí manda la fila: nadie más va a leer el `Autorizando` del motor.
+                if (corte == ResultadoDelCorte.YA_SALIO) paso(alPaso, folio, PasoDelMotor.Autorizando)
                 return salida(s, reloj, flujoTerminado = false)
             }
             val e = llegada.getOrNull() ?: return salida(s, reloj, flujoTerminado = llegada.exceptionOrNull() == null)
@@ -192,7 +250,7 @@ internal class CobroConElMotor(
 
     private suspend fun salida(s: SolicitudDeVenta, reloj: RelojDelCobro, flujoTerminado: Boolean) = salidaPorLaFilaDelMotor(
         libreta, reloj, flujoTerminado, motor.resolucionesTardias, alcanceDeLaApp, agendarPasada, relojMonotonico,
-        trabajoVivo = { motor.trabajaEn(s.id) }, cortar = { motor.cortar(s) }, io = io,
+        trabajoVivo = { motor.trabajaEn(s.id) }, cortar = { cortarFolio(s) }, limite = { motor.limiteDelFolio(s.id) }, io = io,
     )
 }
 
@@ -201,10 +259,11 @@ internal class CobroConElMotor(
  * MISMO [reloj] del folio. Lee la fila del motor una vez por segundo; cada lectura corre aparte y se espera a lo más 1 s (si no
  * contestó, la siguiente vuelta espera a ESA misma: a lo más una en vuelo). Decide con la tabla; al límite de dinero sin decisión,
  * «No se pudo terminar el cobro.», pero nunca sin haber intentado una lectura: si se entra con el límite ya pasado (una reentrada
- * tardía, o el flujo vivo y callado tras `Autorizando`), lee una vez, a lo más 1 s. Mientras el límite sea `null` manda el plazo
- * de preparación: a `tLlamada + 60 s` (el toque) corta con
- * [cortar] (con `cortar = null`, sólo fija `tCorte`; sin default a propósito: cada llamada decide, y la guarda de Task 7 pasa
- * el suyo). `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
+ * tardía, o el flujo vivo y callado tras `Autorizando`), lee una vez, a lo más 1 s. Mientras el límite de dinero sea `null` manda
+ * el plazo de preparación, que se le pregunta a [limite] en cada vuelta (`MotorDeCobro.limiteDelFolio`): sin contacto, `tLlamada +
+ * 60 s` (el toque); con el chip leyendo no hay, y la fila se lee hasta su final; con el chip leído, su `Leida` + 15 s. Al vencer corta
+ * con [cortar] (con `cortar = null`, sólo fija `tCorte`). Ninguno de los dos trae default, a propósito: cada llamada decide, y la guarda
+ * de Task 7 pasa los suyos. `flujoTerminado`: el `Flow` de `motor.cobrar` ya terminó y el motor no puede
  * arrancar este folio. Con «Cobrado», `agendarPasada`; nunca escribe nada. Task 16: decide `textoDeLaCajera` con [trabajoVivo]
  * (el motor sigue siendo dueño del folio: `MotorDeCobro.trabajaEn`), leído ANTES que la fila en cada vuelta.
  */
@@ -217,7 +276,8 @@ internal suspend fun salidaPorLaFilaDelMotor(
     agendarPasada: () -> Unit,
     relojMonotonico: () -> Long,
     trabajoVivo: () -> Boolean,
-    cortar: (suspend () -> ResultadoDelCorte?)?,
+    cortar: (suspend () -> ResultadoDelCorte)?,
+    limite: () -> LimiteDelFolio,
     io: CoroutineDispatcher = Dispatchers.IO,
 ): FinalDelMotor = coroutineScope {
     // Un `Aprobado` tardío del mismo folio dentro de la espera también es «Cobrado».
@@ -227,7 +287,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
         tardio.complete(e as EventoDeCobro.Aprobado)
     }
     try {
-        porLaFila(libreta, reloj, flujoTerminado, tardio, alcanceDeLaApp, agendarPasada, relojMonotonico, trabajoVivo, cortar, io)
+        porLaFila(libreta, reloj, flujoTerminado, tardio, alcanceDeLaApp, agendarPasada, relojMonotonico, trabajoVivo, cortar, limite, io)
     } finally {
         oyente.cancel()
     }
@@ -236,7 +296,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
 private suspend fun porLaFila(
     libreta: Libreta, reloj: RelojDelCobro, flujoTerminado: Boolean, tardio: Deferred<EventoDeCobro.Aprobado>,
     alcanceDeLaApp: CoroutineScope, agendarPasada: () -> Unit, relojMonotonico: () -> Long, trabajoVivo: () -> Boolean,
-    cortar: (suspend () -> ResultadoDelCorte?)?, io: CoroutineDispatcher,
+    cortar: (suspend () -> ResultadoDelCorte)?, limite: () -> LimiteDelFolio, io: CoroutineDispatcher,
 ): FinalDelMotor {
     val folio = reloj.folio
     var enviadoEnMs: Long? = null // de la última lectura que contestó: el mismo reloj del motor y de la pantalla
@@ -245,18 +305,20 @@ private suspend fun porLaFila(
     while (true) {
         if (tardio.isCompleted) return cobrado(aprobadoDelEvento(tardio.await(), folio), agendarPasada)
         var ahora = relojMonotonico()
-        if (reloj.limite(enviadoEnMs) == null && ahora >= reloj.tLlamada + PLAZO_MS) {
+        val deDinero = reloj.limite(enviadoEnMs)
+        // Sin límite de dinero manda el plazo de preparación, preguntado en esta misma vuelta: `null` = el chip leyendo, sin tope.
+        var tope = deDinero ?: reloj.plazoDePreparacion(limite())
+        if (deDinero == null && tope != null && ahora >= tope) {
             if (cortar != null && cortarConTope(alcanceDeLaApp, io, cortar) == ResultadoDelCorte.CORTADO) {
-                return FinalDelMotor.NoSePudo(antesDelBanco = true)
+                return finalDelCorte(libreta, reloj, alcanceDeLaApp, io)
             }
             ahora = relojMonotonico()
             if (reloj.tCorte == null) reloj.tCorte = ahora
+            tope = reloj.limite(enviadoEnMs)
         }
-        // Sin límite de dinero manda el plazo de preparación, que aquí siempre está en el futuro.
-        val tope = reloj.limite(enviadoEnMs) ?: (reloj.tLlamada + PLAZO_MS)
-        if (leyo && ahora >= tope) return FinalDelMotor.NoSePudo(antesDelBanco = false)
+        if (leyo && tope != null && ahora >= tope) return FinalDelMotor.NoSePudo(antesDelBanco = false)
         leyo = true
-        val fin = if (tope > ahora) minOf(ahora + LECTURA_MS, tope) else ahora + LECTURA_MS
+        val fin = if (tope != null && tope > ahora) minOf(ahora + LECTURA_MS, tope) else ahora + LECTURA_MS
         // El dueño ANTES que la fila: el motor lo suelta después del commit del final, así que nunca se ve vivo un final viejo.
         val enVuelo = lectura ?: alcanceDeLaApp.async(io) { runCatching { trabajoVivo() to libreta.buscar(folio) } }
         lectura = enVuelo
@@ -287,9 +349,9 @@ private fun porElTexto(fila: IntentoEntity?, vivo: Boolean, flujoTerminado: Bool
     if (fila == null) return if (flujoTerminado && !vivo) FinalDelMotor.NoSePudo(antesDelBanco = true) else null
     return when (textoDeLaCajera(fila, vivo).texto) {
         TextoDeLaCajera.COBRADO ->
-            FinalDelMotor.Cobrado(aprobado(fila.marca, fila.bin, fila.ultimos4, fila.autorizacion, fila.operationNumber, folio))
+            FinalDelMotor.Cobrado(aprobado(fila.marca, fila.bin, fila.ultimos4, fila.entrada, fila.autorizacion, fila.operationNumber, folio))
         TextoDeLaCajera.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty())
-        TextoDeLaCajera.NO_SE_COBRO -> FinalDelMotor.NoSeCobro
+        TextoDeLaCajera.NO_SE_COBRO -> causaDelNoSeCobro(fila.motivoNoSalio)?.let { FinalDelMotor.NoSeCobroPor(it) } ?: FinalDelMotor.NoSeCobro
         TextoDeLaCajera.LEYENDO, TextoDeLaCajera.AUTORIZANDO -> null
         TextoDeLaCajera.NO_SE_PUDO_TERMINAR -> if (vivo) null else FinalDelMotor.NoSePudo(antesDelBanco = false)
     }
@@ -304,9 +366,11 @@ private fun cobrado(datos: AprobadoDelMotor, agendarPasada: () -> Unit): FinalDe
 }
 
 /** V27: la tarjeta sale de [tarjetaDelAprobado], la misma fórmula que usa el registro de `intentos`. */
-private fun aprobado(marca: Marca?, bin: String?, ultimos4: String?, autorizacion: String?, operacion: Long?, folio: AttemptId) =
+private fun aprobado(
+    marca: Marca?, bin: String?, ultimos4: String?, entrada: Entrada?, autorizacion: String?, operacion: Long?, folio: AttemptId,
+) =
     AprobadoDelMotor(
-        tarjeta = tarjetaDelAprobado(marca, bin, ultimos4),
+        tarjeta = tarjetaDelAprobado(marca, bin, ultimos4, entrada),
         autorizacion = autorizacion.orEmpty(),
         referencia = folio.valor,
         // D5: el registro en vivo y la recuperación comparan la operación como el `Long` en texto; si no cabe en `Int`, ninguna.
@@ -314,14 +378,31 @@ private fun aprobado(marca: Marca?, bin: String?, ultimos4: String?, autorizacio
     )
 
 private fun aprobadoDelEvento(e: EventoDeCobro.Aprobado, folio: AttemptId) =
-    aprobado(e.marca, e.bin, e.ultimos4, e.autorizacion, e.operationNumber, folio)
+    aprobado(e.marca, e.bin, e.ultimos4, e.entrada, e.autorizacion, e.operationNumber, folio)
 
 /** El corte del motor en el alcance de la app, esperado a lo más [CORTE_MS]: `null` = no contestó (o lanzó). */
 private suspend fun cortarConTope(
-    alcanceDeLaApp: CoroutineScope, io: CoroutineDispatcher, cortar: suspend () -> ResultadoDelCorte?,
+    alcanceDeLaApp: CoroutineScope, io: CoroutineDispatcher, cortar: suspend () -> ResultadoDelCorte,
 ): ResultadoDelCorte? {
     val corte = alcanceDeLaApp.async(io) { runCatching { cortar() }.getOrNull() }
     return withTimeoutOrNull(CORTE_MS) { corte.await() }
+}
+
+/**
+ * El final de un `CORTADO`: «No se pudo preparar el cobro.». Pero a un folio que ya había terminado sin salir el motor también le
+ * contesta `CORTADO`, y ya sin límite propio (vuelve el del toque, vencido si tecleó el NIP): si su fila dice por qué, ése es el final. Sin
+ * porqué (la tecla roja), «No se cobró» sólo si entró el chip ([RelojDelCobro.conChip]): sin contacto se queda el texto de hoy.
+ * Cuando la propia pantalla corta un chip ya leído (su `Leida` + 15 s) también es «No se cobró»: ese veto deja la fila en
+ * `NO_SALIO(INTERRUMPIDO)`, sin porqué, y ya no puede salir.
+ */
+private suspend fun finalDelCorte(
+    libreta: Libreta, reloj: RelojDelCobro, alcanceDeLaApp: CoroutineScope, io: CoroutineDispatcher,
+): FinalDelMotor {
+    val lectura = alcanceDeLaApp.async(io) { runCatching { libreta.buscar(reloj.folio) }.getOrNull() }
+    val fila = withTimeoutOrNull(LECTURA_MS) { lectura.await() }
+    return porElTexto(fila, vivo = false, flujoTerminado = true, reloj.folio)
+        ?.takeIf { it is FinalDelMotor.NoSeCobroPor || (it == FinalDelMotor.NoSeCobro && reloj.conChip) }
+        ?: FinalDelMotor.NoSePudo(antesDelBanco = true)
 }
 
 /** La pantalla nunca se detiene por quien la escucha; si lanza, queda su clase (nunca el mensaje). */

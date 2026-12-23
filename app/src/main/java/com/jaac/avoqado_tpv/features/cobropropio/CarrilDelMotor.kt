@@ -9,15 +9,14 @@ import com.avoqado.cobropropio.motor.Ocupacion
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import java.math.BigDecimal
 
-/** Los únicos textos nuevos de la pantalla de cobro con el lector del motor (Global Constraints, «Pantallas»). */
+/** Los textos de la pantalla de cobro con el lector del motor (Global Constraints, «Pantallas»). Los del chip, en [TextosDelChip]. */
 internal object TextosDelMotor {
     const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el cobro."
     const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
     const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
     const val SOLO_PAGO_RAPIDO = "Con tarjeta, esta terminal sólo cobra Pago rápido, sin propina ni meses sin intereses."
     const val SIN_DEVOLUCIONES = "Esta terminal no hace reembolsos con tarjeta."
-    /** 9e r5b: la venta espera a que termine el reverso de la anterior (texto exacto del founder). */
-    /** C14 (Task 16): el motor todavía termina la venta anterior; la siguiente espera a que quede libre. */
+    /** C14: el motor todavía termina la venta anterior y la siguiente espera a que quede libre. Texto exacto del founder. */
     const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"
     /** El texto con que arranca la preparación de la venta (`startPayment`), reusado mientras el motor no termina una anterior. */
     const val INICIANDO_PAGO = "Iniciando pago..."
@@ -29,11 +28,13 @@ internal fun textoDeLaEspera(ocupacion: Ocupacion): String =
 
 /**
  * Task 16 (rutas A2): el texto de error que pinta la pantalla con un final del motor que no es cobro ni rechazo (esos tienen el
- * suyo): lo usan los dos PVM, así que la prueba afirma lo que de verdad se pinta. «No se cobró» sólo sale de `NoSeCobro`, que
- * únicamente devuelve la fila (`textoDeLaCajera`).
+ * suyo): lo usan los dos PVM, así que la prueba afirma lo que de verdad se pinta. «No se cobró» sólo sale de `NoSeCobro` y de
+ * `NoSeCobroPor` (que además dice por qué), y los dos únicamente los devuelve la fila (`textoDeLaCajera`), también tras un corte de la
+ * pantalla; ahí, sin porqué y sin chip, se queda «No se pudo preparar el cobro.» (`finalDelCorte`).
  */
 internal fun mensajeDelFinal(final: FinalDelMotor): String? = when (final) {
     FinalDelMotor.NoSeCobro -> com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCobro.TITULO
+    is FinalDelMotor.NoSeCobroPor -> textoDeLaCausa(final.causa)
     is FinalDelMotor.NoSePudo -> if (final.antesDelBanco) TextosDelMotor.NO_SE_PUDO_PREPARAR else TextosDelMotor.NO_SE_PUDO_TERMINAR
     is FinalDelMotor.Cobrado, is FinalDelMotor.Rechazado -> null
 }

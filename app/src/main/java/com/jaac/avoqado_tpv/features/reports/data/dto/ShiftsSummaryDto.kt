@@ -97,10 +97,8 @@ fun ShiftsSummaryData.toSalesSummary(): SalesSummary {
     return SalesSummary(
         totalSales = totalSales,
         totalOrders = totalOrders,
-        // `shifts-summary` no manda productos. Salian SIEMPRE en 0 y por eso el
-        // ticket dejo de imprimirlos (decision del founder, 3-sep-2026). El campo
-        // se conserva porque el camino de TURNOS (`SalesSummary.fromShifts`) si lo
-        // llena y la pantalla de reportes lo usa.
+        // `shifts-summary` no manda productos: ni el ticket (founder, 3-sep-2026) ni la
+        // pantalla de Reportes los enseñan. El campo sigue porque `SalesSummary` lo comparte.
         totalProductsSold = 0,
         totalTips = totalTips,
         totalShifts = 0,

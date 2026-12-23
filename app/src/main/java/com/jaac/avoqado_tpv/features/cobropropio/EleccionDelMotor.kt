@@ -8,7 +8,7 @@ sealed interface EleccionDelMotor {
     /** El camino del SDK de hoy, sin un solo cambio. */
     data object ComoHoy : EleccionDelMotor
 
-    /** Pago rápido sin contacto con el motor propio y esta afiliación. */
+    /** Pago rápido con el motor propio y esta afiliación. */
     data class ConElMotor(val af: AfiliacionDelMotor) : EleccionDelMotor
 
     /** «No se pudo preparar el cobro.»: el lector es del motor, pero esta venta no puede ir por él. */

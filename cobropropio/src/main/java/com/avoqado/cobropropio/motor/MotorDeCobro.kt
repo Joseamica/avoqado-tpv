@@ -156,13 +156,13 @@ public class MotorDeCobro internal constructor(
     internal val relojDePared: () -> Instant,
     /** Sólo las pruebas lo cambian, para que el tiempo virtual espere a la libreta. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    /** Bloque 2: la venta Mastercard por chip con NIP. Sólo el laboratorio la abre; la app real, nunca (`ChipCerradoEnLaAppTest`). */
-    private val chipMastercard: Boolean = false,
+    /** Bloque 2: la venta por chip con NIP ([Perfiles.CHIP]). La abren el laboratorio y la app, ésta en un solo lugar (`QuienAbreElChipTest`). */
+    private val chip: Boolean = false,
     /** Sólo el laboratorio: la forma (nunca un valor) de lo que contestó el banco a una venta por chip. */
     private val formaDelSobre: ((AttemptId, String) -> Unit)? = null,
 ) {
-    /** Las combinaciones que pueden ir al banco: las medidas y, con el chip abierto, la suya. */
-    internal val perfiles: List<PerfilMedido> = if (chipMastercard) Perfiles.MEDIDOS + Perfiles.PERFIL_MC_CHIP else Perfiles.MEDIDOS
+    /** Las combinaciones que pueden ir al banco: las medidas y, con el chip abierto, las suyas. */
+    internal val perfiles: List<PerfilMedido> = if (chip) Perfiles.MEDIDOS + Perfiles.CHIP else Perfiles.MEDIDOS
 
     /** Sólo las pruebas lo usan: corre en `recuperar` justo antes de esperar a Room (R7-3). */
     internal var antesDeRecuperar: suspend () -> Unit = {}
@@ -891,7 +891,7 @@ public class MotorDeCobro internal constructor(
         // T7/H7: la reserva FÍSICA del lector, ya con la sesión; un corte cancela su espera ([cortar]) y no queda tomada (aunque la
         // confirmación haya llegado justo al cancelar: `soltar` es idempotente).
         val reservado = try {
-            lector.reservar(r.id, operacion, r.importeCentavos, chip = chipMastercard, soloChip = meses != null)
+            lector.reservar(r.id, operacion, r.importeCentavos, chip = chip, soloChip = meses != null)
         } catch (e: CancellationException) {
             lector.soltar(r.id)
             throw e
@@ -1231,7 +1231,7 @@ public class MotorDeCobro internal constructor(
                 }
                 DesenlaceDeVenta.NoSe -> {
                     // A: sin respuesta (o una que no sirve) a los 15 s. El reverso nunca espera a la tarjeta (R1): el chip recibe su
-                    // `SinRespuesta` al terminar ([arrancar]).
+                    // `SinRespuesta` con lo que pase primero, los 30 s ([soltarALaCajera]) o el final de la corrida ([arrancar]).
                     r.emitir(EventoDeCobro.RevisandoConElBanco)
                     caminoDelReverso(r, salida, t0)
                 }
@@ -1326,9 +1326,12 @@ public class MotorDeCobro internal constructor(
      * final, quien escucha recibe `PorConfirmar`, publicado desde la memoria. Task 6 (§4): el reloj de pantalla SÓLO LEE: no
      * escribe la fila (antes la pasaba a `NO_SE`); la cierra el propio intento (su final o `alPlazo`) o un `recuperar`. Qué ve la
      * cajera lo decide quien usa el motor con la fila (`textoDeLaCajera`).
+     * Si la venta leyó un chip, antes le contesta `SinRespuesta`: con el final en la pantalla, la tarjeta ya puede salir. Si la corrida
+     * acaba primero, le contesta ella ([arrancar]); la primera respuesta manda, así que un aprobado que se guarde después no la cambia.
      */
     private fun soltarALaCajera(r: Registro) {
         if (r.terminado) return
+        if (r.leidaDeChipEn != null) runCatching { lector.dejar(r.id, RespuestaDelBanco.SinRespuesta) }
         r.emitir(PorConfirmar(r.importeCentavos))
     }
 

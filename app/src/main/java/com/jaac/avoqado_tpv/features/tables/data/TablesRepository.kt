@@ -306,9 +306,9 @@ class TablesRepository @Inject constructor(
      * - Rechazo de negocio (403 `TABLE_OWNED_BY_OTHER`, 404 mesa no existe, etc.)
      *   o throwable desconocido: se propaga tal cual, nunca se abre offline.
      */
-    suspend fun openTable(venueId: String, tableId: String, covers: Int): Result<TableOpenOutcome> {
+    suspend fun openTable(venueId: String, tableId: String, covers: Int, nombre: String? = null): Result<TableOpenOutcome> {
         val onlineResult = try {
-            api.openTable(venueId, tableId, OpenTableRequest(covers)).toOpenedOrderResult()
+            api.openTable(venueId, tableId, OpenTableRequest(covers, nombre)).toOpenedOrderResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -328,6 +328,7 @@ class TablesRepository @Inject constructor(
                     addProperty("tableId", tableId)
                     addProperty("covers", covers)
                     addProperty("localOrderId", localOrderId)
+                    if (nombre != null) addProperty("customerName", nombre)
                 }
                 syncOutbox.enqueue(venueId, SyncIntentTypes.OPEN_TABLE, payload)
                 Timber.i("📤 [Tables] Sin conexión — OPEN_TABLE encolado (venue=%s, table=%s)", venueId, tableId)

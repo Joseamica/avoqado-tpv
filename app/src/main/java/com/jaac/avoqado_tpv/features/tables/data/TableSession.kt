@@ -143,6 +143,7 @@ class TableSession @Inject constructor() {
         areaName: String? = null,
         mode: Mode = Mode.ORDERING,
         sinBorradorAlEntrar: Boolean = false,
+        nombre: String? = null,
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -153,6 +154,7 @@ class TableSession @Inject constructor() {
             mode = mode,
             isProvisional = true,
             sinBorradorAlEntrar = sinBorradorAlEntrar,
+            nombre = nombre,
         )
     }
 

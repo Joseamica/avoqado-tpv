@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -53,7 +57,8 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.personas
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 
 /**
- * La ventana que sale al tocar una mesa. Libre: cuántas personas son, y con ese toque se abre y entra al menú. Con una cuenta: lo que se
+ * La ventana que sale al tocar una mesa. Libre: cuántas personas son, y con ese toque se abre y entra al menú; una cuenta sin mesa pide
+ * antes su nombre, que se puede dejar vacío. Con una cuenta: lo que se
  * debe y sus acciones; con varias, cuál. Todo sale del plano: se ve igual sin red.
  */
 @Composable
@@ -65,7 +70,7 @@ fun TableSheet(
     espera: EsperaDeMesa? = null,
     /** Con varias cuentas, lo que lleva cada una. */
     esperaDeLaCuenta: (OpenCheckSummary) -> EsperaDeMesa? = { null },
-    onOpenTable: (covers: Int) -> Unit = {},
+    onOpenTable: (covers: Int, nombre: String?) -> Unit = { _, _ -> },
     onViewCheck: (OpenCheckSummary) -> Unit = {},
     /** «Agregar productos», directo al menú. `null` = no se ofrece: es de otro mesero. */
     onAgregar: ((OpenCheckSummary) -> Unit)? = null,
@@ -99,7 +104,12 @@ fun TableSheet(
         detalle = table.datosDeLaVentana(status),
     ) {
         if (table.isAvailable) {
-            CuantasPersonas(abriendo = isOpening, error = openError, onElegir = onOpenTable)
+            var nombre by rememberSaveable { mutableStateOf("") }
+            // Con el teclado abierto no caben las cuatro filas: se deslizan.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                if (table.isTabSlot) NombreDeLaCuenta(nombre, onNombre = { nombre = it }, enabled = !isOpening)
+                CuantasPersonas(abriendo = isOpening, error = openError, onElegir = { onOpenTable(it, nombre.trim().ifEmpty { null }) })
+            }
             return@HojaDeMesas
         }
         // hz:ad478f92:D3: la cuenta que salió sin confirmar: no se abre otra aquí, se llega a la misma en su mesa nueva.
@@ -155,6 +165,21 @@ private fun Pastilla(texto: String, fondo: Color, letra: Color) {
         fontWeight = FontWeight.SemiBold,
         color = letra,
         modifier = Modifier.background(fondo, RoundedCornerShape(50)).padding(horizontal = Spacing.Space2, vertical = 2.dp),
+    )
+}
+
+/** hz:d5513640:D2: como «+ Abrir cuenta» del POS. Sin nombre, un bar lleno sólo veía «Barra 7», «Barra 8»… */
+@Composable
+private fun NombreDeLaCuenta(nombre: String, onNombre: (String) -> Unit, enabled: Boolean) {
+    OutlinedTextField(
+        value = nombre,
+        onValueChange = { onNombre(it.take(LARGO_DEL_NOMBRE)) },
+        label = { Text("Nombre (opcional)") },
+        placeholder = { Text("Juan") },
+        singleLine = true,
+        enabled = enabled,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.Space4),
     )
 }
 
@@ -368,6 +393,9 @@ fun TableDisplayStatus.label(): String = when (this) {
 }
 
 private const val MAX_PERSONAS = 20
+
+/** El SERVIDOR acepta de 1 a 30 letras. */
+private const val LARGO_DEL_NOMBRE = 30
 
 // ══════════════════════════════════════════════════════════════════════
 // PREVIEWS

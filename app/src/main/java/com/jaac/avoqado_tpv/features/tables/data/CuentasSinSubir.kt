@@ -10,6 +10,9 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import java.math.BigDecimal
 import java.time.Instant
 
+/** Cómo se llama en el plano la que no tiene nombre. */
+private const val ABIERTA_SIN_INTERNET = "Abierta sin internet"
+
 /** hz:403fe421:D5: una cuenta que esta terminal abrió sin red, con la mesa donde está. */
 data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary)
 
@@ -40,7 +43,7 @@ internal fun cuentasSinSubir(
             tableId = mesa,
             cuenta = OpenCheckSummary(
                 id = id,
-                name = "Abierta sin internet",
+                name = datos.texto("customerName") ?: ABIERTA_SIN_INTERNET,
                 covers = datos.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() },
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
                 itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
@@ -72,7 +75,7 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = null, sinSubir = false, importeDesconocido = true)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })

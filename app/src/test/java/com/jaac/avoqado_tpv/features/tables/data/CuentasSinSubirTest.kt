@@ -38,6 +38,20 @@ class CuentasSinSubirTest {
         assertThat(cuenta.cuenta.createdAt).isEqualTo("1970-01-01T00:08:00Z") // 2 min antes de la hora del plano
     }
 
+    /** hz:d5513640:D2: «Juan» se lee en el plano desde que se abre sin internet, y no se pierde mientras llega el plano nuevo. */
+    @Test
+    fun D2_la_cuenta_con_nombre_lo_conserva_antes_y_despues_de_subir() {
+        val juan = leer(listOf(fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","covers":2,"localOrderId":"local-1","customerName":"Juan"}""")))
+        val sinNombre = leer(listOf(abrir))
+        assertThat(juan.single().cuenta.name).isEqualTo("Juan")
+        assertThat(sinNombre.single().cuenta.name).isEqualTo("Abierta sin internet")
+
+        fun yaSubio(cuentas: List<CuentaSinSubir>) = listOf(DiningTable(id = "m1", number = "1")).conCuentasSinSubir(cuentas)
+            .conCuentasSinSubir(emptyList(), mapOf("local-1" to AperturaConfirmada("orden-1", "ORD-1", 1))).single().openOrders.single().name
+        assertThat(yaSubio(juan)).isEqualTo("Juan")
+        assertThat(yaSubio(sinNombre)).isNull()
+    }
+
     @Test
     fun si_la_app_se_reinicio_no_inventa_un_importe() {
         val cuenta = leer(listOf(abrir, ronda())).single().cuenta

@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
@@ -244,13 +245,15 @@ class MesasEnPantallaTest {
         assertThat(textos).doesNotContain("Cargando plano de mesas…")
     }
 
+    private var nombreAlAbrir: String? = null
+
     private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =
         nodos(enVentana = true) {
             TableSheet(
                 table = mesa,
                 isMySession = false,
                 onDismiss = {},
-                onOpenTable = onAbrir,
+                onOpenTable = { personas, nombre -> onAbrir(personas); nombreAlAbrir = nombre },
                 onAgregar = if (agregar) ({}) else null,
                 avisoAjena = aviso,
                 textoDeCobrar = cobrar,
@@ -265,6 +268,22 @@ class MesasEnPantallaTest {
         assertThat(libre.textos()).containsAtLeast("Mesa M10", "Salón · Libre", "¿Cuántas personas?", "1", "20")
         libre.queSeTocan().single { it.seLlama("4 personas") }.tocar()
         assertThat(personas).isEqualTo(4)
+    }
+
+    /** hz:d5513640:D2: como «+ Abrir cuenta» del POS; sin escribir nada, un toque la abre igual que antes. */
+    @Test
+    fun D2_una_cuenta_sin_mesa_pide_su_nombre_y_una_mesa_no() {
+        fun campo(hoja: List<SemanticsNode>) = hoja.filter { it.config.getOrNull(SemanticsActions.SetText) != null }
+        assertThat(campo(ventana(enSalon))).isEmpty()
+
+        val barra = enSalon.copy(number = "Barra 1", isTabSlot = true, areaName = null)
+        ventana(barra).queSeTocan().single { it.seLlama("2 personas") }.tocar()
+        assertThat(nombreAlAbrir).isNull()
+
+        val hoja = ventana(barra)
+        campo(hoja).single().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("  " + "Juan Pérez de la mesa del fondo y sus amigos"))
+        laVentanaAhora().queSeTocan().single { it.seLlama("2 personas") }.tocar()
+        assertThat(nombreAlAbrir).isEqualTo("Juan Pérez de la mesa del fo")
     }
 
     @Test
@@ -318,7 +337,7 @@ class MesasEnPantallaTest {
     fun D4_la_ventana_dice_el_tiempo_junto_al_nombre_de_la_mesa() {
         val abierta = nodos(enVentana = true) {
             TableSheet(
-                table = m1, isMySession = true, onDismiss = {}, onOpenTable = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
+                table = m1, isMySession = true, onDismiss = {}, onAgregar = {}, textoDeCobrar = "Cobrar $124.00",
                 espera = EsperaDeMesa(32, NivelDeEspera.NORMAL),
             )
         }

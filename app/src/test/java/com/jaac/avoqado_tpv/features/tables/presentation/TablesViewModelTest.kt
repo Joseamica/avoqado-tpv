@@ -1308,6 +1308,20 @@ class TablesViewModelTest {
         BackendHttpException(statusCode = 403, message = "Ese lugar ya lo ocupa otra cuenta", errorCode = TablesRepository.TAB_SLOT_TAKEN),
     )
 
+    /** hz:d5513640:D2: el nombre sigue a la cuenta aunque otro aparato gane el lugar; una que ya existía conserva el suyo. */
+    @Test
+    fun D2_el_nombre_escrito_queda_en_la_cuenta_que_nace() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(1), lugarDeBarra(2)))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.openTable(venueId, "b1", 2, "Juan") } returns lugarOcupado
+        for ((nueva, esperado) in listOf(true to "Juan", false to null)) {
+            coEvery { repository.openTable(venueId, "b2", 2, "Juan") } returns
+                Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-b2", orderNumber = "B-2", version = 1, isProvisional = false, isNewOrder = nueva))
+            createViewModel().openTableAndOrder(lugarDeBarra(1), covers = 2, nombre = "Juan") {}
+            assertThat(tableSession.current()?.nombre).isEqualTo(esperado)
+        }
+    }
+
     /** Auditoría r1 #2: dos meseros tocan «Abrir cuenta» a la vez y a los dos les toca el mismo lugar de barra. */
     @Test
     fun D4_si_otro_aparato_gana_el_lugar_Abrir_cuenta_toma_el_siguiente() = runTest {

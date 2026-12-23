@@ -32,11 +32,12 @@ import java.math.BigDecimal
  * Una cuenta abierta que se puede juntar con la de esta pantalla. Una mesa con dos cuentas son DOS renglones, como en el POS de ANDROID:
  * antes salía un renglón por mesa, se juntaba sólo la primera y nada decía que había otra (hz:9a3fa1e1:D4).
  */
-data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary) {
-    /** Por qué el SERVIDOR no la juntaría; `null` = se puede. */
+data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary, val sinEnviar: Boolean = false) {
+    /** Por qué el SERVIDOR no la juntaría, o qué se perdería; `null` = se puede. [sinEnviar] = esta terminal le capturó algo que no ha enviado. */
     val motivo: String?
         get() = when {
             (cuenta.saldo?.pagado ?: BigDecimal.ZERO).signum() > 0 -> "Ya tiene un pago"
+            sinEnviar -> "Envía o quita los productos pendientes antes de juntar"
             cuenta.itemCount == 0 -> "No tiene productos"
             else -> null
         }
@@ -54,9 +55,9 @@ data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary)
 }
 
 /** Todas las cuentas abiertas menos [laDeAqui], también la otra cuenta de esta misma mesa. */
-internal fun cuentasParaJuntar(mesas: List<DiningTable>, laDeAqui: String?): List<CuentaParaJuntar> =
+internal fun cuentasParaJuntar(mesas: List<DiningTable>, laDeAqui: String?, sinEnviar: (String) -> Boolean): List<CuentaParaJuntar> =
     mesas.sortedWith(compareBy(ordenDeMesas) { it.number })
-        .flatMap { mesa -> mesa.openChecks.map { CuentaParaJuntar(mesa, it) } }
+        .flatMap { mesa -> mesa.openChecks.map { CuentaParaJuntar(mesa, it, sinEnviar(it.id)) } }
         .filter { it.cuenta.id != laDeAqui }
 
 /**

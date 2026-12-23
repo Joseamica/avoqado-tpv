@@ -339,6 +339,12 @@ class SaldoDeMesaSinRedTest {
         // La tarjeta que falta registrar no está en ese resto: ahí sí lo dice.
         coEvery { pagos.cuentasConCobroSinSubir("v") } returns listOf("orden-4")
         assertThat(saldo.cuentasPorSincronizar("v")).containsExactly("orden-4")
+
+        // Deshacer una que ya había subido: de la cola no sale cuánto le queda, así que sí lo dice.
+        coEvery { pagos.cuentasConCobroSinSubir("v") } returns emptyList()
+        coEvery { outbox.porSubir("v") } returns
+            listOf(fila(SyncIntentTypes.MERGE_ORDERS, """{"orderId":"orden-4","sourceOrderId":"orden-5","deshacerSeparacion":true}"""))
+        assertThat(saldo.cuentasPorSincronizar("v")).containsExactly("orden-4")
     }
 
     /** hz:d9cc7052:D2 (Codex código r3 #3): quien ya consultó la cola antes de escucharla necesita también la primera foto. */

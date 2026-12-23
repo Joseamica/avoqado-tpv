@@ -371,6 +371,11 @@ class SepararPorLaColaTest {
         assertThat(saldos.pendienteDeSubir(VENUE, "cuenta-nueva")).isEqualTo(MESA_COBRO_SIN_SINCRONIZAR)
         assertThat(saldos.pendienteDeSubir(VENUE, ORIGINAL)).isNull()
         assertThat(saldos.aperturasSubidas(VENUE)).isEqualTo(1) // con esto el plano sabe que el suyo es de antes
+
+        servidor { pedido -> pedido.intents.map { SyncIntentAck(it.id, "ACKED") } }
+        encolarDeshacer("K1")
+        outbox.replayNow(VENUE)
+        assertThat(saldos.aperturasSubidas(VENUE)).isEqualTo(2) // deshacerla también cambia las cuentas de la mesa
     }
 
     @Test

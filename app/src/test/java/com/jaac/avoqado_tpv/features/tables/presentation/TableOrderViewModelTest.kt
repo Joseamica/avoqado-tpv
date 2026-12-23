@@ -1394,6 +1394,13 @@ class TableOrderViewModelTest {
         viewModel.mergeOrders(viewModel.mergeCandidates.value.last())
 
         coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-3") }
+
+        // hz:14c40593:D5 (H9): a la 2 se le quedó un café sin enviar.
+        pendingCart.ensureOrder("orden-2")
+        pendingCart.addSimple("cafe", "Café", BigDecimal("45.00"))
+        pendingCart.ensureOrder("orden-1")
+        viewModel.loadMergeCandidates()
+        assertThat(viewModel.mergeCandidates.value.filter { it.motivo?.startsWith("Envía o quita") == true }.map { it.cuenta.id }).containsExactly("orden-2")
     }
 
     private val cuentaDeOtraMesa = CuentaParaJuntar(DiningTable(id = "mesa-7", number = "7"), OpenCheckSummary(id = "orden-2"))

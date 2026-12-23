@@ -216,10 +216,10 @@ internal fun aperturaConfirmadaDe(cuenta: String, filas: List<SyncIntentEntity>)
  */
 data class CuentaAparte(val orderId: String, val orderNumber: String?, val version: Int?, val total: BigDecimal?)
 
-/** D16: de las rondas ACKED, la cuenta aparte del ACK más nuevo (`seq`) que nombra [orderId]; `null` si no hay. */
-internal fun cuentaAparteDe(orderId: String, filas: List<SyncIntentEntity>): CuentaAparte? =
+/** D16: de las rondas ACKED (o los cobros, con [tipo]), la cuenta aparte del ACK más nuevo (`seq`) que nombra [orderId]; `null` si no hay. */
+internal fun cuentaAparteDe(orderId: String, filas: List<SyncIntentEntity>, tipo: String = SyncIntentTypes.ADD_ITEMS): CuentaAparte? =
     filas.asSequence()
-        .filter { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_ACKED }
+        .filter { it.type == tipo && it.status == SyncIntentEntity.STATUS_ACKED }
         .sortedByDescending { it.seq }
         .mapNotNull { fila ->
             val result = fila.resultJson?.let(::parsear)?.asJsonObject ?: return@mapNotNull null
@@ -569,6 +569,10 @@ class SaldoDeMesaSinRed @Inject constructor(
     /** D16: ¿una ronda de esta terminal para [orderId] cayó en una cuenta aparte? Se lee de la cola en disco. */
     suspend fun cuentaAparte(venueId: String, orderId: String): CuentaAparte? =
         cuentaAparteDe(orderId, syncOutbox.confirmadasConCuentaAparte(venueId, orderId))
+
+    /** hz:14c40593:D5 (H41): lo mismo de un efectivo de esta terminal: la cuenta se juntó con otra antes de que llegara, y el cobro sí quedó. */
+    suspend fun cobroEnOtraCuenta(venueId: String, orderId: String): CuentaAparte? =
+        cuentaAparteDe(orderId, syncOutbox.confirmadasConCuentaAparte(venueId, orderId, SyncIntentTypes.PAY_CASH), SyncIntentTypes.PAY_CASH)
 
     /**
      * hz:80ad6cb1:D2 (Codex c-plan-b #1, c-r4 #5): las cuentas de las que nació la cuenta de [tarjeta] según el SERVIDOR, sólo si la

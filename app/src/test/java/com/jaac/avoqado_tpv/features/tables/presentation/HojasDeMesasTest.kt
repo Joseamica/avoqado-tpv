@@ -43,7 +43,7 @@ class HojasDeMesasTest {
     fun D4_de_una_mesa_con_dos_cuentas_salen_las_dos_y_nunca_la_que_se_esta_viendo() {
         val mesas = listOf(mesa("M10", null, cuenta("101")), mesa("M6", null, cuenta("601"), cuenta("602")), mesa("M2", null, cuenta("201")))
 
-        assertThat(cuentasParaJuntar(mesas, laDeAqui = "101").map { it.cuenta.id }).containsExactly("201", "601", "602").inOrder()
+        assertThat(cuentasParaJuntar(mesas, laDeAqui = "101", sinEnviar = { false }).map { it.cuenta.id }).containsExactly("201", "601", "602").inOrder()
     }
 
     @Test
@@ -52,6 +52,19 @@ class HojasDeMesasTest {
         assertThat(CuentaParaJuntar(sola, cuenta("1")).motivo).isNull()
         assertThat(CuentaParaJuntar(sola, cuenta("1", pagado = "40.00")).motivo).isEqualTo("Ya tiene un pago")
         assertThat(CuentaParaJuntar(sola, cuenta("1", productos = 0)).motivo).isEqualTo("No tiene productos")
+    }
+
+    /** H9: al juntarla se cierra, y lo que esta terminal le capturó sin enviar se quedaba sin cuenta. */
+    @Test
+    fun hz14c40593_D5_la_cuenta_con_productos_sin_enviar_no_se_junta_y_dice_que_hacer() {
+        val mesas = listOf(mesa("M6", null, cuenta("601"), cuenta("602", productos = 0)))
+
+        val (conCafe, vacia) = cuentasParaJuntar(mesas, laDeAqui = "101", sinEnviar = { it == "601" })
+        assertThat(conCafe.motivo).isEqualTo("Envía o quita los productos pendientes antes de juntar")
+        assertThat(conCafe.detalle).isEqualTo(conCafe.motivo)
+        assertThat(vacia.motivo).isEqualTo("No tiene productos")
+        // Recién abierta, con su primer producto todavía sin enviar.
+        assertThat(cuentasParaJuntar(mesas, laDeAqui = "601", sinEnviar = { true }).single().motivo).isEqualTo(conCafe.motivo)
     }
 
     @Test

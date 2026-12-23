@@ -114,6 +114,8 @@ data class OrderDetail(
     val noSePuedeSeparar: String? = null,
     /** La cuenta con la que se juntó ésta: quedó cancelada y sus productos se cobran allá. */
     val mergedIntoOrderId: String? = null,
+    /** hz:14c40593:D5: la cuenta donde HOY se cobra lo de ésta, si se juntó con otra; `null` si no, o con un SERVIDOR que no lo manda. */
+    val juntadaCon: JuntadaCon? = null,
 )
 
 /** hz:80ad6cb1:D2: espejo de `TarjetaDeLaCuenta` del SERVIDOR. Pesos; `estado` = ABIERTA · SALDADA · ANULADA. */
@@ -263,3 +265,6 @@ data class SeparadaDe(
     val newLocalOrderId: String? = null,
     val noSePuedeDeshacer: String? = null,
 )
+
+/** Ver [OrderDetail.juntadaCon]. */
+data class JuntadaCon(val orderId: String = "", val orderNumber: String = "")

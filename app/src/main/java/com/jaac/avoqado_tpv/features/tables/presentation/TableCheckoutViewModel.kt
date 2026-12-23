@@ -31,6 +31,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
+import com.jaac.avoqado_tpv.features.tables.domain.model.JuntadaCon
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -173,6 +174,8 @@ data class TableCheckoutState(
      */
     val avisoDelCobro: String? = null,
     val notice: String? = null,
+    /** hz:14c40593:D5 (H41): un efectivo de aquí entró a otra cuenta porque ésta se juntó con ella; ver [yaNoSeCobra]. */
+    val cobroQuedoEn: String? = null,
     /**
      * D2 (hz:2a215c44:D2; Codex r3 #3 a r8): «Sin conexión: no pudimos confirmar el descuento…» de un descuento de producto o
      * categoría cuyo toque falló por red. Va en el pie hasta «Entendido», como [avisoDelCobro]: un aviso pasajero o escrito en la hoja
@@ -314,7 +317,7 @@ data class TableCheckoutState(
      * botones se apagaban en $0.00 sin decir por qué.
      */
     val yaNoSeCobra: String?
-        get() = check?.takeUnless { tableReleased }?.let { it.porQueSeCerro() ?: if (it.cobrada()) CUENTA_YA_COBRADA else null }
+        get() = check?.takeUnless { tableReleased }?.let { it.porQueSeCerro()?.let { motivo -> cobroQuedoEn ?: motivo } ?: if (it.cobrada()) CUENTA_YA_COBRADA else null }
 
     /**
      * Tarjeta = ONLINE por física (el procesador no soporta offline) Y la
@@ -747,6 +750,7 @@ class TableCheckoutViewModel @Inject constructor(
             // hz:80ad6cb1:D2 (Codex b-r5 #1 y #2): el renglón se saca ANTES de la segunda revisión, así un efectivo que el renglón vio en
             // la cola también lo ve el bloqueo; y si la cola no se pudo leer para el renglón, no se sabe qué falta: en gris.
             val porConfirmar = leida.getOrNull()?.let { efectivoPorConfirmarSeguro(vId, session, sello, it) }
+            val quedoEn = leida.getOrNull()?.takeIf { it.anulada() }?.let { cobroEnOtraCuentaSeguro(vId, session.orderId, it.juntadaCon) }
             val pendiente = if (leida.isSuccess) {
                 pendienteAntes ?: pendienteDeSubirSeguro(vId, session, leida.getOrNull())
                     ?: SALDO_NO_RECUPERADO.takeIf { porConfirmar == null }
@@ -813,6 +817,7 @@ class TableCheckoutViewModel @Inject constructor(
                                 .takeUnless { monto -> yaCobrado != null && monto.trim().toBigDecimalOrNull()?.compareTo(yaCobrado) == 0 }
                                 .orEmpty(),
                             check = detail,
+                            cobroQuedoEn = quedoEn,
                             selectedItemIds = it.selectedItemIds intersect detail.renglonesPorCobrar(),
                             remaining = freshRemaining,
                             errorMessage = null,
@@ -886,6 +891,21 @@ class TableCheckoutViewModel @Inject constructor(
             )
         }
         }
+    }
+
+    /**
+     * H41: «El cobro quedó en la cuenta #…». El acuse del efectivo dice en cuál; la tarjeta no, pero el SERVIDOR no junta una cuenta con pagos:
+     * si ya se registró, fue en la otra. Sin poder leerlo aquí, sale el motivo de siempre.
+     */
+    private suspend fun cobroEnOtraCuentaSeguro(venueId: String, orderId: String, con: JuntadaCon?): String? = try {
+        val folio = saldoDeMesaSinRed.cobroEnOtraCuenta(venueId, orderId)?.let { it.orderNumber.orEmpty() }
+            ?: con?.orderNumber?.takeIf { dineroDeTarjeta.yaSeRegistro(orderId) }
+        folio?.let(::textoDeCobroEnOtraCuenta)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [TableCheckout] No se pudo revisar en qué cuenta quedó el cobro")
+        null
     }
 
     /**
@@ -1136,7 +1156,7 @@ class TableCheckoutViewModel @Inject constructor(
         }
         pintarLaLecturaDelCobro(detalle, saldo, sello)
         return when {
-            anulada -> CUENTA_ANULADA_EN_OTRO_APARATO
+            anulada -> detalle.avisoDeAnulada()
             cobrada -> CUENTA_COBRADA_EN_OTRO_APARATO
             cierre -> CUENTA_CAMBIO_ANTES_DE_CERRAR
             // Codex r4 #2: el SERVIDOR aparta lo que otro cobro todavía en curso está cobrando (un QR de cripto, D4): «falta $0.00»
@@ -2020,7 +2040,7 @@ class TableCheckoutViewModel @Inject constructor(
     private fun revisarCierreSinRespuesta(orderId: String, detail: OrderDetail) {
         val pendiente = cierreSinRespuesta?.takeIf { it.orderId == orderId } ?: return
         val aviso = when {
-            detail.anulada() -> CUENTA_ANULADA_EN_OTRO_APARATO
+            detail.anulada() -> detail.avisoDeAnulada()
             detail.cobrada() -> TablesRepository.CUENTA_YA_CERRADA
             // Codex r6 #1: también si ya no está en $0.00 (quitaron el descuento) aunque los renglones sean los mismos.
             detail.renglones() != pendiente.renglones || !detail.regaladaCompleta() -> CUENTA_CAMBIO_ANTES_DE_CERRAR
@@ -2089,8 +2109,7 @@ class TableCheckoutViewModel @Inject constructor(
      */
     private suspend fun soltarSesionSiSuCuentaYaNoDebe(vId: String, session: TableSession.Active, epocaDelCobro: Long) {
         val detalle = repository.getOrder(vId, session.orderId).getOrNull() ?: return
-        val yaNoDebe = detalle.paymentStatus == "PAID" || detalle.status == "COMPLETED"
-        if (!yaNoDebe) return
+        if (!detalle.cobrada() && !detalle.anulada()) return // anulada: se juntó con otra mientras se cobraba, y allá quedó el cobro
         if (tableSession.epoch != epocaDelCobro || tableSession.current()?.orderId != session.orderId) return
         Timber.i("🪑 [TableCheckout] %s ya no debe; la mesa sigue con otra cuenta — se suelta la sesión", session.orderId)
         tableSession.clear()
@@ -2641,7 +2660,7 @@ internal const val TARJETA_SIN_CONFIRMAR =
 internal const val CUENTA_CAMBIO_ANTES_DE_CERRAR = "La cuenta cambió: revísala antes de cerrarla. No se cerró."
 
 /** hz:f0b1dac7:D1 (Codex r6 #3): la relectura dice que la cuenta del cierre sin respuesta ya no es la misma: su llave ya no vale. */
-private val CUENTA_YA_NO_ES_LA_MISMA = setOf(CUENTA_CAMBIO_ANTES_DE_CERRAR, CUENTA_ANULADA_EN_OTRO_APARATO, CUENTA_COBRADA_EN_OTRO_APARATO)
+private val CUENTA_YA_NO_ES_LA_MISMA = setOf(CUENTA_CAMBIO_ANTES_DE_CERRAR, CUENTA_ANULADA_EN_OTRO_APARATO, CUENTA_JUNTADA, CUENTA_COBRADA_EN_OTRO_APARATO)
 
 /** hz:f0b1dac7:D1 (Codex r6 #2): los avisos que piden tocar otra vez; una relectura que sabe en qué quedó los reemplaza. */
 private val AVISOS_DE_REINTENTAR = setOf(TablesRepository.CIERRE_SIN_RESPUESTA, CIERRE_SIN_CONFIRMAR, CUENTA_EN_CERO_SIN_RED)
@@ -2656,13 +2675,20 @@ private val MONTO_CON_CENTAVOS = Regex("""\+?\d*(\.\d{0,2})?""")
 internal fun OrderDetail.cobrada(): Boolean = paymentStatus == "PAID" || status == "COMPLETED"
 
 internal const val CUENTA_YA_COBRADA = "Esta cuenta ya está cobrada."
+internal const val CUENTA_JUNTADA = "Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí."
+
+/** hz:14c40593:D5: lo que se dice al cobrar una que ya no existe. Aparte de [porQueSeCerro]: aquí importa que NO se cobró. */
+private fun OrderDetail.avisoDeAnulada() = if (juntadaCon != null) CUENTA_JUNTADA else CUENTA_ANULADA_EN_OTRO_APARATO
+
+/** hz:14c40593:D5 (H41): el mismo texto del POS de ANDROID. */
+internal fun textoDeCobroEnOtraCuenta(folio: String?) = "El cobro quedó en ${if (folio.isNullOrBlank()) "otra cuenta" else "la cuenta #$folio"}. Ábrela desde el plano."
 
 /**
  * Por qué el SERVIDOR ya no le acepta nada: otro aparato la cobró, la juntó o la canceló. `null` = todavía se le agrega, también a la que
  * se cerró sin cobrarse: la ronda la reabre.
  */
 internal fun OrderDetail.porQueSeCerro(): String? = when {
-    anulada() -> if (mergedIntoOrderId != null) "Esta cuenta se juntó con otra." else "Esta cuenta se canceló."
+    anulada() -> if (juntadaCon != null) CUENTA_JUNTADA else if (mergedIntoOrderId != null) "Esta cuenta se juntó con otra." else "Esta cuenta se canceló."
     paymentStatus == "PAID" -> CUENTA_YA_COBRADA
     else -> null
 }

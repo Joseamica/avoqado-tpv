@@ -92,6 +92,7 @@ internal class MesaDePrueba {
         coEvery { it.motivo(any(), any()) } returns null
         coEvery { it.fotoDeLaLibreta(any()) } returns emptyMap()
         every { it.anotarCuentaVista(any(), any()) } just Runs
+        coEvery { it.yaSeRegistro(any()) } returns false
     }
 
     private val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Application>(), AvoqadoDatabase::class.java)
@@ -355,9 +356,12 @@ internal class ServidorDeMesas {
             fila.type == SyncIntentTypes.CLEAR_TABLE -> if (cuentas.values.any { it.debe > 0 }) no("TABLE_HAS_OPEN_ORDERS") else SyncIntentAck(fila.id, "ACKED")
             cuenta == null -> no("ORDER_NOT_FOUND")
             fila.type == SyncIntentTypes.PAY_CASH -> {
-                cuenta.pagos += datos.get("amountCents").asLong
-                cuenta.version++
-                SyncIntentAck(fila.id, "ACKED", result = json("""{"orderNumber":"${cuenta.folio}"}"""))
+                // Se cobra donde quedaron sus productos, y el acuse dice dónde fue.
+                val suya = cuenta.juntadaCon?.let(cuentas::getValue) ?: cuenta
+                suya.pagos += datos.get("amountCents").asLong
+                suya.version++
+                val aparte = cuenta.juntadaCon?.let { ""","cuentaAparte":{"orderId":"$it","orderNumber":"${suya.folio}"}""" }.orEmpty()
+                SyncIntentAck(fila.id, "ACKED", result = json("""{"orderId":"$id","orderNumber":"${suya.folio}"$aparte}"""))
             }
             fila.type == SyncIntentTypes.SPLIT_ORDER -> {
                 val llave = datos.get("newLocalOrderId").asString
@@ -378,15 +382,22 @@ internal class ServidorDeMesas {
             fila.type == SyncIntentTypes.MERGE_ORDERS -> {
                 noJunta(datos.has("deshacerSeparacion"))?.let { (codigo, texto) -> return no(codigo, texto) }
                 val origen = datos.get("sourceOrderId")?.asString ?: deLaLlave[datos.get("sourceLocalOrderId").asString]
-                val seVa = cuentas[origen]?.takeIf { it !== cuenta } ?: return no("BUSINESS_RULE", "La cuenta de origen no existe.")
-                cuenta.renglones += seVa.renglones
-                cuenta.version++
-                seVa.renglones.clear()
-                seVa.juntadaCon = id
+                if (cuentas[origen]?.takeIf { it !== cuenta } == null) return no("BUSINESS_RULE", "La cuenta de origen no existe.")
+                seJuntan(origen!!, id!!)
                 SyncIntentAck(fila.id, "ACKED", result = json("""{"orderId":"$id","version":${cuenta.version}}"""))
             }
             else -> no("NADIE_LO_ESPERABA_${fila.type}")
         }
+    }
+
+    /** [origen] se cierra y lo suyo pasa a [destino]; también si lo hace otra terminal. */
+    fun seJuntan(origen: String, destino: String) {
+        val seVa = cuentas.getValue(origen)
+        val queda = cuentas.getValue(destino)
+        queda.renglones += seVa.renglones
+        queda.version++
+        seVa.renglones.clear()
+        seVa.juntadaCon = destino
     }
 
     /** La ruta directa: guarda el mismo recibo que la fila de la cola con esa llave. */
@@ -432,6 +443,7 @@ internal class ServidorDeMesas {
         cuenta.separadaDe?.let { (de, llave) -> leida.add("separadaDe", json("""{"orderId":"$de","orderNumber":"A-101","newLocalOrderId":"$llave"}""")) }
         cuenta.juntadaCon?.let {
             leida.addProperty("status", "CANCELLED")
+            leida.addProperty("paymentStatus", "PENDING")
             leida.addProperty("mergedIntoOrderId", it)
             leida.add("juntadaCon", json("""{"orderId":"$it","orderNumber":"${cuentas.getValue(it).folio}"}"""))
         }

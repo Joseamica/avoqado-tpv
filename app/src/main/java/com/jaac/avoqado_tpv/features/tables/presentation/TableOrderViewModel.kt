@@ -1439,7 +1439,7 @@ class TableOrderViewModel @Inject constructor(
             _mergeCandidatesUnavailable.value = false
             repository.getTables(vId).fold(
                 onSuccess = { tables ->
-                    _mergeCandidates.value = cuentasParaJuntar(tables, laDeAqui = tableSession.current()?.orderId)
+                    _mergeCandidates.value = cuentasParaJuntar(tables, laDeAqui = tableSession.current()?.orderId, pendingCart::tieneSinEnviar)
                     _isLoadingMergeCandidates.value = false
                 },
                 onFailure = { e ->

@@ -37,6 +37,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
+import com.jaac.avoqado_tpv.features.tables.domain.model.JuntadaCon
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -378,6 +379,8 @@ class MesasEnPantallaTest {
         assertThat(cerrada(deTres.copy(status = "COMPLETED", paymentStatus = "PAID"))).contains("Esta cuenta ya está cobrada.")
         assertThat(cerrada(OrderDetail(id = "orden-1", status = "CANCELLED"))).contains("Esta cuenta se canceló.")
         assertThat(cerrada(OrderDetail(id = "orden-1", status = "CANCELLED", mergedIntoOrderId = "orden-2"))).contains("Esta cuenta se juntó con otra.")
+        val juntada = OrderDetail(id = "orden-1", status = "CANCELLED", mergedIntoOrderId = "orden-2", juntadaCon = JuntadaCon("orden-2", "A-102"))
+        assertThat(cerrada(juntada)).contains("Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí.")
         // Cerrada sin cobrarse: la ronda la reabre, así que todavía se le agrega.
         assertThat(cuentaDe(deTres.copy(status = "COMPLETED", paymentStatus = "PENDING")).textos()).contains("Agregar productos")
     }

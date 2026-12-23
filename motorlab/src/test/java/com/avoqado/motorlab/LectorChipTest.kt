@@ -44,6 +44,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -1117,6 +1118,27 @@ class LectorChipTest {
         pax.llamadas.clear()
         assertTrue(lector.reservarYa(a))
         assertEquals(ARRANQUE + CHIP_ARMADO, pax.pasosConChip())
+    }
+
+    /**
+     * N82: la app murió con el teclado del NIP abierto. Es de la PAX y se queda hasta un minuto, y la llamada que lo encuentra no regresa antes:
+     * no se sabe cuál del arranque es. Aquí tarda 40 ms con un tramo de 20, contados en el hilo de los plazos; y con ese hilo ocupado, a la
+     * venta no la corta ninguno. Así nada depende de qué tan rápida es la máquina.
+     */
+    @Test fun `l43e el teclado que dejo abierto el proceso anterior no cuelga el lector al alistar`() {
+        for (alConsultar in listOf(false, true)) otraVuelta { _ ->
+            val lector = lector(buzonCorto.copy(tramoDelKernelMs = 20), arranque = true)
+            val plazos = campo(lector, "vigias") as ScheduledExecutorService
+            fun tarda() { plazos.schedule({}, 40, TimeUnit.MILLISECONDS).get() }
+            pax.alIniciar = { if (!alConsultar) tarda() }
+            pax.ranura = { if (alConsultar) tarda(); false }
+            lector.alistar()
+            lector.alDia()
+            assertFalse("al consultar $alConsultar", lector.colgado())
+            plazos.execute { regresaTarde.await() }
+            pax.ranura = { true }
+            lector.laLeePorChip(a)
+        }
     }
 
     // ───────────── A meses: sólo por chip, en todas las vueltas del folio (bloque 3) ─────────────

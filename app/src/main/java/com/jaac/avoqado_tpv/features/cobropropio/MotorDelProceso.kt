@@ -94,7 +94,7 @@ class MotorDelProceso @Inject constructor(
         crearMotorDeCobro(
             contexto, identidad, lector, red, CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE), url,
             tokenDeLaTerminal, null, llaveDeHuellas(contexto.noBackupFilesDir), libreta,
-            abrirChipMastercard = true,
+            abrirChip = true,
             perderLaRespuesta = qa::perderLaRespuesta.takeIf { qa.depurable },
         )
     }

@@ -611,6 +611,26 @@ class LectorChipTest {
         assertEquals(Causa.LEIDA, lector.informes.value!!.causa)
     }
 
+    /** El primer número es el de la tarjeta (medido: Visa y Amex, 3; Mastercard, 9); los siguientes los resta el puente de PAX por cada aviso. */
+    @Test fun `l3c el aviso dice que es el ultimo intento solo cuando a la tarjeta le queda uno`() {
+        for ((quedan, ultimos) in listOf(listOf(3, 2, 1) to listOf(false, false, true), listOf(9, 8, 7) to List(3) { false })) {
+            val lector = lector(buzonCorto)
+            val vistos = mutableListOf<AvisoDelLector>()
+            pax.lecturaDelChip = { o -> for (n in quedan) { o.pideNip(n); vistos += lector.aviso.value }; PIDE_BANCO }
+            assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+            lector.alDia()
+            assertEquals(ultimos.mapIndexed { i, ultimo -> AvisoDelLector.PideNip(a, i + 1, ultimo) }, vistos)
+        }
+    }
+
+    @Test fun `l3d una tarjeta que llega con un solo intento lo dice desde el primer aviso`() {
+        val lector = lector(buzonCorto)
+        var visto: AvisoDelLector? = null
+        pax.lecturaDelChip = { o -> o.pideNip(quedan = 1); visto = lector.aviso.value; PIDE_BANCO }
+        assertTrue(lector.cobrarConChip() is ResultadoDeLectura.Leida)
+        assertEquals(AvisoDelLector.PideNip(a, 1, ultimo = true), visto)
+    }
+
     /** También si el kernel ignora la cancelación y dice que todo salió bien: la respuesta es pegajosa. */
     @Test fun `l4 el cuarto aviso cancela y sale Cortada NIP_INCORRECTO`() {
         for (fin in listOf(codigo(RetCode.EMV_USER_CANCEL), PIDE_BANCO)) {
@@ -2806,7 +2826,7 @@ class LectorChipTest {
         return leerYa()
     }
 
-    private fun IEmvTransProcessListener.pideNip() = onCardHolderPwd(false, 3, byteArrayOf(0))
+    private fun IEmvTransProcessListener.pideNip(quedan: Int = 3) = onCardHolderPwd(false, quedan, byteArrayOf(0))
 
     private fun codigo(n: Int) = Kernel(null, n, null, null)
 

@@ -16,7 +16,7 @@ class TextosDelChipTest {
     @Test fun `p11a cada causa tiene su texto literal`() {
         val textos = mapOf(
             CausaDelNoSeCobro.NIP_NO_TECLEADO to "No se cobró: no se tecleó el NIP",
-            CausaDelNoSeCobro.NIP_INCORRECTO to "No se cobró: NIP incorrecto",
+            CausaDelNoSeCobro.NIP_INCORRECTO to "No se cobró: NIP incorrecto o bloqueado",
             CausaDelNoSeCobro.TARJETA_RETIRADA to "No se cobró: se retiró la tarjeta",
             CausaDelNoSeCobro.ACERCA_LA_TARJETA to "No se cobró: toca «Reintentar» y acerca la tarjeta",
             CausaDelNoSeCobro.REINICIAR to "No se cobró: la terminal necesita reiniciarse",
@@ -78,6 +78,15 @@ class TextosDelChipTest {
         for (aviso in listOf(
             AvisoDelLector.Nada, AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.MeteOtraVez(folio),
         )) assertFalse("$aviso", tarjetaAdentro(aviso))
+    }
+
+    /** Un NIP malo más y la tarjeta bloquea el suyo: se dice aunque sea la primera vez que lo pide. */
+    @Test fun `p11m con un solo intento la franja dice Ultimo intento de NIP en cualquier aviso`() {
+        val deHoy = listOf("Teclea tu NIP en la terminal", "Vuelve a teclear tu NIP", "Vuelve a teclear tu NIP")
+        for (n in 1..3) {
+            assertEquals(Franja("No retires la tarjeta", "Último intento de NIP"), textoDeLaFranja(AvisoDelLector.PideNip(folio, n, ultimo = true)))
+            assertEquals(Franja("No retires la tarjeta", deHoy[n - 1]), textoDeLaFranja(AvisoDelLector.PideNip(folio, n, ultimo = false)))
+        }
     }
 
     /** Ya leída, el aviso se quita si la sacan antes de salir al banco, y también justo antes del error: el centro no la vuelve a pedir. */

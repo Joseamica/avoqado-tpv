@@ -89,9 +89,9 @@ class BancoSobreLaBase private constructor(
     private val dueno: Boolean,
 ) : Closeable {
 
-    /** Bloque 2: [lector] y [abrirChipMastercard] son del aparato, no del proceso: [reabrir] los conserva. */
-    constructor(dir: File, procesoId: String = "p1", lector: LectorDeTarjeta = LectorDePrueba(), abrirChipMastercard: Boolean = false) :
-        this(File(dir, "app.db"), procesoId, Compartido(lector, abrirChipMastercard), dueno = true)
+    /** Bloque 2: [lector] y [abrirChip] son del aparato, no del proceso: [reabrir] los conserva. */
+    constructor(dir: File, procesoId: String = "p1", lector: LectorDeTarjeta = LectorDePrueba(), abrirChip: Boolean = false) :
+        this(File(dir, "app.db"), procesoId, Compartido(lector, abrirChip), dueno = true)
 
     val reloj: RelojVirtual get() = c.reloj
     val blumon: BlumonDePrueba get() = c.blumon
@@ -164,7 +164,7 @@ class BancoSobreLaBase private constructor(
         alTerminarReverso = { c.reversos += it },
         antesDeEscribir = { antesDeEscribir(it) },
         alVaciar = { terminado, regreso -> alVaciar(terminado, regreso) },
-        abrirChipMastercard = c.abrirChipMastercard,
+        abrirChip = c.abrirChip,
     ) { c.hosts += it }
 
     /** Las ventas que llegaron al Blumon simulado (de todos los procesos del banco). */
@@ -306,7 +306,7 @@ class BancoSobreLaBase private constructor(
      * gancho [alRecibir] lee la fila de cada venta que llega a Blumon en la base del proceso vivo ([actual]); Task 9 (M5): con el
      * `procesoId` de ese proceso.
      */
-    private class Compartido(val lector: LectorDeTarjeta, val abrirChipMastercard: Boolean) : Closeable {
+    private class Compartido(val lector: LectorDeTarjeta, val abrirChip: Boolean) : Closeable {
         val reloj = RelojVirtual(TestCoroutineScheduler().apply { advanceTimeBy(INICIO) })
         @Volatile var actual: BancoSobreLaBase? = null
         val alRecibir = CopyOnWriteArrayList<Triple<String, IntentoEntity?, String?>>()

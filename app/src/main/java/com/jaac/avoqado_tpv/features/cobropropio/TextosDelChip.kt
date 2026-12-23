@@ -8,6 +8,9 @@ internal object TextosDelChip {
 
     /** El segundo aviso y los que sigan: el NIP anterior no valió; el lector no sabe por qué. */
     const val VUELVE_A_TECLEAR_TU_NIP = "Vuelve a teclear tu NIP"
+
+    /** A la tarjeta le queda uno: si también falla, bloquea su NIP. Gana a los otros dos, aunque sea el primer aviso. */
+    const val ULTIMO_INTENTO_DE_NIP = "Último intento de NIP"
     const val NO_RETIRES_LA_TARJETA = "No retires la tarjeta"
 
     /** La ranura no quedó lista: esta venta sólo se puede cobrar acercando la tarjeta. */
@@ -23,7 +26,9 @@ internal object TextosDelChip {
     const val NO_SE_LEYO_EL_CHIP = "No se leyó el chip"
 
     const val NO_SE_TECLEO_EL_NIP = "No se cobró: no se tecleó el NIP"
-    const val NIP_INCORRECTO = "No se cobró: NIP incorrecto"
+
+    /** También sale con el NIP ya bloqueado: la terminal ni lo pide. */
+    const val NIP_INCORRECTO = "No se cobró: NIP incorrecto o bloqueado"
     const val SE_RETIRO_LA_TARJETA = "No se cobró: se retiró la tarjeta"
     const val ACERCA_LA_TARJETA = "No se cobró: toca «Reintentar» y acerca la tarjeta"
     const val NECESITA_REINICIARSE = "No se cobró: la terminal necesita reiniciarse"
@@ -43,8 +48,14 @@ internal data class Franja(val grande: String, val chica: String? = null)
 
 /** `null` = el lector no pide nada y no hay franja. */
 internal fun textoDeLaFranja(aviso: AvisoDelLector): Franja? = when (aviso) {
-    is AvisoDelLector.PideNip ->
-        Franja(TextosDelChip.NO_RETIRES_LA_TARJETA, if (aviso.n >= 2) TextosDelChip.VUELVE_A_TECLEAR_TU_NIP else TextosDelChip.TECLEA_TU_NIP)
+    is AvisoDelLector.PideNip -> Franja(
+        TextosDelChip.NO_RETIRES_LA_TARJETA,
+        when {
+            aviso.ultimo -> TextosDelChip.ULTIMO_INTENTO_DE_NIP
+            aviso.n >= 2 -> TextosDelChip.VUELVE_A_TECLEAR_TU_NIP
+            else -> TextosDelChip.TECLEA_TU_NIP
+        },
+    )
     is AvisoDelLector.NoRetiresLaTarjeta -> Franja(TextosDelChip.NO_RETIRES_LA_TARJETA)
     is AvisoDelLector.RetiraLaTarjeta -> Franja(TextosDelChip.RETIRA_LA_TARJETA)
     is AvisoDelLector.RetiraLaAnterior -> Franja(TextosDelChip.SI_HAY_UNA_TARJETA_SACALA, TextosDelChip.PARA_INSERTAR_VUELVE_A_COBRAR)

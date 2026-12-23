@@ -25,7 +25,7 @@ class RegistroConChipTest {
     @get:Rule val carpeta = TemporaryFolder()
 
     @Test(timeout = 60_000L) fun `p9d al volver la red el registro del folio manda entryMode CHIP`() =
-        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChipMastercard = true).use { b ->
+        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChip = true).use { b ->
             val s = ventaConCaja(b, 0)
             val final = b.esperar(b.cobrar(s)).last()
             assertEquals("cobró por chip: $final", Entrada.CHIP, (final as EventoDeCobro.Aprobado).entrada)

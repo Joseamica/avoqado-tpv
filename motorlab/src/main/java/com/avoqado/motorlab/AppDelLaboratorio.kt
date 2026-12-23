@@ -264,7 +264,7 @@ internal fun fabricaDelLaboratorio(
         credencialBlumon = CredencialDelCliente(ApiConstants.USER_NAME_CORE, ApiConstants.USER_PASSWORD_CORE),
         urlDelServidor = urlDelServidor, credencialDelServidor = SinServidorDeAvoqado,
         pinDelServidor = null, llaveDeHuellas = llaveDeHuellas(context.noBackupFilesDir), libreta = libreta,
-        abrirChipMastercard = true,
+        abrirChip = true,
         formaDelSobre = formaDelSobre,
         perderLaRespuesta = perderLaRespuesta,
     )

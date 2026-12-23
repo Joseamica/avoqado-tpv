@@ -574,14 +574,16 @@ class ShiftRepository(
                     val current = proyeccionLocalDeCaja(venueId)
                     return Result.Success(current?.let(::proyectar) ?: shiftDto.toDomain())
                 }
+                var sinConfirmar = false
                 if (local?.localStatus == "OPEN" && local.openingStatus == "CONFIRMED" &&
                     local.closeOperationId == null && local.serverShiftId != null && shiftDto?.id != local.serverShiftId) {
                     val authority = autoridadLocal(venueId, "shifts:read")
                     val stateResponse = try {
-                        apiService.getKnownShiftState(venueId, local.serverShiftId)
+                        apiService.getKnownShiftState(venueId, local.serverShiftId).also(::siContesto)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                       catch (error: Exception) {
                         Timber.w(error, "No se pudo confirmar el estado de la caja identificada; se conserva la captura local.")
+                        sinConfirmar = true
                         null
                     }
                     verificarAutoridad(authority, "shifts:read")
@@ -591,7 +593,7 @@ class ShiftRepository(
                 }
                 if (shiftDto == null && local?.localStatus == "OPEN") {
                     // Ausencia de current no demuestra un cierre de nuestra sesión identificada.
-                    return Result.Success(proyeccionLocalDeCaja(venueId)?.let(::proyectar))
+                    return Result.Success(proyeccionLocalDeCaja(venueId)?.let(::proyectar)?.copy(sinConfirmar = sinConfirmar))
                 }
                 if (shiftDto != null && shiftDto.status == "OPEN") {
                     val saved = registrarCajaRemotaConocida(venueId, shiftDto)
@@ -599,7 +601,7 @@ class ShiftRepository(
                     val original = saved.getOrThrow()
                     // La foto remota vieja no deshace un cierre local de ESA caja.
                     if (original.localStatus != "OPEN" || original.serverShiftId != shiftDto.id)
-                        return Result.Success(proyectar(original))
+                        return Result.Success(proyectar(original).copy(sinConfirmar = sinConfirmar))
                 }
                 val shift = shiftDto?.toDomain()?.copy(localShiftSessionId = database.localShiftSessionDao().abierta(venueId)?.localSessionId)
 
@@ -646,7 +648,7 @@ class ShiftRepository(
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
           catch (error: Exception) {
             Timber.w(error, "D65: no se pudo preguntar por la caja del negocio; se conserva la caja cerrada.")
-            null
+            return Result.Success(proyectar(local).copy(sinConfirmar = true))
         }
         val remote = caja?.abierta
         if (remote == null || remote.venueId != venueId || remote.status != "OPEN" || remote.id == local.serverShiftId)
@@ -681,20 +683,25 @@ class ShiftRepository(
         val evidencia: String get() = localGson.toJson(completa ?: abierta)
     }
 
+    /** hz:6e9bf65f:D1: un 502-504 o 520-527 lo contesta el borde, no Avoqado: es lo mismo que no tener respuesta. */
+    private fun siContesto(respuesta: retrofit2.Response<*>) {
+        if (ApiException.HttpError(respuesta.code(), "").servidorNoContesto) throw java.io.IOException("HTTP ${respuesta.code()}")
+    }
+
     private fun cajaApagada() = secureStorage.contains("enable_shifts") && !secureStorage.getBoolean("enable_shifts", true)
 
     /** D24: la ruta sin cifras (permiso de cobrar). null = no se supo (sin red, 403, o un SERVIDOR sin la ruta: 404). */
-    private suspend fun cajaSinCifras(venueId: String, conocida: String?): CajaDelNegocio? =
-        apiService.getShiftIdentity(venueId, conocida).takeIf { it.isSuccessful }?.body()?.let { CajaDelNegocio(it.shift, it.known, null) }
+    private suspend fun cajaSinCifras(venueId: String, conocida: String?, exigeRespuesta: Boolean = false): CajaDelNegocio? =
+        apiService.getShiftIdentity(venueId, conocida).also { if (exigeRespuesta) siContesto(it) }.takeIf { it.isSuccessful }?.body()?.let { CajaDelNegocio(it.shift, it.known, null) }
 
     /**
      * D65/D24: cuál caja del negocio está abierta y, con [conocida], cómo está esa. Primero lo de siempre (GET /shift y el estado
      * de la conocida, con `shifts:read`); si el servidor contesta 403, la ruta sin cifras. null = no se supo.
      */
     private suspend fun preguntarCajaDelNegocio(venueId: String, conocida: String?): CajaDelNegocio? {
-        val actual = apiService.getCurrentShift(venueId)
+        val actual = apiService.getCurrentShift(venueId).also(::siContesto)
         // D24: con Caja apagada no se pregunta por la caja sin cifras (Codex r1 #9 y r2 #6: también tras un cierre observado).
-        if (actual.code() == 403) return if (cajaApagada()) null else cajaSinCifras(venueId, conocida)
+        if (actual.code() == 403) return if (cajaApagada()) null else cajaSinCifras(venueId, conocida, exigeRespuesta = true)
         if (!actual.isSuccessful) return null
         val completa = actual.body()?.shift
         val estado = if (conocida != null && completa?.status == "OPEN" && completa.id != conocida)

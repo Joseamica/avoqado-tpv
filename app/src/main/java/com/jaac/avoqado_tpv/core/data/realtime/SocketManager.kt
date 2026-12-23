@@ -589,6 +589,9 @@ class SocketManager @Inject constructor(
         CrashlyticsContext.logNetworkBreadcrumb("socket connected (id=${socket?.id()})")
     }
 
+    /** null sin conexión, y otro distinto en cada reconexión: dos lecturas iguales = no hubo corte en medio (hz:29b088b2:D1). */
+    fun idDeConexion(): String? = socket?.id()
+
     private val onDisconnect = Emitter.Listener { args ->
         val reason = args.getOrNull(0)?.toString() ?: "unknown"
         Timber.w("⚠️ Socket.IO disconnected: $reason")

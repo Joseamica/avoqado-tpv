@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.ImpresionNoEmpezada
+import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.avisoDeLaCopia
 import com.pax.dal.IDAL
 import com.pax.neptunelite.api.NeptuneLiteUser
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -146,15 +147,6 @@ class PrinterManager @Inject constructor(
      */
     private val printer: ImpresoraTermica?
         get() = if (esHardwarePax) impresoraPax else ImpresoraAngelPay.paraEstaTerminal()
-
-    /**
-     * La de la copia y el resumen de «Pagos»: en la Nexgo hacen la fila del recibo y la comanda. El SDK directo contesta antes de que
-     * acabe el papel, y la comanda siguiente encontraba la impresora ocupada (hz:a5bfc2b4:D1).
-     */
-    private val printerEnFila: ImpresoraTermica?
-        get() = if (esHardwarePax) impresoraPax else ImpresoraAngelPay.paraEstaTerminal { ticket ->
-            kotlinx.coroutines.runBlocking { angelPaySdkGateway.get().printTicket(ticket) }
-        }
 
     /**
      * 🔴 La PAX tiene UNA impresora ([impresoraPax]) y cada impresión la usa de `init()` a `start()`. Sin candado, dos a la vez
@@ -1416,6 +1408,21 @@ class PrinterManager @Inject constructor(
     }
 
     /**
+     * hz:7a1c7b0b:D1: la impresora del ticket y del resumen de «Pagos». En la Nexgo espera y revisa el papel
+     * ([AngelPaySdkGateway.imprimirCopia]); [alFallar] guarda la causa, que `start()` reduce a -1.
+     */
+    private fun impresoraDePagos(alFallar: (Throwable) -> Unit): ImpresoraTermica? =
+        if (esHardwarePax) impresoraPax else ImpresoraAngelPay.paraEstaTerminal { ticket ->
+            kotlinx.coroutines.runBlocking { angelPaySdkGateway.get().imprimirCopia(ticket) }.onFailure(alFallar)
+        }
+
+    /** hz:7a1c7b0b:D1: por qué no salió el ticket de «Pagos», como lo lee la CAJERA. */
+    private fun avisoDePagos(codigo: Int, falloNexgo: Throwable?): String =
+        falloNexgo?.let(::avisoDeLaCopia)
+            ?: textoDeLaImpresora(codigo)?.let { "No salió el ticket. $it" }
+            ?: "No se pudo imprimir. Intenta de nuevo."
+
+    /**
      * Print a single payment from payment history
      *
      * Prints a compact receipt for one payment.
@@ -1444,7 +1451,8 @@ class PrinterManager @Inject constructor(
         autofacturaAvailable: Boolean = false,
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printerEnFila ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1540,11 +1548,11 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir comprobante (código: $result)"))
+                Result.failure(Exception(avisoDePagos(result, falloNexgo), falloNexgo))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print payment history receipt")
-            Result.failure(e)
+            Result.failure(Exception("No se pudo imprimir. Intenta de nuevo.", e))
         } }
     }
 
@@ -1576,7 +1584,8 @@ class PrinterManager @Inject constructor(
         venueName: String? = null
     ): Result<Unit> {
         return synchronized(candado) { try {
-            val printerInstance = printerEnFila ?: return Result.failure(
+            var falloNexgo: Throwable? = null
+            val printerInstance = impresoraDePagos { falloNexgo = it } ?: return Result.failure(
                 Exception(motivoSinImpresora)
             )
 
@@ -1680,11 +1689,11 @@ class PrinterManager @Inject constructor(
                 Result.success(Unit)
             } else {
                 Timber.e("❌ [Printer] Print failed with code: $result")
-                Result.failure(Exception("Error al imprimir resumen de pagos (código: $result)"))
+                Result.failure(Exception(avisoDePagos(result, falloNexgo), falloNexgo))
             }
         } catch (e: Exception) {
             Timber.e(e, "❌ [Printer] Failed to print payments summary")
-            Result.failure(e)
+            Result.failure(Exception("No se pudo imprimir. Intenta de nuevo.", e))
         } }
     }
 

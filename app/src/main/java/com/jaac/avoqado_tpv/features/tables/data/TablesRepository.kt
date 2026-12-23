@@ -597,7 +597,8 @@ class TablesRepository @Inject constructor(
     private fun Response<OrderDetailResponse>.toOrderDetailResult(): Result<OrderDetail> {
         val data = body()?.data
         return if (isSuccessful && data != null) {
-            Result.success(data)
+            // hz:9a3fa1e1:D4: el SERVIDOR los manda del más nuevo al más viejo y la ronda salía al revés de como se tecleó.
+            Result.success(data.copy(items = data.items.sortedBy { it.createdAt.orEmpty() }))
         } else {
             val cuerpo = errorBody()?.string()
             Result.failure(

@@ -6,11 +6,14 @@ import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.features.permissions.data.repository.PermissionsRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.FloorElementsResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TableOwnershipSettingsDto
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.TablesResponse
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.FloorElement
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.TableTimeColors
 import io.mockk.coEvery
 import io.mockk.every
@@ -69,6 +72,25 @@ class TablesRepositoryReadsTest {
         assertThat(repo.ownership.value).isEqualTo(propiedad)
         repo.propiedadSinServidor(mesasPorMesero = true, staffId = "gerente")
         assertThat(repo.ownership.value.isLockedForMe("mesero-1")).isFalse()
+    }
+
+    /** PAX, 23-dic: el SERVIDOR manda los productos del más nuevo al más viejo; la ronda enviada salía al revés de como se tecleó. */
+    @Test
+    fun D4_los_productos_de_la_cuenta_salen_como_se_teclearon() = runTest {
+        val ronda = "2026-12-23T07:30:46.612Z"
+        val cuenta = OrderDetail(
+            id = "o1",
+            items = listOf(
+                OrderDetailItem(id = "tercero", createdAt = "2026-12-23T07:41:02.100Z", sentToKitchenAt = "2026-12-23T07:41:02.110Z"),
+                OrderDetailItem(id = "segundo", createdAt = "2026-12-23T07:30:46.604Z", sentToKitchenAt = ronda),
+                OrderDetailItem(id = "primero", createdAt = "2026-12-23T07:30:46.598Z", sentToKitchenAt = ronda),
+            ),
+        )
+        coEvery { api.getOrder(venueId, "o1") } returns Response.success(OrderDetailResponse(success = true, data = cuenta))
+
+        val leida = repo.getOrder(venueId, "o1").getOrThrow()
+
+        assertThat(leida.items.map { it.id }).containsExactly("primero", "segundo", "tercero").inOrder()
     }
 
     // region — getTables

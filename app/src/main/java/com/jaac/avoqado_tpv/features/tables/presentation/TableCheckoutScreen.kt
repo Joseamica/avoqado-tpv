@@ -298,7 +298,8 @@ fun TableCheckoutScreen(
     val ciclo = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.notice) {
         state.notice?.let {
-            snackbarHostState.showSnackbar(it)
+            // hz:9a3fa1e1:D4: con el recibo arriba sobra: ahí ya lo dice, y el aviso asomaba por los lados.
+            if (state.cashReceipt == null) snackbarHostState.showSnackbar(it)
             viewModel.consumeNotice()
         }
     }

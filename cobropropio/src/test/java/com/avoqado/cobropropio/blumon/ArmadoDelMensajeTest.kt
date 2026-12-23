@@ -272,6 +272,16 @@ class ArmadoDelMensajeTest {
         assertEquals((esperados - "9F3306E0B8C8" - "50044D43").joinToString(""), tags(chipCompleta.con(sin = setOf(0x9F33, 0x50))))
     }
 
+    /**
+     * Los mismos 21 y en el mismo orden que k2, no los de la Amex sin contacto. Al fixture le faltan siete y ninguno se omite: seis van con
+     * largo 00, y el 9F03, que el kernel de contacto no devuelve, en ceros.
+     */
+    @Test fun `k2b chip Amex manda los mismos 21 tags en orden y el que falta va con largo 00`() = assertEquals(listOf(
+        "9F270280", "9F2616A1B2C3D4E5F60718", "9F3708A1B2C3D4", "9F36040001", "9C0200", "82042000", "9F3300", "9F3406440302",
+        "9A00", "5F2A03484", "9F0212000000012345", "9F0312000000000000", "9F3500", "5F3400", "9F101406010A03A00000",
+        "8416A000000025010801", "9F0900", "9F1A03484", "95100000008000", SERIE_9F1E, "5000",
+    ).joinToString(""), tags(LecturasDePrueba.amexChipVenta(importe)))
+
     @Test fun `k3 chip Mastercard lleva DUKPT`() {
         val l = LecturasDePrueba.mastercardChipVenta(importe)
         assertTrue(armado.necesitaDukpt(l))

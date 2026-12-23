@@ -141,7 +141,8 @@ internal object TablaDeAdmision {
         // exactamente 4 dígitos: un «484» recortado (como Blumon recorta 5F2A/9F1A) nunca cuenta como extranjero
         val pais = lectura.tags[0x5F28]?.takeIf { PAIS_4.matches(it) }
         return c.marca == lectura.kernel && c.entrada == lectura.entrada && c.operacion == operacion &&
-            (c.entrada != Entrada.CHIP || c.marca == lectura.marcaPorAid()) && // por chip, el 84 es el de esa misma marca
+            // `reglaDelChip` sólo pide que ALGUNA marca abierta tenga ese 84; aquí, que sea la de este perfil
+            (c.entrada != Entrada.CHIP || c.marca == lectura.marcaPorAid()) &&
             lectura.resultado in perfil.resultadoKernel && lectura.codigoKernel in perfil.codigoKernel &&
             lectura.cvm in perfil.cvm &&
             (if (perfil.nipFueraDeLinea) nipSinFirma(lectura) else perfil.tag9F34?.contains(tag9F34) ?: sinCvm(tag9F34)) &&

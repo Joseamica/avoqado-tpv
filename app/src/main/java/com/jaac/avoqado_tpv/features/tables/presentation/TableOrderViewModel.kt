@@ -961,8 +961,9 @@ class TableOrderViewModel @Inject constructor(
 
     }
 
-    fun consumeNotice() {
-        _notice.value = null
+    /** Como [consumeError]: sólo el que se mostró, nunca uno más nuevo. */
+    fun consumeNotice(mostrado: String) {
+        _notice.compareAndSet(mostrado, null)
     }
 
     /**

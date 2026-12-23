@@ -142,15 +142,11 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
  * se rechazan hasta que haya una pausa. El botón lo sabe solo, sin que nadie escriba una clave. Un toque nuevo, o en otro lugar, entra siempre.
  */
 internal fun Modifier.sinToquesDeAntes(prendido: Boolean): Modifier = composed {
-    val ventana = LocalWindowInfo.current
+    val alFrente = LocalWindowInfo.current.isWindowFocused // al cerrarse el recibo, el botón que tapaba acaba de salir
     val desde = remember { mutableLongStateOf(0L) }
-    DisposableEffect(prendido) {
+    DisposableEffect(prendido, alFrente) {
         desde.longValue = SystemClock.uptimeMillis()
         onDispose {}
-    }
-    LaunchedEffect(ventana) {
-        // Al cerrarse el recibo, el botón que tapaba acaba de salir.
-        snapshotFlow { ventana.isWindowFocused }.collect { desde.longValue = SystemClock.uptimeMillis() }
     }
     val lugar = remember { mutableStateOf(Offset.Unspecified) }
     onGloballyPositioned {

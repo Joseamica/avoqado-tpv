@@ -1054,12 +1054,19 @@ class MesasEnPantallaTest {
         tocarConElDedo(efectivo)
         assertThat(cobros).isEqualTo(2)
 
-        // El que cae pasado el medio segundo, sin pausa desde «Listo», tampoco (founder: «B»).
+        // El que cae pasado el medio segundo, sin pausa desde «Listo», tampoco (founder: «B»). El primero va junto al botón: en el botón, su animación
+        // se come 0.3 s de este reloj y ya sería una pausa.
+        esperar()
+        tocarConElDedo(efectivo + Offset(0f, 76f))
         laPantallaQueda(alFrente = false)
         laPantallaQueda(alFrente = true)
         esperarMs(450)
         tocarConElDedo(efectivo)
         assertThat(cobros).isEqualTo(2)
+
+        esperar()
+        tocarConElDedo(efectivo)
+        assertThat(cobros).isEqualTo(3)
     }
 
     @Test

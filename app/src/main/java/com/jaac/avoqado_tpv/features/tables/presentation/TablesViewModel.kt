@@ -38,6 +38,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -252,6 +255,14 @@ class TablesViewModel @Inject constructor(
     /** hz:518a5782:D8: quita el «Mesas actualizadas» a los [PLAN_AL_DIA_MS] de la última vuelta. */
     private var planAlDiaJob: Job? = null
 
+    private val _avisaDelPlano = MutableStateFlow(false)
+
+    /**
+     * ¿Sale el aviso del plano guardado? No mientras la franja de arriba de toda la app diga que no hay conexión: eran dos avisos con dos
+     * «Reintentar», 108 de los 640 dp. Ver [decidirElAvisoDelPlano].
+     */
+    val avisaDelPlano: StateFlow<Boolean> = _avisaDelPlano.asStateFlow()
+
     /** hz:518a5782:D2: la carga que pidió el latido, mientras sigue en camino ([recargarAlVolverElServidor]). */
     private var recargaDelLatido: Job? = null
     private var didLoadOnce = false
@@ -291,6 +302,7 @@ class TablesViewModel @Inject constructor(
         }
         listenToSocketEvents()
         recargarAlVolverElServidor()
+        decidirElAvisoDelPlano()
         deviceInfoManager.getVenueId()?.let { venueId ->
             abrirComoSeDejo(venueId)
             viewModelScope.launch {
@@ -662,6 +674,26 @@ class TablesViewModel @Inject constructor(
         return carga
     }
 
+    /**
+     * El aviso espera [AVISO_DEL_PLANO_MS]: al caerse la red, la franja de arriba tarda 3 s en salir, y al volver, el plano llega solo (D2)
+     * mientras ella dice «Conectado». Mientras tanto lo dice el encabezado. El verde «Mesas actualizadas» sólo va en el lugar del naranja:
+     * está para que la lista no brinque (hz:518a5782:D8).
+     */
+    private fun decidirElAvisoDelPlano() {
+        viewModelScope.launch {
+            combine(connectionStateManager.connectionState, _uiState) { red, s -> Triple(red.isFullyConnected, s.isOffline, s.planAlDia) }
+                .distinctUntilChanged()
+                .collectLatest { (conectada, guardado, alDia) ->
+                    if (!conectada || !(guardado || alDia)) {
+                        _avisaDelPlano.value = false
+                    } else if (guardado) {
+                        delay(AVISO_DEL_PLANO_MS)
+                        _avisaDelPlano.value = true
+                    }
+                }
+        }
+    }
+
     private fun quitarPlanAlDiaEnUnRato() {
         planAlDiaJob?.cancel()
         planAlDiaJob = viewModelScope.launch {
@@ -887,5 +919,8 @@ class TablesViewModel @Inject constructor(
         const val SOCKET_RELOAD_MAX_MS = 5_000L
         /** Lo mismo que el «Conectado» del aviso de conexión (`ConnectionViewModel`). */
         const val PLAN_AL_DIA_MS = 2_000L
+
+        /** Más que los 3 s que tarda la franja de «Sin internet» y que los 2 s de su «Conectado». */
+        const val AVISO_DEL_PLANO_MS = 4_000L
     }
 }

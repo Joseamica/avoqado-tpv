@@ -68,8 +68,9 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.components.rememberResponsiveSizes
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaNaranja
+import com.jaac.avoqado_tpv.core.presentation.theme.FranjaVerde
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
-import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.TiempoEnMesa
@@ -107,6 +108,7 @@ fun TablesScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val viewMode by viewModel.viewMode.collectAsStateWithLifecycle()
+    val avisaDelPlano by viewModel.avisaDelPlano.collectAsStateWithLifecycle()
     val isOpeningTable by viewModel.isOpeningTable.collectAsStateWithLifecycle()
     val openTableError by viewModel.openTableError.collectAsStateWithLifecycle()
     // hz:d9cc7052:D2: una sola hora para el plano, la lista y la ventana.
@@ -136,6 +138,7 @@ fun TablesScreen(
         },
         esperaDe = esperaDe,
         onQuarantineClick = { showQuarantineSheet = true },
+        avisaDelPlano = avisaDelPlano,
     )
 
     // Cuarentena visible (Plan C, Task 9) — badge en la topbar de
@@ -246,6 +249,7 @@ internal fun TablesScreenContent(
     onTableClick: (DiningTable) -> Unit,
     onQuarantineClick: () -> Unit = {},
     esperaDe: (DiningTable) -> EsperaDeMesa? = { null },
+    avisaDelPlano: Boolean = true,
 ) {
     val areas = remember(uiState.tables) { uiState.areas }
     val area = uiState.areaALaVista(viewMode)
@@ -255,7 +259,8 @@ internal fun TablesScreenContent(
             Column {
                 AvoqadoTopBar(
                     title = "Mesas",
-                    subtitle = tablesSubtitle(uiState.tables),
+                    // Sin conexión lo que se ve es de antes: se dice aquí, sin otra franja.
+                    subtitle = if (uiState.isOffline && !avisaDelPlano) "Último plano guardado" else tablesSubtitle(uiState.tables),
                     onNavigationClick = onNavigateBack,
                     actions = {
                         // Oculto con count=0 (QuarantineBadgeButton se auto-esconde) — nunca
@@ -264,7 +269,7 @@ internal fun TablesScreenContent(
                         TableViewModeToggle(mode = viewMode, onChange = onViewModeChange)
                     },
                 )
-                if (uiState.isOffline || uiState.planAlDia) {
+                if (avisaDelPlano && (uiState.isOffline || uiState.planAlDia)) {
                     AvisoDelPlano(alDia = !uiState.isOffline, onRetry = onRetry)
                 }
                 if (areas.size > 1) {
@@ -402,7 +407,7 @@ private fun ToggleSegment(
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// OFFLINE BANNER — mismo lenguaje visual que ConnectionBanner.kt
+// AVISO DEL PLANO GUARDADO — mismos colores que la franja de arriba (DeviceAlertBanner)
 // ══════════════════════════════════════════════════════════════════════
 
 /**
@@ -417,7 +422,7 @@ private fun AvisoDelPlano(alDia: Boolean, onRetry: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (alDia) MaterialTheme.avoqadoColors.statusSuccess else MaterialTheme.avoqadoColors.offlineOrange)
+            .background(if (alDia) FranjaVerde else FranjaNaranja)
             // TalkBack lee el aviso cuando cambia, sin cortar lo que está leyendo (Codex D8 r2 #5).
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 12.dp, vertical = 6.dp),

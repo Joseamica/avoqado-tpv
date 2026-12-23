@@ -6,6 +6,7 @@ import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
+import com.jaac.avoqado_tpv.core.util.ConnectionState
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.Latido
@@ -80,6 +81,8 @@ class TablesViewModelTest {
     private val ownership = MutableStateFlow(TablesRepository.TableOwnership())
     /** El latido de la TPV: cada escritura trae si el SERVIDOR contestó (D13). Arranca con uno viejo que sí contestó. */
     private val latido = MutableStateFlow(Latido(escrituras = 5, contesto = true))
+    /** Lo que pinta la franja de arriba de toda la app. */
+    private val red = MutableStateFlow(ConnectionState())
     private lateinit var tableSession: TableSession
     private lateinit var socketEvents: MutableSharedFlow<SocketEvent>
 
@@ -91,6 +94,8 @@ class TablesViewModelTest {
         clearMocks(repository, coordinator, deviceInfoManager, socketManager, syncOutbox, connectionStateManager)
         latido.value = Latido(escrituras = 5, contesto = true)
         every { connectionStateManager.latido } returns latido
+        red.value = ConnectionState()
+        every { connectionStateManager.connectionState } returns red
         ownership.value = TablesRepository.TableOwnership()
         every { repository.ownership } returns ownership
         coEvery { saldoDeMesaSinRed.tieneAlgoSinSubir(any(), any(), any()) } returns false
@@ -695,6 +700,56 @@ class TablesViewModelTest {
         advanceTimeBy(1_000) // la primera vuelta ya cumplió sus 2 s: no apaga la segunda
 
         assertThat(vm.uiState.value.planAlDia).isTrue()
+    }
+
+    // endregion
+
+    // region — hz:9a3fa1e1:D4: un solo aviso de conexión a la vez
+
+    @Test
+    fun D4_sin_conexion_lo_dice_la_franja_de_arriba_y_el_aviso_del_plano_no_se_le_encima() = runTest {
+        red.value = ConnectionState(hasInternet = false)
+        val vm = conLaListaViejaSinRed()
+        advanceTimeBy(60_000)
+        assertThat(vm.avisaDelPlano.value).isFalse()
+
+        // Vuelve la red y el plano llega 3 s después: ni naranja ni verde, que la lista no brinque.
+        red.value = ConnectionState()
+        advanceTimeBy(3_000)
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+        latido.value = Latido(escrituras = 6, contesto = true)
+
+        assertThat(vm.uiState.value.isOffline).isFalse()
+        advanceTimeBy(60_000)
+        assertThat(vm.avisaDelPlano.value).isFalse()
+    }
+
+    @Test
+    fun D4_con_conexion_pero_sin_plano_el_aviso_sale_a_los_4_s_y_se_va_en_verde() = runTest {
+        val vm = conLaListaViejaSinRed()
+        advanceTimeBy(3_999)
+        assertThat(vm.avisaDelPlano.value).isFalse()
+        advanceTimeBy(2)
+        assertThat(vm.avisaDelPlano.value).isTrue()
+
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table(id = "nueva")))
+        vm.refresh()
+
+        assertThat(vm.uiState.value.planAlDia).isTrue()
+        assertThat(vm.avisaDelPlano.value).isTrue() // «Mesas actualizadas», en el lugar del naranja
+        advanceTimeBy(2_001)
+        assertThat(vm.avisaDelPlano.value).isFalse()
+    }
+
+    @Test
+    fun D4_si_la_conexion_se_cae_con_el_aviso_puesto_se_quita_y_queda_solo_el_de_arriba() = runTest {
+        val vm = conLaListaViejaSinRed()
+        advanceTimeBy(4_001)
+        assertThat(vm.avisaDelPlano.value).isTrue()
+
+        red.value = ConnectionState(hasServer = false)
+
+        assertThat(vm.avisaDelPlano.value).isFalse()
     }
 
     // endregion

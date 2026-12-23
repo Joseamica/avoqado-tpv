@@ -33,9 +33,12 @@ class MesasEnPantallaTest {
         mesas: List<DiningTable> = listOf(m1, sinLugar, enSalon, deJuan, lugarLibre),
         onArea: (String?) -> Unit = {},
         onMesa: (DiningTable) -> Unit = {},
+        sinConexion: Boolean = false,
+        avisa: Boolean = false,
     ) = nodos {
         TablesScreenContent(
-            uiState = TablesUiState(isLoading = false, tables = mesas, selectedAreaId = area),
+            uiState = TablesUiState(isLoading = false, tables = mesas, selectedAreaId = area, isOffline = sinConexion),
+            avisaDelPlano = avisa,
             viewMode = modo,
             onNavigateBack = {},
             onViewModeChange = {},
@@ -99,6 +102,16 @@ class MesasEnPantallaTest {
 
         assertThat(plano.textos()).doesNotContain("Barra")
         assertThat(plano.textos()).contains("M1")
+    }
+
+    @Test
+    fun D4_sin_conexion_el_encabezado_dice_que_es_el_ultimo_plano_y_no_sale_otra_franja() {
+        val arriba = pantalla(TableViewMode.CANVAS, sinConexion = true).textos()
+        assertThat(arriba).contains("Último plano guardado")
+        assertThat(arriba).containsNoneOf("Mostrando el último plano guardado", "Reintentar", "2 libres · 1 ocupada")
+
+        val conAviso = pantalla(TableViewMode.CANVAS, sinConexion = true, avisa = true).textos()
+        assertThat(conAviso).containsAtLeast("Mostrando el último plano guardado", "Reintentar", "2 libres · 1 ocupada")
     }
 
     private fun ventana(mesa: DiningTable, aviso: String? = null, cobrar: String? = null, agregar: Boolean = true, onAbrir: (Int) -> Unit = {}) =

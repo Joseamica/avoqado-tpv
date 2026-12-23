@@ -175,6 +175,9 @@ val LightSurfaceContainer = Color(0xFFF5F5F5)
 val LightSurfaceContainerHigh = Color(0xFFF0F0F0)
 val LightSurfaceContainerHighest = Color(0xFFEBEBEB)
 val LightScrim = Color.Black
+val LightInverseSurface = Gray900 // avisos de abajo (snackbar)
+val LightInverseOnSurface = Color.White
+val LightInversePrimary = AvoqadoGreenLight
 
 // ========== Dark Theme Colors (Avoqado Dashboard Web) ==========
 
@@ -233,6 +236,27 @@ val DarkOnSurfaceVariant = Color(0xFFB5B5B5) // oklch(0.708 0 0) - Muted text
 // Outlines & Borders (subtle in dark mode)
 val DarkOutline = Color(0xFF383838) // oklch(0.269 0 0) - Borders
 val DarkOutlineVariant = Color(0xFF2A2A2A) // oklch(0.205 0 0) - Subtle dividers
+
+// Lo que no se define, Material lo pone morado: ventanas, hojas, tarjetas y avisos de abajo salían de otro color que el fondo.
+val DarkSurfaceTint = Color.Transparent
+val DarkSurfaceContainerLowest = Color(0xFF161616)
+val DarkSurfaceContainerLow = Color(0xFF222222) // hojas
+val DarkSurfaceContainer = Color(0xFF2A2A2A) // menús
+val DarkSurfaceContainerHigh = Color(0xFF333333) // ventanas
+val DarkSurfaceContainerHighest = Color(0xFF3D3D3D) // tarjetas
+val DarkInverseSurface = Color(0xFFE8E8E8) // avisos de abajo (snackbar)
+val DarkInverseOnSurface = Color(0xFF2A2A2A)
+val DarkInversePrimary = Color(0xFF047857)
+
+// ========== Franjas de aviso (arriba de la pantalla) ==========
+
+// Iguales en los dos temas, para que la letra blanca se lea (4.5:1 o más). Los colores de estado de abajo son para letra e íconos
+// sobre el fondo de la pantalla: con letra blanca encima no llegan a 3:1.
+val FranjaNaranja = Color(0xFFC2410C) // sin conexión, batería baja
+val FranjaVerde = Color(0xFF047857) // conectado, al día
+val FranjaRoja = Color(0xFFB91C1C) // batería crítica
+val FranjaAzul = Color(0xFF1D4ED8) // versión nueva
+val FranjaAmarilla = Color(0xFFFBBF24) // lleva letra oscura
 
 // ========== Custom Semantic Colors (beyond Material 3) ==========
 

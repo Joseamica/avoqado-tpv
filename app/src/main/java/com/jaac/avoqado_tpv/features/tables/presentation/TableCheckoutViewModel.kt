@@ -198,7 +198,7 @@ data class TableCheckoutState(
 
     val isOnline: Boolean = true,
     /**
-     * D90 (PAX, 16-nov): `false` mientras el letrero «Sin conexión a internet» está puesto ([ConnectionStateManager]). Al volver
+     * D90 (PAX, 16-nov): `false` mientras el letrero «Sin internet» está puesto ([ConnectionStateManager]). Al volver
      * la red, el aparato avisa (→ [isOnline]) ~2 s antes de que la comprobación de conexión quite el letrero: la tarjeta espera
      * al letrero para no verse habilitada debajo de él.
      */
@@ -416,7 +416,7 @@ class TableCheckoutViewModel @Inject constructor(
     private val deviceInfoManager: DeviceInfoManager,
     /** D86: saldo sin red de una mesa que esta terminal abrió sin red. */
     private val saldoDeMesaSinRed: SaldoDeMesaSinRed,
-    /** D90: el estado que pinta el letrero «Sin conexión a internet». */
+    /** D90: el estado que pinta el letrero «Sin internet». */
     private val connectionStateManager: ConnectionStateManager,
     /** D9 (Codex r1 de la unión): dinero de TARJETA de esta cuenta que el SERVIDOR todavía no confirma. */
     private val dineroDeTarjeta: DineroDeTarjetaDeLaCuenta,

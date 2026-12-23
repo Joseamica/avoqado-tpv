@@ -152,6 +152,21 @@ class ReciboDelEfectivoTest {
         coVerify(exactly = 2) { impresora.imprimir(any()) }
     }
 
+    /** Auditoría r1 #5: con un papel que tarda, «Listo» y el siguiente abono llegan antes de que acabe de salir. */
+    @Test
+    fun D4_el_papel_que_acaba_tarde_no_le_dice_Ticket_impreso_al_cobro_siguiente() = runTest {
+        val saliendo = CompletableDeferred<Result<Unit>>()
+        coEvery { impresora.imprimir(any()) } coAnswers { saliendo.await() }
+        val vm = ReciboDelEfectivoViewModel(impresora, ajustes)
+        vm.empezar()
+        vm.imprimir(recibo("70.75"))
+
+        vm.empezar()
+        saliendo.complete(Result.success(Unit))
+
+        assertThat(vm.papel.value).isEqualTo(EstadoDelPapel(hayImpresora = true))
+    }
+
     @Test
     fun D4_si_no_sale_el_papel_se_dice_por_que_y_el_siguiente_cobro_empieza_limpio() = runTest {
         coEvery { impresora.imprimir(any()) } returns Result.failure(Exception("La impresora no tiene papel"))

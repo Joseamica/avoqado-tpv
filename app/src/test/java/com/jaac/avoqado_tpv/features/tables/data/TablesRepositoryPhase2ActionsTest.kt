@@ -124,6 +124,8 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(result.getOrThrow().queued).isTrue()
         assertThat(payloadSlot.captured["orderId"].asString).isEqualTo(orderId)
         assertThat(payloadSlot.captured["sourceOrderId"].asString).isEqualTo("order-2")
+        // hz:9a3fa1e1:D4: sin esto el SERVIDOR rechaza juntar una cuenta sin mesa (409 TAB_SLOT_MERGE_NEEDS_UPDATE).
+        assertThat(payloadSlot.captured["porCuenta"].asBoolean).isTrue()
     }
 
     /** 🔴 hz:b7db38c8:D1: si se pierde la respuesta, la cola repite la unión con la llave del POST y el SERVIDOR contesta lo mismo. */
@@ -140,6 +142,7 @@ class TablesRepositoryPhase2ActionsTest {
         assertThat(cuerpos.map { it.httpOperation!!.id }).isEqualTo(ids)
         assertThat(ids.toSet()).hasSize(2) // una llave por toque
         assertThat(cuerpos[0].httpOperation!!.deviceId).isEqualTo("7d444840-9dc0-11d1-b245-5ffdce74fad2")
+        assertThat(cuerpos.map { it.porCuenta }).containsExactly(true, true)
     }
 
     @Test

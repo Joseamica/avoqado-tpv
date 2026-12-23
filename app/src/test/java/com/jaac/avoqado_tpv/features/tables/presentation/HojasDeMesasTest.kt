@@ -26,6 +26,11 @@ class HojasDeMesasTest {
     )
 
     @Test
+    fun D4_el_mesero_sale_con_su_nombre_y_la_inicial_de_su_apellido() {
+        assertThat(listOf("María González", " José  Luis Ruiz ", "Ana").map(::nombreCorto)).containsExactly("María G.", "José L.", "Ana").inOrder()
+    }
+
+    @Test
     fun D4_las_mesas_libres_salen_por_area_y_en_el_orden_en_que_se_cuentan() {
         val mesas = listOf(mesa("M10", "Salón"), mesa("7"), mesa("M2", "Salón"), mesa("T1", "Terraza"), mesa("M1", " "))
 

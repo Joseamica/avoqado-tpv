@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import com.jaac.avoqado_tpv.soltarMain
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
@@ -1272,19 +1273,86 @@ class TablesViewModelTest {
         assertThat(aAbierta).isTrue()
     }
 
-    /** La mesa se veía libre, pero otro aparato la acababa de abrir y ya mandó una ronda: el mesero cae en la cuenta, no en un menú en blanco. */
+    /** La mesa se veía libre, pero otro aparato la acababa de abrir: el mesero cae en la cuenta, no en un menú en blanco. */
     @Test
-    fun D4_al_abrir_se_sabe_si_la_cuenta_ya_tenia_movimientos() = runTest {
+    fun D4_al_abrir_se_sabe_si_la_cuenta_ya_existia() = runTest {
         val vm = createViewModel()
-        val yaTenia = mutableListOf<Boolean>()
+        val yaExistia = mutableListOf<Boolean>()
 
-        listOf(1, 3).forEach { version ->
+        // La de otro, recién abierta y sin nada mandado, también viene en versión 1 (auditoría r1 #6).
+        listOf(true, false).forEach { nueva ->
             coEvery { repository.openTable(venueId, "mesa-A", 2) } returns
-                Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-$version", orderNumber = "A-1", version = version, isProvisional = false))
-            vm.openTableAndOrder(table(id = "mesa-A", number = "A"), covers = 2) { yaTenia += it }
+                Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-$nueva", orderNumber = "A-1", version = 1, isProvisional = false, isNewOrder = nueva))
+            vm.openTableAndOrder(table(id = "mesa-A", number = "A"), covers = 2) { yaExistia += it }
         }
 
-        assertThat(yaTenia).containsExactly(false, true).inOrder()
+        assertThat(yaExistia).containsExactly(false, true).inOrder()
+    }
+
+    private fun lugarDeBarra(n: Int) = table(id = "b$n", number = "Barra $n", areaId = null, areaName = null).copy(isTabSlot = true)
+
+    private val lugarOcupado = Result.failure<TablesRepository.TableOpenOutcome>(
+        BackendHttpException(statusCode = 403, message = "Ese lugar ya lo ocupa otra cuenta", errorCode = TablesRepository.TAB_SLOT_TAKEN),
+    )
+
+    /** Auditoría r1 #2: dos meseros tocan «Abrir cuenta» a la vez y a los dos les toca el mismo lugar de barra. */
+    @Test
+    fun D4_si_otro_aparato_gana_el_lugar_Abrir_cuenta_toma_el_siguiente() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(10), lugarDeBarra(1), lugarDeBarra(2)))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.openTable(venueId, "b1", 2) } returns lugarOcupado
+        coEvery { repository.openTable(venueId, "b2", 2) } returns
+            Result.success(TablesRepository.TableOpenOutcome(orderId = "orden-b2", orderNumber = "B-2", version = 1, isProvisional = false))
+        val vm = createViewModel()
+        var abierta = false
+
+        vm.openTableAndOrder(lugarDeBarra(1), covers = 2) { abierta = true }
+
+        assertThat(abierta).isTrue()
+        assertThat(tableSession.current()?.tableId).isEqualTo("b2")
+        assertThat(tableSession.current()?.tableNumber).isEqualTo("Barra 2")
+        assertThat(vm.openTableError.value).isNull()
+        assertThat(vm.isOpeningTable.value).isFalse()
+    }
+
+    @Test
+    fun D4_sin_otro_lugar_o_en_una_mesa_se_dice_por_que_y_no_se_abre_otra() = runTest {
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(lugarDeBarra(1), table(id = "t1"), table(id = "t2")))
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.openTable(any(), any(), any()) } returns lugarOcupado
+        val vm = createViewModel()
+        var abiertas = 0
+
+        listOf(lugarDeBarra(1), table(id = "t1")).forEach { tocada ->
+            vm.clearOpenTableError()
+            vm.openTableAndOrder(tocada, covers = 2) { abiertas++ }
+            assertThat(vm.openTableError.value).isEqualTo("Ese lugar ya lo ocupa otra cuenta")
+            coVerify(exactly = 1) { repository.openTable(venueId, tocada.id, 2) }
+        }
+
+        assertThat(abiertas).isEqualTo(0)
+        coVerify(exactly = 0) { repository.openTable(venueId, "t2", any()) }
+    }
+
+    /** Auditoría r1 #1: si al entrar no había nada sin enviar, lo que aparezca después es de quien está aquí, no de otro mesero. */
+    @Test
+    fun D4_la_sesion_sabe_si_al_entrar_ya_habia_algo_sin_enviar() = runTest {
+        pendingCart.ensureOrder("con-borrador")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        val vm = createViewModel()
+
+        listOf("con-borrador" to false, "limpia" to true).forEach { (orden, limpia) ->
+            coEvery { repository.openTable(venueId, "mesa-A", 2) } returns
+                Result.success(TablesRepository.TableOpenOutcome(orderId = orden, orderNumber = "A-1", version = 1, isProvisional = false))
+            vm.openTableAndOrder(table(id = "mesa-A", number = "A"), covers = 2) {}
+            assertThat(tableSession.current()?.orderId).isEqualTo(orden)
+            assertThat(tableSession.current()?.sinBorradorAlEntrar).isEqualTo(limpia)
+
+            tableSession.clear()
+            vm.viewExistingCheck(table(id = "mesa-A", number = "A").copy(openOrders = listOf(OpenCheckSummary(id = orden, total = BigDecimal("50.00"))))) {}
+            assertThat(tableSession.current()?.orderId).isEqualTo(orden)
+            assertThat(tableSession.current()?.sinBorradorAlEntrar).isEqualTo(limpia)
+        }
     }
 
     // endregion

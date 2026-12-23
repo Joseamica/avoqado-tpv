@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.app.Application
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.google.common.truth.Truth.assertThat
@@ -9,11 +11,14 @@ import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.math.BigDecimal
 
 /** hz:9a3fa1e1:D4 (22-dic): el plano, la lista y la ventana de la mesa, pintados de verdad a 360 × 640 dp: qué se lee y qué responde al dedo. */
@@ -79,7 +84,7 @@ class MesasEnPantallaTest {
         var mesa: DiningTable? = null
         val sinMesa = pantalla(TableViewMode.CANVAS, area = SIN_MESA, onMesa = { mesa = it })
 
-        assertThat(sinMesa.textos()).containsAtLeast("Abrir cuenta", "Juan", "Barra 1 · Luis")
+        assertThat(sinMesa.textos()).containsAtLeast("Abrir cuenta", "Juan", " · Barra 1", "Luis")
         assertThat(sinMesa.textos()).containsNoneOf("M1", "Barra 2")
         sinMesa.queSeTocan().single { it.dice("Abrir cuenta") }.tocar()
         assertThat(mesa).isEqualTo(lugarLibre)
@@ -181,6 +186,62 @@ class MesasEnPantallaTest {
         assertThat(apagados(partes = 2, cobrando = 1)).containsExactly("Una parte menos", "Cobrar una parte menos")
         assertThat(apagados(partes = 20, cobrando = 20)).containsExactly("Una parte más", "Cobrar una parte más")
         assertThat(apagados(partes = 3, cobrando = 2)).isEmpty()
+    }
+
+    private val cafe = OrderDetailItem(id = "cafe", productName = "Café", total = BigDecimal("45.00"))
+    private val pan = OrderDetailItem(id = "pan", productName = "Pan", total = BigDecimal("30.00"))
+    private val te = OrderDetailItem(id = "te", productName = "Té", total = BigDecimal("25.00"))
+    private val deTres = OrderDetail(id = "orden-1", items = listOf(cafe, pan, te))
+
+    /** Auditoría r1 #7: con la hoja abierta, otro aparato quita el Pan ya elegido. Se mandaba también y el SERVIDOR rechazaba todo. */
+    @Test
+    fun D4_separar_manda_solo_lo_que_sigue_en_la_cuenta() {
+        val enPantalla = mutableStateOf(deTres)
+        var separados: Set<String>? = null
+        val hoja = nodos(enVentana = true) { SplitOrderSheet(enPantalla.value, isSplitting = false, onDismiss = {}, onConfirm = { separados = it }) }
+        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") }.forEach { it.tocar() }
+
+        enPantalla.value = deTres.copy(items = listOf(cafe, te))
+        laVentanaAhora().queSeTocan().single { it.dice("Separar 1 producto · $45.00") }.tocar()
+
+        assertThat(separados).containsExactly("cafe")
+    }
+
+    @Test
+    fun D4_la_cortesia_manda_solo_lo_que_sigue_en_la_cuenta() {
+        val enPantalla = mutableStateOf(deTres)
+        var regalados: Set<String>? = null
+        val hoja = nodos(enVentana = true) {
+            CompOrderSheet(
+                enPantalla.value, isComping = false, isOnline = true, onDismiss = {}, onConfirmWhole = {}, onConfirmItems = { ids, _ -> regalados = ids },
+            )
+        }
+        hoja.queSeTocan().filter { it.dice("1× Café") || it.dice("1× Pan") || it.dice("Error de entrada") }.forEach { it.tocar() }
+
+        enPantalla.value = deTres.copy(items = listOf(cafe, te))
+        laVentanaAhora().queSeTocan().single { it.dice("Aplicar cortesía · $45.00") }.tocar()
+
+        assertThat(regalados).containsExactly("cafe")
+    }
+
+    /** Auditoría r1 #4: con «atrás», Material escondía la hoja que estaba guardando y su ventana transparente seguía tapando la pantalla. */
+    @Test
+    fun D4_con_atras_la_hoja_no_se_esconde_mientras_guarda() {
+        val guardando = mutableStateOf(true)
+        var cerradas = 0
+        nodos(enVentana = true) { HojaDeMesas(titulo = "Separar cuenta", onDismiss = { cerradas++ }, ocupada = guardando.value) { Text("Café") } }
+        fun altura() = laVentanaAhora().first { it.dice("Café") }.positionInRoot.y
+        val abierta = altura()
+
+        ShadowDialog.getLatestDialog().onBackPressed()
+        assertThat(altura()).isEqualTo(abierta)
+        assertThat(cerradas).isEqualTo(0)
+
+        guardando.value = false
+        esperar()
+        ShadowDialog.getLatestDialog().onBackPressed()
+        esperar()
+        assertThat(cerradas).isEqualTo(1)
     }
 
     private val cobro = CashReceiptSummary(

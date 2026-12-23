@@ -3039,6 +3039,42 @@ class TableOrderViewModelTest {
         assertThat(vm.pendingLines.value).isEmpty()
     }
 
+    /** Mesas por mesero, una ronda capturada en el menú y el SERVIDOR que no contesta de quién es la mesa. */
+    private fun rondaDelMenuConElServidorMudo(sinBorradorAlEntrar: Boolean): TableOrderViewModel {
+        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", sinBorradorAlEntrar = sinBorradorAlEntrar))
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { CompletableDeferred<Result<OrderDetail>>().await() }
+        coEvery { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) } returns Result.success(OrderDetail(id = "orden-1", version = 2))
+        pendingCart.ensureOrder("orden-1")
+        pendingCart.addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("40.00"))
+        return createViewModel()
+    }
+
+    /** Auditoría r1 #1: la ronda ni salía ni se veía, y al salir de la mesa no se preguntaba por ella. */
+    @Test
+    fun D4_si_al_entrar_no_habia_nada_la_ronda_del_menu_sale_aunque_el_servidor_no_conteste() = runTest {
+        val vm = rondaDelMenuConElServidorMudo(sinBorradorAlEntrar = true)
+        assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+
+        vm.enviarDesdeElMenu()
+
+        coVerify(exactly = 1) { repository.addItems(venueId, "orden-1", any(), any(), any(), any()) }
+        assertThat(vm.porMandar.value).isFalse()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0)
+    }
+
+    @Test
+    fun D4_si_ya_habia_algo_capturado_la_ronda_del_menu_espera_y_salir_pregunta() = runTest {
+        val vm = rondaDelMenuConElServidorMudo(sinBorradorAlEntrar = false)
+        assertThat(vm.productosSinEnviar.value).isEqualTo(0) // puede ser de otro mesero: no se cuenta como suyo
+
+        vm.enviarDesdeElMenu()
+
+        coVerify(exactly = 0) { repository.addItems(any(), any(), any(), any(), any(), any()) }
+        assertThat(vm.porMandar.value).isTrue()
+        assertThat(vm.productosSinEnviar.value).isEqualTo(1)
+    }
+
     @Test
     fun D4_enviar_desde_el_menu_una_segunda_ronda_espera_a_que_llegue_la_primera() = runTest {
         val servidor = servidorQueTarda()

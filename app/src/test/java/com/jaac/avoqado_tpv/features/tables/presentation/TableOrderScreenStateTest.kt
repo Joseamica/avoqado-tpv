@@ -393,6 +393,14 @@ class TableOrderScreenStateTest {
         assertThat(efecto).contains("showCompSheet = false")
     }
 
+    /** hz:9a3fa1e1:D4: con algo por sincronizar el total no es el de verdad, y el botón lo prometía. */
+    @Test
+    fun D4_el_boton_de_la_cuenta_solo_promete_un_importe_si_ya_esta_todo() {
+        assertThat(textoDeCobrarLaCuenta(BigDecimal("1119.00"), faltaPorSubir = false)).isEqualTo("Cobrar $1,119.00")
+        assertThat(textoDeCobrarLaCuenta(BigDecimal("1119.00"), faltaPorSubir = true)).isEqualTo("Cobrar")
+        assertThat(textoDeCobrarLaCuenta(BigDecimal.ZERO, faltaPorSubir = false)).isEqualTo("Cerrar cuenta")
+    }
+
     /**
      * D4 (Codex r1 y r2): el aviso de error también se vuelve a mostrar cuando termina una cortesía, para que la 2.ª
      * negada con el mismo texto (el 1.er aviso aún en pantalla) salga completa. Se sigue vaciando DESPUÉS de mostrarse:

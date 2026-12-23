@@ -32,8 +32,20 @@ internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit
     val activity = Robolectric.buildActivity(actividad).setup().get()
     // Sin `AvoqadoTheme`: su letra es un recurso de la app y aquí no hay.
     activity.setContent { MaterialTheme { contenido() } }
-    shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
-    val raiz = if (enVentana) ShadowDialog.getLatestDialog().window!!.decorView else activity.window.decorView
+    if (enVentana) return laVentanaAhora()
+    esperar()
+    return leer(activity.window.decorView)
+}
+
+/** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. */
+internal fun laVentanaAhora(): List<SemanticsNode> {
+    esperar()
+    return leer(ShadowDialog.getLatestDialog().window!!.decorView)
+}
+
+internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
+
+private fun leer(raiz: View): List<SemanticsNode> {
     fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
     return aplanar((vistaDeCompose(raiz) as RootForTest).semanticsOwner.rootSemanticsNode)
 }

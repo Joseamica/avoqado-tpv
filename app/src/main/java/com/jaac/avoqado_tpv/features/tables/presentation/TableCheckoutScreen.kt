@@ -351,6 +351,7 @@ fun TableCheckoutScreen(
         onEntendidoDescuentoSinConexion = viewModel::cerrarAvisoDelDescuento,
         onSelectSplitType = viewModel::selectSplitType,
         onSeparar = viewModel::abrirSeparar,
+        onDeshacer = viewModel::deshacer,
         onCustomAmountChanged = viewModel::setCustomAmountInput,
         onEqualPartsChanged = viewModel::setEqualParts,
         onEqualPartsPayingForChanged = viewModel::setEqualPartsPayingFor,
@@ -434,6 +435,10 @@ fun TableCheckoutScreen(
         )
     }
 
+    state.noSePudoDeshacer?.let {
+        NoSePuedeDeshacer(it.motivo, it.sePuedeJuntar, onCerrar = viewModel::cerrarNoSePudoDeshacer, onJuntar = viewModel::juntarConLaOriginal)
+    }
+
     if (showDiscountSheet) {
         DiscountPickerSheet(
             discounts = availableDiscounts,
@@ -486,6 +491,7 @@ internal fun TableCheckoutScreenContent(
     onEntendidoDescuentoSinConexion: () -> Unit = {},
     onSelectSplitType: (CheckoutSplitType) -> Unit,
     onSeparar: () -> Unit = {},
+    onDeshacer: () -> Unit = {},
     onCustomAmountChanged: (String) -> Unit,
     onEqualPartsChanged: (Int) -> Unit,
     onEqualPartsPayingForChanged: (Int) -> Unit,
@@ -509,7 +515,7 @@ internal fun TableCheckoutScreenContent(
 
     Scaffold(
         // Mientras decía «Cargando cuenta…» ahí no había botón: el toque impaciente caía en «Efectivo» en cuanto salía.
-        modifier = modifier.sinDobleToque(listOf(efectivoDisponible(state, chargeableAmount), state.cierraEnCero, state.cobroEnCurso, state.splitType)).imePadding(),
+        modifier = modifier.sinDobleToque(listOf(efectivoDisponible(state, chargeableAmount), state.cierraEnCero, state.cobroEnCurso, state.splitType, state.deshacer != null)).imePadding(),
         topBar = {
             AvoqadoTopBar(
                 title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",
@@ -588,6 +594,11 @@ internal fun TableCheckoutScreenContent(
                             conQuitar = !cerrada,
                             porConfirmar = state.efectivoPorConfirmar,
                         )
+                    }
+
+                    // hz:14c40593:D5: junto al total y no en el pie: en 480×480 los botones de cobrar ya lo llenan.
+                    if (state.deshacer != null && !cerrada) item(key = "deshacer-separacion") {
+                        DeshacerSeparacion(state.motivoParaNoDeshacer, state.deshaciendo, onDeshacer)
                     }
 
                     // "Descuento" (Fase 1, APPLY_DISCOUNT) — solo con el cheque YA
@@ -724,6 +735,41 @@ internal fun TableCheckoutScreenContent(
             }
         }
     }
+}
+
+/** hz:14c40593:D5: en gris dice por qué, como «Por producto». */
+@Composable
+private fun DeshacerSeparacion(motivo: String?, deshaciendo: Boolean, onDeshacer: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space1)) {
+        AvoqadoSecondaryButton(
+            text = if (deshaciendo) "Deshaciendo…" else "Deshacer separación",
+            onClick = onDeshacer,
+            enabled = motivo == null && !deshaciendo,
+            fullWidth = true,
+        )
+        if (motivo != null && !deshaciendo) {
+            Text(text = motivo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** El SERVIDOR (o la cola) dijo que no: el MESERO se queda en la cuenta donde estaba y, si [sePuedeJuntar], las junta desde aquí. */
+@Composable
+internal fun NoSePuedeDeshacer(texto: String, sePuedeJuntar: Boolean, onCerrar: () -> Unit, onJuntar: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        modifier = Modifier.sinDobleToque(),
+        properties = DialogProperties(dismissOnClickOutside = false), // el segundo toque sobre lo que la abre la cerraba
+        title = {
+            ImmersiveSystemUiEffect()
+            Text("No se puede deshacer")
+        },
+        text = { Text(texto) },
+        confirmButton = {
+            if (sePuedeJuntar) TextButton(onClick = onJuntar) { Text("Juntar cuentas") } else TextButton(onClick = onCerrar) { Text("Cerrar") }
+        },
+        dismissButton = if (sePuedeJuntar) ({ TextButton(onClick = onCerrar) { Text("Cerrar") } }) else null,
+    )
 }
 
 /**

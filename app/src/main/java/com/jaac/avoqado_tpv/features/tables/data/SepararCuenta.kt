@@ -1,13 +1,21 @@
 package com.jaac.avoqado_tpv.features.tables.data
 
+import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
+import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.conGerente
 import com.jaac.avoqado_tpv.features.tables.data.sync.TableSyncCoordinator
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
+import java.math.BigDecimal
 import javax.inject.Inject
 
-/** hz:14c40593:D5: «Separar cuenta», igual desde «Ver cuenta» y desde «Cobrar»: si se puede, separarla y pasar a la cuenta nueva. */
+internal const val PERMISO_DE_JUNTAR = "orders:merge"
+internal const val MOTIVO_PIN_JUNTAR = "Para juntar estas cuentas"
+
+/** hz:14c40593:D5: «Separar cuenta», igual desde «Ver cuenta» y desde «Cobrar»: si se puede, separarla y pasar a la cuenta nueva. Y deshacerlo. */
 class SepararCuenta @Inject constructor(
     private val repository: TablesRepository,
     private val saldos: SaldoDeMesaSinRed,
@@ -15,6 +23,7 @@ class SepararCuenta @Inject constructor(
     private val dineroDeTarjeta: DineroDeTarjetaDeLaCuenta,
     private val tableSession: TableSession,
     private val coordinador: TableSyncCoordinator,
+    private val autorizacionDeGerente: AutorizacionDeGerente,
 ) {
 
     /** La [cuenta] como está ahora y, si no se puede separar, el [motivo]. */
@@ -23,22 +32,22 @@ class SepararCuenta @Inject constructor(
         val tieneQueSeparar: Boolean get() = cuenta.renglones.distinctBy { it.combo ?: it.id }.size >= 2
     }
 
+    /** De qué cuenta se separó ésta y, si eso ya no se deshace, el [motivo]. [sinSubir] = la separación sigue en la cola: deshacerla va detrás. */
+    data class ParaDeshacer(val original: String, val motivo: String?, val sinSubir: Boolean)
+
     sealed interface Desenlace {
-        /** La sesión ya es la de la cuenta nueva: falta entrar a «Cobrar». */
+        /** La sesión ya es la de la otra cuenta (la nueva o, al deshacer, la original): falta entrar a «Cobrar». */
         data object Abierta : Desenlace
 
-        /** No se separó: la hoja sigue abierta y lo dice. */
-        data class NoSeSeparo(val motivo: String) : Desenlace
+        /** No se separó, o no se deshizo. [sePuedeJuntar] = la cuenta cambió después de separar: queda juntarlas con los importes de ahora. */
+        data class NoSePudo(val motivo: String, val sePuedeJuntar: Boolean = false) : Desenlace
 
-        /** No se sabe si se separó, o quien la pidió ya está en otra cuenta: sólo se avisa. */
+        /** No se sabe si se hizo, o quien lo pidió ya está en otra cuenta: sólo se avisa. */
         data class SoloAvisa(val aviso: String) : Desenlace
     }
 
     /** [leida] = la última lectura del SERVIDOR, que salió con ese [sello]. `null` = no se sabe qué productos tiene la cuenta. */
     suspend fun revisar(venueId: String, sesion: TableSession.Active, leida: OrderDetail?, sello: Long): Revisada? {
-        val (meseroId, mesero) = if (leida == null) sesion.meseroId to sesion.mesero
-        else leida.servedBy?.id to leida.servedBy?.let { "${it.firstName} ${it.lastName}".trim() }
-        val abonado = leida?.let { cuenta -> cuenta.tarjeta?.let { it.pagado + it.enCurso } ?: cuenta.paidAmount }
         var cuenta: CuentaParaSeparar? = null
         var ids = emptyList<String>()
         var conTarjeta = false
@@ -56,8 +65,8 @@ class SepararCuenta @Inject constructor(
             cuenta = sesion.orderId,
             ids = ids,
             filas = filas,
-            mesaDe = (mesero?.ifBlank { null } ?: "otro mesero").takeIf { repository.ownership.value.isLockedForMe(meseroId) },
-            conCobro = conTarjeta || abonado != null && abonado.signum() != 0,
+            mesaDe = mesaDe(sesion, leida),
+            conCobro = conTarjeta || conAbono(leida),
             rondaEnCamino = pendingCart.vaEnCamino(sesion.orderId),
             sinEnviar = pendingCart.tieneSinEnviar(sesion.orderId),
             provisional = sesion.isProvisional,
@@ -66,6 +75,17 @@ class SepararCuenta @Inject constructor(
         cuenta?.let { return Revisada(it, motivo) }
         return leida?.let { Revisada(it.paraSeparar(cobrable = false), motivo ?: CUENTA_SE_ACTUALIZA) }
     }
+
+    /** De quién es la mesa, si esta persona no la puede tocar. */
+    private fun mesaDe(sesion: TableSession.Active, leida: OrderDetail?): String? {
+        val (meseroId, mesero) = if (leida == null) sesion.meseroId to sesion.mesero
+        else leida.servedBy?.id to leida.servedBy?.let { "${it.firstName} ${it.lastName}".trim() }
+        return (mesero?.ifBlank { null } ?: "otro mesero").takeIf { repository.ownership.value.isLockedForMe(meseroId) }
+    }
+
+    /** ¿Trae un abono, o un cobro en curso? */
+    private fun conAbono(leida: OrderDetail?): Boolean =
+        leida != null && (leida.tarjeta?.let { it.pagado + it.enCurso } ?: leida.paidAmount).signum() != 0
 
     /**
      * Separa [elegidos] de la cuenta de [sesion], que se vuelve a revisar aquí: la hoja pudo estar abierta un rato. Si quien la pidió sigue en
@@ -80,21 +100,122 @@ class SepararCuenta @Inject constructor(
         elegidos: Set<String>,
     ): Desenlace {
         val revisada = revisar(venueId, sesion, leida, sello)
-        if (revisada == null || revisada.motivo != null) return Desenlace.NoSeSeparo(revisada?.motivo ?: CUENTA_SE_ACTUALIZA)
+        if (revisada == null || revisada.motivo != null) return Desenlace.NoSePudo(revisada?.motivo ?: CUENTA_SE_ACTUALIZA)
         val nueva = repository.separarCuenta(venueId, sesion.orderId, sesion.tableId, sesion.etiqueta, revisada.cuenta, elegidos).getOrElse { e ->
             return when (e) {
                 is CancellationException -> throw e
                 is TablesRepository.SeparacionSinConfirmarException -> Desenlace.SoloAvisa(e.message.orEmpty())
-                else -> Desenlace.NoSeSeparo((e as? TablesRepository.CuentaNoSeparadaException)?.message ?: "No se pudo separar la cuenta. Intenta de nuevo.")
+                else -> Desenlace.NoSePudo((e as? TablesRepository.CuentaNoSeparadaException)?.message ?: "No se pudo separar la cuenta. Intenta de nuevo.")
             }
         }
         val abierta = sesion.copy(
-            orderId = nueva.orderId, orderNumber = nueva.orderNumber, version = nueva.version, total = java.math.BigDecimal.ZERO,
+            orderId = nueva.orderId, orderNumber = nueva.orderNumber, version = nueva.version, total = BigDecimal.ZERO,
             mode = TableSession.Mode.PAYING, isProvisional = nueva.isProvisional, localOrderId = null, partes = null, sinBorradorAlEntrar = true,
             nombre = null, lugar = sesion.cuentas + 1, cuentas = sesion.cuentas + 1, lugarDeOrigen = sesion.lugar,
         )
         if (tableSession.epoch != epoca) return Desenlace.SoloAvisa("Cuenta separada: «${abierta.etiqueta}» está en la misma mesa.")
         tableSession.start(abierta)
+        return Desenlace.Abierta
+    }
+
+    /** «Deshacer separación» de la cuenta de [sesion]; `null` = no salió de otra, o no se sabe de cuál. [leida] = su última lectura. */
+    suspend fun paraDeshacer(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): ParaDeshacer? {
+        val de = try {
+            saldos.deDondeSeSeparo(venueId, sesion, leida) ?: return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ [Tables] No se pudo revisar la cola para deshacer la separación de %s", sesion.orderId)
+            null
+        }
+        val original = de?.original ?: leida?.separadaDe?.orderId ?: return null
+        val ids = de?.ids.orEmpty()
+        val motivo = motivoParaNoDeshacer(
+            ids = ids,
+            filas = de?.filas,
+            separacion = de?.separacion,
+            mesaDe = mesaDe(sesion, leida),
+            conCobro = conAbono(leida) || conTarjetaPorSubir(venueId, ids),
+            rondaEnCamino = ids.any(pendingCart::vaEnCamino),
+            sinEnviar = pendingCart.tieneSinEnviar(sesion.orderId),
+            delServidor = leida?.separadaDe?.noSePuedeDeshacer,
+        )
+        return ParaDeshacer(original, motivo, sinSubir = de?.separacion != null)
+    }
+
+    /** Si no se puede leer, cuenta como que sí. */
+    private suspend fun conTarjetaPorSubir(venueId: String, cuentas: List<String>): Boolean = try {
+        cuentas.any { dineroDeTarjeta.motivo(venueId, it) != null }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo revisar si hay una tarjeta por registrar en %s", cuentas)
+        true
+    }
+
+    /** «Deshacer separación»: los productos y los importes regresan a la cuenta original, y con ellos la sesión. */
+    suspend fun deshacer(venueId: String, sesion: TableSession.Active, epoca: Long, leida: OrderDetail?): Desenlace? =
+        regresar(venueId, sesion, epoca, leida, "Separación deshecha", "No se pudo deshacer la separación. Intenta de nuevo.") { para ->
+            repository.mergeOrders(
+                venueId, para.original, sesion.orderId, detrasDeLaCola = para.sinSubir,
+                deshacerEn = etiquetaDeCuenta(sesion.tableNumber ?: sesion.tableId, sesion.lugarDeOrigen), origenProvisional = para.sinSubir,
+            )
+        }
+
+    /**
+     * La salida cuando la cuenta cambió después de separar y ya no se deshace: «Juntar cuentas» con los importes de ahora, que pide el permiso
+     * de siempre o el PIN de un gerente. `null` = lo cerró.
+     */
+    suspend fun juntarConLaOriginal(venueId: String, sesion: TableSession.Active, epoca: Long, leida: OrderDetail?): Desenlace? {
+        var negado: String? = null
+        val sinSuNo = leida?.copy(separadaDe = leida.separadaDe?.copy(noSePuedeDeshacer = null))
+        return regresar(venueId, sesion, epoca, sinSuNo, "Las cuentas se juntaron", "No se pudieron juntar las cuentas") { para ->
+            conGerente(
+                permiso = PERMISO_DE_JUNTAR,
+                sinConfirmar = TablesRepository.NoConfirmadaException(TablesRepository.JUNTAR_SIN_CONFIRMAR),
+                alNegar = { negado = it },
+                pedir = { forzar ->
+                    autorizacionDeGerente.paraPermiso(venueId, PERMISO_DE_JUNTAR, PERMISO_DE_JUNTAR, MOTIVO_PIN_JUNTAR, forzar = forzar)
+                },
+                accion = { token ->
+                    repository.mergeOrders(
+                        venueId, para.original, sesion.orderId, detrasDeLaCola = para.sinSubir, overrideToken = token,
+                        origenProvisional = para.sinSubir,
+                    )
+                },
+            )
+        } ?: negado?.let { Desenlace.NoSePudo(it) }
+    }
+
+    /** Lo que comparten: se revisa otra vez, se [pide][pedir] y, si procedió, la sesión pasa a la original como en [separar]. */
+    private suspend fun regresar(
+        venueId: String,
+        sesion: TableSession.Active,
+        epoca: Long,
+        leida: OrderDetail?,
+        hecho: String,
+        alFallar: String,
+        pedir: suspend (ParaDeshacer) -> Result<TablesRepository.MergeOutcome>?,
+    ): Desenlace? {
+        val para = paraDeshacer(venueId, sesion, leida)
+        if (para == null || para.motivo != null) return Desenlace.NoSePudo(para?.motivo ?: CUENTA_SE_ACTUALIZA)
+        val quedo = (pedir(para) ?: return null).getOrElse { e ->
+            if (e is CancellationException) throw e
+            regresarSiNoSeSeparo(venueId, sesion)?.let { return Desenlace.SoloAvisa(it) }
+            return when (e) {
+                is TablesRepository.NoConfirmadaException -> Desenlace.SoloAvisa(e.message.orEmpty())
+                is BackendHttpException -> Desenlace.NoSePudo(e.message, sePuedeJuntar = e.errorCode == "SEPARACION_CAMBIO")
+                is PermisoRequeridoException -> Desenlace.NoSePudo(e.message ?: alFallar)
+                else -> Desenlace.NoSePudo(alFallar)
+            }
+        }
+        val aviso = if (quedo.queued) "Se aplicará al sincronizar" else hecho
+        if (tableSession.epoch != epoca) return Desenlace.SoloAvisa(aviso)
+        // La cuenta pudo subir mientras se esperaba y ya no llamarse como en [sesion].
+        tableSession.current()?.let { tableSession.regresarALaOriginal(it.orderId, para.original) }
+        tableSession.current()?.let {
+            tableSession.start(it.copy(total = BigDecimal.ZERO, sinBorradorAlEntrar = !pendingCart.tieneSinEnviar(para.original), aviso = aviso))
+        }
         return Desenlace.Abierta
     }
 

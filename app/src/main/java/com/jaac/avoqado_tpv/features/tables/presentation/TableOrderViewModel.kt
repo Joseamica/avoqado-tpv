@@ -5,12 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
-import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.conGerente
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.NetworkMonitor
 import com.jaac.avoqado_tpv.features.tables.data.EnvioDeRondas
+import com.jaac.avoqado_tpv.features.tables.data.MOTIVO_PIN_JUNTAR
+import com.jaac.avoqado_tpv.features.tables.data.PERMISO_DE_JUNTAR
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.RondaNoGuardadaException
 import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
@@ -1040,8 +1042,6 @@ class TableOrderViewModel @Inject constructor(
 
     companion object {
         private const val MOTIVO_PIN_CORTESIA = "Para dar esta cortesía"
-        private const val MOTIVO_PIN_JUNTAR = "Para juntar estas cuentas"
-        private const val PERMISO_DE_JUNTAR = "orders:merge"
         private const val RONDA_EN_ACCIONES_RECHAZADAS =
             "La ronda no entró a la cuenta. Revísala en «Acciones rechazadas», en el plano de mesas."
 
@@ -1185,7 +1185,7 @@ class TableOrderViewModel @Inject constructor(
                     _separar.value = null
                     _cuentaNueva.value = true
                 }
-                is SepararCuenta.Desenlace.NoSeSeparo -> {
+                is SepararCuenta.Desenlace.NoSePudo -> {
                     _separar.update { it?.copy(separando = false, fallo = desenlace.motivo) }
                     loadCheck() // la cuenta pudo cambiar: la hoja enseña la de ahora
                 }
@@ -1219,38 +1219,6 @@ class TableOrderViewModel @Inject constructor(
         compOrderInternal(itemIds = itemIds, reason = reason)
     }
 
-    /**
-     * Manda [accion] con el PIN de un gerente si a esta sesión le falta [permiso]. `null` = no se mandó: cerró el PIN, o ya se le dijo por
-     * qué no. Un 403 CON token no es un permiso que falta: el servidor ya lo gastó en un primer envío (OkHttp pudo reenviar el POST) y la
-     * acción pudo aplicarse; se trata como [sinConfirmar].
-     */
-    private suspend fun <T> conGerente(
-        permiso: String,
-        sinConfirmar: TablesRepository.NoConfirmadaException,
-        pedir: suspend (forzar: Boolean) -> Autorizacion,
-        accion: suspend (token: String?) -> Result<T>,
-    ): Result<T>? {
-        var forzar = false
-        while (true) {
-            val auth = try {
-                pedir(forzar)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return Result.failure(e)
-            }
-            if (auth is Autorizacion.Cancelada) return null
-            if (auth is Autorizacion.Negada) { _error.value = auth.texto; return null }
-            val token = (auth as? Autorizacion.ConPin)?.token
-            val resultado = accion(token)
-            val falta = resultado.exceptionOrNull() as? PermisoRequeridoException ?: return resultado
-            if (token != null) return Result.failure(sinConfirmar)
-            // La lista de permisos local pudo estar vieja: un 403 sin PIN pide el PIN y reintenta UNA vez.
-            if (forzar || falta.required != permiso) return resultado
-            forzar = true
-        }
-    }
-
     private fun compOrderInternal(itemIds: Set<String>, reason: String) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
@@ -1272,6 +1240,7 @@ class TableOrderViewModel @Inject constructor(
                 val resultado = conGerente(
                     permiso = "orders:comp",
                     sinConfirmar = TablesRepository.NoConfirmadaException(),
+                    alNegar = { _error.value = it },
                     pedir = { forzar -> autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar) },
                     accion = { token -> repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token) },
                 ) ?: return@launch
@@ -1527,6 +1496,7 @@ class TableOrderViewModel @Inject constructor(
             val resultado = conGerente(
                 permiso = PERMISO_DE_JUNTAR,
                 sinConfirmar = TablesRepository.NoConfirmadaException(TablesRepository.JUNTAR_SIN_CONFIRMAR),
+                alNegar = { _error.value = it },
                 pedir = { forzar -> autorizacionDeGerente.paraPermiso(vId, PERMISO_DE_JUNTAR, PERMISO_DE_JUNTAR, MOTIVO_PIN_JUNTAR, forzar = forzar) },
                 accion = { token ->
                     // Con PIN no se guarda para después. Mientras llegaba el gerente casi siempre ya subió lo que faltaba: se vuelve a ver, o

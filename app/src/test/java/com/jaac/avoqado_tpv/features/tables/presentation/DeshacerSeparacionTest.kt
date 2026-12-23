@@ -8,6 +8,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
+import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_CON_CAMBIOS
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_SIN_ENVIAR
@@ -156,6 +157,18 @@ class DeshacerSeparacionTest {
         nueva.deshacer()
         mesa.pasan(1)
         assertThat(servidor.juntadas).hasSize(1)
+    }
+
+    /** Su efectivo sale de la cola y no mira los cambios en camino: se cobraba una cuenta que ya se estaba juntando con la otra. */
+    @Test
+    fun `P1 mientras se deshace una sin confirmar tampoco se cobra`() {
+        val nueva = separadaSinConfirmar()
+        assertThat(nueva.state.value.efectivoBloqueadoPor).isNull()
+        nueva.deshacer()
+        assertThat(nueva.state.value.efectivoBloqueadoPor).isEqualTo(CUENTA_SE_ACTUALIZA)
+        servidor.enCurso = { false }
+        mesa.hasta("se deshace") { nueva.state.value.cuentaNueva }
+        assertThat(nueva.state.value.efectivoBloqueadoPor).isEqualTo(CUENTA_SE_ACTUALIZA)
     }
 
     @Test

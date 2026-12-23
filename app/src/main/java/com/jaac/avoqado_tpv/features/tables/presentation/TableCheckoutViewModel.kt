@@ -14,6 +14,7 @@ import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
+import com.jaac.avoqado_tpv.features.tables.data.DESHACER_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
 import com.jaac.avoqado_tpv.features.tables.data.DineroDeTarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.DineroPropio
@@ -264,7 +265,13 @@ data class TableCheckoutState(
     val separable: SepararCuenta.Revisada? = null,
     /** La hoja «Separar cuenta», si está abierta. */
     val separar: HojaDeSeparar? = null,
-    /** Se separó y la sesión ya es la de la cuenta nueva: la pantalla vuelve a entrar a «Cobrar». */
+    /** De qué cuenta se separó ésta («Deshacer separación»); `null` = no salió de otra, o no se sabe. */
+    val deshacer: SepararCuenta.ParaDeshacer? = null,
+    /** Está regresando a la original: deshaciendo, o juntándolas. */
+    val deshaciendo: Boolean = false,
+    /** Lo que contestó «Deshacer separación» cuando no se pudo: la ventana. */
+    val noSePudoDeshacer: SepararCuenta.Desenlace.NoSePudo? = null,
+    /** Se separó, o se deshizo, y la sesión ya es la de la otra cuenta: la pantalla vuelve a entrar a «Cobrar». */
     val cuentaNueva: Boolean = false,
 ) {
     /** hz:14c40593:D5: esta cuenta es parte de una separación que no ha subido, y se sabe cuánto debe. */
@@ -272,7 +279,18 @@ data class TableCheckoutState(
 
     /** Por qué «Por producto» está en gris; `null` = abre la hoja. */
     val motivoParaNoSeparar: String?
-        get() = separable?.motivo ?: CUENTA_SE_ACTUALIZA.takeIf { pendienteSinSubir != null || cambiosEnCamino > 0 || saldoPorConfirmar }
+        get() = separable?.motivo ?: esperaALaCuenta
+
+    /** Por qué «Deshacer separación» está en gris; `null` = se puede (si es que sale, [deshacer]). */
+    val motivoParaNoDeshacer: String?
+        get() = deshacer?.let { para ->
+            val sinRed = !isOnline || !letreroConInternet || !servidorContesta
+            // La que no ha subido se deshace en la cola, también sin internet.
+            para.motivo ?: DESHACER_SIN_RED.takeIf { sinRed && !para.sinSubir } ?: esperaALaCuenta
+        }
+
+    private val esperaALaCuenta: String?
+        get() = CUENTA_SE_ACTUALIZA.takeIf { pendienteSinSubir != null || cambiosEnCamino > 0 || saldoPorConfirmar }
 
     /** La propina de [tipInput], en pesos. Vacía o a medio teclear («.») es cero; mal escrita también, pero entonces no se cobra. */
     val tipAmount: BigDecimal
@@ -359,6 +377,7 @@ data class TableCheckoutState(
         get() = when {
             sinPermisoDeCobrar != null -> sinPermisoDeCobrar
             mesaDeOtro != null -> mesaDeOtro
+            deshaciendo -> CUENTA_SE_ACTUALIZA
             isProvisional -> when (val saldo = saldoSinRed) {
                 null -> "Calculando lo que debe la mesa…"
                 is SaldoSinRed.EnGris -> saldo.motivo
@@ -569,6 +588,7 @@ class TableCheckoutViewModel @Inject constructor(
                 isOnline = networkMonitor.isConnected(),
             )
         }
+        tableSession.tomarAviso()?.let { aviso -> _state.update { it.copy(notice = aviso) } }
         // hz:d0449812:D1: de vuelta de una tarjeta esta pantalla nace de nuevo: sigue en «Partes iguales» con los que faltan.
         tableSession.current()?.partes?.let { partes -> _state.update { it.conPartesQueFaltan(partes.faltan) } }
         viewModelScope.launch {
@@ -2140,8 +2160,12 @@ class TableCheckoutViewModel @Inject constructor(
     // ── «Por producto» = separar la cuenta (hz:14c40593:D5) ───────────────
 
     private suspend fun revisarSiSeSepara(venueId: String, session: TableSession.Active) {
-        val revisada = separarCuenta.revisar(venueId, session, _state.value.check, selloDeLaCuenta)
-        _state.update { s -> s.copy(separable = revisada, separar = s.separar?.let { it.copy(cuenta = revisada?.cuenta ?: it.cuenta) }) }
+        val leida = _state.value.check
+        val revisada = separarCuenta.revisar(venueId, session, leida, selloDeLaCuenta)
+        val deshacer = separarCuenta.paraDeshacer(venueId, session, leida)
+        _state.update { s ->
+            s.copy(separable = revisada, deshacer = deshacer, separar = s.separar?.let { it.copy(cuenta = revisada?.cuenta ?: it.cuenta) })
+        }
     }
 
     /** Tocó «Por producto»: se mira la cola otra vez y se abre la hoja; si ya no se puede, debajo sale por qué. */
@@ -2174,7 +2198,7 @@ class TableCheckoutViewModel @Inject constructor(
             if (desenlace != SepararCuenta.Desenlace.Abierta) terminaUnCambio()
             when (desenlace) {
                 SepararCuenta.Desenlace.Abierta -> _state.update { it.copy(separar = null, cuentaNueva = true) }
-                is SepararCuenta.Desenlace.NoSeSeparo -> {
+                is SepararCuenta.Desenlace.NoSePudo -> {
                     _state.update { it.copy(separar = it.separar?.copy(separando = false, fallo = desenlace.motivo)) }
                     loadCheck() // la cuenta pudo cambiar: la hoja enseña la de ahora
                 }
@@ -2183,6 +2207,42 @@ class TableCheckoutViewModel @Inject constructor(
                     loadCheck()
                 }
             }
+        }
+    }
+
+    /** «Deshacer separación»: todo regresa a la cuenta original y se abre su «Cobrar» ([TableCheckoutState.cuentaNueva]). */
+    fun deshacer() {
+        if (_state.value.let { it.deshacer != null && it.motivoParaNoDeshacer == null }) volverALaOriginal(separarCuenta::deshacer)
+    }
+
+    /** «Juntar cuentas», en la ventana de que ya no se puede deshacer. */
+    fun juntarConLaOriginal() = volverALaOriginal(separarCuenta::juntarConLaOriginal)
+
+    fun cerrarNoSePudoDeshacer() = _state.update { it.copy(noSePudoDeshacer = null) }
+
+    private fun volverALaOriginal(pedir: suspend (String, TableSession.Active, Long, OrderDetail?) -> SepararCuenta.Desenlace?) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        if (_state.value.let { it.cambiosEnCamino > 0 || it.saldoPorConfirmar } || cobroEnCurso()) return
+        val epoca = tableSession.epoch
+        _state.update { it.copy(deshaciendo = true, noSePudoDeshacer = null) }
+        empiezaUnCambio()
+        soltarLecturas()
+        viewModelScope.launch {
+            val desenlace = fila.withLock { pedir(vId, session, epoca, _state.value.check) }
+            if (desenlace == SepararCuenta.Desenlace.Abierta) { // como en [separar]: el cambio no termina
+                _state.update { it.copy(cuentaNueva = true) }
+                return@launch
+            }
+            terminaUnCambio()
+            _state.update {
+                it.copy(
+                    deshaciendo = false,
+                    noSePudoDeshacer = desenlace as? SepararCuenta.Desenlace.NoSePudo,
+                    avisoDelCobro = (desenlace as? SepararCuenta.Desenlace.SoloAvisa)?.aviso ?: it.avisoDelCobro,
+                )
+            }
+            loadCheck()
         }
     }
 

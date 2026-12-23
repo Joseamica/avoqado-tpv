@@ -30,6 +30,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -247,6 +248,8 @@ data class TableCheckoutState(
     val efectivoPorConfirmar: BigDecimal = BigDecimal.ZERO,
     /** D92: descuentos o cargos que van en camino al SERVIDOR: mientras no sea 0, ni efectivo ni tarjeta (la cuenta va a cambiar). */
     val cambiosEnCamino: Int = 0,
+    /** hz:9a3fa1e1:D4: lecturas de la cuenta que el mesero está esperando: la que sigue a un descuento o la de «Reintentar». */
+    val lecturasALaVista: Int = 0,
     /** La mesa ya se liberó (el restante llegó a cero) — ver [TableCheckoutViewModel.onPaymentCompleted]. */
     val tableReleased: Boolean = false,
     /** D8 (hz:1d10e3f9:D8): la lista de permisos dice que esta sesión no tiene «Cobrar»: ni efectivo ni tarjeta, con esta razón. */
@@ -293,6 +296,13 @@ data class TableCheckoutState(
     val esperaLaCuenta: Boolean get() = isLoading && isOnline && servidorContesta
 
     /**
+     * hz:9a3fa1e1:D4 (N86 con internet lento, 23-dic): [pendienteSinSubir] como se lee en el pie. Tras un descuento salía ~3 s «Falta confirmar
+     * el último cambio…» con «Reintentar» cuando la terminal ya la estaba leyendo: eso se dice sólo si esa lectura falla.
+     */
+    private val porQueEspera: String?
+        get() = if (pendienteSinSubir == CUENTA_POR_CONFIRMAR && lecturasALaVista > 0) CUENTA_SE_ACTUALIZA else pendienteSinSubir
+
+    /**
      * D90 (PAX, 16-nov): además, sin la cuenta leída la tarjeta espera. En «Cargando cuenta…» se veía habilitada, y con
      * [remaining] = `TableSession.total` (el TOTAL del plano, no lo que falta): un toque ahí podía cobrar de más.
      */
@@ -302,7 +312,7 @@ data class TableCheckoutState(
             mesaDeOtro != null -> mesaDeOtro
             !isOnline || !letreroConInternet -> "Necesita conexión"
             isProvisional -> "La mesa aún no se sincroniza"
-            pendienteSinSubir != null -> pendienteSinSubir
+            pendienteSinSubir != null -> porQueEspera
             cambiosEnCamino > 0 -> CUENTA_SE_ACTUALIZA
             check == null -> if (esperaLaCuenta) "Cargando la cuenta…" else "No se pudo cargar la cuenta"
             else -> null
@@ -336,7 +346,7 @@ data class TableCheckoutState(
                 is SaldoSinRed.EnGris -> saldo.motivo
                 is SaldoSinRed.Conocido -> null
             }
-            check != null -> pendienteSinSubir ?: CUENTA_SE_ACTUALIZA.takeIf { cambiosEnCamino > 0 }
+            check != null -> porQueEspera ?: CUENTA_SE_ACTUALIZA.takeIf { cambiosEnCamino > 0 }
             esperaLaCuenta -> "Cargando la cuenta…"
             // Auditoría r2 #1 (hz:9a3fa1e1:D4): con un cobro propio sin subir se dice ESO; si no, se lo vuelven a pedir al cliente.
             pendienteSinSubir != null -> pendienteSinSubir
@@ -611,28 +621,37 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /** Carga (o recarga) el cheque desde el server — mismo criterio que `TableOrderViewModel.loadCheck`. */
-    fun loadCheck() = cargar(reproducir = true)
+    fun loadCheck() {
+        cargar(reproducir = true)
+    }
 
-    /** D86 (Codex r8 R1): con [reproducir] en `false` sólo lee, sin reproducir la cola (la del aviso de la cola). */
-    private fun cargar(reproducir: Boolean) {
-        val session = tableSession.current() ?: return
+    /** hz:9a3fa1e1:D4: [loadCheck] con el mesero esperándola: mientras va en camino, el pie trae la ruedita en vez de «Reintentar». */
+    private fun leerALaVista() {
+        val lectura = cargar(reproducir = true) ?: return
+        _state.update { it.copy(lecturasALaVista = it.lecturasALaVista + 1) }
+        lectura.invokeOnCompletion { _state.update { it.copy(lecturasALaVista = it.lecturasALaVista - 1) } }
+    }
+
+    /** D86 (Codex r8 R1): con [reproducir] en `false` sólo lee, sin reproducir la cola (la del aviso de la cola). `null` = no hay qué leer. */
+    private fun cargar(reproducir: Boolean): Job? {
+        val session = tableSession.current() ?: return null
         if (session.isProvisional) {
             // La orden aún no existe en el server — nada que cargar todavía.
             // cardPaymentEnabled ya queda en false por isProvisional; EFECTIVO
             // sigue disponible (PAY_CASH resuelve por localOrderId) con el saldo sin red (D86).
             _state.update { it.copy(isLoading = false) }
             calcularSaldoSinRed(session)
-            return
+            return null
         }
         val vId = venueId ?: run {
             _state.update { it.copy(isLoading = false, errorMessage = "No hay sucursal configurada en esta terminal") }
-            return
+            return null
         }
         val marcaDeEntrega = marcaDeSaldo
         val confirmaElSaldo = alFrenteDesdeLaEntrega
         // D49 (Codex r2 #3): una lectura de una sesión que el cajero ya dejó no escribe en la que quedó activa.
         val epocaDeLaLectura = tableSession.epoch
-        viewModelScope.launch(lecturas) {
+        return viewModelScope.launch(lecturas) {
             // D9 (encargo 49276c): tras una tarjeta, la lectura que sale con la pantalla ya de vuelta dice «Revisando…» desde
             // que se pide, aunque espere turno en la fila detrás de otra lectura (D86); no «No se pudo confirmar».
             if (confirmaElSaldo) _state.update { it.copy(revisandoSaldo = it.revisandoSaldo || it.saldoPorConfirmar) }
@@ -882,7 +901,7 @@ class TableCheckoutViewModel @Inject constructor(
         lecturasIniciadas++
         relecturasSeguidas = 0
         _state.update { it.copy(pendienteSinSubir = it.pendienteSinSubir ?: CUENTA_POR_CONFIRMAR) }
-        if (releerYa) loadCheck() else programarRelectura()
+        if (releerYa) leerALaVista() else programarRelectura()
     }
 
     /** D92: un descuento o cargo sale al SERVIDOR / ya regresó: mientras va en camino, ni efectivo ni tarjeta. */
@@ -1167,7 +1186,7 @@ class TableCheckoutViewModel @Inject constructor(
     /** D86: «Reintentar» de la pantalla: vuelve a leer y rearma las relecturas automáticas. */
     fun reintentar() {
         relecturasSeguidas = 0
-        loadCheck()
+        leerALaVista()
     }
 
     fun onConnectivityChanged(online: Boolean) {

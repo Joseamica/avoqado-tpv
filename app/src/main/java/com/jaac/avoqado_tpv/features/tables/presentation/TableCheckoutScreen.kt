@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoFullScreenLoading
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoInlineLoading
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
 import com.jaac.avoqado_tpv.core.presentation.systemui.ImmersiveSystemUiEffect
@@ -97,6 +98,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.remote_command.presentation.LocalPantallaTapada
 import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
+import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.SIN_CUENTA_SIN_RED
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
@@ -551,14 +553,16 @@ internal fun TableCheckoutScreenContent(
                     verticalArrangement = Arrangement.spacedBy(Spacing.Space3),
                 ) {
                     item(key = "summary") {
+                        // D92: con un cobro en curso, «Quitar» espera (el cobro ya salió con el importe de antes). Y mientras la cuenta se vuelve
+                        // a leer, también: tras «Descuento quitado», el renglón viejo seguía ofreciendo «Quitar» (hz:9a3fa1e1:D4).
+                        val ocupada = state.isProcessingCash || state.isHandingOffToCard || state.lecturasALaVista > 0
                         CheckSummaryCard(
                             check = check,
                             remaining = state.remaining,
                             sinCuenta = state.avisoSinRed ?: state.efectivoBloqueadoPor ?: SIN_CUENTA_SIN_RED,
-                            // D92: con un cobro en curso, «Quitar» espera (el cobro ya salió con el importe de antes).
-                            isRemovingDiscount = isRemovingDiscount || state.isProcessingCash || state.isHandingOffToCard,
+                            isRemovingDiscount = isRemovingDiscount || ocupada,
                             onRemoveDiscount = onRemoveDiscount,
-                            isRemovingServiceCharge = isRemovingServiceCharge || state.isProcessingCash || state.isHandingOffToCard,
+                            isRemovingServiceCharge = isRemovingServiceCharge || ocupada,
                             onRemoveServiceCharge = onRemoveServiceCharge,
                             conQuitar = !cerrada,
                             porConfirmar = state.efectivoPorConfirmar,
@@ -1320,6 +1324,8 @@ internal data class AvisosDelPie(
     val aviso: String?,
     val puedeReintentar: Boolean,
     val razonDeLaTarjeta: String?,
+    /** La cuenta ya se está leyendo: en lugar de «Reintentar» va la ruedita. */
+    val enCamino: Boolean = false,
 )
 
 /**
@@ -1354,6 +1360,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
         aviso = aviso,
         puedeReintentar = puedeReintentar,
         razonDeLaTarjeta = razonDeLaTarjeta?.takeIf { it != aviso },
+        enCamino = aviso != null && (aviso == CUENTA_SE_ACTUALIZA || state.lecturasALaVista > 0),
     )
 }
 
@@ -1451,7 +1458,10 @@ private fun CheckoutBottomBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                if (pie.puedeReintentar) {
+                if (pie.enCamino) {
+                    // Mide lo mismo que «Reintentar»: el pie no brinca al cambiar uno por otro.
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { AvoqadoInlineLoading() }
+                } else if (pie.puedeReintentar) {
                     TextButton(onClick = onRetryLoad) { Text("Reintentar") }
                 }
             }

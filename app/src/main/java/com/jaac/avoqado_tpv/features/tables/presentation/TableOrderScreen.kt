@@ -128,6 +128,7 @@ fun TableOrderScreen(
     val recienEnviadas by viewModel.recienEnviadas.collectAsStateWithLifecycle()
     val porActualizar by viewModel.porActualizar.collectAsStateWithLifecycle()
     val rondaSinSubir by viewModel.rondaSinSubir.collectAsStateWithLifecycle()
+    val totalPorCambiar by viewModel.totalPorCambiar.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val readOnly by viewModel.readOnly.collectAsStateWithLifecycle()
@@ -325,6 +326,7 @@ fun TableOrderScreen(
         saldoSinRed = saldoSinRed,
         efectivoPorConfirmar = efectivoPorConfirmar,
         rondaSinSubir = rondaSinSubir,
+        totalPorCambiar = totalPorCambiar,
         cuentaAparte = cuentaAparte,
         abriendoCuentaAparte = abriendoCuentaAparte,
         onAbrirCuentaAparte = viewModel::abrirCuentaAparte,
@@ -552,6 +554,8 @@ internal fun TableOrderScreenContent(
     saldoSinRed: SaldoSinRed? = null,
     /** Ver [TableOrderViewModel.rondaSinSubir]. */
     rondaSinSubir: Boolean = false,
+    /** Ver [TableOrderViewModel.totalPorCambiar]. */
+    totalPorCambiar: Boolean = false,
     /** hz:80ad6cb1:D2 (paso B): ver [TableOrderViewModel.efectivoPorConfirmar]. */
     efectivoPorConfirmar: BigDecimal = BigDecimal.ZERO,
     /** D16: la ronda de esta terminal que cayó en una cuenta aparte de la mesa (`null` si no hay). */
@@ -593,7 +597,7 @@ internal fun TableOrderScreenContent(
     } else {
         rondaSinSubir
     }
-    val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer
+    val porSincronizar = queuedLines.isNotEmpty() || mandadoSinVer || totalPorCambiar
     val motivoSinPagar = if (session.isProvisional && porSincronizar) {
         (saldoSinRed as? SaldoSinRed.EnGris)?.motivo
     } else {

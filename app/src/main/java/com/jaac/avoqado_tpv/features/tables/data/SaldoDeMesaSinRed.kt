@@ -604,6 +604,15 @@ class SaldoDeMesaSinRed @Inject constructor(
             vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
                 .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING && it.id !in yaVienen }
 
+    /**
+     * hz:9a3fa1e1:D4: ¿espera en la cola algo que cambia el total de [orderId] y no es una ronda ni efectivo, que ya se dicen aparte (una
+     * cortesía, un descuento, un cargo, separar o juntar)?
+     */
+    suspend fun totalPorCambiar(venueId: String, orderId: String, otrosIds: List<String>): Boolean =
+        vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).any {
+            it.status == SyncIntentEntity.STATUS_PENDING && it.type !in NO_CAMBIAN_EL_IMPORTE && it.type !in setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
+        }
+
     /** Cómo está en la cola lo que sigue vivo de la cuenta [orderId], por id: en espera o rechazado. */
     suspend fun estadosEnLaCola(venueId: String, orderId: String, otrosIds: List<String> = emptyList()): Map<String, String> =
         vivasDe(venueId, idsDe(venueId, orderId, otrosIds)).associate { it.id to it.status }

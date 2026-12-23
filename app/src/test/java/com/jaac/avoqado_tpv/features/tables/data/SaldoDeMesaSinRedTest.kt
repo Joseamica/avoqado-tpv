@@ -281,6 +281,24 @@ class SaldoDeMesaSinRedTest {
         assertThat(saldo.tieneAlgoSinSubir("v", cuenta, aparteDe = "original")).isTrue()
     }
 
+    /** N86 sin internet, 23-dic: tras guardar una cortesía, la cuenta seguía diciendo «Cobrar $107.10» como si nada. */
+    @Test
+    fun D4_lo_que_espera_en_la_cola_y_cambia_el_total_de_la_cuenta() = runTest {
+        val outbox = mockk<SyncOutbox>()
+        coEvery { outbox.aperturasConfirmadasConResultado("v", "orden-1") } returns emptyList()
+        suspend fun cambiaCon(tipo: String, estado: String = SyncIntentEntity.STATUS_PENDING): Boolean {
+            coEvery { outbox.vivasQueMencionan("v", "orden-1") } returns listOf(fila(tipo, """{"orderId":"orden-1"}""", estado))
+            return SaldoDeMesaSinRed(outbox).totalPorCambiar("v", "orden-1", emptyList())
+        }
+
+        // Ni la ronda ni el efectivo: ésos ya se dicen aparte.
+        assertThat(SyncIntentTypes.ALL.filter { cambiaCon(it) }).containsExactly(
+            SyncIntentTypes.COMP_ORDER, SyncIntentTypes.APPLY_DISCOUNT, SyncIntentTypes.APPLY_SERVICE_CHARGE, SyncIntentTypes.SPLIT_ORDER,
+            SyncIntentTypes.SPLIT_BY_SEAT, SyncIntentTypes.MERGE_ORDERS, SyncIntentTypes.CANCEL_ORDER,
+        )
+        assertThat(cambiaCon(SyncIntentTypes.COMP_ORDER, SyncIntentEntity.STATUS_REJECTED)).isFalse()
+    }
+
     @Test
     fun D4_las_cuentas_con_algo_sin_subir_que_cambia_su_importe_van_por_su_id_real() = runTest {
         val outbox = mockk<SyncOutbox>()

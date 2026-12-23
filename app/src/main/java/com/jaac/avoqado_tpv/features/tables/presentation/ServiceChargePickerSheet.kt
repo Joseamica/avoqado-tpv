@@ -13,12 +13,17 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoInlineLoading
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
@@ -46,6 +51,7 @@ fun ServiceChargePickerSheet(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var tocado by remember { mutableStateOf<String?>(null) }
     HojaDeMesas(titulo = "Aplicar cargo", onDismiss = onDismiss, modifier = modifier) {
         ListaDeLaHoja(
             cargando = isLoading,
@@ -55,7 +61,15 @@ fun ServiceChargePickerSheet(
         ) {
             ListaQueSeDesliza {
                 items(charges, key = { it.id }) { charge ->
-                    ServiceChargeRow(charge = charge, enabled = !isApplying, onClick = { onSelect(charge.id) })
+                    ServiceChargeRow(
+                        charge = charge,
+                        enabled = !isApplying,
+                        enCamino = isApplying && charge.id == tocado,
+                        onClick = {
+                            tocado = charge.id
+                            onSelect(charge.id)
+                        },
+                    )
                 }
             }
         }
@@ -63,7 +77,7 @@ fun ServiceChargePickerSheet(
 }
 
 @Composable
-private fun ServiceChargeRow(charge: AvailableServiceCharge, enabled: Boolean, onClick: () -> Unit) {
+private fun ServiceChargeRow(charge: AvailableServiceCharge, enabled: Boolean, enCamino: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         enabled = enabled,
@@ -90,7 +104,7 @@ private fun ServiceChargeRow(charge: AvailableServiceCharge, enabled: Boolean, o
                     )
                 }
             }
-            ServiceChargeValueBadge(text = charge.valueDisplay)
+            if (enCamino) AvoqadoInlineLoading() else ServiceChargeValueBadge(text = charge.valueDisplay)
         }
     }
 }

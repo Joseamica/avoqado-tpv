@@ -3005,6 +3005,38 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(CUENTA_POR_CONFIRMAR)
     }
 
+    /** N86 con internet lento, 23-dic: ~3 s de «Falta confirmar el último cambio…» con «Reintentar» cuando la terminal ya la estaba leyendo. */
+    @Test
+    fun D4_mientras_la_cuenta_se_vuelve_a_leer_el_pie_dice_eso_y_no_que_falta_confirmar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        val lecturas = List(3) { CompletableDeferred<Result<OrderDetail>>() }
+        var van = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas[van++].await() }
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } returns
+            Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("10.00"), newOrderTotal = BigDecimal("90.00")))
+        lecturas[0].complete(cuentaD92("100.00"))
+        val viewModel = createViewModel()
+        fun elPieDice(aviso: String?, conRuedita: Boolean) {
+            val pie = avisosDelPie(viewModel.state.value, cardSupportsThisSplit = true)
+            assertThat(pie.aviso).isEqualTo(aviso)
+            assertThat(pie.enCamino).isEqualTo(conRuedita)
+            assertThat(pie.razonDeLaTarjeta).isNull() // la misma frase no sale dos veces
+            assertThat(viewModel.state.value.cardPaymentEnabled).isEqualTo(aviso == null)
+        }
+
+        viewModel.applyDiscount("d1")
+        elPieDice(CUENTA_SE_ACTUALIZA, conRuedita = true)
+
+        lecturas[1].complete(Result.failure(IOException("sin red")))
+        elPieDice(CUENTA_POR_CONFIRMAR, conRuedita = false)
+
+        viewModel.reintentar()
+        elPieDice(CUENTA_SE_ACTUALIZA, conRuedita = true)
+
+        lecturas[2].complete(cuentaD92("90.00"))
+        elPieDice(null, conRuedita = false)
+    }
+
     @Test
     fun D92_la_lectura_que_ya_viajaba_antes_del_cambio_no_lo_libera() = runTest {
         // Una lectura salió ANTES de quitar el descuento y regresa DESPUÉS con la cuenta vieja: no cuenta como confirmación.

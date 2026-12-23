@@ -80,7 +80,7 @@ class TableSession @Inject constructor() {
         val meseroId: String? = null,
         val mesero: String? = null,
     ) {
-        val label: String get() = titulo(null)
+        val label: String get() = titulo(nombre)
 
         /**
          * La mesa con el nombre de la cuenta; sin nombre, con [cuenta] o su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las personas y a quién
@@ -178,6 +178,11 @@ class TableSession @Inject constructor() {
     /** hz:d0449812:D1: como [updateTotal], no arranca otra sesión. */
     fun updatePartes(partes: PartesPorCobrar?) {
         _active.update { it?.copy(partes = partes) }
+    }
+
+    /** hz:d5513640:D2: «Nombre y personas» se lo cambió: sin internet el encabezado dice el nuevo, no el de cuando se abrió. */
+    fun renombrar(orderId: String, nombre: String) {
+        _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(nombre = nombre) ?: a }
     }
 
     fun clear() {

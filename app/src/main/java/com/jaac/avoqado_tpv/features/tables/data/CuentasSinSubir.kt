@@ -11,7 +11,7 @@ import java.math.BigDecimal
 import java.time.Instant
 
 /** Cómo se llama en el plano la que no tiene nombre. */
-private const val ABIERTA_SIN_INTERNET = "Abierta sin internet"
+internal const val ABIERTA_SIN_INTERNET = "Abierta sin internet"
 
 /** hz:403fe421:D5: una cuenta que esta terminal abrió sin red, con la mesa donde está. */
 data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary)
@@ -43,7 +43,9 @@ internal fun cuentasSinSubir(
             tableId = mesa,
             cuenta = OpenCheckSummary(
                 id = id,
-                name = datos.texto("customerName") ?: ABIERTA_SIN_INTERNET,
+                // El último que le pusieron: el de «Nombre y personas» también espera en la cola.
+                name = suyas.mapNotNull { (fila, p) -> p.texto(if (fila.type == SyncIntentTypes.UPDATE_DETAILS) "name" else "customerName") }
+                    .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET,
                 covers = datos.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() },
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
                 itemCount = suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->

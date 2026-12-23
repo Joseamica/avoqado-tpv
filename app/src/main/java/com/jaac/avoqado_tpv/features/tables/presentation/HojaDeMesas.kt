@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -112,7 +114,8 @@ internal fun HojaDeMesas(
         // Con «atrás», Material la esconde sin preguntarle a `confirmValueChange`.
         BackHandler(enabled = ocupada) {}
         ImmersiveSystemUiEffect()
-        Column(Modifier.sinDobleToque(loQueSeVe).fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
+        // hz:d5513640:D2: al salir o guardarse el teclado la hoja sube o baja: el segundo toque sobre un campo caía en otra cosa.
+        Column(Modifier.sinDobleToque(loQueSeVe to WindowInsets.isImeVisible).fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
             Row(verticalAlignment = if (detalle == null) Alignment.CenterVertically else Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {

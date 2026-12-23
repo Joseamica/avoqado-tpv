@@ -286,6 +286,62 @@ class MesasEnPantallaTest {
         assertThat(nombreAlAbrir).isEqualTo("Juan Pérez de la mesa del fo")
     }
 
+    /** Al apagar el campo el teclado se guardaba, la hoja bajaba y el segundo toque caía en lo oscuro: se abría la cuenta y el mesero se quedaba en el plano. */
+    @Test
+    fun D2_mientras_abre_el_campo_no_suelta_el_teclado_ni_pierde_el_nombre_si_cambia_de_lugar() {
+        val lugar = mutableStateOf(lugarLibre)
+        val abriendo = mutableStateOf(false)
+        nodos(enVentana = true) { TableSheet(lugar.value, isMySession = false, onDismiss = {}, isOpening = abriendo.value) }
+        fun campo() = laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+        campo().tocar()
+        campo().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Juan"))
+        assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+
+        abriendo.value = true
+        lugar.value = lugarLibre.copy(id = "b3", number = "Barra 3") // otro aparato ocupó el 2
+
+        assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+        assertThat(campo().config[SemanticsProperties.EditableText].text).isEqualTo("Juan")
+    }
+
+    /** 380 dp es lo que deja el teclado en una pantalla de 640. El aviso de un rechazo iba debajo de las personas, donde el teclado lo tapaba. */
+    @Test
+    @Config(qualifiers = "w360dp-h380dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun D2_con_el_teclado_y_la_letra_grande_se_ven_el_nombre_las_personas_y_por_que_no_se_abrio() {
+        conLetraGrande()
+        val rechazo = mutableStateOf<String?>(null)
+        nodos(enVentana = true) { TableSheet(lugarLibre, isMySession = false, onDismiss = {}, openError = rechazo.value) }
+        fun seVeCompleto(cual: (SemanticsNode) -> Boolean) = laVentanaAhora().last(cual).let { it.size.height > 0 && it.boundsInRoot.height >= it.size.height - 1 }
+
+        assertThat(seVeCompleto { it.config.getOrNull(SemanticsActions.SetText) != null }).isTrue()
+        assertThat(seVeCompleto { it.seLlama("1 persona") }).isTrue()
+        rechazo.value = "Ese lugar de barra ya lo ocupa otra cuenta. Actualiza y elige otro."
+        assertThat(seVeCompleto { it.dice(rechazo.value!!) }).isTrue()
+    }
+
+    /** Al salir el teclado la hoja sube: el segundo toque sobre «Nombre» abría la cuenta con las personas que quedaron bajo el dedo. */
+    @Test
+    fun D2_al_salir_o_guardarse_el_teclado_el_segundo_toque_no_entra_en_lo_que_quedo_ahi() {
+        var toques = 0
+        val donde = nodos(enVentana = true) {
+            HojaDeMesas(titulo = "Abrir cuenta", onDismiss = {}) { Box(Modifier.fillMaxSize().clickable { toques++ }) { Text("4") } }
+        }.queSeTocan().single { it.dice("4") }.boundsInRoot.topCenter + Offset(0f, 100f)
+        tocarConElDedo(donde, enVentana = true)
+        esperar()
+
+        for (altoDelTeclado in listOf(520, 0)) {
+            tocarConElDedo(donde, enVentana = true)
+            val antes = toques
+            elTecladoTapa(altoDelTeclado)
+            tocarConElDedo(donde, enVentana = true)
+            assertThat(toques).isEqualTo(antes)
+            esperar()
+            tocarConElDedo(donde, enVentana = true)
+            assertThat(toques).isEqualTo(antes + 1)
+        }
+    }
+
     @Test
     fun D4_con_una_cuenta_la_ventana_dice_lo_que_se_debe_y_ofrece_cobrar_agregar_y_verla() {
         val conCuenta = ventana(m1, cobrar = "Cobrar $124.00")

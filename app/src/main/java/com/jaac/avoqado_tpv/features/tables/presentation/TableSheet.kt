@@ -102,13 +102,20 @@ fun TableSheet(
             }
         },
         detalle = table.datosDeLaVentana(status),
+        loQueSeVe = openError,
     ) {
         if (table.isAvailable) {
             var nombre by rememberSaveable { mutableStateOf("") }
+            // Fijo y arriba: debajo de las personas lo tapaba el teclado, y parecía que no había pasado nada.
+            openError?.let {
+                Text(it, Modifier.padding(bottom = Spacing.Space2), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
             // Con el teclado abierto no caben las cuatro filas: se deslizan.
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                if (table.isTabSlot) NombreDeLaCuenta(nombre, onNombre = { nombre = it }, enabled = !isOpening)
-                CuantasPersonas(abriendo = isOpening, error = openError, onElegir = { onOpenTable(it, nombre.trim().ifEmpty { null }) })
+            val filas = rememberScrollState()
+            Column(Modifier.weight(1f, fill = false).desvanecidaSiSigue(filas).verticalScroll(filas)) {
+                // No se apaga mientras abre: se guardaba el teclado, la hoja bajaba y el segundo toque en las personas la cerraba.
+                if (table.isTabSlot) NombreDeLaCuenta(nombre, onNombre = { nombre = it })
+                CuantasPersonas(abriendo = isOpening, onElegir = { onOpenTable(it, nombre.trim().ifEmpty { null }) })
             }
             return@HojaDeMesas
         }
@@ -170,14 +177,13 @@ private fun Pastilla(texto: String, fondo: Color, letra: Color) {
 
 /** hz:d5513640:D2: como «+ Abrir cuenta» del POS. Sin nombre, un bar lleno sólo veía «Barra 7», «Barra 8»… */
 @Composable
-private fun NombreDeLaCuenta(nombre: String, onNombre: (String) -> Unit, enabled: Boolean) {
+private fun NombreDeLaCuenta(nombre: String, onNombre: (String) -> Unit) {
     OutlinedTextField(
         value = nombre,
         onValueChange = { onNombre(it.take(LARGO_DEL_NOMBRE)) },
         label = { Text("Nombre (opcional)") },
         placeholder = { Text("Juan") },
         singleLine = true,
-        enabled = enabled,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.Space4),
     )
@@ -185,7 +191,7 @@ private fun NombreDeLaCuenta(nombre: String, onNombre: (String) -> Unit, enabled
 
 /** Un toque abre la mesa con esas personas. Si se equivocó, se corrige en «Ver cuenta» › ⋮ › «Nombre y personas». */
 @Composable
-private fun CuantasPersonas(abriendo: Boolean, error: String?, onElegir: (Int) -> Unit) {
+private fun CuantasPersonas(abriendo: Boolean, onElegir: (Int) -> Unit) {
     var tocada by rememberSaveable { mutableStateOf<Int?>(null) }
 
     Text(text = if (abriendo) "Abriendo…" else "¿Cuántas personas?", style = MaterialTheme.typography.titleMedium)
@@ -213,14 +219,6 @@ private fun CuantasPersonas(abriendo: Boolean, error: String?, onElegir: (Int) -
                 }
             }
         }
-    }
-    error?.let {
-        Text(
-            text = it,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = Spacing.Space2),
-        )
     }
 }
 

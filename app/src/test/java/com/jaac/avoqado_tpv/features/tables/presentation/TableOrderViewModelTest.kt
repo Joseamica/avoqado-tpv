@@ -2067,6 +2067,23 @@ class TableOrderViewModelTest {
         assertThat(viewModel.error.value).isNull()
     }
 
+    /** hz:d5513640:D2: sin internet la cuenta no carga: decía «Cambios guardados» con el nombre de antes arriba. Rechazado, se queda el suyo. */
+    @Test
+    fun D2_al_cambiarle_el_nombre_sin_internet_el_encabezado_ya_dice_el_nuevo() = runTest {
+        tableSession.open(tableId = "b7", localOrderId = "local-uuid-123", tableNumber = "Barra 7", nombre = "Juan")
+        coEvery { repository.updateOrderDetails(venueId, "local-uuid-123", true, "Ana", 4) } returns
+            Result.success(TablesRepository.UpdateDetailsOutcome(queued = true))
+        coEvery { repository.updateOrderDetails(venueId, "local-uuid-123", true, "Luis", 4) } returns
+            Result.failure(TablesRepository.UpdateDetailsRejectedException("La cuenta ya está cerrada", null))
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Juan") // lo que dice el menú de productos
+
+        viewModel.updateOrderDetails("Ana", 4)
+        viewModel.updateOrderDetails("Luis", 4)
+
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Ana")
+    }
+
     @Test
     fun updateOrderDetails_rechazado_marca_error() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))

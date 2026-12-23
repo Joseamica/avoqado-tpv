@@ -9,6 +9,7 @@ import com.jaac.avoqado_tpv.core.data.realtime.events.SocketEvent
 import com.jaac.avoqado_tpv.core.presentation.components.ScreenProfile
 import com.jaac.avoqado_tpv.core.util.ConnectionStateManager
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.features.tables.data.ABIERTA_SIN_INTERNET
 import com.jaac.avoqado_tpv.features.tables.data.CuentaSinSubir
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.PlanoGuardado
@@ -908,7 +909,7 @@ class TablesViewModel @Inject constructor(
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(
                 tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
-                sinBorradorAlEntrar = sinBorrador,
+                sinBorradorAlEntrar = sinBorrador, nombre = order.name.takeIf { it != ABIERTA_SIN_INTERNET },
             )
             onReady()
             return

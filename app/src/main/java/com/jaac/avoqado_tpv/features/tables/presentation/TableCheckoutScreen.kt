@@ -497,7 +497,7 @@ internal fun TableCheckoutScreenContent(
         modifier = modifier.sinDobleToque(Triple(efectivoDisponible(state, chargeableAmount), state.cobroEnCurso, state.splitType)).imePadding(),
         topBar = {
             AvoqadoTopBar(
-                title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",
+                title = "Cobrar · ${session.titulo(nombreDeLaCuenta(state.check, session))}",
                 // D86: sin cuenta ni saldo seguro no se enseña un «Restante $0.00» que no es cierto.
                 subtitle = subtituloDelCobro(state),
                 onNavigationClick = onNavigateBack,

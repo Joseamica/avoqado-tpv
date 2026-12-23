@@ -379,6 +379,7 @@ class TableOrderViewModel @Inject constructor(
                         localOrderId = null,
                         partes = null,
                         sinBorradorAlEntrar = false,
+                        nombre = leida.customerName,
                     ),
                 )
                 _cuentaAparte.value = null
@@ -1664,6 +1665,7 @@ class TableOrderViewModel @Inject constructor(
             repository.updateOrderDetails(vId, session.orderId, session.isProvisional, name, covers).fold(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false
+                    name?.let { tableSession.renombrar(session.orderId, it) }
                     _notice.value = if (outcome.queued) {
                         "Sin conexión — cambios guardados; se sincronizarán solos"
                     } else {

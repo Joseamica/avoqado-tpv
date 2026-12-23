@@ -1940,6 +1940,23 @@ class TablesViewModelTest {
         assertThat(tableSession.current()!!.isProvisional).isTrue()
     }
 
+    /** hz:d5513640:D2: al volver a entrar sin internet (o tras cerrar la app), el encabezado sigue diciendo «Juan». */
+    @Test
+    fun D2_al_volver_a_entrar_a_la_cuenta_sin_subir_no_pierde_su_nombre() = runTest {
+        coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(table()))
+        for ((enElPlano, enElEncabezado) in listOf("Juan" to "Juan", "Abierta sin internet" to null)) {
+            coEvery { saldoDeMesaSinRed.cuentasSinSubir(venueId, any()) } returns listOf(sinSubir.copy(cuenta = sinSubir.cuenta.copy(name = enElPlano)))
+            val vm = createViewModel()
+            vm.initialize(ScreenProfile.CompactPortrait)
+
+            vm.viewExistingCheck(vm.uiState.value.tables.single()) {}
+
+            assertThat(tableSession.current()!!.isProvisional).isTrue()
+            assertThat(tableSession.current()!!.nombre).isEqualTo(enElEncabezado)
+        }
+    }
+
     @Test
     fun D5_al_subir_la_mesa_no_se_ve_libre_ni_un_momento() = runTest {
         coEvery { repository.getFloorElements(venueId) } returns Result.success(emptyList())

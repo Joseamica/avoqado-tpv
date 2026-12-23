@@ -52,6 +52,16 @@ class CuentasSinSubirTest {
         assertThat(yaSubio(sinNombre)).isNull()
     }
 
+    /** El plano decía «Juan» después de cambiarlo a «Pedro» en «Nombre y personas», y al volver a entrar se guardaba otra vez «Juan». */
+    @Test
+    fun D2_manda_el_ultimo_nombre_que_le_pusieron_sin_internet() {
+        val abrirJuan = fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","covers":2,"localOrderId":"local-1","customerName":"Juan"}""")
+        fun cambia(nombre: String) = fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"local-1","name":"$nombre","covers":2}""")
+
+        assertThat(leer(listOf(abrirJuan, ronda(), cambia("Pedro"), ronda())).single().cuenta.name).isEqualTo("Pedro")
+        assertThat(leer(listOf(abrirJuan, cambia(""))).single().cuenta.name).isEqualTo("Abierta sin internet")
+    }
+
     @Test
     fun si_la_app_se_reinicio_no_inventa_un_importe() {
         val cuenta = leer(listOf(abrir, ronda())).single().cuenta

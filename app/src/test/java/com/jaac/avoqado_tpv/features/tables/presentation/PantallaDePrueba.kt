@@ -1,11 +1,13 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.content.res.Resources
+import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +29,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.TimeUnit
 
 /*
@@ -86,8 +89,13 @@ internal fun textosCortados(): List<String> = textosPintados()
 /** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. Sin [espera], como está en este instante. */
 internal fun laVentanaAhora(espera: Boolean = true): List<SemanticsNode> {
     if (espera) esperar()
+    acomodarLaVentana()
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
+
+/** Aquí una ventana no se dibuja, y sin esto se queda donde salió: abajo, fuera de la pantalla, y con lo que cambió después sin medir. */
+@OptIn(ExperimentalComposeUiApi::class)
+private fun acomodarLaVentana() = (vistaDeCompose(ShadowDialog.getLatestDialog().window!!.decorView) as RootForTest).measureAndLayoutForTest()
 
 internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
 
@@ -102,6 +110,20 @@ internal fun tocarConElDedo(donde: Offset, enVentana: Boolean = false) {
         MotionEvent.obtain(baja, SystemClock.uptimeMillis(), accion, donde.x, donde.y, 0).also(vista::dispatchTouchEvent).recycle()
         shadowOf(Looper.getMainLooper()).idleFor(30, TimeUnit.MILLISECONDS)
     }
+}
+
+/** El teclado sale en la última ventana y tapa [altoPx] de abajo; con 0, se guarda. En Android 9 AndroidX lo mueve en 160 ms. */
+internal fun elTecladoTapa(altoPx: Int) {
+    // Desde arriba de Compose: cada vez que el sistema las vuelva a repartir, repartirá éstas. El constructor es el que usa Android: no es público.
+    val orillas = ReflectionHelpers.callConstructor(
+        WindowInsets::class.java, ReflectionHelpers.ClassParameter.from(Rect::class.java, Rect(0, 0, 0, altoPx)),
+    )
+    (vistaDeCompose(ShadowDialog.getLatestDialog().window!!.decorView)!!.parent as View).run {
+        setOnApplyWindowInsetsListener { _, _ -> orillas }
+        dispatchApplyWindowInsets(orillas)
+    }
+    shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS)
+    acomodarLaVentana()
 }
 
 /** Algo tapó la última pantalla ([alFrente] = false) o se quitó. */

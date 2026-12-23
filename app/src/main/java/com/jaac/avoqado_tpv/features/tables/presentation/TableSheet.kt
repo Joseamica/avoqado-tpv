@@ -87,6 +87,7 @@ fun TableSheet(
         titulo = if (table.isTabSlot && table.isAvailable) "Abrir cuenta" else table.nombre(),
         onDismiss = onDismiss,
         modifier = modifier,
+        loQueSeVe = openError, // el aviso empuja los números de «¿Cuántas personas?»
         pastillas = {
             espera?.let {
                 val colores = coloresDeMesa(status, espera.nivel)

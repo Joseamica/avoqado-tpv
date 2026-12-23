@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -282,7 +281,7 @@ fun TableOrderScreen(
     }
     // hz:403fe421:D6: la flecha y el botón físico salían sin preguntar y lo capturado se borraba. Mismo aviso que el POS.
     val intentarSalir: () -> Unit = { if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano() }
-    BackHandler(enabled = true) { intentarSalir() }
+    AtrasDelAparato(intentarSalir)
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(notice) {
@@ -632,8 +631,8 @@ internal fun TableOrderScreenContent(
     val esperaElEnvio = isSending && pendingLines.isEmpty()
 
     Scaffold(
-        // Al quitar un producto, el de abajo sube a su lugar; y «Enviar ronda» se vuelve «Cobrar».
-        modifier = modifier.sinDobleToque(pendingLines.map { it.lineId }),
+        // Al quitar un producto, el de abajo sube a su lugar; «Enviar ronda» se vuelve «Cobrar», y se prende al saberse de quién es la mesa.
+        modifier = modifier.sinDobleToque(pendingLines.map { it.lineId } to puedeEditar),
         topBar = {
             Column {
                 AvoqadoTopBar(

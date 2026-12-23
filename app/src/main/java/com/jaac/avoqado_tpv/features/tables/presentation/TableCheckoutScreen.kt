@@ -494,7 +494,7 @@ internal fun TableCheckoutScreenContent(
 
     Scaffold(
         // Mientras decía «Cargando cuenta…» ahí no había botón: el toque impaciente caía en «Efectivo» en cuanto salía.
-        modifier = modifier.sinDobleToque(Triple(efectivoDisponible(state, chargeableAmount), state.cobroEnCurso, state.splitType)).imePadding(),
+        modifier = modifier.sinDobleToque(listOf(efectivoDisponible(state, chargeableAmount), state.cierraEnCero, state.cobroEnCurso, state.splitType)).imePadding(),
         topBar = {
             AvoqadoTopBar(
                 title = "Cobrar · ${session.titulo(if (state.check == null) session.nombre else state.check.customerName)}",

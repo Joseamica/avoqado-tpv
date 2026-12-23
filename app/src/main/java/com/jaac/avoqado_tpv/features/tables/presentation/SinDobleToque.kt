@@ -33,11 +33,11 @@ private var ultimoToqueMs = 0L
 
 /**
  * hz:9a3fa1e1:D4 (N86, 23-dic): el segundo toque de un doble toque caía en lo que acababa de salir debajo del dedo. «Listo» del recibo cobraba en
- * efectivo la parte que faltaba y «Agregar» mandaba la ronda a cocina. Va en la raíz de cada pantalla, hoja y recibo de Mesas (nunca una dentro de
- * otra): durante su primer medio segundo, o el primero desde que se quita lo que la tapaba, no toma un toque en el mismo lugar que el de antes de que
+ * efectivo la parte que faltaba y «Agregar» mandaba la ronda a cocina. Va en la raíz de cada pantalla y cada ventana de Mesas (nunca una dentro de
+ * otra; la que no la lleve tampoco anota dónde se tocó): durante su primer medio segundo, o el primero desde que se quita lo que la tapaba, no toma un toque en el mismo lugar que el de antes de que
  * saliera. En otro lugar entra siempre, y dos toques seguidos al mismo producto también: quien trabaja rápido no pierde toques.
  *
- * [loQueSeVe]: lo que cambia debajo del dedo sin abrir otra ventana ni otra pantalla.
+ * [loQueSeVe]: lo que cambia debajo del dedo sin abrir otra ventana ni otra pantalla: una lista que por fin llega, un renglón que se quita.
  */
 internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed {
     // `composed`: en una ventana tiene que leer SU foco, no el de la pantalla que la abre.

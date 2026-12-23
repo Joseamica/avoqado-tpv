@@ -60,7 +60,7 @@ fun DiscountPickerSheet(
     modifier: Modifier = Modifier,
 ) {
     var tocado by remember { mutableStateOf<String?>(null) }
-    HojaDeMesas(titulo = "Aplicar descuento", onDismiss = onDismiss, modifier = modifier) {
+    HojaDeMesas(titulo = "Aplicar descuento", onDismiss = onDismiss, modifier = modifier, loQueSeVe = isLoading to discounts) {
         ListaDeLaHoja(
             cargando = isLoading,
             fallo = loadError.takeIf { discounts.isEmpty() },

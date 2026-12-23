@@ -71,6 +71,7 @@ fun QuarantineSheet(
         },
         onDismiss = onDismiss,
         modifier = modifier,
+        loQueSeVe = state.items, // al marcar una, la de junto queda en su lugar
     ) {
         when {
             state.isLoading && state.items.isEmpty() -> Box(

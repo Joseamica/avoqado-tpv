@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.navigation
 
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 
 /**
@@ -44,6 +45,12 @@ internal fun NavController.abrirMenuDeLaMesa() {
     navigate(NavRoute.TableOrder.route)
     navigate(NavRoute.TableMenu.route)
 }
+
+/**
+ * hz:9a3fa1e1:D4 (N86, 23-dic): «atrás» de una pantalla de Mesas, sólo si [entrada] sigue al frente. Mientras se va (0.7 s) todavía recibe toques, y el
+ * segundo de «Volver a Mesas» se salía hasta el inicio.
+ */
+internal fun NavController.regresarDe(entrada: NavBackStackEntry): Boolean = currentBackStackEntry == entrada && safePopBackStack()
 
 /** «Ver cuenta» desde el plano. Sólo desde ahí: si «Cobrar» de la misma ventana ya abrió, no se pone encima (Codex código r1 #3). */
 internal fun NavController.abrirCuentaDeLaMesa() {

@@ -93,6 +93,8 @@ internal fun HojaDeMesas(
     detalle: String? = null,
     /** La acción va en camino: la hoja no se cierra. Si se escondía, su ventana transparente seguía tapando la pantalla sin decir nada. */
     ocupada: Boolean = false,
+    /** Lo que llega o se quita con la hoja ya abierta: ver [sinDobleToque]. */
+    loQueSeVe: Any? = null,
     boton: (@Composable () -> Unit)? = null,
     contenido: @Composable ColumnScope.() -> Unit,
 ) {
@@ -110,7 +112,7 @@ internal fun HojaDeMesas(
         // Con «atrás», Material la esconde sin preguntarle a `confirmValueChange`.
         BackHandler(enabled = ocupada) {}
         ImmersiveSystemUiEffect()
-        Column(Modifier.sinDobleToque().fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
+        Column(Modifier.sinDobleToque(loQueSeVe).fillMaxWidth().imePadding().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space4)) {
             Row(verticalAlignment = if (detalle == null) Alignment.CenterVertically else Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
@@ -124,8 +126,11 @@ internal fun HojaDeMesas(
                     }
                 }
                 FilledTonalIconButton(
-                    // Baja y se cierra, como al deslizarla.
-                    onClick = { alcance.launch { estado.hide() }.invokeOnCompletion { if (!estado.isVisible) onDismiss() } },
+                    // Baja y se cierra, como al deslizarla. Recién abierta se quita sin bajar: `confirmValueChange` no la dejaría.
+                    onClick = {
+                        if (SystemClock.uptimeMillis() - seAbrio < RECIEN_ABIERTO_MS) onDismiss()
+                        else alcance.launch { estado.hide() }.invokeOnCompletion { if (!estado.isVisible) onDismiss() }
+                    },
                     enabled = !ocupada,
                     modifier = Modifier.padding(start = Spacing.Space2).size(44.dp),
                 ) {

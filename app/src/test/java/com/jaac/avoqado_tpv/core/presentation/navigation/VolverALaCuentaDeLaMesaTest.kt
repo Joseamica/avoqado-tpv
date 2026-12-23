@@ -137,6 +137,21 @@ class VolverALaCuentaDeLaMesaTest {
         assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
     }
 
+    /** N86, 23-dic: el segundo toque de «Volver a Mesas» caía en la cuenta, que todavía se estaba yendo, y se salía hasta el inicio. */
+    @Test
+    fun `D4 un doble toque en atras regresa una sola pantalla`() {
+        val nav = controladorEnElPlano()
+        nav.abrirCobroDeLaMesa()
+        val cobrar = nav.currentBackStackEntry!!
+
+        SafeNavigationHelper.resetForTesting()
+        assertTrue(nav.regresarDe(cobrar))
+        SafeNavigationHelper.resetForTesting() // medio segundo después: el candado de 300 ms ya no lo detiene
+        assertFalse(nav.regresarDe(cobrar))
+
+        assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
+    }
+
     @Test
     fun `D2 tras continuar pagando desde el atajo tampoco queda un cobro viejo`() {
         val nav = controladorEnElPlano()

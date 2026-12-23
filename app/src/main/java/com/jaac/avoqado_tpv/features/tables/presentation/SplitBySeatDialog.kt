@@ -28,7 +28,7 @@ fun SplitBySeatDialog(
     AlertDialog(
         onDismissRequest = { if (!isSplitting) onDismiss() },
         properties = DialogProperties(dismissOnClickOutside = false), // el segundo toque sobre lo que la abre la cerraba
-        modifier = modifier,
+        modifier = modifier.sinDobleToque(),
         icon = { Icon(imageVector = Icons.AutoMirrored.Filled.CallSplit, contentDescription = null) },
         title = {
             ImmersiveSystemUiEffect()

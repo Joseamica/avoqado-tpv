@@ -504,6 +504,7 @@ internal fun textoDeProductosSinEnviar(cantidad: Int, seQuedan: Boolean = false)
 private fun ProductosSinEnviarDialog(cantidad: Int, seQuedan: Boolean = false, onVolver: () -> Unit, onDescartar: () -> Unit) {
     AlertDialog(
         onDismissRequest = onVolver,
+        modifier = Modifier.sinDobleToque(),
         // Se tira una comanda: sólo se sale con el botón, nunca por un toque afuera.
         properties = DialogProperties(dismissOnClickOutside = false),
         title = {
@@ -631,7 +632,8 @@ internal fun TableOrderScreenContent(
     val esperaElEnvio = isSending && pendingLines.isEmpty()
 
     Scaffold(
-        modifier = modifier.sinDobleToque(pendingLines.isEmpty()), // «Enviar ronda» se vuelve «Cobrar» en el mismo lugar
+        // Al quitar un producto, el de abajo sube a su lugar; y «Enviar ronda» se vuelve «Cobrar».
+        modifier = modifier.sinDobleToque(pendingLines.map { it.lineId }),
         topBar = {
             Column {
                 AvoqadoTopBar(
@@ -1085,7 +1087,7 @@ private fun TableOrderOverflowMenu(
     IconButton(onClick = { expanded = true }) {
         Icon(Icons.Default.MoreVert, contentDescription = "Más acciones")
     }
-    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.sinDobleToque()) {
         ImmersiveSystemUiEffect()
         OpcionDelMenu("Nombre y personas", Icons.Default.Edit, motivos.cambiar, alElegir(onEditDetailsClick))
         OpcionDelMenu("Separar cuenta", Icons.AutoMirrored.Filled.CallSplit, motivos.separar, alElegir(onSplitClick))

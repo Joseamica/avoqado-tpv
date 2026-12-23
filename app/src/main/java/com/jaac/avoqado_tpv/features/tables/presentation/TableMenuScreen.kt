@@ -140,7 +140,7 @@ fun TableMenuScreen(
     BackHandler(enabled = busqueda != null) { busqueda = null }
     TecladoSinEmpujarEffect()
 
-    Box(modifier = modifier.sinDobleToque(familiaAbierta to (busqueda == null))) {
+    Box(modifier = modifier.sinDobleToque(Triple(familiaAbierta, busqueda == null, uiState.products.isEmpty()))) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             topBar = {

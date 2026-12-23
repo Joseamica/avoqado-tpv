@@ -2970,6 +2970,34 @@ class TableCheckoutViewModelTest {
         assertThat(viewModel.state.value.efectivoBloqueadoPor).isEqualTo(CUENTA_POR_CONFIRMAR)
     }
 
+    /** N86 con internet lento, 23-dic: ~3 s de «Falta confirmar el último cambio…» con «Reintentar» cuando la terminal ya la estaba leyendo. */
+    @Test
+    fun D4_mientras_la_cuenta_se_vuelve_a_leer_el_pie_lo_dice_y_no_ofrece_reintentar() = runTest {
+        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1", total = BigDecimal("100.00")))
+        val lecturas = List(3) { CompletableDeferred<Result<OrderDetail>>() }
+        var van = 0
+        coEvery { repository.getOrder(venueId, "orden-1") } coAnswers { lecturas[van++].await() }
+        coEvery { repository.applyDiscount(venueId, "orden-1", "d1") } returns
+            Result.success(TablesRepository.DiscountOutcome(queued = false, amount = BigDecimal("10.00"), newOrderTotal = BigDecimal("90.00")))
+        lecturas[0].complete(cuentaD92("100.00"))
+        val viewModel = createViewModel()
+        fun pie() = avisosDelPie(viewModel.state.value, cardSupportsThisSplit = true)
+        val leyendo = AvisosDelPie(CUENTA_SE_ACTUALIZA, puedeReintentar = false, razonDeLaTarjeta = null)
+
+        viewModel.applyDiscount("d1")
+        assertThat(pie()).isEqualTo(leyendo)
+
+        lecturas[1].complete(Result.failure(IOException("sin red")))
+        assertThat(pie()).isEqualTo(AvisosDelPie(CUENTA_POR_CONFIRMAR, puedeReintentar = true, razonDeLaTarjeta = null))
+
+        viewModel.reintentar()
+        assertThat(pie()).isEqualTo(leyendo)
+
+        lecturas[2].complete(cuentaD92("90.00"))
+        assertThat(pie()).isEqualTo(AvisosDelPie(null, puedeReintentar = false, razonDeLaTarjeta = null))
+        assertThat(viewModel.state.value.cardPaymentEnabled).isTrue()
+    }
+
     @Test
     fun D92_la_lectura_que_ya_viajaba_antes_del_cambio_no_lo_libera() = runTest {
         // Una lectura salió ANTES de quitar el descuento y regresa DESPUÉS con la cuenta vieja: no cuenta como confirmación.

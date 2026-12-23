@@ -18,12 +18,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoInlineLoading
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
@@ -53,6 +58,7 @@ fun DiscountPickerSheet(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var tocado by remember { mutableStateOf<String?>(null) }
     HojaDeMesas(titulo = "Aplicar descuento", onDismiss = onDismiss, modifier = modifier) {
         ListaDeLaHoja(
             cargando = isLoading,
@@ -65,7 +71,11 @@ fun DiscountPickerSheet(
                     DiscountRow(
                         discount = discount,
                         enabled = discount.razonApagado == null && !isApplying,
-                        onClick = { onSelect(discount.id) },
+                        enCamino = isApplying && discount.id == tocado,
+                        onClick = {
+                            tocado = discount.id
+                            onSelect(discount.id)
+                        },
                     )
                 }
             }
@@ -74,7 +84,7 @@ fun DiscountPickerSheet(
 }
 
 @Composable
-private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, onClick: () -> Unit) {
+private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, enCamino: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         enabled = enabled,
@@ -112,7 +122,8 @@ private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, onClick: 
                     }
                 }
             }
-            DiscountValueBadge(text = discount.valueDisplay)
+            // hz:9a3fa1e1:D4 (N86, 23-dic): con internet lento toda la lista se apagaba ~3 s sin decir cuál se estaba poniendo.
+            if (enCamino) AvoqadoInlineLoading() else DiscountValueBadge(text = discount.valueDisplay)
         }
     }
 }

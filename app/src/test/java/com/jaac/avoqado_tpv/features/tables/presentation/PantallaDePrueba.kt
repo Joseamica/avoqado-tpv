@@ -2,25 +2,27 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import android.content.res.Resources
 import android.os.Looper
-import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.InfiniteAnimationPolicy
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import kotlinx.coroutines.CancellationException
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
-import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
-import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 /*
  * Pinta una pantalla de verdad en una prueba de la Mac (`createComposeRule` sólo está en `androidTest`) y da lo que lee TalkBack y responde al
@@ -30,12 +32,13 @@ import java.time.Duration
 
 internal const val TAMANO_DE_LA_TERMINAL = "w360dp-h640dp-xhdpi"
 
-/** Lo que se ve de [contenido]. Con [enVentana], lo que se ve de la ventana que abre. Cierra lo que se haya pintado antes. */
+/** Lo que se ve de [contenido]. Con [enVentana], lo que se ve de la ventana que abre. */
+@OptIn(ExperimentalComposeUiApi::class)
 internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit): List<SemanticsNode> {
-    cerrarPantallas()
     val activity = Robolectric.buildActivity(ActividadSinRecursos::class.java).also { abiertas += it }.setup().get()
+    val cuadros = activity.findViewById<View>(android.R.id.content).createLifecycleAwareWindowRecomposer(SinRueditas, activity.lifecycle)
     // Sin `AvoqadoTheme`: su letra es un recurso de la app y aquí no hay.
-    activity.setContent { MaterialTheme { contenido() } }
+    activity.setContent(parent = cuadros) { MaterialTheme { contenido() } }
     if (enVentana) return laVentanaAhora()
     esperar()
     return leer(activity.window.decorView)
@@ -43,9 +46,8 @@ internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit
 
 private val abiertas = mutableListOf<ActivityController<*>>()
 
-/** Con una ruedita girando en la de antes, Robolectric no termina nunca de abrir la que sigue. */
+/** Al terminar cada prueba: lo que se queda abierto le quita cuadros a la que sigue. */
 internal fun cerrarPantallas() {
-    if (abiertas.isEmpty()) return
     abiertas.forEach { it.pause().stop().destroy() }
     abiertas.clear()
     esperar()
@@ -57,16 +59,14 @@ internal fun laVentanaAhora(): List<SemanticsNode> {
     return leer(ShadowDialog.getLatestDialog().window!!.decorView)
 }
 
+internal fun esperar(segundos: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(segundos, TimeUnit.SECONDS)
+
 /**
- * Tarea por tarea y con tope. En Robolectric cada cuadro da el siguiente en el acto: con una ruedita girando, `idleFor` no regresa nunca y la
- * corrida se queda colgada. Pausar su reloj tampoco sirve: lo olvida entre pruebas, y desde la segunda la pantalla ya no recibe cuadros.
+ * Las rueditas no giran, igual que en `createComposeRule`. En Robolectric cada cuadro da el siguiente en el acto: con una girando, `idleFor` no
+ * regresa nunca y la corrida se queda colgada.
  */
-internal fun esperar(segundos: Long = 1) {
-    ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
-    val cola = shadowOf(Looper.getMainLooper())
-    val fin = SystemClock.uptimeMillis() + segundos * 1_000
-    while (cola.nextScheduledTaskTime.toMillis() in 1 until fin) cola.runOneTask()
-    SystemClock.setCurrentTimeMillis(fin)
+private object SinRueditas : InfiniteAnimationPolicy {
+    override suspend fun <R> onInfiniteOperation(block: suspend () -> R): R = throw CancellationException("En las pruebas las rueditas no giran")
 }
 
 private fun leer(raiz: View): List<SemanticsNode> {

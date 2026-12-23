@@ -1335,12 +1335,15 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
     val puedeReintentar = aviso != null && if (avisoDeLaTarjeta != null) {
         !state.revisandoSaldo
     } else {
-        // D86: con algo propio sin subir (o sin cuenta), se puede volver a leer a mano. D19 (Codex r2 #4): también una mesa
-        // abierta sin red aquí cuyo saldo no se pudo leer de la cola (antes quedaba en gris sin salida).
-        state.pendienteSinSubir != null || (state.check == null && !state.isProvisional) ||
-            // hz:d9cc7052:D2 (Codex r3 #2): se la pueden regresar.
-            aviso == state.mesaDeOtro ||
-            (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
+        // hz:9a3fa1e1:D4: con esa lectura ya en camino, otro toque sólo se formaría detrás.
+        state.lecturasALaVista == 0 && (
+            // D86: con algo propio sin subir (o sin cuenta), se puede volver a leer a mano. D19 (Codex r2 #4): también una mesa
+            // abierta sin red aquí cuyo saldo no se pudo leer de la cola (antes quedaba en gris sin salida).
+            state.pendienteSinSubir != null || (state.check == null && !state.isProvisional) ||
+                // hz:d9cc7052:D2 (Codex r3 #2): se la pueden regresar.
+                aviso == state.mesaDeOtro ||
+                (state.isProvisional && aviso == SALDO_NO_RECUPERADO)
+            )
     }
     val razonDeLaTarjeta = when {
         state.cierraEnCero || cerradaEnOtroAparato(state) -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.

@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import android.app.Application
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,6 +14,8 @@ import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
 import com.jaac.avoqado_tpv.features.tables.domain.NivelDeEspera
+import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableDiscount
+import com.jaac.avoqado_tpv.features.tables.domain.model.AvailableServiceCharge
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
@@ -114,6 +117,39 @@ class MesasEnPantallaTest {
         assertThat(mesaDeLaVentana(libre, plano(m1))).isEqualTo(m1)
         assertThat(mesaDeLaVentana(lugarLibre, plano(lugarLibre.copy(openOrders = listOf(cuenta("c3"))), deJuan))).isNull()
         assertThat(mesaDeLaVentana(m1, TablesUiState(isLoading = true))).isEqualTo(m1)
+    }
+
+    /** N86, 23-dic: puesto por fuera del botón, al número lo cortaban la orilla de la pantalla y el botón de al lado. */
+    @Test
+    fun D4_el_numero_del_triangulo_rojo_va_dentro_de_su_boton() {
+        val boton = nodos { QuarantineBadgeButton(count = 3, onClick = {}) }.queSeTocan().single()
+        assertThat(boton.dice("3")).isTrue()
+        assertThat(boton.seLlama("3 acciones rechazadas — toca para revisar")).isTrue()
+    }
+
+    /** N86 con internet lento, 23-dic: al tocar uno, toda la lista se apagaba ~3 s sin decir cuál se estaba poniendo. */
+    @Test
+    fun D4_el_descuento_o_el_cargo_que_se_toco_dice_que_va_en_camino() {
+        fun revisa(hoja: @Composable (guardando: Boolean, onSelect: (String) -> Unit) -> Unit) {
+            val guardando = mutableStateOf(false)
+            val antes = nodos(enVentana = true) { hoja(guardando.value) { guardando.value = true } }
+            antes.queSeTocan().single { it.dice("Uno") }.tocar()
+            val textos = laVentanaAhora().textos()
+            assertThat(textos).containsAtLeast("Uno", "Dos", "20%")
+            assertThat(textos).doesNotContain("10%")
+        }
+        val porCiento = listOf("Uno" to BigDecimal("10"), "Dos" to BigDecimal("20"))
+        val descuentos = porCiento.map { (n, valor) ->
+            AvailableDiscount(n, n, "PERCENTAGE", valor, requiresApproval = false, estimatedSavings = BigDecimal.ZERO)
+        }
+        val cargos = porCiento.map { (n, valor) -> AvailableServiceCharge(n, n, "PERCENTAGE", valor, taxable = true, autoApplyMinCovers = null) }
+
+        revisa { guardando, alTocar ->
+            DiscountPickerSheet(descuentos, isLoading = false, isApplying = guardando, onDismiss = {}, onSelect = alTocar, onRetry = {})
+        }
+        revisa { guardando, alTocar ->
+            ServiceChargePickerSheet(cargos, isLoading = false, isApplying = guardando, onDismiss = {}, onSelect = alTocar, onRetry = {})
+        }
     }
 
     @Test

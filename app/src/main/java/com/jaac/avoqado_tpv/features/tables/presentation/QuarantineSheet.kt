@@ -62,7 +62,13 @@ fun QuarantineSheet(
         titulo = "Acciones rechazadas",
         // NO "sin conexión": el server RECHAZÓ la acción de forma PERMANENTE al reconectar, no es falta de señal. Ese wording ya generó una
         // queja del founder en avoqado-android (Hallazgo #2 de `paridad-android-tpv.md`, 2026-08-06).
-        explicacion = "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas.",
+        explicacion = when {
+            state.items.isEmpty() -> null
+            state.canResolve -> "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas."
+            // Paridad Android (`canResolve = roleManager.canIssueRefund`, MANAGER+): los demás ven el rechazo pero no lo hacen desaparecer —
+            // algunos son dinero (PAY_CASH rechazado). Se dice una vez aquí, no en cada tarjeta.
+            else -> "El servidor no aceptó estas acciones. Pide a un gerente que las marque como resueltas."
+        },
         onDismiss = onDismiss,
         modifier = modifier,
     ) {
@@ -131,24 +137,7 @@ private fun QuarantineItemCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (canResolve) {
-                TextButton(onClick = onDismiss) {
-                    Text("Marcar resuelta")
-                }
-            } else {
-                // Paridad Android (`canResolve = roleManager.canIssueRefund`,
-                // MANAGER+): un WAITER/CASHIER ve el rechazo pero no puede
-                // hacerlo desaparecer — algunos son dinero (PAY_CASH
-                // rechazado). Texto en vez de botón deshabilitado silencioso:
-                // explica QUÉ hacer, no solo que no se puede.
-                Text(
-                    text = "Pide a un gerente que la marque como resuelta",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        if (canResolve) TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Marcar resuelta") }
     }
 }
 
@@ -166,15 +155,15 @@ internal fun formatQuarantineTime(epochMs: Long, zona: java.time.ZoneId): String
 @Composable
 fun QuarantineBadgeButton(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (count <= 0) return
-    BadgedBox(
-        modifier = modifier,
-        badge = {
-            Badge(containerColor = MaterialTheme.colorScheme.error) {
-                Text(if (count > 99) "99+" else "$count")
-            }
-        },
-    ) {
-        IconButton(onClick = onClick) {
+    IconButton(onClick = onClick, modifier = modifier) {
+        // El número va pegado al triángulo, dentro del botón: por fuera lo cortaban la orilla de arriba y el botón de al lado.
+        BadgedBox(
+            badge = {
+                Badge(containerColor = MaterialTheme.colorScheme.error) {
+                    Text(if (count > 99) "99+" else "$count")
+                }
+            },
+        ) {
             Icon(
                 imageVector = Icons.Default.Warning,
                 contentDescription = "$count ${if (count == 1) "acción rechazada" else "acciones rechazadas"} — toca para revisar",

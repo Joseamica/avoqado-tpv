@@ -13,6 +13,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import timber.log.Timber
 
 fun applyTpvImmersiveMode(window: Window) {
@@ -44,11 +45,12 @@ fun applyTpvImmersiveMode(window: Window) {
 @Composable
 fun TecladoSinEmpujarEffect() {
     val ventana = (LocalContext.current as? Activity)?.window ?: return
-    DisposableEffect(ventana) {
+    // Con la pantalla al frente, no mientras exista: al pasar de una a otra, la que sale se pausa ANTES de que ésta lo pida.
+    LifecycleResumeEffect(ventana) {
         val antes = ventana.attributes.softInputMode
         @Suppress("DEPRECATION")
         ventana.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        onDispose { ventana.setSoftInputMode(antes) }
+        onPauseOrDispose { ventana.setSoftInputMode(antes) }
     }
 }
 

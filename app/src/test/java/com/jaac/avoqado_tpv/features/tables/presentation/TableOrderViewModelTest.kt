@@ -2084,6 +2084,27 @@ class TableOrderViewModelTest {
         assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Ana")
     }
 
+    /** hz:d5513640:D2: con la cuenta ya cargada, el encabezado seguía con «Juan» y volver a abrir «Nombre y personas» lo mandaba detrás de «Pedro». */
+    @Test
+    fun D2_lo_cambiado_sin_internet_se_ve_en_la_cuenta_que_ya_estaba_cargada() = runTest {
+        tableSession.start(TableSession.Active(tableId = "b7", tableNumber = "Barra 7", orderId = "orden-1", nombre = "Ana"))
+        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1", customerName = "Juan", covers = 4))
+        coEvery { repository.updateOrderDetails(venueId, "orden-1", false, any(), any()) } returns
+            Result.success(TablesRepository.UpdateDetailsOutcome(queued = true))
+        val viewModel = createViewModel()
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Juan") // otro aparato le había cambiado el nombre
+
+        viewModel.updateOrderDetails("Pedro", null)
+        assertThat(viewModel.check.value!!.run { customerName to covers }).isEqualTo("Pedro" to 4)
+
+        viewModel.updateOrderDetails(null, 2)
+        assertThat(viewModel.check.value!!.run { customerName to covers }).isEqualTo("Pedro" to 2)
+        assertThat(tableSession.current()!!.label).isEqualTo("Barra 7 · Pedro")
+
+        viewModel.updateOrderDetails("", null)
+        assertThat(viewModel.check.value!!.customerName).isNull()
+    }
+
     @Test
     fun updateOrderDetails_rechazado_marca_error() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))

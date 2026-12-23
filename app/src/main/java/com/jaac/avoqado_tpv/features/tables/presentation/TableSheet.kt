@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,7 +106,7 @@ fun TableSheet(
         loQueSeVe = openError,
     ) {
         if (table.isAvailable) {
-            var nombre by rememberSaveable { mutableStateOf("") }
+            var nombre by remember { mutableStateOf("") }
             // Fijo y arriba: debajo de las personas lo tapaba el teclado, y parecía que no había pasado nada.
             openError?.let {
                 Text(it, Modifier.padding(bottom = Spacing.Space2), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
@@ -114,7 +115,8 @@ fun TableSheet(
             val filas = rememberScrollState()
             Column(Modifier.weight(1f, fill = false).desvanecidaSiSigue(filas).verticalScroll(filas)) {
                 // No se apaga mientras abre: se guardaba el teclado, la hoja bajaba y el segundo toque en las personas la cerraba.
-                if (table.isTabSlot) NombreDeLaCuenta(nombre, onNombre = { nombre = it })
+                // Lo que se escriba ya no va con la cuenta que se está abriendo: no se acepta.
+                if (table.isTabSlot) NombreDeLaCuenta(nombre, onNombre = { if (!isOpening) nombre = it })
                 CuantasPersonas(abriendo = isOpening, onElegir = { onOpenTable(it, nombre.trim().ifEmpty { null }) })
             }
             return@HojaDeMesas
@@ -142,9 +144,10 @@ fun TableSheet(
     }
 }
 
-/** Cómo se llama en la lista y en su ventana: la mesa o, en un lugar de barra, su cuenta («Juan»). */
+/** Cómo se llama en la lista y en su ventana: la mesa o, en un lugar de barra, su cuenta («Juan»). Sin internet dos aparatos toman el mismo lugar: «Juan · Ana». */
 internal fun DiningTable.nombre(): String =
-    openChecks.singleOrNull()?.name?.trim()?.ifBlank { null }?.takeIf { isTabSlot } ?: etiquetaDeMesa(number)
+    openChecks.mapNotNull { it.name?.trim()?.ifBlank { null } }.distinct().takeIf { isTabSlot && it.isNotEmpty() }?.joinToString(" · ")
+        ?: etiquetaDeMesa(number)
 
 /** Debajo del nombre: dónde está y cómo se llama la cuenta; en otro renglón, cuántos son y quién la atiende (lo que haya). */
 private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {

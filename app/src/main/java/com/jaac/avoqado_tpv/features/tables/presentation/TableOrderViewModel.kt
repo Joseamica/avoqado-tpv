@@ -710,6 +710,7 @@ class TableOrderViewModel @Inject constructor(
                     _totalPorCambiar.value = totalPorCambiar
                     _checkLoadFailed.value = false
                     tableSession.updateVersion(detail.version)
+                    tableSession.renombrar(session.orderId, detail.customerName)
                     revisarCuentaAparte(vId, session)
                     // D1 (Codex D88-D90 r7): algo propio que nació Y subió mientras esta lectura viajaba no está en ella y no lo ve
                     // ninguna de las dos revisiones. Si la cola recibió algo nuevo, la lectura pinta pero no da lo propio por
@@ -1665,7 +1666,13 @@ class TableOrderViewModel @Inject constructor(
             repository.updateOrderDetails(vId, session.orderId, session.isProvisional, name, covers).fold(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false
+                    // Lo que se ve ya dice lo nuevo, aunque no haya internet para volver a leer la cuenta.
                     name?.let { tableSession.renombrar(session.orderId, it) }
+                    _check.update { c ->
+                        c?.takeIf { it.id == session.orderId }?.let {
+                            it.copy(customerName = if (name == null) it.customerName else name.ifBlank { null }, covers = covers ?: it.covers)
+                        } ?: c
+                    }
                     _notice.value = if (outcome.queued) {
                         "Sin conexión — cambios guardados; se sincronizarán solos"
                     } else {

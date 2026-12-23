@@ -301,7 +301,39 @@ class MesasEnPantallaTest {
         lugar.value = lugarLibre.copy(id = "b3", number = "Barra 3") // otro aparato ocupó el 2
 
         assertThat(campo().config[SemanticsProperties.Focused]).isTrue()
+        // Y lo que se escriba ahora ya no va con la cuenta: no se enseña como si fuera.
+        campo().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Juan Carlos"))
         assertThat(campo().config[SemanticsProperties.EditableText].text).isEqualTo("Juan")
+    }
+
+    /** Mandaba los dos siempre: sin internet eran los de antes, y regresaba el nombre viejo o dejaba la cuenta con 1 persona. */
+    @Test
+    fun D2_Nombre_y_personas_manda_solo_lo_que_se_cambio() {
+        val mandado = mutableListOf<Pair<String?, Int?>>()
+        var cerrada = 0
+        nodos(enVentana = true) {
+            EditDetailsSheet(initialName = "Juan", initialCovers = null, isSaving = false, onDismiss = { cerrada++ }, onConfirm = { n, p -> mandado += n to p })
+        }
+        fun guardar() = laVentanaAhora().queSeTocan().single { it.dice("Guardar") }.tocar()
+
+        guardar()
+        assertThat(mandado).isEmpty()
+        assertThat(cerrada).isEqualTo(1)
+        laVentanaAhora().queSeTocan().single { it.seLlama("Una persona más") }.tocar()
+        guardar()
+        laVentanaAhora().single { it.config.getOrNull(SemanticsActions.SetText) != null }.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(""))
+        guardar()
+        assertThat(mandado).containsExactly(null to 2, "" to 2).inOrder()
+    }
+
+    /** Sin internet dos aparatos toman el mismo lugar, y al subir quedan las dos: decía «Barra 1 · 2 cuentas» y no de quién. */
+    @Test
+    fun D2_dos_cuentas_en_el_mismo_lugar_de_barra_dicen_los_dos_nombres() {
+        val dos = deJuan.copy(openOrders = listOf(cuenta("c2", nombre = "Juan"), cuenta("c4", nombre = "Ana"), cuenta("c5", nombre = "Juan")))
+
+        assertThat(pantalla(TableViewMode.CANVAS, area = SIN_MESA, mesas = listOf(dos, lugarLibre)).textos()).containsAtLeast("Juan · Ana", " · Barra 1")
+        assertThat(dos.copy(openOrders = listOf(cuenta("c2"), cuenta("c4"))).nombre()).isEqualTo("Barra 1")
+        assertThat(m1.copy(openOrders = dos.openOrders).nombre()).isEqualTo("Mesa M1")
     }
 
     /** 380 dp es lo que deja el teclado en una pantalla de 640. El aviso de un rechazo iba debajo de las personas, donde el teclado lo tapaba. */

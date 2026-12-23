@@ -1989,9 +1989,6 @@ class TablesRepository @Inject constructor(
 
         private const val VERSION_CONFLICT = "VERSION_CONFLICT"
 
-        /** Al abrir una cuenta sin mesa: ese lugar de barra ya lo ocupó otra. */
-        const val TAB_SLOT_TAKEN = "TAB_SLOT_TAKEN"
-
         /** D19: la duda — el cobro pudo entrar. */
         const val COBRO_SIN_CONFIRMAR =
             "No se pudo confirmar este cobro. NO lo vuelvas a cobrar: revisa la cuenta en un momento (si ya quedó en $0, sal con la flecha). La propina se quitó para no cobrarla dos veces."

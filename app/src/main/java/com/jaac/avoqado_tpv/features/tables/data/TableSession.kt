@@ -180,8 +180,8 @@ class TableSession @Inject constructor() {
         _active.update { it?.copy(partes = partes) }
     }
 
-    /** hz:d5513640:D2: «Nombre y personas» se lo cambió: sin internet el encabezado dice el nuevo, no el de cuando se abrió. */
-    fun renombrar(orderId: String, nombre: String) {
+    /** hz:d5513640:D2: «Nombre y personas» u otro aparato se lo cambió: el menú y, sin internet, el encabezado dicen el nuevo, no el de cuando se abrió. */
+    fun renombrar(orderId: String, nombre: String?) {
         _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(nombre = nombre) ?: a }
     }
 

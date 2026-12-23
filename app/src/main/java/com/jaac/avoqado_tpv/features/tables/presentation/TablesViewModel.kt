@@ -808,8 +808,10 @@ class TablesViewModel @Inject constructor(
             val intentados = mutableSetOf(table.id)
             var lugar = table
             var resultado = tablesRepository.openTable(venueId, lugar.id, covers, nombre)
-            while (table.isTabSlot && intentados.size < 3 && (resultado.exceptionOrNull() as? BackendHttpException)?.errorCode == TablesRepository.TAB_SLOT_TAKEN) {
+            // hz:d5513640:D2: el SERVIDOR lo dice con un 403 y su texto, sin código: es ése si en el plano nuevo el lugar ya no está libre.
+            while (table.isTabSlot && intentados.size < 3 && (resultado.exceptionOrNull() as? BackendHttpException)?.statusCode == 403) {
                 loadTables(silent = true)?.join()
+                if (_uiState.value.tables.any { it.id == lugar.id && it.isAvailable }) break
                 lugar = _uiState.value.tables.lugarLibre(excepto = intentados) ?: break
                 intentados += lugar.id
                 resultado = tablesRepository.openTable(venueId, lugar.id, covers, nombre)

@@ -151,13 +151,14 @@ class TablesRepositoryOpenTableTest {
     }
 
     @Test
-    fun D4_un_lugar_de_barra_ocupado_llega_con_su_codigo_y_su_mensaje() = runTest {
+    fun D4_un_lugar_de_barra_ocupado_llega_como_403_con_su_mensaje() = runTest {
+        // Así contesta el SERVIDOR publicado: sin `code`.
         coEvery { api.openTable(venueId, tableId, any()) } returns
-            errorResponse(403, """{"message":"Ese lugar ya lo ocupa otra cuenta","code":"TAB_SLOT_TAKEN"}""")
+            errorResponse(403, """{"success":false,"message":"Ese lugar ya lo ocupa otra cuenta"}""")
 
         val error = repo.openTable(venueId, tableId, covers = 2).exceptionOrNull() as BackendHttpException
 
-        assertThat(error.errorCode).isEqualTo(TablesRepository.TAB_SLOT_TAKEN)
+        assertThat(error.statusCode).isEqualTo(403)
         assertThat(error.message).isEqualTo("Ese lugar ya lo ocupa otra cuenta")
     }
 

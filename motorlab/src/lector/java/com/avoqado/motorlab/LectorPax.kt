@@ -210,7 +210,9 @@ internal data class RelojesDelLector(
 /** Lo que el lector le pide al cliente, con el folio de esa venta. No es la historia del dinero: ésa la cuenta el motor. */
 internal sealed interface AvisoDelLector {
     data object Nada : AvisoDelLector
-    data class PideNip(val folio: AttemptId, val n: Int) : AvisoDelLector
+
+    /** [ultimo] = con otro NIP malo la tarjeta bloquea su NIP. */
+    data class PideNip(val folio: AttemptId, val n: Int, val ultimo: Boolean = false) : AvisoDelLector
 
     /** La sesión de chip, fuera del teclado. Ya leída, se quita al ver la ranura vacía. */
     data class NoRetiresLaTarjeta(val folio: AttemptId) : AvisoDelLector
@@ -1270,13 +1272,16 @@ internal class LectorPax(
         override fun showConfirmCard(): Int = RetCode.EMV_OK
 
         override fun onCardHolderPwd(bOnlinePin: Boolean, leftTimes: Int, pinData: ByteArray?): Int =
-            runCatching { synchronized(candado) { contestar(bOnlinePin) } }.getOrElse {
+            runCatching { synchronized(candado) { contestar(bOnlinePin, leftTimes) } }.getOrElse {
                 synchronized(candado) { t.cancelado = true } // aunque el kernel ignore esta respuesta, no sale ninguna `Leida`
                 RetCode.EMV_USER_CANCEL
             }
 
-        /** Bajo [candado]: o el NIP se pide primero, y un `detener` cierra su teclado, o el `detener` gana y ya no se pide. */
-        private fun contestar(enLinea: Boolean): Int {
+        /**
+         * Bajo [candado]: o el NIP se pide primero, y un `detener` cierra su teclado, o el `detener` gana y ya no se pide. [leftTimes] = los
+         * intentos que le quedan a la tarjeta ANTES de este tecleo.
+         */
+        private fun contestar(enLinea: Boolean, leftTimes: Int): Int {
             val sePuede = !enLinea && (t.fase == Fase.LEYENDO || t.fase == Fase.PIDE_NIP)
             if (!sePuede || t.avisos >= relojes.avisosDeNip) {
                 t.cancelado = true
@@ -1286,7 +1291,7 @@ internal class LectorPax(
             t.avisos++
             t.fase = Fase.PIDE_NIP
             t.vigia?.takeIf { it.vez != null }?.let { armar(it, t, relojes.nipMs) } // uno desarmado ya no tiene quien lo desarme
-            avisoVigente.value = AvisoDelLector.PideNip(t.folio, t.avisos)
+            avisoVigente.value = AvisoDelLector.PideNip(t.folio, t.avisos, ultimo = leftTimes == 1)
             return RetCode.EMV_OK
         }
     }

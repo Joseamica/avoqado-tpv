@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -42,12 +41,12 @@ data class CuentaParaJuntar(val mesa: DiningTable, val cuenta: OpenCheckSummary)
             else -> null
         }
 
-    /** «Cumpleaños de Ana · 3 productos · María». El nombre de la cuenta (o su folio) sólo si hace falta para distinguirla. */
+    /** «Cumpleaños de Ana · 3 productos · María G.». El nombre de la cuenta (o su folio) sólo si hace falta para distinguirla. */
     val detalle: String
         get() = listOfNotNull(
             cuenta.etiqueta.takeIf { mesa.openChecks.size > 1 || !cuenta.name.isNullOrBlank() },
             motivo ?: cuenta.productosDisplay,
-            cuenta.waiterName?.trim()?.ifBlank { null },
+            cuenta.waiterName?.trim()?.ifBlank { null }?.let(::nombreCorto),
         ).joinToString(" · ")
 }
 
@@ -101,7 +100,7 @@ fun MergeOrdersSheet(
             vacio = "No hay otra cuenta abierta en este momento.".takeIf { cuentas.isEmpty() },
             onRetry = onRetry,
         ) {
-            LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+            ListaQueSeDesliza {
                 items(cuentas, key = { it.cuenta.id }) { opcion ->
                     RenglonParaJuntar(
                         opcion = opcion,

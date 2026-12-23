@@ -103,7 +103,7 @@ class TableCheckoutAvisosDelPieTest {
         val pie = avisosDelPie(state, cardSupportsThisSplit = false)
 
         assertThat(pie.aviso).isNull()
-        assertThat(pie.razonDeLaTarjeta).isEqualTo("División no disponible en este equipo — cobra el total o usa efectivo")
+        assertThat(pie.razonDeLaTarjeta).isEqualTo("Sólo cobra la cuenta completa")
     }
 
     @Test

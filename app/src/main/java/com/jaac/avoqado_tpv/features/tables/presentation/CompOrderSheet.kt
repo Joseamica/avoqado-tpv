@@ -1,15 +1,10 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,7 +31,6 @@ import java.math.BigDecimal
  * El motivo es obligatorio y nadie lo trae puesto, como en el POS de ANDROID (hz:9a3fa1e1:D4): con «Error de entrada» ya elegido, todas las
  * cortesías le salían al dueño con ese motivo. Los motivos son los de `COMP_REASONS` del SERVIDOR (`comp-item.mobile.service.ts`) + «Otro».
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompOrderSheet(
     check: OrderDetail?,
@@ -91,7 +85,7 @@ fun CompOrderSheet(
                 }
             }
         }
-        LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+        ListaQueSeDesliza {
             if (faltaInternet) {
                 item {
                     Text(
@@ -112,29 +106,7 @@ fun CompOrderSheet(
                 }
             }
             item {
-                Text("Motivo", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = Spacing.Space2))
-            }
-            item {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                ) {
-                    (MOTIVOS_DE_CORTESIA + OTRO_MOTIVO).forEach { opcion ->
-                        OpcionDeTexto(opcion, elegida = motivo == opcion, onClick = { motivo = opcion }, enabled = !isComping)
-                    }
-                }
-            }
-            if (motivo == OTRO_MOTIVO) {
-                item {
-                    OutlinedTextField(
-                        value = otroMotivo,
-                        onValueChange = { otroMotivo = it },
-                        label = { Text("¿Cuál?") },
-                        singleLine = true,
-                        enabled = !isComping,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                Motivos("Motivo", MOTIVOS_DE_CORTESIA, motivo, { motivo = it }, otroMotivo, { otroMotivo = it }, enabled = !isComping)
             }
         }
     }
@@ -149,7 +121,6 @@ private val MOTIVOS_DE_CORTESIA = listOf(
     "Descuento de empleado",
     "Especial del administrador",
 )
-private const val OTRO_MOTIVO = "Otro"
 
 // ══════════════════════════════════════════════════════════════════════
 // PREVIEWS

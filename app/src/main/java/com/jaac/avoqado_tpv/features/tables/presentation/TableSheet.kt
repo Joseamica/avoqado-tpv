@@ -147,7 +147,7 @@ private fun DiningTable.datosDeLaVentana(status: TableDisplayStatus): String {
         areaName?.trim()?.ifBlank { null },
         cuenta?.name?.trim()?.ifBlank { null }?.takeIf { !isTabSlot },
         cuenta?.covers?.takeIf { it > 0 }?.let(::personas),
-        cuenta?.waiterName?.trim()?.ifBlank { null }?.let { "Atiende $it" },
+        cuenta?.waiterName?.trim()?.ifBlank { null }?.let { "Atiende ${nombreCorto(it)}" },
         "${openChecks.size} cuentas".takeIf { openChecks.size > 1 },
         ((if (diceRestante) "Restante " else "") + openChecksTotalDisplay).takeIf { openChecks.size > 1 },
         status.label().takeIf { openChecks.isEmpty() && !enTraslado && !isTabSlot },
@@ -331,7 +331,7 @@ private fun RenglonDeCuenta(cuenta: OpenCheckSummary, espera: EsperaDeMesa?, onC
     }
 }
 
-/** «María González» → «María G.»: junto a las personas y el tiempo, el nombre completo salía cortado («María Gonz…»). */
+/** «María González» → «María G.», igual en toda Mesas: junto a las personas y el tiempo, el nombre completo salía cortado («María Gonz…»). */
 internal fun nombreCorto(nombre: String): String {
     val partes = nombre.trim().split(Regex("\\s+"))
     return partes.first() + partes.getOrNull(1)?.let { " ${it.first()}." }.orEmpty()

@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorCode
+import com.jaac.avoqado_tpv.core.data.network.parseBackendErrorMessage
 import com.jaac.avoqado_tpv.core.data.network.permisoRequeridoDe
 import com.jaac.avoqado_tpv.core.data.network.textoDePermiso
 import com.jaac.avoqado_tpv.core.data.network.variantes.datosDeFamiliaDeDto
@@ -1239,6 +1240,8 @@ class TablesRepository @Inject constructor(
         targetOrderId: String,
         sourceOrderId: String,
         detrasDeLaCola: Boolean = false,
+        /** El PIN de un gerente vale UNA vez y no viaja en la cola: con él, o se juntan ahora o se dice que no. */
+        overrideToken: String? = null,
     ): Result<MergeOutcome> {
         if (sourceOrderId.isBlank()) {
             return Result.failure(IllegalArgumentException("mergeOrders requiere sourceOrderId"))
@@ -1246,7 +1249,7 @@ class TablesRepository @Inject constructor(
         val toque = UUID.randomUUID().toString()
         val llave = syncOutbox.identidadUuid?.let { HttpOperationToken(id = toque, deviceId = it) }
         val onlineResult = if (detrasDeLaCola) Result.failure(IOException("detrás de lo que esta terminal tiene sin subir")) else try {
-            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave)).toMergeOrdersResult()
+            api.mergeOrders(venueId, targetOrderId, MergeOrdersRequest(sourceOrderId, llave), overrideToken).toMergeOrdersResult()
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -1270,6 +1273,7 @@ class TablesRepository @Inject constructor(
 
         return when (classifyTablesSyncFailure(onlineResult.exceptionOrNull())) {
             is TablesSyncOutcome.Retryable -> {
+                if (overrideToken != null) return Result.failure(NoConfirmadaException(if (detrasDeLaCola) JUNTAR_FALTA_SUBIR else JUNTAR_SIN_CONFIRMAR))
                 val payload = JsonObject().apply {
                     addProperty("orderId", targetOrderId)
                     addProperty("sourceOrderId", sourceOrderId)
@@ -1290,7 +1294,9 @@ class TablesRepository @Inject constructor(
         return if (isSuccessful && data != null) {
             Result.success(data)
         } else {
-            Result.failure(BackendHttpException(statusCode = code(), message = parseBackendErrorMessage(errorBody()?.string(), message())))
+            val raw = errorBody()?.string()
+            val texto = parseBackendErrorMessage(raw, message())
+            Result.failure(permisoRequeridoDe(code(), raw, texto) ?: BackendHttpException(statusCode = code(), message = texto))
         }
     }
 
@@ -1808,9 +1814,8 @@ class TablesRepository @Inject constructor(
     class ItemCompRequiresConnectionException :
         Exception("La cortesía de productos ya enviados necesita conexión — inténtalo cuando el equipo esté en línea.")
 
-    /** Se mandó la cortesía con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
-    class NoConfirmadaException :
-        Exception("No pudimos confirmar la cortesía. Revisa la cuenta")
+    /** Se mandó con el PIN del gerente y no supimos si pasó: no se encola, se revisa la cuenta. */
+    class NoConfirmadaException(message: String = "No pudimos confirmar la cortesía. Revisa la cuenta") : Exception(message)
 
     /**
      * D2 (hz:2a215c44:D2): un descuento que NO es de toda la cuenta falló por red. La cola no sabe aplicarlo: el SERVIDOR sólo contesta
@@ -1926,25 +1931,6 @@ class TablesRepository @Inject constructor(
     /** D19: el cobro ni siquiera se pudo escribir en la cola (la caja cerrada, el permiso, el disco): nada se cobró. */
     class PayCashNoGuardadoException(message: String) : Exception(message)
 
-    private fun parseBackendErrorMessage(rawBody: String?, fallback: String): String {
-        val trimmedBody = rawBody?.trim().orEmpty()
-        if (trimmedBody.isBlank()) {
-            return fallback.ifBlank { "Sin detalle del servidor" }
-        }
-
-        val parsedMessage = runCatching {
-            val json = com.google.gson.JsonParser.parseString(trimmedBody)
-            if (!json.isJsonObject) return@runCatching null
-
-            val obj = json.asJsonObject
-            obj.get("message")?.takeUnless { it.isJsonNull }?.asString
-                ?: obj.get("error")?.takeUnless { it.isJsonNull }?.asString
-                ?: obj.get("code")?.takeUnless { it.isJsonNull }?.asString
-        }.getOrNull()
-
-        return parsedMessage?.takeIf { it.isNotBlank() } ?: trimmedBody.take(300)
-    }
-
     /** Espejo del payload que el reducer del server espera para `ADD_ITEMS` — ver `applyAddItems` en `sync.mobile.service.ts`. */
     private data class AddItemsIntentPayload(
         val orderId: String,
@@ -1969,6 +1955,9 @@ class TablesRepository @Inject constructor(
          * en una constante y no suelto en la línea de la llamada.
          */
         const val PERMISSION_PAY_ANY = "tables:pay-any"
+
+        internal const val JUNTAR_SIN_CONFIRMAR = "No pudimos confirmar si las cuentas se juntaron. Revisa la cuenta"
+        internal const val JUNTAR_FALTA_SUBIR = "No se juntaron: falta subir lo de estas cuentas. Intenta otra vez en un momento"
 
         private const val OPTIMISTIC_ITEM_ID_PREFIX = "pending-"
 

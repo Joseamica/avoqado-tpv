@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.payment.presentation
 import android.app.Application
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.tables.presentation.TAMANO_DE_LA_TERMINAL
+import com.jaac.avoqado_tpv.features.tables.presentation.cerrarPantallas
 import com.jaac.avoqado_tpv.features.tables.presentation.dice
 import com.jaac.avoqado_tpv.features.tables.presentation.elegido
 import com.jaac.avoqado_tpv.features.tables.presentation.nodos
@@ -10,6 +11,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.queSeTocan
 import com.jaac.avoqado_tpv.features.tables.presentation.seLlama
 import com.jaac.avoqado_tpv.features.tables.presentation.textos
 import com.jaac.avoqado_tpv.features.tables.presentation.tocar
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +21,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
 class CalificacionYPropinaTest {
+
+    @After
+    fun cerrar() = cerrarPantallas()
 
     private fun propina(porcentaje: Int? = null, otra: String? = null, sinPropina: () -> Unit = {}) = nodos {
         TipScreen(

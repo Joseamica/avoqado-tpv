@@ -2,22 +2,27 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +62,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -503,7 +510,15 @@ private fun TableCheckoutScreenContent(
             }
 
             else -> {
+                val lista = rememberLazyListState()
+                // Lo que pide cada forma de dividir sale debajo, medio tapado por los botones de cobro: se sube para que se vea completo.
+                LaunchedEffect(state.splitType) {
+                    if (state.splitType == CheckoutSplitType.FULLPAYMENT) return@LaunchedEffect
+                    lista.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "split-header" || it.key == "split-chips" }
+                        ?.let { lista.animateScrollBy(it.offset.toFloat()) }
+                }
                 LazyColumn(
+                    state = lista,
                     modifier = Modifier
                         .padding(padding)
                         .fillMaxSize(),
@@ -577,6 +592,9 @@ private fun TableCheckoutScreenContent(
 
                         when (state.splitType) {
                             CheckoutSplitType.CUSTOMAMOUNT -> item(key = "custom-amount") {
+                                // Lo único que se hace aquí es escribir: se abre ya con el teclado.
+                                val foco = remember { FocusRequester() }
+                                LaunchedEffect(Unit) { foco.requestFocus() }
                                 OutlinedTextField(
                                     value = state.customAmountInput,
                                     onValueChange = onCustomAmountChanged,
@@ -587,7 +605,7 @@ private fun TableCheckoutScreenContent(
                                     isError = !montoConCentavos(state.customAmountInput),
                                     supportingText = if (montoConCentavos(state.customAmountInput)) null else { { Text(ESCRIBE_PESOS) } },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(foco),
                                 )
                             }
 
@@ -1243,7 +1261,7 @@ internal fun avisosDelPie(state: TableCheckoutState, cardSupportsThisSplit: Bool
     val razonDeLaTarjeta = when {
         state.cierraEnCero -> null // hz:f0b1dac7:D1: en $0.00 no hay botón de tarjeta.
         !state.cardPaymentEnabled -> state.cardPaymentDisabledReason
-        !cardSupportsThisSplit -> "División no disponible en este equipo — cobra el total o usa efectivo"
+        !cardSupportsThisSplit -> "Sólo cobra la cuenta completa"
         else -> null
     }
     // D17 (PAX, 17-nov): con algo propio sin subir (p. ej. una tarjeta en la cola) o un cambio en camino, la razón de la
@@ -1267,6 +1285,7 @@ internal fun sinNadaQueCobrar(state: TableCheckoutState): AvisosDelPie? = avisos
         avisoDelCobroVisible(state) == null && state.descuentoSinConexion == null
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CheckoutBottomBar(
     chargeableAmount: BigDecimal,
@@ -1400,8 +1419,9 @@ private fun CheckoutBottomBar(
                 )
             }
         }
-        // hz:d9cc7052:D2 (3b): opcional; el efectivo exacto sigue en un toque (D49).
-        if (hayEfectivo) {
+        // hz:d9cc7052:D2 (3b): opcional; el efectivo exacto sigue en un toque (D49). Con el teclado puesto se esconde: el pie dejaba tan poco
+        // espacio que tapaba el importe que se estaba escribiendo (N86, 22-dic).
+        if (hayEfectivo && !WindowInsets.isImeVisible) {
             TextButton(onClick = onCalcularElCambio, enabled = cashEnabled, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text("¿Le dieron más? Calcular el cambio")
             }

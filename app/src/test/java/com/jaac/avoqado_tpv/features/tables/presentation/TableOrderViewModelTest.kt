@@ -115,6 +115,7 @@ class TableOrderViewModelTest {
         every { secureStorage.getStaffId() } returns "staff-1"
         every { networkMonitor.isConnected() } returns true
         coEvery { autorizacion.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
+        coEvery { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.NoHaceFalta
         every { networkMonitor.networkStateFlow } returns emptyFlow()
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.porSubir(any()) } returns emptyList()
@@ -1048,7 +1049,8 @@ class TableOrderViewModelTest {
 
         // UNA sola invocación con la lista COMPLETA — nunca una llamada por artículo.
         coVerify(exactly = 1) { repository.splitOrder(venueId, "orden-1", listOf("i1", "i2")) }
-        assertThat(viewModel.notice.value).contains("A-101")
+        // Dónde quedó; el folio no le dice nada al mesero.
+        assertThat(viewModel.notice.value).isEqualTo("Cuenta separada: la nueva está en esta misma mesa")
         assertThat(viewModel.error.value).isNull()
     }
 
@@ -1406,6 +1408,68 @@ class TableOrderViewModelTest {
         viewModel.mergeOrders(viewModel.mergeCandidates.value.last())
 
         coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-3") }
+    }
+
+    private val cuentaDeOtraMesa = CuentaParaJuntar(DiningTable(id = "mesa-7", number = "7"), OpenCheckSummary(id = "orden-2"))
+    private val juntadas = Result.success(TablesRepository.MergeOutcome(queued = false, targetTotal = null, mergedOrderNumber = null, tableFreed = true))
+
+    private fun conPinAlJuntar(forzar: Boolean, respuesta: Autorizacion) =
+        coEvery { autorizacion.paraPermiso(venueId, "orders:merge", "orders:merge", any(), any(), forzar) } returns respuesta
+
+    @Test
+    fun D4_el_mesero_junta_con_el_PIN_de_un_gerente() = runTest {
+        conPinAlJuntar(forzar = false, Autorizacion.ConPin("tok-1"))
+        coEvery { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-1") } returns juntadas
+        val viewModel = conCuenta()
+
+        viewModel.mergeOrders(cuentaDeOtraMesa)
+
+        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-1") }
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta de Mesa 7 se juntó con ésta")
+        assertThat(viewModel.isMerging.value).isFalse()
+    }
+
+    @Test
+    fun D4_si_cierran_el_PIN_no_se_junta_nada_y_se_puede_volver_a_intentar() = runTest {
+        conPinAlJuntar(forzar = false, Autorizacion.Cancelada)
+        val viewModel = conCuenta()
+
+        viewModel.mergeOrders(cuentaDeOtraMesa)
+
+        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any(), any()) }
+        assertThat(viewModel.isMerging.value).isFalse()
+        assertThat(viewModel.error.value).isNull()
+    }
+
+    @Test
+    fun D4_si_la_terminal_creia_que_podia_juntar_el_403_pide_el_PIN_y_reintenta_una_vez() = runTest {
+        conPinAlJuntar(forzar = true, Autorizacion.ConPin("tok-2"))
+        coEvery { repository.mergeOrders(venueId, "orden-1", "orden-2", false, null) } returns
+            Result.failure(PermisoRequeridoException("orders:merge", true, "sin permiso"))
+        coEvery { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-2") } returns juntadas
+        val viewModel = conCuenta()
+
+        viewModel.mergeOrders(cuentaDeOtraMesa)
+
+        coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-2") }
+        assertThat(viewModel.error.value).isNull()
+        assertThat(viewModel.notice.value).isEqualTo("La cuenta de Mesa 7 se juntó con ésta")
+    }
+
+    /** Con el PIN ya gastado, un 403 o el silencio no prueban que no se juntaron: se dice y se vuelve a leer la cuenta. */
+    @Test
+    fun D4_juntar_con_PIN_y_sin_saber_si_paso_lo_dice_y_relee_la_cuenta() = runTest {
+        conPinAlJuntar(forzar = false, Autorizacion.ConPin("tok-1"))
+        coEvery { repository.mergeOrders(venueId, "orden-1", "orden-2", false, "tok-1") } returns
+            Result.failure(PermisoRequeridoException("orders:merge", true, "sin permiso"))
+        val viewModel = conCuenta()
+
+        viewModel.mergeOrders(cuentaDeOtraMesa)
+
+        assertThat(viewModel.error.value).isEqualTo(TablesRepository.JUNTAR_SIN_CONFIRMAR)
+        assertThat(viewModel.isMerging.value).isFalse()
+        coVerify(exactly = 1) { repository.mergeOrders(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { repository.getOrder(venueId, "orden-1") } // al entrar y al releerla
     }
 
     @Test

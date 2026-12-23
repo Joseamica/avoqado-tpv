@@ -3,8 +3,10 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import android.app.Application
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
@@ -14,6 +16,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import com.jaac.avoqado_tpv.features.tables.domain.model.SIN_MESA
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -25,6 +28,9 @@ import java.math.BigDecimal
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
 class MesasEnPantallaTest {
+
+    @After
+    fun cerrar() = cerrarPantallas()
 
     private fun cuenta(id: String, total: String = "124.00", nombre: String? = null) =
         OpenCheckSummary(id = id, covers = 4, total = BigDecimal(total), itemCount = 2, name = nombre, waiterName = "Luis")
@@ -222,6 +228,26 @@ class MesasEnPantallaTest {
         laVentanaAhora().queSeTocan().single { it.dice("Aplicar cortesía · $45.00") }.tocar()
 
         assertThat(regalados).containsExactly("cafe")
+    }
+
+    /** El motivo es opcional, y se guarda el mismo texto que manda el POS aunque aquí se lea «producto». */
+    @Test
+    fun D4_cancelar_la_cuenta_manda_el_motivo_que_se_toco_o_ninguno() {
+        val motivos = mutableListOf<String?>()
+        nodos(enVentana = true) { CancelOrderSheet(isCancelling = false, onDismiss = {}, onConfirm = { motivos += it }) }
+        fun toca(texto: String) = laVentanaAhora().queSeTocan().single { it.dice(texto) }.tocar()
+
+        toca("Sí, cancelar cuenta")
+        toca("El producto ya no está disponible")
+        toca("Sí, cancelar cuenta")
+        toca("El producto ya no está disponible") // tocado otra vez, se quita
+        toca("Sí, cancelar cuenta")
+        toca("Otro")
+        toca("Sí, cancelar cuenta")
+        laVentanaAhora().firstNotNullOf { it.config.getOrNull(SemanticsActions.SetText)?.action }(AnnotatedString(" Se fueron "))
+        toca("Sí, cancelar cuenta")
+
+        assertThat(motivos).containsExactly(null, "El artículo ya no está disponible", null, null, "Se fueron").inOrder()
     }
 
     /** Auditoría r1 #4: con «atrás», Material escondía la hoja que estaba guardando y su ventana transparente seguía tapando la pantalla. */

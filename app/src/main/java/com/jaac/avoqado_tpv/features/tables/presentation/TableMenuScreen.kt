@@ -488,7 +488,8 @@ internal fun HojaDeExtras(
             }
         },
     ) {
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        val estado = rememberScrollState()
+        Column(Modifier.weight(1f, fill = false).desvanecidaSiSigue(estado).verticalScroll(estado)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Cantidad", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 MasMenos(cantidad, onCantidad = { cantidad = it }, menos = "Uno menos", mas = "Uno más", puedeMenos = cantidad > 1)

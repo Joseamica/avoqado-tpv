@@ -1,13 +1,11 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -48,14 +46,14 @@ fun ServiceChargePickerSheet(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    HojaDeMesas(titulo = "Aplicar cargo por servicio", onDismiss = onDismiss, modifier = modifier) {
+    HojaDeMesas(titulo = "Aplicar cargo", onDismiss = onDismiss, modifier = modifier) {
         ListaDeLaHoja(
             cargando = isLoading,
             fallo = loadError.takeIf { charges.isEmpty() },
             vacio = "Esta sucursal no tiene cargos por servicio configurados.".takeIf { charges.isEmpty() },
             onRetry = onRetry,
         ) {
-            LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+            ListaQueSeDesliza {
                 items(charges, key = { it.id }) { charge ->
                     ServiceChargeRow(charge = charge, enabled = !isApplying, onClick = { onSelect(charge.id) })
                 }
@@ -70,7 +68,7 @@ private fun ServiceChargeRow(charge: AvailableServiceCharge, enabled: Boolean, o
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = MaterialTheme.colorScheme.surfaceContainer.let { CardDefaults.cardColors(containerColor = it, disabledContainerColor = it) },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),

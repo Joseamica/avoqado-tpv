@@ -3,6 +3,7 @@ package com.jaac.avoqado_tpv.features.permissions.presentation.override
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -42,7 +43,7 @@ fun PinDeGerenteDialog(prompt: PromptDePin, onEnviar: (String) -> Unit, onCancel
         text = {
             ImmersiveSystemUiEffect()
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(prompt.motivo, style = MaterialTheme.typography.bodyMedium)
+                Text(prompt.motivo, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
                 prompt.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 PinDisplay(pin = pin, maxLength = PIN_MAX, isError = prompt.error != null)
                 Spacer(Modifier.height(4.dp))

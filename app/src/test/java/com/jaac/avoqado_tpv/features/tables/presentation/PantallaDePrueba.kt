@@ -16,12 +16,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.TimeUnit
 
 /*
  * Pinta una pantalla de verdad en una prueba de la Mac (`createComposeRule` sólo está en `androidTest`) y da lo que lee TalkBack y responde al
- * dedo. La clase va con `@RunWith(RobolectricTestRunner::class)` y `@Config(…, qualifiers = TAMANO_DE_LA_TERMINAL)`.
+ * dedo. La clase va con `@RunWith(RobolectricTestRunner::class)`, `@Config(…, qualifiers = TAMANO_DE_LA_TERMINAL)` y
+ * `@After fun cerrar() = cerrarPantallas()`.
  */
 
 internal const val TAMANO_DE_LA_TERMINAL = "w360dp-h640dp-xhdpi"
@@ -29,12 +31,21 @@ internal const val TAMANO_DE_LA_TERMINAL = "w360dp-h640dp-xhdpi"
 /** Lo que se ve de [contenido]. Con [enVentana], lo que se ve de la ventana que abre. */
 internal fun nodos(enVentana: Boolean = false, contenido: @Composable () -> Unit): List<SemanticsNode> {
     val actividad = if (enVentana) ActividadSinRecursos::class.java else ComponentActivity::class.java
-    val activity = Robolectric.buildActivity(actividad).setup().get()
+    val activity = Robolectric.buildActivity(actividad).also { abiertas += it }.setup().get()
     // Sin `AvoqadoTheme`: su letra es un recurso de la app y aquí no hay.
     activity.setContent { MaterialTheme { contenido() } }
     if (enVentana) return laVentanaAhora()
     esperar()
     return leer(activity.window.decorView)
+}
+
+private val abiertas = mutableListOf<ActivityController<*>>()
+
+/** Una pantalla que se queda con su ruedita girando deja sin cuadros a las de las pruebas que siguen: se cierran al terminar cada una. */
+internal fun cerrarPantallas() {
+    abiertas.forEach { it.pause().stop().destroy() }
+    abiertas.clear()
+    esperar()
 }
 
 /** Cómo quedó la última ventana abierta después de tocar algo o de que cambió lo que recibe. */

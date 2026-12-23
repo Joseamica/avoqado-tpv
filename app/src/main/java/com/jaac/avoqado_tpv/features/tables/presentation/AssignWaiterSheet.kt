@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
@@ -66,7 +65,7 @@ fun AssignWaiterSheet(
             onRetry = onRetry,
         ) {
             if (stale) ListaVieja(onRetry)
-            LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+            ListaQueSeDesliza {
                 items(staff, key = { it.staffId }) { persona ->
                     val laAtiende = persona.staffId == atiendeId
                     RenglonDePersona(persona, laAtiende, enabled = !isAssigning && !laAtiende, onClick = { onSelect(persona) })
@@ -96,7 +95,7 @@ private fun RenglonDePersona(persona: ActiveStaffMember, laAtiende: Boolean, ena
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        colors = MaterialTheme.colorScheme.surfaceContainer.let { CardDefaults.cardColors(containerColor = it, disabledContainerColor = it) },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),

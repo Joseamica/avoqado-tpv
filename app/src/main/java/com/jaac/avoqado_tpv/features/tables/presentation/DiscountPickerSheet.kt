@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,7 +60,7 @@ fun DiscountPickerSheet(
             vacio = "No hay descuentos disponibles para esta cuenta.".takeIf { discounts.isEmpty() },
             onRetry = onRetry,
         ) {
-            LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+            ListaQueSeDesliza {
                 items(discounts, key = { it.id }) { discount ->
                     DiscountRow(
                         discount = discount,
@@ -81,7 +79,8 @@ private fun DiscountRow(discount: AvailableDiscount, enabled: Boolean, onClick: 
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        // Apagado del mismo color que los demás: el de Material es más claro y el renglón con candado parecía el elegido.
+        colors = MaterialTheme.colorScheme.surfaceContainer.let { CardDefaults.cardColors(containerColor = it, disabledContainerColor = it) },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4, vertical = Spacing.Space3),

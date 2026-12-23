@@ -3,10 +3,14 @@ package com.jaac.avoqado_tpv.features.tables.presentation
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +20,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +41,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedIconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +56,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -140,6 +154,67 @@ internal fun ColumnScope.ListaDeLaHoja(
         else -> lista()
     }
 }
+
+/** Lo que se desliza de una hoja, entre su explicación y su botón fijo. */
+@Composable
+internal fun ColumnScope.ListaQueSeDesliza(contenido: LazyListScope.() -> Unit) {
+    val estado = rememberLazyListState()
+    LazyColumn(
+        state = estado,
+        modifier = Modifier.weight(1f, fill = false).desvanecidaSiSigue(estado),
+        verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
+        content = contenido,
+    )
+}
+
+/**
+ * La orilla de abajo se desvanece mientras haya más: cortada justo entre dos renglones, la lista parecía completa (a la cortesía le faltaban
+ * dos motivos y nada lo decía; N86, 22-dic).
+ */
+internal fun Modifier.desvanecidaSiSigue(estado: ScrollableState): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        if (estado.canScrollForward) {
+            drawRect(
+                brush = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - 40.dp.toPx(), endY = size.height),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
+
+/** Los motivos de un toque y «Otro», que abre su renglón para escribirlo. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun Motivos(
+    titulo: String,
+    motivos: List<String>,
+    elegido: String?,
+    onElegir: (String) -> Unit,
+    otro: String,
+    onOtro: (String) -> Unit,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+        Text(titulo, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = Spacing.Space2))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2), verticalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+            (motivos + OTRO_MOTIVO).forEach { opcion ->
+                OpcionDeTexto(opcion, elegida = elegido == opcion, onClick = { onElegir(opcion) }, enabled = enabled)
+            }
+        }
+        if (elegido == OTRO_MOTIVO) {
+            OutlinedTextField(
+                value = otro,
+                onValueChange = onOtro,
+                label = { Text("¿Cuál?") },
+                singleLine = true,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+internal const val OTRO_MOTIVO = "Otro"
 
 /** Un aviso centrado con su botón para volver a intentar ([onClick] `null` = reintentar no sirve). */
 @Composable

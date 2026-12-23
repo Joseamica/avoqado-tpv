@@ -10,6 +10,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.alternarExtra
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifier
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuModifierGroup
 import com.jaac.avoqado_tpv.features.tables.domain.model.MenuProduct
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,6 +21,9 @@ import java.math.BigDecimal
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = TAMANO_DE_LA_TERMINAL)
 class MenuDeMesasTest {
+
+    @After
+    fun cerrar() = cerrarPantallas()
 
     private val verde = MenuModifier(id = "verde", name = "Verde")
     private val roja = MenuModifier(id = "roja", name = "Roja", price = BigDecimal("5.00"))

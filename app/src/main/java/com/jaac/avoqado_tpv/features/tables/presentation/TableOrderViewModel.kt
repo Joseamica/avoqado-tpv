@@ -904,6 +904,8 @@ class TableOrderViewModel @Inject constructor(
 
     companion object {
         private const val MOTIVO_PIN_CORTESIA = "Para dar esta cortesía"
+        private const val MOTIVO_PIN_JUNTAR = "Para juntar estas cuentas"
+        private const val PERMISO_DE_JUNTAR = "orders:merge"
         private const val RONDA_EN_ACCIONES_RECHAZADAS =
             "La ronda no entró a la cuenta. Revísala en «Acciones rechazadas», en el plano de mesas."
 
@@ -1036,7 +1038,8 @@ class TableOrderViewModel @Inject constructor(
                     _notice.value = if (outcome.queued) {
                         "Sin conexión — separación guardada; se sincronizará sola"
                     } else {
-                        "Cuenta separada" + (outcome.createdOrderNumber?.let { " — nueva cuenta $it" } ?: "")
+                        // Dónde quedó, no su folio («ORD-0000000000230»), que en la terminal no sale en ningún lado.
+                        "Cuenta separada: la nueva está en esta misma mesa"
                     }
                     if (!outcome.queued) loadCheck()
                 },
@@ -1070,6 +1073,38 @@ class TableOrderViewModel @Inject constructor(
         compOrderInternal(itemIds = itemIds, reason = reason)
     }
 
+    /**
+     * Manda [accion] con el PIN de un gerente si a esta sesión le falta [permiso]. `null` = no se mandó: cerró el PIN, o ya se le dijo por
+     * qué no. Un 403 CON token no es un permiso que falta: el servidor ya lo gastó en un primer envío (OkHttp pudo reenviar el POST) y la
+     * acción pudo aplicarse; se trata como [sinConfirmar].
+     */
+    private suspend fun <T> conGerente(
+        permiso: String,
+        sinConfirmar: TablesRepository.NoConfirmadaException,
+        pedir: suspend (forzar: Boolean) -> Autorizacion,
+        accion: suspend (token: String?) -> Result<T>,
+    ): Result<T>? {
+        var forzar = false
+        while (true) {
+            val auth = try {
+                pedir(forzar)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return Result.failure(e)
+            }
+            if (auth is Autorizacion.Cancelada) return null
+            if (auth is Autorizacion.Negada) { _error.value = auth.texto; return null }
+            val token = (auth as? Autorizacion.ConPin)?.token
+            val resultado = accion(token)
+            val falta = resultado.exceptionOrNull() as? PermisoRequeridoException ?: return resultado
+            if (token != null) return Result.failure(sinConfirmar)
+            // La lista de permisos local pudo estar vieja: un 403 sin PIN pide el PIN y reintenta UNA vez.
+            if (forzar || falta.required != permiso) return resultado
+            forzar = true
+        }
+    }
+
     private fun compOrderInternal(itemIds: Set<String>, reason: String) {
         if (blockedByOwnership()) return
         val session = tableSession.current() ?: run { _error.value = "No hay mesa activa"; return }
@@ -1088,28 +1123,12 @@ class TableOrderViewModel @Inject constructor(
         _isComping.value = true
         viewModelScope.launch {
             try {
-                val auth = autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA)
-                if (auth is Autorizacion.Cancelada) return@launch
-                if (auth is Autorizacion.Negada) { _error.value = auth.texto; return@launch }
-                var token = (auth as? Autorizacion.ConPin)?.token
-                // Un 403 con token no es un permiso que falta: el servidor ya gastó el token en un primer envío
-                // (OkHttp pudo reenviar el POST) y la cortesía pudo aplicarse. Se trata como "no confirmada".
-                fun revisar(r: Result<TablesRepository.CompOutcome>, tokenEnviado: String?) =
-                    if (tokenEnviado != null && r.exceptionOrNull() is PermisoRequeridoException) {
-                        Result.failure(TablesRepository.NoConfirmadaException())
-                    } else {
-                        r
-                    }
-                var resultado = revisar(repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token), token)
-                // La lista de permisos local pudo estar vieja: un 403 por cortesía sin PIN pide el PIN y reintenta UNA vez.
-                val e403 = resultado.exceptionOrNull() as? PermisoRequeridoException
-                if (token == null && e403?.required == "orders:comp") {
-                    val forzada = autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar = true)
-                    if (forzada is Autorizacion.Cancelada) return@launch
-                    if (forzada is Autorizacion.Negada) { _error.value = forzada.texto; return@launch }
-                    token = (forzada as? Autorizacion.ConPin)?.token
-                    resultado = revisar(repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token), token)
-                }
+                val resultado = conGerente(
+                    permiso = "orders:comp",
+                    sinConfirmar = TablesRepository.NoConfirmadaException(),
+                    pedir = { forzar -> autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar) },
+                    accion = { token -> repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token) },
+                ) ?: return@launch
                 resultado.fold(
                     onSuccess = { outcome ->
                         _notice.value = if (outcome.queued) {
@@ -1357,7 +1376,15 @@ class TableOrderViewModel @Inject constructor(
         _isMerging.value = true
         viewModelScope.launch {
             val detras = vaDetrasDeLaCola(vId, session.orderId, sourceOrderId)
-            repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras).fold(
+            // El mesero no puede juntar por su cuenta: un gerente lo autoriza con su PIN, como la cortesía (hz:9a3fa1e1:D4). Antes sólo le
+            // salía «Permission 'orders:merge' required».
+            val resultado = conGerente(
+                permiso = PERMISO_DE_JUNTAR,
+                sinConfirmar = TablesRepository.NoConfirmadaException(TablesRepository.JUNTAR_SIN_CONFIRMAR),
+                pedir = { forzar -> autorizacionDeGerente.paraPermiso(vId, PERMISO_DE_JUNTAR, PERMISO_DE_JUNTAR, MOTIVO_PIN_JUNTAR, forzar = forzar) },
+                accion = { token -> repository.mergeOrders(vId, session.orderId, sourceOrderId, detrasDeLaCola = detras, overrideToken = token) },
+            ) ?: run { _isMerging.value = false; return@launch }
+            resultado.fold(
                 onSuccess = { outcome ->
                     _isMerging.value = false
                     _notice.value = if (detras) {
@@ -1372,7 +1399,10 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     _isMerging.value = false
                     if (e is CancellationException) throw e
-                    _error.value = (e as? BackendHttpException)?.message ?: "No se pudieron juntar las cuentas"
+                    _error.value = e.message.takeIf {
+                        e is BackendHttpException || e is PermisoRequeridoException || e is TablesRepository.NoConfirmadaException
+                    } ?: "No se pudieron juntar las cuentas"
+                    if (e is TablesRepository.NoConfirmadaException) loadCheck()
                 },
             )
         }
@@ -1380,7 +1410,7 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * "Cancelar cuenta" — destructivo, confirmado por
-     * [com.jaac.avoqado_tpv.features.tables.presentation.CancelOrderDialog]
+     * [com.jaac.avoqado_tpv.features.tables.presentation.CancelOrderSheet]
      * ANTES de llegar aquí (esta función ya asume que el mesero confirmó).
      * Ver KDoc de [TablesRepository.cancelOrder] para el rechazo permanente
      * si la cuenta ya está pagada y la liberación de mesa del server.

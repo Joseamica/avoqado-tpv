@@ -164,7 +164,6 @@ fun TableOrderScreen(
     val isLoadingMergeCandidates by viewModel.isLoadingMergeCandidates.collectAsStateWithLifecycle()
     val mergeCandidatesUnavailable by viewModel.mergeCandidatesUnavailable.collectAsStateWithLifecycle()
     val isCancelling by viewModel.isCancelling.collectAsStateWithLifecycle()
-    val cancelled by viewModel.cancelled.collectAsStateWithLifecycle()
     val isAssigning by viewModel.isAssigning.collectAsStateWithLifecycle()
     val activeStaff by viewModel.activeStaff.collectAsStateWithLifecycle()
     val isLoadingActiveStaff by viewModel.isLoadingActiveStaff.collectAsStateWithLifecycle()
@@ -179,7 +178,8 @@ fun TableOrderScreen(
     var showCompSheet by remember { mutableStateOf(false) }
     var showMoveSheet by remember { mutableStateOf(false) }
     var showMergeSheet by remember { mutableStateOf(false) }
-    var showCancelDialog by remember { mutableStateOf(false) }
+    var showCancelSheet by remember { mutableStateOf(false) }
+    var cancelTriggered by remember { mutableStateOf(false) }
     var preguntaAlSalir by remember { mutableStateOf(false) }
     var showAssignSheet by remember { mutableStateOf(false) }
     var showSplitBySeatDialog by remember { mutableStateOf(false) }
@@ -195,7 +195,8 @@ fun TableOrderScreen(
     // Cada sheet se auto-cierra cuando SU acción termina (éxito o error — el
     // error ya se muestra en el snackbar compartido) — nunca antes, para que
     // el mesero vea el spinner del botón mientras la acción está en vuelo.
-    LaunchedEffect(isSplitting) {
+    // También con `error`: si se negó sin esperar, Compose nunca ve el `true` y la hoja se quedaba tapando el aviso.
+    LaunchedEffect(isSplitting, error) {
         if (splitTriggered && !isSplitting) {
             showSplitSheet = false
             splitTriggered = false
@@ -208,43 +209,42 @@ fun TableOrderScreen(
             compTriggered = false
         }
     }
-    LaunchedEffect(isMoving) {
+    LaunchedEffect(isMoving, error) {
         if (moveTriggered && !isMoving) {
             showMoveSheet = false
             moveTriggered = false
         }
     }
-    LaunchedEffect(isMerging) {
+    LaunchedEffect(isMerging, error) {
         if (mergeTriggered && !isMerging) {
             showMergeSheet = false
             mergeTriggered = false
         }
     }
-    LaunchedEffect(isAssigning) {
+    LaunchedEffect(isAssigning, error) {
         if (assignTriggered && !isAssigning) {
             showAssignSheet = false
             assignTriggered = false
         }
     }
-    LaunchedEffect(isSplittingBySeat) {
+    LaunchedEffect(isSplittingBySeat, error) {
         if (splitBySeatTriggered && !isSplittingBySeat) {
             showSplitBySeatDialog = false
             splitBySeatTriggered = false
         }
     }
-    LaunchedEffect(isUpdatingDetails) {
+    LaunchedEffect(isUpdatingDetails, error) {
         if (editDetailsTriggered && !isUpdatingDetails) {
             showEditDetailsSheet = false
             editDetailsTriggered = false
         }
     }
-    // CANCEL_ORDER libera la mesa del lado del server — a diferencia de las
-    // otras 5 acciones, esta SÍ sale de la pantalla (ver KDoc de
-    // TableOrderViewModel.cancelled). El diálogo se cierra solo al disparar
-    // la salida; no hace falta un LaunchedEffect(isCancelling) separado.
-    LaunchedEffect(cancelled) {
-        if (cancelled) {
-            showCancelDialog = false
+    // Si se canceló, la sesión se limpia y se sale al plano (ver KDoc de TableOrderViewModel.cancelled); si no se pudo, la hoja
+    // se quita para que se lea por qué.
+    LaunchedEffect(isCancelling, error) {
+        if (cancelTriggered && !isCancelling) {
+            showCancelSheet = false
+            cancelTriggered = false
         }
     }
 
@@ -340,7 +340,7 @@ fun TableOrderScreen(
             showMergeSheet = true
             viewModel.loadMergeCandidates()
         },
-        onCancelClick = { showCancelDialog = true },
+        onCancelClick = { showCancelSheet = true },
         onAssignClick = {
             showAssignSheet = true
             viewModel.loadActiveStaff()
@@ -408,11 +408,14 @@ fun TableOrderScreen(
         )
     }
 
-    if (showCancelDialog) {
-        CancelOrderDialog(
+    if (showCancelSheet) {
+        CancelOrderSheet(
             isCancelling = isCancelling,
-            onDismiss = { if (!isCancelling) showCancelDialog = false },
-            onConfirm = { reason -> viewModel.cancelOrder(reason) },
+            onDismiss = { if (!isCancelling) showCancelSheet = false },
+            onConfirm = { reason ->
+                cancelTriggered = true
+                viewModel.cancelOrder(reason)
+            },
         )
     }
 
@@ -930,7 +933,7 @@ internal fun subtituloDeLaCuenta(check: OrderDetail?, isProvisional: Boolean): S
     else -> listOfNotNull(
         check?.customerName?.trim()?.ifBlank { null },
         check?.covers?.takeIf { it > 0 }?.let(::personas),
-        check?.servedBy?.firstName?.trim()?.ifBlank { null }?.let { "Atiende $it" },
+        check?.servedBy?.let { nombreCorto("${it.firstName} ${it.lastName}") }?.ifBlank { null }?.let { "Atiende $it" },
     ).joinToString(" · ").ifBlank { null }
 }
 
@@ -1021,7 +1024,7 @@ private const val NECESITA_INTERNET = "Necesita internet"
 
 /**
  * Las demás acciones de la cuenta, en un solo ⋮. «Cancelar cuenta» va al final y aparte: es la única que destruye, y aquí sólo abre
- * [CancelOrderDialog].
+ * [CancelOrderSheet].
  */
 @Composable
 private fun TableOrderOverflowMenu(

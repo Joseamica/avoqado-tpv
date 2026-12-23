@@ -254,7 +254,7 @@ val DarkInversePrimary = Color(0xFF047857)
 // sobre el fondo de la pantalla: con letra blanca encima no llegan a 3:1.
 val FranjaNaranja = Color(0xFFC2410C) // sin conexión, batería baja
 val FranjaVerde = Color(0xFF047857) // conectado, al día
-val FranjaRoja = Color(0xFFB91C1C) // batería crítica
+val FranjaRoja = Color(0xFFB91C1C) // batería crítica, y el botón que no se puede deshacer
 val FranjaAzul = Color(0xFF1D4ED8) // versión nueva
 val FranjaAmarilla = Color(0xFFFBBF24) // lleva letra oscura
 

@@ -111,12 +111,17 @@ fun StaticActionButtonGrid(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         buttons.chunked(columns).forEach { rowButtons ->
+            // hz:16b4e757:D5: el renglón de abajo no siempre cabe en el 1.5:1 (PAX y N86, 360 dp). Sólo esa fila puede crecer, y sus
+            // tarjetas crecen juntas; las demás filas quedan como siempre.
+            val puedeCrecer = rowButtons.any { it.subtitle != null }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().then(if (puedeCrecer) Modifier.height(IntrinsicSize.Max) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 rowButtons.forEach { button ->
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f).then(if (puedeCrecer) Modifier.fillMaxHeight() else Modifier)) {
+                        // Invisible: deja el 1.5:1 como alto MÍNIMO de la fila que puede crecer.
+                        if (puedeCrecer) Spacer(Modifier.fillMaxWidth().aspectRatio(1.5f))
                         ActionButtonItem(
                             icon = button.icon,
                             label = button.label,
@@ -127,7 +132,8 @@ fun StaticActionButtonGrid(
                             subtitleMaxLines = button.subtitleMaxLines,
                             onClick = button.onClick,
                             iconSize = 32.dp,
-                            spacing = sizes.spacingSmall
+                            spacing = sizes.spacingSmall,
+                            modifier = if (puedeCrecer) Modifier.fillMaxSize() else Modifier.aspectRatio(1.5f)
                         )
                     }
                 }
@@ -159,13 +165,12 @@ private fun ActionButtonItem(
     subtitleMaxLines: Int = 1,
     onClick: () -> Unit,
     iconSize: androidx.compose.ui.unit.Dp,
-    spacing: androidx.compose.ui.unit.Dp
+    spacing: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier.aspectRatio(1.5f) // ⭐ Wider aspect ratio (Square style tiles)
 ) {
     Card(
         onClick = if (enabled) onClick else { {} },
-        modifier = Modifier
-            .aspectRatio(1.5f) // ⭐ Wider aspect ratio (Square style tiles)
-            .fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         enabled = enabled,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), // ⭐ Professional radius (Square is ~8-12dp)
         colors = CardDefaults.cardColors(
@@ -187,15 +192,18 @@ private fun ActionButtonItem(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // Con renglón de abajo el relleno es 12/14 para que quepa en el 1.5:1.
-                .then(if (extraLines > 0) Modifier.padding(horizontal = 14.dp, vertical = 12.dp) else Modifier.padding(16.dp)),
+                // Con renglón de abajo el relleno es 10/14 y el ícono 28: así un renglón cabe en el 1.5:1; si no cabe, su fila crece.
+                .then(
+                    if (extraLines > 0) Modifier.padding(horizontal = 14.dp, vertical = if (subtitle != null) 10.dp else 12.dp)
+                    else Modifier.padding(16.dp)
+                ),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    modifier = Modifier.size(if (extraLines > 1) 28.dp else iconSize),
+                    modifier = Modifier.size(if (subtitle != null) 28.dp else iconSize),
                     tint = if (enabled) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
@@ -237,7 +245,7 @@ private fun ActionButtonItem(
                     ),
                     color = textColor,
                     textAlign = TextAlign.Start,
-                    maxLines = if (reason != null || extraLines > 1) 1 else 2,
+                    maxLines = if (reason != null && subtitle == null) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (subtitle != null) {
@@ -265,7 +273,7 @@ private fun ActionButtonItem(
                             lineHeight = 14.4.sp
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = if (extraLines > 1) 1 else 2,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp)
                     )

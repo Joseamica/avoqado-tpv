@@ -727,9 +727,12 @@ private fun CampoDeDinero(
         // Cada vez que el teclado cambia de alto, y un cuadro después: antes de eso la pantalla todavía no se acomoda.
         if (escribiendo) snapshotFlow { teclado.getBottom(densidad) }.collectLatest { withFrameNanos { }; completo.bringIntoView() }
     }
+    // Lo que se teclea se ve desde aquí, no desde [valor]: al abrirse el teclado la lista se recorre y pinta el campo con el valor de antes, el
+    // cursor se quedaba atrás y «12.5» terminaba en «1.52». De afuera sólo se toma cuando cambia: al cobrar se vacía.
+    var texto by remember(valor) { mutableStateOf(valor) }
     OutlinedTextField(
-        value = valor,
-        onValueChange = onCambio,
+        value = texto,
+        onValueChange = { texto = it; onCambio(it) },
         enabled = enabled,
         label = { Text(titulo) },
         prefix = { Text("$") },

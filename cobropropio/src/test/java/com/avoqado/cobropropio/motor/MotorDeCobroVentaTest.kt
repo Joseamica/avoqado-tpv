@@ -10,6 +10,7 @@ import com.avoqado.cobropropio.blumon.CuerpoDeBlumon
 import com.avoqado.cobropropio.blumon.PuertoBlumon
 import com.avoqado.cobropropio.blumon.SesionBlumon
 import com.avoqado.cobropropio.blumon.TokenDeBlumon
+import com.avoqado.cobropropio.blumon.noDelBanco
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
@@ -17,6 +18,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.CierreDelLector.ACREDITADO
 import com.avoqado.cobropropio.dominio.CierreDelLector.NO_SE_ABRIO
+import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Aprobado
 import com.avoqado.cobropropio.dominio.EventoDeCobro.Autorizando
@@ -360,7 +362,7 @@ class MotorDeCobroVentaTest {
     private fun entidad(s: SolicitudDeVenta, posId: String = identidad.posId) = IntentoEntity(
         attemptId = s.id.valor, operacion = Operacion.VENTA, venueId = s.venueId, importeCentavos = s.importeCentavos,
         vinculado = s.origen == Origen.VINCULADO_AL_POS, posId = posId, serieBlumon = identidad.serieBlumon,
-        ambiente = identidad.ambiente, versionSdk = identidad.versionSdk, origen = s.origen,
+        ambiente = identidad.ambiente, versionSdk = identidad.versionSdk, origen = s.origen, meses = s.meses,
     )
 
     private fun prueba(relojes: Relojes = Relojes(), bloque: suspend Mundo.() -> Unit) = runTest {
@@ -400,13 +402,15 @@ class MotorDeCobroVentaTest {
             val cuerpo = Respuesta.Http::class.java.getDeclaredField("cuerpo").apply { isAccessible = true }.get(r) as String
             return if (ECO in cuerpo) Respuesta.Http(r.codigo, cuerpo.replace(ECO, ref), r.cuerpoVaciado) else r
         }
-        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484")
+        val APROBADO_VISA = Aprobado(12345, "ABC123", null, Marca.VISA, Medio.PLASTICO, "411111", "1111", "0484", Entrada.SIN_CONTACTO)
         val SILENCIO: suspend (Int) -> Respuesta = { delay(600_000); http(200, APROBADA) }
         /** La venta sin respuesta como la deja el transporte real: la corta a los 15 s (su `callTimeout`). */
         val CORTE_DEL_TRANSPORTE: suspend (Int) -> Respuesta = { delay(15_000); Respuesta.SinRespuesta("TIEMPO", false) }
 
         fun http(codigo: Int, cuerpo: String) = Respuesta.Http(codigo, cuerpo, true)
         fun error(codigo: String) = """{"status":false,"error":{"code":"$codigo"}}"""
+
+        val SIN_FONDOS = noDelBanco("51", simulacion = true, folio = ECO)
         fun guardado(e: EstadoDelReversoEnServidor) = AcuseDelResultado.Guardado(e, "evt-1", null)
         fun noSalio(m: MotivoNoSalio, a: MotivoNoAdmitida? = null) = NoSalioAlBanco(m, a)
     }
@@ -434,12 +438,21 @@ class MotorDeCobroVentaTest {
     }
 
     @Test fun `tabla A Rechazada`() = prueba {
-        blumon.venta = { delay(1_000); http(200, error("51")) }
+        blumon.venta = { delay(1_000); http(200, SIN_FONDOS) }
         val s = solicitud()
         assertEquals(Rechazado("51", "FONDOS INSUFICIENTES"), terminal(s))
         esperarTodo()
         assertEquals(EstadoDelIntento.RECHAZADO, fila(s).estado)
         assertTrue(blumon.reversos.isEmpty())
+    }
+
+    /** hz:2de177a6:D3 (Codex r1): un error corto no trae el folio de este cobro, así que no prueba que no se cobró: se reversa. */
+    @Test fun `tabla A un error corto sin el folio se reversa`() = prueba {
+        blumon.venta = { delay(1_000); http(200, error("51")) }
+        val s = solicitud()
+        assertEquals(NoSeCobro, terminal(s))
+        esperarTodo()
+        assertEquals(1, blumon.reversos.size)
     }
 
     @Test fun `tabla A NoEnviada`() = prueba {
@@ -1135,13 +1148,18 @@ class MotorDeCobroVentaTest {
         esperarTodo()
         val antes = fila(s)
         val distintos = listOf(
-            s.copy(importeCentavos = 9_999), s.copy(venueId = "venue-2"), s.copy(origen = Origen.LOCAL_SIN_SOLICITUD),
+            s.copy(importeCentavos = 9_999), s.copy(venueId = "venue-2"), s.copy(origen = Origen.LOCAL_SIN_SOLICITUD), s.copy(meses = 3),
         )
         for (otro in distintos) assertEquals("$otro", listOf(EventoDeCobro.ContratoDistinto), cobrar(otro).map { it.first })
 
         val otroAmbito = solicitud()
         filaDirecta(otroAmbito, posId = "999")
         assertEquals(EventoDeCobro.ContratoDistinto, terminal(otroAmbito))
+
+        // Bloque 3: un folio aprobado a 3 meses, pedido de contado o a 6, no contesta «Aprobado» con el resultado del otro plazo.
+        val aTres = solicitud().copy(meses = 3)
+        filaDirecta(aTres) { it.copy(estado = EstadoDelIntento.APROBADO, operationNumber = 55, autorizacion = "A1") }
+        for (otro in listOf(null, 6)) assertEquals("$otro", EventoDeCobro.ContratoDistinto, terminal(aTres.copy(meses = otro)))
 
         assertEquals(antes, fila(s))
         assertEquals(1, blumon.ventas.size)

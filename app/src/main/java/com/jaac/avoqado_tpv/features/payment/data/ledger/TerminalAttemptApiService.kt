@@ -106,6 +106,8 @@ data class TerminalRequestStatusResponse(
     @SerializedName("request") val request: JsonObject? = null,
     /** El servidor ya no cuenta esta solicitud como desenlace pendiente. Lo ÚNICO que autoriza cerrar la bandeja. */
     @SerializedName("resuelta") val resuelta: Boolean? = null,
+    /** hz:29b088b2:D1: ¿la terminal todavía puede abrir el lector para ella? null: servidor anterior, se decide con `request.status`. */
+    @SerializedName("ejecutable") val ejecutable: Boolean? = null,
 )
 
 /** Cuerpo de [TerminalAttemptApiService.resolveNoInstrument]; `statement`/`statementVersion` fijan el texto legal que el cajero afirma. */

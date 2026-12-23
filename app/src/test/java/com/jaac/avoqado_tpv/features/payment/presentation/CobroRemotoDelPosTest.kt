@@ -143,6 +143,25 @@ class CobroRemotoDelPosTest {
         }
     }
 
+    @Test fun `D1 el servidor no contesto - se dice que es la conexion y el cobro del POS no ofrece efectivo`() {
+        assertThat(CobroRemotoDelPos.textoServidorCallado(null))
+            .isEqualTo("Sin conexión con el servidor: no se cobró.\n\n¿Cobrar en efectivo?")
+        assertThat(CobroRemotoDelPos.textoServidorCallado("SOCKET"))
+            .isEqualTo("Sin conexión con el servidor: no se cobró.\n\nVuelve a mandar el cobro cuando regrese la conexión.")
+    }
+
+    // Las pruebas del ViewModel sólo corren `sandbox`: `production` se fija leyendo su fuente.
+    @Test fun `D1 las dos variantes de la PAX separan servidor callado de no hay caja`() {
+        for (variante in listOf("sandbox", "production")) {
+            val vm = java.io.File("src/$variante/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readText()
+            assertWithMessage(variante).that(vm).contains("message = CobroRemotoDelPos.textoServidorCallado(_paymentSource)")
+            assertWithMessage(variante).that(vm).contains("CobroRemotoDelPos.motivoParaNoAbrirElLector(")
+            assertWithMessage(variante).that(vm).contains("sinRespuesta = result.data?.sinConfirmar == true")
+            assertWithMessage(variante).that(vm.split("if (yaNoEsElAviso(context)) return").size - 1).isEqualTo(3)
+            assertWithMessage(variante).that(vm).contains("val sinConexion = caja?.sinRespuesta == true")
+        }
+    }
+
     // D669: la terminal bloqueada (o en mantenimiento) desde Avoqado no inicia nada que mande el POS, y lo dice.
     @Test fun `P2 D669 bloqueada o en mantenimiento - el cobro y la devolucion del POS dicen por que no se iniciaron`() {
         assertThat(CobroRemotoDelPos.motivoDelCandado(bloqueada = true, enMantenimiento = false))

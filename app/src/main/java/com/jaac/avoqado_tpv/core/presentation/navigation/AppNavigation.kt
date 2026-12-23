@@ -148,7 +148,6 @@ interface AppNavigationEntryPoint {
     fun paymentApiService(): com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
     fun modulesRepository(): com.jaac.avoqado_tpv.features.modules.domain.repository.ModulesRepository
     fun apiDelArranque(): com.jaac.avoqado_tpv.core.data.network.ApiDelArranque
-    fun terminalConfigRepository(): com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
     fun initializationManager(): com.jaac.avoqado_tpv.features.payment.data.InitializationManager
     fun updateRequestManager(): UpdateRequestManager
     fun remotePaymentCoordinator(): com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentCoordinator
@@ -468,7 +467,6 @@ fun AppNavigation(
     val isKioskMode by kioskModeManager.isKioskMode.collectAsStateWithLifecycle()
     val modulesRepository = remember { kioskEntryPoint.modulesRepository() }
     val apiDelArranque = remember { kioskEntryPoint.apiDelArranque() }
-    val terminalConfigRepository = remember { kioskEntryPoint.terminalConfigRepository() }
     val initializationManager = remember { kioskEntryPoint.initializationManager() }
     val isBlumonSdkInitialized by initializationManager.isInitialized.collectAsStateWithLifecycle()
     val connectionStateManager = remember { kioskEntryPoint.connectionStateManager() }
@@ -1393,7 +1391,6 @@ fun AppNavigation(
         // Login Screen - PIN authentication
         composable(NavRoute.Login.route) {
             val context = LocalContext.current
-            val loginCoroutineScope = rememberCoroutineScope()
             // Get venueId from DeviceInfoManager (saved during activation)
             val venueId = deviceInfoManager.getVenueId() ?: ""
 
@@ -1431,35 +1428,9 @@ fun AppNavigation(
                     // 📍 Cambaceo: hourly promoter location ping (self-gated by venue flag + 11-18h window)
                     PromoterLocationScheduler.start(context)
 
-                    // 📦 Fetch modules before navigating to Home
-                    // This is critical when user logs out and logs back in without app restart
-                    // Modules are cleared on logout but must be reloaded for WelcomeScreen
-                    loginCoroutineScope.launch {
-                        Timber.d("📦 Login: Fetching modules before navigating to Home")
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            modulesRepository.fetchAndCache()
-                        }
-
-                        // 🔧 Refresh terminal config so the cached `angelpayAuth`
-                        // (only populated by the backend when the request is
-                        // authenticated with the user session JWT) is available
-                        // for AngelPayCredentialResolver. Pre-login fetch in
-                        // MainActivity runs without a user session and the
-                        // backend omits angelpayAuth — without this refresh,
-                        // the first payment attempt fails with "AngelPay
-                        // requiere autenticación" (cache stays null).
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val serialNumber = deviceInfoManager.getSerialNumber()
-                            Timber.d("🔧 Login: Refreshing terminal config for serial: $serialNumber")
-                            terminalConfigRepository.fetchConfig(serialNumber)
-                                .onSuccess { Timber.i("✅ Login: Terminal config refreshed (angelpayAuth cache may be populated)") }
-                                .onFailure { Timber.w(it, "⚠️ Login: Terminal config refresh failed — AngelPay auth may not have credentials") }
-                        }
-
-                        // Navigate to home (must be on Main thread)
-                        navController.navigate(NavRoute.Home.route) {
-                            popUpTo(NavRoute.Login.route) { inclusive = true }
-                        }
+                    // Lo que necesita Inicio (permisos, funciones, configuración…) ya se esperó en AuthRepository.loginWithPin.
+                    navController.navigate(NavRoute.Home.route) {
+                        popUpTo(NavRoute.Login.route) { inclusive = true }
                     }
                 },
                 onNavigateToActivation = {

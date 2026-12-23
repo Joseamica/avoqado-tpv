@@ -30,8 +30,9 @@ class SesionSandboxTest {
 
     @Test fun `sesion real en el sandbox con KCV que cuadra`() {
         val ruta = System.getenv("COBRO_PROPIO_SANDBOX_FILE")
-        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank() && File(ruta).isFile)
-        val p = Properties().apply { File(ruta!!).inputStream().use { load(it) } }
+        assumeTrue("sin COBRO_PROPIO_SANDBOX_FILE", !ruta.isNullOrBlank())
+        check(File(ruta!!).isFile) { "COBRO_PROPIO_SANDBOX_FILE no apunta a un archivo" }
+        val p = Properties().apply { File(ruta).inputStream().use { load(it) } }
         val serie = p.getProperty("serie").orEmpty()
         val identidad = Identidad(
             comercio = p.getProperty("comercio").orEmpty(),

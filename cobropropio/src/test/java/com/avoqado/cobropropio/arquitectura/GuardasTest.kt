@@ -43,7 +43,6 @@ class GuardasTest {
         Regex("""withTimeout|\.timeout\(\)|callTimeout"""),
         listOf(
             Triple("red/EnvioUnico.kt", ".callTimeout(", "el reloj del transporte: corta ANTES de tener el cuerpo completo; lo leído se entrega por alLeer y por la reanudación"),
-            Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(relojes.esperaLectura)", "la lectura de la tarjeta: sin red; si vence, el cierre del folio lo da soltar (DP5)"),
             Triple("motor/MotorDeCobro.kt", "withTimeoutOrNull(espera) { intentar { llamada(", "conBuzon (T9): el preflight y la cancelación; lo que el transporte leyó ya está en el buzón y se clasifica aunque venza (R3-2), con el mismo plazo que la llamada"),
             Triple("motor/CaminoDelReverso.kt", "withTimeoutOrNull(limites.lecturaHasta - ahora() + MARGEN_DEL_RELOJ_DE_AFUERA)", "una vuelta del reverso (I2, Task 6): vence DESPUÉS de lecturaHasta, así que el transporte corta primero; lo que leyó (con su cuerpoVaciado) ya está en el buzón y se devuelve aunque venza (R3-2)"),
             Triple("servidor/ReversoDelServidorHttp.kt", "withTimeoutOrNull(espera) { credencial.renovar", "renovar el JWT tras un 401 de /resultado: la app guarda el nuevo; perderlo no pierde evidencia (v5 §2.5)"),
@@ -54,9 +53,9 @@ class GuardasTest {
 
     /**
      * Task 15 (§9 y corrección #19): la venta ya no tiene turno del banco. (1) Ninguno de los nombres borrados queda en el motor,
-     * ni en un comentario. (2) Los `withTimeoutOrNull` de `MotorDeCobro.kt` son EXACTAMENTE dos: el de `conBuzon` (T9) y el de la
-     * lectura de la tarjeta. (3) En el cuerpo de las funciones de la venta (`cobrar` y los pasos 1–13, leídas por nombre) no hay
-     * `Mutex` ni candados que suspendan, y el único `withTimeoutOrNull` es el de la lectura.
+     * ni en un comentario. (2) El `withTimeoutOrNull` de `MotorDeCobro.kt` es EXACTAMENTE uno: el de `conBuzon` (T9); la lectura de la
+     * tarjeta la acota el lector (bloque 2, P3). (3) En el cuerpo de las funciones de la venta (`cobrar` y los pasos 1–13, leídas por nombre) no hay
+     * `Mutex` ni candados que suspendan, ni un `withTimeout`.
      */
     @Test fun `el recorrido de la venta no tiene turno del banco`() {
         val borrados = listOf(
@@ -69,11 +68,10 @@ class GuardasTest {
             val quedan = borrados.filter { Regex("""\b$it\b""").containsMatchIn(texto) }
             assertTrue("$archivo sigue con $quedan", quedan.isEmpty())
         }
-        val lectura = "withTimeoutOrNull(relojes.esperaLectura)"
         val buzon = "withTimeoutOrNull(espera) { intentar { llamada("
         val relojes = motor.filter { "withTimeoutOrNull" in it && !it.startsWith("import ") && !it.trim().startsWith("*") && !it.trim().startsWith("//") }
-        assertEquals("los relojes que quedan: $relojes", 2, relojes.size)
-        assertTrue(relojes.toString(), relojes.any { lectura in it } && relojes.any { buzon in it })
+        assertEquals("los relojes que quedan: $relojes", 1, relojes.size)
+        assertTrue(relojes.toString(), buzon in relojes.single())
 
         val camino = File(raiz, "motor/CaminoDelReverso.kt").readLines()
         val venta = listOf(
@@ -84,10 +82,43 @@ class GuardasTest {
         for ((nombre, lineas) in venta) {
             assertTrue("no encontré el cuerpo de $nombre", lineas.size > 1)
             val prohibidas = lineas.filter { l ->
-                Regex("""\bMutex\b|\.tryLock\(|\.lock\(|withTimeout""").containsMatchIn(l) && lectura !in l
+                Regex("""\bMutex\b|\.tryLock\(|\.lock\(|withTimeout""").containsMatchIn(l)
             }
             assertTrue("$nombre: $prohibidas", prohibidas.isEmpty())
         }
+    }
+
+    /**
+     * Bloque 2 · T14: quien cierra una venta que no salió le suelta PRIMERO la tarjeta al lector. Cada escritura de ese cierre en
+     * `MotorDeCobro.kt` está dentro de `sinCobro(r)` o de `guardarLeido(t0, r)`, que pasa por ahí. Dos no son salidas de una venta
+     * leída: el veto propio de `cortar` (la corrida cortada sale por el de `sinRetorno`) y el cero bytes de la cancelación, que nunca
+     * lee chip.
+     */
+    @Test fun `las salidas negativas del motor pasan por sinCobro`() {
+        val motor = File(raiz, "motor/MotorDeCobro.kt").readLines()
+        val cierre = Regex("""vetarPorCorte\(|cerrarHuerfana\(|estado = EstadoDelIntento\.NO_SALIO""")
+        fun sangria(l: String) = l.length - l.trimStart().length
+        val vistas = motor.indices.filter { i -> cierre.containsMatchIn(motor[i]) && !motor[i].trim().let { it.startsWith("*") || it.startsWith("//") } }.map { i ->
+            // Lo que la envuelve: las líneas de arriba con cada vez menos sangría, hasta su función (una firma de varios renglones cierra
+            // con la misma sangría con que abre).
+            val envuelven = mutableListOf(motor[i])
+            for (j in i - 1 downTo 0) {
+                val esFuncion = Regex("""\bfun \w+\(""").containsMatchIn(motor[j])
+                val limite = sangria(envuelven.last()) - if (esFuncion) 0 else 1
+                if (motor[j].isBlank() || sangria(motor[j]) > limite) continue
+                envuelven += motor[j]
+                if (esFuncion) break
+            }
+            val funcion = Regex("""\bfun (\w+)\(""").find(envuelven.last())!!.groupValues[1]
+            funcion to envuelven.any { "sinCobro(r)" in it || "guardarLeido(t0, r)" in it }
+        }
+        assertEquals(
+            listOf(
+                "cerrarSinFinal" to true, "cortar" to false, "correr" to true, "correr" to true, "sinRetorno" to true, "noSalio" to true,
+                "despuesDeSalir" to true, "despuesDeCancelar" to false,
+            ),
+            vistas,
+        )
     }
 
     /** Las líneas de la función [nombre] (su declaración y su cuerpo entre llaves), leída del fuente. */
@@ -284,6 +315,8 @@ class GuardasTest {
                 "Compuerta",
                 // Task 5 (§4): el toque de «Cobrar», la caja del folio y lo que hace el motor.
                 "Toque", "CajaDelFolio", "Ocupacion",
+                // Bloque 2 · T14: hasta cuándo espera la pantalla a un folio que puede leer chip.
+                "LimiteDelFolio",
                 // Task 11 (§8.5): el gemelo en SQL de `obligaAlCierre`, que la Caja de la app lee en su rama `MOTOR`.
                 "SQL_MOTOR_OBLIGA",
                 // Bloque 2 · T1: el chip en el dominio (el sobre del banco, lo que se le entrega a la tarjeta y su evidencia).

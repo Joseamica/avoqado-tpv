@@ -89,7 +89,9 @@ class BancoSobreLaBase private constructor(
     private val dueno: Boolean,
 ) : Closeable {
 
-    constructor(dir: File, procesoId: String = "p1") : this(File(dir, "app.db"), procesoId, Compartido(), dueno = true)
+    /** Bloque 2: [lector] y [abrirChipMastercard] son del aparato, no del proceso: [reabrir] los conserva. */
+    constructor(dir: File, procesoId: String = "p1", lector: LectorDeTarjeta = LectorDePrueba(), abrirChipMastercard: Boolean = false) :
+        this(File(dir, "app.db"), procesoId, Compartido(lector, abrirChipMastercard), dueno = true)
 
     val reloj: RelojVirtual get() = c.reloj
     val blumon: BlumonDePrueba get() = c.blumon
@@ -162,6 +164,7 @@ class BancoSobreLaBase private constructor(
         alTerminarReverso = { c.reversos += it },
         antesDeEscribir = { antesDeEscribir(it) },
         alVaciar = { terminado, regreso -> alVaciar(terminado, regreso) },
+        abrirChipMastercard = c.abrirChipMastercard,
     ) { c.hosts += it }
 
     /** Las ventas que llegaron al Blumon simulado (de todos los procesos del banco). */
@@ -303,7 +306,7 @@ class BancoSobreLaBase private constructor(
      * gancho [alRecibir] lee la fila de cada venta que llega a Blumon en la base del proceso vivo ([actual]); Task 9 (M5): con el
      * `procesoId` de ese proceso.
      */
-    private class Compartido : Closeable {
+    private class Compartido(val lector: LectorDeTarjeta, val abrirChipMastercard: Boolean) : Closeable {
         val reloj = RelojVirtual(TestCoroutineScheduler().apply { advanceTimeBy(INICIO) })
         @Volatile var actual: BancoSobreLaBase? = null
         val alRecibir = CopyOnWriteArrayList<Triple<String, IntentoEntity?, String?>>()
@@ -327,7 +330,6 @@ class BancoSobreLaBase private constructor(
         }
         val hosts = CopyOnWriteArrayList<String>()
         val reversos = CopyOnWriteArrayList<EnvioObservado>()
-        val lector = LectorDePrueba()
 
         override fun close() {
             blumon.close()
@@ -374,4 +376,25 @@ class BancoSobreLaBase private constructor(
             }.toTypedArray(),
         ) as IntentoEntity
     }
+}
+
+/**
+ * Bloque 2: una Mastercard por chip con su NIP bien; el chip gana el sondeo de todo folio que se reservó con chip. No guarda evidencias
+ * (contesta lo de omisión del puerto: `null` y lista vacía), como una PAX de verdad después de reiniciar.
+ */
+internal class LectorDeChipDePrueba : LectorDeTarjeta {
+    private val toques = AtomicInteger()
+    private val conChip = ConcurrentHashMap.newKeySet<AttemptId>()
+
+    override suspend fun reservar(folio: AttemptId, operacion: Operacion, importeCentavos: Long, chip: Boolean, soloChip: Boolean): Boolean {
+        if (chip) conChip += folio
+        return true
+    }
+
+    override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura =
+        ResultadoDeLectura.Leida(LecturasDePrueba.mastercardChipVenta(importeCentavos).toque(toques.incrementAndGet()), CierreDelLector.SIN_ACREDITAR)
+
+    override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
+
+    override fun sesionDeChip(folio: AttemptId): Boolean = folio in conChip
 }

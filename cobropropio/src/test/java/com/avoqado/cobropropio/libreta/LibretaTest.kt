@@ -9,11 +9,17 @@ import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CierreDelLector
+import com.avoqado.cobropropio.dominio.Entrada
+import com.avoqado.cobropropio.dominio.EntregaAlChip
+import com.avoqado.cobropropio.dominio.EvidenciaDelChip
 import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.Medio
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.RegresoDelChip
+import com.avoqado.cobropropio.dominio.TipoDeCriptograma
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -210,6 +216,165 @@ class LibretaTest {
         }
         assertNull(l.buscar(v.id())!!.parcialImporteCentavos)
         assertEquals(60L, l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(parcialImporteCentavos = 60) }!!.parcialImporteCentavos)
+    }
+
+    // ---- bloque 2, chip con NIP: `cierreDelChip` y `entrada` ----
+
+    private val evidencia = EvidenciaDelChip(EntregaAlChip.COMPLETA, RegresoDelChip.Ok(TipoDeCriptograma.TC))
+
+    /** R6: lo que haga el chip no cambia el estado ni el reverso de la fila; todo lo demás queda como estaba. */
+    @Test fun `p8c guardarCierreDelChip escribe una vez en cualquier estado sin cambiar estado ni reverso`() {
+        val l = libreta()
+        val anotada = venta().also { assertTrue(l.anotar(it)) }
+        val conReverso = enviada(l).also { assertEquals(Arbitraje.Comprometido, l.comprometerAReversar(it.id())) }
+        val noSalio = venta().also {
+            assertTrue(l.anotar(it))
+            l.transicionar(it.id(), EstadoDelIntento.ANOTADO) { f -> f.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = MotivoNoSalio.PLAZO) }
+        }
+        val casos = listOf(
+            anotada to (EstadoDelIntento.ANOTADO to EstadoDelReverso.NINGUNO),
+            conReverso to (EstadoDelIntento.ENVIADO to EstadoDelReverso.COMPROMETIDO),
+            aprobada(l) to (EstadoDelIntento.APROBADO to EstadoDelReverso.NINGUNO),
+            noSalio to (EstadoDelIntento.NO_SALIO to EstadoDelReverso.NINGUNO),
+        )
+        for ((v, esperado) in casos) {
+            val antes = l.buscar(v.id())!!
+            assertEquals(esperado, antes.estado to antes.reverso)
+            reloj += 10
+            l.guardarCierreDelChip(v.id(), evidencia, CierreDelLector.ACREDITADO)
+            assertEquals(
+                antes.copy(cierreDelChip = "COMPLETA|OK:TC", lectorCierre = CierreDelLector.ACREDITADO, actualizadoEnMs = reloj),
+                l.buscar(v.id()),
+            )
+        }
+        val ajeno = AttemptId.nuevo()
+        l.guardarCierreDelChip(ajeno, evidencia, CierreDelLector.ACREDITADO)
+        assertNull("sin fila no crea ninguna", l.buscar(ajeno))
+    }
+
+    @Test fun `p8d la segunda escritura no pisa la primera`() {
+        val l = libreta()
+        val v = aprobada(l)
+        l.guardarCierreDelChip(v.id(), evidencia, CierreDelLector.ACREDITADO)
+        val primera = l.buscar(v.id())
+        reloj += 10
+        l.guardarCierreDelChip(v.id(), evidencia, CierreDelLector.ACREDITADO)
+        l.guardarCierreDelChip(v.id(), EvidenciaDelChip(EntregaAlChip.SIN_RESPUESTA, RegresoDelChip.Retirada), CierreDelLector.SIN_ACREDITAR)
+        l.guardarCierreDelChip(v.id(), null, CierreDelLector.NO_SE_ABRIO)
+        assertEquals(primera, l.buscar(v.id()))
+    }
+
+    @Test fun `p8e el cierre del lector se pone solo si estaba vacio`() {
+        val l = libreta()
+        val v = aprobada(l)
+        l.guardarCierreDelLector(v.id(), CierreDelLector.SIN_ACREDITAR)
+        l.guardarCierreDelChip(v.id(), evidencia, CierreDelLector.ACREDITADO)
+        val f = l.buscar(v.id())!!
+        assertEquals(CierreDelLector.SIN_ACREDITAR, f.lectorCierre)
+        assertEquals("COMPLETA|OK:TC", f.cierreDelChip)
+    }
+
+    /** Y la evidencia que llega después todavía entra. */
+    @Test fun `p8f sin evidencia solo pone el cierre del lector`() {
+        val l = libreta()
+        val v = aprobada(l)
+        l.guardarCierreDelChip(v.id(), null, CierreDelLector.ACREDITADO)
+        assertEquals(CierreDelLector.ACREDITADO, l.buscar(v.id())!!.lectorCierre)
+        assertNull(l.buscar(v.id())!!.cierreDelChip)
+        l.guardarCierreDelChip(v.id(), evidencia, CierreDelLector.ACREDITADO)
+        assertEquals("COMPLETA|OK:TC", l.buscar(v.id())!!.cierreDelChip)
+    }
+
+    /** Un código del kernel que no cabe en la forma: si lanzara, quien lo reintenta lo haría para siempre. */
+    @Test fun `p8g un regreso fuera de forma no lanza y solo pone el cierre del lector`() {
+        val l = libreta()
+        val v = aprobada(l)
+        val rara = EvidenciaDelChip(EntregaAlChip.COMPLETA, RegresoDelChip.Codigo(1_234_567))
+        assertNull(runCatching { l.guardarCierreDelChip(v.id(), rara, CierreDelLector.ACREDITADO) }.exceptionOrNull())
+        val f = l.buscar(v.id())!!
+        assertNull(f.cierreDelChip)
+        assertEquals(CierreDelLector.ACREDITADO, f.lectorCierre)
+    }
+
+    @Test fun `p9a marcarEnviado congela la entrada y nadie la cambia despues`() {
+        val l = libreta()
+        val v = venta()
+        assertTrue(l.anotar(v))
+        assertTrue(l.marcarEnviado(v.id(), reloj, datos().copy(entrada = Entrada.CHIP)))
+        assertEquals(Entrada.CHIP, l.buscar(v.id())!!.entrada)
+        for (otra in listOf(Entrada.SIN_CONTACTO, null)) {
+            val e = runCatching { l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(entrada = otra) } }.exceptionOrNull()
+            assertTrue("$otra: $e", e is IllegalStateException && e.message == "entrada se fija una vez")
+        }
+        assertEquals(Arbitraje.Vigente, l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3"))
+        assertEquals(Entrada.CHIP, l.buscar(v.id())!!.entrada)
+    }
+
+    /** Una fila de antes de la columna (NULL en el disco) se lee y sigue su camino. */
+    @Test fun `p9b una fila vieja sin entrada se lee null`() {
+        val l = libreta()
+        val v = enviada(l)
+        l.db.openHelper.writableDatabase.query("SELECT entrada FROM intentos WHERE attemptId = ?", arrayOf(v.attemptId)).use {
+            assertTrue(it.moveToFirst() && it.isNull(0))
+        }
+        assertNull(l.buscar(v.id())!!.entrada)
+        assertEquals(Arbitraje.Vigente, l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3"))
+        assertNull(l.buscar(v.id())!!.entrada)
+    }
+
+    /** La última barrera para cualquier otro escritor: la columna sólo lleva el vocabulario de la evidencia. */
+    @Test fun `privacidad un cierreDelChip fuera de forma no se guarda`() {
+        val l = libreta()
+        val v = aprobada(l)
+        for (malo in listOf("COMPLETA|OK:TC|9F26", "COMPLETA|CODIGO:1234567", "4000001234567899", "")) {
+            val e = runCatching { l.transicionar(v.id(), EstadoDelIntento.APROBADO) { it.copy(cierreDelChip = malo) } }.exceptionOrNull()
+            assertTrue("$e", e is IllegalArgumentException && e.message == "cierreDelChip sin forma")
+        }
+        assertNull(l.buscar(v.id())!!.cierreDelChip)
+    }
+
+    // ---- meses (bloque 3) ----
+
+    /** El plazo es parte de lo que se manda al banco: la fila nunca dice otro. Tampoco pasa de contado a un plazo. */
+    @Test fun `msi2 los meses se fijan al anotar y nadie los cambia despues`() {
+        val l = libreta()
+        for ((alAnotar, otros) in listOf(3 to listOf(6, null), null to listOf(3))) {
+            val v = enviada(l, venta().copy(meses = alAnotar))
+            for (otro in otros) {
+                val e = runCatching { l.transicionar(v.id(), EstadoDelIntento.ENVIADO) { it.copy(meses = otro) } }.exceptionOrNull()
+                assertTrue("de $alAnotar a $otro: $e", e is IllegalStateException && e.message == "meses se fija al anotar")
+            }
+            assertEquals(Arbitraje.Vigente, l.guardarAprobacion(v.id(), 1_234_567, "A1B2C3"))
+            val f = l.buscar(v.id())!!
+            assertEquals(EstadoDelIntento.APROBADO, f.estado)
+            assertEquals(alAnotar, f.meses)
+        }
+    }
+
+    /** La última barrera para cualquier otro escritor: un plazo de la lista, y sólo en una venta. */
+    @Test fun `msi3 un plazo fuera de la lista o en una cancelacion ni se guarda ni se lee`() {
+        fun rechaza(bloque: () -> Unit) {
+            val e = runCatching(bloque).exceptionOrNull()
+            assertTrue("$e", e is IllegalArgumentException && e.message == "meses fuera de la lista")
+        }
+        val l = libreta()
+        val mala = venta().copy(meses = 5)
+        rechaza { l.anotar(mala) }
+        assertNull(l.buscar(mala.id()))
+
+        val original = aprobada(l, venta().copy(meses = 3))
+        val c = cancelacionDe(original)
+        rechaza { l.anotarCancelacion(c.copy(meses = 3), original.ambito()) }
+        assertNull(l.buscar(c.id()))
+        assertEquals(ResultadoDeAnotarCancelacion.Anotada, l.anotarCancelacion(c, original.ambito()))
+        assertNull("la de una venta a meses se anota sin plazo", l.buscar(c.id())!!.meses)
+
+        l.db.openHelper.writableDatabase.execSQL("UPDATE intentos SET meses = 5 WHERE attemptId = ?", arrayOf(original.attemptId))
+        val antes = cruda(l, original.attemptId)
+        reloj += 1 // una escritura cambiaría `actualizadoEnMs`
+        assertThrows(FilaIlegible::class.java) { l.buscar(original.id()) }
+        assertThrows(FilaIlegible::class.java) { l.transicionar(original.id(), EstadoDelIntento.APROBADO) { it.copy(estado = EstadoDelIntento.NO_SE) } }
+        assertEquals("la fila ilegible no se toca", antes, cruda(l, original.attemptId))
     }
 
     // ---- contador ----

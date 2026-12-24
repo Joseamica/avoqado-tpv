@@ -1185,8 +1185,6 @@ class CommandExecutor @Inject constructor(
             // Clear shared preferences
             context.getSharedPreferences("avoqado_prefs", Context.MODE_PRIVATE)
                 .edit().clear().apply()
-            // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior.
-            LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
 
             Timber.w("✅ [$TAG] Factory reset completed - terminal will restart")
 
@@ -1196,6 +1194,9 @@ class CommandExecutor @Inject constructor(
             val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
+            // hz:4583764e:D4: en el negocio nuevo, quién usa el lector lo decide su configuración, no la marca que dejó el anterior. Va
+            // al final: el motor podría volver a anotarse mientras la app espera para cerrarse.
+            LectorDelProceso(context).anotarParaElSiguiente(DuenoDelLector.SDK)
             stopProcess()
 
             return CommandResult.success("Factory reset completed")

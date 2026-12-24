@@ -337,11 +337,14 @@ class CommandExecutorTest {
     }
 
     /** Al mudar la terminal de negocio, quién usa su lector lo decide la configuración del nuevo, no la marca que dejó el anterior. */
-    @Test fun `borrar de fabrica deja el lector al SDK para el siguiente arranque`() = runTest {
-        commandExecutor.stopProcess = {}
+    @Test fun `borrar de fabrica deja el lector al SDK para el siguiente arranque, y es lo ultimo que hace antes de cerrarse`() = runTest {
+        var anotadaEn = -1L
+        var cerradaEn = -2L
         val escritura = mockk<android.content.SharedPreferences.Editor>()
         every { escritura.putString("dueno", "SDK") } returns escritura
-        every { escritura.commit() } returns true
+        every { escritura.commit() } answers { anotadaEn = testScheduler.currentTime; true }
+        // Anotada antes, el propio motor podría volver a anotarse mientras la app espera para cerrarse.
+        commandExecutor.stopProcess = { cerradaEn = testScheduler.currentTime; verify { escritura.commit() } }
         every { mockContext.getSharedPreferences("lector_del_proceso", any()) } returns mockk {
             every { getString("dueno", any()) } returns "MOTOR"
             every { edit() } returns escritura
@@ -349,7 +352,7 @@ class CommandExecutorTest {
 
         commandExecutor.execute(createCommand(TpvCommandType.FACTORY_RESET).copy(commandId = "motor-fabrica"))
 
-        verifyOrder { escritura.putString("dueno", "SDK"); escritura.commit() }
+        assertThat(anotadaEn).isEqualTo(cerradaEn)
     }
 
     /** Un pago viejo por registrar puede tardar días en resolverse. Reiniciar no lo borra: el apagador no lo espera; el panel sí, como hoy. */

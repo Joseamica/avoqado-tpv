@@ -125,7 +125,9 @@ class SucursalSuspendidaTest {
     fun `la PAX pinta esos botones y dice por que faltan`() {
         val rama = ramas(pax, "PaymentState").getValue("Error")
         assertThat(rama).contains("val ofrece = sinEmpezarOtroCobro(currentState, motivoSinPermiso)")
-        assertThat(rama).contains("canRetry = ofrece.canRetry,")
+        // hz:4583764e:D3: los botones de meses salen de lo que ofrece `ofrece`; sin `canRetry` no hay ninguno (`BotonesDeMesesTest`).
+        assertThat(rama).contains("val botones = botonesDeMeses(ofrece)")
+        assertThat(rama).contains("canRetry = botones.reintentar != null,")
         assertThat(rama).contains("showCashFallback = ofrece.showCashFallback &&")
         assertThat(rama).contains("aviso = motivoSinPermiso.takeIf { ofrece != currentState },")
         // El cobro con tarjeta sin respuesta se sigue consultando y declarando, con la sucursal suspendida o no.

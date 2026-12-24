@@ -427,10 +427,11 @@ internal object Clasificador {
     }
 
     /**
-     * hz:4583764e:D2 · hz:2de177a6:D2: el tope de la caja («excede el monto permitido»). Lo rechaza Blumon mismo: en su portal sale
-     * sin autorización y sin respuesta del banco. Los otros topes (`TX_002`, `TX_003`, `TX_015`) siguen en duda hasta medirlos.
+     * Los «no» que pone Blumon mismo, sin preguntarle al banco (en su portal salen sin autorización y sin respuesta del banco): el tope de la
+     * caja (`TX_001`, hz:4583764e:D2 · hz:2de177a6:D2) y una venta a meses con las promociones apagadas en la cuenta (`TX_005`, `TX_006`,
+     * hz:4583764e:D3; medidas en el sandbox el 22-dic). Los demás (`TX_002`, `TX_003`, `TX_012`, `TX_015`) siguen en duda hasta medirlos.
      */
-    private const val TOPE = "TX_001"
+    private val NEGATIVAS_DE_BLUMON = setOf("TX_001", "TX_005", "TX_006")
 
     /**
      * hz:2de177a6:D3: los «no» definitivos del BANCO en una venta. Los de siempre, más `56` («tarjeta inválida»: con una tarjeta real
@@ -443,7 +444,7 @@ internal object Clasificador {
      * tabla, ni una ruta de más, ni una de menos, ni un valor con otra forma. `batch` es el eco de ESTE intento y el motivo es el de SU
      * código. Cualquier otra cosa: duda, con su reverso. Medido en `docs/audit/2026-12-14-tope-de-blumon/` (21-dic) y en
      * `docs/audit/2026-12-21-rechazos-del-banco/` (22-dic):
-     * - el tope lo pone Blumon: 400 por dentro;
+     * - los de Blumon ([NEGATIVAS_DE_BLUMON]): 400 por dentro;
      * - lo demás lo contesta el banco: trae además `error.reference`, la referencia de Blumon (12 dígitos), y por dentro 200 o un 4xx de
      *   negocio. En producción trae también `error.emvResponseCode`, que según Blumon (27-nov) es el código del banco en hexadecimal
      *   (`57` ⇒ `3537`) y aquí tiene que ser el de ESTE rechazo; en el sandbox no viene y todo dice `simulation: true`.
@@ -452,7 +453,7 @@ internal object Clasificador {
     private fun rechazoMedido(http: Respuesta.Http, s: SobreDeBlumon, e: Esperado, catalogo: CatalogoDeRechazos): String? {
         val codigo = s.codigoDeError ?: return null
         val delBanco = codigo in NEGATIVAS_DEL_BANCO
-        if (http.codigo != 200 || !(delBanco || codigo == TOPE)) return null
+        if (http.codigo != 200 || !(delBanco || codigo in NEGATIVAS_DE_BLUMON)) return null
         fun texto(vale: (String) -> Boolean): (Escalar) -> Boolean = { it is Escalar.Texto && vale(it.v) && !e.contieneDatoDeLaTarjeta(it.v) }
         fun forma(r: String) = texto(Regex(r)::matches)
         fun igual(v: String?) = texto { it == v }

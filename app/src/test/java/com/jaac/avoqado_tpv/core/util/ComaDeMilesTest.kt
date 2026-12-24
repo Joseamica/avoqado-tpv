@@ -10,9 +10,13 @@ import com.jaac.avoqado_tpv.features.checkout.presentation.textoDelValor
 import com.jaac.avoqado_tpv.features.ordering.domain.DescuentoDelCliente
 import com.jaac.avoqado_tpv.features.ordering.domain.DiscountType
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayTicketBuilder
+import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund
+import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordAngelPayRefundUseCase
 import com.jaac.avoqado_tpv.features.payments.domain.models.Payment
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentMethod
 import com.jaac.avoqado_tpv.features.payments.domain.models.PaymentStatus
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,6 +79,24 @@ class ComaDeMilesTest {
 
     @Test fun `el descuento de un cliente se lee con coma`() {
         assertEquals("$1,500.00", textoDelValor(DescuentoDelCliente("d1", "Fijo", DiscountType.FIXED, 1500.0, null)))
+    }
+
+    /** Auditoría r1, H5: textos sueltos del cobro que el PR #265 no traía. */
+    @Test fun `el candado del segundo reembolso dice el importe con coma`() {
+        val fila = mockk<QueuedRefund> { every { amount } returns BigDecimal("1250"); every { permanent } returns false }
+        val texto = RecordAngelPayRefundUseCase.mensajeDelCandado(fila)
+        assertTrue(texto, "un reembolso de $1,250.00 hecho" in texto)
+    }
+
+    @Test fun `la propina tecleada, la verificacion y la recuperacion del cobro pintan el importe con coma`() {
+        val raiz = File("src/main/java/com/jaac/avoqado_tpv")
+        val sinComa = listOf(
+            "core/presentation/components/TipInputBottomSheet.kt", "features/verification/presentation/VerificationScreen.kt",
+            "features/payment/presentation/BlumonRecoveryContent.kt",
+        ).flatMap { ruta ->
+            File(raiz, ruta).readLines().filter { l -> Regex("""\$\$(amount|displayAmount)"|\$\$\{BigDecimal""").containsMatchIn(l) }.map { "$ruta: ${it.trim()}" }
+        }
+        assertEquals(emptyList<String>(), sinComa)
     }
 
     /** Un importe nuevo con «$» y sin coma de miles en estas pantallas. El kiosco es legacy. */

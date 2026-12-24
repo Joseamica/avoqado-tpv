@@ -13,6 +13,7 @@ import com.pax.jemv.clcommon.RetCode
 import com.paxsz.module.emv.process.entity.IssuerRspData
 import com.paxsz.module.emv.process.enums.CvmResultEnum
 import com.paxsz.module.emv.process.enums.TransResultEnum
+import com.paxsz.module.emv.xmlparam.entity.contact.EmvAid
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,6 +40,27 @@ class ContactoTest {
     private fun assertSinCampos(rsp: IssuerRspData) {
         assertEquals(OnlineResult.ONLINE_FAILED.toByte(), rsp.onlineResult)
         assertEquals(0, rsp.respCode.size + rsp.authCode.size + rsp.authData.size + rsp.script.size)
+    }
+
+    /**
+     * Los tres valores de `emv_param.json` › México en el AAR de producción (Visa, Mastercard y Amex); el de pruebas trae E0B8C8 en los tres.
+     * El 0x40 del segundo byte es «NIP en línea»: con él, una Visa con el NIP bloqueado salía «No se cobró» sin decir por qué.
+     */
+    @Test fun `el contacto no ofrece NIP en linea ni saltarse el NIP aunque el AAR lo declare`() {
+        val aids = listOf(0xF8, 0xB8, 0xB0).mapTo(ArrayList()) {
+            EmvAid().apply {
+                terminalCapability = byteArrayOf(0xE0.toByte(), it.toByte(), 0xC8.toByte())
+                bypassPINEntry = 1
+                subsequentBypassPINEntry = 1
+            }
+        }
+        val listos = sinNipEnLinea(aids)
+        assertEquals(listOf("E0B8C8", "E0B8C8", "E0B0C8"), listos.map { a -> a.terminalCapability.joinToString("") { "%02X".format(it) } })
+        assertTrue(listos.all { it.bypassPINEntry == 0 && it.subsequentBypassPINEntry == 0 })
+    }
+
+    @Test fun `prepararContacto le pasa al kernel la lista sin NIP en linea`() {
+        assertTrue(".setEmvAidList(sinNipEnLinea(p.getEmvAidList(CountryConstants.MEX)))" in metodo("prepararContacto"))
     }
 
     @Test fun `p10c issuerRsp de una aprobada completa lleva 8A 89 y 91`() {

@@ -148,7 +148,7 @@ internal class CobroConElMotor(
     private val libreta: Libreta, // sólo buscar()
     private val lector: LectorPax, // sólo detener() al cortar
     private val alcanceDeLaApp: CoroutineScope,
-    private val agendarPasada: () -> Unit, // MotorDelProceso.pedirPasadaDeAprobados (revisión final A5); lo da PVM
+    private val agendarPasada: (AttemptId) -> Unit, // MotorDelProceso.pedirPasadaDeAprobados (revisión final A5); lo da PVM
     private val relojMonotonico: () -> Long = SystemClock::elapsedRealtime,
     private val io: CoroutineDispatcher = Dispatchers.IO, // sólo las pruebas lo cambian
     private val antesDeEnviar: suspend () -> Boolean = { true }, // hito 3: ¿la solicitud de la tablet sigue abierta? (`MotorDeCobro.cobrar`)
@@ -306,7 +306,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
     flujoTerminado: Boolean,
     tardias: Flow<Pair<AttemptId, EventoDeCobro>>,
     alcanceDeLaApp: CoroutineScope,
-    agendarPasada: () -> Unit,
+    agendarPasada: (AttemptId) -> Unit,
     relojMonotonico: () -> Long,
     trabajoVivo: () -> Boolean,
     cortar: (suspend () -> ResultadoDelCorte)?,
@@ -328,7 +328,7 @@ internal suspend fun salidaPorLaFilaDelMotor(
 
 private suspend fun porLaFila(
     libreta: Libreta, reloj: RelojDelCobro, flujoTerminado: Boolean, tardio: Deferred<EventoDeCobro.Aprobado>,
-    alcanceDeLaApp: CoroutineScope, agendarPasada: () -> Unit, relojMonotonico: () -> Long, trabajoVivo: () -> Boolean,
+    alcanceDeLaApp: CoroutineScope, agendarPasada: (AttemptId) -> Unit, relojMonotonico: () -> Long, trabajoVivo: () -> Boolean,
     cortar: (suspend () -> ResultadoDelCorte)?, limite: () -> LimiteDelFolio, io: CoroutineDispatcher,
 ): FinalDelMotor {
     val folio = reloj.folio
@@ -392,8 +392,8 @@ private fun porElTexto(fila: IntentoEntity?, vivo: Boolean, flujoTerminado: Bool
 }
 
 /** r1 #6: con «Cobrado», la pasada de registro; si lanza, el cobro sigue siendo «Cobrado» y queda su clase (nunca el mensaje). */
-private fun cobrado(datos: AprobadoDelMotor, agendarPasada: () -> Unit): FinalDelMotor {
-    runCatching { agendarPasada() }.onFailure {
+private fun cobrado(datos: AprobadoDelMotor, agendarPasada: (AttemptId) -> Unit): FinalDelMotor {
+    runCatching { agendarPasada(AttemptId(datos.referencia)) }.onFailure {
         Timber.w("🧾 [Motor] la pasada de registro no se agendó | folio=…%s | %s", datos.referencia.takeLast(4), it.javaClass.simpleName)
     }
     return FinalDelMotor.Cobrado(datos)

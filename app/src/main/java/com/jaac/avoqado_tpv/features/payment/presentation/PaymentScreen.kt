@@ -2143,7 +2143,7 @@ private fun PaymentSuccessContent(
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
-                            text = "Cobro aprobado",
+                            text = if (isRefund) "Reembolso aprobado" else "Cobro aprobado",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -2329,7 +2329,8 @@ private fun PaymentSuccessContent(
                         pendingSyncMessage != null -> {
                             Text(
                                 // na783d44 (Codex r1 #5): cierto en los tres casos (en cola, sesión cerrada o sin guardar).
-                                text = "El ticket estará disponible en cuanto Avoqado registre el pago",
+                                text = if (isRefund) "El ticket estará disponible en cuanto Avoqado registre el reembolso"
+                                else "El ticket estará disponible en cuanto Avoqado registre el pago",
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2603,8 +2604,11 @@ private fun PaymentSuccessContent(
             if (receiptActionsAwaitingSync) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (sesionCerrada) "Para enviarlo por Email o WhatsApp, entra con tu PIN"
-                    else "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago",
+                    text = when {
+                        sesionCerrada -> "Para enviarlo por Email o WhatsApp, entra con tu PIN"
+                        isRefund -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el reembolso"
+                        else -> "Email y WhatsApp estarán disponibles en cuanto Avoqado registre el pago"
+                    },
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

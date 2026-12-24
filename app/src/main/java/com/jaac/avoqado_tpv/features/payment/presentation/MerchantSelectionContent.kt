@@ -47,6 +47,7 @@ import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.EntryPointAccessors
+import com.jaac.avoqado_tpv.features.payment.domain.DE_CONTADO
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantEnvironment
 
@@ -580,7 +581,7 @@ fun MerchantSelectionContent(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PromotionOptionRow(
-                            label = "Pago directo",
+                            label = DE_CONTADO,
                             onClick = {
                                 showPromotionDialog = false
                                 if (aceptaToque()) onStartPaymentWithMsi(null)

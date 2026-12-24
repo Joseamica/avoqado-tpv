@@ -76,6 +76,10 @@ internal fun tarjetaAdentro(aviso: AvisoDelLector): Boolean = when (aviso) {
 internal fun sigueConElChip(antes: Boolean, aviso: AvisoDelLector): Boolean =
     tarjetaAdentro(aviso) || (antes && aviso !is AvisoDelLector.MeteOtraVez)
 
+/** La antena está apagada: ni el texto ([textoDeEspera]) ni el dibujo de la espera pueden pedir que acerquen la tarjeta. */
+internal fun soloSeInserta(isRefund: Boolean, aviso: AvisoDelLector, soloChip: Boolean): Boolean =
+    !isRefund && (soloChip || aviso is AvisoDelLector.MeteOtraVez)
+
 /**
  * El texto de la espera de la tarjeta. El reembolso del SDK conserva el suyo; el del motor sólo se lee sin contacto ([soloAntena]). Con
  * `MeteOtraVez` la antena está apagada hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría. Con [soloChip] (a

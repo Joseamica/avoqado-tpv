@@ -6,10 +6,13 @@ enum class NoDeMeses { LA_TARJETA, EL_PLAZO }
 /** Las mismas palabras en la espera, en «Cobrado» y en el ticket. */
 internal fun textoDeMeses(meses: Int): String = "$meses meses sin intereses"
 
+/** Las mismas palabras en la ventana que lo pregunta y en la espera. */
+internal const val DE_CONTADO = "Pago de contado"
+
 /** Lo que se lee junto al importe mientras se cobra; `null` = el comercio no ofrece meses y no hay nada que aclarar. */
 internal fun textoDelPlazo(meses: Int?, hayMeses: Boolean): String? = when {
     meses != null -> textoDeMeses(meses)
-    hayMeses -> "Pago de contado"
+    hayMeses -> DE_CONTADO
     else -> null
 }
 

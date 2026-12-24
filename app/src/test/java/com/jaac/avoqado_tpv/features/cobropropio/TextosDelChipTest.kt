@@ -84,6 +84,19 @@ class TextosDelChipTest {
         }
     }
 
+    /** Visto en la PAX el 24-dic: a meses el texto pedía insertarla y el dibujo grande era el de acercarla. Los dos dicen siempre lo mismo. */
+    @Test fun `el dibujo de acercar sale solo cuando el texto pide acercarla`() {
+        val avisos = listOf(
+            AvisoDelLector.Nada, AvisoDelLector.PideNip(folio, 1), AvisoDelLector.NoRetiresLaTarjeta(folio),
+            AvisoDelLector.RetiraLaTarjeta(folio), AvisoDelLector.RetiraLaAnterior(folio), AvisoDelLector.MeteOtraVez(folio),
+        )
+        val siNo = listOf(true, false)
+        for (aviso in avisos) for (soloAntena in siNo) for (isRefund in siNo) for (soloChip in siNo) {
+            val texto = textoDeEspera(soloAntena, isRefund, aviso, soloChip)
+            assertEquals("«$texto» con $aviso", "Acerca" !in texto, soloSeInserta(isRefund, aviso, soloChip))
+        }
+    }
+
     @Test fun `p11l la tarjeta esta adentro con PideNip y NoRetiresLaTarjeta y con ningun otro aviso`() {
         for (aviso in (1..3).map { AvisoDelLector.PideNip(folio, it) } + AvisoDelLector.NoRetiresLaTarjeta(folio)) {
             assertTrue("$aviso", tarjetaAdentro(aviso))

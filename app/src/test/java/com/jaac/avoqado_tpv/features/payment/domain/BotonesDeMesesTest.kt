@@ -50,6 +50,8 @@ class BotonesDeMesesTest {
         assertEquals(null, textoDelPlazo(null, hayMeses = false))
         assertEquals("Esta tarjeta no acepta meses sin intereses", textoDelNo(NoDeMeses.LA_TARJETA, 12))
         assertEquals("Los 12 meses sin intereses no están disponibles", textoDelNo(NoDeMeses.EL_PLAZO, 12))
+        val ventana = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/MerchantSelectionContent.kt").readText()
+        assertTrue("la ventana que lo pregunta usa las palabras de la espera", "label = DE_CONTADO," in ventana)
     }
 
     /** La pantalla es privada y aquí no hay Compose: su cableado se lee de la fuente, como `PantallaPasaReiniciarTest`. */

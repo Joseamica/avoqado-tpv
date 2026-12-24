@@ -30,6 +30,8 @@ class PantallaPasaReiniciarTest {
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
         assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso, soloChip)," in espera)
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
+        assertTrue(espera, "val soloInserta = soloSeInserta(isRefund, aviso, soloChip)" in espera)
+        assertTrue(espera, "if (soloInserta) rememberVectorPainter(Icons.Default.CreditCard) else painterResource(id = R.drawable.ic_contact_payment)," in espera)
     }
 
     /** Con el cliente tecleando su NIP, «Verifica tu conexión a internet» sería falso: con la tarjeta adentro ese aviso ni se pasa. */

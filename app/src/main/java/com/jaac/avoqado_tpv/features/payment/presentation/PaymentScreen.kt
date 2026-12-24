@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -75,6 +77,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.BotonReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.ofreceReiniciar
 import com.jaac.avoqado_tpv.features.cobropropio.reiniciarLaApp
 import com.jaac.avoqado_tpv.features.cobropropio.sigueConElChip
+import com.jaac.avoqado_tpv.features.cobropropio.soloSeInserta
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
@@ -1530,11 +1533,12 @@ private fun PaymentDetectingCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Contactless payment icon with optional refund badge
+            // Contactless payment icon with optional refund badge; una tarjeta si sólo se puede insertar
             Box(contentAlignment = Alignment.Center) {
+                val soloInserta = soloSeInserta(isRefund, aviso, soloChip)
                 Image(
-                    painter = painterResource(id = R.drawable.ic_contact_payment),
-                    contentDescription = if (isRefund) "Refund card" else "Contactless payment",
+                    painter = if (soloInserta) rememberVectorPainter(Icons.Default.CreditCard) else painterResource(id = R.drawable.ic_contact_payment),
+                    contentDescription = if (isRefund) "Refund card" else if (soloInserta) null else "Contactless payment",
                     modifier = Modifier.size(120.dp),
                     colorFilter = ColorFilter.tint(
                         if (isRefund) refundColor else MaterialTheme.colorScheme.onBackground

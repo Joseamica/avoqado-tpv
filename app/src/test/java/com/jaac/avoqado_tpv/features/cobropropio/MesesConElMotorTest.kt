@@ -108,7 +108,7 @@ class MesesConElMotorTest {
         }
     }
 
-    /** La cajera eligió meses, regresó y tocó «Pago directo»: la espera lo dice, para que nadie cobre de contado creyendo que va a meses. */
+    /** La cajera eligió meses, regresó y tocó «Pago de contado»: la espera lo dice, para que nadie cobre de contado creyendo que va a meses. */
     @Test fun `de contado la espera lo dice solo si el comercio ofrece meses`() {
         for ((ofrece, plazo) in listOf(true to "Pago de contado", false to null)) conArmado {
             if (ofrece) elComercioOfreceMeses()

@@ -52,7 +52,7 @@ fun FastPaymentEntryScreen(
 
     // Display amount as typed (no forced decimals while typing)
     val formattedAmount = remember(amount) {
-        "$$amount"
+        "$" + conComaDeMiles(amount)
     }
 
     // Check if amount is valid (> 0)
@@ -166,6 +166,12 @@ fun FastPaymentEntryScreen(
             }
         }
     }
+}
+
+/** Lo tecleado, con coma de miles y sin inventarle decimales: «1250.» se ve «1,250.» (hz:d5513640:D4). Sólo para la pantalla. */
+internal fun conComaDeMiles(tecleado: String): String {
+    val entero = tecleado.substringBefore('.')
+    return entero.reversed().chunked(3).joinToString(",").reversed() + tecleado.drop(entero.length)
 }
 
 /**

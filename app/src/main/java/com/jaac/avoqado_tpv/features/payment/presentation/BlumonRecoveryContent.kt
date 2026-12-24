@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import com.jaac.avoqado_tpv.features.payment.data.ledger.BlumonAttemptResolver
 import java.math.BigDecimal
 
@@ -89,7 +90,7 @@ internal fun BlumonRecoveryContent(
             else -> "Estamos confirmando el cobro"
         }, style = MaterialTheme.typography.headlineSmall)
         result.row?.let { row ->
-            Text("Importe: $${BigDecimal.valueOf(row.amountCents, 2).toPlainString()} · Propina: $${BigDecimal.valueOf(row.tipCents, 2).toPlainString()}")
+            Text("Importe: $${importeConDosDecimales(BigDecimal.valueOf(row.amountCents, 2).toPlainString())} · Propina: $${importeConDosDecimales(BigDecimal.valueOf(row.tipCents, 2).toPlainString())}")
         }
         // Lo que contestó Blumon es un dato, no un veredicto: sin código del banco no dice si hubo cargo.
         if (pending) blumonRespuestaGuardada(result.row?.lastError)?.let { respuesta ->

@@ -204,9 +204,13 @@ data class OrderDetailItem(
     val externalId: String? = null,
 )
 
-/** hz:9a3fa1e1:D4: las rondas, por el id con que salieron, que ya vienen en esta cuenta. El SERVIDOR guarda cada una entera. */
+/** hz:9a3fa1e1:D4: el id con que salió su ronda, si la mandó una terminal o una tablet. */
+internal val OrderDetailItem.ronda: String?
+    get() = externalId?.takeIf { it.startsWith("sync:") }?.split(':')?.getOrNull(1)
+
+/** Las rondas que ya vienen en esta cuenta. El SERVIDOR guarda cada una entera. */
 internal val OrderDetail.rondasQueTrae: Set<String>
-    get() = items.mapNotNullTo(mutableSetOf()) { it.externalId?.takeIf { llave -> llave.startsWith("sync:") }?.split(':')?.getOrNull(1) }
+    get() = items.mapNotNullTo(mutableSetOf()) { it.ronda }
 
 /** Como se lee en la cuenta y en el papel; lo que se vendió por peso lleva sus kilos («Queso · 0.35 kg»). */
 internal val OrderDetailItem.nombre: String

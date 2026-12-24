@@ -259,6 +259,26 @@ class TableOrderScreenStateTest {
         assertThat(roundLabel(rondas.last().sentAt, 1, java.time.ZoneId.of("America/Mexico_City"))).isEqualTo("Ronda 1 · 03:00")
     }
 
+    /** Auditoría r10 #2: tres rondas mandadas sin red suben en el mismo minuto y salían como una sola. La llave con que salió cada producto dice cuál es la suya. */
+    @Test
+    fun D4_las_rondas_que_suben_juntas_salen_aparte_y_una_ronda_nunca_sale_partida() {
+        fun producto(id: String, hora: String, llave: String?) = OrderDetailItem(id = id, createdAt = "2026-12-23T$hora", externalId = llave)
+        val rondas = OrderDetail(
+            id = "o",
+            items = listOf(
+                producto("torta", "20:40:01.100Z", "sync:r1:0"),
+                producto("combo", "20:40:01.120Z", "sync:r1:1:0"),
+                producto("café", "20:40:02.000Z", "sync:r2:0"),
+                producto("agua", "20:40:59.990Z", "sync:r3:0"),
+                producto("pan", "20:41:00.010Z", "sync:r3:1"),
+                producto("sin llave", "20:40:02.500Z", null),
+            ),
+        ).roundsSentToKitchen()
+
+        assertThat(rondas.map { ronda -> ronda.items.map { it.id } })
+            .containsExactly(listOf("agua", "pan"), listOf("sin llave"), listOf("café"), listOf("torta", "combo")).inOrder()
+    }
+
     // endregion
 
     // region — splitBySeatEnabled: paridad Android 2026-08-06 (Hallazgo #1) —

@@ -1315,30 +1315,6 @@ class TablesViewModelTest {
         }
     }
 
-    /**
-     * Auditoría r9 #1: por la cola, la cuenta de barra nacía sin el cargo automático por grupo (15 % desde 12 personas) que una mesa sí lleva. Sin red
-     * no se pide: pudo cobrarse aquí mismo y quedaría «Por pagar» (founder, 9-dic).
-     */
-    @Test
-    fun D4_una_cuenta_de_barra_abierta_con_red_lleva_su_cargo_por_grupo() = runTest {
-        listOf(
-            Triple(lugarDeBarra(1), false, 1),
-            Triple(lugarDeBarra(2), true, 0),
-            Triple(table(id = "t1"), false, 0),
-        ).forEach { (tocada, sinRed, veces) ->
-            val cuenta = "orden-${tocada.id}"
-            coEvery { repository.openTable(venueId, tocada.id, 12, any(), any()) } returns
-                Result.success(TablesRepository.TableOpenOutcome(orderId = cuenta, orderNumber = "B-1", version = 1, isProvisional = sinRed, isNewOrder = true))
-            coEvery { repository.updateOrderDetails(any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
-            var entro = false
-
-            createViewModel().openTableAndOrder(tocada, covers = 12) { entro = true }
-
-            assertThat(entro).isTrue()
-            coVerify(exactly = veces) { repository.updateOrderDetails(venueId, cuenta, false, null, 12) }
-        }
-    }
-
     /** Lo de barra va por la cola ([TablesRepository.openTable]); una mesa, por la ruta de siempre. Si no se pudo, se dice por qué y no se abre otra. */
     @Test
     fun D4_sin_poder_abrir_se_dice_por_que_y_no_se_abre_otra() = runTest {

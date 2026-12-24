@@ -129,12 +129,22 @@ internal fun Modifier.sinDobleToque(loQueSeVe: Any? = null): Modifier = composed
                 ultimoToqueMs = toque.uptimeMillis
                 ultimoToqueConTeclado = tapaAhora > 0
                 // Un botón hace lo suyo al SOLTAR. Si con el dedo abajo llegó la cuenta o terminó el cobro, ese final ya cae en otro botón.
-                val antes = cambios.intValue
+                val alBajar = mutableMapOf(toque.id to cambios.intValue)
                 do {
                     val sigue = awaitPointerEvent(PointerEventPass.Initial).changes
-                    // Con el pulgar que sostiene la terminal apoyado en la pantalla, los toques de la otra mano también cuentan.
-                    sigue.forEach { if (it.changedToDown()) anotaEnLaRacha(coordenadas.localToScreen(it.position), it.uptimeMillis, MISMO_LUGAR.toPx()) }
-                    if (cambios.intValue != antes) sigue.forEach { if (!it.pressed) it.consume() }
+                    sigue.forEach {
+                        if (it.changedToDown()) {
+                            alBajar[it.id] = cambios.intValue
+                            // Con el pulgar que sostiene la terminal ya apoyado, los toques son los de la otra mano. Antes de eso es un roce, y no cuenta.
+                            if (it.uptimeMillis - toque.uptimeMillis >= SIN_PAUSA_MS) {
+                                ultimoToque = coordenadas.localToScreen(it.position)
+                                ultimoToqueMs = it.uptimeMillis
+                                ultimoToqueConTeclado = tapaAhora > 0
+                                anotaEnLaRacha(ultimoToque, it.uptimeMillis, MISMO_LUGAR.toPx())
+                            }
+                        }
+                        if (!it.pressed && alBajar[it.id] != cambios.intValue) it.consume()
+                    }
                 } while (sigue.any { it.pressed })
                 return@awaitEachGesture
             }

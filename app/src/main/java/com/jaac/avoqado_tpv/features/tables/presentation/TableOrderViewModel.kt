@@ -1708,7 +1708,7 @@ internal fun textoDeCuentaAparte(monto: java.math.BigDecimal?): String {
     return "Tu ronda no se perdió: quedó en otra cuenta$importe."
 }
 
-/** Una ronda ya enviada: lo que se mandó en el mismo minuto. */
+/** Una ronda ya enviada. */
 data class KitchenRound(val sentAt: String?, val items: List<OrderDetailItem>)
 
 /**
@@ -1716,10 +1716,10 @@ data class KitchenRound(val sentAt: String?, val items: List<OrderDetailItem>)
  * filas de un mismo "Enviar" — ver KDoc de [OrderDetailItem.sentToKitchenAt]),
  * más reciente primero. Un `null` es lo recién guardado, que el SERVIDOR todavía no marca: va por la hora en que se pidió (PAX, 23-dic:
  * salía 1–3 s hasta abajo, como si fuera la más vieja). Sin pantalla de cocina no lo marca nunca, y tres rondas mandadas desde aquí salían
- * juntas y sin hora. Se juntan por minuto: los productos de una misma ronda se guardan con milisegundos de diferencia.
+ * juntas y sin hora. Van por la llave con que salieron: tres rondas mandadas sin red suben en el mismo minuto. Lo que no la trae, por minuto.
  */
 fun OrderDetail.roundsSentToKitchen(): List<KitchenRound> = items
-    .groupBy { it.horaDeSuRonda()?.take("2026-12-23T09:20".length) }
+    .groupBy { it.ronda ?: it.horaDeSuRonda()?.take("2026-12-23T09:20".length) }
     .map { (_, lines) -> KitchenRound(lines.mapNotNull { it.horaDeSuRonda() }.maxOrNull(), lines) }
     .sortedByDescending { it.sentAt.orEmpty() }
 

@@ -924,6 +924,53 @@ class MesasEnPantallaTest {
         }
     }
 
+    /** Auditoría r10 #3: el pulgar ya estaba apoyado en «Cargando cuenta…» y al llegar la cuenta «Efectivo» no respondía hasta levantarlo. */
+    @Test
+    fun D4_con_el_pulgar_apoyado_desde_antes_de_que_llegue_la_cuenta_Efectivo_responde() {
+        var cobros = 0
+        val vista = nodos { Cobro(debe90) }
+        val efectivo = vista.queSeTocan().single { it.dice("Efectivo") }.boundsInRoot.center
+        val laOrilla = vista.first().boundsInRoot.let { Offset(it.right - 4f, it.center.y) }
+        val pantalla = mutableStateOf(TableCheckoutState(isLoading = true))
+        nodos { Cobro(pantalla.value, onPayCash = { cobros++ }) }
+        yaTeniaRato()
+        conElPulgarApoyado(laOrilla) { toca ->
+            esperar()
+            pantalla.value = debe90
+            esperar()
+            toca(efectivo)
+            assertThat(cobros).isEqualTo(1)
+        }
+    }
+
+    /** Auditoría r10 #5: picando sin parar donde salió «Efectivo», un roce de la otra mano hacía que el siguiente toque contara como nuevo y cobraba. */
+    @Test
+    fun D4_un_roce_de_la_otra_mano_no_vuelve_nuevo_al_toque_impaciente() {
+        var cobros = 0
+        val listo = mutableStateOf(false)
+        val vista = nodos {
+            Box(Modifier.sinDobleToque().fillMaxSize()) {
+                Box(Modifier.size(200.dp).clickable {})
+                if (listo.value) Box(Modifier.size(200.dp).sinToquesDeAntes(true).clickable { cobros++ })
+            }
+        }
+        val dedo = vista.queSeTocan().first().boundsInRoot.center
+        val laOrilla = vista.first().boundsInRoot.let { Offset(it.right - 20f, it.bottom - 20f) }
+        yaTeniaRato()
+        tocarConElDedo(dedo)
+        esperarMs(150)
+        listo.value = true
+        repeat(4) {
+            esperarMs(150)
+            conElPulgarApoyado(dedo) { roza -> roza(laOrilla) }
+        }
+        assertThat(cobros).isEqualTo(0)
+
+        esperar()
+        tocarConElDedo(dedo)
+        assertThat(cobros).isEqualTo(1)
+    }
+
     /** Auditoría r7 #1: el medio segundo se empezaba a contar después de pintar, y el toque que caía en ese mismo cuadro todavía cobraba. */
     @Test
     fun D4_el_toque_que_cae_justo_cuando_llega_la_cuenta_tampoco_cobra() {

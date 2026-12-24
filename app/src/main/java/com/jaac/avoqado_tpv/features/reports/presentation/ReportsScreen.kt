@@ -821,7 +821,7 @@ private fun ReportsSuccessContent(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Ventas: ${shift.totalSales}",
+                        text = "Ventas: ${com.jaac.avoqado_tpv.core.util.CurrencyFormatter.format(shift.totalSales)}",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

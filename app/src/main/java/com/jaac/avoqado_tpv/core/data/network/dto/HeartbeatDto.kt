@@ -151,7 +151,11 @@ data class SystemInfoDto(
     // Version code (for downgrade detection in dashboard)
     // Added for INSTALL_VERSION command to detect downgrades
     @SerializedName("versionCode")
-    val versionCode: Int
+    val versionCode: Int,
+
+    /** Quién usa el lector de tarjetas en este proceso, `MOTOR` (el propio) o `SDK` (el de Blumon). Sólo la PAX lo manda. */
+    @SerializedName("lectorDeTarjetas")
+    val lectorDeTarjetas: String? = null
 )
 
 /**
@@ -254,7 +258,17 @@ data class HeartbeatResponseDto(
     // 🚨 Backend Enforcement: Force update that cannot be bypassed
     // When present, terminal MUST show ForceUpdateDialog until update is installed
     @SerializedName("forceUpdate")
-    val forceUpdate: ForceUpdateDto?
+    val forceUpdate: ForceUpdateDto?,
+
+    /** hz:77a30fe8:D2: si la sucursal de la terminal opera. `null` = un SERVIDOR anterior, o no se supo: no cambia nada. */
+    @SerializedName("venue")
+    val venue: VenueDelLatidoDto? = null
+)
+
+/** Los dos opcionales: Gson deja en `false` un `Boolean` que no viene, y eso apagaría los cobros de una terminal sana. */
+data class VenueDelLatidoDto(
+    @SerializedName("id") val id: String?,
+    @SerializedName("operational") val operational: Boolean?
 )
 
 /**

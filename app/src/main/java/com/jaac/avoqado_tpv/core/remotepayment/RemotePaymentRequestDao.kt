@@ -27,6 +27,26 @@ data class ObligacionPendiente(
     @ColumnInfo(name = "contradiccion") val contradiccion: Int = 0,
 )
 
+/**
+ * Hito 3 (POS → TPV): la venta del motor propio de la solicitud `:requestId`. Vive sólo en `intentos` y lleva su solicitud en el contexto
+ * congelado, igual que `payment_attempts`. Una cancelación del motor no es un intento de cobro.
+ */
+internal const val SQL_FOLIO_DE_LA_SOLICITUD =
+    """operacion = 'VENTA' AND instr(contextoJson, '"terminalPaymentRequestId":"' || :requestId || '"') > 0"""
+
+/** Lo mismo, para la fila `r` de `remote_payment_requests` de una consulta que la recorre (alias `i` para `intentos`). */
+internal const val SQL_FOLIO_DE_LA_FILA =
+    """i.venueId = r.venue_id AND i.operacion = 'VENTA' AND instr(i.contextoJson, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0"""
+
+/** El motor todavía la cobra, o ya hay dinero (del banco o acreditado por el SERVIDOR). Un `NO_SE` es una duda: se pregunta, no se supone. */
+private const val SQL_MOTOR_VIVO_O_COBRADO = "(estado IN ('ANOTADO','ENVIADO','APROBADO') OR servidorEvidencia IS 'APROBADO')"
+
+/** Una venta del motor de una solicitud: su final y la tarjeta que ve la tablet (`marca` = el nombre de `CardBrand`). */
+data class FolioDeLaSolicitud(val attemptId: String, val estado: String, val marca: String?, val ultimos4: String?)
+
+/** Impide decir «no se cobró» de su solicitud, y anotar otra venta de ella: lo de arriba, o una duda. */
+private const val SQL_MOTOR_BLOQUEA = "(estado = 'NO_SE' OR " + SQL_MOTOR_VIVO_O_COBRADO + ")"
+
 @Dao
 interface RemotePaymentRequestDao {
     /** Una sola consulta y una sola verdad: no hay doble conteo mientras una fila del buzón gana
@@ -74,6 +94,7 @@ interface RemotePaymentRequestDao {
                 AND p.state IN ('AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO',
                                 'REGISTRADO','CERRADA','DESCARTADA','ENTREGADA_A_COLA')
                 AND instr(p.payment_context_json, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0)
+            AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + """)
             ORDER BY r.created_at DESC LIMIT 50)
         UNION ALL
         SELECT * FROM (
@@ -135,6 +156,10 @@ interface RemotePaymentRequestDao {
                AND p.state IN ('AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO',
                                'REGISTRADO','CERRADA','ENTREGADA_A_COLA')
                AND instr(p.payment_context_json, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0)
+           -- Hito 3: del motor no se pregunta lo que sigue cobrando ni lo cobrado sin registrar (eso lo registra la terminal). Sí una duda
+           -- (NO_SE) y lo ya registrado: con el proceso muerto antes de cerrar su solicitud, sólo así se cierra.
+           AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + " AND " + SQL_MOTOR_VIVO_O_COBRADO + """
+               AND i.registro IS NOT 'REGISTRADO')
            -- 🔴 Codex r6 (P2-11): por `created_at` las 20 más VIEJAS salían siempre, así que 20 que nunca se
            -- resuelven —un 404 permanente, por ejemplo— dejaban a la 21 sin consultar nunca (reproducido en SQLite:
            -- pasadas sucesivas devuelven las mismas 20). Por `updated_at` hay ROTACIÓN: `estamparConsultaHuerfana`
@@ -175,7 +200,8 @@ interface RemotePaymentRequestDao {
              -- 🔴 D8: salvo uno DESCARTADA, con el que la libreta ya terminó: si trae dinero, su obligación sigue contando aparte en Caja.
              AND NOT EXISTS (SELECT 1 FROM payment_attempts p
                  WHERE instr(p.payment_context_json, '"terminalPaymentRequestId":"' || :requestId || '"') > 0
-                 AND p.state != 'DESCARTADA')""",
+                 AND p.state != 'DESCARTADA')
+             AND NOT EXISTS (SELECT 1 FROM intentos WHERE """ + SQL_FOLIO_DE_LA_SOLICITUD + " AND " + SQL_MOTOR_VIVO_O_COBRADO + ")",
     )
     suspend fun conciliarHuerfanaConElServidorConResultado(requestId: String, venueId: String, resultadoReproducible: String, now: Long): Int
 
@@ -215,7 +241,8 @@ interface RemotePaymentRequestDao {
                WHERE p.venue_id = :venueId
                AND p.state IN ('AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO',
                                'REGISTRADO','CERRADA','DESCARTADA','ENTREGADA_A_COLA')
-               AND instr(p.payment_context_json, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0)""",
+               AND instr(p.payment_context_json, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0)
+           AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + ")",
     )
     suspend fun observePendingObligationsCount(venueId: String): Int
 
@@ -297,16 +324,33 @@ interface RemotePaymentRequestDao {
     // 🔴 Codex r8 (P1-1): y CUALQUIER contradicción con el servidor ([PaymentAttemptEntity.SQL_CONTRADICCION]: un veto durable,
     // un veredicto con dinero sin promover). Una DESCARTADA cuyo veto llegó después del cierre dejaba al cancel y a
     // `resolverDesenlaceNegativo` fabricar «no se cobró» con la contradicción conocida (Codex lo reprodujo: 1 fila, 0 bloqueadores).
-    @Query("""SELECT COUNT(*) FROM payment_attempts
+    // Hito 3: y las ventas del motor que siguen cobrándose, ya cobraron (registradas o no) o quedaron en duda.
+    @Query("""SELECT (SELECT COUNT(*) FROM payment_attempts
         WHERE instr(payment_context_json, '"terminalPaymentRequestId":"' || :requestId || '"') > 0
         AND (legacy_shadow = 1 OR state NOT IN ('PREPARANDO', 'DESCARTADA') OR server_payment_id IS NOT NULL
              OR server_processor_evidence IS 'APPROVED'
-             OR """ + PaymentAttemptEntity.SQL_CONTRADICCION + """)""")
+             OR """ + PaymentAttemptEntity.SQL_CONTRADICCION + """))
+        + (SELECT COUNT(*) FROM intentos WHERE """ + SQL_FOLIO_DE_LA_SOLICITUD + " AND " + SQL_MOTOR_BLOQUEA + ")")
     suspend fun contarIntentosBloqueadores(requestId: String): Int
 
-    @Query("""SELECT COUNT(*) FROM payment_attempts
-        WHERE instr(payment_context_json, '"terminalPaymentRequestId":"' || :requestId || '"') > 0""")
+    @Query("""SELECT (SELECT COUNT(*) FROM payment_attempts
+        WHERE instr(payment_context_json, '"terminalPaymentRequestId":"' || :requestId || '"') > 0)
+        + (SELECT COUNT(*) FROM intentos WHERE """ + SQL_FOLIO_DE_LA_SOLICITUD + ")")
     suspend fun contarIntentosDeSolicitud(requestId: String): Int
+
+    /**
+     * Hito 3: la cerca de `PaymentAttemptDao.reserveTerminal` para la venta del motor, que no reserva en `payment_attempts`: la solicitud sigue
+     * reclamada y sin cancelar, sin final, sin cerrar y sin efectivo ni cripto, y ninguna otra venta suya la detiene. Síncrona: corre dentro de
+     * la transacción de `anotar`, así que entre este «sí» y la fila no cabe un cancel.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM remote_payment_requests WHERE request_id = :requestId AND status = 'PROCESSING' " +
+        "AND cancel_accepted_at IS NULL AND final_emitted_at IS NULL AND execution_closed_at IS NULL AND execution_started_at IS NULL) " +
+        "AND NOT EXISTS(SELECT 1 FROM intentos WHERE attemptId != :folio AND " + SQL_FOLIO_DE_LA_SOLICITUD + " AND " + SQL_MOTOR_BLOQUEA + ")")
+    fun admiteLaVentaDelMotor(requestId: String, folio: String): Boolean
+
+    /** Las ventas del motor de esa solicitud, de la más vieja a la más nueva. */
+    @Query("SELECT attemptId, estado, marca, ultimos4 FROM intentos WHERE " + SQL_FOLIO_DE_LA_SOLICITUD + " ORDER BY rowid")
+    suspend fun foliosDelMotor(requestId: String): List<FolioDeLaSolicitud>
 
     /** El intento todavía en PREPARANDO pasa a DESCARTADA: ya no puede entrar al kernel ni autorizar. */
     @Query("""UPDATE payment_attempts
@@ -320,6 +364,10 @@ interface RemotePaymentRequestDao {
         WHERE instr(payment_context_json, '"terminalPaymentRequestId":"' || :requestId || '"') > 0
         ORDER BY rowid DESC LIMIT 1""")
     suspend fun ultimoIntentoDeSolicitud(requestId: String): PaymentAttemptEntity?
+
+    /** Hito 3: cómo terminó la ÚLTIMA venta del motor de la solicitud; `null` = el motor no la cobró. */
+    @Query("SELECT estado FROM intentos WHERE " + SQL_FOLIO_DE_LA_SOLICITUD + " ORDER BY rowid DESC LIMIT 1")
+    suspend fun ultimoEstadoDelMotor(requestId: String): String?
 
     @Query("""UPDATE remote_payment_requests
         SET status = 'RESOLVED', final_result_json = :finalResultJson, cancel_accepted_at = :now,
@@ -377,7 +425,7 @@ interface RemotePaymentRequestDao {
      *    arrancado ⇒ NO se escribe nada (null): la solicitud se conserva como incierta y nunca viaja con
      *    la evidencia de un intento anterior;
      *  - el intento en PREPARANDO se descarta ('final_emitted') antes de afirmar nada;
-     *  - ÚLTIMO intento DESCARTADO por el host (`host_approved = 0`) ⇒ `failed + PROCESSOR_DECLINED`
+     *  - ÚLTIMO intento DESCARTADO por el host (`host_approved = 0`), o la última venta del motor `RECHAZADO` ⇒ `failed + PROCESSOR_DECLINED`
      *    (la ÚNICA combinación con esa evidencia que el servidor acepta como «no se cobró»; un
      *    `cancelled + PROCESSOR_DECLINED` lo degrada a UNKNOWN y deja terminal y tablet bloqueadas);
      *  - ningún intento, o el último descartado antes del procesador ⇒ `PRE_AUTHORIZATION` con el
@@ -396,8 +444,9 @@ interface RemotePaymentRequestDao {
         if (fila.executionStartedAt != null) return null
         if (contarIntentosBloqueadores(requestId) > 0) return null
         descartarPreparandoDeSolicitud(requestId, now, "final_emitted")
-        val ultimo = ultimoIntentoDeSolicitud(requestId)
-        val evidencia = if (ultimo?.hostApproved == false) EVIDENCIA_RECHAZO_DEL_PROCESADOR else EVIDENCIA_PRE_AUTORIZACION
+        val loRechazoElBanco = ultimoEstadoDelMotor(requestId)?.let { it == "RECHAZADO" }
+            ?: (ultimoIntentoDeSolicitud(requestId)?.hostApproved == false)
+        val evidencia = if (loRechazoElBanco) EVIDENCIA_RECHAZO_DEL_PROCESADOR else EVIDENCIA_PRE_AUTORIZACION
         val json = JSONObject(resultadoBase)
         if (evidencia == EVIDENCIA_RECHAZO_DEL_PROCESADOR) json.put("status", "failed")
         json.put("outcomeEvidence", evidencia)

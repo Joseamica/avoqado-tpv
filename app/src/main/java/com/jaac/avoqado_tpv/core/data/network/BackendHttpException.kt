@@ -24,3 +24,11 @@ class BackendHttpException(
     override val cause: Throwable? = null,
     val errorCode: String? = null,
 ) : Exception(message, cause)
+
+/**
+ * Espejo por nombre EXACTO del `code` del servidor (`NotFoundError(..., 'ORDER_NOT_FOUND')` en `payment.tpv.service.ts`, serializado por
+ * `src/app.ts`): el ÚNICO 404 en el que un cobro de una cuenta puede registrarse como venta suelta (la cuenta ya no existe en ninguna
+ * sucursal). Lo usan la cola (`PaymentSyncWorker`) y el registro del motor (`LedgerApprovalRecovery`). Un nombre mal escrito NO truena:
+ * la caída deja de ocurrir y el cobro queda en revisión, el lado seguro; por eso vive en una constante.
+ */
+internal const val CODIGO_ORDEN_INEXISTENTE = "ORDER_NOT_FOUND"

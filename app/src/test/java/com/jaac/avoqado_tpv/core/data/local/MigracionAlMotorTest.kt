@@ -18,9 +18,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * v48, v50 y v51 (motor propio; la v49 es la cita de cada venta, `MigracionV49RoomTest`): las tablas de la libreta del motor
+ * v48 y v50 a v52 (motor propio; la v49 es la cita de cada venta, `MigracionV49RoomTest`): las tablas de la libreta del motor
  * (`intentos`, `contadores`) viven en la base de la app. Sólo agrega: ninguna fila ni tabla de hoy cambia. Como las demás
- * migraciones del repo, se prueba en Robolectric abriendo una base creada con el esquema exportado (de `47.json` a `50.json`)
+ * migraciones del repo, se prueba en Robolectric abriendo una base creada con el esquema exportado (de `47.json` a `51.json`)
  * por `DatabaseModule`, que corre la cadena y valida el esquema de Room.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -30,7 +30,7 @@ class MigracionAlMotorTest {
 
     @After fun close() { context.deleteDatabase(AvoqadoDatabase.DATABASE_NAME) }
 
-    @Test fun `a la 47 sube a la 51 sin tocar payment_attempts y las tablas del motor nacen vacias`() {
+    @Test fun `a la 47 sube a la 52 sin tocar payment_attempts y las tablas del motor nacen vacias`() {
         val folio = AttemptId.nuevo().valor
         val antes = crearBase("47.json") { old ->
             old.execSQL(
@@ -45,13 +45,13 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(51) // la cadena sigue hasta la v51 (v49 la cita de cada venta, v50 y v51 motor propio)
+            assertThat(sql.version).isEqualTo(52) // la cadena sigue hasta la v52 (v49 la cita de cada venta, v50 a v52 motor propio)
             assertThat(sql.query(FILA, arrayOf(folio)).use(::columnas)).isEqualTo(antes)
             for (tabla in listOf("intentos", "contadores")) {
                 assertThat(sql.query("SELECT COUNT(*) FROM $tabla").use { it.moveToFirst(); it.getInt(0) }).isEqualTo(0)
             }
             val identidad = sql.query("SELECT identity_hash FROM room_master_table").use { it.moveToFirst(); it.getString(0) }
-            assertThat(identidad).isEqualTo(esquema("51.json").getString("identityHash"))
+            assertThat(identidad).isEqualTo(esquema("52.json").getString("identityHash"))
         } finally { db.close() }
     }
 
@@ -118,7 +118,7 @@ class MigracionAlMotorTest {
     }
 
     /** Una terminal que ya cobró con el motor en la 48: su fila sube intacta y las columnas nuevas nacen en NULL. */
-    @Test fun `f un intento de la 48 sube a la 51 intacto con las columnas nuevas en NULL`() {
+    @Test fun `f un intento de la 48 sube a la 52 intacto con las columnas nuevas en NULL`() {
         val folio = AttemptId.nuevo().valor
         val antes = crearBase("48.json") { old ->
             sembrarIntento(old, folio)
@@ -128,9 +128,9 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(51)
+            assertThat(sql.version).isEqualTo(52)
             assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas))
-                .isEqualTo(antes + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null))
+                .isEqualTo(antes + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null, "tipoDeTarjeta" to null))
             val fila = sql.query("SELECT COUNT(*) FROM intentos").use { it.moveToFirst(); it.getInt(0) }
             assertThat(fila).isEqualTo(1)
         } finally { db.close() }
@@ -171,7 +171,7 @@ class MigracionAlMotorTest {
     }
 
     /** Una terminal que ya estaba en la 49 (la cita de cada venta), con ventas por subir y cobros del motor: nada se pierde ni cambia. */
-    @Test fun `i la 49 con ventas en la cola e intentos sube a la 51 sin perder nada`() {
+    @Test fun `i la 49 con ventas en la cola e intentos sube a la 52 sin perder nada`() {
         val (ventas, intentos) = crearBase("49.json") { old ->
             sembrarVentas(old)
             repeat(2) { sembrarIntento(old, AttemptId.nuevo().valor) }
@@ -183,15 +183,15 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.readableDatabase
-            assertThat(sql.version).isEqualTo(51)
+            assertThat(sql.version).isEqualTo(52)
             assertThat(sql.query(COLA).use(::filas)).isEqualTo(ventas)
             assertThat(sql.query(INTENTOS).use(::filas))
-                .isEqualTo(intentos.map { it + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null) })
+                .isEqualTo(intentos.map { it + mapOf("entrada" to null, "cierreDelChip" to null, "meses" to null, "tipoDeTarjeta" to null) })
         } finally { db.close() }
     }
 
     /** Una terminal que ya cobró por chip en la 50: su venta sube intacta y de contado. Repetir la migración no borra un plazo. */
-    @Test fun `j la 50 con una venta por chip sube a la 51 con meses en NULL y repetirla no cambia nada`() {
+    @Test fun `j la 50 con una venta por chip sube a la 52 con meses en NULL y repetirla no cambia nada`() {
         val folio = AttemptId.nuevo().valor
         val antes = crearBase("50.json") { old ->
             sembrarIntento(old, folio)
@@ -202,8 +202,8 @@ class MigracionAlMotorTest {
         val db = DatabaseModule.provideDatabase(context)
         try {
             val sql = db.openHelper.writableDatabase
-            assertThat(sql.version).isEqualTo(51)
-            assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("meses" to null))
+            assertThat(sql.version).isEqualTo(52)
+            assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("meses" to null, "tipoDeTarjeta" to null))
 
             sql.execSQL("UPDATE intentos SET meses = 3")
             AvoqadoDatabase.MIGRATION_50_51.migrate(sql)
@@ -212,7 +212,7 @@ class MigracionAlMotorTest {
                 buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("name"))) }
             }
             assertThat(nombres.filter { it == "meses" }).containsExactly("meses")
-            assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("meses" to 3L))
+            assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("meses" to 3L, "tipoDeTarjeta" to null))
         } finally { db.close() }
     }
 
@@ -225,6 +225,43 @@ class MigracionAlMotorTest {
             assertWithMessage(tabla).that(nueva.getValue(tabla).toString()).isEqualTo(entidad.toString())
         }
         val agregada = ", `meses` INTEGER, PRIMARY KEY"
+        val ddl = nueva.getValue("intentos").getString("createSql")
+        assertThat(ddl).contains(agregada)
+        assertThat(ddl.replace(agregada, ", PRIMARY KEY")).isEqualTo(vieja.getValue("intentos").getString("createSql"))
+        assertThat(indices(nueva.getValue("intentos"))).isEqualTo(indices(vieja.getValue("intentos")))
+    }
+
+    /** Hito 3: una terminal que cobró a meses en la 51 sube sin saber si fue débito. Repetir la migración no borra lo que ya se escribió. */
+    @Test fun `l la 51 con una venta a meses sube a la 52 sin tipo de tarjeta y repetirla no cambia nada`() {
+        val folio = AttemptId.nuevo().valor
+        val antes = crearBase("51.json") { old ->
+            sembrarIntento(old, folio)
+            old.execSQL("UPDATE intentos SET entrada = 'CHIP', cierreDelChip = 'COMPLETA|OK:TC', meses = 3")
+            old.rawQuery(INTENTO, arrayOf(folio)).use(::columnas)
+        }
+
+        val db = DatabaseModule.provideDatabase(context)
+        try {
+            val sql = db.openHelper.writableDatabase
+            assertThat(sql.version).isEqualTo(52)
+            assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("tipoDeTarjeta" to null))
+
+            sql.execSQL("UPDATE intentos SET tipoDeTarjeta = 'DEBITO'")
+            AvoqadoDatabase.MIGRATION_51_52.migrate(sql)
+            AvoqadoDatabase.MIGRATION_51_52.migrate(sql)
+            assertThat(sql.query(INTENTO, arrayOf(folio)).use(::columnas)).isEqualTo(antes + mapOf("tipoDeTarjeta" to "DEBITO"))
+        } finally { db.close() }
+    }
+
+    /** Ninguna tabla se agrega, se quita ni cambia (columnas, llaves, índices); `intentos` sólo gana `tipoDeTarjeta`, al final. */
+    @Test fun `m la 52 solo agrega tipoDeTarjeta a intentos`() {
+        val nueva = porTabla("52.json")
+        val vieja = porTabla("51.json")
+        assertThat(nueva.keys).isEqualTo(vieja.keys)
+        for ((tabla, entidad) in vieja - "intentos") {
+            assertWithMessage(tabla).that(nueva.getValue(tabla).toString()).isEqualTo(entidad.toString())
+        }
+        val agregada = ", `tipoDeTarjeta` TEXT, PRIMARY KEY"
         val ddl = nueva.getValue("intentos").getString("createSql")
         assertThat(ddl).contains(agregada)
         assertThat(ddl.replace(agregada, ", PRIMARY KEY")).isEqualTo(vieja.getValue("intentos").getString("createSql"))

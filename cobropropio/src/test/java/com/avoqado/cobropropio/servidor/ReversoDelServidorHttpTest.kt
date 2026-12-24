@@ -215,6 +215,17 @@ class ReversoDelServidorHttpTest {
         assertEquals("SIN_RESPUESTA", j["codigo"].asString)
     }
 
+    /** Hito 3 (D-8). Lo lee `guardarResultadoDelReverso` del SERVIDOR; las de arriba y abajo fijan que un reverso de venta no cambia. */
+    @Test fun `una devolucion en duda dice que lo es y de que venta`() {
+        contesta(200, """{"success":true,"attemptId":"${id.valor}","estado":"reverse_unconfirmed","eventLogId":"cevt1"}""")
+        val venta = AttemptId.nuevo().valor
+        val duda = fila(ResultadoParaReportar.PUDO_ENTRAR).copy(operacion = Operacion.CANCELACION, operacionOriginal = venta)
+        assertEquals(AcuseDelResultado.Guardado(EstadoDelReversoEnServidor.REVERSE_UNCONFIRMED, "cevt1", null), resultado(ResultadoDelReverso.deLaFila(duda)!!))
+        val j = JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+        assertEquals(setOf("codigo", "reversadoEn", "operacion", "folioOriginal"), j.keySet())
+        assertEquals(listOf("SIN_RESPUESTA", "CANCELACION", venta), listOf("codigo", "operacion", "folioOriginal").map { j[it].asString })
+    }
+
     @Test fun `rechazado manda su codigo`() {
         contesta(200, """{"success":true,"attemptId":"${id.valor}","estado":"reverse_failed","eventLogId":"cevt1"}""")
         resultado(ResultadoDelReverso.deLaFila(fila(ResultadoParaReportar.RECHAZADO, codigo = "TX_008"))!!)

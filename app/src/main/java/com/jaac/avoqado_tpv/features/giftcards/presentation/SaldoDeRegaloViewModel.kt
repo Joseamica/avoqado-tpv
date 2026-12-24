@@ -52,6 +52,8 @@ data class SaldoUi(
     val faltaPorCobrar: Long? = null,
     /** Full-testing H4: el folio venció o ya lo pagó otra caja; desde aquí ya no se cobra. */
     val folioCerrado: Boolean = false,
+    /** hz:77a30fe8:D2: por qué no se cobra, si la sucursal está suspendida; `null` = opera. */
+    val sucursalSuspendida: String? = null,
 ) {
     /** Lo que se cobra con saldo: lo menor entre el saldo y lo que falta. */
     val montoCents: Long get() = consulta?.takeIf { it.usable }?.let { minOf(it.saldoCents, faltaCents) }?.coerceAtLeast(0) ?: 0
@@ -59,7 +61,7 @@ data class SaldoUi(
     val esperando: Boolean get() = cobrando || comprobando
     val ocupado: Boolean get() = esperando || consultando
     val puedeCobrar: Boolean get() =
-        montoCents > 0 && !ocupado && !enDuda && !folioCerrado && pagado == null && faltaPorCobrar == null
+        montoCents > 0 && !ocupado && !enDuda && !folioCerrado && pagado == null && faltaPorCobrar == null && sucursalSuspendida == null
 }
 
 /**
@@ -212,6 +214,9 @@ class SaldoDeRegaloViewModel @Inject constructor(
             if (d == null) _ui.update { it.copy(enDuda = false) } else atender(d)
         }
     }
+
+    /** hz:77a30fe8:D2: apaga «Cobrar». Un cobro que ya salió termina y uno en duda se sigue comprobando. */
+    fun ponerSucursalSuspendida(motivo: String?) = _ui.update { it.copy(sucursalSuspendida = motivo) }
 
     fun faltaAtendida() = _ui.update { it.copy(faltaPorCobrar = null) }
 

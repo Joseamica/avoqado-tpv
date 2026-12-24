@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
@@ -44,7 +45,12 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -72,6 +78,8 @@ internal class NegocioDePrueba {
     val codigos = java.util.concurrent.ConcurrentLinkedQueue<Int>()
     val renglones = mutableListOf<String>()
     val salioElPapel = CountDownLatch(1)
+    private lateinit var vm: ReportsViewModel
+    private lateinit var alNacer: Set<Job>
     val repo = mockk<ReportsRepository>()
     val eventos = MutableSharedFlow<SocketEvent>(extraBufferCapacity = 1)
 
@@ -123,7 +131,9 @@ internal class NegocioDePrueba {
 
         val sockets = mockk<SocketManager>(relaxed = true)
         every { sockets.events } returns eventos
-        return ReportsViewModel(repo, storage, sockets, impresora)
+        vm = ReportsViewModel(repo, storage, sockets, impresora)
+        alNacer = vm.trabajos().toSet() // Los que oyen avisos no terminan nunca.
+        return vm
     }
 
     /** Contra qué se compara; `null` = el período anterior no contestó. */
@@ -132,8 +142,12 @@ internal class NegocioDePrueba {
             (anterior?.let { Result.Success(ComparisonMetrics.from(deTodos, it)) } ?: Result.Error(ApiException.Unknown(Exception("503"))))
     }
 
+    private fun ReportsViewModel.trabajos() = viewModelScope.coroutineContext.job.children
+
+    /** Espera también a que la impresión termine: si su hilo regresa a Main mientras la regla lo cambia, la prueba truena al azar (hz:ae12f620:D1). */
     fun papel(): String {
         assertTrue("no salió el papel", salioElPapel.await(10, TimeUnit.SECONDS))
+        runBlocking { withTimeout(10_000) { vm.trabajos().filter { it !in alNacer }.toList().joinAll() } }
         return renglones.joinToString("").replace(Regex(" +"), " ")
     }
 }
@@ -337,7 +351,7 @@ class ReportsPantallaConFiltroTest {
     /** Los % de la comparación llevan signo; el reparto de «Formas de pago» no. */
     private fun cambios(textos: List<String>) = textos.filter { it.matches(Regex("[+-].*%")) }
 
-    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: 1200.00", "$1,200.00", "+140.00%", "+20.00%")
+    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: $1,200.00", "$1,200.00", "+140.00%", "+20.00%")
 
     @Test
     fun con_un_mesero_se_esconde_lo_que_es_de_todos() {

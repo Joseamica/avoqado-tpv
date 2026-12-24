@@ -11,6 +11,8 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.Ocupacion
+import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.cobropropio.motor.crearMotorDeCobro
 import com.avoqado.cobropropio.motor.entregarReportesSinMotor
 import com.avoqado.motorlab.AvisoDelLector
@@ -20,17 +22,22 @@ import com.avoqado.motorlab.RedDelLaboratorio
 import com.avoqado.motorlab.RelojesDelLector
 import com.avoqado.motorlab.llaveDeHuellas
 import com.example.clean_lib_services.shared_tools.constants.ApiConstants
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,12 +46,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.ContinuationInterceptor
+
+/** Hito 3, entrega 4: qué hace falta para que el lector sea de quien dice el apagador ([MotorDelProceso.prepararElSiguienteArranque]). */
+enum class SiguienteArranque {
+    /** El lector de este proceso ya es de quien debe: no hay nada que reiniciar. */
+    YA_ESTA,
+
+    /** La marca del siguiente arranque quedó en disco y es de otro: falta reiniciar. */
+    REINICIAR,
+
+    /** Se pidió el motor y esta terminal no lo pudo armar: sigue el SDK. */
+    NO_SE_ARMO,
+
+    /** No se pudo leer la configuración o guardar la marca, o no contestó a tiempo: se vuelve a pedir. */
+    TODAVIA_NO,
+}
 
 /**
  * El motor propio del PROCESO (v4, Task 5). Una sola [Libreta] sobre la base de la app y un solo motor, que se arma la primera
@@ -107,14 +130,16 @@ class MotorDelProceso @Inject constructor(
     private val produccion = BuildConfig.BLUMON_ENV == "PROD"
     private val ambiente = if (produccion) Ambiente.PRODUCCION else Ambiente.SANDBOX
     private val origen by lazy { origenDelServidor(urlBase) }
-    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), alAnotar = ::sesionSigueAbierta) }
+    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), alAnotar = ::sesionSigueAbierta, alCancelar = { guardarLaDevolucion(db, it) }) }
 
     /**
      * Task 16 (DP3, C16): dentro de la transacción de `anotar` de cada venta. Una venta de Caja (`MANAGED`) sólo se anota con SU
      * sesión todavía `OPEN`: si la cerraron entre «Cobrar» y anotar, ninguna fila y el motor contesta `NoSalioAlBanco`. Las demás
-     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión.
+     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión. Hito 3: y sólo si ninguna otra venta del motor aparta su cuenta ([laCuentaSigueLibre]) y, si
+     * la mandó la tablet, su solicitud sigue abierta ([laSolicitudSigueViva]).
      */
-    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean = sesionDeCajaAbierta(db, fila)
+    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean =
+        sesionDeCajaAbierta(db, fila) && laCuentaSigueLibre(db, fila) && laSolicitudSigueViva(db, fila)
 
     /** Pone en fila armar el motor y `recuperarSinMotor` (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
@@ -125,13 +150,41 @@ class MotorDelProceso @Inject constructor(
     private val unaEntrega = Mutex()
     private val calentando = AtomicBoolean(false)
     private val registrando = AtomicBoolean(false)
-    private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
+    @Volatile private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
     private var fallo = false
 
     private val arrancada = AtomicBoolean(false)
 
-    /** De la vuelta: lo último que `commit()` confirmó en ESTE proceso. */
+    /** Bajo [candado]: lo último que `commit()` confirmó en ESTE proceso. */
     private var confirmado: DuenoDelLector? = null
+
+    /**
+     * Hito 3 (POS → TPV): el cobro de la tablet que está en el motor. La escribe la pantalla justo antes de `cobrar` y la quita al terminar, si
+     * sigue siendo la suya. En memoria a propósito: en un proceso nuevo nadie la está cobrando.
+     */
+    class SolicitudViva(val requestId: String, val folio: AttemptId, val cortar: suspend () -> ResultadoDelCorte)
+    @Volatile var solicitudViva: SolicitudViva? = null
+
+    /** ¿El motor cobra AHORA esa solicitud? Un hecho del proceso, como `PaymentAttemptLedger.hayLectorEnUsoDeLaSolicitud`. */
+    fun trabajaEnLaSolicitud(requestId: String): Boolean {
+        val viva = solicitudViva?.takeIf { it.requestId == requestId } ?: return false
+        return armado?.second?.trabajaEn(viva.folio) == true
+    }
+
+    /** ¿El motor está cobrando ahora? El papel que sale solo lo espera, como a una venta del SDK (`PaymentAttemptLedger.hayVentaConElLector`). */
+    fun hayVentaConElLector(): Boolean = armado?.second?.ocupacion?.value == Ocupacion.COBRANDO
+
+    /** ¿Tiene un folio con el banco, el que cobra o el anterior con su reverso? Lo esperan los comandos que cierran la app. */
+    fun estaOcupado(): Boolean = armado?.second?.ocupacion?.value.let { it == Ocupacion.COBRANDO || it == Ocupacion.TERMINANDO_ANTERIOR }
+
+    /**
+     * El corte de esa solicitud, si el motor la está cobrando; `null` = no. Corre en [alcance]: al vencer el tope sigue su camino, y mientras no se
+     * sepa se contesta `SIN_CONFIRMAR`.
+     */
+    suspend fun cortarLaSolicitud(requestId: String): ResultadoDelCorte? {
+        val viva = solicitudViva?.takeIf { it.requestId == requestId } ?: return null
+        return cortarConTope(alcance, despachador(), viva.cortar) ?: ResultadoDelCorte.SIN_CONFIRMAR
+    }
 
     /** La del proceso: la que recibe el motor y la que recupera sin él. */
     fun libreta(): Libreta = libretaDelProceso
@@ -142,19 +195,53 @@ class MotorDelProceso @Inject constructor(
      * proceso (sin identidad, sin disco firme o una fábrica que lanzó). Ronda 1 (I2): el motor nace RECUPERANDO; si lo arma quien
      * cobra, aquí mismo se lanza su primera recuperación, que lo suelta sin esperar a la vuelta.
      */
-    suspend fun motor(af: AfiliacionDelMotor): MotorDeCobro? = motor(af, recuperaAlArmar = true)
+    suspend fun motor(af: AfiliacionDelMotor): MotorDeCobro? =
+        withContext(despachador()) { candado.withLock { elMotor(af, recuperaAlArmar = true) } }
 
-    /** La vuelta arma sin recuperar aquí: su paso «recuperar» va justo después. */
-    private suspend fun motor(af: AfiliacionDelMotor, recuperaAlArmar: Boolean): MotorDeCobro? = withContext(despachador()) {
-        candado.withLock {
-            armado?.let { (conQue, m) -> return@withLock m.takeIf { conQue == af } }
-            if (fallo) return@withLock null
-            if (!seRegistraEnFast(af)) {
-                Timber.i("🧾 [Motor] no se arma: la afiliación no pasaría POST /fast")
-                return@withLock null
-            }
-            armar(af, recuperaAlArmar).also { if (it == null) fallo = true }
+    /** Bajo [candado]. */
+    private fun elMotor(af: AfiliacionDelMotor, recuperaAlArmar: Boolean): MotorDeCobro? {
+        armado?.let { (conQue, m) -> return m.takeIf { conQue == af } }
+        if (fallo) return null
+        if (!seRegistraEnFast(af)) {
+            Timber.i("🧾 [Motor] no se arma: la afiliación no pasaría POST /fast")
+            return null
         }
+        return armar(af, recuperaAlArmar).also { if (it == null) fallo = true }
+    }
+
+    /**
+     * Arma el motor si toca y anota quién usará el lector en el SIGUIENTE arranque (el dueño de este proceso no cambia). Todo bajo [candado],
+     * con la configuración de ese momento. Se arma con la bandera, y sin ella si el lector de este proceso ya es del motor: apagarlo no deja a
+     * la terminal sin cobrar hasta que reinicie (hito 3, entrega 4). `null` = todavía no se sabe (sin configuración) o la marca no se guardó.
+     */
+    private suspend fun armarYAnotar(recuperaAlArmar: Boolean): DuenoDelLector? = candado.withLock {
+        val cfg = config.getCachedConfig() ?: return@withLock null
+        // Primero SDK y MOTOR sólo al final: si armar tumba o cuelga este proceso, el siguiente cobra con el SDK.
+        if (armado == null) anotarElLector(DuenoDelLector.SDK)
+        val af = afiliacionDelMotor(cfg, conBandera = lectorDelProceso.dueno != DuenoDelLector.MOTOR)
+        val armo = af != null && elMotor(af, recuperaAlArmar) != null
+        val siguiente = if (armo && cfg.inHouseSdkEnabled == true) DuenoDelLector.MOTOR else DuenoDelLector.SDK
+        siguiente.takeIf { anotarElLector(it) }
+    }
+
+    /**
+     * Hito 3, entrega 4: lo que hace el comando de prender o apagar. Relee el `/config` y arma y anota como la vuelta. Con tope: un armado
+     * colgado no se corta, pero tampoco se espera.
+     */
+    suspend fun prepararElSiguienteArranque(tope: Long = TOPE_DEL_ARRANQUE_MS): SiguienteArranque {
+        val trabajo = alcance.async(despachador()) {
+            runCatching {
+                if (config.fetchConfig(deviceInfoManager.getSerialNumber()).isFailure) return@runCatching null
+                val siguiente = armarYAnotar(recuperaAlArmar = true)
+                when {
+                    siguiente == null -> null
+                    siguiente != lectorDelProceso.dueno -> SiguienteArranque.REINICIAR
+                    siguiente == DuenoDelLector.SDK && config.getCachedConfig()?.inHouseSdkEnabled == true -> SiguienteArranque.NO_SE_ARMO
+                    else -> SiguienteArranque.YA_ESTA
+                }
+            }.getOrNull()
+        }
+        return withTimeoutOrNull(tope) { trabajo.await() } ?: SiguienteArranque.TODAVIA_NO
     }
 
     /** Bajo [candado]. `null` = no se pudo: no se vuelve a intentar en este proceso. */
@@ -188,6 +275,8 @@ class MotorDelProceso @Inject constructor(
             // Arreglo r2 (B.1): al momento; si la pantalla también registra ese folio, las dos esperan el MISMO registro.
             m.resolucionesTardias.collect { (id, evento) ->
                 if (evento is EventoDeCobro.Aprobado) paso("aprobado tardío") { pedirPasadaDeAprobados(sucursalDe(id)) }
+                // Hito 3 (D-8): el banco devolvió cuando la pantalla ya había dicho su final: el renglón ya está escrito y lo sube la cola.
+                if (evento is EventoDeCobro.Cancelada) paso("reembolso tardío") { PaymentSyncScheduler.runNow(contexto) }
             }
         }
         // Fuera de [candado] (se despacha aparte); si falla, la siguiente vuelta recupera.
@@ -218,9 +307,7 @@ class MotorDelProceso @Inject constructor(
      */
     private suspend fun vuelta(): Boolean {
         val cfg = runCatching { config.getCachedConfig() }.getOrNull()
-        val af = runCatching { afiliacionDelMotor(cfg) }.getOrNull()
-        paso("la marca del lector") { if (cfg != null) anotarElLector(if (af != null) DuenoDelLector.MOTOR else DuenoDelLector.SDK) }
-        paso("armar") { if (af != null) motor(af, recuperaAlArmar = false) }
+        paso("armar y anotar el lector") { armarYAnotar(recuperaAlArmar = false) } // su paso «recuperar» va justo después
         paso("recuperar") {
             // Sin motor no hay intentos vivos: `recuperarSinMotor` cierra TODO lo abierto. Por eso nunca con el motor armado ni
             // mientras se arma, y la pregunta va dentro del candado. H3: la espera HTTP del reporte va FUERA del candado, así que
@@ -236,9 +323,11 @@ class MotorDelProceso @Inject constructor(
 
     /**
      * 9e #2: con el motor armado, pide su sesión antes de la primera venta (la guarda va dentro del motor). No se espera: la
-     * vuelta sigue; y nunca dos a la vez, aunque la anterior siga colgada con la red lenta.
+     * vuelta sigue; y nunca dos a la vez, aunque la anterior siga colgada con la red lenta. Con el lector del SDK no hay venta que
+     * adelantar, y pedir llaves del motor no debe estorbarle a las del SDK, que es el que cobra.
      */
     private suspend fun calentar() {
+        if (lectorDelProceso.dueno != DuenoDelLector.MOTOR) return
         val m = candado.withLock { armado?.second } ?: return
         if (!calentando.compareAndSet(false, true)) return
         alcance.launch(start = CoroutineStart.UNDISPATCHED) { // M-7: el `finally` corre aunque `alcance` ya esté cancelado
@@ -261,15 +350,17 @@ class MotorDelProceso @Inject constructor(
         }
     }
 
-    /** Paso 0 (dirección B): la marca del lector para el SIGUIENTE arranque; el dueño de este proceso no cambia. */
-    private fun anotarElLector(deseado: DuenoDelLector) {
-        if (deseado == confirmado) return
+    /** Bajo [candado]: la marca del lector para el SIGUIENTE arranque. ¿Quedó en disco? */
+    private fun anotarElLector(deseado: DuenoDelLector): Boolean {
+        if (deseado == confirmado) return true
         if (lectorDelProceso.anotarParaElSiguiente(deseado)) {
             confirmado = deseado
             Timber.i("🔐 [Lector] el siguiente arranque será del %s", deseado)
-        } else {
-            Timber.w("🔐 [Lector] la marca del siguiente arranque no se guardó (%s): se reintenta en la siguiente vuelta", deseado)
+            return true
         }
+        confirmado = null // un `false` ya cambió la memoria de las preferencias: la siguiente se escribe, sea cual sea
+        Timber.w("🔐 [Lector] la marca del siguiente arranque no se guardó (%s): se reintenta en la siguiente vuelta", deseado)
+        return false
     }
 
     /**
@@ -294,6 +385,14 @@ class MotorDelProceso @Inject constructor(
         }
     }
 
+    /** Hito 3 (D-8): ¿esa venta se puede devolver con el motor de esta terminal? */
+    internal suspend fun ventaParaDevolver(pedido: PaymentContext.RefundPayment): VentaParaDevolver =
+        withContext(Dispatchers.IO) { ventaParaDevolver(db.libretaDao(), pedido) }
+
+    /** Con el lector del SDK: por qué no se devuelve esa venta (el motor ya la devolvió o no sabe), o `null`. */
+    internal suspend fun devolucionQueEstorba(pedido: PaymentContext.RefundPayment): String? =
+        withContext(Dispatchers.IO) { devolucionDelMotorQueEstorba(db.libretaDao(), pedido) }
+
     /** La sucursal del folio en `intentos`; si no se puede leer, la del `/config`. Lee la base: fuera del hilo principal. */
     private fun sucursalDe(id: AttemptId): String? =
         runCatching { db.libretaDao().buscar(id.valor)?.venueId }.getOrNull() ?: runCatching { config.getCachedConfig()?.terminal?.venueId }.getOrNull()
@@ -316,6 +415,7 @@ internal fun discoFirme(db: RoomDatabase): Boolean = synchronousDelDisco(db) >= 
 private const val FULL = 2
 private const val ESPERA_SIN_CACHE = 5_000L
 private const val ESPERA_CON_CACHE = 60_000L
+private const val TOPE_DEL_ARRANQUE_MS = 15_000L
 
 /** Task 16 (DP3, C16): la regla de [MotorDelProceso.sesionSigueAbierta], sobre la base de la app (también la usa el banco de pruebas). */
 internal fun sesionDeCajaAbierta(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
@@ -323,3 +423,24 @@ internal fun sesionDeCajaAbierta(db: AvoqadoDatabase, fila: IntentoEntity): Bool
     val sesion = fila.localShiftSessionId ?: return false
     return db.localShiftSessionDao().sesionAbierta(fila.venueId, sesion) > 0
 }
+
+/**
+ * Hito 3 (D-2): ¿ninguna OTRA venta del motor aparta la cuenta de [fila]? Corre dentro de la transacción de `anotar`: la pantalla ya lo preguntó
+ * al tocar «Tarjeta», pero la venta pudo esperar a que el motor terminara la anterior, y la anterior pudo ser de esta misma cuenta.
+ */
+internal fun laCuentaSigueLibre(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
+    val orden = delContexto(fila, "orderId") ?: return true
+    return !db.paymentAttemptDao().otraVentaDelMotorCercaLaCuenta("\"orderId\":" + Gson().toJson(orden), fila.attemptId)
+}
+
+/**
+ * Hito 3 (POS → TPV): ¿la solicitud de la tablet que lleva [fila] sigue abierta? También dentro de la transacción de `anotar`: o la tablet la
+ * canceló antes, y esta venta no se anota, o la fila ya está y el cancel la encuentra. Sin solicitud, `true`.
+ */
+internal fun laSolicitudSigueViva(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
+    val solicitud = delContexto(fila, "terminalPaymentRequestId") ?: return true
+    return db.remotePaymentRequestDao().admiteLaVentaDelMotor(solicitud, fila.attemptId)
+}
+
+private fun delContexto(fila: IntentoEntity, campo: String): String? =
+    fila.contextoJson?.let { JsonParser.parseString(it).asJsonObject[campo] }?.takeIf { it.isJsonPrimitive }?.asString

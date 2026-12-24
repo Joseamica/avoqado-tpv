@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,7 +47,7 @@ fun CloseBlockedByPaymentsContent(
                 Card(colors = CardDefaults.cardColors(containerColor = if (subiendo) MaterialTheme.colorScheme.tertiaryContainer
                     else MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text("Importe $${pago.amount} · Propina $${pago.tip}", style = MaterialTheme.typography.titleMedium)
+                        Text("Importe ${CurrencyFormatter.format(pago.amount)} · Propina ${CurrencyFormatter.format(pago.tip)}", style = MaterialTheme.typography.titleMedium)
                         Text("Referencia ${pago.referenceNumber}", style = MaterialTheme.typography.bodySmall)
                         if (subiendo) {
                             Text("Subiendo… Sin conexión se conserva en la terminal.", style = MaterialTheme.typography.bodyMedium)

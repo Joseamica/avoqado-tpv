@@ -54,6 +54,12 @@ object ReportPaymentBlock {
     /** Papel térmico de la PAX A910S. Espejo de `PrinterManager.LINE_WIDTH`. */
     const val WIDTH = 32
 
+    /** «Nombre:      $1,234.50 (3)». Siempre 2+ espacios (la Nexgo parte columnas ahí) y nunca pasa de [WIDTH]: se recorta el nombre. */
+    fun renglonDePropina(nombre: String, importe: String, veces: Int): String {
+        val derecha = "$importe ($veces)"
+        return "$nombre:".take(WIDTH - 2 - derecha.length).padEnd(WIDTH - derecha.length) + derecha
+    }
+
     /**
      * Etiquetas espejo de `tenderLabel()` en avoqado-android
      * (`cashdrawer/presentation/EndOfDayScreen.kt`), que es lo que imprime el corte de

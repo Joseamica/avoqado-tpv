@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.reports.domain.models
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -71,7 +72,7 @@ data class PaymentMethodBreakdown(
         val label: String
     ) {
         fun formatAmount(): String {
-            return "$${amount.setScale(2, RoundingMode.HALF_UP)}"
+            return CurrencyFormatter.format(amount)
         }
 
         fun formatPercentage(): String {

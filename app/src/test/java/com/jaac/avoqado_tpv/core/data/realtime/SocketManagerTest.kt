@@ -90,10 +90,14 @@ class SocketManagerTest {
             remotePaymentInbox = mockRemotePaymentInbox,
             remotePaymentCoordinator = mockRemotePaymentCoordinator,
             paymentAttemptLedger = mockPaymentAttemptLedger,
-            evidenciaEnElFolio = com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio(mockPaymentAttemptLedger),
+            evidenciaEnElFolio = com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio(mockPaymentAttemptLedger, { libretaDelMotor }, { daoDelMotor }),
         )
         socketManager.connect("https://test.socket.io", "test-token")
     }
+
+    /** Hito 3: con ellas, el folio del aviso es del motor (vive en `intentos`); en `null`, lo de siempre. */
+    private var libretaDelMotor: com.avoqado.cobropropio.libreta.Libreta? = null
+    private var daoDelMotor: com.avoqado.cobropropio.libreta.LibretaDao? = null
 
     @After
     fun tearDown() {
@@ -294,6 +298,52 @@ class SocketManagerTest {
             .filterIsInstance<SocketEvent.TerminalPaymentConfirmed>().singleOrNull()
         assertThat(confirmado).isNotNull()
         assertThat(confirmado!!.registrado).isTrue()
+        recoleccion.cancel()
+    }
+
+    @Test
+    fun `S5 de un folio del motor guarda la evidencia y cierra la solicitud con su cobro, sin repetirselo al SERVIDOR`() = runTest(testDispatcher) {
+        val folio = "0123456789abcdef0123456789abcdef"
+        every { mockSecureStorage.getVenueId() } returns "venue-1"
+        daoDelMotor = mockk { every { buscar(folio) } returns mockk { every { venueId } returns "venue-1" } }
+        for (seGuardo in listOf(true, false)) {
+            val solicitud = "req-motor-$seGuardo"
+            libretaDelMotor = mockk {
+                every { guardarEvidenciaDelServidor(com.avoqado.cobropropio.dominio.AttemptId(folio), "pay-m") } answers {
+                    if (seGuardo) true else throw IllegalStateException("disco lleno")
+                }
+            }
+            val eventos = java.util.Collections.synchronizedList(mutableListOf<SocketEvent>())
+            val recoleccion = launch { socketManager.events.collect { eventos += it } }
+            capturedListeners["terminal:payment_confirmed"]?.call(
+                JSONObject().put("requestId", solicitud).put("attemptId", folio).put("paymentId", "pay-m").put("amountCents", 10000).put("tipCents", 0)
+                    .put("via", "webhook").put("receipt", JSONObject().put("receiptUrl", "https://r/1").put("receiptAccessKey", "k-1")),
+            )
+            esperarEn(eventos) { v -> v.any { it is SocketEvent.TerminalPaymentConfirmed } }
+            coVerify(exactly = if (seGuardo) 1 else 0) { mockRemotePaymentInbox.cerrarConCobro(solicitud, folio, "pay-m", "https://r/1", "k-1") }
+            recoleccion.cancel()
+        }
+        coVerify(exactly = 0) { mockPaymentAttemptLedger.aplicarVeredictoDelServidor(any()) }
+        verify(exactly = 0) { mockSocket.emit("terminal:payment_result", any<JSONObject>()) }
+    }
+
+    /** El cobro ya consta (el SERVIDOR avisó y el folio lo guardó): que no se pueda cerrar la solicitud no tumba la app; la cierra la siguiente pasada. */
+    @Test
+    fun `S5 de un folio del motor con la base caida al cerrar la solicitud no tumba la app y el aviso se emite igual`() = runTest(testDispatcher) {
+        val folio = "0123456789abcdef0123456789abcdef"
+        every { mockSecureStorage.getVenueId() } returns "venue-1"
+        daoDelMotor = mockk { every { buscar(folio) } returns mockk { every { venueId } returns "venue-1" } }
+        libretaDelMotor = mockk { every { guardarEvidenciaDelServidor(com.avoqado.cobropropio.dominio.AttemptId(folio), "pay-m") } returns true }
+        coEvery { mockRemotePaymentInbox.cerrarConCobro(any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
+        val eventos = java.util.Collections.synchronizedList(mutableListOf<SocketEvent>())
+        val recoleccion = launch { socketManager.events.collect { eventos += it } }
+
+        capturedListeners["terminal:payment_confirmed"]?.call(
+            JSONObject().put("requestId", "req-1").put("attemptId", folio).put("paymentId", "pay-m").put("amountCents", 10000).put("tipCents", 0),
+        )
+
+        val vistos = esperarEn(eventos) { v -> v.any { it is SocketEvent.TerminalPaymentConfirmed } }
+        assertThat(vistos.filterIsInstance<SocketEvent.TerminalPaymentConfirmed>().single().paymentId).isEqualTo("pay-m")
         recoleccion.cancel()
     }
 

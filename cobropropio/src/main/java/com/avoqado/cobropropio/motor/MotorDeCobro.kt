@@ -315,7 +315,7 @@ public class MotorDeCobro internal constructor(
      *   `StateFlow`, que con `Main.immediate` reanuda a quien escucha en la misma pila, y [resolucionesTardias]) sale DESPUÉS de
      *   soltarlo, por un drenador serial del propio Registro, en el MISMO orden en que se decidió (R1-7 se conserva).
      */
-    internal inner class Registro(val solicitud: Solicitud) {
+    internal inner class Registro(val solicitud: Solicitud, val antesDeEnviar: suspend () -> Boolean = { true }) {
         val id get() = solicitud.id
 
         /** El de la venta; el de una cancelación sale de la fila de su original al anotarla (0 mientras no se sabe). */
@@ -470,11 +470,14 @@ public class MotorDeCobro internal constructor(
      * §4, un solo dueño, bajo un candado corto: el folio que este proceso conoce se contesta de memoria (el dueño se adjunta; con
      * otro contrato, `CONTRATO_DISTINTO`); con otro dueño, una búsqueda por llave y su final, o `TerminalOcupada` sin anotar nada;
      * con el motor libre, [Toque.entregar]: si el vigía ya lo venció, `Cortado` (ninguna fila); si no, el folio toma el dueño.
+     *
+     * Hito 3: [antesDeEnviar] es la última palabra de la app con la tarjeta ya leída (la solicitud de la tablet pudo cerrarse mientras tanto).
+     * `false` ⇒ nada sale y la fila queda `NO_SALIO(INTERRUMPIDO)`. Puede tardar: el plazo de envío se revisa después, y un corte la suelta.
      */
-    public fun cobrar(s: SolicitudDeVenta, toque: Toque): Flow<EventoDeCobro> {
+    public fun cobrar(s: SolicitudDeVenta, toque: Toque, antesDeEnviar: suspend () -> Boolean = { true }): Flow<EventoDeCobro> {
         // M3 (Task 6): el toque es el de ESTE folio; uno de otro folio entraría sin su CAS (y otro folio lo vencería por él).
         require(toque.folio == s.id) { "el toque es de otro folio" }
-        return entrar(s, toque)
+        return entrar(s, toque, antesDeEnviar)
     }
 
     /**
@@ -485,10 +488,10 @@ public class MotorDeCobro internal constructor(
      * escucha que [cobrar]. §4: toma el dueño igual; con el motor ocupado contesta en el acto `TerminalOcupada` («No se canceló:
      * la terminal está ocupada») y no ejecuta nada.
      */
-    public fun cancelar(s: SolicitudDeCancelacion): Flow<EventoDeCobro> = entrar(s, null)
+    public fun cancelar(s: SolicitudDeCancelacion): Flow<EventoDeCobro> = entrar(s, null) { true }
 
-    private fun entrar(s: Solicitud, toque: Toque?): Flow<EventoDeCobro> = flow {
-        when (val entrada = admitir(s, toque)) {
+    private fun entrar(s: Solicitud, toque: Toque?, antesDeEnviar: suspend () -> Boolean): Flow<EventoDeCobro> = flow {
+        when (val entrada = admitir(s, toque, antesDeEnviar)) {
             is Adjuntar -> emitAll(adjuntar(entrada.r, s))
             is Contestar -> emit(entrada.e)
             is Arrancar -> emitAll(arrancar(entrada.r, entrada.dueno)) // sin ningún punto de suspensión desde el candado
@@ -500,7 +503,7 @@ public class MotorDeCobro internal constructor(
      * Si el dueño es este MISMO folio y todavía no da de alta su `Registro`, se espera su admisión y
      * se vuelve a mirar: manda lo que deje (su `Registro` o la fila), nunca la solicitud de quien llegó primero (R8-1).
      */
-    private suspend fun admitir(s: Solicitud, toque: Toque?): Entrada {
+    private suspend fun admitir(s: Solicitud, toque: Toque?, antesDeEnviar: suspend () -> Boolean): Entrada {
         while (true) {
             var entrando: Dueno.Folio? = null
             val mio = synchronized(candadoDelDueno) {
@@ -534,7 +537,7 @@ public class MotorDeCobro internal constructor(
             }
             var arranca = false
             try {
-                return admitirConElDueno(s, mio).also { arranca = it is Arrancar }
+                return admitirConElDueno(s, mio, antesDeEnviar).also { arranca = it is Arrancar }
             } finally {
                 if (!arranca) soltar(mio)
                 mio.admitido.complete(Unit)
@@ -563,7 +566,7 @@ public class MotorDeCobro internal constructor(
     }
 
     /** H con el dueño tomado: la fila de un folio que no está vivo se lee por llave y se decide bajo [candadoDelDueno]. */
-    private suspend fun admitirConElDueno(s: Solicitud, mio: Dueno.Folio): Entrada {
+    private suspend fun admitirConElDueno(s: Solicitud, mio: Dueno.Folio, antesDeEnviar: suspend () -> Boolean): Entrada {
         val conFondo = fondo.isActive // antes de leer: si `fondo` termina mientras lee, el `Registro` nace y lo cierra su veto
         val leida = buscarPorLlave(s)
         synchronized(candadoDelDueno) {
@@ -573,7 +576,7 @@ public class MotorDeCobro internal constructor(
             // R2-2: sin `fondo` nada arranca ni se registra: `PorConfirmar` en el acto.
             if (!conFondo) return Contestar(PorConfirmar(importeDe(s)))
             // H2: un corte que llegó antes que su `Registro` lo deja nacer cortado: no pide la sesión ni la tarjeta.
-            return Arrancar(Registro(s).also { if (mio.cortado) it.pedirCortar(); intentos[s.id] = it }, mio)
+            return Arrancar(Registro(s, antesDeEnviar).also { if (mio.cortado) it.pedirCortar(); intentos[s.id] = it }, mio)
         }
     }
 
@@ -804,6 +807,7 @@ public class MotorDeCobro internal constructor(
      */
     private suspend fun trabajoFinanciero(r: Registro, folioOriginal: Long?) {
         val salida = antesDeSalir(r, folioOriginal) ?: return
+        if (!r.antesDeEnviar()) { noSalio(r, MotivoNoSalio.INTERRUMPIDO); return }
         antesDelPuntoSinRetorno()
         if (r.solicitud is SolicitudDeVenta) withContext(NonCancellable) { sinRetorno(r, salida) } else sinRetorno(r, salida)
     }
@@ -912,7 +916,7 @@ public class MotorDeCobro internal constructor(
                 val pre = conBuzon(relojes.esperaRespuesta) { espera, alLeer -> blumon.validarCancelacion(sesion, folioOriginal, espera, alLeer) }
                 when (Clasificador.preflightDeCancelacion(pre, identidad.ambiente)) {
                     true -> if (r.cortado()) return noSalio(r, MotivoNoSalio.INTERRUMPIDO)
-                    false -> return noSalio(r, MotivoNoSalio.CANCELACION_NO_PERMITIDA)
+                    false -> return noSalio(r, MotivoNoSalio.CANCELACION_NO_PERMITIDA, codigo = Clasificador.codigoDelNo(pre))
                     // Ronda 2 · Q: no salió ⇒ INTERRUMPIDO (como la venta y la cancelación); sin respuesta o transporte dudoso ⇒ SIN_RED.
                     null -> return noSalio(r, if (pre == Respuesta.NoEnviada) MotivoNoSalio.INTERRUMPIDO else MotivoNoSalio.SIN_RED)
                 }
@@ -1006,11 +1010,12 @@ public class MotorDeCobro internal constructor(
      */
     private suspend fun noSalio(
         r: Registro, motivo: MotivoNoSalio, admision: MotivoNoAdmitida? = null, cierre: CierreDelLector = CierreDelLector.NO_SE_ABRIO,
+        codigo: String? = null,
     ): Salida? {
         val delLector = cierre.takeUnless { lector.sesionDeChip(r.id) }
         val f = sinCobro(r) {
             libreta.transicionar(r.id, EstadoDelIntento.ANOTADO) {
-                it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo, lectorCierre = it.lectorCierre ?: delLector)
+                it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo, lectorCierre = it.lectorCierre ?: delLector, codigo = codigo ?: it.codigo)
             } ?: libreta.buscar(r.id)
         }
         // Regla N: el «no salió» sólo con su fila; si la fila dice otra cosa, manda la fila.
@@ -1025,7 +1030,7 @@ public class MotorDeCobro internal constructor(
      * folio de Blumon de la venta que se cancela, o `null` con el terminal ya emitido.
      */
     private suspend fun anotarLaCancelacion(r: Registro, s: SolicitudDeCancelacion): Long? {
-        val anotada = enLibreta { libreta.anotarCancelacion(nuevaFila(s), identidad.ambito()) }
+        val anotada = enLibreta { libreta.anotarCancelacion(nuevaFila(s), identidad.ambito(), s.operacionEnAvoqado) }
         val (f, o) = enLibreta { libreta.buscar(s.id) to libreta.buscar(s.original) }
         // Ola final, 4ª parte · 1b (r25 A1): el importe sólo sale de la fila si es de ESTE contrato; la de otro (`FolioUsado`) no
         // se le enseña a quien preguntó: 0 = «todavía no se sabe».
@@ -1069,7 +1074,7 @@ public class MotorDeCobro internal constructor(
             meses = (s as? SolicitudDeVenta)?.meses,
         ).let { f ->
             // DP3: la Caja del folio, congelada en su fila (la hora de pared la pone la libreta al anotar).
-            val caja = (s as? SolicitudDeVenta)?.caja ?: return@let f
+            val caja = (if (s is SolicitudDeCancelacion) s.caja else (s as SolicitudDeVenta).caja) ?: return@let f
             f.copy(
                 shiftMembership = caja.shiftMembership, localShiftSessionId = caja.localShiftSessionId,
                 cashDrawerSessionId = caja.cashDrawerSessionId, serverShiftId = caja.serverShiftId, contextoJson = caja.contextoJson,
@@ -1209,7 +1214,9 @@ public class MotorDeCobro internal constructor(
             // Task 9 (§4, paso 10): lo leído ya está en `d`; si su guardado falla, sólo se repite el guardado ([guardarLeido]).
             when (val d = Clasificador.venta(respuesta, salida.esperado, catalogo)) {
                 is DesenlaceDeVenta.Aprobada -> {
-                    val quedo = guardarLeido(t0) { libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion) }
+                    val quedo = guardarLeido(t0) {
+                        libreta.guardarAprobacion(r.id, d.operationNumber, d.autorizacion, Clasificador.tipoDeTarjeta(respuesta))
+                    }
                     if (quedo.quedoEn(EstadoDelIntento.APROBADO)) contestarleAlChip(r) { RespuestaParaElChip.aprobada(respuesta, d.autorizacion) }
                     emitirFila(r)
                 }
@@ -1288,7 +1295,7 @@ public class MotorDeCobro internal constructor(
      * T9: la cancelación ya salió. Un solo reloj (`peorCasoCajera`) y nada se tira ([conBuzon]); a los `peorCasoCajera` termina
      * la transmisión en vivo, con `PorConfirmar` desde la memoria si el motor todavía no decidió un final ([soltarALaCajera],
      * que sin reverso no toca la fila); la pantalla la decide quien usa el motor. El desenlace va a la fila por CAS desde
-     * `ENVIADO`. Nunca se reversa: `NoSe` ⇒ `NO_SE` + `PorConfirmar`.
+     * `ENVIADO`. Nunca se reversa: `NoSe` ⇒ `NO_SE` + `PorConfirmar`, y la libreta deja su aviso al SERVIDOR (`conAvisoDeLaDuda`).
      */
     private suspend fun despuesDeCancelar(r: Registro, salida: Salida, t0: Long) {
         r.emitir(EventoDeCobro.Autorizando)
@@ -1400,7 +1407,7 @@ public class MotorDeCobro internal constructor(
         /** H: la fila manda. ENVIADO y NO_SE ⇒ PorConfirmar; ANOTADO ⇒ NO_SALIO(INTERRUMPIDO). */
         fun desdeLaFila(f: IntentoEntity): EventoDeCobro = when (f.estado) {
             EstadoDelIntento.APROBADO -> EventoDeCobro.Aprobado(
-                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor, f.entrada,
+                f.operationNumber, f.autorizacion, f.paymentId, f.marca, f.medio, f.bin, f.ultimos4, f.paisEmisor, f.entrada, f.tipoDeTarjeta,
             )
             EstadoDelIntento.RECHAZADO -> EventoDeCobro.Rechazado(f.codigo ?: Clasificador.DESCONOCIDO, f.leyenda ?: LEYENDA_GENERICA)
             EstadoDelIntento.NO_SALIO -> NoSalioAlBanco(f.motivoNoSalio ?: MotivoNoSalio.INTERRUMPIDO, null)

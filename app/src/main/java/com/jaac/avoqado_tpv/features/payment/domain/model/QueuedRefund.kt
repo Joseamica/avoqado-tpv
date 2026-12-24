@@ -132,3 +132,15 @@ fun QueuedRefund.toEntity(): PendingRefundEntity = PendingRefundEntity(
     localShiftSessionId = localShiftSessionId,
     cashDrawerSessionId = cashDrawerSessionId,
 )
+
+/**
+ * Los datos de tarjeta son de AUDITORÍA, no de dinero: el servidor los guarda como referencia.
+ * Un valor que este enum ya no reconozca cae a `UNKNOWN`/`OTHER` en vez de reventar — perder la
+ * marca de la tarjeta es una molestia; perder el reembolso por no poder leerla sería el defecto
+ * que esta cola viene a arreglar.
+ */
+fun QueuedRefund.toCardDetails() = CardDetails(
+    maskedPan = maskedPan.orEmpty(),
+    cardBrand = runCatching { CardBrand.valueOf(cardBrand.orEmpty()) }.getOrDefault(CardBrand.UNKNOWN),
+    entryMode = runCatching { CardEntryMode.valueOf(entryMode) }.getOrDefault(CardEntryMode.OTHER),
+)

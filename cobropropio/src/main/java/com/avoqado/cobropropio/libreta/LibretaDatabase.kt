@@ -13,7 +13,7 @@ import java.io.File
  * `cobropropio/schemas/`; todo cambio de forma llega con una migración explícita, nunca destructiva.
  * Journal `TRUNCATE` y `synchronous=FULL`: lo que regresa de una transacción ya está en el disco (r3 R3-05).
  */
-@Database(entities = [IntentoEntity::class, ContadorEntity::class], version = 4, exportSchema = true)
+@Database(entities = [IntentoEntity::class, ContadorEntity::class], version = 5, exportSchema = true)
 internal abstract class LibretaDatabase : RoomDatabase() {
 
     abstract fun dao(): LibretaDao
@@ -50,10 +50,17 @@ internal abstract class LibretaDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 → v5 (hito 3): si la tarjeta fue débito o crédito. Sólo agrega; las filas de antes, en NULL (no lo dicen). */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `intentos` ADD COLUMN `tipoDeTarjeta` TEXT")
+            }
+        }
+
         /** El archivo va donde diga el llamador; [Libreta.abrir] lo pone en `noBackupFilesDir`. Trae sus migraciones. */
         @JvmSynthetic fun constructor(context: Context, archivo: File): Builder<LibretaDatabase> =
             Room.databaseBuilder(context.applicationContext, LibretaDatabase::class.java, archivo.absolutePath)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .setJournalMode(JournalMode.TRUNCATE)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {

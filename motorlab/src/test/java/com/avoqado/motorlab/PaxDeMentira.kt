@@ -1,5 +1,6 @@
 package com.avoqado.motorlab
 
+import com.avoqado.cobropropio.dominio.Operacion
 import com.pax.jemv.clcommon.ACType
 import com.pax.jemv.clcommon.KernType
 import com.pax.jemv.clcommon.RetCode
@@ -33,8 +34,8 @@ internal class PaxDeMentira : Pax {
     /** Se abre con el primer `pararSondeo`: así un sondeo «activo» de mentira sabe que lo pararon. */
     val parado = CountDownLatch(1)
 
-    override fun preparar(importeCentavos: Long): Int {
-        llamadas += "preparar $importeCentavos"
+    override fun preparar(importeCentavos: Long, operacion: Operacion): Int {
+        llamadas += "preparar $importeCentavos" + if (operacion == Operacion.CANCELACION) " para devolver" else ""
         alPreparar()
         return codigoDePreparacion
     }

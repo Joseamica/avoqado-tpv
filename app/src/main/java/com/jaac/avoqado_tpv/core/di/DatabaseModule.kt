@@ -144,7 +144,8 @@ object DatabaseModule {
                 AvoqadoDatabase.MIGRATION_47_48,  // 🧾 motor propio: las tablas de su libreta (intentos, contadores), aditiva
                 AvoqadoDatabase.MIGRATION_48_49,  // ⏰ cada venta de la cola guarda cuándo vuelve a subir (aditiva, default 0)
                 AvoqadoDatabase.MIGRATION_49_50,  // 💳 motor propio: por dónde entró la tarjeta y cómo cerró el chip (aditiva)
-                AvoqadoDatabase.MIGRATION_50_51   // 💳 motor propio: el plazo a meses de la venta (aditiva)
+                AvoqadoDatabase.MIGRATION_50_51,   // 💳 motor propio: el plazo a meses de la venta (aditiva)
+                AvoqadoDatabase.MIGRATION_51_52   // 💳 motor propio: si la tarjeta fue débito o crédito (aditiva)
             )
 
             .addCallback(object : RoomDatabase.Callback() {

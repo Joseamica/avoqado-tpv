@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.presentation.components
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -253,7 +254,7 @@ private fun OnlineShiftBanner(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = "$${shift.totalSales}",
+                        text = CurrencyFormatter.format(shift.totalSales),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp

@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.blumon.TokenDeBlumon
 import com.avoqado.cobropropio.cripto.hexABytes
 import com.avoqado.cobropropio.dominio.Ambiente
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CajaDelFolio
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
@@ -40,6 +41,7 @@ import com.avoqado.cobropropio.fixtures.LecturasDePrueba.con
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba.toque
 import com.avoqado.cobropropio.libreta.DatosDelEnvio
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
+import com.avoqado.cobropropio.libreta.EstadoDelReversoEnServidor
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.LibretaDatabase
@@ -197,12 +199,12 @@ class MotorDeCobroCancelacionTest {
     }
 
     private class ServidorFalso : ReversoDelServidor {
-        /** Cada llamada al SERVIDOR: la cancelación nunca le habla. */
-        val llamadas = mutableListOf<AttemptId>()
+        /** Cada llamada al SERVIDOR: sólo una cancelación en duda le habla, y en la siguiente vuelta (`recuperar`). */
+        val llamadas = mutableListOf<Pair<AttemptId, ResultadoDelReverso>>()
 
         override suspend fun reportarResultado(venueId: String, id: AttemptId, r: ResultadoDelReverso): AcuseDelResultado {
-            llamadas += id
-            throw UnsupportedOperationException("la cancelación no reporta reversos")
+            llamadas += id to r
+            return AcuseDelResultado.Guardado(EstadoDelReversoEnServidor.REVERSE_UNCONFIRMED, "cevt1", null)
         }
     }
 
@@ -219,7 +221,13 @@ class MotorDeCobroCancelacionTest {
         val db = LibretaDatabase.constructor(context, archivo).allowMainThreadQueries().build().also { abiertas += it }
         /** Corren DENTRO de la transacción de esa operación de la libreta, antes del commit. */
         val ganchos = mutableMapOf<String, () -> Unit>()
-        val libreta = Libreta(db, ahora, { pared }, proceso) { op -> ganchos[op]?.invoke() }
+        /** Hito 3 (D-8): las canceladas que recibió la app, dentro de la misma transacción; [alCancelar] puede lanzar. */
+        val canceladas = mutableListOf<IntentoEntity>()
+        var alCancelar: () -> Unit = {}
+        val libreta = Libreta(
+            db, db.dao(), ahora, antesDelCommit = { op -> ganchos[op]?.invoke() }, procesoId = proceso, relojDePared = { pared },
+            alCancelar = { assertTrue("dentro de la transacción", db.inTransaction()); canceladas += it; alCancelar() },
+        )
         val lector = LectorFalso()
         val blumon = BlumonFalso(ahora)
         val servidor = ServidorFalso()
@@ -257,6 +265,9 @@ class MotorDeCobroCancelacionTest {
         fun fila(id: AttemptId): IntentoEntity = requireNotNull(libreta.buscar(id))
 
         fun esperarTodo() = prueba.advanceUntilIdle()
+
+        /** Lo que el SERVIDOR recibe de una devolución en duda: su folio, sin desenlace, y el de la venta. */
+        fun duda(c: SolicitudDeCancelacion) = c.id to ResultadoDelReverso(null, "SIN_RESPUESTA", null, pared.toString(), c.original.valor)
 
         fun tardiasDe(id: AttemptId) = tardias.filter { it.first == id }.map { it.second }
 
@@ -432,6 +443,23 @@ class MotorDeCobroCancelacionTest {
         }
     }
 
+    /** Hito 3: el banco aprobó sin que la terminal lo oyera; el SERVIDOR registró la venta y aquí mismo se devuelve, una vez. */
+    @Test fun `cancela la venta que registro el SERVIDOR con el numero de operacion de Avoqado`() = prueba {
+        val v = ventaEnviadaDirecta()
+        libreta.transicionar(v.id, EstadoDelIntento.ENVIADO) { it.copy(estado = EstadoDelIntento.NO_SE) }
+        assertTrue(libreta.guardarEvidenciaDelServidor(v.id, "pago-1"))
+        assertEquals(noSalio(MotivoNoSalio.SIN_VENTA_APROBADA), terminal(cancelacionDe(v)))
+        assertTrue(blumon.preflights.isEmpty())
+
+        val c = cancelacionDe(v).copy(operacionEnAvoqado = 4_321)
+        assertEquals(Cancelada(22222), terminal(c))
+        assertEquals(listOf(4_321L), blumon.preflights)
+        assertEquals(listOf(4_321L), blumon.cancelaciones.map { it.first })
+        assertEquals(EstadoDelIntento.CANCELADA, fila(c.id).estado)
+        assertEquals(noSalio(MotivoNoSalio.CANCELACION_YA_EXISTE), terminal(cancelacionDe(v).copy(operacionEnAvoqado = 4_321)))
+        assertEquals("una sola al banco", 1, blumon.cancelaciones.size)
+    }
+
     @Test fun `original que es cancelacion no se cancela`() = prueba {
         val v = ventaAprobada()
         val c1 = cancelacionDe(v)
@@ -569,7 +597,7 @@ class MotorDeCobroCancelacionTest {
         assertTrue(blumon.cancelaciones.isEmpty())
     }
 
-    /** r1 D: algo truena DESPUÉS de que la cancelación salió ⇒ `NO_SE`, `PorConfirmar`, y nunca reverso ni reporte. */
+    /** r1 D: algo truena DESPUÉS de que la cancelación salió ⇒ `NO_SE`, `PorConfirmar`, nunca reverso, y su aviso al SERVIDOR (hito 3, D-8). */
     @Test fun `una falla despues de salir deja la cancelacion en duda sin reverso`() = prueba {
         val v = ventaAprobada()
         var una = true
@@ -580,7 +608,7 @@ class MotorDeCobroCancelacionTest {
         val f = fila(c.id)
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
         assertEquals(com.avoqado.cobropropio.libreta.EstadoDelReverso.NINGUNO, f.reverso)
-        assertEquals(com.avoqado.cobropropio.libreta.EstadoDelReporte.NO_APLICA, f.reporte)
+        assertEquals(com.avoqado.cobropropio.libreta.EstadoDelReporte.PENDIENTE, f.reporte)
         assertTrue(!f.pudoEntrar)
         assertEquals(0, blumon.reversos)
         assertTrue(servidor.llamadas.isEmpty())
@@ -735,6 +763,7 @@ class MotorDeCobroCancelacionTest {
         try {
             otro.motor.recuperar()
             assertEquals(EstadoDelIntento.NO_SE, otro.fila(c.id).estado)
+            assertEquals("el SERVIDOR se entera", listOf(otro.duda(c)), otro.servidor.llamadas)
             otro.lector.cancelacion = { LecturasDePrueba.visaPlasticoCancelacion(it).otraVez(3) }
             val nueva = otro.cancelacionDe(v)
             assertEquals(noSalio(MotivoNoSalio.CANCELACION_YA_EXISTE), otro.terminal(nueva))
@@ -794,6 +823,85 @@ class MotorDeCobroCancelacionTest {
         assertEquals(0, blumon.reversos)
         assertTrue(servidor.llamadas.isEmpty())
         assertEquals(listOf<EventoDeCobro>(PorConfirmar(v.importeCentavos)), tardiasDe(c.id))
+    }
+
+    // ───────────── Hito 3 (D-8): la app anota la devolución en el mismo guardado ─────────────
+
+    @Test fun `la app recibe la cancelacion hecha, una vez y con la Caja de la devolucion`() = prueba {
+        val v = ventaAprobada()
+        assertTrue("la venta no es una devolución", canceladas.isEmpty())
+        val c = cancelacionDe(v).copy(caja = CajaDelFolio("MANAGED", "sesion-2", "cajon-2", "turno-2", "{\"de\":\"la devolución\"}"))
+        assertEquals(Cancelada(22222), terminal(c))
+        esperarTodo()
+        assertEquals("lo mismo que quedó escrito", listOf(fila(c.id)), canceladas)
+        with(canceladas.single()) {
+            assertEquals(
+                listOf(c.id.valor, v.id.valor, 22222L, "MANAGED", "sesion-2", "cajon-2", "turno-2", "{\"de\":\"la devolución\"}"),
+                listOf(attemptId, operacionOriginal, operationNumber, shiftMembership, localShiftSessionId, cashDrawerSessionId, serverShiftId, contextoJson),
+            )
+            assertEquals("la hora en que se pidió", pared.toEpochMilli(), creadoEnParedMs)
+        }
+        // Volver a pedir el mismo folio enseña su final sin anotarlo otra vez.
+        assertEquals(listOf<EventoDeCobro>(Cancelada(22222)), motor.cancelar(c).toList())
+        assertEquals(1, canceladas.size)
+    }
+
+    /** El banco ya devolvió el dinero y la app no pudo anotarlo: queda en duda (nadie la repite), nunca «hecha» sin su registro. */
+    @Test fun `si la app no puede anotarla no queda hecha y no se repite`() = prueba {
+        val v = ventaAprobada()
+        alCancelar = { throw IllegalStateException("la app no pudo") }
+        val c = cancelacionDe(v)
+        assertEquals(PorConfirmar(v.importeCentavos), terminal(c))
+        esperarTodo()
+        assertEquals(EstadoDelIntento.NO_SE, fila(c.id).estado)
+        alCancelar = {}
+        lector.cancelacion = { LecturasDePrueba.visaPlasticoCancelacion(it).otraVez(3) }
+        assertEquals(noSalio(MotivoNoSalio.CANCELACION_YA_EXISTE), terminal(cancelacionDe(v)))
+        assertEquals("una sola al banco", 1, blumon.cancelaciones.size)
+        assertEquals(0, blumon.reversos)
+    }
+
+    @Test fun `una cancelacion que no se hizo no le llega a la app`() = prueba {
+        val v = ventaAprobada()
+        blumon.preflight = { delay(500); http(200, PREFLIGHT_NO) }
+        val negada = cancelacionDe(v)
+        assertEquals(noSalio(MotivoNoSalio.CANCELACION_NO_PERMITIDA), terminal(negada))
+        assertEquals("con qué lo negó el banco", "TX_024", fila(negada.id).codigo)
+        blumon.preflight = { delay(500); http(200, PREFLIGHT_SI) }
+        blumon.cancelacion = { delay(1_000); http(200, error("TX_024")) }
+        assertEquals(EstadoDelIntento.RECHAZADO, cancelacionDe(v).let { terminal(it); fila(it.id).estado })
+        blumon.cancelacion = SILENCIO
+        lector.cancelacion = { LecturasDePrueba.visaPlasticoCancelacion(it).otraVez(3) }
+        assertEquals(PorConfirmar(v.importeCentavos), terminal(cancelacionDe(v)))
+        esperarTodo()
+        assertTrue(canceladas.isEmpty())
+    }
+
+    /** Hito 3 (D-8): sin este aviso, si Blumon tampoco avisa, nadie sabría que hay una devolución por revisar. */
+    @Test fun `una cancelacion en duda se reporta una vez`() = prueba {
+        val v = ventaAprobada()
+        blumon.cancelacion = SILENCIO
+        val c = cancelacionDe(v)
+        assertEquals(PorConfirmar(v.importeCentavos), terminal(c))
+        esperarTodo()
+        repeat(2) { motor.recuperar() }
+        assertEquals(listOf(duda(c)), servidor.llamadas)
+        assertEquals(EstadoDelIntento.NO_SE to com.avoqado.cobropropio.libreta.EstadoDelReporte.ENTREGADO, fila(c.id).let { it.estado to it.reporte })
+    }
+
+    @Test fun `una cancelacion con final no reporta nada`() = prueba {
+        val v = ventaAprobada()
+        blumon.preflight = { delay(500); http(200, PREFLIGHT_NO) }
+        assertEquals(noSalio(MotivoNoSalio.CANCELACION_NO_PERMITIDA), terminal(cancelacionDe(v)))
+        blumon.preflight = { delay(500); http(200, PREFLIGHT_SI) }
+        blumon.cancelacion = { delay(1_000); http(200, error("TX_024")) }
+        assertTrue(terminal(cancelacionDe(v)) is Rechazado)
+        blumon.cancelacion = { delay(1_000); http(200, CANCELADA) }
+        lector.cancelacion = { LecturasDePrueba.visaPlasticoCancelacion(it).otraVez(3) }
+        assertEquals(Cancelada(22222), terminal(cancelacionDe(v)))
+        esperarTodo()
+        motor.recuperar()
+        assertTrue(servidor.llamadas.isEmpty())
     }
 
     // ───────────── Las adiciones ─────────────

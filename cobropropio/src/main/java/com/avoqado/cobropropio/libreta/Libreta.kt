@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
+import com.avoqado.cobropropio.blumon.TIPO_DE_TARJETA
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
@@ -138,6 +139,8 @@ public class Libreta private constructor(
     private val compuerta: (Compuerta, String) -> Unit,
     /** DP3: corre DENTRO de la transacción de `anotar` de una VENTA, antes del INSERT; `false` = no se anota (ninguna fila). */
     private val alAnotar: (IntentoEntity) -> Boolean,
+    /** Hito 3 (D-8): corre DENTRO de la transacción que deja una cancelación en `CANCELADA`, después del UPDATE; si lanza, no queda hecha. */
+    private val alCancelar: (IntentoEntity) -> Unit,
 ) {
     /** La de hoy, sobre su propia base ([abrir] y las pruebas): mismo orden y mismos valores por defecto. */
     internal constructor(
@@ -149,7 +152,7 @@ public class Libreta private constructor(
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         antesDelCommit: (operacion: String) -> Unit = {},
     ) : this(
-        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = true, compuerta, SIEMPRE_ANOTA,
+        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = true, compuerta, SIEMPRE_ANOTA, NADA_AL_CANCELAR,
     )
 
     /** Sobre una base ajena (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
@@ -163,7 +166,8 @@ public class Libreta private constructor(
         relojDePared: () -> Instant = Instant::now,
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
-    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = false, compuerta, alAnotar)
+        alCancelar: (IntentoEntity) -> Unit = NADA_AL_CANCELAR,
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = false, compuerta, alAnotar, alCancelar)
 
     private val dueno = AtomicBoolean(false)
 
@@ -188,7 +192,9 @@ public class Libreta private constructor(
     }
 
     /**
-     * La original: `VENTA` + `APROBADO` + `operationNumber`, mismo ámbito y mismo venue; una sola cancelación viva a la vez.
+     * La original: `VENTA` + `APROBADO` + `operationNumber`, mismo ámbito y mismo venue; una sola cancelación viva a la vez. Hito 3: también la
+     * que la terminal dejó en `NO_SE` y el SERVIDOR ya registró con su pago; su `operationNumber` es [operacionEnAvoqado], y se le escribe a la
+     * original en ESTA transacción sólo si la cancelación se admite.
      * El importe, el origen y `vinculado` de la fila salen de la original (quien llama no los sabe).
      *
      * T9, regla N: el folio es de un solo uso. Si ya tiene fila, `FolioUsado` sin tocarla. Si no se admite, su fila queda
@@ -196,10 +202,13 @@ public class Libreta private constructor(
      * el importe de la original si la original existe y es del mismo venue y ámbito (aunque no sea una venta aprobada); si no,
      * queda en 0 (R14-5).
      */
-    internal fun anotarCancelacion(i: IntentoEntity, ambito: String): ResultadoDeAnotarCancelacion = escribir("anotarCancelacion") {
+    internal fun anotarCancelacion(
+        i: IntentoEntity, ambito: String, operacionEnAvoqado: Long? = null,
+    ): ResultadoDeAnotarCancelacion = escribir("anotarCancelacion") {
         require(i.operacion == Operacion.CANCELACION && i.operacionOriginal != null) { "no es una cancelación" }
         if (fila(i.attemptId) != null) return@escribir ResultadoDeAnotarCancelacion.FolioUsado
-        val o = fila(i.operacionOriginal)
+        val leida = fila(i.operacionOriginal)
+        val o = leida?.let { if (it.operationNumber == null && registradaPorElServidor(it)) it.copy(operationNumber = operacionEnAvoqado) else it }
         val r = when {
             o == null || !esVentaAprobada(o) -> ResultadoDeAnotarCancelacion.SinVentaAprobada
             o.ambito() != ambito || i.ambito() != ambito || o.venueId != i.venueId -> ResultadoDeAnotarCancelacion.OtroAmbito
@@ -210,7 +219,10 @@ public class Libreta private constructor(
         val mismaCasa = o != null && o.ambito() == ambito && i.ambito() == ambito && o.venueId == i.venueId
         val n = if (mismaCasa) i.copy(importeCentavos = o!!.importeCentavos, vinculado = o.vinculado, origen = o.origen) else i
         val motivo = when (r) {
-            ResultadoDeAnotarCancelacion.Anotada -> return@escribir r.also { check(anotarDentro(n)) }
+            ResultadoDeAnotarCancelacion.Anotada -> return@escribir r.also {
+                if (o != leida) guardar(leida!!, o!!)
+                check(anotarDentro(n))
+            }
             ResultadoDeAnotarCancelacion.SinVentaAprobada -> MotivoNoSalio.SIN_VENTA_APROBADA
             ResultadoDeAnotarCancelacion.OtroAmbito -> MotivoNoSalio.OTRO_AMBITO
             else -> MotivoNoSalio.CANCELACION_YA_EXISTE
@@ -339,7 +351,9 @@ public class Libreta private constructor(
      * Antes del compromiso (reverso `NINGUNO` o `PENDIENTE`), la aprobación cuenta (`Vigente`): cierra el pendiente y deja el
      * registro `/fast` `PENDIENTE` (Task 6). Después sólo se guarda como evidencia (`Tardia`).
      */
-    internal fun guardarAprobacion(id: AttemptId, operationNumber: Long, autorizacion: String?): Arbitraje = escribir("guardarAprobacion") {
+    internal fun guardarAprobacion(
+        id: AttemptId, operationNumber: Long, autorizacion: String?, tipoDeTarjeta: String? = null,
+    ): Arbitraje = escribir("guardarAprobacion") {
         val f = filaQueExiste(id)
         require(f.operacion == Operacion.VENTA) { "sólo una venta se aprueba" }
         when {
@@ -350,7 +364,7 @@ public class Libreta private constructor(
                     f.copy(
                         estado = EstadoDelIntento.APROBADO, operationNumber = operationNumber, autorizacion = autorizacion,
                         origenDeLaAprobacion = OrigenDeLaAprobacion.BANCO, reverso = EstadoDelReverso.NINGUNO,
-                        registro = EstadoDelRegistro.PENDIENTE,
+                        registro = EstadoDelRegistro.PENDIENTE, tipoDeTarjeta = tipoDeTarjeta,
                     ),
                 )
                 Arbitraje.Vigente
@@ -763,7 +777,7 @@ public class Libreta private constructor(
         val pared = if (i.shiftMembership != null) relojDePared().toEpochMilli() else null
         val n = i.copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t, creadoEnParedMs = pared)
         validar(n)
-        // Sólo la venta: la cancelación no trae Caja y `anotarCancelacion` exige su INSERT.
+        // Sólo la venta: la Caja de una devolución la revisa la app antes de pedirla, y `anotarCancelacion` exige su INSERT.
         if (n.operacion == Operacion.VENTA && !alAnotar(n)) return false
         return dao.insertar(n) != -1L
     }
@@ -781,7 +795,7 @@ public class Libreta private constructor(
      */
     private fun guardar(previa: IntentoEntity, f: IntentoEntity): IntentoEntity {
         require(f.attemptId == previa.attemptId) { "guardar no cambia el id" }
-        val n = f.copy(actualizadoEnMs = ahora())
+        val n = conAvisoDeLaDuda(previa, f).copy(actualizadoEnMs = ahora())
         validar(n)
         check(!previa.pudoEntrar || n.pudoEntrar) { "pudoEntrar sólo sube" }
         // Task 10 (m1): «No se cobró» sólo con el reverso salido. Aquí y no en `validar`: una fila de antes de la columna (DEFAULT 0)
@@ -796,11 +810,27 @@ public class Libreta private constructor(
         // Igualdad a secas: el plazo ya se sabe al anotar, así que tampoco pasa de vacío (de contado) a uno.
         check(previa.meses == n.meses) { "meses se fija al anotar" }
         check(dao.actualizar(n) == 1) { "la fila no existe" }
+        if (n.estado == EstadoDelIntento.CANCELADA && previa.estado != EstadoDelIntento.CANCELADA) alCancelar(n)
         return n
     }
 
-    private fun esVentaAprobada(o: IntentoEntity) =
-        o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.APROBADO && o.operationNumber != null
+    /**
+     * Hito 3 (D-8): una devolución que salió y no se sabe cómo terminó le avisa al SERVIDOR (`PUDO_ENTRAR` ⇒ `SIN_RESPUESTA`), que abre su caso si
+     * nadie la registra. Aquí y no en cada escritor: así la dejan la respuesta perdida, una falla y [comoHuerfana].
+     */
+    private fun conAvisoDeLaDuda(previa: IntentoEntity, f: IntentoEntity): IntentoEntity =
+        if (f.operacion != Operacion.CANCELACION || f.estado != EstadoDelIntento.NO_SE || previa.estado == EstadoDelIntento.NO_SE) f
+        else f.copy(
+            reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.PUDO_ENTRAR, horaObservadaIso = relojDePared().toString(),
+        )
+
+    /** La aprobó el banco (o, si la terminal no lo oyó, la registró el SERVIDOR) y se sabe su número de operación, que es lo que se cancela. */
+    private fun esVentaAprobada(o: IntentoEntity) = o.operationNumber != null &&
+        ((o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.APROBADO) || registradaPorElServidor(o))
+
+    /** Hito 3: la terminal no oyó al banco y el SERVIDOR registró la venta por el aviso de Blumon. Con un reverso confirmado ya no es `NO_SE`. */
+    private fun registradaPorElServidor(o: IntentoEntity) = o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.NO_SE &&
+        o.servidorEvidencia == EvidenciaDelServidor.APROBADO && o.servidorPagoId != null
 
     /** La última barrera de privacidad: sólo campos con su forma verificada. El mensaje nunca lleva el valor. */
     private fun validar(i: IntentoEntity) {
@@ -813,6 +843,7 @@ public class Libreta private constructor(
         forma(i.ultimos4, ULTIMOS_4, "ultimos4")
         forma(i.paisEmisor, PAIS, "paisEmisor")
         forma(i.autorizacion, AUTORIZACION, "autorizacion")
+        forma(i.tipoDeTarjeta, TIPO_DE_TARJETA, "tipoDeTarjeta")
         forma(i.evidenciaTardiaAutorizacion, AUTORIZACION, "evidenciaTardiaAutorizacion")
         forma(i.codigo, CODIGO, "codigo")
         forma(i.ultimoCodigoReverso, CODIGO, "ultimoCodigoReverso")
@@ -866,6 +897,7 @@ public class Libreta private constructor(
 
         /** DP3: la de [abrir] y la de omisión de [sobre]; una sola instancia, por la misma razón que [SIN_COMPUERTA]. */
         private val SIEMPRE_ANOTA: (IntentoEntity) -> Boolean = { true }
+        private val NADA_AL_CANCELAR: (IntentoEntity) -> Unit = {}
 
         /** Las libretas abiertas del proceso, por ruta canónica del archivo: una por archivo, con un solo dueño (r1 R1-4). */
         private val ABIERTAS = HashMap<String, Libreta>()
@@ -879,15 +911,17 @@ public class Libreta private constructor(
          * de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
          * registro por base, así que la guarda quien la construye (`MotorDelProceso`). Task 4: [compuerta] es sólo para pruebas
          * (ver [Compuerta]); producción no la pasa. DP3: [alAnotar] corre dentro de la transacción de `anotar` de cada venta, antes
-         * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`.
+         * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`. Hito 3 (D-8): [alCancelar] corre dentro
+         * de la que deja una cancelación en `CANCELADA`; si lanza, esa devolución se queda en duda y no se puede repetir.
          */
         public fun sobre(
             db: RoomDatabase,
             dao: LibretaDao,
             compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
             alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
+            alCancelar: (IntentoEntity) -> Unit = NADA_AL_CANCELAR,
         ): Libreta = Libreta(
-            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, cierraLaBase = false, compuerta, alAnotar,
+            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, cierraLaBase = false, compuerta, alAnotar, alCancelar,
         )
 
         /**

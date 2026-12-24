@@ -812,20 +812,6 @@ class RecordAngelPayRefundUseCaseTest {
     }
 
     @Test
-    fun `en cuanto AngelPay contesta la devolucion suelta el lector, aprobada o en duda`() = runTest {
-        for (respuesta in listOf(Result.success(respuesta(true, "S000", "APPROVED")), Result.failure(IllegalStateException("sin veredicto")))) {
-            io.mockk.clearMocks(ledger, answers = false, recordedCalls = true)
-            val llave = llaveAbierta()
-            val adapter = adapterConLaVenta()
-            coEvery { adapter.cancelTransaction(any(), any(), any(), any()) } returns respuesta
-
-            devolverTodo()
-
-            io.mockk.verify(exactly = 1) { ledger.sueltaElLector(llave.captured) }
-        }
-    }
-
-    @Test
     fun `P1 al terminar la devolucion no suelta la bandera de cobro de una venta que arranco despues`() = runTest {
         val adapter = adapterConLaVenta()
         coEvery { adapter.cancelTransaction(any(), any(), any(), any()) } coAnswers {

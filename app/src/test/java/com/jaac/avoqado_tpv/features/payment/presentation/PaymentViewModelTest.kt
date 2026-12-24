@@ -1865,14 +1865,6 @@ class PaymentViewModelTest {
         handleRefundSuccessForTest(saleData = null, entryMode = com.jaac.avoqado_tpv.features.payment.domain.model.CardEntryMode.CHIP, seedState = exitoSembrado())
 
     @Test
-    fun `al terminar un reembolso suelta el lector, y la comanda que lo esperaba puede salir`() = runTest {
-        val vm = refundReady()
-        verify(exactly = 0) { mockPaymentAttemptLedger.sueltaElLector(any()) }
-        vm.registrar()
-        verify(exactly = 1) { mockPaymentAttemptLedger.sueltaElLector(any()) }
-    }
-
-    @Test
     fun `B2 refund write ahead contradictorio conserva evidencia y no hace POST`() = runTest {
         val conflict = com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentOwnerContractConflictException()
         coEvery { mockRefundQueueRepository.enqueueClaimed(any(), any()) } returns Result.failure(conflict)

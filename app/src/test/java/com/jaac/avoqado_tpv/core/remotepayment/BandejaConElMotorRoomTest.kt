@@ -105,6 +105,7 @@ class BandejaConElMotorRoomTest {
         Caso(APROBADO, EstadoDelRegistro.REGISTRADO, bloquea = true, impideConciliar = true),
         Caso(NO_SE, bloquea = true),
         Caso(NO_SE, EstadoDelRegistro.PENDIENTE, EvidenciaDelServidor.APROBADO, bloquea = true, impideConciliar = true),
+        Caso(NO_SE, EstadoDelRegistro.REGISTRADO, EvidenciaDelServidor.APROBADO, bloquea = true, impideConciliar = true),
         Caso(RECHAZADO, bloquea = false, laCajaEsperaLaSolicitud = true),
         Caso(NO_SALIO, bloquea = false, laCajaEsperaLaSolicitud = true),
         Caso(NO_SE_COBRO, bloquea = false, laCajaEsperaLaSolicitud = true),
@@ -119,16 +120,20 @@ class BandejaConElMotorRoomTest {
             assertWithMessage("$caso: cuenta como intento de la solicitud").that(dao.contarIntentosDeSolicitud(req)).isEqualTo(1)
             assertWithMessage("$caso: impide decir «no se cobró»").that(dao.contarIntentosBloqueadores(req) > 0).isEqualTo(caso.bloquea)
             assertWithMessage("$caso: puede seguir vivo").that(db.paymentAttemptDao().intentosQuePuedenSeguirVivos(req, "p") > 0).isEqualTo(caso.vivo)
+            // Lo ya registrado también se pregunta: su solicitud sólo falta de cerrarse con su cobro. Un «no» del servidor nunca la cierra.
             assertWithMessage("$caso: se le pregunta al servidor").that(dao.candidatasHuerfanas(VENUE).any { it.requestId == req })
-                .isEqualTo(!caso.impideConciliar)
+                .isEqualTo(!caso.impideConciliar || caso.registro == EstadoDelRegistro.REGISTRADO)
             assertWithMessage("$caso: el servidor cierra la solicitud")
                 .that(dao.conciliarHuerfanaConElServidorConResultado(req, VENUE, """{"requestId":"$req","status":"failed"}""", 9L))
                 .isEqualTo(if (caso.impideConciliar) 0 else 1)
         }
     }
 
-    /** Igual que con el SDK: el aviso «Quedó un cobro sin confirmar» es de solicitudes sin NINGÚN intento. Un rechazo del banco no es una duda. */
-    @Test fun `una solicitud con folio del motor no sale en el aviso de pendientes`() = runTest {
+    /**
+     * Igual que con el SDK: el aviso «Quedó un cobro sin confirmar» y el botón «No se cobró» (el del aviso y el de Pagos › «Por revisar») son de
+     * solicitudes sin NINGÚN intento. Un rechazo del banco no es una duda, y de un aprobado sin registrar nadie puede afirmar que no se cobró.
+     */
+    @Test fun `una solicitud con folio del motor no sale en el aviso de pendientes ni se ofrece decir que no se cobro`() = runTest {
         llegaYSeReclama("req-sola")
         casos.forEachIndexed { n, caso ->
             llegaYSeReclama("req-$n")
@@ -137,6 +142,7 @@ class BandejaConElMotorRoomTest {
 
         assertThat(dao.observePendingObligationsCount(VENUE)).isEqualTo(1)
         assertThat(dao.observePendingObligations(VENUE).first()).hasSize(1)
+        assertThat(db.paymentAttemptDao().observarCobrosDeclarables(VENUE, "p", 50).first().map { it.requestId }).containsExactly("req-sola")
     }
 
     @Test fun `la caja espera el folio del motor o la solicitud, nunca los dos`() = runTest {
@@ -353,18 +359,32 @@ class BandejaConElMotorRoomTest {
         assertThat(JSONObject(dao.getById("req-1")!!.finalResultJson!!).getString("status")).isEqualTo("success")
     }
 
-    /** La terminal vuelve y pregunta por lo que dejó en duda. */
-    private suspend fun preguntarAlServidor(req: String, status: String, paymentId: String?, seGuarda: Boolean = true): BandejaServerRecovery.Resultado {
+    /** La terminal vuelve y pregunta por lo que dejó en duda. Como contesta el SERVIDOR: con un cobro registrado `resuelta` es `false`, porque consta dinero. */
+    private suspend fun preguntarAlServidor(
+        req: String, status: String, paymentId: String?, seGuarda: Boolean = true, enLaPasada: Boolean = false,
+    ): BandejaServerRecovery.Resultado {
         val api = mockk<TerminalAttemptApiService>()
         coEvery { api.getRequestStatus(VENUE, req) } returns retrofit2.Response.success(TerminalRequestStatusResponse(
-            success = true, requestId = req, resuelta = true,
+            success = true, requestId = req, resuelta = status != "COMPLETED",
             request = com.google.gson.JsonObject().apply { addProperty("status", status); addProperty("paymentId", paymentId) },
         ))
         val libreta = Libreta.sobre(db, db.libretaDao())
         return BandejaServerRecovery(dao, api).apply {
             this.bandeja = dagger.Lazy { this@BandejaConElMotorRoomTest.bandeja }
             evidenciaEnElFolio = dagger.Lazy { EvidenciaEnElFolio(mockk(relaxed = true), { libreta }, { if (seGuarda) db.libretaDao() else error("sin espacio") }) }
-        }.conciliar(VENUE, 9L, soloLaSolicitud = req)
+        }.conciliar(VENUE, 9L, soloLaSolicitud = req.takeUnless { enLaPasada })
+    }
+
+    /** La app murió (o la base falló) entre guardar el registro y cerrar su solicitud: la pasada de siempre la cierra con su cobro. */
+    @Test fun `un cobro ya registrado con su solicitud abierta se cierra en la siguiente pasada`() = runTest {
+        for ((estado, evidencia) in listOf(APROBADO to null, NO_SE to EvidenciaDelServidor.APROBADO)) {
+            val req = "req-$estado"
+            llegaYSeReclama(req)
+            folio(req, estado, EstadoDelRegistro.REGISTRADO, evidencia)
+
+            assertWithMessage("$estado").that(preguntarAlServidor(req, "COMPLETED", "cm1pago0001", enLaPasada = true).conciliadas).isEqualTo(1)
+            assertWithMessage("$estado").that(JSONObject(dao.getById(req)!!.finalResultJson!!).getString("status")).isEqualTo("success")
+        }
     }
 
     @Test fun `la terminal vuelve y el SERVIDOR ya registro, se cierran la solicitud y el folio`() = runTest {
@@ -441,7 +461,11 @@ class BandejaConElMotorRoomTest {
     private fun negativo(req: String) = """{"requestId":"$req","status":"cancelled"}"""
 
     private fun folio(req: String?, estado: EstadoDelIntento, registro: EstadoDelRegistro? = null, evidencia: EvidenciaDelServidor? = null): String =
-        intento(req, estado).copy(registro = registro, servidorEvidencia = evidencia).also { db.libretaDao().insertar(it) }.attemptId
+        intento(req, estado).copy(
+            registro = registro, servidorEvidencia = evidencia,
+            // Un aprobado siempre trae su operación del banco: sin ella la libreta no lee la fila.
+            operationNumber = 1_234L.takeIf { estado == APROBADO },
+        ).also { db.libretaDao().insertar(it) }.attemptId
 
     private fun intento(req: String?, estado: EstadoDelIntento) = IntentoEntity(
         attemptId = AttemptId.nuevo().valor, operacion = Operacion.VENTA, venueId = VENUE, importeCentavos = 21_500L, vinculado = req != null,

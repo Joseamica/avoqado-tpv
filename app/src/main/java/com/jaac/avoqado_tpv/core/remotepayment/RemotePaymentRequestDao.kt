@@ -156,8 +156,10 @@ interface RemotePaymentRequestDao {
                AND p.state IN ('AUTORIZANDO','INDETERMINADO','HOST_RESPONDIO','AUTORIZADO','REGISTRO_FALLIDO',
                                'REGISTRADO','CERRADA','ENTREGADA_A_COLA')
                AND instr(p.payment_context_json, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0)
-           -- Hito 3: del motor, sólo lo que sigue cobrando o ya cobró. Una duda (NO_SE) sí se pregunta: la decide el SERVIDOR.
-           AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + " AND " + SQL_MOTOR_VIVO_O_COBRADO + """)
+           -- Hito 3: del motor no se pregunta lo que sigue cobrando ni lo cobrado sin registrar (eso lo registra la terminal). Sí una duda
+           -- (NO_SE) y lo ya registrado: con el proceso muerto antes de cerrar su solicitud, sólo así se cierra.
+           AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + " AND " + SQL_MOTOR_VIVO_O_COBRADO + """
+               AND i.registro IS NOT 'REGISTRADO')
            -- 🔴 Codex r6 (P2-11): por `created_at` las 20 más VIEJAS salían siempre, así que 20 que nunca se
            -- resuelven —un 404 permanente, por ejemplo— dejaban a la 21 sin consultar nunca (reproducido en SQLite:
            -- pasadas sucesivas devuelven las mismas 20). Por `updated_at` hay ROTACIÓN: `estamparConsultaHuerfana`

@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
+import com.jaac.avoqado_tpv.core.remotepayment.SQL_FOLIO_DE_LA_FILA
 import com.jaac.avoqado_tpv.core.remotepayment.SQL_FOLIO_DE_LA_SOLICITUD
 
 /** E3 · cuántas candidatas trae cada página de la consulta S6 ([PaymentAttemptDao.candidatasDeConsultaAlServidor]). */
@@ -726,6 +727,8 @@ interface PaymentAttemptDao {
             WHERE r.venue_id = :venueId AND r.status = 'PROCESSING' AND r.execution_started_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM payment_attempts p
                 WHERE instr(p.payment_context_json, '"terminalPaymentRequestId":"' || r.request_id || '"') > 0)
+            -- V19: la de una venta del motor la cierra el SERVIDOR o su registro, nunca una persona.
+            AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + """)
             ORDER BY r.created_at DESC LIMIT :limite)
         ORDER BY desde_millis DESC"""
     )

@@ -26,6 +26,10 @@ internal fun blumonDeclineMessage(
     isRefund: Boolean,
 ): String? {
     if (!authorization.isNullOrBlank()) return null
+    // `1A`: el banco pide el chip, no rechaza. Mismo texto que el camino del SDK en `PaymentViewModel`; con el motor llega aquí.
+    if (description?.contains("INSERTE TARJETA", ignoreCase = true) == true) {
+        return "Esta tarjeta requiere chip.\n\nInserta la tarjeta y presiona Reintentar."
+    }
     val prefix = if (isRefund) "Reembolso rechazado" else "Pago rechazado"
     val reason = description?.takeIf { it.isNotBlank() } ?: "El banco no autorizó la transacción"
     return "$prefix:\n\n$reason\n\nSolicita otra forma de pago."

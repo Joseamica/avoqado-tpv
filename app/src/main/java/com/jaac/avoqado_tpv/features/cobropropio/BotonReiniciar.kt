@@ -11,7 +11,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 internal fun ofreceReiniciar(error: PaymentState.Error): Boolean = error.showRestartButton ||
     error.message == TextosDelMotor.NO_SE_PUDO_PREPARAR || error.message == TextosDeLaDevolucion.NO_SE_PUDO_PREPARAR
 
-/** Bloque 2: sale en vez de «Reintentar» cuando el lector se colgó: hasta reiniciar la app, cualquier otro cobro terminaría igual. */
+/** Bloque 2: sale cuando el lector se colgó: hasta reiniciar la app, cualquier otro cobro terminaría igual. */
 @Composable
 internal fun BotonReiniciar(visible: Boolean, onRestart: () -> Unit) {
     if (visible) AvoqadoButton(text = TextosDelChip.REINICIAR, onClick = onRestart, fullWidth = true)

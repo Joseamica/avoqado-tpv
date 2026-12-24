@@ -527,7 +527,7 @@ class TableOrderViewModel @Inject constructor(
         loadCheck()
     }
 
-    /** D86: recalcula [saldoSinRed] de la cola y la libreta. Sólo para una sesión provisional; si no, `null`. */
+    /** D86: recalcula [saldoSinRed] de la cola. Sólo para una sesión provisional; si no, `null`. */
     fun recalcularSaldoSinRed() {
         val session = tableSession.current()
         val vId = venueId

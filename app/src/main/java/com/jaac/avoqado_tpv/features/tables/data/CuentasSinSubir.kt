@@ -5,6 +5,7 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.domain.model.CuentaSaliendo
 import com.jaac.avoqado_tpv.features.tables.domain.model.DiningTable
 import com.jaac.avoqado_tpv.features.tables.domain.model.OpenCheckSummary
+import com.jaac.avoqado_tpv.features.tables.domain.model.SaldoDeLaCuenta
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -27,7 +28,6 @@ data class CuentaSinSubir(val tableId: String, val cuenta: OpenCheckSummary, val
  */
 internal fun cuentasSinSubir(
     filas: List<SyncIntentEntity>,
-    rondasDe: (String) -> Map<String, BigDecimal>,
     haceMs: (Long) -> Long,
     horaMs: Long,
 ): List<CuentaSinSubir> {
@@ -47,7 +47,7 @@ internal fun cuentasSinSubir(
         val tipos = suyas.map { (fila, _) -> fila.type }.toSet()
         // Con un abono el SERVIDOR rechaza la cancelación: la mesa sigue ocupada (Codex r1 #4).
         val cancelada = SyncIntentTypes.CANCEL_ORDER in tipos && SyncIntentTypes.PAY_CASH !in tipos
-        val saldo = saldoDeCuentaProvisional(id, filas, rondasDe(id)) as? SaldoSinRed.Conocido
+        val saldo = saldoDeCuentaProvisional(id, filas) as? SaldoSinRed.Conocido
         val cobrada = saldo != null && saldo.cobrado.signum() > 0 && saldo.porPagar.signum() == 0
         // La nueva regresó a la original o se juntó con otra.
         val yaNoEsta = nace.type == SyncIntentTypes.SPLIT_ORDER && leidas.any { (_, p) -> p.texto("sourceLocalOrderId") == id }
@@ -66,6 +66,7 @@ internal fun cuentasSinSubir(
                     .lastOrNull()?.ifBlank { null } ?: ABIERTA_SIN_INTERNET.takeIf { nace.type == SyncIntentTypes.OPEN_TABLE },
                 covers = suyas.mapNotNull { (_, p) -> p.get("covers")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } }.lastOrNull(),
                 total = saldo?.porPagar ?: BigDecimal.ZERO,
+                saldo = saldo?.let { SaldoDeLaCuenta(total = it.rondas, pagado = it.cobrado, restante = it.porPagar) },
                 itemCount = productos + suyas.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.sumOf { (_, p) ->
                     p.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.sumOf { runCatching { it.asJsonObject.get("quantity").asInt }.getOrDefault(1) } ?: 0
                 },
@@ -99,7 +100,7 @@ internal fun List<DiningTable>.conCuentasSinSubir(
         val delSalon = mesa.openOrders.mapNotNull { cuenta ->
             if (!cuenta.sinSubir) return@mapNotNull cuenta
             confirmadas[cuenta.id]?.takeIf { it.orderId !in yaEstan }?.let {
-                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, sinSubir = false, importeDesconocido = true)
+                cuenta.copy(id = it.orderId, orderNumber = it.orderNumber.orEmpty(), version = it.version ?: 1, name = cuenta.name.takeIf { n -> n != ABIERTA_SIN_INTERNET }, saldo = null, sinSubir = false, importeDesconocido = true)
             }
         }
         mesa.copy(openOrders = (delSalon + suyas).distinctBy { it.id })
@@ -121,7 +122,7 @@ private fun DiningTable.conLoQueLeQuedo(restos: Map<String, CuentaSinSubir>): Di
         currentOrder = currentOrder?.takeIf { restos[it.id]?.cerrada != true },
         openOrders = openOrders.filter { restos[it.id]?.cerrada != true }.map { cuenta ->
             val resto = restos[cuenta.id]?.cuenta ?: return@map cuenta
-            cuenta.copy(total = resto.total, itemCount = resto.itemCount, saldo = null, importeDesconocido = resto.importeDesconocido)
+            cuenta.copy(total = resto.total, itemCount = resto.itemCount, saldo = resto.saldo, importeDesconocido = resto.importeDesconocido)
         },
     )
 }

@@ -5,7 +5,6 @@ import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.MainDispatcherRule
 import com.jaac.avoqado_tpv.features.tables.data.EnvioDeRondas
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
-import com.jaac.avoqado_tpv.features.tables.data.SaldoDeMesaSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
@@ -294,7 +293,7 @@ class TableSyncCoordinatorTest {
         coEvery { repository.addItems("venue-1", "O", any(), any(), any(), any()) } coAnswers { Result.success(OrderDetail(id = "O", version = 9)) }
 
         coordinator.regresarSiNoSeSeparo("venue-1", "K")
-        val salio = EnvioDeRondas(cart, session, repository, outbox, SaldoDeMesaSinRed(outbox)).enviar("venue-1", session.current()!!)
+        val salio = EnvioDeRondas(cart, session, repository, outbox).enviar("venue-1", session.current()!!)
 
         assertThat(salio).isTrue()
         coVerify(exactly = 1) { repository.addItems("venue-1", "O", match { ronda -> ronda.single().productId == "prod-1" }, any(), any(), any()) }

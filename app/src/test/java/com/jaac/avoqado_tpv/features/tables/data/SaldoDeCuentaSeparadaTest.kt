@@ -126,12 +126,10 @@ class SaldoDeCuentaSeparadaTest {
     }
 
     @Test
-    fun `una ronda que la app ya no sabe cuánto vale deja a la cuenta esperando`() = runBlocking<Unit> {
+    fun `una ronda sin su valor, como la guardaba la versión anterior, deja a la cuenta esperando`() = runBlocking<Unit> {
         val nueva = separar(MESA_4.copy(sinAjustes = true), REFRESCO, POZOLE)
-        pedirCafe("localOrderId", nueva)
-        pedirCafe("orderId", ORIGINAL)
-
-        saldos = SaldoDeMesaSinRed(outbox)
+        pedirCafe("localOrderId", nueva, valor = null)
+        pedirCafe("orderId", ORIGINAL, valor = null)
 
         assertThat(debe(nueva)).isEqualTo(SALDO_NO_RECUPERADO)
         assertThat(debe(ORIGINAL)).isEqualTo(SALDO_NO_RECUPERADO)
@@ -139,7 +137,7 @@ class SaldoDeCuentaSeparadaTest {
 
     @Test
     fun `P1 una ronda de antes que ya subió no deja a la original sin poder cobrarse`() = runBlocking<Unit> {
-        saldos.libreta.anotarRonda(ORIGINAL, "ronda-que-ya-subio", BigDecimal("45.00")) // nadie limpia la libreta
+        subio(pedirCafe("orderId", ORIGINAL))
 
         separar(MESA_4, REFRESCO, POZOLE)
 
@@ -482,11 +480,9 @@ class SaldoDeCuentaSeparadaTest {
     private suspend fun cobrar(llave: String, cuenta: String, centavos: Long): String =
         encolar(SyncIntentTypes.PAY_CASH, """{"$llave":"$cuenta","amountCents":$centavos,"tipCents":1000,"method":"CASH"}""")
 
-    /** Un café de $45 que se queda en la cola, con su valor en la libreta como lo anota «Enviar ronda». */
-    private suspend fun pedirCafe(llave: String, cuenta: String) {
-        val ronda = encolar(SyncIntentTypes.ADD_ITEMS, """{"$llave":"$cuenta","items":[{"productId":"cafe","quantity":1}]}""")
-        saldos.libreta.anotarRonda(cuenta, ronda, BigDecimal("45.00"))
-    }
+    /** Un café de $45 que se queda en la cola, con su [valor] como lo guarda «Enviar ronda»; regresa su llave. */
+    private suspend fun pedirCafe(llave: String, cuenta: String, valor: String? = "45.00"): String =
+        encolar(SyncIntentTypes.ADD_ITEMS, """{"$llave":"$cuenta","items":[{"productId":"cafe","quantity":1}],"valorLocal":$valor}""")
 
     private suspend fun deshacer(nueva: String): String =
         encolar(SyncIntentTypes.MERGE_ORDERS, """{"orderId":"$ORIGINAL","sourceLocalOrderId":"$nueva","deshacerSeparacion":true,"porCuenta":true}""")

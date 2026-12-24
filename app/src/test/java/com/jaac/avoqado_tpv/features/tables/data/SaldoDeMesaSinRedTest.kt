@@ -8,7 +8,6 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.RelojDeLaCola
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncOutbox
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
-import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -33,14 +32,19 @@ class SaldoDeMesaSinRedTest {
         SyncIntentEntity(id = id, venueId = "v", seq = ++seq, type = tipo, payloadJson = payload, status = estado)
 
     private fun apertura() = fila(SyncIntentTypes.OPEN_TABLE, """{"tableId":"m1","covers":2,"localOrderId":"$cuenta"}""", id = "abrir")
-    private fun ronda(id: String) = fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"$cuenta","items":[{"productId":"p","quantity":1}]}""", id = id)
+    /** [valor] tal como queda en el JSON de la fila; `null` = la encoló una versión que no lo guardaba. */
+    private fun ronda(id: String, valor: String? = "45.00") = fila(
+        SyncIntentTypes.ADD_ITEMS,
+        """{"localOrderId":"$cuenta","items":[{"productId":"p","quantity":1}]${valor?.let { ",\"valorLocal\":$it" }.orEmpty()}}""",
+        id = id,
+    )
     private fun cobro(id: String, centavos: Long, propina: Long = 0) =
         fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"$cuenta","amountCents":$centavos,"tipCents":$propina,"method":"CASH"}""", id = id)
 
     @Test
     fun rondas_menos_lo_cobrado_es_lo_que_falta() {
-        val filas = listOf(apertura(), ronda("r1"), ronda("r2"), cobro("c1", 2000, propina = 500))
-        val saldo = saldoDeCuentaProvisional(cuenta, filas, mapOf("r1" to BigDecimal("45.00"), "r2" to BigDecimal("20.50")))
+        val filas = listOf(apertura(), ronda("r1"), ronda("r2", "20.50"), cobro("c1", 2000, propina = 500))
+        val saldo = saldoDeCuentaProvisional(cuenta, filas)
 
         assertThat(saldo).isInstanceOf(SaldoSinRed.Conocido::class.java)
         saldo as SaldoSinRed.Conocido
@@ -52,34 +56,29 @@ class SaldoDeMesaSinRedTest {
 
     @Test
     fun cobrado_de_mas_no_da_negativo() {
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), cobro("c1", 5000)), mapOf("r1" to BigDecimal("45.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), cobro("c1", 5000)))
         assertThat((saldo as SaldoSinRed.Conocido).porPagar).isEqualTo(BigDecimal("0.00"))
     }
 
     @Test
     fun sin_la_apertura_en_la_cola_queda_en_gris() {
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(ronda("r1")), mapOf("r1" to BigDecimal("45.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(ronda("r1")))
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO))
     }
 
     @Test
     fun una_ronda_en_la_cola_sin_su_valor_queda_en_gris() {
-        // P. ej. la app se reinició: la cola sigue en disco, la libreta en memoria no.
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1")), emptyMap())
-        assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO))
-    }
-
-    @Test
-    fun un_valor_de_la_libreta_sin_su_ronda_pendiente_queda_en_gris() {
-        // La ronda se descartó (rechazo en línea) o ya subió: la libreta ya no describe la cola.
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura()), mapOf("r1" to BigDecimal("45.00")))
-        assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA))
+        // La encoló una versión que no lo guardaba (hz:d5513640:D9), o no se entiende: nunca cuenta como $0 ni se cobra sólo lo demás.
+        for (valor in listOf(null, "\"cuarenta\"", "-45.00", "null")) {
+            val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), ronda("r2", valor)))
+            assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO))
+        }
     }
 
     @Test
     fun otro_cambio_sin_subir_de_la_cuenta_queda_en_gris() {
         val mover = fila(SyncIntentTypes.MOVE_ORDER, """{"localOrderId":"$cuenta","targetTableId":"m2"}""")
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), mover), mapOf("r1" to BigDecimal("45.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), mover))
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
     }
 
@@ -87,7 +86,7 @@ class SaldoDeMesaSinRedTest {
     @Test
     fun D2_cambiar_solo_el_nombre_no_impide_cobrar() {
         fun con(cambio: String) = saldoDeCuentaProvisional(
-            cuenta, listOf(apertura(), ronda("r1"), fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"$cuenta",$cambio}""")), mapOf("r1" to BigDecimal("45.00")),
+            cuenta, listOf(apertura(), ronda("r1"), fila(SyncIntentTypes.UPDATE_DETAILS, """{"localOrderId":"$cuenta",$cambio}"""))
         )
         assertThat((con("\"name\":\"Pedro\"") as SaldoSinRed.Conocido).porPagar).isEqualTo(BigDecimal("45.00"))
         assertThat(con("\"name\":\"Pedro\",\"covers\":8")).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
@@ -96,7 +95,7 @@ class SaldoDeMesaSinRedTest {
     @Test
     fun un_rechazo_de_la_cuenta_queda_en_gris() {
         val rechazada = fila(SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"$cuenta","items":[]}""", estado = SyncIntentEntity.STATUS_REJECTED, id = "r9")
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), rechazada), mapOf("r1" to BigDecimal("45.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), rechazada))
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR))
     }
 
@@ -104,33 +103,21 @@ class SaldoDeMesaSinRedTest {
     fun las_filas_de_otra_cuenta_no_cuentan() {
         val otra = fila(SyncIntentTypes.MOVE_ORDER, """{"localOrderId":"otra","targetTableId":"m2"}""")
         val otroCobro = fila(SyncIntentTypes.PAY_CASH, """{"orderId":"local-10","amountCents":999}""")
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), otra, otroCobro), mapOf("r1" to BigDecimal("45.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), otra, otroCobro))
         assertThat((saldo as SaldoSinRed.Conocido).porPagar).isEqualTo(BigDecimal("45.00"))
     }
 
     @Test
     fun un_cobro_con_importe_ilegible_queda_en_gris() {
         val raro = fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"$cuenta","amountCents":"veinte"}""")
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), raro), mapOf("r1" to BigDecimal("45.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), raro))
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(SALDO_NO_RECUPERADO))
-    }
-
-    @Test
-    fun la_libreta_guarda_rondas_por_cuenta_y_sigue_al_ascenso() {
-        val libreta = SaldoDeMesaSinRed.Libreta()
-        libreta.anotarRonda(cuenta, "r1", BigDecimal("45.00"))
-        libreta.anotarRonda("otra", "r2", BigDecimal("10.00"))
-
-        assertThat(libreta.rondasDe(cuenta)).containsExactly("r1", BigDecimal("45.00"))
-        libreta.olvidar(cuenta)
-        assertThat(libreta.rondasDe(cuenta)).isEmpty()
-        assertThat(libreta.rondasDe("otra")).containsExactly("r2", BigDecimal("10.00"))
     }
 
     @Test
     fun un_cobro_propio_rechazado_deja_la_mesa_por_revisar() {
         val rechazado = fila(SyncIntentTypes.PAY_CASH, """{"localOrderId":"$cuenta","amountCents":4000}""", estado = SyncIntentEntity.STATUS_REJECTED)
-        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), rechazado), mapOf("r1" to BigDecimal("100.00")))
+        val saldo = saldoDeCuentaProvisional(cuenta, listOf(apertura(), ronda("r1"), rechazado))
         assertThat(saldo).isEqualTo(SaldoSinRed.EnGris(MESA_COBRO_POR_REVISAR))
     }
 
@@ -174,29 +161,6 @@ class SaldoDeMesaSinRedTest {
             assertThat(idsLocalesDe("orden-2", listOf(separacion.copy(status = estado)))).isEmpty()
         }
         assertThat(idsLocalesDe("orden-1", listOf(separacion))).isEmpty() // en la cola, la nueva sigue siendo otra cuenta
-    }
-
-    /** hz:14c40593:D5 (T3): la cola no trae precios; sin esto, una ronda sin red en la cuenta original la deja en gris. */
-    @Test
-    fun la_ronda_que_se_queda_en_la_cola_anota_su_valor_tambien_en_una_cuenta_del_SERVIDOR() = runTest {
-        for ((llego, anotadas) in listOf(false to 1, true to 0)) {
-            val sesion = TableSession.Active(tableId = "m1", orderId = "orden-1", version = 3)
-            val carrito = PendingRoundCart().apply {
-                ensureOrder(sesion)
-                repeat(2) { addSimple(productId = "cafe", name = "Café", unitPrice = BigDecimal("45.00")) }
-            }
-            val repository = mockk<TablesRepository>()
-            var llave = ""
-            coEvery { repository.addItems("v", "orden-1", any(), any(), any(), any()) } coAnswers {
-                llave = arg(4)
-                Result.success(OrderDetail(id = "orden-1", items = listOf(OrderDetailItem(id = if (llego) "item-1" else "pending-0"))))
-            }
-            val saldo = SaldoDeMesaSinRed(mockk())
-
-            EnvioDeRondas(carrito, TableSession(), repository, mockk(), saldo).enviar("v", sesion)
-
-            assertThat(saldo.libreta.rondasDe("orden-1").toList()).isEqualTo(listOf(llave to BigDecimal("90.00")).take(anotadas))
-        }
     }
 
     @Test

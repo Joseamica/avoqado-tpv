@@ -29,7 +29,6 @@ class EnvioDeRondas @Inject constructor(
     private val tableSession: TableSession,
     private val repository: TablesRepository,
     private val syncOutbox: SyncOutbox,
-    private val saldoDeMesaSinRed: SaldoDeMesaSinRed,
 ) {
     sealed interface Desenlace {
         /** Está en la cuenta. */
@@ -84,6 +83,7 @@ class EnvioDeRondas @Inject constructor(
     ): Desenlace {
         val payload = tableSession.buildAddItemsPayload(ronda.items, sesion)
         payload.addProperty(SyncOutbox.DESCRIPCION_LOCAL, describir(sesion, ronda))
+        payload.addProperty(SyncOutbox.VALOR_LOCAL, ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal })
         val enCola = try {
             syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, payload, intentId)
         } catch (e: CancellationException) {
@@ -91,20 +91,9 @@ class EnvioDeRondas @Inject constructor(
         } catch (e: Exception) {
             return devolver(ronda, RondaNoGuardadaException(e))
         }
-        anotarValor(ronda, enCola)
         pendingCart.terminar(ronda, enLaColaComo = enCola)
         return Desenlace.Encolada
     }
-
-    /**
-     * D86: la cola no trae precios; el valor de la ronda al mandarla se anota aparte, por id del intent, para que «Pagar» sepa cuánto cobrar en
-     * una mesa abierta sin red (ver SaldoDeMesaSinRed) y, desde hz:14c40593:D5, en una cuenta del SERVIDOR que se separó sin red.
-     */
-    private fun anotarValor(ronda: PendingRoundCart.RondaEnCamino, intentId: String) = saldoDeMesaSinRed.libreta.anotarRonda(
-        ronda.cuenta,
-        intentId,
-        ronda.lineas.fold(BigDecimal.ZERO) { total, line -> total + line.lineTotal },
-    )
 
     private suspend fun mandar(
         venueId: String,
@@ -135,7 +124,6 @@ class EnvioDeRondas @Inject constructor(
         }
         if (tableSession.current()?.orderId == ronda.cuenta) tableSession.updateVersion(detalle.version)
         val encolada = TablesRepository.wasQueuedOffline(detalle)
-        if (encolada) anotarValor(ronda, intentId)
         pendingCart.terminar(ronda, enLaColaComo = intentId, yaEntro = !encolada)
         return if (encolada) Desenlace.Encolada else Desenlace.Enviada
     }

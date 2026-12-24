@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import timber.log.Timber
@@ -36,7 +35,7 @@ internal const val CAMBIOS_SIN_SINCRONIZAR = "Esta mesa tiene cambios sin sincro
 internal const val SALDO_NO_RECUPERADO =
     "No se pudo saber el saldo de esta mesa sin conexión: cóbrala cuando vuelva la conexión. Lo pedido sigue guardado."
 
-/** D86: la libreta y la cola no coinciden por un instante (una ronda acaba de subir o se descartó). */
+/** D86: algo de la cuenta cambia en este instante (se guarda un cobro o se confirma su apertura). */
 internal const val CUENTA_SE_ACTUALIZA = "La cuenta se está actualizando. Intenta en un momento."
 
 /** D86: «Cobrar» de una mesa del SERVIDOR que no pudo leer su cuenta (fuera del piloto `MESAS_SIN_RED`, como ANDROID). */
@@ -105,13 +104,13 @@ data class SaldoVisto(val saldo: BigDecimal, val version: Int?)
 
 /**
  * D86 (encargo 3af794, como el B2a de ANDROID, `SaldoSinRed.kt`): el saldo de una cuenta que ESTA terminal abrió sin red,
- * calculado de la cola (en disco) y del valor de cada ronda al mandarla ([rondas], en memoria, por id del ADD_ITEMS). Es el
+ * calculado de la cola (en disco), que también guarda cuánto valía cada ronda al mandarla ([SyncOutbox.VALOR_LOCAL]). Es el
  * ÚNICO número con el que se cobra una mesa provisional. Todo lo que no se puede asegurar queda en gris con su razón:
  *
  * - sin su OPEN_TABLE PENDING (sin él, el SERVIDOR ya pudo conocerla, o la app murió a media apertura);
  * - cualquier fila de la cuenta que no sea OPEN_TABLE/ADD_ITEMS/PAY_CASH PENDING, o sólo su nombre (mover, cancelar, descuento, liberar, un
  *   rechazo…): la cuenta ya no es la suma de lo que le mandó esta terminal;
- * - un ADD_ITEMS sin su valor (la app se reinició: la libreta murió con el proceso) o un valor sin su ADD_ITEMS PENDING;
+ * - un ADD_ITEMS sin su valor (lo encoló una versión anterior a hz:d5513640:D9) o con uno ilegible: nunca cuenta como $0;
  * - un PAY_CASH con un importe ilegible.
  *
  * hz:14c40593:D5: también el de las dos cuentas de una separación que sigue en la cola: en vez de la apertura, parten de lo que debían al
@@ -120,7 +119,7 @@ data class SaldoVisto(val saldo: BigDecimal, val version: Int?)
  * [filas]: las vivas de la cola que mencionan la cuenta (filtro grueso); aquí se queda sólo con las que la NOMBRAN. De sus separaciones, también
  * las que ya no están vivas ([cuentaSeparadaDe]).
  */
-internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEntity>, rondas: Map<String, BigDecimal>): SaldoSinRed {
+internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEntity>): SaldoSinRed {
     val deLaCuenta = filas.filter { it.status == SyncIntentEntity.STATUS_PENDING || it.status == SyncIntentEntity.STATUS_REJECTED }
         .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.takeIf { nombra(it, cuenta) }?.let { fila to it } }
     if (deLaCuenta.any { (fila, _) -> fila.status == SyncIntentEntity.STATUS_REJECTED && fila.type == SyncIntentTypes.PAY_CASH }) {
@@ -135,19 +134,18 @@ internal fun saldoDeCuentaProvisional(cuenta: String, filas: List<SyncIntentEnti
         despues.all { (fila, datos) -> fila.type in permitidos || (fila.type == SyncIntentTypes.UPDATE_DETAILS && !datos.has("covers")) } && soloSeparan(antes)
     if (!seEntiende) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     if (separada == null && despues.none { (fila, _) -> fila.type == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-    val rondasEnCola = despues.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }.map { (fila, _) -> fila.id }.toSet()
-    if (rondasEnCola.isNotEmpty() && separada?.sinAjustes == false) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
-    if (!rondas.keys.containsAll(rondasEnCola)) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
-    // La original ya existía: la libreta también recuerda rondas suyas que ya subieron, y ésas ya están en su importe.
-    if (separada?.esLaOriginal != true && !rondasEnCola.containsAll(rondas.keys)) return SaldoSinRed.EnGris(CUENTA_SE_ACTUALIZA)
+    val enCola = despues.filter { (fila, _) -> fila.type == SyncIntentTypes.ADD_ITEMS }
+    if (enCola.isNotEmpty() && separada?.sinAjustes == false) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
+    val rondas = enCola.map { (_, datos) ->
+        datos.numero(SyncOutbox.VALOR_LOCAL)?.takeIf { it.signum() >= 0 } ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+    }
     var cobradoCentavos = 0L
     for ((fila, datos) in despues) {
         if (fila.type != SyncIntentTypes.PAY_CASH) continue
         cobradoCentavos = Math.addExact(cobradoCentavos, datos.centavos("amountCents") ?: return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO))
     }
     return SaldoSinRed.Conocido(
-        rondas = rondasEnCola.fold(BigDecimal.valueOf(separada?.centavos ?: 0L, 2)) { total, id -> total + rondas.getValue(id) }
-            .setScale(2, RoundingMode.HALF_UP),
+        rondas = rondas.fold(BigDecimal.valueOf(separada?.centavos ?: 0L, 2)) { total, valor -> total + valor }.setScale(2, RoundingMode.HALF_UP),
         cobrado = BigDecimal.valueOf(cobradoCentavos, 2),
         separada = separada != null,
         version = separada?.version,
@@ -367,8 +365,8 @@ internal fun nombra(elemento: JsonElement, cuenta: String): Boolean = when {
 }
 
 /**
- * D86: dueño del saldo sin red de una cuenta que esta terminal abrió (o, desde hz:14c40593:D5, separó) sin red. La [Libreta] guarda en
- * memoria el valor de cada ronda al mandarla (la cola no trae precios); el saldo se recalcula de la cola cada vez, nunca se acumula.
+ * D86: dueño del saldo sin red de una cuenta que esta terminal abrió (o, desde hz:14c40593:D5, separó) sin red. Se recalcula de la cola cada
+ * vez, nunca se acumula ni se guarda en memoria: sobrevive a que la app se reinicie (hz:d5513640:D9).
  */
 @Singleton
 class SaldoDeMesaSinRed @Inject constructor(
@@ -376,23 +374,6 @@ class SaldoDeMesaSinRed @Inject constructor(
     /** hz:80ad6cb1:D2 (paso C, Codex c-r2 #3/#4): la cola de pagos de la pantalla de tarjeta (su efectivo también es de la mesa). */
     private val colaDePagos: PendingPaymentDao? = null,
 ) {
-
-    /** Valor de cada ronda que se quedó en la cola, por cuenta (su id de entonces) y por id del ADD_ITEMS. Muere con el proceso a propósito. */
-    class Libreta {
-        private val porCuenta = ConcurrentHashMap<String, Map<String, BigDecimal>>()
-
-        fun anotarRonda(cuenta: String, intentId: String, valor: BigDecimal) {
-            porCuenta.compute(cuenta) { _, rondas -> (rondas ?: emptyMap()) + (intentId to valor) }
-        }
-
-        fun rondasDe(cuenta: String): Map<String, BigDecimal> = porCuenta[cuenta] ?: emptyMap()
-
-        fun olvidar(cuenta: String) {
-            porCuenta.remove(cuenta)
-        }
-    }
-
-    val libreta = Libreta()
 
     /**
      * D86 (Codex r7 H2–H4): avisa cuando la cola de [venueId] cambió (sin el valor inicial), con medio segundo de calma
@@ -414,7 +395,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         withContext(Dispatchers.Default) {
             val filas = syncOutbox.porSubir(venueId)
             val separadas = filas.filter { it.type == SyncIntentTypes.SPLIT_ORDER }.mapNotNull { parsear(it.payloadJson)?.asJsonObject?.texto("orderId") }
-            cuentasSinSubir(conSeparacionesDe(venueId, separadas, filas), libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
+            cuentasSinSubir(conSeparacionesDe(venueId, separadas, filas), haceMs = { System.currentTimeMillis() - it }, horaMs = horaMs)
         }
 
     /**
@@ -464,7 +445,7 @@ class SaldoDeMesaSinRed @Inject constructor(
     suspend fun conLaCola(venueId: String, mesas: List<DiningTable>, antes: List<SyncIntentEntity>): List<DiningTable>? = try {
         // Sin brincar de hilo: la cola es corta y esto corre una vez, al abrir el selector.
         val filas = (antes + syncOutbox.porSubir(venueId)).distinctBy { it.id }.sortedBy { it.seq }
-        val cuentas = cuentasSinSubir(filas, libreta::rondasDe, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
+        val cuentas = cuentasSinSubir(filas, haceMs = { System.currentTimeMillis() - it }, horaMs = 0L)
         mesas.conCuentasSinSubir(cuentas).conTraslados(trasladosSinSubir(filas, idsReales(venueId, filas.filter { it.type == SyncIntentTypes.MOVE_ORDER })))
     } catch (e: CancellationException) {
         throw e
@@ -480,7 +461,7 @@ class SaldoDeMesaSinRed @Inject constructor(
     suspend fun aperturasSubidas(venueId: String): Int = syncOutbox.aperturasConfirmadas(venueId)
 
     suspend fun saldo(venueId: String, cuenta: String): SaldoSinRed =
-        saldoDeCuentaProvisional(cuenta, conSusSeparadas(venueId, cuenta), libreta.rondasDe(cuenta))
+        saldoDeCuentaProvisional(cuenta, conSusSeparadas(venueId, cuenta))
 
     /**
      * hz:14c40593:D5: la cuenta de [sesion] como está AHORA, para la hoja «Separar cuenta»; `null` si no se sabe qué productos tiene (falta
@@ -493,7 +474,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         val cuenta = sesion.orderId
         val filas = conSusSeparadas(venueId, cuenta)
         cuentaSeparadaDe(cuenta, filas)?.let { separada ->
-            val saldo = saldoDeCuentaProvisional(cuenta, filas, libreta.rondasDe(cuenta)) as? SaldoSinRed.Conocido
+            val saldo = saldoDeCuentaProvisional(cuenta, filas) as? SaldoSinRed.Conocido
             val cobrable = saldo != null && saldo.cobrado.signum() == 0 && sumanJusto(separada.renglones, saldo.rondas)
             return CuentaParaSeparar(separada.renglones, separada.sinAjustes, cobrable, separada.version).takeIf { separada.renglones.isNotEmpty() }
         }

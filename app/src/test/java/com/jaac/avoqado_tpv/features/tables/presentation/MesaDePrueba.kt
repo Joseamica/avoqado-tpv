@@ -158,7 +158,7 @@ internal class MesaDePrueba {
     fun entrarAVerCuenta() = TableOrderViewModel(
         repository = repository, tableSession = session, pendingCart = pendingCart, tableSyncCoordinator = coordinador, syncOutbox = outbox,
         deviceInfoManager = aparato, secureStorage = secureStorage, networkMonitor = red, autorizacionDeGerente = mockk(relaxed = true),
-        saldoDeMesaSinRed = saldos, envioDeRondas = EnvioDeRondas(pendingCart, session, repository, outbox, saldos), socketManager = socket,
+        saldoDeMesaSinRed = saldos, envioDeRondas = EnvioDeRondas(pendingCart, session, repository, outbox), socketManager = socket,
         connectionStateManager = conexion, separarCuenta = separarCuenta,
     ).also { abiertas += it }
 

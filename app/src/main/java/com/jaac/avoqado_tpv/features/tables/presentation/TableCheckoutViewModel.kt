@@ -909,7 +909,7 @@ class TableCheckoutViewModel @Inject constructor(
     }
 
     /**
-     * D86: el saldo de la mesa abierta sin red aquí, de la cola y la libreta ([SaldoDeMesaSinRed]). Conocido = se cobra con él;
+     * D86: el saldo de la mesa abierta sin red aquí, de la cola ([SaldoDeMesaSinRed]). Conocido = se cobra con él;
      * en gris = el efectivo espera con su razón. Sólo se aplica si la sesión sigue siendo esa misma cuenta provisional.
      */
     private fun calcularSaldoSinRed(session: TableSession.Active) {

@@ -36,6 +36,7 @@ import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.VENUE
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.seLleva
 import io.mockk.coEvery
+import io.mockk.coVerify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +100,13 @@ class SepararYCobrarTest {
         val original = mesa.entrarACobrar()
         mesa.hasta("lee la original") { original.state.value.efectivoBloqueadoPor == null }
         assertThat(original.debe()).isEqualTo("118.80") // y no 207.90
+    }
+
+    /** Cada lectura de «Cobrar» recorría la cola entera, que nunca se borra, buscando separaciones que casi ninguna cuenta tiene. */
+    @Test
+    fun `leer una cuenta que no se ha separado no recorre la historia de la cola`() {
+        listaParaSeparar()
+        coVerify(exactly = 0) { mesa.dao.separacionesQueMencionan(any(), any()) }
     }
 
     @Test

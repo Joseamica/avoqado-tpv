@@ -496,8 +496,9 @@ class SaldoDeMesaSinRed @Inject constructor(
 
     /** hz:14c40593:D5: la separación que va a crear la cuenta [nueva], si todavía no sube. */
     suspend fun separacionEnEspera(venueId: String, nueva: String): SyncIntentEntity? =
-        syncOutbox.separacionesQueMencionan(venueId, nueva).firstOrNull {
-            it.status == SyncIntentEntity.STATUS_PENDING && parsear(it.payloadJson)?.asJsonObject?.texto("newLocalOrderId") == nueva
+        syncOutbox.vivasQueMencionan(venueId, nueva).firstOrNull {
+            it.type == SyncIntentTypes.SPLIT_ORDER && it.status == SyncIntentEntity.STATUS_PENDING &&
+                parsear(it.payloadJson)?.asJsonObject?.texto("newLocalOrderId") == nueva
         }
 
     /** hz:14c40593:D5: de qué cuenta se separó una, para [motivoParaNoDeshacer]. [separacion] = su lugar en la cola; `null` si ya subió. */

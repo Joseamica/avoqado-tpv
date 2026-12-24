@@ -53,7 +53,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoPullToRefresh
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
@@ -402,10 +404,13 @@ private fun ReportsScreenContent(
     LaunchedEffect(periodoALaVista, lifecycleOwner) {
         if (periodoALaVista == null) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            do {
-                onPonerAlDia()
-                delay(60_000)
-            } while (periodoALaVista == PeriodType.TODAY)
+            // En Main, el minuto lo cuenta el Looper: así la prueba lo puede adelantar.
+            withContext(Dispatchers.Main) {
+                do {
+                    onPonerAlDia()
+                    delay(60_000)
+                } while (periodoALaVista == PeriodType.TODAY)
+            }
         }
     }
 

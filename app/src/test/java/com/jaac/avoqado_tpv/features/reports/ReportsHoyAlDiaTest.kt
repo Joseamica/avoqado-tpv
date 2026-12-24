@@ -28,6 +28,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +54,13 @@ class ReportsHoyAlDiaTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val negocio = NegocioDePrueba()
-    private val vm = negocio.viewModel()
+    private lateinit var vm: ReportsViewModel
+
+    /** Aquí y no como propiedad: el ViewModel lee al nacer y la regla ya tiene que haber puesto el Main de pruebas. */
+    @Before
+    fun abreReportes() {
+        vm = negocio.viewModel()
+    }
 
     private fun visto() = vm.state.value as ReportsState.Success
 
@@ -215,26 +222,33 @@ class ReportsMinuteroTest {
 
     private fun pasa(segundos: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(segundos))
 
-    private fun pedidos(cuantos: Int) = coVerify(exactly = cuantos) { negocio.repo.getSalesSummary(any(), any()) }
+    /** Cuántas veces se pidió el resumen desde que se abrió la pantalla. */
+    private var pedidos = 0
+
+    private fun cuentaPedidos() = coEvery { negocio.repo.getSalesSummary(any(), any()) } coAnswers {
+        pedidos++
+        Result.Success(negocio.deTodos)
+    }
 
     @Test
     fun hoy_se_relee_cada_minuto_y_se_detiene_al_salir() {
         val vm = negocio.viewModel()
+        cuentaPedidos()
         abre(vm)
-        pedidos(1)
+        assertEquals("acabada de leer", 0, pedidos)
 
         vm.leidoHace(60)
         pasa(61)
-        pedidos(2)
+        assertEquals("al minuto", 1, pedidos)
 
         pantalla.pause()
         vm.leidoHace(600)
         pasa(300)
-        pedidos(2)
+        assertEquals("fuera de la pantalla", 1, pedidos)
 
         pantalla.resume()
         pasa(1)
-        pedidos(3)
+        assertEquals("al regresar", 2, pedidos)
     }
 
     @Test
@@ -242,11 +256,12 @@ class ReportsMinuteroTest {
         val vm = negocio.viewModel()
         vm.changePeriod(PeriodType.LAST_90_DAYS)
         vm.leidoHace(600)
+        cuentaPedidos()
         abre(vm)
-        pedidos(3)
+        assertEquals("al abrirlo", 1, pedidos)
         vm.leidoHace(600)
         pasa(300)
-        pedidos(3)
+        assertEquals("cinco minutos después", 1, pedidos)
         assertTrue(vm.state.value is ReportsState.Success)
     }
 }

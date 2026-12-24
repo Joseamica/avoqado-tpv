@@ -55,10 +55,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Zulu y no Temurin (founder, 24-dic-2026, hz:6e9bf65f:D9): Adoptium apagó por un incidente de seguridad el servicio que dice
+      # de dónde bajar Temurin 23, y ningún PR podía probarse. El 17 de arriba ya viene en la máquina de GitHub y no lo consulta.
+      # Sólo son las pruebas: los APK que van a las terminales (`signed-builds.yml`) siguen con Temurin.
       - name: JDK 23
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: '23'
 
       # El plugin de Firebase (com.google.gms.google-services) exige este

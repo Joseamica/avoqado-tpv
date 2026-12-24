@@ -319,6 +319,11 @@ interface PendingPaymentDao {
     @Query("SELECT * FROM pending_payments WHERE venue_id = :venueId AND order_id IN (:orderIds)")
     suspend fun deLasCuentas(venueId: String, orderIds: List<String>): List<PendingPaymentEntity>
 
+    /** hz:9a3fa1e1:D4: las cuentas con un cobro de esta terminal que el SERVIDOR todavía no tiene. El MISMO predicado de [bloqueanCierre]. */
+    @Query("""SELECT DISTINCT order_id FROM pending_payments WHERE venue_id = :venueId AND order_id IS NOT NULL
+        AND (sync_status IN ('PENDING', 'SYNCING') OR ((sync_status = 'FAILED' OR requiere_revision = 1) AND acknowledged = 0))""")
+    suspend fun cuentasConCobroSinSubir(venueId: String): List<String>
+
     /**
      * hz:80ad6cb1:D2 (Codex c-r3 #2): emite cada vez que alguien escribe esta tabla (alta, subida, rechazo, `release`, la reactivación del
      * trabajador, «Revisado»). Room vuelve a correr la consulta en cada escritura; el número da igual, importa el aviso (como

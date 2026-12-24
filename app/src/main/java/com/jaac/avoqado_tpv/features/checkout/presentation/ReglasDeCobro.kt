@@ -23,17 +23,21 @@ val reglasDeCobro: ReglasDeFamilia<Product> = reglasDeOrdenes.conNormalizador(
 
 /**
  * Lo que Cobro rápido hace cuando la cajera elige una variante en la hoja, en el MISMO orden que al tocar un producto suelto:
- * agotado ⇒ el aviso de no disponible (no se agrega); con extras ⇒ la hoja de extras de ESA variante; si no ⇒ agregar.
+ * agotado o de una categoría desactivada (lo leído con la cámara) ⇒ el aviso de no disponible (no se agrega); con extras ⇒ la hoja de extras de ESA variante; si no ⇒ agregar.
  *
  * [varianteActual] es la variante buscada POR `id` en el catálogo VIGENTE ([CheckoutViewModel.productoVigente]), no la copia con la que
  * se abrió la hoja. `null` (ya no está) ⇒ la hoja sólo se cierra.
  */
 fun accionAlElegirEnCobro(varianteActual: Product?): AccionAlElegir<Product> = when {
     varianteActual == null -> AccionAlElegir.Cerrar
-    !varianteActual.available -> AccionAlElegir.NoDisponible(varianteActual)
+    !varianteActual.available || !varianteActual.categoryIsActive -> AccionAlElegir.NoDisponible(varianteActual)
     varianteActual.hasModifiers -> AccionAlElegir.AbrirExtras(varianteActual)
     else -> AccionAlElegir.Agregar(varianteActual)
 }
+
+/** hz:d5513640:D1: por qué no se vende algo cuya categoría está desactivada (el código leído o el atajo; lo demás ya no lo enseña). */
+fun avisoDeCategoriaDesactivada(p: Product): String =
+    "«${p.name}» no está a la venta: su categoría «${p.categoryName}» está desactivada."
 
 /**
  * Lo que la hoja de tallas dice de la variante elegida en Cobro rápido: no disponible ⇒ «Agotado» (como hoy un agotado se muestra marcado

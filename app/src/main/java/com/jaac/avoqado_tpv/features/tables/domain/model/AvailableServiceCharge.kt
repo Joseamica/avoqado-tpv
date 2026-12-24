@@ -1,7 +1,6 @@
 package com.jaac.avoqado_tpv.features.tables.domain.model
 
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 /**
  * Un cargo por servicio del catálogo del venue — espejo de `listServiceCharges`
@@ -21,8 +20,8 @@ data class AvailableServiceCharge(
 ) {
     val valueDisplay: String
         get() = when (type) {
-            "PERCENTAGE" -> "${value.setScale(0, RoundingMode.HALF_UP).toPlainString()}%"
-            else -> "$${value.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
+            "PERCENTAGE" -> "${value.stripTrailingZeros().toPlainString()}%"
+            else -> pesos(value)
         }
 
     /** "Automático desde 6 personas" — null cuando el cargo es SOLO manual. */

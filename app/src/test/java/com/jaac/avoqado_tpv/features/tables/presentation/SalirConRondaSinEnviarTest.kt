@@ -14,7 +14,7 @@ class SalirConRondaSinEnviarTest {
 
     @Test
     fun la_flecha_y_el_boton_fisico_preguntan_por_el_mismo_camino() {
-        assertThat(pantalla).contains("BackHandler(enabled = true) { intentarSalir() }")
+        assertThat(pantalla).contains("AtrasDelAparato(intentarSalir)")
         assertThat(pantalla).contains("onNavigateBack = intentarSalir,")
         assertThat(pantalla).contains("if (viewModel.productosSinEnviar.value > 0) preguntaAlSalir = true else salirAlPlano()")
         // Nadie más tira la ronda desde la pantalla.
@@ -25,5 +25,7 @@ class SalirConRondaSinEnviarTest {
     fun la_pregunta_dice_cuantos_se_pierden() {
         assertThat(textoDeProductosSinEnviar(1)).isEqualTo("Tienes 1 producto sin enviar a cocina. Si sales ahora se descarta.")
         assertThat(textoDeProductosSinEnviar(3)).isEqualTo("Tienes 3 productos sin enviar a cocina. Si sales ahora se descartan.")
+        assertThat(textoDeProductosSinEnviar(1, seQuedan = true)).isEqualTo("Tienes 1 producto sin enviar a cocina. Si sales ahora se queda guardado en esta mesa.")
+        assertThat(textoDeProductosSinEnviar(3, seQuedan = true)).isEqualTo("Tienes 3 productos sin enviar a cocina. Si sales ahora se quedan guardados en esta mesa.")
     }
 }

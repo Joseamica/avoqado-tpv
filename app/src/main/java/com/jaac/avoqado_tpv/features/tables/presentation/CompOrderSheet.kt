@@ -1,66 +1,40 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoButton
+import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 /**
- * "Dar de cortesía" (Fase 1, `COMP_ORDER`) — daily service recovery cuando un
- * plato sale mal. Dos modos que la UI hace explícitos porque el server los
- * trata muy distinto (ver KDoc de
+ * «Cortesía» (`COMP_ORDER`), en dos modos que el SERVIDOR trata distinto (ver
  * [TablesRepository.compOrder][com.jaac.avoqado_tpv.features.tables.data.TablesRepository.compOrder]):
  *
- * - **"Artículo específico"** — cortesía de UN plato ya enviado. Regla dura
- *   `offline-first-y-hub-lan.md` §5: SIEMPRE online, nunca se encola. Si no
- *   hay red, el botón se deshabilita CON la razón visible en vez de fallar
- *   en silencio al tocar.
- * - **"Toda la cuenta"** — sí tiene equivalente offline (`COMP_ORDER` intent).
+ * - **Elegir productos:** siempre con red, nunca se encola (`offline-first-y-hub-lan.md` §5); sin red se dice en vez de fallar al tocar.
+ * - **Toda la cuenta:** también sin red.
  *
- * Razones espejo de `COMP_REASONS`
- * (`avoqado-server/src/services/mobile/comp-item.mobile.service.ts:22-29`) +
- * "Otro" con texto libre para no bloquear un caso que el catálogo no cubrió.
+ * El motivo es obligatorio y nadie lo trae puesto, como en el POS de ANDROID (hz:9a3fa1e1:D4): con «Error de entrada» ya elegido, todas las
+ * cortesías le salían al dueño con ese motivo. Los motivos son los de `COMP_REASONS` del SERVIDOR (`comp-item.mobile.service.ts`) + «Otro».
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CompOrderSheet(
     check: OrderDetail?,
@@ -70,140 +44,91 @@ fun CompOrderSheet(
     onConfirmWhole: (reason: String) -> Unit,
     onConfirmItems: (itemIds: Set<String>, reason: String) -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
-    var wholeOrder by remember(check?.id) { mutableStateOf(true) }
-    var selectedReason by remember { mutableStateOf(COMP_REASONS.first()) }
-    var customReason by remember { mutableStateOf("") }
-    var selectedItems by remember(check?.id) { mutableStateOf(emptySet<String>()) }
+    val seCobran = check?.items.orEmpty().filter { !it.isCortesia }
+    // Con varios se empieza por elegir: con «Toda la cuenta» ya puesta, dos toques regalaban la cuenta entera (hz:9a3fa1e1:D4).
+    var todaLaCuenta by remember(check?.id) { mutableStateOf(!isOnline || seCobran.size == 1) }
+    var elegidos by remember(check?.id) { mutableStateOf(emptySet<String>()) }
+    var motivo by remember { mutableStateOf<String?>(null) }
+    var otroMotivo by remember { mutableStateOf("") }
 
-    val compableItems = check?.items?.filter { !it.isCortesia } ?: emptyList()
-    val reason = if (selectedReason == OTHER_REASON) customReason.trim() else selectedReason
-    val itemCompDisabled = !wholeOrder && !isOnline
+    val porQue = if (motivo == OTRO_MOTIVO) otroMotivo.trim() else motivo.orEmpty()
+    val seRegalan = if (todaLaCuenta) seCobran else seCobran.filter { it.id in elegidos }
+    val faltaInternet = !todaLaCuenta && !isOnline
+    val lista = rememberLazyListState()
+    val alcance = rememberCoroutineScope()
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = modifier) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space4).padding(bottom = Spacing.Space6)) {
-            Text(text = "Cortesía", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(Spacing.Space1))
-            Text(
-                text = "Un plato salió mal, un reclamo, cortesía de la casa — elige qué se perdona.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(Spacing.Space4))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
-                FilterChip(selected = wholeOrder, onClick = { wholeOrder = true }, label = { Text("Toda la cuenta") })
-                FilterChip(selected = !wholeOrder, onClick = { wholeOrder = false }, label = { Text("Productos específicos") })
-            }
-            if (itemCompDisabled) {
-                Spacer(Modifier.height(Spacing.Space1))
-                Text(
-                    text = "Cortesía de productos ya enviados necesita conexión.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
+    HojaDeMesas(
+        titulo = "Cortesía",
+        explicacion = when {
+            isComping -> "Aplicando la cortesía…"
+            todaLaCuenta -> "Todo lo de esta cuenta (${contarProductos(seCobran)}) queda en $0.00."
+            else -> "Lo que elijas se queda en la cuenta, en $0.00."
+        },
+        onDismiss = onDismiss,
+        modifier = modifier,
+        ocupada = isComping,
+        boton = {
+            if (seRegalan.isNotEmpty() && motivo == null && !faltaInternet && lista.canScrollForward) {
+                // Con muchos productos los motivos quedan abajo, fuera de la vista: el botón que lo pide lleva ahí, como en los extras de un producto.
+                AvoqadoSecondaryButton(
+                    text = "Elige el motivo",
+                    onClick = { alcance.launch { lista.animateScrollToItem(lista.layoutInfo.totalItemsCount - 1) } },
+                    fullWidth = true,
+                )
+            } else {
+                AvoqadoButton(
+                    text = when {
+                        seRegalan.isEmpty() -> "Elige qué productos"
+                        porQue.isEmpty() -> if (motivo == null) "Elige el motivo" else "Escribe el motivo"
+                        todaLaCuenta -> "Aplicar cortesía a toda la cuenta"
+                        else -> "Aplicar cortesía · ${pesos(sumaDe(seRegalan))}"
+                    },
+                    // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
+                    onClick = { if (todaLaCuenta) onConfirmWhole(porQue) else onConfirmItems(seRegalan.mapTo(mutableSetOf()) { it.id }, porQue) },
+                    enabled = seRegalan.isNotEmpty() && porQue.isNotEmpty() && !faltaInternet,
+                    loading = isComping,
+                    fullWidth = true,
                 )
             }
-            Spacer(Modifier.height(Spacing.Space3))
-
-            if (!wholeOrder) {
-                if (compableItems.isEmpty()) {
+        },
+    ) {
+        if (seCobran.size > 1) {
+            Row(modifier = Modifier.padding(bottom = Spacing.Space3), horizontalArrangement = Arrangement.spacedBy(Spacing.Space2)) {
+                listOf(false to "Elegir productos", true to "Toda la cuenta").forEach { (toda, texto) ->
+                    OpcionDeTexto(texto, elegida = todaLaCuenta == toda, onClick = { todaLaCuenta = toda }, modifier = Modifier.weight(1f), enabled = !isComping)
+                }
+            }
+        }
+        ListaQueSeDesliza(lista) {
+            if (faltaInternet) {
+                item {
                     Text(
-                        text = "No hay productos por dar de cortesía.",
+                        text = "Sin internet sólo se puede regalar toda la cuenta.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 280.dp),
-                        contentPadding = PaddingValues(vertical = Spacing.Space2),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                    ) {
-                        items(compableItems, key = { it.id }) { item ->
-                            CompItemRow(
-                                item = item,
-                                selected = item.id in selectedItems,
-                                onToggle = { selectedItems = if (item.id in selectedItems) selectedItems - item.id else selectedItems + item.id },
-                            )
-                        }
-                    }
                 }
-                Spacer(Modifier.height(Spacing.Space3))
             }
-
-            Text(text = "Razón", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(Spacing.Space2))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.Space2),
-            ) {
-                (COMP_REASONS + OTHER_REASON).forEach { r ->
-                    FilterChip(
-                        selected = selectedReason == r,
-                        onClick = { selectedReason = r },
-                        label = { Text(r, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            if (!todaLaCuenta) {
+                items(seCobran, key = { it.id }) { item ->
+                    SelectableItemRow(
+                        item = item,
+                        precio = item.total,
+                        selected = item.id in elegidos,
+                        onToggle = { if (!isComping) elegidos = if (item.id in elegidos) elegidos - item.id else elegidos + item.id },
                     )
                 }
             }
-            if (selectedReason == OTHER_REASON) {
-                Spacer(Modifier.height(Spacing.Space2))
-                OutlinedTextField(
-                    value = customReason,
-                    onValueChange = { customReason = it },
-                    label = { Text("Especifica la razón") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions.Default,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            item {
+                Motivos("Motivo", MOTIVOS_DE_CORTESIA, motivo, { motivo = it }, otroMotivo, { otroMotivo = it }, enabled = !isComping)
             }
-
-            Spacer(Modifier.height(Spacing.Space4))
-            val confirmEnabled = reason.isNotBlank() && !isComping &&
-                if (wholeOrder) compableItems.isNotEmpty() else (selectedItems.isNotEmpty() && !itemCompDisabled)
-            AvoqadoButton(
-                text = if (wholeOrder) {
-                    "Dar de cortesía toda la cuenta"
-                } else if (selectedItems.isNotEmpty()) {
-                    "Dar de cortesía ${selectedItems.size} producto${if (selectedItems.size == 1) "" else "s"}"
-                } else {
-                    "Dar de cortesía"
-                },
-                onClick = { if (wholeOrder) onConfirmWhole(reason) else onConfirmItems(selectedItems, reason) },
-                enabled = confirmEnabled,
-                loading = isComping,
-                fullWidth = true,
-            )
         }
     }
 }
 
-@Composable
-private fun CompItemRow(item: OrderDetailItem, selected: Boolean, onToggle: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.Space3, vertical = Spacing.Space2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = selected, onCheckedChange = { onToggle() })
-            Text(
-                text = "${item.quantity}× ${item.productName ?: "Producto"}",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(text = moneyDisplay(item.total), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        }
-    }
-}
-
-private fun moneyDisplay(amount: BigDecimal): String = "$${amount.setScale(2, RoundingMode.HALF_UP).toPlainString()}"
-
-/** Espejo de `COMP_REASONS` — `avoqado-server/src/services/mobile/comp-item.mobile.service.ts:22-29`. */
-private val COMP_REASONS = listOf(
+/** Espejo de `COMP_REASONS` — `avoqado-server/src/services/mobile/comp-item.mobile.service.ts`. */
+private val MOTIVOS_DE_CORTESIA = listOf(
     "Error de entrada",
     "El cliente cambió de parecer",
     "Reclamo del cliente",
@@ -211,16 +136,13 @@ private val COMP_REASONS = listOf(
     "Descuento de empleado",
     "Especial del administrador",
 )
-private const val OTHER_REASON = "Otro"
 
 // ══════════════════════════════════════════════════════════════════════
 // PREVIEWS
 // ══════════════════════════════════════════════════════════════════════
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Preview(showBackground = true, widthDp = 480, heightDp = 720, name = "NEXGO 480×480")
 @Composable
-private fun CompOrderSheetPreview() {
+private fun CortesiaDeMuestra(isOnline: Boolean) {
     AvoqadoTheme {
         CompOrderSheet(
             check = OrderDetail(
@@ -231,7 +153,7 @@ private fun CompOrderSheetPreview() {
                 ),
             ),
             isComping = false,
-            isOnline = true,
+            isOnline = isOnline,
             onDismiss = {},
             onConfirmWhole = {},
             onConfirmItems = { _, _ -> },
@@ -239,21 +161,10 @@ private fun CompOrderSheetPreview() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Preview(showBackground = true, widthDp = 720, heightDp = 1280, name = "PAX A920 — sin red")
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640")
 @Composable
-private fun CompOrderSheetOfflinePreview() {
-    AvoqadoTheme {
-        CompOrderSheet(
-            check = OrderDetail(
-                id = "order-1",
-                items = listOf(OrderDetailItem(id = "i1", productName = "Café americano", quantity = 2, total = BigDecimal("90.00"))),
-            ),
-            isComping = false,
-            isOnline = false,
-            onDismiss = {},
-            onConfirmWhole = {},
-            onConfirmItems = { _, _ -> },
-        )
-    }
-}
+private fun CompOrderSheetPreview() = CortesiaDeMuestra(isOnline = true)
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640, name = "360×640 — sin internet")
+@Composable
+private fun CompOrderSheetOfflinePreview() = CortesiaDeMuestra(isOnline = false)

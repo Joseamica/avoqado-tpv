@@ -68,8 +68,28 @@ class TableSession @Inject constructor() {
         val localOrderId: String? = null,
         /** hz:d0449812:D1: las personas que faltan por pagar si el último cobro fue en «Partes iguales»; `null` = ninguna. */
         val partes: PartesPorCobrar? = null,
+        /**
+         * hz:9a3fa1e1:D4: al entrar, esta cuenta no tenía nada sin enviar: lo que haya después lo capturó quien está aquí. Se anota al entrar
+         * porque, del plano directo al menú, «Ver cuenta» nace cuando ya hay productos. `false` = no se sabe.
+         */
+        val sinBorradorAlEntrar: Boolean = false,
+        /** hz:9a3fa1e1:D4: cómo se llama y quién la atiende, según el plano. Mientras la cuenta no carga es lo único que lo dice. */
+        val nombre: String? = null,
+        /** hz:d5513640:D2: cuántas personas, según el plano. Sin internet «Nombre y personas» decía 1 en una cuenta de 3. */
+        val personas: Int? = null,
+        /** hz:9a3fa1e1:D4: «Cuenta 000243», si la mesa tenía varias al entrar y ésta no tiene nombre: el encabezado dice cuál es, como la ventana. */
+        val cuenta: String? = null,
+        val meseroId: String? = null,
+        val mesero: String? = null,
     ) {
-        val label: String get() = etiquetaDeMesa(tableNumber ?: tableId) + (areaName?.let { " · $it" } ?: "")
+        val label: String get() = titulo(nombre)
+
+        /**
+         * La mesa con el nombre de la cuenta; sin nombre, con [cuenta] o su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las personas y a quién
+         * atiende, y no cabía: «Comida de Luis · 3 personas · Atien…».
+         */
+        fun titulo(nombre: String?): String =
+            etiquetaDeMesa(tableNumber ?: tableId) + ((nombre?.trim()?.ifBlank { null } ?: cuenta ?: areaName)?.let { " · $it" } ?: "")
     }
 
     /**
@@ -124,6 +144,9 @@ class TableSession @Inject constructor() {
         tableNumber: String? = null,
         areaName: String? = null,
         mode: Mode = Mode.ORDERING,
+        sinBorradorAlEntrar: Boolean = false,
+        nombre: String? = null,
+        personas: Int? = null,
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -133,6 +156,9 @@ class TableSession @Inject constructor() {
             orderId = localOrderId,
             mode = mode,
             isProvisional = true,
+            sinBorradorAlEntrar = sinBorradorAlEntrar,
+            nombre = nombre,
+            personas = personas,
         )
     }
 
@@ -156,6 +182,15 @@ class TableSession @Inject constructor() {
     /** hz:d0449812:D1: como [updateTotal], no arranca otra sesión. */
     fun updatePartes(partes: PartesPorCobrar?) {
         _active.update { it?.copy(partes = partes) }
+    }
+
+    /** hz:d5513640:D2: «Nombre y personas» u otro aparato se lo cambió: el menú y, sin internet, el encabezado dicen el nuevo, no el de cuando se abrió. */
+    fun renombrar(orderId: String, nombre: String?) {
+        _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(nombre = nombre) ?: a }
+    }
+
+    fun cambiarPersonas(orderId: String, personas: Int) {
+        _active.update { a -> a?.takeIf { it.orderId == orderId || it.localOrderId == orderId }?.copy(personas = personas) ?: a }
     }
 
     fun clear() {

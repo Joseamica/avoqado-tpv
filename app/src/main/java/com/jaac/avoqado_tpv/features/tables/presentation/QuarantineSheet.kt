@@ -6,28 +6,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,94 +48,52 @@ import java.util.Locale
  * Se abre desde `TablesScreen` vía [QuarantineBadgeButton] — nunca sola:
  * un rechazo sin badge visible es un rechazo que nadie sabe buscar.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuarantineSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: QuarantineViewModel = hiltViewModel(),
-    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { viewModel.load() }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    HojaDeMesas(
+        titulo = "Acciones rechazadas",
+        // NO "sin conexión": el server RECHAZÓ la acción de forma PERMANENTE al reconectar, no es falta de señal. Ese wording ya generó una
+        // queja del founder en avoqado-android (Hallazgo #2 de `paridad-android-tpv.md`, 2026-08-06).
+        explicacion = when {
+            state.items.isEmpty() -> null
+            state.canResolve -> "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas."
+            // Paridad Android (`canResolve = roleManager.canIssueRefund`, MANAGER+): los demás ven el rechazo pero no lo hacen desaparecer —
+            // algunos son dinero (PAY_CASH rechazado). Se dice una vez aquí, no en cada tarjeta.
+            else -> "El servidor no aceptó estas acciones. Pide a un gerente que las marque como resueltas."
+        },
+        onDismiss = onDismiss,
         modifier = modifier,
+        loQueSeVe = state.items, // al marcar una, la de junto queda en su lugar
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Spacing.Space4)
-                .padding(bottom = Spacing.Space6),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.avoqadoColors.statusError,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.padding(start = Spacing.Space2))
-                Text(
-                    text = "Acciones rechazadas",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.height(Spacing.Space1))
-            Text(
-                // NO "sin conexión": esta terminal casi siempre tiene red
-                // perfecta cuando esta pantalla se abre. Lo que pasó es que
-                // el server RECHAZÓ la acción de forma PERMANENTE al
-                // reconectar — no es un síntoma de falta de señal, es un
-                // rechazo de negocio que necesita revisión humana. El wording
-                // anterior repetía el mismo error que ya generó una queja
-                // del founder en avoqado-android (ver KDoc de su
-                // `QuarantineSheet.kt`: "el nombre confundía el síntoma...
-                // con el problema") — paridad 2026-08-06, Hallazgo #2 de
-                // `paridad-android-tpv.md`.
-                text = "El servidor no aceptó estas acciones. Revísalas y márcalas como resueltas.",
-                style = MaterialTheme.typography.bodySmall,
+        when {
+            state.isLoading && state.items.isEmpty() -> Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space6),
+                contentAlignment = Alignment.Center,
+            ) { AvoqadoInlineLoading() }
+
+            state.items.isEmpty() -> Text(
+                text = "No hay acciones pendientes de revisión.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = Spacing.Space6),
             )
-            Spacer(Modifier.height(Spacing.Space4))
 
-            when {
-                state.isLoading && state.items.isEmpty() -> {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.Space6),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AvoqadoInlineLoading()
-                    }
-                }
-
-                state.items.isEmpty() -> {
-                    Text(
-                        text = "No hay acciones pendientes de revisión.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = Spacing.Space6),
+            else -> ListaQueSeDesliza {
+                items(state.items, key = { it.id }) { item ->
+                    QuarantineItemCard(
+                        item = item,
+                        canResolve = state.canResolve,
+                        onDismiss = { viewModel.dismiss(item.id) },
+                        zonaDelNegocio = viewModel.zonaDelNegocio,
                     )
-                }
-
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 480.dp),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.Space2),
-                    ) {
-                        items(state.items, key = { it.id }) { item ->
-                            QuarantineItemCard(
-                                item = item,
-                                canResolve = state.canResolve,
-                                onDismiss = { viewModel.dismiss(item.id) },
-                                zonaDelNegocio = viewModel.zonaDelNegocio,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -189,24 +138,7 @@ private fun QuarantineItemCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (canResolve) {
-                TextButton(onClick = onDismiss) {
-                    Text("Marcar resuelta")
-                }
-            } else {
-                // Paridad Android (`canResolve = roleManager.canIssueRefund`,
-                // MANAGER+): un WAITER/CASHIER ve el rechazo pero no puede
-                // hacerlo desaparecer — algunos son dinero (PAY_CASH
-                // rechazado). Texto en vez de botón deshabilitado silencioso:
-                // explica QUÉ hacer, no solo que no se puede.
-                Text(
-                    text = "Pide a un gerente que la marque como resuelta",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        if (canResolve) TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Marcar resuelta") }
     }
 }
 
@@ -224,15 +156,15 @@ internal fun formatQuarantineTime(epochMs: Long, zona: java.time.ZoneId): String
 @Composable
 fun QuarantineBadgeButton(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (count <= 0) return
-    BadgedBox(
-        modifier = modifier,
-        badge = {
-            Badge(containerColor = MaterialTheme.colorScheme.error) {
-                Text(if (count > 99) "99+" else "$count")
-            }
-        },
-    ) {
-        IconButton(onClick = onClick) {
+    IconButton(onClick = onClick, modifier = modifier) {
+        // El número va pegado al triángulo, dentro del botón: por fuera lo cortaban la orilla de arriba y el botón de al lado.
+        BadgedBox(
+            badge = {
+                Badge(containerColor = MaterialTheme.colorScheme.error) {
+                    Text(if (count > 99) "99+" else "$count")
+                }
+            },
+        ) {
             Icon(
                 imageVector = Icons.Default.Warning,
                 contentDescription = "$count ${if (count == 1) "acción rechazada" else "acciones rechazadas"} — toca para revisar",

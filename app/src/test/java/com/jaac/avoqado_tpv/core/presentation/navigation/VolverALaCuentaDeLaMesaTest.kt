@@ -48,7 +48,7 @@ class VolverALaCuentaDeLaMesaTest {
         // Sin `NavRoute.Home`: si es la PRIMERA ruta que se toca en el proceso, el companion de NavRoute (que lee
         // `Home.route`) se inicializa con `Home` todavía en null y truena (ExceptionInInitializerError, CI del PR #52).
         // La pila empieza en el plano de mesas, que es lo que importa aquí.
-        listOf(NavRoute.Tables, NavRoute.TableOrder, NavRoute.TableCheckout, NavRoute.Payment)
+        listOf(NavRoute.Tables, NavRoute.TableOrder, NavRoute.TableMenu, NavRoute.TableCheckout, NavRoute.Payment)
             .forEach { ruta -> grafo.addDestination(navegador.createDestination().apply { route = ruta.route }) }
         grafo.setStartDestination(NavRoute.Tables.route)
         nav.graph = grafo
@@ -120,6 +120,36 @@ class VolverALaCuentaDeLaMesaTest {
         nav.abrirCuentaDeLaMesa()
 
         assertEquals(NavRoute.TableCheckout.route, nav.currentDestination?.route)
+    }
+
+    @Test
+    fun `D4 abrir una mesa entra al menu y atras cae en la cuenta, no en el plano`() {
+        // Quien manda la ronda y pregunta por lo que falta de enviar es la cuenta: tiene que estar debajo.
+        val nav = controladorEnElPlano()
+
+        nav.abrirMenuDeLaMesa()
+        nav.abrirMenuDeLaMesa() // un doble toque no apila dos menús
+
+        assertEquals(NavRoute.TableMenu.route, nav.currentDestination?.route)
+        assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
+        assertTrue(nav.popBackStack())
+        assertEquals(NavRoute.Tables.route, nav.currentDestination?.route)
+    }
+
+    /** N86, 23-dic: el segundo toque de «Volver a Mesas» caía en la cuenta, que todavía se estaba yendo, y se salía hasta el inicio. */
+    @Test
+    fun `D4 un doble toque en atras regresa una sola pantalla`() {
+        val nav = controladorEnElPlano()
+        nav.abrirCobroDeLaMesa()
+        val cobrar = nav.currentBackStackEntry!!
+
+        SafeNavigationHelper.resetForTesting()
+        assertTrue(nav.regresarDe(cobrar))
+        SafeNavigationHelper.resetForTesting() // medio segundo después: el candado de 300 ms ya no lo detiene
+        assertFalse(nav.regresarDe(cobrar))
+
+        assertEquals(NavRoute.TableOrder.route, nav.currentDestination?.route)
     }
 
     @Test

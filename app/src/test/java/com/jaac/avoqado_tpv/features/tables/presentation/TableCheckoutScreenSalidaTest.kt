@@ -23,7 +23,7 @@ class TableCheckoutScreenSalidaTest {
 
     private val cuerpo: String by lazy {
         val inicio = pantalla.indexOf("fun TableCheckoutScreen(")
-        val fin = pantalla.indexOf("private fun TableCheckoutScreenContent(")
+        val fin = pantalla.indexOf("internal fun TableCheckoutScreenContent(")
         require(inicio >= 0 && fin > inicio) { "No encontré el cuerpo de TableCheckoutScreen" }
         pantalla.substring(inicio, fin)
     }

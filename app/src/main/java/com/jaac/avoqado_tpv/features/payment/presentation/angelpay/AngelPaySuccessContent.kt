@@ -446,7 +446,7 @@ fun AngelPaySuccessContent(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "$${String.format(Locale.US, "%.2f", totalAmount)}",
+                        text = "$${String.format(Locale.US, "%,.2f", totalAmount)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -473,7 +473,7 @@ fun AngelPaySuccessContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "$${String.format(Locale.US, "%.2f", subtotalAmount)}",
+                        text = "$${String.format(Locale.US, "%,.2f", subtotalAmount)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -490,7 +490,7 @@ fun AngelPaySuccessContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "$${String.format(Locale.US, "%.2f", tipAmount)}",
+                        text = "$${String.format(Locale.US, "%,.2f", tipAmount)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

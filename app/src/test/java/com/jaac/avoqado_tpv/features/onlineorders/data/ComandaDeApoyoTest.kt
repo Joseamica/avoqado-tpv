@@ -164,11 +164,11 @@ class ComandaDeApoyoTest {
     @Test
     fun `Ruling 9 con posibleRepetida la comanda dice POSIBLE REPETIDA arriba`() = runTest {
         coEvery { folios.reclamarImpresion("v1", "ord-1") } returns Result.success(ReclamoDeComanda(true, posibleRepetida = true))
-        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        every { impresora.printKitchenTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.success(Unit)
 
         comanda.intentar("v1", folio)
 
-        verify(exactly = 1) { impresora.printKitchenTicket("W7K3P", null, any(), null, "Ana", "sin azúcar, por favor", true, true) }
+        verify(exactly = 1) { impresora.printKitchenTicket("W7K3P", null, any(), null, "Ana", "sin azúcar, por favor", true, true, any()) }
         coVerify(exactly = 1) { folios.confirmarImpresion("v1", "ord-1") }
     }
 

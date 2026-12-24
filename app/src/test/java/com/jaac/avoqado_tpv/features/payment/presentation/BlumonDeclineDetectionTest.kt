@@ -50,6 +50,15 @@ class BlumonDeclineDetectionTest {
     fun `refund mode uses the refund prefix`() {
         assertThat(blumonDeclineMessage("", "X", isRefund = true)).contains("Reembolso rechazado")
     }
+
+    /** `1A`: el banco no rechaza, pide el chip. Con el SDK lo dice el ViewModel; con el motor llega aquí (hz:4583764e:D3, condición 11). */
+    @Test
+    fun `cuando el banco pide insertar la tarjeta, lo pide y deja reintentar, sin decir rechazado`() {
+        for (leyenda in listOf("INSERTE TARJETA", "Inserte tarjeta")) {
+            assertThat(blumonDeclineMessage(null, leyenda, isRefund = false))
+                .isEqualTo("Esta tarjeta requiere chip.\n\nInserta la tarjeta y presiona Reintentar.")
+        }
+    }
 }
 
 /**

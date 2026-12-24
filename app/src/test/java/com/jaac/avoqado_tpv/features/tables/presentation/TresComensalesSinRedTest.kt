@@ -1,0 +1,201 @@
+package com.jaac.avoqado_tpv.features.tables.presentation
+
+import android.app.Application
+import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.data.RenglonDeCuenta
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.SPLIT_ORDER
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.ORIGINAL
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.POZOLE
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.REFRESCO
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.TACOS
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.seLleva
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * hz:14c40593:D5: la promesa. Tres personas de la «Mesa 4» pagan cada una lo suyo SIN INTERNET, desde «Cobrar», y al volver la conexión todo
+ * cuadra, también cuando el SERVIDOR no acepta una separación: el dinero nunca se pierde ni se cobra dos veces.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, application = Application::class, sdk = [28])
+class TresComensalesSinRedTest {
+
+    private val mesa = MesaDePrueba()
+    private val servidor = mesa.servidor
+    private lateinit var cobrar: TableCheckoutViewModel
+
+    @After
+    fun cerrar() = mesa.cerrar()
+
+    @Test
+    fun `P1 cada quien paga lo suyo sin internet y al volver no queda nada por resolver`() {
+        abrirYQuedarseSinInternet()
+
+        separarYCobrar(POZOLE)
+        volverALaOriginal()
+        separarYCobrar(REFRESCO)
+        volverALaOriginal()
+        cobrarTodo()
+
+        assertThat(mesa.tiposEnLaCola()).containsExactly(SPLIT_ORDER, PAY_CASH, SPLIT_ORDER, PAY_CASH, PAY_CASH).inOrder()
+        assertThat(cobrado()).containsExactly(8_910L, 3_960L, 11_880L).inOrder()
+
+        volverElInternet()
+        assertThat(servidor.cuentas.values.map { it.pagos to it.debe })
+            .containsExactly(listOf(11_880L) to 0L, listOf(8_910L) to 0L, listOf(3_960L) to 0L).inOrder()
+        assertThat(mesa.rechazadas()).isEmpty()
+    }
+
+    @Test
+    fun `P1 si no acepta la segunda separación, su efectivo se queda en la cuenta original`() {
+        abrirYQuedarseSinInternet()
+        separarYCobrar(POZOLE)
+        volverALaOriginal()
+        separarYCobrar(REFRESCO)
+        volverALaOriginal()
+        cobrarTodo()
+
+        volverElInternet(rechaza = REFRESCO)
+
+        assertThat(servidor.cuentas.getValue(ORIGINAL).pagos).containsExactly(3_960L, 11_880L).inOrder()
+        assertThat(servidor.cuentas.values.map { it.debe }).containsExactly(0L, 0L)
+        assertThat(mesa.rechazadas()).containsExactly(SPLIT_ORDER)
+    }
+
+    @Test
+    fun `P1 si no acepta la segunda antes de cobrarla, la original vuelve a deber eso y se cobra ahí`() {
+        abrirYQuedarseSinInternet()
+        separarYCobrar(POZOLE)
+        volverALaOriginal()
+        cobrar = mesa.separar(cobrar, REFRESCO)
+        val refresco = mesa.session.current()!!.orderId
+        volverALaOriginal()
+        cobrarTodo()
+        assertThat(mesa.cuentasDelPlano()).containsExactly(refresco, "39.60")
+        mesa.tocarEnElPlano(refresco, lugar = 3, cuentas = 3)
+        cobrar = mesa.entrarACobrar()
+
+        servidor.rechaza = { if (it.seLleva(REFRESCO)) "Ese producto ya no está en la cuenta." else null }
+        mesa.ponerInternet(true)
+        mesa.hasta("regresa a la original") { cobrar.state.value.let { it.check?.id == ORIGINAL && it.remaining.toPlainString() == "39.60" } }
+
+        assertThat(cobrar.state.value.avisoDelCobro).isEqualTo("No se pudo separar «Mesa 4 - 3». Ese producto ya no está en la cuenta.")
+        assertThat(mesa.cuentasDelPlano()).isEmpty() // desde aquí la enseña el SERVIDOR
+        assertThat(servidor.vecesQueSeLibero).isEqualTo(0)
+
+        cobrarTodo()
+        assertThat(servidor.cuentas.values.map { it.debe }).containsExactly(0L, 0L)
+        assertThat(mesa.rechazadas()).containsExactly(SPLIT_ORDER)
+    }
+
+    @Test
+    fun `P1 si no acepta la primera, los tres efectivos pagan completa la cuenta original`() {
+        abrirYQuedarseSinInternet()
+        separarYCobrar(POZOLE)
+        volverALaOriginal()
+        separarYCobrar(REFRESCO)
+        volverALaOriginal()
+        cobrarTodo()
+
+        volverElInternet(rechaza = POZOLE)
+
+        assertThat(servidor.cuentas.values.single().pagos).containsExactly(8_910L, 3_960L, 11_880L).inOrder()
+        assertThat(servidor.cuentas.values.single().debe).isEqualTo(0L)
+        assertThat(mesa.rechazadas()).containsExactly(SPLIT_ORDER, SPLIT_ORDER) // la segunda tampoco: ya tenía un abono
+    }
+
+    @Test
+    fun `P1 la original se cobra primero y la separación no se acepta, queda pagada exacta`() {
+        abrirYQuedarseSinInternet()
+        cobrar = mesa.separar(cobrar, POZOLE)
+        val pozole = mesa.session.current()!!.orderId
+        volverALaOriginal()
+        cobrarTodo()
+        mesa.tocarEnElPlano(pozole, lugar = 2, cuentas = 2)
+        cobrar = mesa.entrarACobrar()
+        cobrarTodo()
+
+        volverElInternet(rechaza = POZOLE)
+
+        assertThat(servidor.cuentas.values.single().pagos).containsExactly(15_840L, 8_910L).inOrder()
+        assertThat(servidor.cuentas.values.single().debe).isEqualTo(0L)
+        assertThat(mesa.rechazadas()).containsExactly(SPLIT_ORDER) // y ningún «Liberar mesa»
+    }
+
+    @Test
+    fun `P1 sube sólo la primera, se vuelve a ir el internet y la original se cobra en lo que le quedó`() {
+        abrirYQuedarseSinInternet()
+        separarYCobrar(POZOLE)
+        volverALaOriginal()
+        separarYCobrar(REFRESCO)
+
+        servidor.enCurso = { it.seLleva(REFRESCO) }
+        mesa.ponerInternet(true)
+        mesa.subirLaCola()
+        mesa.ponerInternet(false)
+        servidor.enCurso = { false }
+        volverALaOriginal()
+        cobrarTodo()
+
+        assertThat(cobrado().last()).isEqualTo(11_880L)
+        volverElInternet()
+        assertThat(servidor.cuentas.values.map { it.debe }).containsExactly(0L, 0L, 0L)
+        assertThat(mesa.rechazadas()).isEmpty()
+    }
+
+    @Test
+    fun `P1 separa, deshace y separa otra cosa, todo sin internet`() {
+        abrirYQuedarseSinInternet()
+        mesa.separar(cobrar, POZOLE)
+        val pozole = mesa.session.current()!!.orderId
+        mesa.encolar("MERGE_ORDERS", """{"orderId":"$ORIGINAL","sourceLocalOrderId":"$pozole","deshacerSeparacion":true,"porCuenta":true}""")
+
+        volverALaOriginal()
+        separarYCobrar(REFRESCO)
+        volverALaOriginal()
+        cobrarTodo()
+
+        assertThat(cobrado()).containsExactly(3_960L, 20_790L).inOrder()
+        volverElInternet()
+        assertThat(servidor.cuentas.values.map { it.debe }).containsExactly(0L, 0L, 0L)
+        assertThat(servidor.cuentas.getValue(ORIGINAL).renglones).containsExactly(TACOS, POZOLE)
+        assertThat(mesa.rechazadas()).isEmpty()
+    }
+
+    // ── Lo que hace el MESERO ───────────────────────────────────────────────
+
+    private fun abrirYQuedarseSinInternet() {
+        mesa.tocarEnElPlano()
+        cobrar = mesa.entrarACobrar()
+        mesa.hasta("lee la cuenta") { cobrar.state.value.remaining.toPlainString() == "247.50" && cobrar.state.value.check != null }
+        mesa.ponerInternet(false)
+    }
+
+    private fun separarYCobrar(renglon: RenglonDeCuenta) {
+        cobrar = mesa.separar(cobrar, renglon)
+        cobrarTodo()
+    }
+
+    private fun cobrarTodo() {
+        assertThat(mesa.pagarEnEfectivo(cobrar).isSettlingPayment).isTrue()
+        mesa.hasta("suelta la mesa") { mesa.session.current() == null }
+    }
+
+    private fun volverALaOriginal() {
+        mesa.tocarEnElPlano(ORIGINAL)
+        cobrar = mesa.entrarACobrar()
+    }
+
+    private fun volverElInternet(rechaza: RenglonDeCuenta? = null) {
+        servidor.rechaza = { fila -> "No se puede separar.".takeIf { rechaza != null && fila.seLleva(rechaza) } }
+        mesa.ponerInternet(true)
+        mesa.subirLaCola()
+        assertThat(mesa.cola().count { it.status == "PENDING" }).isEqualTo(0)
+    }
+
+    private fun cobrado(): List<Long> = mesa.cobrosEnLaCola().map { it.get("amountCents").asLong }
+}

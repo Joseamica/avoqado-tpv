@@ -12,6 +12,8 @@
              apunta la copia .lab a http://192.168.100.70:3020. Sin esta línea Android la bloqueaba (CLEARTEXT not
              permitted) y la TPV se quedaba en «Activar Terminal». -->
         <domain includeSubdomains="false">192.168.100.70</domain>
+        <!-- 23-dic-2026: el servidor de QA en la mini. -->
+        <domain includeSubdomains="false">192.168.100.58</domain>
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
     </domain-config>

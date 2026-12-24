@@ -26,6 +26,12 @@ class EtiquetaDeMesaTest {
         assertEquals("Mesa", etiquetaDeMesa("Mesa"))
     }
 
+    @Test
+    fun `con varias cuentas la primera es la mesa y las demas dicen su lugar (D5)`() {
+        assertEquals(listOf("Mesa 4", "Mesa 4 - 2", "Mesa 4 - 3"), (1..3).map { etiquetaDeCuenta("4", it) })
+        assertEquals("Bar 1 - 2", etiquetaDeCuenta("Bar 1", 2))
+    }
+
     /** hz:9a3fa1e1:D4: en la lista salían M1, M13, M3… */
     @Test
     fun `las mesas van en el orden en que se cuentan (D4)`() {

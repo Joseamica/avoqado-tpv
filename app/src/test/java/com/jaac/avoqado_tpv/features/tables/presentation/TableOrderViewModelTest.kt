@@ -86,6 +86,7 @@ class TableOrderViewModelTest {
     private val secureStorage = mockk<SecureStorage>()
     private val networkMonitor = mockk<NetworkMonitor>()
     private val autorizacion = mockk<AutorizacionDeGerente>()
+    private val separarCuenta = sinSeparar()
     private val socketManager = mockk<SocketManager>()
     private val conexion = com.jaac.avoqado_tpv.core.util.ConnectionStateManager()
     private val avisosDelSocket = MutableSharedFlow<SocketEvent>()
@@ -119,6 +120,8 @@ class TableOrderViewModelTest {
         every { networkMonitor.networkStateFlow } returns emptyFlow()
         coEvery { syncOutbox.vivasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.porSubir(any()) } returns emptyList()
+        coEvery { syncOutbox.separacionesQueMencionan(any(), any()) } returns emptyList()
+        coEvery { repository.esperaSuSeparacion(any(), any()) } returns false
         coEvery { syncOutbox.aperturasConfirmadasQueMencionan(any(), any()) } returns emptyList()
         coEvery { syncOutbox.aperturasConfirmadasConResultado(any(), any()) } returns emptyList()
         coEvery { syncOutbox.confirmadasConCuentaAparte(any(), any()) } returns emptyList()
@@ -150,6 +153,7 @@ class TableOrderViewModelTest {
         envioDeRondas = envioDeRondas,
         socketManager = socketManager,
         connectionStateManager = conexion,
+        separarCuenta = separarCuenta,
     ).apply { alVolverAlFrente() } // la pantalla al frente
 
     // region — D1 (hz:163ad26c:D1): la pantalla de la mesa se entera de lo que OTRO aparato le hace a la cuenta
@@ -1035,51 +1039,7 @@ class TableOrderViewModelTest {
 
     // endregion
 
-    // region — Fase 1: splitOrder / compWholeOrder / compItems / moveOrder
-
-    @Test
-    fun splitOrder_manda_TODOS_los_itemIds_seleccionados_en_UNA_sola_llamada() = runTest {
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
-        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
-        coEvery { repository.splitOrder(venueId, "orden-1", listOf("i1", "i2")) } returns
-            Result.success(TablesRepository.SplitOutcome(queued = false, createdOrderId = "order-2", createdOrderNumber = "A-101", sourceVersion = 2))
-        val viewModel = createViewModel()
-
-        viewModel.splitOrder(setOf("i1", "i2"))
-
-        // UNA sola invocación con la lista COMPLETA — nunca una llamada por artículo.
-        coVerify(exactly = 1) { repository.splitOrder(venueId, "orden-1", listOf("i1", "i2")) }
-        // Dónde quedó; el folio no le dice nada al mesero.
-        assertThat(viewModel.notice.value).isEqualTo("Cuenta separada: la nueva está en esta misma mesa")
-        assertThat(viewModel.error.value).isNull()
-    }
-
-    @Test
-    fun splitOrder_sin_seleccion_marca_error_sin_llamar_al_repositorio() = runTest {
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
-        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(OrderDetail(id = "orden-1"))
-        val viewModel = createViewModel()
-
-        viewModel.splitOrder(emptySet())
-
-        coVerify(exactly = 0) { repository.splitOrder(any(), any(), any()) }
-        assertThat(viewModel.error.value).isNotNull()
-    }
-
-    @Test
-    fun splitOrder_ownership_bloquea_a_quien_no_es_dueno() = runTest {
-        ownershipFlow.value = TablesRepository.TableOwnership(enforced = true, canManageAll = false, staffId = "yo")
-        tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
-        coEvery { repository.getOrder(venueId, "orden-1") } returns Result.success(
-            OrderDetail(id = "orden-1", servedBy = OrderStaffSummary(id = "otro-mesero", firstName = "Fátima", lastName = "Flores")),
-        )
-        val viewModel = createViewModel()
-
-        viewModel.splitOrder(setOf("i1"))
-
-        coVerify(exactly = 0) { repository.splitOrder(any(), any(), any()) }
-        assertThat(viewModel.error.value).contains("Fátima Flores")
-    }
+    // region — Fase 1: compWholeOrder / compItems / moveOrder
 
     @Test
     fun compWholeOrder_encolado_sin_red_se_ve_como_pendiente_NUNCA_error() = runTest {
@@ -1434,6 +1394,35 @@ class TableOrderViewModelTest {
         viewModel.mergeOrders(viewModel.mergeCandidates.value.last())
 
         coVerify(exactly = 1) { repository.mergeOrders(venueId, "orden-1", "orden-3") }
+
+        // hz:14c40593:D5 (H9): a la 2 se le quedó un café sin enviar.
+        pendingCart.ensureOrder("orden-2")
+        pendingCart.addSimple("cafe", "Café", BigDecimal("45.00"))
+        pendingCart.ensureOrder("orden-1")
+        viewModel.loadMergeCandidates()
+        assertThat(viewModel.mergeCandidates.value.filter { it.motivo?.startsWith("Envía o quita") == true }.map { it.cuenta.id }).containsExactly("orden-2")
+    }
+
+    /** hz:14c40593:D5: el SERVIDOR todavía no sabe de ese cobro y las juntaría: llegaría a una cuenta que ya no existe. */
+    @Test
+    fun D5_con_un_cobro_sin_subir_de_cualquiera_de_las_dos_no_se_junta_nada() = runTest {
+        val viewModel = conCuenta()
+        for (cobrada in listOf("orden-1", "orden-2")) {
+            coEvery { separarCuenta.cobroPorSubir(venueId, any(), any()) } returns "Esta cuenta tiene un cobro sin sincronizar".takeIf { cobrada == "orden-1" }
+            coEvery { separarCuenta.conCobroPorSubir(venueId, any()) } answers { cobrada in secondArg<List<String>>() }
+
+            viewModel.mergeOrders(cuentaDeOtraMesa)
+
+            assertThat(viewModel.error.value).isEqualTo("Una de estas cuentas ya tiene un pago: ya no se pueden juntar.")
+            assertThat(viewModel.isMerging.value).isFalse()
+            viewModel.consumeError(viewModel.error.value!!, cortesias = 0)
+        }
+        coVerify(exactly = 0) { repository.mergeOrders(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { autorizacion.paraPermiso(any(), any(), any(), any(), any(), any()) }
+
+        coEvery { repository.getTables(venueId) } returns Result.success(listOf(DiningTable(id = "mesa-7", number = "7", openOrders = listOf(OpenCheckSummary(id = "orden-2", itemCount = 1)))))
+        viewModel.loadMergeCandidates()
+        assertThat(viewModel.mergeCandidates.value.single().motivo).isEqualTo("Ya tiene un pago")
     }
 
     private val cuentaDeOtraMesa = CuentaParaJuntar(DiningTable(id = "mesa-7", number = "7"), OpenCheckSummary(id = "orden-2"))
@@ -1584,7 +1573,7 @@ class TableOrderViewModelTest {
     // 🔴 Fix online-primero (2026-08-07): el rechazo ahora puede llegar como
     // BackendHttpException directo de la ruta online (no solo como
     // CancelOrderRejectedException de un ack offline) — ver KDoc de
-    // TablesRepository.cancelOrder. Mismo criterio que mergeOrders/splitOrder.
+    // TablesRepository.cancelOrder. Mismo criterio que mergeOrders.
     @Test
     fun cancelOrder_rechazado_online_BackendHttpException_muestra_el_mensaje_real_y_NO_limpia_la_sesion() = runTest {
         tableSession.start(TableSession.Active(tableId = "mesa-1", orderId = "orden-1"))
@@ -3109,16 +3098,6 @@ class TableOrderViewModelTest {
     fun D6_con_una_ronda_sin_subir_cancelar_va_detras_de_ella_en_la_cola() = runTest {
         // Codex r7 #6
         coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("orden-1")
-        coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))
-        mesaConDosCafes().cancelOrder("se fueron")
-
-        coVerify(exactly = 1) { repository.cancelOrder(venueId, "orden-1", false, "se fueron", detrasDeLaCola = true) }
-    }
-
-    @Test
-    fun D6_con_un_abono_sin_subir_cancelar_tambien_espera() = runTest {
-        // Codex r10 #1
-        coEvery { syncOutbox.porSubir(venueId) } returns rondaSinSubir("orden-1").map { it.copy(type = SyncIntentTypes.PAY_CASH) }
         coEvery { repository.cancelOrder(any(), any(), any(), any(), any()) } returns Result.success(TablesRepository.CancelOutcome(queued = true))
         mesaConDosCafes().cancelOrder("se fueron")
 

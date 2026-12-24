@@ -54,6 +54,7 @@ class TablesRepositoryPhase3ActionsTest {
     fun setUp() {
         clearMocks(api, outbox)
         coEvery { outbox.enqueue(any(), any(), any(), any()) } returns "intent-id"
+        coEvery { outbox.vivasQueMencionan(any(), any()) } returns emptyList()
         // hz:6d7988af:D4: sin identidad del aparato la llave del toque no viaja (como hoy); las pruebas de la llave la ponen.
         every { outbox.identidadUuid } returns null
         repo = TablesRepository(api, outbox, permissions, mockk(relaxed = true))

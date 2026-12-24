@@ -3,10 +3,12 @@ package com.jaac.avoqado_tpv.features.tables.data
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.AddOrderItemRequest
+import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeCuenta
 import com.jaac.avoqado_tpv.features.tables.domain.etiquetaDeMesa
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicLong
@@ -77,20 +79,31 @@ class TableSession @Inject constructor() {
         val nombre: String? = null,
         /** hz:d5513640:D2: cuántas personas, según el plano. Sin internet «Nombre y personas» decía 1 en una cuenta de 3. */
         val personas: Int? = null,
-        /** hz:9a3fa1e1:D4: «Cuenta 000243», si la mesa tenía varias al entrar y ésta no tiene nombre: el encabezado dice cuál es, como la ventana. */
-        val cuenta: String? = null,
+        /** hz:14c40593:D5: qué lugar tiene esta cuenta entre las [cuentas] que tenía la mesa al entrar: la segunda es «Mesa 4 - 2» ([titulo]). */
+        val lugar: Int = 1,
+        val cuentas: Int = 1,
+        /** Cómo se llaman las cuentas de la mesa: al deshacer una separación, la original regresa con lo suyo ([regresarALaOriginal]). */
+        val rotulos: Map<String, Rotulo> = emptyMap(),
         val meseroId: String? = null,
         val mesero: String? = null,
+        /** hz:14c40593:D5: qué pasó para llegar a esta cuenta («Separación deshecha»): lo dice la pantalla que se abre ([tomarAviso]). */
+        val aviso: String? = null,
     ) {
         val label: String get() = titulo(nombre)
 
         /**
-         * La mesa con el nombre de la cuenta; sin nombre, con [cuenta] o su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las personas y a quién
-         * atiende, y no cabía: «Comida de Luis · 3 personas · Atien…».
+         * La mesa con el nombre de la cuenta; sin nombre, con su lugar («Mesa 4 - 2») y su área. hz:9a3fa1e1:D4: el nombre iba abajo, junto a las
+         * personas y a quién atiende, y no cabía: «Comida de Luis · 3 personas · Atien…».
          */
-        fun titulo(nombre: String?): String =
-            etiquetaDeMesa(tableNumber ?: tableId) + ((nombre?.trim()?.ifBlank { null } ?: cuenta ?: areaName)?.let { " · $it" } ?: "")
+        fun titulo(nombre: String?): String {
+            val mesa = tableNumber ?: tableId
+            nombre?.trim()?.ifBlank { null }?.let { return "${etiquetaDeMesa(mesa)} · $it" }
+            return etiquetaDeCuenta(mesa, lugar) + areaName?.let { " · $it" }.orEmpty()
+        }
     }
+
+    /** hz:14c40593:D5: el lugar de una cuenta en su mesa y el nombre que le pusieron. */
+    data class Rotulo(val lugar: Int = 1, val nombre: String? = null)
 
     /**
      * hz:d0449812:D1: una cuenta a media división en «Partes iguales». Antes cada cobro volvía a dividir lo que faltaba entre TODOS:
@@ -126,6 +139,9 @@ class TableSession @Inject constructor() {
 
     fun current(): Active? = _active.value
 
+    /** El [Active.aviso] de la sesión, una sola vez. */
+    fun tomarAviso(): String? = _active.getAndUpdate { it?.copy(aviso = null) }?.aviso
+
     /** Arranca la sesión directo con un [Active] ya completo (camino ONLINE feliz — id real desde el inicio). */
     fun start(session: Active) {
         _epoch.incrementAndGet()
@@ -147,6 +163,9 @@ class TableSession @Inject constructor() {
         sinBorradorAlEntrar: Boolean = false,
         nombre: String? = null,
         personas: Int? = null,
+        lugar: Int = 1,
+        cuentas: Int = 1,
+        rotulos: Map<String, Rotulo> = emptyMap(),
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -159,6 +178,9 @@ class TableSession @Inject constructor() {
             sinBorradorAlEntrar = sinBorradorAlEntrar,
             nombre = nombre,
             personas = personas,
+            lugar = lugar,
+            cuentas = cuentas,
+            rotulos = rotulos,
         )
     }
 
@@ -224,6 +246,19 @@ class TableSession @Inject constructor() {
             version = version,
             isProvisional = false,
             localOrderId = localOrderId,
+        )
+    }
+
+    /**
+     * hz:14c40593:D5: la cuenta [nueva] no se pudo separar: la sesión regresa a la [original], donde siguen sus productos. Como al promoverla,
+     * no sube la [epoch]. La versión es la mínima y el total el de antes: la relectura trae los buenos.
+     */
+    fun regresarALaOriginal(nueva: String, original: String) {
+        val session = _active.value?.takeIf { it.orderId == nueva } ?: return
+        val suyo = session.rotulos[original] ?: Rotulo()
+        _active.value = session.copy(
+            orderId = original, orderNumber = null, version = 1, isProvisional = false, localOrderId = nueva, nombre = suyo.nombre, partes = null,
+            lugar = suyo.lugar, cuentas = (session.cuentas - 1).coerceAtLeast(1),
         )
     }
 

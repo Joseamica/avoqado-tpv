@@ -47,6 +47,17 @@ internal fun NavController.abrirMenuDeLaMesa() {
 }
 
 /**
+ * hz:14c40593:D5: se separó una cuenta desde «Cobrar»: se vuelve a entrar para cobrar la nueva, sin propina ni nada de la anterior. Sólo si
+ * ese «Cobrar» ([entrada]) sigue al frente: el que ya se está yendo no abre nada.
+ */
+internal fun NavController.volverAEntrarACobrar(entrada: NavBackStackEntry) {
+    if (currentBackStackEntry != entrada) return
+    navigate(NavRoute.TableCheckout.route) {
+        popUpTo(NavRoute.TableCheckout.route) { inclusive = true }
+    }
+}
+
+/**
  * hz:9a3fa1e1:D4 (N86, 23-dic): «atrás» de una pantalla de Mesas, sólo si [entrada] sigue al frente. Mientras se va (0.7 s) todavía recibe toques, y el
  * segundo de «Volver a Mesas» se salía hasta el inicio.
  */

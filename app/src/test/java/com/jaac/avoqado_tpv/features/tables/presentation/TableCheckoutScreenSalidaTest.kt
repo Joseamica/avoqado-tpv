@@ -40,6 +40,14 @@ class TableCheckoutScreenSalidaTest {
         )
     }
 
+    /** hz:14c40593:D17: con un cobro por subir el «no» llega sin esperar; la hoja es modal y tapaba el porqué. */
+    @Test
+    fun `las hojas de descuento y cargo tambien se quitan cuando se niega sin esperar`() {
+        for (enCurso in listOf("isApplyingDiscount", "isApplyingServiceCharge")) {
+            assertTrue("La hoja de $enCurso no se cierra con el aviso", cuerpo.contains("LaunchedEffect($enCurso, state.error)"))
+        }
+    }
+
     @Test
     fun `sin sesion la pantalla sale al plano de UN salto y con la mesa liberada espera a que se cierre el recibo`() {
         assertTrue(

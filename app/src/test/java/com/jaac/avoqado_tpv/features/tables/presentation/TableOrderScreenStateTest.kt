@@ -1,6 +1,10 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_CAMBIOS
+import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
+import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
+import com.jaac.avoqado_tpv.features.tables.data.paraSeparar
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetail
 import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import org.junit.Test
@@ -62,7 +66,7 @@ class TableOrderScreenStateTest {
         val pantalla = java.io.File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation/TableOrderScreen.kt").readText()
         val llamada = pantalla.substring(pantalla.indexOf("checkTotal = montoDePagar("))
         val argumentos = llamada.substring(0, llamada.indexOf("),"))
-        assertThat(argumentos).contains("isProvisional = session.isProvisional")
+        assertThat(argumentos).contains("isProvisional = sinSubir")
         assertThat(argumentos).contains("saldoProvisional = saldoProvisional")
         // hz:80ad6cb1:D2: «Pagar» dice lo mismo que «Restante», también con efectivo de esta terminal sin confirmar.
         assertThat(argumentos).contains("porConfirmar = efectivoPorConfirmar")
@@ -328,8 +332,16 @@ class TableOrderScreenStateTest {
 
     // region — hz:9a3fa1e1:D4 (22-dic): ⋮ dice por qué algo está apagado, y el pie qué sigue
 
-    private fun motivos(check: OrderDetail? = orderWithItems(), ajenaDe: String? = null, isProvisional: Boolean = false, enviando: Boolean = false) =
-        motivosDelMenu(check, ajenaDe, isProvisional, enviando)
+    private fun motivos(
+        check: OrderDetail? = orderWithItems(),
+        ajenaDe: String? = null,
+        isProvisional: Boolean = false,
+        enviando: Boolean = false,
+        noSeSepara: String? = null,
+    ) = motivosDelMenu(
+        check, ajenaDe, isProvisional, enviando,
+        separable = check?.takeIf { it.items.isNotEmpty() }?.let { SepararCuenta.Revisada(it.paraSeparar(cobrable = true), noSeSepara) },
+    )
 
     @Test
     fun D4_en_una_cuenta_normal_todo_se_puede() {
@@ -361,6 +373,16 @@ class TableOrderScreenStateTest {
         assertThat(motivos(check = regalada).cortesia).isEqualTo("Ya todo es cortesía")
     }
 
+    /** hz:14c40593:D5: antes se elegía todo en la hoja y el rechazo salía al final. */
+    @Test
+    fun D5_separar_dice_por_que_no_se_puede_antes_de_abrir_la_hoja() {
+        assertThat(motivos(noSeSepara = "Esta cuenta tiene un premio aplicado: quítalo para separarla.").separar)
+            .isEqualTo("Esta cuenta tiene un premio aplicado: quítalo para separarla.")
+        // Los dos productos de un combo se van juntos: es como tener uno solo.
+        val combo = orderWithItems().let { it.copy(items = it.items.take(2).map { i -> i.copy(orderPromotionId = "combo-1") }) }
+        assertThat(motivos(check = combo).separar).isEqualTo("Necesita dos productos o más")
+    }
+
     /** El SERVIDOR rechaza las cuatro con un abono; antes se elegía todo y el rechazo salía al final. */
     @Test
     fun D4_con_un_abono_ni_separar_ni_cortesia_ni_juntar_ni_cancelar() {
@@ -375,10 +397,27 @@ class TableOrderScreenStateTest {
     }
 
     @Test
+    fun D5_con_un_cobro_de_esta_terminal_que_no_ha_subido_tampoco_se_junta() {
+        assertThat(motivos(noSeSepara = SEPARAR_CON_COBRO).juntar).isEqualTo("Ya tiene un pago")
+        assertThat(motivos(noSeSepara = "Esta cuenta tiene un premio aplicado: quítalo para separarla.").juntar).isNull()
+    }
+
+    /** hz:14c40593:D17: la cortesía le ganaba al cobro. Cancelar sigue: con uno por revisar es la salida de esa cuenta. */
+    @Test
+    fun D17_con_un_cobro_de_esta_terminal_que_no_ha_subido_tampoco_hay_cortesia() {
+        val m = motivos(noSeSepara = SEPARAR_CON_COBRO)
+        assertThat(m.cortesia).isEqualTo("Ya tiene un pago")
+        assertThat(m.cancelar).isNull()
+        assertThat(m.cambiar).isNull()
+    }
+
+    @Test
     fun D4_abierta_sin_internet_o_con_la_ronda_en_camino() {
         val sinInternet = motivos(check = null, isProvisional = true)
-        assertThat(sinInternet.separar).isEqualTo("Necesita internet")
-        assertThat(sinInternet.juntar).isEqualTo("Necesita internet")
+        // La de barra se abre por la cola también con internet: ninguno dice que falta.
+        assertThat(sinInternet.separar).isEqualTo(SEPARAR_CON_CAMBIOS)
+        assertThat(sinInternet.juntar).isEqualTo("Espera a que la mesa se sincronice")
+        assertThat(sinInternet.cortesia).isEqualTo("Espera a que la mesa se sincronice")
         assertThat(sinInternet.cambiar).isNull()
         val enCamino = motivos(enviando = true)
         assertThat(enCamino.juntar).isEqualTo("La ronda se está enviando")

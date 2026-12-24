@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -177,7 +178,7 @@ private fun CortesiaRow(item: CartItem, canCompItems: Boolean, onTap: () -> Unit
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            text = "$${String.format(java.util.Locale.US, "%.2f", item.unitPriceCents / 100.0)}",
+            text = "$${String.format(java.util.Locale.US, "%,.2f", item.unitPriceCents / 100.0)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textDecoration = if (item.isCortesia) TextDecoration.LineThrough else TextDecoration.None,
@@ -235,6 +236,8 @@ private fun ReasonDialog(
 
 @Composable
 internal fun SubViewHeader(title: String, onBack: () -> Unit) {
+    // hz:2218efb2:D2: «atrás» del aparato es el mismo «Regresar» en las acciones de Atajos; sin esto salía de Cobrar y se perdía la venta.
+    BackHandler(onBack = onBack)
     Column {
         Row(
             modifier = Modifier

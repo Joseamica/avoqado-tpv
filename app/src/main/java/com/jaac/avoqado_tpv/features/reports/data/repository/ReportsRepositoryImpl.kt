@@ -2,7 +2,6 @@ package com.jaac.avoqado_tpv.features.reports.data.repository
 
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
-import com.jaac.avoqado_tpv.features.reports.data.aggregators.ComparisonCalculator
 import com.jaac.avoqado_tpv.features.reports.data.aggregators.ShiftAggregator
 import com.jaac.avoqado_tpv.features.reports.data.dto.toTenderRows
 import com.jaac.avoqado_tpv.features.reports.domain.models.TenderBreakdownResult
@@ -11,14 +10,17 @@ import com.jaac.avoqado_tpv.features.reports.data.dto.toPaymentBreakdown
 import com.jaac.avoqado_tpv.features.reports.data.dto.toSalesSummary
 import com.jaac.avoqado_tpv.features.reports.domain.models.ComparisonMetrics
 import com.jaac.avoqado_tpv.features.reports.domain.models.PaymentMethodBreakdown
+import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
 import com.jaac.avoqado_tpv.features.reports.domain.models.ReportPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
 import com.jaac.avoqado_tpv.features.reports.domain.repository.ReportsRepository
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,6 +51,13 @@ class ReportsRepositoryImpl @Inject constructor(
 ) : ReportsRepository {
 
     /**
+     * La hora del SERVIDOR al contestar: el reloj de la terminal puede ir corrido (hz:3f3a16d1:D6). `Date` no trae fracción; se toma el
+     * final de ese segundo para no dejar fuera un cobro que sí viene en la respuesta.
+     */
+    private fun retrofit2.Response<*>.leidoA(): Instant =
+        headers().getDate("Date")?.toInstant()?.plusMillis(999) ?: Instant.now()
+
+    /**
      * Get sales summary for a specific period
      *
      * Uses backend shifts-summary endpoint which aggregates both
@@ -64,11 +73,13 @@ class ReportsRepositoryImpl @Inject constructor(
             val response = apiService.getShiftsSummary(
                 venueId = venueId,
                 startTime = period.startDate.toString(),
-                endTime = period.endDate.toString()
+                endTime = period.endDate.toString(),
+                // Igual que el anterior al compararse: los dos lados cuentan las órdenes con la misma regla.
+                soloCompletadasAlCorte = true.takeIf { period.vaALaMitad(Instant.now()) }
             )
 
             if (response.isSuccessful && response.body() != null) {
-                val summary = response.body()!!.data.toSalesSummary()
+                val summary = response.body()!!.data.toSalesSummary().copy(leidoA = response.leidoA())
                 Timber.i("✅ Sales summary: ${summary.totalSales}, ${summary.totalOrders} orders")
                 Result.Success(summary)
             } else {
@@ -77,14 +88,17 @@ class ReportsRepositoryImpl @Inject constructor(
                 val shiftsResult = fetchShiftsForPeriod(venueId, period)
                 when (shiftsResult) {
                     is Result.Success -> {
-                        val summary = ShiftAggregator.getSummaryForPeriod(shiftsResult.data, period)
+                        val summary = ShiftAggregator.getSummaryForPeriod(shiftsResult.data, period).copy(deCortes = true)
                         Result.Success(summary)
                     }
                     is Result.Error -> Result.Error(shiftsResult.exception)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
-            Timber.e(e, "❌ Error calculating sales summary")
+            // Quedarse sin red es normal y «Hoy» se relee cada minuto: no va a Crashlytics.
+            if (e is java.io.IOException) Timber.w(e, "⚠️ No connection for the sales summary") else Timber.e(e, "❌ Error calculating sales summary")
             Result.Error(ApiException.Unknown(e))
         }
     }
@@ -117,12 +131,14 @@ class ReportsRepositoryImpl @Inject constructor(
                 val shiftsResult = fetchShiftsForPeriod(venueId, period)
                 when (shiftsResult) {
                     is Result.Success -> {
-                        val breakdown = ShiftAggregator.getPaymentBreakdownForPeriod(shiftsResult.data, period)
+                        val breakdown = ShiftAggregator.getPaymentBreakdownForPeriod(shiftsResult.data, period).copy(deCortes = true)
                         Result.Success(breakdown)
                     }
                     is Result.Error -> Result.Error(shiftsResult.exception)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             Timber.e(e, "❌ Error calculating payment breakdown")
             Result.Error(ApiException.Unknown(e))
@@ -197,6 +213,8 @@ class ReportsRepositoryImpl @Inject constructor(
                     Result.Error(shiftsResult.exception)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             Timber.e(e, "❌ Error fetching shift history")
             Result.Error(ApiException.Unknown(e))
@@ -205,59 +223,37 @@ class ReportsRepositoryImpl @Inject constructor(
 
     /**
      * Get comparison metrics (current vs previous period)
+     *
+     * 🔴 Los dos lados salen de `shifts-summary`: [actual] es lo que ya se ve y aquí sólo se pide el período anterior. Antes salían de los
+     * cortes de caja y el % no era el de las ventas en pantalla (hz:3f3a16d1:D6). Si no contesta no hay respaldo con cortes: sería otra cuenta.
+     * Si el anterior va cortado a una hora se piden sólo las órdenes ya terminadas a esa hora; un SERVIDOR viejo cuenta también las de después.
      */
     override suspend fun getComparisonMetrics(
         venueId: String,
-        period: ReportPeriod
+        period: ReportPeriod,
+        actual: SalesSummary
     ): Result<ComparisonMetrics> = withContext(Dispatchers.IO) {
         try {
-            Timber.d("📈 Calculating comparison metrics for period: ${period.getLabel()}")
-
-            // Check if comparison is enabled
-            if (period.previousPeriodStart == null || period.previousPeriodEnd == null) {
-                Timber.w("⚠️ Comparison not enabled for this period")
-                return@withContext Result.Error(
-                    ApiException.ValidationError("Comparison not enabled - previousPeriod dates are null")
-                )
+            if (period.previousPeriodStart == null || period.previousPeriodEnd == null || actual.deCortes) {
+                Timber.w("⚠️ Nothing to compare (deCortes=${actual.deCortes})")
+                return@withContext Result.Error(ApiException.ValidationError("No se pudo comparar."))
             }
 
-            // Fetch all shifts (need both current and previous periods)
-            // Use larger limit to cover both periods
-            //
-            // 🔴 `desde` = el inicio del periodo ANTERIOR (5-sep-2026). Es el turno más viejo que la
-            // comparación puede necesitar; en cuanto la paginación pasa esa marca, seguir pidiendo
-            // páginas es gastar red por turnos que `ComparisonCalculator` va a descartar. Sin este
-            // corte, el `limit = 200` recorrería 4 páginas siempre, incluso comparando dos días.
-            val shiftsResult = shiftRepository.getShiftHistory(
-                venueId,
-                limit = 200,
-                desde = period.previousPeriodStart
+            val response = apiService.getShiftsSummary(
+                venueId = venueId,
+                startTime = period.previousPeriodStart.toString(),
+                endTime = period.previousPeriodEnd.toString(),
+                soloCompletadasAlCorte = true.takeIf { period.anteriorCortado }
             )
-
-            when (shiftsResult) {
-                is Result.Success -> {
-                    val allShifts = shiftsResult.data
-
-                    // Calculate comparison using ComparisonCalculator
-                    val comparison = ComparisonCalculator.calculateComparison(allShifts, period)
-
-                    if (comparison != null) {
-                        Timber.i(
-                            "✅ Comparison: Sales ${comparison.salesChange}%, " +
-                                    "Orders ${comparison.ordersChange}%"
-                        )
-                        Result.Success(comparison)
-                    } else {
-                        Timber.w("⚠️ Failed to calculate comparison")
-                        Result.Error(ApiException.ValidationError("Failed to calculate comparison metrics"))
-                    }
-                }
-
-                is Result.Error -> {
-                    Timber.e("❌ Failed to fetch shifts: ${shiftsResult.exception}")
-                    Result.Error(shiftsResult.exception)
-                }
+            val body = response.body()
+            if (!response.isSuccessful || body == null) {
+                Timber.w("⚠️ shifts-summary of the previous period failed (${response.code()})")
+                return@withContext Result.Error(ApiException.ValidationError("No se pudo comparar."))
             }
+
+            Result.Success(ComparisonMetrics.from(current = actual, previous = body.data.toSalesSummary()))
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             Timber.e(e, "❌ Error calculating comparison metrics")
             Result.Error(ApiException.Unknown(e))
@@ -298,7 +294,7 @@ class ReportsRepositoryImpl @Inject constructor(
 
                     if (response.isSuccessful && response.body() != null) {
                         val body = response.body()!!
-                        val domainData = body.toDomain()
+                        val domainData = body.toDomain(response.leidoA())
 
                         Timber.i(
                             "✅ [Network Success] Fetched ${domainData.periods.size} periods, " +
@@ -429,7 +425,9 @@ class ReportsRepositoryImpl @Inject constructor(
         val shiftsResult = shiftRepository.getShiftHistory(
             venueId,
             limit = 200,
-            desde = period.startDate
+            desde = period.startDate,
+            // El SERVIDOR suma los cobros de cada turno que manda y «Hoy» se relee cada minuto: 50 turnos serían semanas de cobros (hz:3813e5ba:D3).
+            porPagina = if (period.type == PeriodType.TODAY) 10 else 50
         )
 
         return when (shiftsResult) {

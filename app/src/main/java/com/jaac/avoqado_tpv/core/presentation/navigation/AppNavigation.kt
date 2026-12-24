@@ -1770,14 +1770,15 @@ fun AppNavigation(
         // the FAST flow (only custom amounts → just amount in savedStateHandle)
         // and the ORDER flow (catalog products → backend Order created, then
         // amount + orderId + orderNumber forwarded to Payment).
-        composable(NavRoute.Checkout.route) {
+        composable(NavRoute.Checkout.route) { entradaDeVenta ->
             val checkoutScope = rememberCoroutineScope()
             // D36: un retiro que quedó anotado sin red sale al volver a abrir Cobrar.
             LaunchedEffect(Unit) { retiroDeVentaSinCobro.reintentarPendientes() }
             // D671: un «Cobrar» a la vez mientras se prepara el lector, y el cobro sólo se abre si Cobrar sigue arriba.
             val envio = remember { EnvioDePagoRapido(NavRoute.Checkout.route) }
             CheckoutScreen(
-                onNavigateBack = { navController.safePopBackStack() },
+                // Sólo si Cobrar sigue arriba: la pregunta al salir no debe quitar un cobro que se acaba de abrir.
+                onNavigateBack = { navController.regresarDe(entradaDeVenta) },
                 // D671: aquí no hay pregunta antes de preparar la venta (Codex r1 #1): con el SERVIDOR caído ese segundo toque es el
                 // que pasa a venta local en sólo efectivo, sin esperar al lector. El mismo carrito vuelve a dar la misma orden
                 // (`externalId`), así que el toque que el candado ignora no deja otra.

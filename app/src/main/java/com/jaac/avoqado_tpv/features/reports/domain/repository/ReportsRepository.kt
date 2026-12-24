@@ -75,11 +75,13 @@ interface ReportsRepository {
      *
      * @param venueId Venue ID (tenant isolation)
      * @param period Report period with comparison enabled
+     * @param actual Lo que enseñan las tarjetas de [period]: es el lado de hoy de cada porcentaje
      * @return Comparison metrics with percentage changes
      */
     suspend fun getComparisonMetrics(
         venueId: String,
-        period: ReportPeriod
+        period: ReportPeriod,
+        actual: SalesSummary
     ): Result<ComparisonMetrics>
 
     /**

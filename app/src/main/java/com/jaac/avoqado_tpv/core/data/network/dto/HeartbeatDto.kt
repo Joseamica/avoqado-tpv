@@ -254,7 +254,17 @@ data class HeartbeatResponseDto(
     // 🚨 Backend Enforcement: Force update that cannot be bypassed
     // When present, terminal MUST show ForceUpdateDialog until update is installed
     @SerializedName("forceUpdate")
-    val forceUpdate: ForceUpdateDto?
+    val forceUpdate: ForceUpdateDto?,
+
+    /** hz:77a30fe8:D2: si la sucursal de la terminal opera. `null` = un SERVIDOR anterior, o no se supo: no cambia nada. */
+    @SerializedName("venue")
+    val venue: VenueDelLatidoDto? = null
+)
+
+/** Los dos opcionales: Gson deja en `false` un `Boolean` que no viene, y eso apagaría los cobros de una terminal sana. */
+data class VenueDelLatidoDto(
+    @SerializedName("id") val id: String?,
+    @SerializedName("operational") val operational: Boolean?
 )
 
 /**

@@ -571,6 +571,7 @@ fun AppNavigation(
                     com.jaac.avoqado_tpv.features.payment.presentation.CobroRemotoDelPos.motivoDelCandado(
                         bloqueada = lockScreenManager.isCurrentlyLocked(),
                         enMantenimiento = maintenanceManager.isCurrentlyInMaintenance(),
+                        sucursalSuspendida = secureStorage.sucursalSuspendida(),
                     )
                 },
             )

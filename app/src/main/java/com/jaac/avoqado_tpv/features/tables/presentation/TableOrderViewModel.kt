@@ -29,6 +29,7 @@ import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.jaac.avoqado_tpv.core.data.realtime.SocketManager
 import com.jaac.avoqado_tpv.features.tables.domain.model.pesos
+import com.jaac.avoqado_tpv.features.tables.domain.model.ronda
 import com.jaac.avoqado_tpv.features.tables.domain.model.rondasQueTrae
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay

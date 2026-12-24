@@ -200,7 +200,7 @@ class CobroConElMotorTest {
         enviar(); emit(EventoDeCobro.Autorizando); emit(EventoDeCobro.PorConfirmar(12_300))
     }
 
-    private fun cobro(io: CoroutineDispatcher = prueba, agendar: () -> Unit = { pasadas += ahora() }) =
+    private fun cobro(io: CoroutineDispatcher = prueba, agendar: (AttemptId) -> Unit = { pasadas += ahora() }) =
         CobroConElMotor(motor, libreta, lector, alcance, agendar, ::ahora, io)
 
     private fun TestScope.enMarcha(c: CobroConElMotor = cobro(), reloj: RelojDelCobro = RelojDelCobro(Toque(solicitud.id, ahora()))) =

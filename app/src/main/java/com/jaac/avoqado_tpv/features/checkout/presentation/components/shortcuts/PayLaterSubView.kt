@@ -65,7 +65,8 @@ fun PayLaterSubView(
     val scope = rememberCoroutineScope()
 
     Column(modifier = modifier.fillMaxSize()) {
-        SubViewHeader(title = "Pagar después", onBack = onBack)
+        // Mientras dice «Guardando…», cerrar esta vista cancelaría el envío (vive aquí) y la cajera no sabría si la cuenta quedó.
+        SubViewHeader(title = "Pagar después", onBack = { if (!isSubmitting) onBack() })
 
         if (cartState.isEmpty) {
             EmptyState(

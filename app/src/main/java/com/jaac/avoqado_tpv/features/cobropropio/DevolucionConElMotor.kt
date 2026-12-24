@@ -163,7 +163,9 @@ internal class DevolucionConElMotor(
         if (contextoDeLaDevolucion(caja.contextoJson) == null) return FinalDeLaDevolucion.No(TextosDeLaDevolucion.NO_SE_PUDO_PREPARAR, reintentar = false)
         // El motor puede estar pidiendo su sesión o terminando la venta anterior; si no se desocupa, él mismo contesta `TerminalOcupada`.
         withTimeoutOrNull(ESPERA_DEL_MOTOR_MS) { motor.ocupacion.first { it == Ocupacion.LIBRE } }
-        enElMotor = fabrica(motor) to SolicitudDeCancelacion(folio, pedido.venueId, venta, caja)
+        // El número de operación que guardó Avoqado: con él se devuelve la venta que el banco aprobó sin que esta terminal lo oyera.
+        val operacion = pedido.originalOperationNumber.toLong().takeIf { it > 0 }
+        enElMotor = fabrica(motor) to SolicitudDeCancelacion(folio, pedido.venueId, venta, caja, operacion)
         return NO_SE_HIZO.takeIf { cortada }
     }
 

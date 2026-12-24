@@ -22,6 +22,9 @@ object CurrencyFormatter {
         format.format(amount)
     }
 
+    /** Importes guardados o recibidos como texto («2240.5»). Si no es un número, se pinta como llegó. */
+    fun format(amount: String): String = amount.toBigDecimalOrNull()?.let { format(it) } ?: "\$$amount"
+
     fun format(amount: Double): String = synchronized(format) {
         format.format(amount)
     }

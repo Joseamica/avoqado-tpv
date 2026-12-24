@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.FaltaDelCobro
 import com.jaac.avoqado_tpv.features.onlineorders.presentation.FolioDelCobro
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,13 @@ fun MerchantSelectionContent(
     val aceptaToque = { SeleccionDeCuenta.aceptaToque(abiertaEn, android.os.SystemClock.uptimeMillis()) }
     var showPromotionDialog by remember { mutableStateOf(false) }
     var showMsiDialog by remember { mutableStateOf(false) }
+    // hz:77a30fe8:D2: si la tarjeta se apaga con «Elige tu promoción» o los meses abiertos, se cierran: desde ahí todavía se cobraba.
+    LaunchedEffect(motivoSinTarjeta) {
+        if (motivoSinTarjeta != null) {
+            showPromotionDialog = false
+            showMsiDialog = false
+        }
+    }
     val availableMsiMonths = if (enableMsiPromotions) {
         currentMerchant?.availableMsiMonths.orEmpty()
     } else {

@@ -1030,7 +1030,7 @@ public class MotorDeCobro internal constructor(
      * folio de Blumon de la venta que se cancela, o `null` con el terminal ya emitido.
      */
     private suspend fun anotarLaCancelacion(r: Registro, s: SolicitudDeCancelacion): Long? {
-        val anotada = enLibreta { libreta.anotarCancelacion(nuevaFila(s), identidad.ambito()) }
+        val anotada = enLibreta { libreta.anotarCancelacion(nuevaFila(s), identidad.ambito(), s.operacionEnAvoqado) }
         val (f, o) = enLibreta { libreta.buscar(s.id) to libreta.buscar(s.original) }
         // Ola final, 4ª parte · 1b (r25 A1): el importe sólo sale de la fila si es de ESTE contrato; la de otro (`FolioUsado`) no
         // se le enseña a quien preguntó: 0 = «todavía no se sabe».

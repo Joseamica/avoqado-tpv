@@ -120,6 +120,31 @@ class DevolverConElMotorTest {
         }
     }
 
+    /**
+     * El banco la aprobó y la terminal no lo oyó (`NO_SE`, sin número de operación); Avoqado la registró por el aviso de Blumon y ya la enseña en
+     * Pagos. Es el cobro que más se devuelve (el cliente pagó otra vez), y el número de operación viene con el pago.
+     */
+    @Test(timeout = T) fun `la venta que el banco aprobo tarde se reembolsa en su terminal`() = banco { b ->
+        val venta = aprobada(b)
+        val operacion = b.fila(venta.id)!!.operationNumber!!.toInt()
+        b.db.openHelper.writableDatabase.execSQL(
+            "UPDATE intentos SET estado = 'NO_SE', operationNumber = NULL, autorizacion = NULL, servidorEvidencia = 'APROBADO', " +
+                "servidorPagoId = '$PAGO', registro = 'REGISTRADO' WHERE attemptId = '${venta.id.valor}'",
+        )
+        b.pantalla {
+            vm.startRefund(pedido(venta).copy(originalOperationNumber = 0))
+            hasta("sin su número no hay qué cancelar") { error() != null }
+            assertEquals(TextosDeLaDevolucion.NO_DESDE_AQUI, sinReintento())
+            assertEquals(0, alBanco(b))
+            vm.resetPayment()
+
+            vm.startRefund(pedido(venta).copy(originalOperationNumber = operacion))
+            hasta("reembolsado y registrado") { exito()?.receipt != null }
+            assertEquals(1, alBanco(b))
+            assertEquals(PAGO, cuerpos.single().originalPaymentId)
+        }
+    }
+
     @Test(timeout = T) fun `dos toques son un solo reembolso`() = banco { b ->
         val venta = aprobada(b)
         b.pantalla {
@@ -173,7 +198,8 @@ class DevolverConElMotorTest {
             avanzarHasta("la pantalla decidió") { error() != null }
             assertEquals(TextosDeLaDevolucion.VERIFICANDO, sinReintento())
             armado.esperar("la terminal queda libre") { !armado.estadoDelCobro.isCharging() && !armado.estadoDelCobro.isChargeAttemptActive() }
-            assertEquals(EstadoDelIntento.NO_SE, b.fila(AttemptId(folio))!!.estado)
+            // La pantalla decide con su reloj; el motor cierra la fila con el suyo, un instante después. Las dos (`ENVIADO` y `NO_SE`) la frenan.
+            avanzarHasta("la fila queda en duda") { b.fila(AttemptId(folio))!!.estado == EstadoDelIntento.NO_SE }
             assertNull(renglon(b, folio))
 
             vm.resetPayment()

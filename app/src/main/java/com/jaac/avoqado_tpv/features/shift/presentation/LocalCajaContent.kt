@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.presentation
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -165,12 +166,12 @@ fun LocalCajaContent(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text("${row.originalOpenedAt} · ${row.localStatus} · envío ${row.closeStatus}")
-                        Text(row.startingCash?.let { "${if (row.openingKind == "REMOTE") "Fondo de la caja" else "Fondo capturado"}: $$it" } ?: "Fondo no disponible")
+                        Text(row.startingCash?.let { "${if (row.openingKind == "REMOTE") "Fondo de la caja" else "Fondo capturado"}: ${CurrencyFormatter.format(it)}" } ?: "Fondo no disponible")
                         if (row.openingDisposition == "ADOPTED") Text(row.remoteStartingCash?.let {
-                            "Fondo de la caja vinculada: $$it"
+                            "Fondo de la caja vinculada: ${CurrencyFormatter.format(it)}"
                         } ?: "Fondo de la caja vinculada no disponible")
                         when (row.cashReconciliationAction) {
-                            "COUNTED" -> Text(row.countedCash?.let { "Conteo capturado: $$it" } ?: "Conteo no disponible")
+                            "COUNTED" -> Text(row.countedCash?.let { "Conteo capturado: ${CurrencyFormatter.format(it)}" } ?: "Conteo no disponible")
                             "SKIPPED" -> Text("Cierre sin conteo")
                         }
                         TextButton(onClick = { onReview(row.localSessionId, 0) }) { Text("Revisar esta caja") }
@@ -241,7 +242,7 @@ internal fun textoDelPendienteDelCierre(owner: String): String = when (owner) {
 
 /** hz:876d904b:D1 · El renglón de un reembolso que no se pudo registrar para siempre: cuánto, por qué y que NO se repita. */
 internal fun textoDelReembolsoEnElCierre(rechazado: com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund): String =
-    "Reembolso de $${rechazado.amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()}. " +
+    "Reembolso de ${CurrencyFormatter.format(rechazado.amount)}. " +
         textoDelReembolsoRechazado(rechazado.lastError)
 
 @Composable

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.payment.domain
 
+import com.jaac.avoqado_tpv.features.payment.presentation.sinEmpezarOtroCobro
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,6 +34,14 @@ class BotonesDeMesesTest {
         for (meses in listOf(3, null)) assertEquals(BotonesDeMeses(null, deContado = false), botonesDeMeses(error(meses, canRetry = false)))
     }
 
+    /** hz:77a30fe8:D2: sin poder empezar otro cobro tampoco sale «Cobrar de contado», que es otro cobro. */
+    @Test fun `con la sucursal suspendida no ofrece cobrar, ni a meses ni de contado`() {
+        for (no in listOf(null) + NoDeMeses.entries) {
+            val error = sinEmpezarOtroCobro(error(3, no), "La sucursal está suspendida")
+            assertEquals("$no", BotonesDeMeses(null, deContado = false), botonesDeMeses(error))
+        }
+    }
+
     /** Sin red sale «Cobrar en Efectivo»: de contado con tarjeta fallaría igual. */
     @Test fun `sin red no ofrece cobrar de contado con tarjeta`() {
         assertEquals(BotonesDeMeses("Reintentar a 3 meses", deContado = false), botonesDeMeses(error(3, efectivo = true)))
@@ -63,7 +72,7 @@ class BotonesDeMesesTest {
         for ((linea, cuantas) in listOf(
             "enableMsiPromotions = viewModel.ofreceMeses," to 1,
             "conMeses = viewModel.ofreceMeses && visibleMerchants.any { it.availableMsiMonths.isNotEmpty() }," to 1,
-            "val botones = botonesDeMeses(currentState)" to 1,
+            "val botones = botonesDeMeses(ofrece)" to 1,
             "canRetry = botones.reintentar != null," to 1,
             "retryText = botones.reintentar.orEmpty()," to 1,
             "currentState.context?.copy(selectedMsiMonths = null)?.takeIf { botones.deContado && !isRefundMode }" to 1,

@@ -45,6 +45,7 @@ import com.jaac.avoqado_tpv.features.payment.data.InitializationManager
 import com.jaac.avoqado_tpv.features.payment.data.MultiMerchantSDKManager
 import com.jaac.avoqado_tpv.features.payment.data.SdkTokenRefreshScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
+import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalRequestStatusResponse
@@ -1031,6 +1032,8 @@ internal class ArmadoDelMotor(
     val turnos: ShiftRepository = legacyShiftBoundaryFixture(),
     /** Hito 3: la cola de devoluciones (la de verdad sobre una base, en `DevolverConElMotorTest`). */
     val refundQueue: RefundQueueRepository = mockk(relaxed = true),
+    /** Quien registra los aprobados del motor; `null` = la prueba no lo mira. */
+    val recuperacion: LedgerApprovalRecovery? = null,
 ) {
     /** Task 16: `isAuthenticated()` del VM; `false` = la sesión se cerró antes de registrar. */
     @Volatile var autenticado = true
@@ -1229,6 +1232,7 @@ internal class ArmadoDelMotor(
             subirVentaGuardadaUseCase = mockk(relaxed = true),
             motorDelProceso = motorDelProceso,
             terminalConfigRepository = terminalConfig,
+            recuperacionDeAprobados = recuperacion?.let { dagger.Lazy { it } },
             attemptApi = attemptApi,
         ).also { it.fabricaDelCobro = { _, antes -> fabricados++; antesDeEnviar = antes; cobro } }
     }

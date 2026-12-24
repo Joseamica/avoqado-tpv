@@ -646,6 +646,7 @@ internal fun WelcomeScreenContent(
     var sinPermisoDeCobrar by remember {
         mutableStateOf(com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.motivo(permissionsRepository.ultimaListaGuardada()))
     }
+    val sucursalSuspendida = com.jaac.avoqado_tpv.features.permissions.presentation.rememberMotivoDeSucursalSuspendida()
     LaunchedEffect(Unit) {
         val result = permissionsRepository.getPermissions(forceRefresh = true) // Force refresh to ensure fresh permissions
         val permissions = result.getOrNull()
@@ -847,8 +848,9 @@ internal fun WelcomeScreenContent(
 
         // ✅ "Pago rápido" - controlled by tpvSettings.showQuickPayment
         if (tpvSettings.showQuickPayment) {
-            val quickPayEnabled = canOperate && canWork && sinPermisoDeCobrar == null
+            val quickPayEnabled = canOperate && canWork && sinPermisoDeCobrar == null && sucursalSuspendida == null
             val quickPayBadge = when {
+                sucursalSuspendida != null -> com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.INSIGNIA_SUSPENDIDA
                 sinPermisoDeCobrar != null -> com.jaac.avoqado_tpv.features.permissions.presentation.PermisoDeCobrar.INSIGNIA
                 !canWork -> "Registra tu entrada"
                 !canOperate -> motivoSinTurno

@@ -13,18 +13,19 @@ import java.math.RoundingMode
  *
  * @property currentPeriod Summary for current period
  * @property previousPeriod Summary for previous period
+ * Cada cambio es `null` si el período anterior no dejó con qué comparar (cero o negativo): contra eso no hay porcentaje que decir, igual que
+ * en Historial (hz:3f3a16d1:D6).
+ *
  * @property salesChange Percentage change in sales
  * @property ordersChange Percentage change in orders
- * @property productsChange Percentage change in products sold
  * @property avgOrderValueChange Percentage change in average order value
  */
 data class ComparisonMetrics(
     val currentPeriod: SalesSummary,
     val previousPeriod: SalesSummary,
-    val salesChange: BigDecimal,
-    val ordersChange: BigDecimal,
-    val productsChange: BigDecimal,
-    val avgOrderValueChange: BigDecimal
+    val salesChange: BigDecimal?,
+    val ordersChange: BigDecimal?,
+    val avgOrderValueChange: BigDecimal?
 ) {
     /**
      * Comparison entry for a specific metric
@@ -60,10 +61,6 @@ data class ComparisonMetrics(
                     BigDecimal(previous.totalOrders),
                     BigDecimal(current.totalOrders)
                 ),
-                productsChange = calculatePercentageChange(
-                    BigDecimal(previous.totalProductsSold),
-                    BigDecimal(current.totalProductsSold)
-                ),
                 avgOrderValueChange = calculatePercentageChange(
                     previous.averageOrderValue,
                     current.averageOrderValue
@@ -75,10 +72,9 @@ data class ComparisonMetrics(
          * Calculate percentage change between two values
          * Formula: ((current - previous) / previous) * 100
          */
-        private fun calculatePercentageChange(previous: BigDecimal, current: BigDecimal): BigDecimal {
-            if (previous == BigDecimal.ZERO) {
-                return if (current > BigDecimal.ZERO) BigDecimal(100) else BigDecimal.ZERO
-            }
+        private fun calculatePercentageChange(previous: BigDecimal, current: BigDecimal): BigDecimal? {
+            // A centavos: si todo se devolvió, el SERVIDOR suma con decimales de JavaScript y manda 7.1e-15 en vez de 0.
+            if (previous.setScale(2, RoundingMode.HALF_UP).signum() <= 0) return null
 
             val difference = current - previous
             return (difference.divide(previous, 4, RoundingMode.HALF_UP) * BigDecimal(100))
@@ -97,51 +93,15 @@ data class ComparisonMetrics(
         }
     }
 
-    /**
-     * Get sales comparison entry
-     */
-    fun getSalesComparison(): ComparisonEntry {
-        return ComparisonEntry(
-            currentValue = currentPeriod.totalSales,
-            previousValue = previousPeriod.totalSales,
-            changePercentage = salesChange,
-            trend = getTrend(salesChange)
-        )
-    }
+    private fun entry(current: BigDecimal, previous: BigDecimal, change: BigDecimal?): ComparisonEntry? =
+        change?.let { ComparisonEntry(current, previous, it, getTrend(it)) }
 
-    /**
-     * Get orders comparison entry
-     */
-    fun getOrdersComparison(): ComparisonEntry {
-        return ComparisonEntry(
-            currentValue = BigDecimal(currentPeriod.totalOrders),
-            previousValue = BigDecimal(previousPeriod.totalOrders),
-            changePercentage = ordersChange,
-            trend = getTrend(ordersChange)
-        )
-    }
+    fun getSalesComparison(): ComparisonEntry? =
+        entry(currentPeriod.totalSales, previousPeriod.totalSales, salesChange)
 
-    /**
-     * Get products comparison entry
-     */
-    fun getProductsComparison(): ComparisonEntry {
-        return ComparisonEntry(
-            currentValue = BigDecimal(currentPeriod.totalProductsSold),
-            previousValue = BigDecimal(previousPeriod.totalProductsSold),
-            changePercentage = productsChange,
-            trend = getTrend(productsChange)
-        )
-    }
+    fun getOrdersComparison(): ComparisonEntry? =
+        entry(BigDecimal(currentPeriod.totalOrders), BigDecimal(previousPeriod.totalOrders), ordersChange)
 
-    /**
-     * Get average order value comparison entry
-     */
-    fun getAvgOrderValueComparison(): ComparisonEntry {
-        return ComparisonEntry(
-            currentValue = currentPeriod.averageOrderValue,
-            previousValue = previousPeriod.averageOrderValue,
-            changePercentage = avgOrderValueChange,
-            trend = getTrend(avgOrderValueChange)
-        )
-    }
+    fun getAvgOrderValueComparison(): ComparisonEntry? =
+        entry(currentPeriod.averageOrderValue, previousPeriod.averageOrderValue, avgOrderValueChange)
 }

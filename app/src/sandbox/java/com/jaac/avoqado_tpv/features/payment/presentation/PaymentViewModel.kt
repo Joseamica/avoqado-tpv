@@ -5818,8 +5818,10 @@ class PaymentViewModel @Inject constructor(
      * no la de `payment_attempts`. Corre en el alcance del motor (IO): lee la base y sobrevive a la pantalla. Arreglo r2 (B.1): al
      * momento; si toma el folio de esta venta antes que `registroDelMotor`, la pantalla espera ese mismo registro y trae su recibo.
      */
-    @VisibleForTesting internal fun agendarPasadaDeAprobados() {
+    @VisibleForTesting internal fun agendarPasadaDeAprobados(folio: AttemptId) {
         val delProceso = motorDelProceso ?: return
+        // hz:4583764e:D3: ANTES de la pasada, que puede registrar en el acto. Con la pantalla ya cerrada nadie lo vio.
+        if (!despedido) recuperacionDeAprobados?.get()?.laCajeraLoVio(folio)
         val venue = currentVenueId
         delProceso.alcance.launch { runCatching { delProceso.pedirPasadaDeAprobados(venue) } }
     }

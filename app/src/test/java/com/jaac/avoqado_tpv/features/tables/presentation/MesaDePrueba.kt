@@ -459,6 +459,7 @@ internal class ServidorDeMesas {
         val pagada = cuenta.debe <= 0
         val leida = json(
             """{"id":"$id","orderNumber":"${cuenta.folio}","version":${cuenta.version},"status":"${if (pagada) "COMPLETED" else "CONFIRMED"}",
+                "type":"DINE_IN","kitchenStatus":"PENDING","remainingBalance":${pesos(cuenta.debe)},
                 "paymentStatus":"${if (pagada) "PAID" else "PENDING"}","subtotal":${pesos(cuenta.total)},"discountAmount":0,"serviceChargeAmount":0,"taxAmount":0,
                 "tipAmount":0,"total":${pesos(cuenta.total)},"paidAmount":${pesos(cuenta.pagos.sum())},"amount_left":${pesos(cuenta.debe)},
                 "tarjeta":{"estado":"ABIERTA","desglose":true,"renglones":[],"total":${pesos(cuenta.total)},"pagado":${pesos(cuenta.pagos.sum())},"enCurso":0,

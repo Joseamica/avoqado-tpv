@@ -2,21 +2,36 @@ package com.jaac.avoqado_tpv.features.reports
 
 import android.app.Application
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.jaac.avoqado_tpv.MainDispatcherRule
+import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.domain.models.ApiException
 import com.jaac.avoqado_tpv.core.domain.models.Result
 import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
+import com.jaac.avoqado_tpv.features.reports.data.repository.ReportsRepositoryImpl
 import com.jaac.avoqado_tpv.features.reports.domain.models.ComparisonMetrics
 import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
+import com.jaac.avoqado_tpv.features.reports.domain.models.ReportPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsScreen
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsState
 import com.jaac.avoqado_tpv.features.reports.presentation.ReportsViewModel
+import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +39,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -36,8 +52,11 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import retrofit2.Response
 import java.math.BigDecimal
 import java.time.Duration
+import java.time.ZoneId
 
 /** Como si la cifra que se ve se hubiera leído hace [segundos]. */
 private fun ReportsViewModel.leidoHace(segundos: Long) {
@@ -241,6 +260,33 @@ class ReportsHoyAlDiaTest {
     }
 }
 
+/** Lo que el repositorio le dice a la relectura, con el SERVIDOR fallando a medias. */
+class ReportsRepositorioAlReleerTest {
+
+    private val api = mockk<ApiService>()
+    private val turnos = mockk<ShiftRepository> { coEvery { getShiftHistory(any(), any(), any(), any()) } returns Result.Success(emptyList()) }
+    private val repo = ReportsRepositoryImpl(turnos, api, mockk())
+    private val hoy = ReportPeriod.today(ZoneId.of("America/Mexico_City"))
+
+    @Test
+    fun `si fallan las formas de pago dice que salieron de los cortes`() = runBlocking {
+        coEvery { api.getShiftsSummary(any(), any(), any(), any(), any()) } returns Response.error(503, "".toResponseBody())
+        assertTrue((repo.getPaymentMethodBreakdown("venue", hoy) as Result.Success).data.deCortes)
+    }
+
+    @Test
+    fun `los cortes de Hoy se piden de 10 en 10`() = runBlocking {
+        repo.getShiftHistory("venue", hoy)
+        coVerify(exactly = 1) { turnos.getShiftHistory("venue", 200, hoy.startDate, 10) }
+    }
+
+    @Test
+    fun `una lectura cancelada no se vuelve un error`() = runBlocking {
+        coEvery { api.getShiftsSummary(any(), any(), any(), any(), any()) } throws CancellationException("salió de Hoy")
+        assertTrue(runCatching { repo.getSalesSummary("venue", hoy) }.exceptionOrNull() is CancellationException)
+    }
+}
+
 /** El minutero vive en la pantalla: sólo corre con el Resumen a la vista. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [28], qualifiers = "w360dp-h2400dp-xhdpi")
@@ -283,6 +329,36 @@ class ReportsMinuteroTest {
         pantalla.resume()
         pasa(1)
         assertEquals("al regresar", 2, pedidos)
+    }
+
+    @Test
+    fun con_opciones_de_impresion_abierta_espera_a_que_se_cierre() {
+        val vm = negocio.viewModel()
+        cuentaPedidos()
+        abre(vm)
+        toca("Imprimir reporte")
+        val ventana = ShadowDialog.getLatestDialog() as ComponentDialog
+        vm.leidoHace(60)
+        pasa(130)
+        assertEquals("abierta", 0, pedidos)
+
+        ventana.onBackPressedDispatcher.onBackPressed()
+        pasa(1)
+        assertEquals("al cerrarla", 1, pedidos)
+    }
+
+    /** Toca el botón que tiene esa descripción. */
+    private fun toca(descripcion: String) {
+        fun compose(view: View): View? = when (view) {
+            is ViewRootForTest -> view
+            is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { compose(view.getChildAt(it)) }
+            else -> null
+        }
+        fun aplanar(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::aplanar)
+        val raiz = (compose(pantalla.get().window.decorView) as RootForTest).semanticsOwner.rootSemanticsNode
+        aplanar(raiz).first { descripcion in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            .config[SemanticsActions.OnClick].action!!()
+        pasa(1)
     }
 
     @Test

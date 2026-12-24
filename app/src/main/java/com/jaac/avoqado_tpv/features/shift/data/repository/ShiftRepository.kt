@@ -528,7 +528,10 @@ class ShiftRepository(
                 pagina++
             }
 
-            Result.Success(cerrados.take(limit))
+            // Si entre dos páginas se abre un turno, la lista se recorre y uno vuelve a salir: repetido, la lista de cortes cierra la app.
+            Result.Success(cerrados.distinctBy { it.id }.take(limit))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Timber.e(e, "❌ Network error fetching shift history")
             Result.Error(ApiException.NetworkError(e))

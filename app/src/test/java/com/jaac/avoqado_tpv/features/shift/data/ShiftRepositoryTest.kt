@@ -248,6 +248,19 @@ class ShiftRepositoryTest {
     }
 
     @Test
+    fun `un corte que sale en dos paginas se cuenta una vez`() = runTest {
+        // Entre la 1ª y la 2ª página alguien abrió otra caja: el último de la 1ª vuelve a salir.
+        coEvery { apiService.getShiftHistory("venue-1", pageSize = 2, pageNumber = 1) } returns
+            pagina(listOf(turno("a", "2026-08-20T15:00:00Z"), turno("b", "2026-08-20T14:00:00Z")), hasNext = true, currentPage = 1)
+        coEvery { apiService.getShiftHistory("venue-1", pageSize = 2, pageNumber = 2) } returns
+            pagina(listOf(turno("b", "2026-08-20T14:00:00Z"), turno("c", "2026-08-20T13:00:00Z")), hasNext = false, currentPage = 2)
+
+        val result = repository.getShiftHistory("venue-1", limit = 200, porPagina = 2)
+
+        assertThat((result as Result.Success).data.map { it.id }).containsExactly("a", "b", "c").inOrder()
+    }
+
+    @Test
     fun `P1 con desde que cae en la 2a pagina NO se pide la 3a`() = runTest {
         // Seguir paginando por turnos que el filtro de periodo va a descartar es gastar red en una
         // terminal de 1 GB. En cuanto llega uno anterior al corte, ya no hacen falta más páginas.

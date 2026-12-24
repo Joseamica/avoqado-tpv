@@ -210,7 +210,10 @@ class ReportsViewModel @Inject constructor(
 
                 val leido = pide(period)
                 _state.value = leido
-                if (leido !is ReportsState.Success) return@launch
+                if (leido !is ReportsState.Success) {
+                    Timber.e("❌ Failed to load reports: ${(leido as? ReportsState.Error)?.message}")
+                    return@launch
+                }
 
                 // Reset staff filter when period changes
                 clearStaffFilter()
@@ -219,6 +222,8 @@ class ReportsViewModel @Inject constructor(
 
                 Timber.i("✅ Reports loaded successfully: ${leido.summary.totalSales} in sales, ${leido.shifts.size} shifts")
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "❌ Unexpected error loading reports")
                 _state.value = ReportsState.Error(
@@ -240,7 +245,7 @@ class ReportsViewModel @Inject constructor(
         val summaryResult = reportsRepository.getSalesSummary(venueId, period)
         when (summaryResult) {
             is Result.Error -> {
-                // El repositorio ya anotó el error. Aquí sin «error»: sin red, «Hoy» llenaría Crashlytics cada minuto.
+                // Sin «error»: sin red, «Hoy» llenaría Crashlytics cada minuto. Lo anota [loadReports], que es lo que pidió la persona.
                 Timber.w("❌ Failed to load sales summary: ${summaryResult.exception}")
                 return ReportsState.Error(summaryResult.exception.userMessage)
             }

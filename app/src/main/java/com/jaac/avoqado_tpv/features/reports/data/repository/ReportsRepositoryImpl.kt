@@ -16,6 +16,7 @@ import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
 import com.jaac.avoqado_tpv.features.reports.domain.repository.ReportsRepository
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -93,6 +94,8 @@ class ReportsRepositoryImpl @Inject constructor(
                     is Result.Error -> Result.Error(shiftsResult.exception)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             // Quedarse sin red es normal y «Hoy» se relee cada minuto: no va a Crashlytics.
             if (e is java.io.IOException) Timber.w(e, "⚠️ No connection for the sales summary") else Timber.e(e, "❌ Error calculating sales summary")
@@ -134,6 +137,8 @@ class ReportsRepositoryImpl @Inject constructor(
                     is Result.Error -> Result.Error(shiftsResult.exception)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             Timber.e(e, "❌ Error calculating payment breakdown")
             Result.Error(ApiException.Unknown(e))
@@ -208,6 +213,8 @@ class ReportsRepositoryImpl @Inject constructor(
                     Result.Error(shiftsResult.exception)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             Timber.e(e, "❌ Error fetching shift history")
             Result.Error(ApiException.Unknown(e))
@@ -245,6 +252,8 @@ class ReportsRepositoryImpl @Inject constructor(
             }
 
             Result.Success(ComparisonMetrics.from(current = actual, previous = body.data.toSalesSummary()))
+        } catch (e: CancellationException) {
+            throw e // Salir de «Hoy» a media lectura no es un error.
         } catch (e: Exception) {
             Timber.e(e, "❌ Error calculating comparison metrics")
             Result.Error(ApiException.Unknown(e))
@@ -418,7 +427,7 @@ class ReportsRepositoryImpl @Inject constructor(
             limit = 200,
             desde = period.startDate,
             // El SERVIDOR suma los cobros de cada turno que manda y «Hoy» se relee cada minuto: 50 turnos serían semanas de cobros (hz:3813e5ba:D3).
-            porPagina = if (period.type == PeriodType.TODAY) 5 else 50
+            porPagina = if (period.type == PeriodType.TODAY) 10 else 50
         )
 
         return when (shiftsResult) {

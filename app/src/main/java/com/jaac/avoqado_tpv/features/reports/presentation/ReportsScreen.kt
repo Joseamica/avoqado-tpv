@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoPullToRefresh
@@ -284,8 +286,11 @@ fun ReportsScreen(
         showHistoricalPrintDialog = showHistoricalPrintDialog,
         onNavigateBack = onNavigateBack,
         onRefresh = { viewModel.refresh() },
-        // Con «Opciones de impresión» abierta no: el papel sale con lo que se estaba viendo.
-        onPonerAlDia = { if (!showPrintOptionsDialog) viewModel.ponerAlDia() },
+        // Con «Opciones de impresión» abierta espera a que se cierre: el papel sale con lo que se estaba viendo.
+        onPonerAlDia = {
+            snapshotFlow { showPrintOptionsDialog }.first { abierta -> !abierta }
+            viewModel.ponerAlDia()
+        },
         onPeriodSelected = { periodType ->
             if (periodType == PeriodType.CUSTOM) {
                 showDatePicker = true

@@ -286,10 +286,11 @@ class ReportsViewModel @Inject constructor(
                 // Reset staff filter when period changes
                 clearStaffFilter()
 
-                // Store in cache (only for non-comparison periods)
-                if (period.previousPeriodStart == null) {
-                    reportsCache[period.type] = successState
-                }
+                // Se guarda sin los porcentajes: apagar la comparación deja la cifra que ya se veía, no una anterior, y sin pedir nada.
+                reportsCache[period.type] = successState.copy(
+                    comparison = null,
+                    period = period.copy(previousPeriodStart = null, previousPeriodEnd = null)
+                )
 
                 Timber.i("✅ Reports loaded successfully: ${summary.totalSales} in sales, ${shifts.size} shifts")
 

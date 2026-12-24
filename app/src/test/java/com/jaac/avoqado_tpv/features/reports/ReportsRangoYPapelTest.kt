@@ -100,17 +100,19 @@ class ReportsRangoYPapelTest {
         )
     )
 
-    private fun ultimoPeriodoPedido(): ReportPeriod {
+    private fun pedidos(): List<ReportPeriod> {
         val pedidos = mutableListOf<ReportPeriod>()
         coVerify { negocio.repo.getSalesSummary(any(), capture(pedidos)) }
-        return pedidos.last()
+        return pedidos
     }
 
-    /** Como si Reportes se hubiera quedado abierto desde ayer. */
-    private fun ReportsViewModel.abiertoDesdeAyer() {
+    private fun ultimoPeriodoPedido() = pedidos().last()
+
+    /** Como si Reportes se hubiera quedado abierto desde hace tres días (con uno, ayer termina justo al empezar hoy). */
+    private fun ReportsViewModel.abiertoDesdeHaceDias() {
         val campo = ReportsViewModel::class.java.getDeclaredField("currentPeriod").apply { isAccessible = true }
         val hoy = campo.get(this) as ReportPeriod
-        campo.set(this, hoy.copy(startDate = hoy.startDate.minusSeconds(86_400), endDate = hoy.endDate.minusSeconds(86_400)))
+        campo.set(this, hoy.copy(startDate = hoy.startDate.minusSeconds(259_200), endDate = hoy.endDate.minusSeconds(259_200)))
     }
 
     private val inicioDeHoy = ReportPeriod.today().startDate
@@ -144,14 +146,17 @@ class ReportsRangoYPapelTest {
     @Test
     fun `pasada la medianoche actualizar, comparar o recibir un cobro piden el dia nuevo`() {
         val acciones = mapOf<String, (ReportsViewModel) -> Unit>(
+            // El cobro va primero: su aviso le llega a toda pantalla abierta, y aquí sólo debe haber una.
+            "cobro" to { llegaUnCobro() },
             "actualizar" to { it.refresh() },
             "comparar" to { it.toggleComparison(true) },
-            "cobro" to { llegaUnCobro() },
         )
         acciones.forEach { (nombre, accion) ->
             val vm = negocio.viewModel()
-            vm.abiertoDesdeAyer()
+            vm.abiertoDesdeHaceDias()
+            val antes = pedidos().size
             accion(vm)
+            assertEquals("$nombre no pidió nada", antes + 1, pedidos().size)
             assertEquals(nombre, inicioDeHoy, ultimoPeriodoPedido().startDate)
         }
     }
@@ -218,6 +223,21 @@ class ReportsRangoYPapelTest {
         vm.toggleComparison(true)
         assertNotNull(enPantalla().comparison)
         assertEquals(rango.startDate to rango.endDate, enPantalla().period.let { it.startDate to it.endDate })
+    }
+
+    @Test
+    fun `apagar la comparacion en 7 dias deja la cifra que se veia y no la guardada antes`() {
+        val vm = negocio.viewModel()
+        vm.changePeriod(PeriodType.LAST_7_DAYS)
+        coEvery { negocio.repo.getSalesSummary(any(), any()) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("950.00")))
+        vm.toggleComparison(true)
+        assertEquals(BigDecimal("950.00"), ventasEnPantalla(vm))
+
+        vm.toggleComparison(false)
+
+        assertEquals(BigDecimal("950.00"), ventasEnPantalla(vm))
+        assertNull((vm.state.value as ReportsState.Success).comparison)
     }
 
     // ── D5 ──

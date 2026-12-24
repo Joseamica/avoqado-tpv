@@ -385,6 +385,8 @@ private fun ReportsScreenContent(
 ) {
     // Tab state management
     var selectedTab by remember { mutableStateOf(ReportTab.SUMMARY) }
+    // Aquí y no en la ventana ni en la lista: una recarga (entró un cobro) las quita, y al reintentar volvía a «Resumen».
+    val historicalPrintMode = remember { mutableStateOf(HistoricalPrintMode.BATCH) }
 
     Scaffold(
         topBar = {
@@ -529,6 +531,7 @@ private fun ReportsScreenContent(
                                     isPrintMode = isHistoricalPrintMode,
                                     selectedPeriodsForPrint = selectedPeriodsForPrint,
                                     showPrintDialog = showHistoricalPrintDialog,
+                                    printMode = historicalPrintMode,
                                     onGroupingSelected = onHistoricalGroupingSelected,
                                     onLoadMore = onLoadMoreHistorical,
                                     onPeriodClick = onNavigateToPeriodDetail,
@@ -868,6 +871,7 @@ private fun HistoricalReportsContent(
     isPrintMode: Boolean,
     selectedPeriodsForPrint: Set<String>,
     showPrintDialog: Boolean,
+    printMode: androidx.compose.runtime.MutableState<HistoricalPrintMode>,
     onGroupingSelected: (HistoricalGrouping) -> Unit,
     onLoadMore: () -> Unit,
     onPeriodClick: (HistoricalPeriod) -> Unit,
@@ -878,8 +882,6 @@ private fun HistoricalReportsContent(
     onPrintHistoricalReports: (Boolean, HistoricalPrintMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Se recuerda aquí y no en la ventana: al reintentar lo que faltó, seguía en «Resumen» aunque se eligió «Individual».
-    val printMode = remember { mutableStateOf(HistoricalPrintMode.BATCH) }
     val sizes = LocalResponsiveSizes.current
 
     // Load initial data on first composition

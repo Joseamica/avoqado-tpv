@@ -351,7 +351,7 @@ class ReportsPantallaConFiltroTest {
     /** Los % de la comparación llevan signo; el reparto de «Formas de pago» no. */
     private fun cambios(textos: List<String>) = textos.filter { it.matches(Regex("[+-].*%")) }
 
-    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: 1200.00", "$1,200.00", "+140.00%", "+20.00%")
+    private val deTodoElNegocio = listOf("Formas de pago", "CORTES DE CAJA", "Ventas: $1,200.00", "$1,200.00", "+140.00%", "+20.00%")
 
     @Test
     fun con_un_mesero_se_esconde_lo_que_es_de_todos() {

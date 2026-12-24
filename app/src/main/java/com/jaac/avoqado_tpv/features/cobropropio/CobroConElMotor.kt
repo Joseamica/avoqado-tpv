@@ -52,7 +52,8 @@ sealed interface PasoDelMotor {
 /** Lo único que la pantalla dice al final de una venta del motor (V20). */
 sealed interface FinalDelMotor {
     data class Cobrado(val datos: AprobadoDelMotor) : FinalDelMotor
-    data class Rechazado(val leyenda: String) : FinalDelMotor
+    /** [codigo], el de su fila: dice si el «no» fue por los meses ([noDeMesesDe]). */
+    data class Rechazado(val leyenda: String, val codigo: String? = null) : FinalDelMotor
     data object NoSeCobro : FinalDelMotor
 
     /** Bloque 2: «No se cobró» y por qué, cuando la fila dice que lo decidió la tarjeta o el lector. */
@@ -382,9 +383,10 @@ private fun porElTexto(fila: IntentoEntity?, vivo: Boolean, flujoTerminado: Bool
     if (fila == null) return if (flujoTerminado && !vivo) FinalDelMotor.NoSePudo(antesDelBanco = true) else null
     return when (textoDeLaCajera(fila, vivo).texto) {
         TextoDeLaCajera.COBRADO ->
-            FinalDelMotor.Cobrado(aprobado(tarjetaDelAprobado(fila.marca, fila.bin, fila.ultimos4, fila.entrada, fila.tipoDeTarjeta, fila.paisEmisor),
+            FinalDelMotor.Cobrado(aprobado(
+                tarjetaDelAprobado(fila.marca, fila.bin, fila.ultimos4, fila.entrada, fila.tipoDeTarjeta, fila.paisEmisor, fila.meses),
                 fila.autorizacion, fila.operationNumber, folio))
-        TextoDeLaCajera.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty())
+        TextoDeLaCajera.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty(), fila.codigo)
         TextoDeLaCajera.NO_SE_COBRO -> causaDelNoSeCobro(fila.motivoNoSalio)?.let { FinalDelMotor.NoSeCobroPor(it) } ?: FinalDelMotor.NoSeCobro
         TextoDeLaCajera.LEYENDO, TextoDeLaCajera.AUTORIZANDO -> null
         TextoDeLaCajera.NO_SE_PUDO_TERMINAR -> if (vivo) null else FinalDelMotor.NoSePudo(antesDelBanco = false)
@@ -410,7 +412,9 @@ private fun aprobado(tarjeta: CardDetails, autorizacion: String?, operacion: Lon
     )
 
 private fun aprobadoDelEvento(e: EventoDeCobro.Aprobado, folio: AttemptId) =
-    aprobado(tarjetaDelAprobado(e.marca, e.bin, e.ultimos4, e.entrada, e.tipoDeTarjeta, e.paisEmisor), e.autorizacion, e.operationNumber, folio)
+    aprobado(
+        tarjetaDelAprobado(e.marca, e.bin, e.ultimos4, e.entrada, e.tipoDeTarjeta, e.paisEmisor, e.meses), e.autorizacion, e.operationNumber, folio,
+    )
 
 /**
  * Hito 3 (POS → TPV): ¿todavía no se le puede decir a la tablet que esta venta no se cobró? Lo dice la FILA, no la pantalla, que ya dice «No se

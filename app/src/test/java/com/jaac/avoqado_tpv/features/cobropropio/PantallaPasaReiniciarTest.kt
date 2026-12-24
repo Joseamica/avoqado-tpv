@@ -28,7 +28,7 @@ class PantallaPasaReiniciarTest {
         assertTrue(llamada, "soloAntena = soloAntena," in llamada)
         assertTrue(llamada, "aviso = aviso," in llamada)
         val espera = trozo("private fun PaymentDetectingCard(", "\n}\n")
-        assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso)," in espera)
+        assertTrue(espera, "text = textoDeEspera(soloAntena, isRefund, aviso, soloChip)," in espera)
         assertFalse("la función no trae su propio texto", "inserta la tarjeta" in espera)
     }
 

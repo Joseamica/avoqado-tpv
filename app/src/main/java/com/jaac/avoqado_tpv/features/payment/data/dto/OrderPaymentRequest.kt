@@ -146,4 +146,8 @@ data class OrderPaymentRequest(
 
     @SerializedName("issuerCountrySource")
     val issuerCountrySource: String? = null,
+
+    /** A cuántos meses sin intereses se cobró; de contado no se manda. */
+    @SerializedName("installments")
+    val installments: Int? = null,
 )

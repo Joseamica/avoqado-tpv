@@ -73,6 +73,17 @@ class TextosDelChipTest {
         }
     }
 
+    /** A meses la antena nunca se abre: la espera no puede pedir que acerquen la tarjeta, y la franja sigue mandando. */
+    @Test fun `a meses la espera solo pide insertar la tarjeta`() {
+        for (soloAntena in listOf(true, false)) {
+            assertEquals("Inserta la tarjeta", textoDeEspera(soloAntena, isRefund = false, aviso = AvisoDelLector.Nada, soloChip = true))
+            assertEquals(
+                "Saca la tarjeta y métela otra vez",
+                textoDeEspera(soloAntena, isRefund = false, aviso = AvisoDelLector.MeteOtraVez(folio), soloChip = true),
+            )
+        }
+    }
+
     @Test fun `p11l la tarjeta esta adentro con PideNip y NoRetiresLaTarjeta y con ningun otro aviso`() {
         for (aviso in (1..3).map { AvisoDelLector.PideNip(folio, it) } + AvisoDelLector.NoRetiresLaTarjeta(folio)) {
             assertTrue("$aviso", tarjetaAdentro(aviso))

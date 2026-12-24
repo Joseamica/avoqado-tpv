@@ -40,7 +40,6 @@ class EleccionDelMotorTest {
     /** Una venta elegible; cada prueba cambia sólo lo suyo. */
     private data class Venta(
         val config: TerminalConfigData?,
-        val msi: Int? = null,
         val cuentaElegida: String? = "cm1caja0001",
         val serieElegida: String? = "SERIE00099",
         val posIdElegido: String? = "4321",
@@ -48,15 +47,13 @@ class EleccionDelMotorTest {
 
     private fun elegible() = Venta(config(true))
 
-    private fun Venta.elegir(lectorDelMotor: Boolean = true) = eleccionDelMotor(
-        config, msi, cuentaElegida, serieElegida, posIdElegido, lectorDelMotor,
-    )
+    private fun Venta.elegir(lectorDelMotor: Boolean = true) =
+        eleccionDelMotor(config, cuentaElegida, serieElegida, posIdElegido, lectorDelMotor)
 
     // Las entradas de a–j (y la elegible): en un proceso del SDK, todas dan `ComoHoy` (k).
     private fun entradas() = listOf(
         elegible(),
         Venta(config(null)), Venta(config(false)), Venta(null), Venta(config(true, emptyList())),
-        elegible().copy(msi = 3),
         elegible().copy(cuentaElegida = "cm1caja0002"),
         elegible().copy(serieElegida = "SERIE00098"),
         elegible().copy(posIdElegido = "4322"),
@@ -80,11 +77,6 @@ class EleccionDelMotorTest {
             assertThat(Venta(config(bandera)).elegir()).isEqualTo(EleccionDelMotor.ConElMotor(af))
             assertThat(Venta(config(bandera), cuentaElegida = "cm1caja0002").elegir()).isEqualTo(EleccionDelMotor.NoSePudoPreparar)
         }
-    }
-
-    @Test fun `con meses todavia no, con su texto`() {
-        assumeElMotorSeOfrece()
-        assertThat(elegible().copy(msi = 3).elegir()).isEqualTo(EleccionDelMotor.TodaviaNo(TextosDelMotor.SIN_MESES))
     }
 
     @Test fun `h cuenta o serie elegida distinta de la del motor da no se pudo preparar`() {

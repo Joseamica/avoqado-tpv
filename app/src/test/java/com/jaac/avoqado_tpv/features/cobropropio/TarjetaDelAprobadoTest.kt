@@ -56,6 +56,11 @@ class TarjetaDelAprobadoTest {
         }
     }
 
+    @Test fun `lleva los meses de la fila, y sin ellos es de contado`() {
+        assertEquals(3, tarjetaDelAprobado(Marca.VISA, "400000", "0010", meses = 3).meses)
+        assertEquals(null, tarjetaDelAprobado(Marca.VISA, "400000", "0010").meses)
+    }
+
     /** Como el cobro con el SDK: el país lo dice la tarjeta (5F28), con tres o cuatro dígitos. */
     @Test fun `una tarjeta de otro pais lleva su pais y va como internacional`() {
         for ((pais, extranjera) in listOf("0484" to false, "484" to false, "0840" to true, "840" to true, "0076" to true)) {

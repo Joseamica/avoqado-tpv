@@ -11,6 +11,7 @@ import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPaySdkGateway
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.ImpresionNoEmpezada
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.avisoDeLaCopia
+import com.jaac.avoqado_tpv.features.payment.domain.textoDeMeses
 import com.pax.dal.IDAL
 import com.pax.neptunelite.api.NeptuneLiteUser
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -419,7 +420,8 @@ class PrinterManager @Inject constructor(
             val paymentMethod = if (isCash) {
                 "EFECTIVO"
             } else if (cardDetails != null) {
-                "${cardDetails.cardBrand.displayName} ${cardDetails.maskedPan}\n${cardDetails.entryMode.displayName}"
+                "${cardDetails.cardBrand.displayName} ${cardDetails.maskedPan}\n${cardDetails.entryMode.displayName}" +
+                    cardDetails.meses?.let { "\n${textoDeMeses(it)}" }.orEmpty()
             } else {
                 "TARJETA"
             }

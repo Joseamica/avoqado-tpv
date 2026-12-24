@@ -20,6 +20,14 @@ class TerminalConfigMapperTest {
         assertEquals(listOf(6, 9, 12), account.availableMsiMonths)
     }
 
+    /** hz:4583764e:D3: el botón de un plazo que Blumon no tiene acabaría en «No se pudo preparar el cobro.». */
+    @Test
+    fun `toDomain solo ofrece plazos que se pueden cobrar`() {
+        val dto = merchantAccountDto(providerConfig = mapOf("promotions" to mapOf("msi" to listOf(3, 5, "6", 13, 0, "tres"))))
+
+        assertEquals(listOf(3, 6), dto.toDomain().availableMsiMonths)
+    }
+
     @Test
     fun `toDomain maps MSI promotions from nested dataResponse`() {
         val dto = merchantAccountDto(

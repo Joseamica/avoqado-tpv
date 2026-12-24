@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.data.network.dto
 
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantEnvironment
 import com.jaac.avoqado_tpv.features.payment.domain.processor.ProcessorType
@@ -74,7 +75,7 @@ private fun extractMsiMonths(providerConfig: Map<String, Any>?): List<Int> {
         is Iterable<*> -> rawMsi.mapNotNull { it.toMsiMonthOrNull() }
         else -> listOfNotNull(rawMsi.toMsiMonthOrNull())
     }
-        .filter { it > 0 }
+        .filter { it in SolicitudDeVenta.PLAZOS } // el botón sólo ofrece plazos que el motor puede cobrar
         .distinct()
         .sorted()
 }

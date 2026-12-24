@@ -260,52 +260,21 @@ class SinSdkConMotorTest {
     private fun ArmadoDelMotor.sinFila() =
         coVerify(exactly = 0) { ledger.openAttemptForShift(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
 
-    @Test fun `f cada entrada del SDK da su texto`() {
-        assumeElMotorSeOfrece()
-        val textos = mapOf("msi" to TextosDelMotor.SIN_MESES, "msi de la tablet" to TextosDelMotor.SIN_MESES)
-        val entradas: List<Pair<String, ArmadoDelMotor.() -> Unit>> = listOf(
-            "msi" to { metodoDePago(); vm.startPayment("100.00", 3) },
-            "msi de la tablet" to { vm.setSocketPaymentSource("SOCKET", "req-1"); metodoDePago(); vm.startPayment("100.00", 3) },
+    /** Con el lector del motor tampoco devuelve el SDK: una venta que no es del motor se dice y no se intenta. */
+    @Test fun `f el reembolso de una venta que no es del motor dice su texto y no se intenta`() = conArmado {
+        vm.startRefund(
+            PaymentContext.RefundPayment(
+                venueId = ArmadoDelMotor.VENUE, staffId = "staff-1", amount = BigDecimal("50.00"), tip = BigDecimal.ZERO,
+                originalPaymentId = "pay-001", originalOrderId = null, originalTotalAmount = BigDecimal("50.00"),
+                refundReason = RefundReason.CUSTOMER_REQUEST, merchantAccountId = ArmadoDelMotor.CUENTA,
+                blumonSerialNumber = ArmadoDelMotor.SERIE, originalOperationNumber = 75_656,
+            ),
         )
-        for ((nombre, entrada) in entradas) conArmado {
-            entrada()
-            val error = esperarError()
-            assertEquals(nombre, textos.getValue(nombre), error.message)
-            assertFalse(nombre, error.canRetry)
-            assertTrue(nombre, error.showCashFallback)
-            assertEquals(nombre, "100.00", error.context?.amount)
-            assertFalse(nombre, vm.isPaymentInProgress.value)
-            sinFila()
-            coVerify(exactly = 0) { lector.awaitInitialization(any()) }
-            if (nombre == "msi de la tablet") {
-                verify(exactly = 1) { socket.emitTerminalPaymentResult("req-1", "failed", any(), any(), any(), any(), any(), any(), any(), any()) }
-            } else {
-                // Fuera del POS, «Cobrar en Efectivo» registra el mismo importe sin tocar el SDK.
-                val contexto = slot<PaymentContext>()
-                vm.processCashPaymentFromError(error.context)
-                coVerify(timeout = 5_000) {
-                    registrarPago(context = capture(contexto), cardDetails = any(), authorizationNumber = any(), referenceNumber = any())
-                }
-                assertEquals(nombre, 0, BigDecimal("100.00").compareTo(contexto.captured.amount))
-            }
-            verify { delSdk wasNot Called }
-        }
-        // Con el lector del motor tampoco devuelve el SDK: una venta que no es del motor se dice y no se intenta.
-        conArmado {
-            vm.startRefund(
-                PaymentContext.RefundPayment(
-                    venueId = ArmadoDelMotor.VENUE, staffId = "staff-1", amount = BigDecimal("50.00"), tip = BigDecimal.ZERO,
-                    originalPaymentId = "pay-001", originalOrderId = null, originalTotalAmount = BigDecimal("50.00"),
-                    refundReason = RefundReason.CUSTOMER_REQUEST, merchantAccountId = ArmadoDelMotor.CUENTA,
-                    blumonSerialNumber = ArmadoDelMotor.SERIE, originalOperationNumber = 75_656,
-                ),
-            )
-            val error = esperarError()
-            assertEquals(TextosDeLaDevolucion.NO_DESDE_AQUI, error.message)
-            assertFalse(error.canRetry)
-            coVerify(exactly = 0) { refundQueue.enqueueClaimed(any(), any()) }
-            verify { delSdk wasNot Called }
-        }
+        val error = esperarError()
+        assertEquals(TextosDeLaDevolucion.NO_DESDE_AQUI, error.message)
+        assertFalse(error.canRetry)
+        coVerify(exactly = 0) { refundQueue.enqueueClaimed(any(), any()) }
+        verify { delSdk wasNot Called }
     }
 
     @Test fun `g sin afiliacion o sin cache no se pudo preparar`() {
@@ -457,7 +426,7 @@ class SinSdkConMotorTest {
                 sinFila()
                 verify { delSdk wasNot Called }
             }
-            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any()) }
         } finally {
             unmockkStatic("com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotorKt")
         }

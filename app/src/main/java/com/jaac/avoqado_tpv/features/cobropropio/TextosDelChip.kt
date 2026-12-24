@@ -15,6 +15,9 @@ internal object TextosDelChip {
 
     /** La ranura no quedó lista: esta venta sólo se puede cobrar acercando la tarjeta. */
     const val ESPERA_SOLO_ANTENA = "Acerca la tarjeta"
+
+    /** A meses sin intereses sólo se cobra por el chip: la antena nunca se abre. */
+    const val ESPERA_SOLO_CHIP = "Inserta la tarjeta"
     const val RETIRA_LA_TARJETA = "Retira la tarjeta"
 
     /** Mientras la antena escucha, el lector no mira la ranura: el aviso sigue puesto aunque ya sacaran la tarjeta, y no afirma que hay una. */
@@ -75,11 +78,13 @@ internal fun sigueConElChip(antes: Boolean, aviso: AvisoDelLector): Boolean =
 
 /**
  * El texto de la espera de la tarjeta. El reembolso del SDK conserva el suyo; el del motor sólo se lee sin contacto ([soloAntena]). Con
- * `MeteOtraVez` la antena está apagada hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría.
+ * `MeteOtraVez` la antena está apagada hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría. Con [soloChip] (a
+ * meses) nunca se pide acercarla.
  */
-internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean, aviso: AvisoDelLector): String = when {
+internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean, aviso: AvisoDelLector, soloChip: Boolean = false): String = when {
     isRefund -> if (soloAntena) TextosDeLaDevolucion.ACERCA_LA_MISMA else "Acerca o inserta la tarjeta para reembolso"
     aviso is AvisoDelLector.MeteOtraVez -> TextosDelChip.METELA_OTRA_VEZ
+    soloChip -> TextosDelChip.ESPERA_SOLO_CHIP
     soloAntena -> TextosDelChip.ESPERA_SOLO_ANTENA
     else -> "Acerca o inserta la tarjeta"
 }

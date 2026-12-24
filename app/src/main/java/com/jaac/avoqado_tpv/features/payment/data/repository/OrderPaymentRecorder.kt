@@ -330,6 +330,7 @@ class OrderPaymentRecorder @Inject constructor(
             isInternational = cardDetails.isInternational,
             issuerCountryCode = cardDetails.issuerCountryCode,
             issuerCountrySource = cardDetails.issuerCountrySource?.apiValue,
+            installments = cardDetails.meses,
 
             // Optional rating: Send numeric rating as string (1-5 stars)
             reviewRating = context.rating?.toString(),

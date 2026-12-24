@@ -373,7 +373,13 @@ sealed class PaymentState {
 
     // Payment processing states (EXISTING - No changes)
     data object ConfiguringKernel : PaymentState()
-    data class DetectingCard(val amount: String) : PaymentState()
+    data class DetectingCard(
+        val amount: String,
+        /** «3 meses sin intereses» o «Pago de contado» (`textoDelPlazo`); `null` si el comercio no ofrece meses. */
+        val plazo: String? = null,
+        /** A meses sólo se cobra insertando la tarjeta. */
+        val soloChip: Boolean = false,
+    ) : PaymentState()
     data class Processing(
         val message: String = "Procesando...",
         // Aviso del vigilante de autorizacion (Task 2, riel Blumon/PAX). Por defecto
@@ -383,7 +389,9 @@ sealed class PaymentState {
         // D96: el cobro que se está registrando es en EFECTIVO; la barra dice «Pago en Efectivo», no «Pago con Tarjeta».
         val esEfectivo: Boolean = false,
         // 9e r5b: todavía no se pidió la tarjeta (el motor espera el reverso de la venta anterior): «Cancelar» desde el inicio.
-        val cancelable: Boolean = false
+        val cancelable: Boolean = false,
+        /** Como en [DetectingCard]: a cuántos meses se está autorizando. */
+        val plazo: String? = null,
     ) : PaymentState()
     data class Success(
         val authCode: String,
@@ -511,6 +519,8 @@ sealed class PaymentState {
         /** Saved PAX attempt whose SDK call has ended; never offered during authorization. */
         val unresolvedAttemptId: String? = null,
         val showRestartButton: Boolean = false,
+        /** Una venta a meses que no pasó por los meses: decide qué botones sirven (`botonesDeMeses`). */
+        val noDeMeses: NoDeMeses? = null,
     ) : PaymentState()
     data object Cancelled : PaymentState()
 

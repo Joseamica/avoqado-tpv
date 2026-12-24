@@ -26,8 +26,8 @@ import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
+import com.jaac.avoqado_tpv.features.payment.data.repository.OrderPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
-import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -308,12 +308,12 @@ internal fun ventaConCaja(b: BancoSobreLaBase, centavos: Int): SolicitudDeVenta 
     return SolicitudDeVenta(id, VENUE, importe, Origen.VINCULADO_AL_POS, tocadoEn = b.reloj.ahora(), caja = caja)
 }
 
-/** `recoverDelMotor` de ESTE proceso, con el `FastPaymentRecorder` REAL contra el SERVIDOR simulado y el reloj de pared del banco. */
+/** `recoverDelMotor` de ESTE proceso, con los dos registradores REALES contra el SERVIDOR simulado y el reloj de pared del banco. */
 internal fun registrarAprobados(b: BancoSobreLaBase): Int {
     val api = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/").addConverterFactory(GsonConverterFactory.create()).build()
         .create(PaymentApiService::class.java)
     val recuperacion = LedgerApprovalRecovery(
-        b.db.paymentAttemptDao(), FastPaymentRecorder(api), mockk(), puedeRegistrar = { true },
+        b.db.paymentAttemptDao(), FastPaymentRecorder(api), OrderPaymentRecorder(api), puedeRegistrar = { true },
         libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() }, relojDePared = { b.reloj.pared().toEpochMilli() },
     )
     return runBlocking { recuperacion.recoverDelMotor(VENUE, b.reloj.pared().toEpochMilli()) }

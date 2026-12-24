@@ -36,6 +36,8 @@ data class CardDetails(
     /** Shadow-only evidence. Null when the processor/card did not expose a country. */
     val issuerCountryCode: String? = null,
     val issuerCountrySource: IssuerCountrySource? = null,
+    /** A cuántos meses sin intereses se cobró; `null` = de contado (y el efectivo, y toda devolución). */
+    val meses: Int? = null,
 ) {
     /** Maps to backend payment method using REAL card nature from processor */
     fun toPaymentMethod(): String = when {

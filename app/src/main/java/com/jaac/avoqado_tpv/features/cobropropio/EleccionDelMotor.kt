@@ -12,21 +12,17 @@ sealed interface EleccionDelMotor {
 
     /** «No se pudo preparar el cobro.»: el lector es del motor, pero esta venta no puede ir por él. */
     data object NoSePudoPreparar : EleccionDelMotor
-
-    /** El lector es del motor y el motor todavía no cobra esta venta: [texto] dice cuál y qué hacer. */
-    data class TodaviaNo(val texto: String) : EleccionDelMotor
 }
 
 /**
  * Pura y síncrona (D1, D3). En un proceso del SDK (`lectorDelMotor = false`) siempre `ComoHoy`, aunque la caché traiga la
  * bandera: ahí el motor sólo recupera. Con el lector del motor nunca `ComoHoy`, porque el SDK de Blumon no arrancó (dirección B), y por
- * eso tampoco mira la bandera: apagado, cobra con el motor hasta reiniciar. Sin afiliación, `NoSePudoPreparar`; uno a meses,
- * `TodaviaNo`; otra cuenta, serie o `posId` que la afiliación, `NoSePudoPreparar`. Hito 3: una cuenta (Cobrar, Mesas, folio, venta
- * serializada), la propina y lo que manda la tablet van con el motor como Pago rápido.
+ * eso tampoco mira la bandera: apagado, cobra con el motor hasta reiniciar. Sin afiliación, o con otra cuenta, serie o `posId` que la
+ * suya, `NoSePudoPreparar`. Hito 3: una cuenta (Cobrar, Mesas, folio, venta serializada), la propina, lo que manda la tablet y los meses
+ * sin intereses van con el motor como un Pago rápido de contado.
  */
 fun eleccionDelMotor(
     config: TerminalConfigData?,
-    msi: Int?,
     cuentaElegida: String?,
     serieElegida: String?,
     posIdElegido: String?,
@@ -34,7 +30,6 @@ fun eleccionDelMotor(
 ): EleccionDelMotor {
     if (!lectorDelMotor) return EleccionDelMotor.ComoHoy
     val af = afiliacionDelMotor(config, conBandera = false) ?: return EleccionDelMotor.NoSePudoPreparar
-    if (msi != null) return EleccionDelMotor.TodaviaNo(TextosDelMotor.SIN_MESES)
     if (cuentaElegida != af.merchantAccountId || serieElegida != af.serieBlumon || posIdElegido != af.posId) {
         return EleccionDelMotor.NoSePudoPreparar
     }

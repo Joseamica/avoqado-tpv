@@ -1,9 +1,12 @@
 package com.jaac.avoqado_tpv.features.cobropropio
 
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.Origen
+import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.google.common.truth.Truth.assertThat
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
+import com.jaac.avoqado_tpv.features.payment.domain.NoDeMeses
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -58,8 +61,36 @@ class CarrilDelMotorTest {
         assertThat(TextosDelMotor.SE_ESTA_TERMINANDO)
             .isEqualTo("No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto.")
         assertThat(TextosDelMotor.NO_SE_PUDO_TERMINAR).isEqualTo("No se pudo terminar el cobro.")
-        assertThat(TextosDelMotor.SIN_MESES)
-            .isEqualTo("Esta terminal todavía no cobra a meses sin intereses. Cobra sin meses o en efectivo.")
+    }
+
+    @Test fun `la solicitud lleva el plazo del toque, sola y de la tablet, y de contado ninguno`() {
+        val folio = AttemptId.nuevo().valor
+        for (meses in SolicitudDeVenta.PLAZOS + null) for (deLaTablet in listOf(true, false)) {
+            val s = solicitudDelMotor(folio, "venue-1", "115.50", 7, caja = null, meses = meses, deLaTablet = deLaTablet)
+            assertThat(s.meses).isEqualTo(meses)
+            assertThat(s.importeCentavos).isEqualTo(11_550)
+            assertThat(s.origen).isEqualTo(if (deLaTablet) Origen.VINCULADO_AL_POS else Origen.LOCAL_SIN_SOLICITUD)
+        }
+    }
+
+    /** Sólo lo que la fila afirma: lo demás (fondos, el NIP, una duda) no se le achaca a los meses. */
+    @Test fun `por que no paso una venta a meses`() {
+        fun rechazado(codigo: String?) = FinalDelMotor.Rechazado("lo que diga el banco", codigo)
+        val tabla = listOf(
+            rechazado("TX_012") to NoDeMeses.LA_TARJETA,
+            FinalDelMotor.NoSeCobroPor(CausaDelNoSeCobro.ACERCA_LA_TARJETA) to NoDeMeses.LA_TARJETA,
+            rechazado("TX_005") to NoDeMeses.EL_PLAZO,
+            rechazado("TX_006") to NoDeMeses.EL_PLAZO,
+            rechazado("89") to NoDeMeses.EL_PLAZO,
+            rechazado("51") to null,
+            rechazado(null) to null,
+            FinalDelMotor.NoSeCobro to null,
+            FinalDelMotor.NoSePudo(antesDelBanco = false) to null,
+        ) + (CausaDelNoSeCobro.entries - CausaDelNoSeCobro.ACERCA_LA_TARJETA).map { FinalDelMotor.NoSeCobroPor(it) to null }
+        for ((final, esperado) in tabla) {
+            assertThat(noDeMesesDe(final, meses = 3)).isEqualTo(esperado)
+            assertThat(noDeMesesDe(final, meses = null)).isNull()
+        }
     }
 
     @Test

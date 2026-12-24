@@ -40,6 +40,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.VentaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.eleccionDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.esFolioDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.mensajeDelFinal
+import com.jaac.avoqado_tpv.features.cobropropio.noDeMesesDe
 import com.jaac.avoqado_tpv.features.cobropropio.salidaDeLaBarrera
 import com.jaac.avoqado_tpv.features.cobropropio.salidaPorLaFilaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.solicitudDelMotor
@@ -121,6 +122,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.PaymentFlowGate
 import com.jaac.avoqado_tpv.features.payment.domain.referenciaDeEfectivo
 import com.jaac.avoqado_tpv.features.payment.domain.decidirMotivoSinTarjeta
 import com.jaac.avoqado_tpv.features.payment.domain.tarjetaSinRed
+import com.jaac.avoqado_tpv.features.payment.domain.NoDeMeses
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.ProcessingClock
 import com.jaac.avoqado_tpv.features.payment.domain.PhaseOutcome
@@ -132,6 +134,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import com.jaac.avoqado_tpv.features.payment.domain.PrePaymentNextStep
 import com.jaac.avoqado_tpv.features.payment.domain.ScannedProduct
 import com.jaac.avoqado_tpv.features.payment.domain.RetryContext
+import com.jaac.avoqado_tpv.features.payment.domain.textoDelNo
+import com.jaac.avoqado_tpv.features.payment.domain.textoDelPlazo
 import com.jaac.avoqado_tpv.features.payment.domain.VerificationPhoto
 import com.jaac.avoqado_tpv.features.payment.domain.PhotoUploadStatus
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
@@ -1308,7 +1312,8 @@ class PaymentViewModel @Inject constructor(
         _state.value = exitoConAvisoDeLaLibreta(PaymentState.Success(
             authCode = autorizacion ?: "",
             amount = calculateTotal(importe, getTipForFlow()),
-            tipAmount = getTipForFlow()
+            tipAmount = getTipForFlow(),
+            cardDetails = aprobadoDelMotor?.tarjeta, // con el motor ya se sabe: el ticket impreso antes de registrar también dice los meses
         ), referencia)
 
         // ⭐ NEW: Record payment to backend (in background)
@@ -1321,10 +1326,11 @@ class PaymentViewModel @Inject constructor(
     }
 
     /** 🧾 SDK propio (ronda 1, A): la salida de hoy cuando la autorización no trajo venta, la misma para el SDK y para el motor. */
-    private fun pintarAutorizacionFallida(mensaje: String?) {
+    private fun pintarAutorizacionFallida(mensaje: String?, contexto: RetryContext = createPaymentContext(), noDeMeses: NoDeMeses? = null) {
         _state.value = PaymentState.Error(
             message = mensaje ?: "Error en autorización con banco",
-            context = createPaymentContext()  // 🔄 Preserve context for smart retry
+            context = contexto,  // 🔄 Preserve context for smart retry
+            noDeMeses = noDeMeses,
         )
     }
 
@@ -3779,7 +3785,7 @@ class PaymentViewModel @Inject constructor(
         // the same key from sessionSnapshot, so the backend dedupes them atomically.
         // 🧾 SDK propio (Task 7, E0): sin red no se decide; si no, la elección fija la forma del folio (32 hex = motor, siempre nuevo).
         val sinRed = cardPreflightBlocked()
-        val eleccion = if (sinRed) null else eleccionDeEstaVenta(selectedMsiMonths)
+        val eleccion = if (sinRed) null else eleccionDeEstaVenta()
         val conElMotor = eleccion as? EleccionDelMotor.ConElMotor
         val folioDelMotor = conElMotor?.let { AttemptId.nuevo().valor }
         // H4: el vigía de 60 s cuenta desde ESTE toque, antes de la primera suspensión.
@@ -3864,16 +3870,13 @@ class PaymentViewModel @Inject constructor(
         currentVenueId = venueId
         currentStaffId = staffId
 
-        // 🧾 SDK propio (Task 7, punto 6): con el lector del motor, lo que el motor todavía no cobra dice su texto y ofrece efectivo,
-        // sin fila y sin SDK, como la salida sin red de arriba (el folio es el UUID de hoy).
-        val sinElMotor = when (eleccion) {
-            is EleccionDelMotor.TodaviaNo -> eleccion.texto
-            EleccionDelMotor.NoSePudoPreparar -> TextosDelMotor.NO_SE_PUDO_PREPARAR
-            else -> null
-        }
-        if (sinElMotor != null) {
+        // 🧾 SDK propio (Task 7, punto 6): con el lector del motor, la venta que no puede ir por él lo dice y ofrece efectivo, sin fila y
+        // sin SDK, como la salida sin red de arriba (el folio es el UUID de hoy).
+        if (eleccion == EleccionDelMotor.NoSePudoPreparar) {
             _isPaymentInProgress.value = false  // 🚦 Release guard
-            _state.value = PaymentState.Error(sinElMotor, context = createPaymentContext(), canRetry = false, showCashFallback = true)
+            _state.value = PaymentState.Error(
+                TextosDelMotor.NO_SE_PUDO_PREPARAR, context = createPaymentContext(), canRetry = false, showCashFallback = true,
+            )
             return
         }
 
@@ -4136,7 +4139,7 @@ class PaymentViewModel @Inject constructor(
             }
             // Continue with payment flow
             _state.value = PaymentState.ConfiguringKernel
-            continuePaymentFlow(motor, cajaDelMotor)
+            continuePaymentFlow(motor, cajaDelMotor, selectedMsiMonths)
         }
         toque?.let { vigilarElToque(it, preparacion) }
     }
@@ -4146,7 +4149,7 @@ class PaymentViewModel @Inject constructor(
      *
      * Separated from startPayment() to allow coroutine launch for shift check
      */
-    private fun continuePaymentFlow(motor: MotorDeCobro? = null, cajaDelMotor: CajaDelFolio? = null): Job {
+    private fun continuePaymentFlow(motor: MotorDeCobro?, cajaDelMotor: CajaDelFolio?, mesesDelToque: Int?): Job {
         val preparationAttemptId = sessionSnapshot.paymentAttemptId
         return viewModelScope.launch(Dispatchers.IO) {
             var authorizationRequested = false
@@ -4275,7 +4278,7 @@ class PaymentViewModel @Inject constructor(
                 if (motor != null) {
                     if (solicitudDelPos != null && !ligarElFolio(solicitudDelPos, preparationAttemptId)) return@launch
                     // La misma regla del SDK tras leer la tarjeta (abajo), pero sin pintar: el final del motor pone el texto.
-                    cobrarConElMotor(motor, preparationAttemptId, cajaDelMotor) {
+                    cobrarConElMotor(motor, preparationAttemptId, cajaDelMotor, mesesDelToque) {
                         if (attemptApi == null || solicitudDelPos == null || (conexionAntes != null && socketManager.idDeConexion() == conexionAntes)) null
                         else CobroRemotoDelPos.motivoParaNoAbrirElLector(attemptApi, currentVenueId, solicitudDelPos)
                     }
@@ -4868,6 +4871,7 @@ class PaymentViewModel @Inject constructor(
             amountOverride = context.amount.toPlainString(),
             tipOverride = context.tip.toPlainString(),
             ratingOverride = null,
+            selectedMsiMonthsClear = true, // hz:4583764e:D3: el plazo de una venta anterior no es del reembolso
             refundContextOverride = refundContext,
             refundAttemptIdOverride = conElMotor?.folio?.valor,
             refundAttemptIdClear = conElMotor == null
@@ -5795,11 +5799,10 @@ class PaymentViewModel @Inject constructor(
     // ═══════════════════════════════════════════════════════════════════════════
 
     /** La elección pura (punto 6) con lo que trae ESTA venta. Sólo se llama con red (E0). */
-    private fun eleccionDeEstaVenta(msi: Int?): EleccionDelMotor {
+    private fun eleccionDeEstaVenta(): EleccionDelMotor {
         val cuenta = _currentMerchant.value
         return eleccionDelMotor(
             config = terminalConfigRepository?.getCachedConfig(),
-            msi = msi,
             cuentaElegida = cuenta?.merchantAccountId,
             serieElegida = cuenta?.serialNumber,
             posIdElegido = cuenta?.posId,
@@ -5889,8 +5892,11 @@ class PaymentViewModel @Inject constructor(
      * tiene fila que descartar). El reloj del folio (K1) se guarda justo antes de `cobrar`; `Autorizando` prende las banderas de cobro
      * en curso. C14: con el motor ocupado, «Terminando el cobro anterior…» hasta que quede libre. Hito 3: [motivoParaNoEnviar] se pregunta con la
      * tarjeta ya leída (`null` = sale al banco); si contesta, ese texto es el final. Mientras cobra, la tablet puede cortarla ([solicitudEnElMotor]).
+     * [meses] es el del toque y viaja como argumento: la sesión puede cambiar mientras se prepara la venta.
      */
-    private suspend fun cobrarConElMotor(motor: MotorDeCobro, folio: String?, caja: CajaDelFolio?, motivoParaNoEnviar: suspend () -> String?) {
+    private suspend fun cobrarConElMotor(
+        motor: MotorDeCobro, folio: String?, caja: CajaDelFolio?, meses: Int?, motivoParaNoEnviar: suspend () -> String?,
+    ) {
         // H4: si el vigía del toque ya venció, esta venta no entra al motor (él ya pintó «No se pudo preparar el cobro.»). El CAS del
         // toque lo hace el motor (`cobrar(s, toque)`); si el vigía gana después de aquí, el motor contesta `Cortado`.
         val toque = toqueDelMotor?.takeIf { it.folio.valor == folio }
@@ -5923,7 +5929,8 @@ class PaymentViewModel @Inject constructor(
         }
         val total = calculateTotal(getAmountForFlow(), getTipForFlow())
         val requestId = _socketRequestId?.takeIf { CobroRemotoDelPos.esCobroDelPos(_paymentSource) }
-        val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja, deLaTablet = requestId != null)
+        val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja, meses, deLaTablet = requestId != null)
+        val plazo = textoDelPlazo(meses, hayMeses = _currentMerchant.value?.availableMsiMonths?.isNotEmpty() == true)
         // Revisión final A2 (la raíz): si Blumon la aprobara y el registrador no pudiera registrarla sola (contexto o caja que no
         // acepta), no entra al motor: «No se pudo preparar el cobro.» y nada sale al banco. Como la espera que vence, sin fila.
         if (!com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraraSolaDelMotor(solicitud)) {
@@ -5945,13 +5952,13 @@ class PaymentViewModel @Inject constructor(
             motorDelProceso?.solicitudViva = viva
             cobro.cobrar(solicitud, reloj) { paso ->
                 when (paso) {
-                    PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total)
+                    PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total, plazo, soloChip = meses != null)
                     PasoDelMotor.Autorizando -> {
                         // r2 #8: lo mismo que `performOnlineAuthorization` al lanzar el cobro. Ronda 1 (C): con la pantalla muerta, no.
                         synchronized(candadoDeLaDespedida) { if (!despedido) paymentStateHolder.setCharging(true) }
                         financialOperationStarted = true
                         authorizationUnresolved = true
-                        _state.value = PaymentState.Processing("Autorizando con el banco...")
+                        _state.value = PaymentState.Processing("Autorizando con el banco...", plazo = plazo)
                     }
                 }
             }
@@ -6032,6 +6039,11 @@ class PaymentViewModel @Inject constructor(
     private fun pintarFinalDelMotor(final: FinalDelMotor, venta: VentaDelMotor?, enDuda: Boolean = false) {
         if (despedido) return  // ronda 1 (C): con la pantalla muerta ni el estado ni el registro (lo hace la pasada de aprobados)
         if (final !is FinalDelMotor.Cobrado) authorizationUnresolved = false
+        // El plazo que dicen el texto y los botones es el de la solicitud que se cobró, no el de la sesión.
+        val meses = venta?.solicitud?.meses
+        val noDeMeses = noDeMesesDe(final, meses)
+        val porLosMeses = if (meses != null && noDeMeses != null) textoDelNo(noDeMeses, meses) else null
+        fun contexto() = createPaymentContext().let { if (venta != null) it.copy(selectedMsiMonths = meses) else it }
         when (final) {
             is FinalDelMotor.Cobrado -> {
                 val datos = final.datos
@@ -6052,22 +6064,25 @@ class PaymentViewModel @Inject constructor(
             }
             is FinalDelMotor.Rechazado -> {
                 negativeOutcomeEvidence = "PROCESSOR_DECLINED"
-                pintarAutorizacionFallida(blumonDeclineMessage(authorization = null, description = final.leyenda, isRefund = false))
+                pintarAutorizacionFallida(
+                    porLosMeses ?: blumonDeclineMessage(authorization = null, description = final.leyenda, isRefund = false), contexto(), noDeMeses,
+                )
             }
             FinalDelMotor.NoSeCobro, is FinalDelMotor.NoSeCobroPor -> {
                 negativeOutcomeEvidence = "PRE_AUTHORIZATION"
                 // El lector colgado sólo lo suelta un proceso nuevo: reintentar aquí terminaría igual.
                 val reiniciar = (final as? FinalDelMotor.NoSeCobroPor)?.causa == CausaDelNoSeCobro.REINICIAR
                 _state.value = PaymentState.Error(
-                    message = checkNotNull(mensajeDelFinal(final)),
-                    context = createPaymentContext(),
+                    message = porLosMeses ?: checkNotNull(mensajeDelFinal(final)),
+                    context = contexto(),
                     canRetry = !reiniciar && !enDuda,
                     showRestartButton = reiniciar,
+                    noDeMeses = noDeMeses,
                 )
             }
             is FinalDelMotor.NoSePudo -> _state.value = PaymentState.Error(
                 message = checkNotNull(mensajeDelFinal(final)),
-                context = createPaymentContext(),
+                context = contexto(),
                 canRetry = false,
             )
         }

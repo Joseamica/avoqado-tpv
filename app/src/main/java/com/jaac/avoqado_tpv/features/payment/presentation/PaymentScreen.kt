@@ -79,6 +79,7 @@ import com.jaac.avoqado_tpv.features.cobropropio.textoDeEspera
 import com.jaac.avoqado_tpv.features.cobropropio.tituloDelError
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
+import com.jaac.avoqado_tpv.features.payment.domain.botonesDeMeses
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentLoadingScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.CryptoPaymentQrScreen
 import com.jaac.avoqado_tpv.features.payment.presentation.components.KioskCashConfirmationContent
@@ -101,6 +102,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentFlowOrigin
 import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReason
 import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
+import com.jaac.avoqado_tpv.features.payment.domain.textoDeMeses
 // 👤 Customer search imports (for email receipt dialog)
 import com.jaac.avoqado_tpv.features.ordering.domain.Customer
 import com.jaac.avoqado_tpv.features.ordering.domain.CustomerSearchState
@@ -837,6 +839,7 @@ fun PaymentScreen(
                     // Con `soloAntena` esta venta ya no lee chip, aunque la pantalla no haya alcanzado a ver el aviso de meterla otra vez.
                     if (conElChip && !soloAntena) PaymentLoadingContent(
                         message = "Procesando chip...",
+                        plazo = currentState.plazo,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     ) else PaymentDetectingCard(
                         amount = currentState.amount,
@@ -844,6 +847,8 @@ fun PaymentScreen(
                         isRefund = isRefundMode,
                         soloAntena = soloAntena,
                         aviso = aviso,
+                        plazo = currentState.plazo,
+                        soloChip = currentState.soloChip,
                         showTimeoutWarning = elapsedSeconds >= 30,
                         onCancel = if (elapsedSeconds >= 30) {{ viewModel.cancelPayment() }} else null
                     )
@@ -867,6 +872,7 @@ fun PaymentScreen(
                     }
                     PaymentLoadingContent(
                         message = currentState.message,
+                        plazo = currentState.plazo,
                         phaseHint = processingClock?.message,
                         elapsedSeconds = elapsedSeconds,
                         pinState = pinEntryState,  // Show asterisks when user types PIN
@@ -968,6 +974,7 @@ fun PaymentScreen(
                             PaymentSuccessContent(
                                 authCode = currentState.authCode,
                                 amount = currentState.amount,
+                                plazo = currentState.cardDetails?.meses?.let(::textoDeMeses),
                                 receipt = currentState.receipt,
                                 orderId = currentState.orderId ?: orderId,  // en cola, el éxito todavía no trae la cuenta (hz:59bd10f3:D2)
                                 orderNumber = currentState.orderNumber,
@@ -1092,6 +1099,9 @@ fun PaymentScreen(
                 }
                 is PaymentState.Error -> {
                     val recoveryAttemptId = currentState.unresolvedAttemptId
+                    val botones = botonesDeMeses(currentState)
+                    // El mismo error, sin su plazo: «Cobrar de contado» es «Reintentar» con lo que dice su botón.
+                    val deContado = currentState.context?.copy(selectedMsiMonths = null)?.takeIf { botones.deContado && !isRefundMode }
                     if (recoveryAttemptId != null && !isRefundMode) {
                         val recovery: BlumonRecoveryViewModel = hiltViewModel()
                         val recoveryState by recovery.state.collectAsStateWithLifecycle()
@@ -1111,7 +1121,15 @@ fun PaymentScreen(
                         message = currentState.message,
                         title = tituloDelError(currentState.message),
                         icon = if (tituloDelError(currentState.message) != null) "⚠️" else "❌",
-                        canRetry = currentState.canRetry,
+                        canRetry = botones.reintentar != null,
+                        retryText = botones.reintentar.orEmpty(),
+                        onDeContado = deContado?.let { contexto ->
+                            {
+                                puerta.abrir(sinConfirmar = { viewModel.returnToSelectingMerchantFromError(contexto) }) {
+                                    viewModel.retryPayment(contexto)
+                                }
+                            }
+                        },
                         showOpenShiftButton = currentState.showOpenShiftButton,  // 🆕 Show "Abrir caja" button
                         showCashFallback = currentState.showCashFallback &&
                             CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource),
@@ -1494,6 +1512,8 @@ private fun PaymentDetectingCard(
     isRefund: Boolean = false,
     soloAntena: Boolean = false,
     aviso: AvisoDelLector = AvisoDelLector.Nada,
+    plazo: String? = null,
+    soloChip: Boolean = false,
     showTimeoutWarning: Boolean = false,
     onCancel: (() -> Unit)? = null
 ) {
@@ -1555,9 +1575,11 @@ private fun PaymentDetectingCard(
                 )
             }
 
+            plazo?.let { PlazoDelCobro(it) }
+
             // Instructions (smaller, below amount)
             Text(
-                text = textoDeEspera(soloAntena, isRefund, aviso),
+                text = textoDeEspera(soloAntena, isRefund, aviso, soloChip),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                 textAlign = TextAlign.Center
@@ -1588,9 +1610,22 @@ private fun PaymentDetectingCard(
     }
 }
 
+/** A cuántos meses se está cobrando, o que es de contado: el cliente lo ve antes de meter la tarjeta y mientras se autoriza. */
+@Composable
+private fun PlazoDelCobro(texto: String) {
+    Text(
+        text = texto,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        textAlign = TextAlign.Center
+    )
+}
+
 @Composable
 private fun PaymentLoadingContent(
     message: String,
+    plazo: String? = null,
     // 🔴 Reloj INFORMATIVO: el texto depende SÓLO de la fase, jamás de los segundos.
     // Ver mensajeDeFase() en PaymentPhaseTracker.kt.
     phaseHint: String? = null,
@@ -1663,6 +1698,10 @@ private fun PaymentLoadingContent(
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
+                plazo?.let {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PlazoDelCobro(it)
+                }
 
                 // 🔴 Segundos + qué está pasando, en gris y sin icono de advertencia: que
                 // un cobro tarde NO es evidencia de que no hubo cargo. Ninguna rama de este
@@ -1791,6 +1830,7 @@ private fun DashedDivider(
 private fun PaymentSuccessContent(
     authCode: String,
     amount: String,
+    plazo: String? = null,  // «3 meses sin intereses», debajo del total
     receipt: com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt? = null,
     orderId: String? = null,  // 🆕 Order ID (for determining if this is an order payment)
     orderNumber: String? = null,  // 🆕 Order number (for display)
@@ -2370,6 +2410,15 @@ private fun PaymentSuccessContent(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                    plazo?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
                     // ⭐ Queda por pagar (only shown when there's remaining balance)
                     if (hasRemainingBalance) {
@@ -2926,6 +2975,7 @@ private fun PaymentErrorContent(
     icon: String = "❌",
     cancelText: String = "Cancelar",
     retryText: String = "Reintentar",
+    onDeContado: (() -> Unit)? = null,  // una venta a meses que no pasó: el mismo cobro, de contado
     onRetry: () -> Unit,
     onOpenShift: () -> Unit = {},  // 🆕 Navigate to Shifts screen
     onCashFallback: () -> Unit = {},
@@ -3032,6 +3082,7 @@ private fun PaymentErrorContent(
                             fullWidth = true
                         )
                     }
+                    onDeContado?.let { AvoqadoButton(text = "Cobrar de contado", onClick = it, fullWidth = true) }
                 }
 
                 AvoqadoButton(

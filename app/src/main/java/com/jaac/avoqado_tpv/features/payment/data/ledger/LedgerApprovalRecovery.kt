@@ -308,7 +308,7 @@ class LedgerApprovalRecovery(
                 libreta.soltarRegistro(folio)
                 return Desenlace(null)
             }
-            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada, f.tipoDeTarjeta, f.paisEmisor)
+            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada, f.tipoDeTarjeta, f.paisEmisor, f.meses)
             // Hito 3: la PRIMERA toma repite un tropiezo de la red con las esperas del SDK (~7.5 s). Con un solo envío la cuenta quedaba apartada los
             // 5 min de la pausa y la segunda parte de una cuenta dividida no se podía cobrar. Va por la toma y no por quién la pide: la pasada que
             // agenda el «Cobrado» puede ganarle a la pantalla.

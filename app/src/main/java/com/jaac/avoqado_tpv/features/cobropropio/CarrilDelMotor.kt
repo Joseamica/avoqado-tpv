@@ -8,6 +8,7 @@ import com.avoqado.cobropropio.motor.MotorDeCobro
 import com.avoqado.cobropropio.motor.Ocupacion
 import com.google.gson.Gson
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
+import com.jaac.avoqado_tpv.features.payment.domain.NoDeMeses
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.shift.domain.ShiftBelonging
 import java.math.BigDecimal
@@ -17,7 +18,6 @@ internal object TextosDelMotor {
     const val NO_SE_PUDO_PREPARAR = "No se pudo preparar el cobro."
     const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
     const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
-    const val SIN_MESES = "Esta terminal todavía no cobra a meses sin intereses. Cobra sin meses o en efectivo."
     /** C14: el motor todavía termina la venta anterior y la siguiente espera a que quede libre. Texto exacto del founder. */
     const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"
     /** El texto con que arranca la preparación de la venta (`startPayment`), reusado mientras el motor no termina una anterior. */
@@ -91,12 +91,29 @@ internal fun cajaConSuContexto(contexto: PaymentContext, caja: ShiftBelonging, p
 }
 
 /**
- * La solicitud del motor: el total (con propina) en centavos exactos y sin MSI; [tocadoEn] es el del toque; [caja], la pertenencia a la Caja
- * (DP3, Task 16); [deLaTablet], si la mandó el POS.
+ * La solicitud del motor: el total (con propina) en centavos exactos; [tocadoEn] es el del toque; [caja], la pertenencia a la Caja
+ * (DP3, Task 16); [meses], el plazo que se tocó (`null` = de contado; sin valor de fábrica, para que olvidarlo no compile y nunca se cobre
+ * de contado lo que se pidió a meses); [deLaTablet], si la mandó el POS.
  */
 internal fun solicitudDelMotor(
-    folio: String, venueId: String, total: String, tocadoEn: Long, caja: CajaDelFolio?, deLaTablet: Boolean = false,
+    folio: String, venueId: String, total: String, tocadoEn: Long, caja: CajaDelFolio?, meses: Int?, deLaTablet: Boolean = false,
 ): SolicitudDeVenta = SolicitudDeVenta(
     AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(),
-    if (deLaTablet) Origen.VINCULADO_AL_POS else Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja,
+    if (deLaTablet) Origen.VINCULADO_AL_POS else Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja, meses,
 )
+
+/**
+ * Por qué una venta a [meses] no pasó, si su fila lo dice (`null` = de contado, o un «no» que no es de los meses). Un código de Blumon o del
+ * banco sólo llega aquí como `Rechazado` si el motor lo midió como negativa; los demás siguen en duda y no traen código. Un chip que el motor
+ * no puede cobrar tampoco sirve a meses, porque acercando la tarjeta no hay.
+ */
+internal fun noDeMesesDe(final: FinalDelMotor, meses: Int?): NoDeMeses? = when {
+    meses == null -> null
+    final is FinalDelMotor.NoSeCobroPor && final.causa == CausaDelNoSeCobro.ACERCA_LA_TARJETA -> NoDeMeses.LA_TARJETA
+    final is FinalDelMotor.Rechazado -> when (final.codigo) {
+        "TX_012" -> NoDeMeses.LA_TARJETA // BIN no válido para promociones
+        "TX_005", "TX_006", "89" -> NoDeMeses.EL_PLAZO // promociones no activas; plan o plazo inválido
+        else -> null
+    }
+    else -> null
+}

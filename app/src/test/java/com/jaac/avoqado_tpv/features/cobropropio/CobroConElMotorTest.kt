@@ -170,10 +170,10 @@ class CobroConElMotorTest {
 
     private fun anotar() = escribir { it }
     private fun enviar(enviadoEn: Long = ahora()) = escribir { it.copy(estado = EstadoDelIntento.ENVIADO, enviadoEnMs = enviadoEn) }
-    private fun aprobar(operacion: Long = 4_321_000L, entrada: Entrada? = null) = escribir {
+    private fun aprobar(operacion: Long = 4_321_000L, entrada: Entrada? = null, meses: Int? = null) = escribir {
         it.copy(
             estado = EstadoDelIntento.APROBADO, operationNumber = operacion, autorizacion = "AUT123", marca = Marca.VISA,
-            bin = "400000", ultimos4 = "0010", entrada = entrada,
+            bin = "400000", ultimos4 = "0010", entrada = entrada, meses = meses,
         )
     }
     private fun rechazar() = escribir { it.copy(estado = EstadoDelIntento.RECHAZADO, codigo = "51", leyenda = "FONDOS INSUFICIENTES") }
@@ -182,8 +182,8 @@ class CobroConElMotorTest {
     private fun salioElReverso() = escribir { it.copy(reverso = EstadoDelReverso.COMPROMETIDO, reversoSalio = true) }
     private fun noSalio(motivo: MotivoNoSalio) = escribir { it.copy(estado = EstadoDelIntento.NO_SALIO, motivoNoSalio = motivo) }
 
-    private fun aprobado(operacion: Long = 4_321_000L, entrada: Entrada? = null) =
-        EventoDeCobro.Aprobado(operacion, "AUT123", null, Marca.VISA, Medio.PLASTICO, "400000", "0010", null, entrada)
+    private fun aprobado(operacion: Long = 4_321_000L, entrada: Entrada? = null, meses: Int? = null) =
+        EventoDeCobro.Aprobado(operacion, "AUT123", null, Marca.VISA, Medio.PLASTICO, "400000", "0010", null, entrada, meses = meses)
 
     private val rechazado = EventoDeCobro.Rechazado("51", "FONDOS INSUFICIENTES")
 
@@ -263,6 +263,14 @@ class CobroConElMotorTest {
         assertEquals(delEvento.datos, deLaFila.datos)
     }
 
+    @Test fun `c4 el aprobado a meses los dice igual del evento que de la fila`() = runTest(prueba) {
+        guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); aprobar(entrada = Entrada.CHIP, meses = 6); emit(aprobado(entrada = Entrada.CHIP, meses = 6)) }
+        val delEvento = enMarcha().await() as FinalDelMotor.Cobrado
+        assertEquals(6, delEvento.datos.tarjeta.meses)
+        val deLaFila = salida(RelojDelCobro(Toque(solicitud.id, ahora())), flujoTerminado = true) as FinalDelMotor.Cobrado
+        assertEquals(delEvento.datos, deLaFila.datos)
+    }
+
     @Test fun `n lo que se traga una excepcion deja rastro con su clase y sin su mensaje`() = runTest(prueba) {
         val rastro = CopyOnWriteArrayList<String>()
         val arbol = object : Timber.Tree() {
@@ -287,9 +295,9 @@ class CobroConElMotorTest {
         assertTrue(delMotor.none { folio in it })
     }
 
-    @Test fun `d rechazado da la leyenda del banco`() = runTest(prueba) {
+    @Test fun `d rechazado da la leyenda y el codigo del banco`() = runTest(prueba) {
         guion { anotar(); enviar(); emit(EventoDeCobro.Autorizando); rechazar(); emit(rechazado) }
-        assertEquals(FinalDelMotor.Rechazado("FONDOS INSUFICIENTES"), enMarcha().await())
+        assertEquals(FinalDelMotor.Rechazado("FONDOS INSUFICIENTES", "51"), enMarcha().await())
     }
 
     @Test fun `e no salio al banco es no se cobro`() = runTest(prueba) {

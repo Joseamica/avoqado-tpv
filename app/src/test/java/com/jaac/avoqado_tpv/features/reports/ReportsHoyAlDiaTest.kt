@@ -205,6 +205,15 @@ class ReportsHoyAlDiaTest {
         assertNull(vm.filteredSummary.value)
         assertEquals(emptySet<String>(), vm.selectedStaffIds.value)
     }
+
+    @Test
+    fun `si queda una sola persona se quita el filtro porque la pantalla ya no lo ensena`() {
+        vm.toggleStaffSelection("ana")
+        contesta(Result.Success(conDevolucion.copy(staffSales = conDevolucion.staffSales.filter { it.staffId == "ana" })))
+        relee()
+        assertNull(vm.filteredSummary.value)
+        assertEquals(emptySet<String>(), vm.selectedStaffIds.value)
+    }
 }
 
 /** El minutero vive en la pantalla: sólo corre con el Resumen a la vista. */

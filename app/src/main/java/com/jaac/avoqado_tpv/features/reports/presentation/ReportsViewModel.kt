@@ -339,8 +339,8 @@ class ReportsViewModel @Inject constructor(
         currentPeriod = period
         guarda(leido)
         recalculateFilteredSummary()
-        // El mesero elegido ya no tiene ventas en el periodo (p. ej. empezó otro día): no queda nada que filtrar.
-        if (_filteredSummary.value == null) clearStaffFilter()
+        // El mesero elegido ya no tiene ventas (p. ej. empezó otro día), o quedó una sola persona y la pantalla ya no enseña con qué quitar el filtro.
+        if (_filteredSummary.value == null || leido.summary.staffSales.size < 2) clearStaffFilter()
     }
 
     /**

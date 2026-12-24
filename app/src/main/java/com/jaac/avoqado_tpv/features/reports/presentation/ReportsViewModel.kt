@@ -373,7 +373,7 @@ class ReportsViewModel @Inject constructor(
                 PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
                 PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
                 PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
-                PeriodType.CUSTOM -> currentPeriod  // Keep custom dates
+                PeriodType.CUSTOM -> ReportPeriod.custom(currentPeriod.startDate, currentPeriod.endDate)
             }
         }
 

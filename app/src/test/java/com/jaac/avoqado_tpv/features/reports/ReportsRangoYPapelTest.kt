@@ -7,6 +7,7 @@ import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping
 import com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.PaginatedHistoricalData
 import com.jaac.avoqado_tpv.features.reports.domain.models.PeriodType
+import com.jaac.avoqado_tpv.features.reports.domain.models.ReportPeriod
 import com.jaac.avoqado_tpv.features.reports.domain.models.SalesSummary
 import com.jaac.avoqado_tpv.features.reports.domain.models.StaffSales
 import com.jaac.avoqado_tpv.features.reports.presentation.HistoricalPrintMode
@@ -20,6 +21,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +87,30 @@ class ReportsRangoYPapelTest {
         vm.changePeriod(PeriodType.TODAY)
 
         assertEquals(BigDecimal("5.00"), ventasEnPantalla(vm))
+    }
+
+    // ── Comparación en «Personalizado» (hz:3813e5ba:D1) ──
+
+    @Test
+    fun `apagar la comparacion en Personalizado quita los porcentajes y conserva el rango`() {
+        val vm = negocio.viewModel()
+        val rango = ReportPeriod.custom(dia("2026-11-01"), dia("2026-11-15"))
+        coEvery { negocio.repo.getSalesSummary(any(), match { it.startDate == rango.startDate }) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("111.00")))
+        fun enPantalla() = vm.state.value as ReportsState.Success
+
+        vm.loadCustomDateRange(rango.startDate, rango.endDate)
+        vm.toggleComparison(true)
+        assertNotNull(enPantalla().comparison)
+
+        vm.toggleComparison(false)
+        assertNull("siguen los porcentajes con la comparación apagada", enPantalla().comparison)
+        assertEquals(rango, enPantalla().period)
+        assertEquals(BigDecimal("111.00"), ventasEnPantalla(vm))
+
+        vm.toggleComparison(true)
+        assertNotNull(enPantalla().comparison)
+        assertEquals(rango.startDate to rango.endDate, enPantalla().period.let { it.startDate to it.endDate })
     }
 
     // ── D5 ──

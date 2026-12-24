@@ -2,6 +2,8 @@ package com.jaac.avoqado_campo.cola
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.jaac.avoqado_campo.AlcanceDeLaApp
 import com.jaac.avoqado_campo.copia.RepositorioDeCopia
 import com.jaac.avoqado_campo.entrada.RepositorioDeEntrada
@@ -32,7 +34,13 @@ object ColaModule {
 
     @Provides @Singleton
     fun proveerBase(@ApplicationContext context: Context): BaseDeCampo =
-        Room.databaseBuilder(context, BaseDeCampo::class.java, "campo.db").addMigrations(MIGRACION_1_2).build()
+        Room.databaseBuilder(context, BaseDeCampo::class.java, "campo.db").addMigrations(MIGRACION_1_2)
+            .addCallback(object : RoomDatabase.Callback() {
+                // Cada commit confirmado va al disco: en WAL, Android 9+ usa NORMAL y lo recién guardado se podía perder si el celular se
+                // apagaba de golpe (hz:f04f51bf:D4). Toda escritura va por esta conexión, así que basta pedirlo al abrir.
+                override fun onOpen(db: SupportSQLiteDatabase) = db.execSQL("PRAGMA synchronous=FULL")
+            })
+            .build()
 
     @Provides
     fun proveerPiezaDao(base: BaseDeCampo): PiezaDao = base.piezaDao()

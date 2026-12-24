@@ -86,6 +86,13 @@ class AngelPayPaymentScreenSalidaTest {
     }
 
     @Test
+    fun `abriendo el lector el atras del sistema se ignora`() {
+        // hz:a5bfc2b4:D1: ahí puede esperar unos segundos a un papel; saliendo, AngelPay se abría sin pantalla que recibiera el resultado.
+        val atras = Regex("""BackHandler\(\s*enabled = ([^{]*)\)\s*\{""").find(cuerpoSiempreCompuesto)
+        assertTrue("LaunchingAngelPaySdk debe estar en el «atrás» que se ignora", atras!!.groupValues[1].contains("LaunchingAngelPaySdk"))
+    }
+
+    @Test
     fun `regresion - el auto-arranque desde Idle con monto sigue intacto y llama initPayment UNA vez`() {
         val arranque = Regex(
             """LaunchedEffect\(\s*initialAmount,\s*orderId,\s*orderNumber,\s*skipReview,\s*externalTipCents,\s*externalRating,\s*externalSkipReview,\s*propinaYaElegidaCents,\s*soloEfectivo,\s*ventaLocalJson,\s*\)\s*\{(?:\s*//[^\n]*)*\s*if \(initialAmount != null && state is AngelPayPaymentState\.Idle && !propinaDeMesaCobrada\) \{""",

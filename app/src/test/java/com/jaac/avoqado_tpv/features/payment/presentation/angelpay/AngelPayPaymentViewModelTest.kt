@@ -939,6 +939,23 @@ class AngelPayPaymentViewModelTest {
     }
 
     @Test
+    fun `antes de encender el lector espera el papel que sale, con el lector ya apartado`() = runTest(testDispatcher) {
+        val vm = createViewModel()
+        try {
+            vm.prepararSesionSdkValida()
+            vm.primeSdkLaunch()
+            runCurrent()
+            assertThat(vm.confirmarLanzamientoDelSdk()).isTrue()
+            coVerifyOrder {
+                sdkGateway.esperarElPapel()
+                paymentAttemptLedger.relanzaConElLector(any()) // la última palabra, y renueva el tope, después de la espera
+            }
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `D26 Codex r2-1 la pantalla no lanza el SDK si en medio vencio el lector o se cerro la solicitud`() = runTest(testDispatcher) {
         val vm = createViewModel()
         try {
@@ -6189,6 +6206,29 @@ class AngelPayPaymentViewModelTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    @Test fun `D1 el ticket de rechazo sale aunque la cajera deje la pantalla mientras espera la impresora`() = runTest(testDispatcher) {
+        every { authRepository.getVenueId() } returns "v1"
+        every { authRepository.getStaffId() } returns "s1"
+        every { printerManager.isPrinterAvailable() } returns true
+        io.mockk.mockkObject(com.angelpay.angelpaysdk.AngelPaySDK)
+        every { com.angelpay.angelpaysdk.AngelPaySDK.getDeviceInfo() } returns mockk(relaxed = true) { every { model } returns "N86" }
+        every { angelPayTicketBuilder.buildDeclineTicket(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns mockk(relaxed = true)
+        val enFila = CompletableDeferred<Unit>()
+        val leToca = CompletableDeferred<Unit>()
+        val salio = CompletableDeferred<Unit>()
+        coEvery { sdkGateway.printTicket(any()) } coAnswers { enFila.complete(Unit); leToca.await(); salio.complete(Unit); Result.success(Unit) }
+        val vm = createViewModel(androidx.lifecycle.SavedStateHandle(mapOf("angelpay_intento_lanzado_al_sdk" to "att-sin-fila")))
+        vm.ticketsDeRechazoEnEsteAparato = true   // como en la Nexgo
+        try {
+            vm.onAngelPaySdkResult(sdkFailureResult("G500", message = "Transacción rechazada por el gateway"))
+            advanceTimeBy(5_000); runCurrent()
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { enFila.await() } }
+            vm.viewModelScope.cancel()
+            leToca.complete(Unit)
+            withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { salio.await() } }
+        } finally { leToca.complete(Unit); vm.viewModelScope.cancel() }
+    }
+
     @Test fun `D2 resetPayment olvida la llave del intento lanzado al SDK`() = runTest(testDispatcher) {
         val handle = androidx.lifecycle.SavedStateHandle()
         val vm = createViewModel(handle)
@@ -7911,7 +7951,7 @@ class AngelPayPaymentViewModelTest {
 
         val ticket = ticketDeTarjeta(ordenes, "orden-1", despuesDeTocarImprimir = { vm ->
             withContext(Dispatchers.Default) { kotlinx.coroutines.withTimeout(TOPE_DE_ESPERA_MS) { pidio.await() } }
-            assertThat(vm.isPrinting.value).isTrue() // el botón se queda en «...» mientras espera
+            assertThat(vm.isPrinting.value).isTrue() // el botón dice «Imprimiendo…» mientras espera
             vm.resetPayment()
             vm.viewModelScope.cancel() // lo que hace Android al cerrar la pantalla
             cuenta.complete(Result.success(cuentaDeMesa()))

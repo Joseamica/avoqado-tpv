@@ -108,7 +108,7 @@ class PaymentAttemptLedger(
      * notas de este proceso ya no apartan nada; siguen sirviendo para lo suyo: cercar SU venta con dinero en juego y el barrido.
      * En memoria a propósito: muere con el proceso, y con él la llamada nativa.
      */
-    private class LectorEnUso(val desde: Long, val solicitud: String?)
+    private class LectorEnUso(val desde: Long, val solicitud: String?, val esVenta: Boolean)
     private val lectorEnUso = java.util.concurrent.ConcurrentHashMap<String, LectorEnUso>()
 
     /**
@@ -119,7 +119,7 @@ class PaymentAttemptLedger(
         // Codex r2 #2: sólo la entrada al lector o a la autorización (con la solicitud comprobada abierta bajo [candadoDelCese]) puede
         // revivir una marca vencida; tras el banco no (si el cese ya se certificó, una sonda posterior no vuelve a decir «viva»).
         lectorEnUso.computeIfPresent(attemptId) { _, uso ->
-            if (aunVencida || relojMonotonico() - uso.desde < TOPE_LECTOR_EN_USO_MS) LectorEnUso(relojMonotonico(), uso.solicitud) else uso
+            if (aunVencida || relojMonotonico() - uso.desde < TOPE_LECTOR_EN_USO_MS) LectorEnUso(relojMonotonico(), uso.solicitud, uso.esVenta) else uso
         }
     }
 
@@ -164,7 +164,7 @@ class PaymentAttemptLedger(
             Timber.w("📒 [Libreta] NO se relanza %s: su solicitud %s ya está %s", attemptId, uso.solicitud, cerca)
             return@withLock false
         }
-        lectorEnUso[attemptId] = LectorEnUso(relojMonotonico(), uso.solicitud)
+        lectorEnUso[attemptId] = LectorEnUso(relojMonotonico(), uso.solicitud, uso.esVenta)
         true
     }
 
@@ -194,6 +194,15 @@ class PaymentAttemptLedger(
     fun hayLectorEnUso(excepto: String? = null): Boolean {
         val ahora = relojMonotonico()
         return lectorEnUso.any { (id, uso) -> id != excepto && ahora - uso.desde < TOPE_LECTOR_EN_USO_MS }
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: ¿una VENTA tiene el lector ahora? Por ella espera el papel que sale solo. Un reembolso no cuenta: en la N86 no usa el
+     * lector, y su marca queda puesta hasta el tope en varias salidas (aprobado, en duda, «atrás» antes de la tarjeta).
+     */
+    fun hayVentaConElLector(): Boolean {
+        val ahora = relojMonotonico()
+        return lectorEnUso.values.any { it.esVenta && ahora - it.desde < TOPE_LECTOR_EN_USO_MS }
     }
 
     /** D26: ¿algún intento de ESTA solicitud del POS tiene el lector o el SDK en uso ahora? Lo pregunta la sonda y el cancel. */
@@ -363,7 +372,7 @@ class PaymentAttemptLedger(
                         otroIntentoConElLector = hayLectorEnUso(excepto = attemptId),   // D26
                     ).also { fila ->
                         // D26 (Codex r1 #8): la marca se publica BAJO el mismo candado que la reserva: otra reserva simultánea ya la ve.
-                        if (fila > 0L) lectorEnUso[attemptId] = LectorEnUso(relojMonotonico(), solicitudRemota)
+                        if (fila > 0L) lectorEnUso[attemptId] = LectorEnUso(relojMonotonico(), solicitudRemota, kind == PaymentAttemptEntity.KIND_SALE)
                     }
                 }
                 val rowId = if (evidenceLockHeld) reserve() else candadoDeEvidencia.withLock { reserve() }

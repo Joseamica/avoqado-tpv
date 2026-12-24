@@ -286,10 +286,10 @@ private suspend fun ensureAngelPayRefundAccount(
 /**
  * 🔔 D661 (Ruling 19 · 67 · 68 · 69): los avisos de la tienda en línea arriba de la app, sólo donde la cajera puede verlos
  * ([avisoALaVista]; la misma regla con la que el vigía se anuncia como «puedo avisar»). La banda de «Pedido pagado en línea · ábrelo
- * para cobrar» lleva a «Pedidos por pagar»; sin turno o sin entrada sólo dice por dónde se entra. Debajo, UNA banda con las comandas de
- * lo que ESTA caja abrió y no salió aquí, con «Entendido». Lleva su propio reloj (cada 15 s) para que una copia que envejece se quite
- * sola, y en el cobro con tarjeta mira cada 250 ms si hay una venta en curso (esas banderas no avisan). Ronda 4: con la app bloqueada o
- * en mantenimiento ([bloqueo], [mantenimiento]) no sale ninguna: sus velos son translúcidos y dejan ver la app de abajo.
+ * para cobrar» lleva a «Pedidos por pagar»; sin turno o sin entrada sólo dice por dónde se entra. Debajo, UNA banda con las comandas que
+ * no salieron ([EstadoDeFolios.comandasSinSalir]), con «Entendido». Lleva su propio reloj (cada 15 s) para que una copia que envejece se
+ * quite sola, y en el cobro con tarjeta mira cada 250 ms si hay una venta en curso (esas banderas no avisan). Ronda 4: con la app
+ * bloqueada o en mantenimiento ([bloqueo], [mantenimiento]) no sale ninguna: sus velos son translúcidos y dejan ver la app de abajo.
  */
 @Composable
 private fun AvisosDeLaTienda(
@@ -387,7 +387,7 @@ private fun AvisosDeLaTiendaPreview() {
             )
             BandaDePagadosEnLinea(AvisoDePagados(TextosPorPagar.avisoDePagadosEnLinea(2), llevaAPorPagar = true)) {}
             BandaDePagadosEnLinea(AvisoDePagados(TextosPorPagar.abreTuTurno(1), llevaAPorPagar = false)) {}
-            BandaDeComandaSinSalir(TextosPorPagar.comandasNoSalieron(2)) {}
+            BandaDeComandaSinSalir(TextosPorPagar.comandasNoSalieron(listOf("WDY2C", "W6QYG", "WFEGW", "W7K3P", "W494E", "WAB12", "WCD34"))) {}
         }
     }
 }
@@ -1276,7 +1276,7 @@ fun AppNavigation(
 
         // 🔔 D661 (Ruling 19 · 68 · 69): mientras suena un pedido pagado en línea, lo dice arriba toda pantalla donde la cajera puede usar
         // la terminal (no con una venta en curso en el cobro con tarjeta, ni en el kiosco o antes de la sesión) y lleva a «Pedidos por
-        // pagar»; y la comanda de lo que esta caja abrió y no salió aquí, también. Ruling 68: el vigía sólo se anuncia como «puedo avisar»
+        // pagar»; y las comandas que no salieron, también. Ruling 68: el vigía sólo se anuncia como «puedo avisar»
         // con el aviso a la vista; para eso sabe qué pantalla hay enfrente.
         LaunchedEffect(bannerRoute) { vigiaDeFolios.rutaALaVista = bannerRoute }
         AvisosDeLaTienda(

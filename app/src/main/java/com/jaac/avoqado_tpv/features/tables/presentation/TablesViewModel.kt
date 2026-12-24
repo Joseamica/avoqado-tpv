@@ -899,12 +899,13 @@ class TablesViewModel @Inject constructor(
             vigente.openChecks.firstOrNull { it.id == check.id }
         } ?: return
         val sinBorrador = nadaCapturado(vigente.id, order.id)
+        val rotulos = vigente.openChecks.associate { it.id to TableSession.Rotulo(vigente.lugarDe(it.id), it.name) }
         if (order.sinSubir) {
             // hz:403fe421:D5: la misma cuenta que abrió sin red, no otra.
             tableSession.open(
                 tableId = vigente.id, localOrderId = order.id, tableNumber = vigente.number, areaName = vigente.areaName,
                 sinBorradorAlEntrar = sinBorrador, nombre = order.name.takeIf { it != ABIERTA_SIN_INTERNET }, personas = order.covers,
-                lugar = vigente.lugarDe(order.id), cuentas = vigente.openChecks.size,
+                lugar = vigente.lugarDe(order.id), cuentas = vigente.openChecks.size, rotulos = rotulos,
             )
             onReady()
             return
@@ -924,6 +925,7 @@ class TablesViewModel @Inject constructor(
                 personas = order.covers,
                 lugar = vigente.lugarDe(order.id),
                 cuentas = vigente.openChecks.size,
+                rotulos = rotulos,
                 meseroId = order.waiterId,
                 mesero = order.waiterName,
             ),

@@ -82,8 +82,8 @@ class TableSession @Inject constructor() {
         /** hz:14c40593:D5: qué lugar tiene esta cuenta entre las [cuentas] que tenía la mesa al entrar: la segunda es «Mesa 4 - 2» ([titulo]). */
         val lugar: Int = 1,
         val cuentas: Int = 1,
-        /** El lugar de la cuenta de la que ésta se separó en esta terminal: a él se regresa si no se pudo ([regresarALaOriginal]). */
-        val lugarDeOrigen: Int = 1,
+        /** Cómo se llaman las cuentas de la mesa: al deshacer una separación, la original regresa con lo suyo ([regresarALaOriginal]). */
+        val rotulos: Map<String, Rotulo> = emptyMap(),
         val meseroId: String? = null,
         val mesero: String? = null,
         /** hz:14c40593:D5: qué pasó para llegar a esta cuenta («Separación deshecha»): lo dice la pantalla que se abre ([tomarAviso]). */
@@ -101,6 +101,9 @@ class TableSession @Inject constructor() {
             return etiquetaDeCuenta(mesa, lugar) + areaName?.let { " · $it" }.orEmpty()
         }
     }
+
+    /** hz:14c40593:D5: el lugar de una cuenta en su mesa y el nombre que le pusieron. */
+    data class Rotulo(val lugar: Int = 1, val nombre: String? = null)
 
     /**
      * hz:d0449812:D1: una cuenta a media división en «Partes iguales». Antes cada cobro volvía a dividir lo que faltaba entre TODOS:
@@ -162,6 +165,7 @@ class TableSession @Inject constructor() {
         personas: Int? = null,
         lugar: Int = 1,
         cuentas: Int = 1,
+        rotulos: Map<String, Rotulo> = emptyMap(),
     ) {
         _epoch.incrementAndGet()
         _active.value = Active(
@@ -176,6 +180,7 @@ class TableSession @Inject constructor() {
             personas = personas,
             lugar = lugar,
             cuentas = cuentas,
+            rotulos = rotulos,
         )
     }
 
@@ -250,9 +255,10 @@ class TableSession @Inject constructor() {
      */
     fun regresarALaOriginal(nueva: String, original: String) {
         val session = _active.value?.takeIf { it.orderId == nueva } ?: return
+        val suyo = session.rotulos[original] ?: Rotulo()
         _active.value = session.copy(
-            orderId = original, orderNumber = null, version = 1, isProvisional = false, localOrderId = nueva, nombre = null, partes = null,
-            lugar = session.lugarDeOrigen, cuentas = (session.cuentas - 1).coerceAtLeast(1),
+            orderId = original, orderNumber = null, version = 1, isProvisional = false, localOrderId = nueva, nombre = suyo.nombre, partes = null,
+            lugar = suyo.lugar, cuentas = (session.cuentas - 1).coerceAtLeast(1),
         )
     }
 

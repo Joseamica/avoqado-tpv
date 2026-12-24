@@ -127,6 +127,18 @@ class DeshacerSeparacionTest {
         assertThat(servidor.juntadas).hasSize(1)
     }
 
+    /** La original no se puede releer hasta que vuelva la red: decía «Mesa 4» y no cómo se llama. */
+    @Test
+    fun `P1 sin internet la original regresa con el nombre que tenía`() {
+        servidor.ademas = { if (get("id").asString == ORIGINAL) addProperty("customerName", "Ana") }
+        val nueva = separadaSinInternet()
+        assertThat(mesa.session.current()?.label).isEqualTo("Mesa 4 - 2")
+        mesa.deshacer(nueva)
+
+        assertThat(mesa.session.current()?.orderId).isEqualTo(ORIGINAL)
+        assertThat(mesa.session.current()?.label).isEqualTo("Mesa 4 · Ana")
+    }
+
     @Test
     fun `P1 en otra terminal se deshace con lo que dice el SERVIDOR`() {
         servidor.cuentas["cuenta-nueva-1"] =

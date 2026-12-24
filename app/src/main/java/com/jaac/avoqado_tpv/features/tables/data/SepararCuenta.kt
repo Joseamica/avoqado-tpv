@@ -111,7 +111,8 @@ class SepararCuenta @Inject constructor(
         val abierta = sesion.copy(
             orderId = nueva.orderId, orderNumber = nueva.orderNumber, version = nueva.version, total = BigDecimal.ZERO,
             mode = TableSession.Mode.PAYING, isProvisional = nueva.isProvisional, localOrderId = null, partes = null, sinBorradorAlEntrar = true,
-            nombre = null, lugar = sesion.cuentas + 1, cuentas = sesion.cuentas + 1, lugarDeOrigen = sesion.lugar,
+            nombre = null, lugar = sesion.cuentas + 1, cuentas = sesion.cuentas + 1,
+            rotulos = sesion.rotulos + (sesion.orderId to TableSession.Rotulo(sesion.lugar, if (leida == null) sesion.nombre else leida.customerName)),
         )
         if (tableSession.epoch != epoca) return Desenlace.SoloAvisa("Cuenta separada: «${abierta.etiqueta}» está en la misma mesa.")
         tableSession.start(abierta)
@@ -161,7 +162,8 @@ class SepararCuenta @Inject constructor(
         regresar(venueId, sesion, epoca, leida, "Separación deshecha", "No se pudo deshacer la separación. Intenta de nuevo.") { para ->
             repository.mergeOrders(
                 venueId, para.original, sesion.orderId, detrasDeLaCola = para.sinSubir,
-                deshacerEn = etiquetaDeCuenta(sesion.tableNumber ?: sesion.tableId, sesion.lugarDeOrigen), origenProvisional = para.sinSubir,
+                deshacerEn = etiquetaDeCuenta(sesion.tableNumber ?: sesion.tableId, sesion.rotulos[para.original]?.lugar ?: 1),
+                origenProvisional = para.sinSubir,
             )
         }
 

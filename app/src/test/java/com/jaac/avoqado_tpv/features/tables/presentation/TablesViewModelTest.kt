@@ -1422,6 +1422,25 @@ class TablesViewModelTest {
         assertThat(session?.version).isEqualTo(4)
     }
 
+    /** hz:14c40593:D5: al deshacer desde el plano (otra terminal, o ésta al volver a entrar), la segunda cuenta salía como «Mesa 4» y sin su nombre. */
+    @Test
+    fun D5_la_cuenta_original_regresa_con_su_lugar_y_su_nombre_aunque_se_entre_del_plano() {
+        val vm = createViewModel()
+        fun alRegresar(de: OpenCheckSummary, a: String): String? {
+            val mesa = table(id = "m4", number = "4", areaName = null).copy(
+                openOrders = listOf(OpenCheckSummary(id = "a"), OpenCheckSummary(id = "b"), OpenCheckSummary(id = "c", name = "Ana"), de),
+            )
+            vm.viewExistingCheck(mesa, de) {}
+            tableSession.regresarALaOriginal(de.id, a)
+            return tableSession.current()?.label
+        }
+
+        for (nueva in listOf(OpenCheckSummary(id = "nueva"), OpenCheckSummary(id = "nueva", sinSubir = true))) {
+            assertThat(listOf("a", "b", "c", "en-otra-mesa").map { alRegresar(nueva, it) })
+                .containsExactly("Mesa 4", "Mesa 4 - 2", "Mesa 4 · Ana", "Mesa 4").inOrder()
+        }
+    }
+
     @Test
     fun D85_ver_cuenta_con_una_cuenta_que_ya_no_esta_en_la_mesa_no_hace_nada() {
         // La hoja quedó abierta con una lista vieja y el plano se refrescó sin esa cuenta: no se arranca una sesión sobre

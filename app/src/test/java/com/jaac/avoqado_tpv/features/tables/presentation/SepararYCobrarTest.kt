@@ -26,6 +26,8 @@ import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.ADD_ITEMS
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.COMP_ORDER
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.SPLIT_ORDER
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailItem
+import com.jaac.avoqado_tpv.features.tables.domain.model.OrderDetailModifier
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.MESA
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.ORIGINAL
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.POZOLE
@@ -573,6 +575,22 @@ class SepararYCobrarTest {
 
     @Test
     @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
+    fun `mientras se separa, los productos siguen con sus extras`() {
+        val hoja = mutableStateOf(HojaDeSeparar(listaParaSeparar().separable!!.cuenta))
+        val conExtra = OrderDetailItem(id = TACOS.id, productName = "Tacos", modifiers = listOf(OrderDetailModifier(id = "verde", name = "Salsa verde")))
+        val productos = mutableStateOf(listOf(conExtra))
+        nodos(enVentana = true) { SplitOrderSheet(hoja.value, productos.value, onDismiss = {}, onConfirm = {}) }
+        assertThat(laVentanaAhora().textos().toString()).contains("Salsa verde")
+
+        hoja.value = hoja.value.copy(separando = true)
+        assertThat(laVentanaAhora().textos().toString()).contains("Salsa verde")
+        productos.value = emptyList() // «Ver cuenta» ya enseña lo que dice la cola
+        assertThat(laVentanaAhora().textos().toString()).contains("Salsa verde")
+        cerrarPantallas()
+    }
+
+    @Test
+    @Config(qualifiers = TAMANO_DE_LA_TERMINAL)
     fun `P1 si otro aparato quita un producto el toque que ya iba no elige el que queda en su lugar`() {
         val lista = listaParaSeparar()
         val cuenta = mutableStateOf(lista.separable!!.cuenta)
@@ -615,6 +633,26 @@ class SepararYCobrarTest {
             assertThat(ver.separable.value?.cuenta?.renglones?.map { it.nombre } ?: listOf("Pozole")).containsExactly("Pozole")
             assertThat(ver.efectivoPorConfirmar.value.signum()).isEqualTo(0)
         }
+    }
+
+    /** La cola ya dice que el Pozole se fue y la hoja sigue abierta: sin él, avisaba «Otro aparato movió un producto que habías elegido.». */
+    @Test
+    fun `mientras el SERVIDOR separa, la hoja sigue con los productos que se eligieron`() {
+        servidor.tardaEnSeparar(ms = 4_000)
+        mesa.tocarEnElPlano()
+        val ver = mesa.entrarAVerCuenta()
+        mesa.hasta("lee la cuenta") { ver.check.value != null && ver.separable.value != null }
+        ver.abrirSeparar()
+        mesa.hasta("se abre la hoja") { ver.separar.value != null }
+        ver.separar(setOf(POZOLE.id))
+        mesa.hasta("le llega al SERVIDOR") { servidor.peticiones == 1 }
+        ver.loadCheck()
+        mesa.pasan(2)
+
+        assertThat(ver.separar.value?.separando).isTrue()
+        assertThat(ver.separar.value?.cuenta?.renglones?.map { it.nombre }).containsExactly("Tacos", "Refresco", "Pozole")
+        mesa.hasta("se separa") { ver.cuentaNueva.value }
+        assertThat(ver.separar.value).isNull()
     }
 
     @Test

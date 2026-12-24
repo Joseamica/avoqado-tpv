@@ -37,7 +37,10 @@ data class HojaDeSeparar(
     val sinRed: Boolean = false,
     /** Por qué no se separó. Se lee aquí y se puede corregir lo elegido. */
     val fallo: String? = null,
-)
+) {
+    /** La hoja con la cuenta como se leyó [ahora]. Mientras se separa no cambia: esa lectura ya puede venir sin lo que se está yendo. */
+    fun alDia(ahora: CuentaParaSeparar?): HojaDeSeparar = if (separando || ahora == null) this else copy(cuenta = ahora)
+}
 
 internal const val SE_MOVIO_UN_PRODUCTO = "Otro aparato movió un producto que habías elegido."
 internal const val SEPARAR_SIN_RED = "Sin internet: se cobra en efectivo y se sube sola al volver la conexión."
@@ -59,7 +62,8 @@ fun SplitOrderSheet(
 ) {
     var elegidos by remember { mutableStateOf(emptySet<String>()) }
     val renglones = hoja.cuenta.renglones
-    val leidos = productos.associateBy { it.id }
+    // Con la separación en la cola la cuenta se suelta y los extras desaparecían: mientras se separa, los de cuando se tocó.
+    val leidos = remember(productos.takeUnless { hoja.separando }) { productos.associateBy { it.id } }
     // Otro aparato pudo quitar uno ya elegido: sólo va lo que dice el botón.
     val seVan = renglones.filter { it.id in elegidos }
     val partes = seVan.mapNotNull { it.parteCents }

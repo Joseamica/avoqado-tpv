@@ -2191,7 +2191,7 @@ class TableCheckoutViewModel @Inject constructor(
         val revisada = separarCuenta.revisar(venueId, session, leida, selloDeLaCuenta)
         val deshacer = separarCuenta.paraDeshacer(venueId, session, leida)
         _state.update { s ->
-            s.copy(separable = revisada, deshacer = deshacer, separar = s.separar?.let { it.copy(cuenta = revisada?.cuenta ?: it.cuenta) })
+            s.copy(separable = revisada, deshacer = deshacer, separar = s.separar?.alDia(revisada?.cuenta))
         }
     }
 

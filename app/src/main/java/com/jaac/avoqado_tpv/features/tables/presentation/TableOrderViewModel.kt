@@ -1157,7 +1157,7 @@ class TableOrderViewModel @Inject constructor(
         val revisada = separarCuenta.revisar(venueId, session, _check.value, selloDeLaPintada)
         if (tableSession.current()?.orderId != session.orderId) return
         _separable.value = revisada
-        _separar.update { it?.copy(cuenta = revisada?.cuenta ?: it.cuenta) }
+        _separar.update { it?.alDia(revisada?.cuenta) }
     }
 
     /** «Separar cuenta» de ⋮: se mira la cola otra vez y se abre la hoja, o se dice por qué no. */

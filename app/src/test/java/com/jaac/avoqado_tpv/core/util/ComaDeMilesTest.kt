@@ -114,4 +114,36 @@ class ComaDeMilesTest {
             }
         assertEquals(emptyList<String>(), sinComa)
     }
+
+    /** hz:52f9dbb7:D1: Caja decía «$2240.5». Un «$» pegado a un número crudo sale sin coma ni centavos. */
+    @Test fun `ningun importe de Caja ni de sus papeles se pinta sin coma`() {
+        val raiz = File("src/main/java/com/jaac/avoqado_tpv")
+        val sinComa = listOf("features/shift/presentation", "core/presentation/components/ShiftStatusBanner.kt", "core/printer/PrinterManager.kt")
+            .flatMap { File(raiz, it).also { f -> assertTrue("no existe $f", f.exists()) }.walkTopDown().filter { f -> f.extension == "kt" } }
+            .flatMap { f -> f.readLines().filter { "$$" in it }.map { "${f.name}: ${it.trim()}" } }
+        assertEquals(emptyList<String>(), sinComa)
+    }
+
+    @Test fun `un importe guardado como texto lleva coma y centavos, y lo que no es numero no truena`() {
+        assertEquals(listOf("$2,240.50", "$1,994.00", "\$abc"), listOf("2240.5", "1994", "abc").map { CurrencyFormatter.format(it) })
+    }
+
+    @Test fun `el renglon de propina del mesero cabe en el papel y deja dos espacios`() {
+        val largo = com.jaac.avoqado_tpv.core.printer.ReportPaymentBlock.renglonDePropina("María González", "$12,500.00", 1250)
+        assertEquals("María Gonzále:  $12,500.00 (1250)".takeLast(17), largo.takeLast(17))
+        assertTrue(largo, largo.length == 32 && "  $12,500.00" in largo)
+    }
+
+    @Test fun `el historial y la grafica de pagos de Reportes llevan coma y centavos`() {
+        val periodo = com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalPeriod(
+            periodStart = Instant.EPOCH, periodEnd = Instant.EPOCH,
+            grouping = com.jaac.avoqado_tpv.features.reports.domain.models.HistoricalGrouping.DAILY, label = "Hoy", subtitle = "",
+            totalSales = BigDecimal("12450.5"), totalOrders = 1, totalProducts = 1, averageOrderValue = BigDecimal("1250"),
+            salesChange = null, ordersChange = null,
+        )
+        val rebanada = com.jaac.avoqado_tpv.features.reports.domain.models.PaymentMethodBreakdown.PaymentMethodEntry(
+            com.jaac.avoqado_tpv.features.reports.domain.models.PaymentMethodBreakdown.PaymentMethod.CASH, BigDecimal("12450"), BigDecimal("100"), "Efectivo",
+        )
+        assertEquals(listOf("$12,450.50", "$1,250.00", "$12,450.00"), listOf(periodo.formatTotalSales(), periodo.formatAverageOrderValue(), rebanada.formatAmount()))
+    }
 }

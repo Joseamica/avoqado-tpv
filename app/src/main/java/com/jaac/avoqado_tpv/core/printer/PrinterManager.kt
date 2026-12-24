@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.printer
 
+import com.jaac.avoqado_tpv.core.util.CurrencyFormatter
 import com.jaac.avoqado_tpv.features.payment.domain.model.OrderNumberFormatter
 import android.content.Context
 import android.os.SystemClock
@@ -1029,7 +1030,7 @@ class PrinterManager @Inject constructor(
             // "no cuadra".
             printerInstance.printStr("RESUMEN DE VENTAS\n", null)
             printerInstance.printStr(String.format("%-18s %12d\n", "Total Ordenes:", totalOrders), null)
-            printerInstance.printStr(String.format("%-18s %12s\n", "Ticket Promedio:", "$$avgOrderValue"), null)
+            printerInstance.printStr(String.format("%-18s %12s\n", "Ticket Promedio:", CurrencyFormatter.format(avgOrderValue)), null)
             printerInstance.printStr("\n", null)
 
             // ========================================
@@ -1058,9 +1059,7 @@ class PrinterManager @Inject constructor(
                 printerInstance.printStr("PROPINAS POR MESERO\n\n", null)
 
                 for (wt in waiterTips) {
-                    // Truncate name to 14 chars max to fit line
-                    val name = if (wt.name.length > 14) wt.name.take(13) + "." else wt.name
-                    printerInstance.printStr(String.format("%-14s %9s (%d)\n", "$name:", "$${wt.amount}", wt.count), null)
+                    printerInstance.printStr(ReportPaymentBlock.renglonDePropina(wt.name, CurrencyFormatter.format(wt.amount), wt.count) + "\n", null)
                 }
 
                 if (averageTipPercentage != null) {
@@ -1088,9 +1087,11 @@ class PrinterManager @Inject constructor(
                 for (ss in staffSales) {
                     val name = if (ss.name.length > 20) ss.name.take(19) + "." else ss.name
                     printerInstance.printStr("$name\n", null)
-                    printerInstance.printStr(ReportPaymentBlock.dosColumnas("  Ventas: $${ss.totalSales}", "Ordenes: ${ss.totalOrders}") + "\n", null)
+                    // Cada dato en su renglón: con la coma, «Ventas» y «Ordenes» ya no caben juntos en 32 columnas.
+                    printerInstance.printStr("  Ventas: ${CurrencyFormatter.format(ss.totalSales)}\n", null)
+                    printerInstance.printStr("  Ordenes: ${ss.totalOrders}\n", null)
                     if (ss.totalTips != "0.00") {
-                        printerInstance.printStr(String.format("  Propinas: %s\n", "$${ss.totalTips}"), null)
+                        printerInstance.printStr(String.format("  Propinas: %s\n", CurrencyFormatter.format(ss.totalTips)), null)
                     }
                 }
                 printerInstance.printStr("\n", null)
@@ -1372,10 +1373,10 @@ class PrinterManager @Inject constructor(
                 java.math.BigDecimal.ZERO
             }
 
-            printerInstance.printStr("Ventas:    $$totalSales\n", null)
+            printerInstance.printStr("Ventas:    ${CurrencyFormatter.format(totalSales)}\n", null)
             printerInstance.printStr("Ordenes:   $totalOrders\n", null)
             printerInstance.printStr("Productos: $totalProducts\n", null)
-            printerInstance.printStr("Ticket Promedio: $$avgOrderValue\n", null)
+            printerInstance.printStr("Ticket Promedio: ${CurrencyFormatter.format(avgOrderValue)}\n", null)
 
             printerInstance.printStr("\n--------------------------------\n\n\n", null)
 

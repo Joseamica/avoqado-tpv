@@ -15,12 +15,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachMoney
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
@@ -95,14 +100,19 @@ fun MetricCard(
                 )
             }
 
-            // Main value
+            // Main value. Un importe nunca se corta: si no cabe, la letra se achica hasta caber.
+            val estiloDelValor = MaterialTheme.typography.headlineSmall
+            var tamano by remember(value) { mutableStateOf(estiloDelValor.fontSize) }
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineSmall,
+                style = estiloDelValor,
+                fontSize = tamano,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+                onTextLayout = { if (it.didOverflowWidth && tamano > 10.sp) tamano *= 0.9f }
             )
 
             // Comparison badge (if provided)

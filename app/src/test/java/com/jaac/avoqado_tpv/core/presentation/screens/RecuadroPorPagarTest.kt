@@ -331,9 +331,9 @@ class RecuadroPorPagarTest {
         assertTrue(r.subtituloEsAviso)
     }
 
-    @Test fun subtituloDePorPagarLlevaDosRenglones() {
-        // Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: el recuadro pide dos.
+    @Test fun subtituloDePorPagarPuedeLlevarHastaCuatroRenglones() {
+        // Codex r2 #10: «1 por entregar · 2 se preparan al llegar» no cabe en un renglón de la PAX: el recuadro pide más de uno (hz:16b4e757:D5: hasta cuatro, la tarjeta crece).
         val r = recuadro(estado(porPagar = 3, porEntregar = 1).let { it.copy(counts = it.counts.copy(alLlegar = 2)) })!!
-        assertEquals(2, r.renglonesDelSubtitulo)
+        assertEquals(4, r.renglonesDelSubtitulo)
     }
 }

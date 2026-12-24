@@ -143,6 +143,20 @@ object ReportPaymentBlock {
     }
 
     /**
+     * El bloque cuando el reporte está filtrado por mesero: sólo sus totales, y dice qué falta. Ningún endpoint manda
+     * las formas de pago por persona; imprimir las de todos bajo el nombre de uno sería mentir (hz:3f3a16d1:D2).
+     */
+    fun linesFiltradas(venta: BigDecimal, propina: BigDecimal): List<String> = listOf(
+        DIVIDER,
+        dosColumnas("TOTAL VENTA", money(venta)),
+        dosColumnas("TOTAL PROPINA", money(propina)),
+        "",
+        "Las formas de pago salen solo",
+        "en el reporte sin filtro.",
+        "",
+    )
+
+    /**
      * Venta por método desde `shifts-summary`, sólo para el camino de respaldo.
      *
      * 🔴 Crédito y débito son DOS entradas: no se suman ni aquí ni en el papel.

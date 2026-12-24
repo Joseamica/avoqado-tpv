@@ -448,6 +448,9 @@ class PaymentViewModel @Inject constructor(
     private val _currentMerchant = MutableStateFlow<com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount?>(null)
     val currentMerchant: StateFlow<com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount?> = _currentMerchant.asStateFlow()
 
+    /** Sólo el motor propio cobra a meses: con el SDK se podría acercar la tarjeta y nadie guardaría a cuántos meses fue (hz:6e9bf65f:D7). */
+    val ofreceMeses: Boolean get() = initializationManager.lectorDelMotor()
+
     // 🧭 MERCHANT_ROUTING_RULES: eligibility result for the charge in progress (null until evaluated).
     // The merchant selector filters `merchants` by `eligibleMerchantAccountIds` (unless shouldShowAll),
     // and shows the "showing all accounts" banner when `showFallbackBanner` is true.

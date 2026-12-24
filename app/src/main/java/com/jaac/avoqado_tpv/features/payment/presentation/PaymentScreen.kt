@@ -602,7 +602,7 @@ fun PaymentScreen(
                         decision = decidirSiSaleSola(
                             cuentas = visibleMerchants.size,
                             reglaContestada = !isPreparingMerchantSelection,
-                            conMeses = visibleMerchants.any { it.availableMsiMonths.isNotEmpty() },
+                            conMeses = viewModel.ofreceMeses && visibleMerchants.any { it.availableMsiMonths.isNotEmpty() },
                             conCripto = conCripto,
                             sinTarjeta = motivoSinPermiso != null || currentState.motivoSinTarjeta != null,
                             tarjetaEncendida = tarjetaDeEstaPantalla == true,
@@ -652,7 +652,7 @@ fun PaymentScreen(
                         showCashOption = CobroRemotoDelPos.permiteEfectivoYCripto(paymentSource) && motivoSinPermiso == null,
                         // 🪙 Crypto option: controlled by TpvSettings from dashboard
                         showCryptoOption = conCripto,
-                        enableMsiPromotions = true,
+                        enableMsiPromotions = viewModel.ofreceMeses,
                         // 🥝 KIOSK MODE: Hide merchant selector when admin pre-configured a default merchant
                         hideAccountSelector = hideKioskMerchantSelector,
                         // 🧭 MERCHANT_ROUTING_RULES: "showing all accounts" notice when no rule matched

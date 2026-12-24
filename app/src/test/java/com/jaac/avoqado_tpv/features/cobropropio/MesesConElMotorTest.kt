@@ -109,6 +109,14 @@ class MesesConElMotorTest {
         }
     }
 
+    /** Con el SDK de Blumon se podría acercar la tarjeta y nadie guardaría a cuántos meses fue: no los ofrece, aunque la cuenta los tenga. */
+    @Test fun `solo el motor propio ofrece meses, con el SDK de Blumon no`() {
+        assumeElMotorSeOfrece()
+        for (dueno in DuenoDelLector.entries) ArmadoDelMotor(dueno).run {
+            try { assertEquals("$dueno", dueno == DuenoDelLector.MOTOR, vm.ofreceMeses) } finally { cerrar() }
+        }
+    }
+
     /** El ticket que se imprime antes de registrar, o sin red, sale de la pantalla: ya dice los meses. */
     @Test fun `el exito dice los meses antes de registrarse`() = conArmado {
         elComercioOfreceMeses()
@@ -255,6 +263,7 @@ class MesesConElMotorTest {
         for (sabor in listOf("sandbox", "production")) {
             val vm = File("src/$sabor/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentViewModel.kt").readText()
             for (linea in listOf(
+                "val ofreceMeses: Boolean get() = initializationManager.lectorDelMotor()",
                 "continuePaymentFlow(motor, cajaDelMotor, selectedMsiMonths)",
                 "cobrarConElMotor(motor, preparationAttemptId, cajaDelMotor, mesesDelToque) {",
                 "solicitudDelMotor(folio, currentVenueId, total, toque.t, caja, meses, deLaTablet = requestId != null)",

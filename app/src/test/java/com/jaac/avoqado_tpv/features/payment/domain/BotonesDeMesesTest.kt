@@ -61,6 +61,8 @@ class BotonesDeMesesTest {
         val pantalla = File("src/main/java/com/jaac/avoqado_tpv/features/payment/presentation/PaymentScreen.kt").readText()
         fun veces(texto: String) = pantalla.split(texto).size - 1
         for ((linea, cuantas) in listOf(
+            "enableMsiPromotions = viewModel.ofreceMeses," to 1,
+            "conMeses = viewModel.ofreceMeses && visibleMerchants.any { it.availableMsiMonths.isNotEmpty() }," to 1,
             "val botones = botonesDeMeses(currentState)" to 1,
             "canRetry = botones.reintentar != null," to 1,
             "retryText = botones.reintentar.orEmpty()," to 1,

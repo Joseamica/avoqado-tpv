@@ -11,7 +11,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrinterManagerPaymentHistoryTest {
-    private fun render(amount: String, tip: String, total: String, printerCode: Int = 0): Pair<Result<Unit>, String> {
+    private fun render(
+        amount: String, tip: String, total: String, printerCode: Int = 0,
+        imprimir: PrinterManager.(Payment) -> Result<Unit> = { printPaymentHistoryReceipt(it, venueName = "Negocio de prueba") },
+    ): Pair<Result<Unit>, String> {
         val device = mockk<IPrinter>(relaxed = true)
         val lines = mutableListOf<String>()
         every { device.printStr(capture(lines), any()) } answers { Unit }
@@ -32,7 +35,7 @@ class PrinterManagerPaymentHistoryTest {
             status = PaymentStatus.COMPLETED, tableName = null,
         )
         return try {
-            manager.printPaymentHistoryReceipt(payment, venueName = "Negocio de prueba") to lines.joinToString("")
+            manager.imprimir(payment) to lines.joinToString("")
         } finally {
             clearMocks(device)
         }
@@ -56,6 +59,16 @@ class PrinterManagerPaymentHistoryTest {
             it.startsWith("Monto:") || it.startsWith("Propina:") || it.startsWith("TOTAL:")
         }.map { it.replace(Regex(" +"), " ").trim() }.toList()
         assertEquals(listOf("Monto: $90.13 MXN", "Propina: $9.88 MXN", "TOTAL: $100.00 MXN"), money)
+    }
+
+    /** hz:d5513640:D4: con la coma, un pago grande no debe pasar de las 32 columnas de la PAX. */
+    @Test
+    fun `resumen de pagos con importes grandes lleva coma y cabe en el papel`() {
+        val (result, text) = render("125000.00", "0.00", "125000.00") { printPaymentsSummary(listOf(it), "Hoy") }
+        assertTrue(result.toString(), result.isSuccess)
+        val importes = text.lines().filter { "125,000.00" in it }
+        assertTrue(text, importes.size >= 3 && "125000" !in text)
+        assertTrue(text, importes.all { it.length <= 32 })
     }
 
     @Test

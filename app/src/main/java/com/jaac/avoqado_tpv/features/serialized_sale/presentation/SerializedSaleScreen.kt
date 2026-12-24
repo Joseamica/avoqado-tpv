@@ -749,7 +749,7 @@ private fun ScanResultCard(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "$${scanResult.suggestedPrice}",
+                            text = "$${conComaDeMiles(scanResult.suggestedPrice.toPlainString())}",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -859,7 +859,7 @@ private fun CategorySelectorDropdown(
                         // Show price if category selected
                         selectedCategory?.suggestedPrice?.let { price ->
                             Text(
-                                text = "$$price",
+                                text = "$${conComaDeMiles(price.toPlainString())}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -922,7 +922,7 @@ private fun CategorySelectorDropdown(
                                 }
                                 category.suggestedPrice?.let { price ->
                                     Text(
-                                        text = "$$price",
+                                        text = "$${conComaDeMiles(price.toPlainString())}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary

@@ -62,7 +62,8 @@ object TotalesDelCobro {
 
     /** «CANT DESCRIPCION IMPORTE» de la PAX. El nombre que no cabe en su columna sigue abajo: dos paquetes parecidos no se confunden. */
     fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> {
-        val columna = minOf(16, ANCHO - 7 - importe.length) // un importe de siete cifras le quita letras al nombre, nunca se corta
+        // Un importe largo le quita letras al nombre, nunca se corta. Quedan dos espacios: con uno, la Nexgo no separa las columnas.
+        val columna = minOf(16, ANCHO - 8 - importe.length)
         return TextosDelPie.partirComoVino(nombre, columna).mapIndexed { i, parte ->
             if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(columna, ' ') + importe.padStart(ANCHO - 6 - columna, ' ') else " ".repeat(6) + parte
         }

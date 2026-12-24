@@ -207,6 +207,8 @@ class TotalesDelCobroTest {
             listOf("1     Maquinaria     \$1000000.00", "      pesada"),
             TotalesDelCobro.renglonesDelProducto("1", "Maquinaria pesada", "\$1000000.00"),
         )
+        // hz:d5513640:D4: con la coma quedaba un solo espacio y la Nexgo juntaba nombre e importe.
+        assertEquals(listOf("1     Corte de         \$1,250.00", "      cabello"), TotalesDelCobro.renglonesDelProducto("1", "Corte de cabello", "\$1,250.00"))
         // Codex r5: un renglón vacío tumba el ticket entero en la Nexgo, y un emoji no se parte a la mitad.
         assertEquals(listOf("Sin cebolla", "Bien cocido"), TextosDelPie.partirComoVino("Sin cebolla\n\n  \nBien cocido\n", 28))
         assertEquals(listOf(" "), TextosDelPie.partirComoVino(" \n", 28))

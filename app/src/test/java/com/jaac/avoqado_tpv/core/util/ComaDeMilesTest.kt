@@ -88,13 +88,13 @@ class ComaDeMilesTest {
         assertTrue(texto, "un reembolso de $1,250.00 hecho" in texto)
     }
 
-    @Test fun `la propina tecleada, la verificacion y la recuperacion del cobro pintan el importe con coma`() {
+    @Test fun `la propina tecleada, la verificacion, la recuperacion y la venta serializada pintan el importe con coma`() {
         val raiz = File("src/main/java/com/jaac/avoqado_tpv")
         val sinComa = listOf(
             "core/presentation/components/TipInputBottomSheet.kt", "features/verification/presentation/VerificationScreen.kt",
-            "features/payment/presentation/BlumonRecoveryContent.kt",
+            "features/payment/presentation/BlumonRecoveryContent.kt", "features/serialized_sale/presentation/SerializedSaleScreen.kt",
         ).flatMap { ruta ->
-            File(raiz, ruta).readLines().filter { l -> Regex("""\$\$(amount|displayAmount)"|\$\$\{BigDecimal""").containsMatchIn(l) }.map { "$ruta: ${it.trim()}" }
+            File(raiz, ruta).readLines().filter { l -> Regex("""\$\$(amount|displayAmount|price)"|\$\$\{(BigDecimal|uiState\.enteredPrice|scanResult\.suggestedPrice)""").containsMatchIn(l) }.map { "$ruta: ${it.trim()}" }
         }
         assertEquals(emptyList<String>(), sinComa)
     }

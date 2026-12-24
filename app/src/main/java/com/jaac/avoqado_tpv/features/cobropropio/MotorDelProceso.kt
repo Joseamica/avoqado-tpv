@@ -11,6 +11,7 @@ import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.cobropropio.motor.crearMotorDeCobro
 import com.avoqado.cobropropio.motor.entregarReportesSinMotor
 import com.avoqado.motorlab.AvisoDelLector
@@ -114,9 +115,11 @@ class MotorDelProceso @Inject constructor(
     /**
      * Task 16 (DP3, C16): dentro de la transacción de `anotar` de cada venta. Una venta de Caja (`MANAGED`) sólo se anota con SU
      * sesión todavía `OPEN`: si la cerraron entre «Cobrar» y anotar, ninguna fila y el motor contesta `NoSalioAlBanco`. Las demás
-     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión. Hito 3: y sólo si ninguna otra venta del motor aparta su cuenta ([laCuentaSigueLibre]).
+     * (`NO_SHIFT_SYSTEM`) no dependen de una sesión. Hito 3: y sólo si ninguna otra venta del motor aparta su cuenta ([laCuentaSigueLibre]) y, si
+     * la mandó la tablet, su solicitud sigue abierta ([laSolicitudSigueViva]).
      */
-    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean = sesionDeCajaAbierta(db, fila) && laCuentaSigueLibre(db, fila)
+    internal fun sesionSigueAbierta(fila: IntentoEntity): Boolean =
+        sesionDeCajaAbierta(db, fila) && laCuentaSigueLibre(db, fila) && laSolicitudSigueViva(db, fila)
 
     /** Pone en fila armar el motor y `recuperarSinMotor` (`exigirSinMotor` no es atómico con el armado). */
     private val candado = Mutex()
@@ -127,13 +130,35 @@ class MotorDelProceso @Inject constructor(
     private val unaEntrega = Mutex()
     private val calentando = AtomicBoolean(false)
     private val registrando = AtomicBoolean(false)
-    private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
+    @Volatile private var armado: Pair<AfiliacionDelMotor, MotorDeCobro>? = null
     private var fallo = false
 
     private val arrancada = AtomicBoolean(false)
 
     /** De la vuelta: lo último que `commit()` confirmó en ESTE proceso. */
     private var confirmado: DuenoDelLector? = null
+
+    /**
+     * Hito 3 (POS → TPV): el cobro de la tablet que está en el motor. La escribe la pantalla justo antes de `cobrar` y la quita al terminar, si
+     * sigue siendo la suya. En memoria a propósito: en un proceso nuevo nadie la está cobrando.
+     */
+    class SolicitudViva(val requestId: String, val folio: AttemptId, val cortar: suspend () -> ResultadoDelCorte)
+    @Volatile var solicitudViva: SolicitudViva? = null
+
+    /** ¿El motor cobra AHORA esa solicitud? Un hecho del proceso, como `PaymentAttemptLedger.hayLectorEnUsoDeLaSolicitud`. */
+    fun trabajaEnLaSolicitud(requestId: String): Boolean {
+        val viva = solicitudViva?.takeIf { it.requestId == requestId } ?: return false
+        return armado?.second?.trabajaEn(viva.folio) == true
+    }
+
+    /**
+     * El corte de esa solicitud, si el motor la está cobrando; `null` = no. Corre en [alcance]: al vencer el tope sigue su camino, y mientras no se
+     * sepa se contesta `SIN_CONFIRMAR`.
+     */
+    suspend fun cortarLaSolicitud(requestId: String): ResultadoDelCorte? {
+        val viva = solicitudViva?.takeIf { it.requestId == requestId } ?: return null
+        return cortarConTope(alcance, despachador(), viva.cortar) ?: ResultadoDelCorte.SIN_CONFIRMAR
+    }
 
     /** La del proceso: la que recibe el motor y la que recupera sin él. */
     fun libreta(): Libreta = libretaDelProceso
@@ -331,6 +356,18 @@ internal fun sesionDeCajaAbierta(db: AvoqadoDatabase, fila: IntentoEntity): Bool
  * al tocar «Tarjeta», pero la venta pudo esperar a que el motor terminara la anterior, y la anterior pudo ser de esta misma cuenta.
  */
 internal fun laCuentaSigueLibre(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
-    val orden = JsonParser.parseString(fila.contextoJson ?: return true).asJsonObject["orderId"]?.takeIf { it.isJsonPrimitive } ?: return true
-    return !db.paymentAttemptDao().otraVentaDelMotorCercaLaCuenta("\"orderId\":" + Gson().toJson(orden.asString), fila.attemptId)
+    val orden = delContexto(fila, "orderId") ?: return true
+    return !db.paymentAttemptDao().otraVentaDelMotorCercaLaCuenta("\"orderId\":" + Gson().toJson(orden), fila.attemptId)
 }
+
+/**
+ * Hito 3 (POS → TPV): ¿la solicitud de la tablet que lleva [fila] sigue abierta? También dentro de la transacción de `anotar`: o la tablet la
+ * canceló antes, y esta venta no se anota, o la fila ya está y el cancel la encuentra. Sin solicitud, `true`.
+ */
+internal fun laSolicitudSigueViva(db: AvoqadoDatabase, fila: IntentoEntity): Boolean {
+    val solicitud = delContexto(fila, "terminalPaymentRequestId") ?: return true
+    return db.remotePaymentRequestDao().admiteLaVentaDelMotor(solicitud, fila.attemptId)
+}
+
+private fun delContexto(fila: IntentoEntity, campo: String): String? =
+    fila.contextoJson?.let { JsonParser.parseString(it).asJsonObject[campo] }?.takeIf { it.isJsonPrimitive }?.asString

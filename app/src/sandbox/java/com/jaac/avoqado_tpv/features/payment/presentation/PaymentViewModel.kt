@@ -39,6 +39,8 @@ import com.jaac.avoqado_tpv.features.cobropropio.mensajeDelFinal
 import com.jaac.avoqado_tpv.features.cobropropio.salidaDeLaBarrera
 import com.jaac.avoqado_tpv.features.cobropropio.salidaPorLaFilaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.solicitudDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.quedoEnDuda
+import com.jaac.avoqado_tpv.core.remotepayment.DecisionDelVinculo
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
@@ -383,10 +385,14 @@ class PaymentViewModel @Inject constructor(
     @Volatile private var despedido = false
     private val candadoDeLaDespedida = Any()
     /** Arma el cobro de una venta del motor; las pruebas lo cambian por un doble. */
-    @VisibleForTesting internal var fabricaDelCobro: (MotorDeCobro) -> CobroConElMotor = { motor ->
+    @VisibleForTesting internal var fabricaDelCobro: (MotorDeCobro, antesDeEnviar: suspend () -> Boolean) -> CobroConElMotor = { motor, antesDeEnviar ->
         val delProceso = checkNotNull(motorDelProceso)
-        CobroConElMotor(motor, delProceso.libreta(), delProceso.lector, delProceso.alcance, ::agendarPasadaDeAprobados)
+        CobroConElMotor(
+            motor, delProceso.libreta(), delProceso.lector, delProceso.alcance, ::agendarPasadaDeAprobados, antesDeEnviar = antesDeEnviar,
+        )
     }
+    /** Hito 3: el corte que pidió la TABLET al cancelar; si sale limpio, su aviso pone la pantalla y el final del motor no la pisa. */
+    @Volatile private var corteDeLaTablet: CorteDeLaCajera? = null
     /** Task 16 (DP7): registra un «Cobrado» del motor con el mismo POST `/fast` que la recuperación; las pruebas lo cambian. */
     @VisibleForTesting internal var registroDelMotor: suspend (AttemptId) -> RegistroDelFolio? = { folio ->
         val delProceso = motorDelProceso
@@ -4258,7 +4264,12 @@ class PaymentViewModel @Inject constructor(
 
                 // 🧾 SDK propio (Task 7): la rama del motor sale aquí, antes de StopDetectCard y de PreTrans.
                 if (motor != null) {
-                    cobrarConElMotor(motor, preparationAttemptId, cajaDelMotor)
+                    if (solicitudDelPos != null && !ligarElFolio(solicitudDelPos, preparationAttemptId)) return@launch
+                    // La misma regla del SDK tras leer la tarjeta (abajo), pero sin pintar: el final del motor pone el texto.
+                    cobrarConElMotor(motor, preparationAttemptId, cajaDelMotor) {
+                        if (attemptApi == null || solicitudDelPos == null || (conexionAntes != null && socketManager.idDeConexion() == conexionAntes)) null
+                        else CobroRemotoDelPos.motivoParaNoAbrirElLector(attemptApi, currentVenueId, solicitudDelPos)
+                    }
                     return@launch
                 }
 
@@ -5765,7 +5776,6 @@ class PaymentViewModel @Inject constructor(
         val cuenta = _currentMerchant.value
         return eleccionDelMotor(
             config = terminalConfigRepository?.getCachedConfig(),
-            conSolicitudDelPos = CobroRemotoDelPos.esCobroDelPos(_paymentSource),
             msi = msi,
             cuentaElegida = cuenta?.merchantAccountId,
             serieElegida = cuenta?.serialNumber,
@@ -5836,11 +5846,35 @@ class PaymentViewModel @Inject constructor(
     }
 
     /**
+     * Hito 3 (S1, como la Nexgo): antes de pedir la tarjeta el SERVIDOR sabe con qué folio se cobra [requestId], así el aviso de Blumon encuentra
+     * su solicitud aunque la terminal ya no conteste. `false` = no se pide tarjeta y la pantalla ya dice por qué. Sin conexión, sin respuesta en
+     * 4 s o con un SERVIDOR sin la liga, se cobra sin ella.
+     */
+    private suspend fun ligarElFolio(requestId: String, folio: String?): Boolean {
+        if (folio == null || paymentAttemptLedger.capacidadDeVinculo(requestId) < 1) return true
+        val decision = socketManager.emitAttemptOpened(requestId, folio)
+        // Mientras contestaba, el POS pudo cancelar o la cajera salir: su pantalla ya está puesta.
+        if (sessionSnapshot.paymentAttemptId != folio || !_isPaymentInProgress.value) return false
+        val mensaje = when (decision) {
+            is DecisionDelVinculo.Cobrar, is DecisionDelVinculo.Legacy -> return true
+            is DecisionDelVinculo.NoEjecutable -> CobroRemotoDelPos.noEjecutable(decision.requestStatus, decision.yaCobrada)
+            DecisionDelVinculo.NoEsDuena -> CobroRemotoDelPos.NO_ES_LA_DUENA
+            DecisionDelVinculo.LlaveAjena, DecisionDelVinculo.Invalida -> CobroRemotoDelPos.LLAVE_RECHAZADA
+        }
+        Timber.e("🚨 [Motor] el SERVIDOR no deja cobrar la solicitud %s | folio=…%s | %s", requestId, folio.takeLast(4), decision)
+        showPreparationError(folio, PaymentState.Error(
+            mensaje, context = createPaymentContext(), canRetry = decision is DecisionDelVinculo.LlaveAjena || decision is DecisionDelVinculo.Invalida,
+        ))
+        return false
+    }
+
+    /**
      * La venta con el motor (punto 3). La cajera pudo cancelar mientras se preparaba: esa venta ya no pide tarjeta (Task 16: no
      * tiene fila que descartar). El reloj del folio (K1) se guarda justo antes de `cobrar`; `Autorizando` prende las banderas de cobro
-     * en curso. C14: con el motor ocupado, «Terminando el cobro anterior…» hasta que quede libre.
+     * en curso. C14: con el motor ocupado, «Terminando el cobro anterior…» hasta que quede libre. Hito 3: [motivoParaNoEnviar] se pregunta con la
+     * tarjeta ya leída (`null` = sale al banco); si contesta, ese texto es el final. Mientras cobra, la tablet puede cortarla ([solicitudEnElMotor]).
      */
-    private suspend fun cobrarConElMotor(motor: MotorDeCobro, folio: String?, caja: CajaDelFolio?) {
+    private suspend fun cobrarConElMotor(motor: MotorDeCobro, folio: String?, caja: CajaDelFolio?, motivoParaNoEnviar: suspend () -> String?) {
         // H4: si el vigía del toque ya venció, esta venta no entra al motor (él ya pintó «No se pudo preparar el cobro.»). El CAS del
         // toque lo hace el motor (`cobrar(s, toque)`); si el vigía gana después de aquí, el motor contesta `Cortado`.
         val toque = toqueDelMotor?.takeIf { it.folio.valor == folio }
@@ -5872,7 +5906,8 @@ class PaymentViewModel @Inject constructor(
             if (!_isPaymentInProgress.value || sessionSnapshot.paymentAttemptId != folio || toque.vencido) return
         }
         val total = calculateTotal(getAmountForFlow(), getTipForFlow())
-        val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja)
+        val requestId = _socketRequestId?.takeIf { CobroRemotoDelPos.esCobroDelPos(_paymentSource) }
+        val solicitud = solicitudDelMotor(folio, currentVenueId, total, toque.t, caja, deLaTablet = requestId != null)
         // Revisión final A2 (la raíz): si Blumon la aprobara y el registrador no pudiera registrarla sola (contexto o caja que no
         // acepta), no entra al motor: «No se pudo preparar el cobro.» y nada sale al banco. Como la espera que vence, sin fila.
         if (!com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery.seRegistraraSolaDelMotor(solicitud)) {
@@ -5883,11 +5918,15 @@ class PaymentViewModel @Inject constructor(
         // Task 16 (rutas A7): si algo lanza antes de que `cobrar` regrese, el toque no se queda pendiente: se vence (si el motor ya
         // lo tomó, no cambia nada). Así el motor ya no entra con él y el vigía no pinta encima de la salida de la excepción.
         val venta: VentaDelMotor
+        var motivo: String? = null
+        var viva: MotorDelProceso.SolicitudViva? = null
         val final = try {
-            val cobro = fabricaDelCobro(motor)
+            val cobro = fabricaDelCobro(motor) { motivoParaNoEnviar().also { motivo = it } == null }
             val reloj = RelojDelCobro(toque) // T4: los 60 s desde el toque, no desde aquí
             venta = VentaDelMotor(reloj, solicitud, motor, cobro)
             ventaDelMotor = venta
+            viva = requestId?.let { solicitudEnElMotor(it, venta) }
+            motorDelProceso?.solicitudViva = viva
             cobro.cobrar(solicitud, reloj) { paso ->
                 when (paso) {
                     PasoDelMotor.PideTarjeta -> _state.value = PaymentState.DetectingCard(total)
@@ -5903,6 +5942,9 @@ class PaymentViewModel @Inject constructor(
         } catch (e: Throwable) {
             toque.vencer()
             throw e
+        } finally {
+            // Sólo la suya: otra pantalla pudo empezar a cobrar mientras ésta terminaba.
+            motorDelProceso?.let { if (viva != null && it.solicitudViva === viva) it.solicitudViva = null }
         }
         if (despedido) return  // ronda 1 (C): la pantalla murió; un «Cobrado» lo registra la pasada de `intentos` que `cobrar` ya pidió (A5)
         // H4: el vigía ganó el toque y el folio nunca entró (`Cortado`): la pantalla la decide el vigía. Ronda 1 (I1): si el motor
@@ -5921,7 +5963,49 @@ class PaymentViewModel @Inject constructor(
             corte.salida()
             return
         }
-        pintarFinalDelMotor(final, venta)
+        // Hito 3: la canceló la tablet y el corte salió limpio. El aviso («El POS canceló este cobro») llega en cuanto la bandeja lo guarda; pintar
+        // antes el final del motor le mandaría a la tablet otro desenlace. Si no llega, el final del motor.
+        val contesto = final is FinalDelMotor.Cobrado || final is FinalDelMotor.Rechazado
+        val deLaTablet = corteDeLaTablet?.takeIf { it.folio == folio }
+        val laCancelo = cobroCanceladoPorElPos || (deLaTablet != null && !contesto &&
+            withTimeoutOrNull(ESPERA_DEL_CORTE_MS) { deLaTablet.resultado.await() } == ResultadoDelCorte.CORTADO &&
+            withTimeoutOrNull(ESPERA_DEL_CORTE_MS) { _mensajeDelPos.first { it == CobroRemotoDelPos.CANCELADO_POR_EL_POS } } != null)
+        if (laCancelo && !contesto) {
+            authorizationUnresolved = false
+            return
+        }
+        motivo?.takeIf { !contesto }?.let {
+            authorizationUnresolved = false
+            negativeOutcomeEvidence = "PRE_AUTHORIZATION"
+            _isPaymentInProgress.value = false
+            _state.value = PaymentState.Error(it, context = createPaymentContext(), canRetry = false)
+            return
+        }
+        pintarElFinalDe(venta, final)
+    }
+
+    /** Lo que el proceso necesita para contestarle a la tablet mientras el motor cobra [requestId]: su folio y cómo cortarlo. */
+    private fun solicitudEnElMotor(requestId: String, venta: VentaDelMotor) = MotorDelProceso.SolicitudViva(requestId, venta.solicitud.id) {
+        val corte = pedirElCorte(venta) ?: return@SolicitudViva ResultadoDelCorte.SIN_CONFIRMAR
+        corteDeLaTablet = CorteDeLaCajera(venta.solicitud.id.valor, corte) {} // antes de arrancarlo, como el de la cajera
+        corte.start()
+        corte.await() ?: ResultadoDelCorte.SIN_CONFIRMAR
+    }
+
+    /**
+     * El final de [venta]. Hito 3: si la mandó la tablet y quedó en duda ([quedoEnDuda]), a la tablet le sale `timeout` en ese momento (el SERVIDOR
+     * arranca sus 10 s y decide él) y la terminal no ofrece «Reintentar»: cobrarla otra vez aquí podría ser un segundo cargo.
+     */
+    private suspend fun pintarElFinalDe(venta: VentaDelMotor, final: FinalDelMotor) {
+        val requestId = _socketRequestId?.takeIf { CobroRemotoDelPos.esCobroDelPos(_paymentSource) }
+        val enDuda = requestId != null && final !is FinalDelMotor.Cobrado && final !is FinalDelMotor.Rechazado &&
+            motorDelProceso?.let { quedoEnDuda(it.libreta(), venta.reloj.folio, it.alcance) } != false
+        if (requestId != null && enDuda && !despedido) {
+            Timber.w("🧾 [Motor] la venta de la tablet quedó en duda: decide el SERVIDOR | folio=…%s", venta.reloj.folio.valor.takeLast(4))
+            socketManager.emitTerminalPaymentResult(requestId = requestId, status = "timeout", errorMessage = mensajeDelFinal(final))
+            _socketRequestId = null
+        }
+        pintarFinalDelMotor(final, venta, enDuda)
     }
 
     /**
@@ -5929,7 +6013,7 @@ class PaymentViewModel @Inject constructor(
      * observador de estados la volvería a pedir); el cobro en curso lo sueltan «Reintentar» y «Cancelar», como hoy. «Cobrado»
      * reserva el registro antes de publicar.
      */
-    private fun pintarFinalDelMotor(final: FinalDelMotor, venta: VentaDelMotor?) {
+    private fun pintarFinalDelMotor(final: FinalDelMotor, venta: VentaDelMotor?, enDuda: Boolean = false) {
         if (despedido) return  // ronda 1 (C): con la pantalla muerta ni el estado ni el registro (lo hace la pasada de aprobados)
         if (final !is FinalDelMotor.Cobrado) authorizationUnresolved = false
         when (final) {
@@ -5961,7 +6045,7 @@ class PaymentViewModel @Inject constructor(
                 _state.value = PaymentState.Error(
                     message = checkNotNull(mensajeDelFinal(final)),
                     context = createPaymentContext(),
-                    canRetry = !reiniciar,
+                    canRetry = !reiniciar && !enDuda,
                     showRestartButton = reiniciar,
                 )
             }
@@ -6027,7 +6111,7 @@ class PaymentViewModel @Inject constructor(
             pintarFinalDelMotor(FinalDelMotor.NoSePudo(antesDelBanco = true), null)
             return
         }
-        salidaDelMotor = viewModelScope.launch { pintarFinalDelMotor(salidaDeLaVentaDelMotor(venta), venta) }
+        salidaDelMotor = viewModelScope.launch { pintarElFinalDe(venta, salidaDeLaVentaDelMotor(venta)) }
     }
 
     /**
@@ -6037,7 +6121,7 @@ class PaymentViewModel @Inject constructor(
     private suspend fun salirDelMotorTrasUnaExcepcion(folio: String) {
         val venta = ventaDelMotor?.takeIf { it.reloj.folio.valor == folio }
         if (venta != null) {
-            pintarFinalDelMotor(salidaDeLaVentaDelMotor(venta), venta)
+            pintarElFinalDe(venta, salidaDeLaVentaDelMotor(venta))
         } else {
             showPreparationError(folio, PaymentState.Error(TextosDelMotor.NO_SE_PUDO_PREPARAR, context = createPaymentContext(), canRetry = false))
         }
@@ -11412,14 +11496,17 @@ class PaymentViewModel @Inject constructor(
         // 🧾 SDK propio (ronda 1, C): la venta del motor no sobrevive a su pantalla, y desde aquí nada del motor toca las banderas.
         // `isActive` ya es false (el alcance se canceló antes): vale el Job del flujo que todavía no termina.
         synchronized(candadoDeLaDespedida) { despedido = true }
-        ventaDelMotor?.takeIf { it.reloj.folio.valor == sessionSnapshot.paymentAttemptId && flujoDelCobro?.isCompleted == false }
-            ?.let { pedirElCorte(it)?.start() }
+        val corte = ventaDelMotor?.takeIf { it.reloj.folio.valor == sessionSnapshot.paymentAttemptId && flujoDelCobro?.isCompleted == false }
+            ?.let { pedirElCorte(it) }?.also { it.start() }
         // 🛑 Ruling 96: una salida sin resetPayment() no se lleva el desenlace retenido de un cobro del POS.
         enviarDesenlaceRetenidoAlSalir()
         // 🔓 D26: la pantalla dueña se fue: se suelta la propiedad de SU solicitud (la vinculada, que sobrevive a `resetPayment` y a
         // emitir; Codex r2 #7) y la terminal le dice al SERVIDOR lo que diría la sonda (con un final ya emitido, sólo lo repite).
         // El venue del cobro se fija al empezar a cobrar; si la pantalla se fue antes (p. ej. en «Seleccionar Cuenta»), el de la sesión.
-        socketManager.alMorirUnaPantallaDeCobro(solicitudVinculada, currentVenueId.ifBlank { authRepository.getVenueId() ?: secureStorage.getVenueId() })
+        socketManager.alMorirUnaPantallaDeCobro(solicitudVinculada, currentVenueId.ifBlank { authRepository.getVenueId() ?: secureStorage.getVenueId() }) {
+            // Hito 3: primero el corte del motor, para que lo que se le conteste a la tablet ya lo sepa.
+            corte?.let { withTimeoutOrNull(ESPERA_DEL_CORTE_MS) { it.await() } }
+        }
         // 6a2254: la pantalla que se va ya no muestra el error del efectivo. Sólo quita SU marca (D666).
         paymentStateHolder.quitarEfectivoSinRegistro(pantallaDeCobro)
         // 🔒 The state collector died with viewModelScope — never leave the singleton flags stuck

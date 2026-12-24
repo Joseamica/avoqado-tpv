@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity
+import com.jaac.avoqado_tpv.core.remotepayment.SQL_FOLIO_DE_LA_SOLICITUD
 
 /** E3 · cuántas candidatas trae cada página de la consulta S6 ([PaymentAttemptDao.candidatasDeConsultaAlServidor]). */
 const val CANDIDATAS_POR_PAGINA = 25
@@ -249,11 +250,14 @@ interface PaymentAttemptDao {
      * B1: cuántos intentos de ESTA solicitud PUEDEN SEGUIR VIVOS ([PaymentAttemptEntity.SQL_PUEDE_SEGUIR_VIVO]). La solicitud
      * se reconoce por su columna o por el `instr` de siempre ([com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestDao.contarIntentosBloqueadores]):
      * las filas anteriores a la v35 sólo la llevan en el contexto.
+     * Hito 3: y las ventas del motor sin final. Las que dejó un proceso muerto las cierra el motor al arrancar (`recuperarAlArrancar`), así que
+     * ninguna se queda viva para siempre.
      */
-    @Query("""SELECT COUNT(*) FROM payment_attempts
+    @Query("""SELECT (SELECT COUNT(*) FROM payment_attempts
         WHERE (terminal_payment_request_id = :requestId
                OR instr(payment_context_json, '"terminalPaymentRequestId":"' || :requestId || '"') > 0)
-        AND """ + PaymentAttemptEntity.SQL_PUEDE_SEGUIR_VIVO)
+        AND """ + PaymentAttemptEntity.SQL_PUEDE_SEGUIR_VIVO + """)
+        + (SELECT COUNT(*) FROM intentos WHERE """ + SQL_FOLIO_DE_LA_SOLICITUD + " AND estado IN ('ANOTADO','ENVIADO'))")
     suspend fun intentosQuePuedenSeguirVivos(requestId: String, processToken: String): Int
 
     /**

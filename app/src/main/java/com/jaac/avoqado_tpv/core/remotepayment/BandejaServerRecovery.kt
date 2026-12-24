@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.core.remotepayment
 
+import com.jaac.avoqado_tpv.features.cobropropio.EvidenciaEnElFolio
 import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -36,12 +37,33 @@ class BandejaServerRecovery @Inject constructor(
     private val dao: RemotePaymentRequestDao,
     private val api: TerminalAttemptApiService,
 ) {
+    /** Hito 3 (POS → TPV): para cerrar con su cobro una venta del motor que el SERVIDOR registró solo. Por setter, como en `RemotePaymentInbox`. */
+    @set:Inject var bandeja: dagger.Lazy<RemotePaymentInbox>? = null
+    @set:Inject var evidenciaEnElFolio: dagger.Lazy<EvidenciaEnElFolio>? = null
+
     /**
      * @param sinRespuesta sin respuesta HTTP: repite la pasada del worker a los 31 s.
      * @param conErrorDelServidor un 5xx (M-2): para el cajero es «sin conexión», porque el POS tampoco podrá responder; el worker no
      * lo repite, igual que un 5xx de la consulta por intento (sólo gasta el turno), para no insistirle a un servidor con problemas.
      */
     data class Resultado(val consultadas: Int, val conciliadas: Int, val sinRespuesta: Int, val conErrorDelServidor: Int = 0)
+
+    /**
+     * El SERVIDOR ya registró el cobro de una venta del motor que aquí quedó en duda: la solicitud se cierra con él y el folio guarda su pago, así
+     * no lo vuelve a mandar ni estorba en Caja. 1 = cerrada. Sin una venta del motor, 0: la resuelve la libreta por intento, como hoy.
+     */
+    private suspend fun cerrarConElCobroDelServidor(venueId: String, requestId: String, paymentId: String, now: Long): Int {
+        val folios = dao.foliosDelMotor(requestId)
+        // Con dos sin negativo no se sabe cuál cobró: no se le cuelga el pago a ninguno, pero la solicitud sí quedó cobrada.
+        val cobrado = folios.singleOrNull { it.estado !in NEGATIVOS_DEL_MOTOR }
+        val folio = cobrado ?: folios.lastOrNull() ?: return 0
+        if (cobrado != null && evidenciaEnElFolio?.get()?.marcar(venueId, folio.attemptId, paymentId, now)?.marca?.isSuccess != true) return 0
+        return if (bandeja?.get()?.cerrarConCobro(requestId, folio.attemptId, paymentId) != null) 1 else 0
+    }
+
+    private companion object {
+        val NEGATIVOS_DEL_MOTOR = setOf("RECHAZADO", "NO_SALIO", "NO_SE_COBRO")
+    }
 
     /**
      * [soloLaSolicitud]: el banner pregunta por una a la vez, para que una lenta no tape a las demás. Pasa aunque no esté entre las 20 de
@@ -75,7 +97,9 @@ class BandejaServerRecovery @Inject constructor(
                 val status = runCatching { cuerpo.request?.get("status")?.asString }.getOrNull()
                 if (status == null) { dao.estamparConsultaHuerfana(fila.requestId, venueId, now); continue }
                 val failureCode = runCatching { cuerpo.request?.get("failureCode")?.asString }.getOrNull()
-                val cerradas = dao.conciliarHuerfanaConElServidor(fila.requestId, venueId, status, failureCode, now)
+                val paymentId = runCatching { cuerpo.request?.get("paymentId")?.asString }.getOrNull()
+                val cerradas = if (status == "COMPLETED" && paymentId != null) cerrarConElCobroDelServidor(venueId, fila.requestId, paymentId, now)
+                    else dao.conciliarHuerfanaConElServidor(fila.requestId, venueId, status, failureCode, now)
                 if (cerradas != 1) dao.estamparConsultaHuerfana(fila.requestId, venueId, now)
                 if (cerradas == 1) {
                     conciliadas++

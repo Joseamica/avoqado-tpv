@@ -74,7 +74,7 @@ class LedgerApprovalRecovery(
     private val alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** Arreglo r5 (R5.8): sólo pruebas. Se llama con el folio justo antes de esperar un registro que ya iba en vuelo (unirse). */
     @VisibleForTesting private val alUnirse: (folio: String) -> Unit = {},
-    /** Hito 3: lo que sigue a un registro del motor recién hecho (la venta con SIM en «Pendientes»). Nunca cambia el registro. */
+    /** Hito 3: lo que sigue a un registro del motor recién hecho (la venta con SIM en «Pendientes», la solicitud de la tablet). Nunca cambia el registro. */
     private val alRegistrar: suspend (PaymentContext, PaymentReceipt) -> Unit = { _, _ -> },
 ) {
     /** Arreglo r2 (B.1): el registro en vuelo de cada folio; sale del mapa al terminar (bien, mal o con excepción). */
@@ -97,10 +97,22 @@ class LedgerApprovalRecovery(
         db: AvoqadoDatabase,
         motor: dagger.Lazy<MotorDelProceso>,
         ventas: ActionableSalesRepository,
+        bandeja: dagger.Lazy<com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentInbox>,
     ) : this(
         dao, fast, order, { secureStorage.isAuthenticated() && networkMonitor.isConnected() },
         { ledger.tokenDelProceso() }, { motor.get().libreta() }, { db.libretaDao() },
-        alRegistrar = { context, recibo -> ventas.recordarVentaConSim(context, recibo) },
+        alRegistrar = { context, recibo ->
+            try {
+                ventas.recordarVentaConSim(context, recibo)
+            } finally {
+                // POS → TPV: la solicitud de la tablet queda cobrada aunque la pantalla ya no esté.
+                val requestId = context.terminalPaymentRequestId
+                val folio = context.idempotencyKey
+                if (requestId != null && folio != null) {
+                    bandeja.get().cerrarConCobro(requestId, folio, recibo.paymentId, recibo.receiptUrl, recibo.accessKey)
+                }
+            }
+        },
     )
 
     suspend fun recover(venueId: String, now: Long): Int {
@@ -296,7 +308,7 @@ class LedgerApprovalRecovery(
                 libreta.soltarRegistro(folio)
                 return Desenlace(null)
             }
-            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada)
+            val tarjeta = tarjetaDelAprobado(f.marca, f.bin, f.ultimos4, f.entrada, f.tipoDeTarjeta, f.paisEmisor)
             // Hito 3: la PRIMERA toma repite un tropiezo de la red con las esperas del SDK (~7.5 s). Con un solo envío la cuenta quedaba apartada los
             // 5 min de la pausa y la segunda parte de una cuenta dividida no se podía cobrar. Va por la toma y no por quién la pide: la pasada que
             // agenda el «Cobrado» puede ganarle a la pantalla.

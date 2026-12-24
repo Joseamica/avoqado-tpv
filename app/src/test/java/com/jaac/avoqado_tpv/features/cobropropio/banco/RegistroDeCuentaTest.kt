@@ -78,6 +78,18 @@ class RegistroDeCuentaTest {
         assertEquals(listOf("cm1renglon01"), cuerpo["paidProductsId"].asJsonArray.map { it.asString })
     }
 
+    /** Hito 3 (POS → TPV): con la solicitud en el cuerpo, el SERVIDOR cierra la de la tablet al registrar, también si la app murió. */
+    @Test(timeout = T) fun `el registro lleva la solicitud de la tablet, con cuenta y como venta suelta`() = banco { b ->
+        ventaAprobada(b) { contextoDeCuenta(it, solicitud = "req-1") }
+        ventaAprobada(b) { contextoSuelto(it, solicitud = "req-2") }
+
+        assertEquals(2, pasada(b))
+
+        fun solicitud(cuerpo: String) = JsonParser.parseString(cuerpo).asJsonObject["terminalPaymentRequestId"].asString
+        assertEquals("req-1", solicitud(b.postsOrden.single().body.clone().readUtf8()))
+        assertEquals("req-2", solicitud(b.postsFast.single().body.clone().readUtf8()))
+    }
+
     @Test(timeout = T) fun `respuesta perdida, la segunda pasada manda la misma llave y hay un solo pago`() = banco { p1 ->
         val folio = ventaAprobada(p1)
         val copia = p1.copiarEn("marcarRegistrado", Compuerta.ANTES_DE_ABRIR)
@@ -250,18 +262,20 @@ class RegistroDeCuentaTest {
     }
 
     /** El contexto que congela la pantalla: $85 de su parte de la cuenta más $15 de propina. */
-    private fun contextoDeCuenta(id: AttemptId, orden: String = ORDEN): String = Gson().toJson(
+    private fun contextoDeCuenta(id: AttemptId, orden: String = ORDEN, solicitud: String? = null): String = Gson().toJson(
         PaymentContext.OrderPayment(
             venueId = VENUE, staffId = "staff-prueba", orderId = orden, amount = BigDecimal("85.00"), tip = BigDecimal("15.00"),
             merchantAccountId = "cuenta-prueba", deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor,
             splitType = SplitType.PERPRODUCT, paidProductIds = listOf("cm1renglon01"), shiftMembership = "NO_SHIFT_SYSTEM",
+            terminalPaymentRequestId = solicitud,
         ),
     )
 
-    private fun contextoSuelto(id: AttemptId): String = Gson().toJson(
+    private fun contextoSuelto(id: AttemptId, solicitud: String? = null): String = Gson().toJson(
         PaymentContext.FastPayment(
             venueId = VENUE, staffId = "staff-prueba", amount = BigDecimal("100.00"), merchantAccountId = "cuenta-prueba",
             deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor, shiftMembership = "NO_SHIFT_SYSTEM",
+            terminalPaymentRequestId = solicitud,
         ),
     )
 

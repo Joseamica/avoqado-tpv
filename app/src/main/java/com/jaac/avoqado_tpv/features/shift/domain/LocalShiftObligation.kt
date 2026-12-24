@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.shift.domain
 
+import com.jaac.avoqado_tpv.core.remotepayment.SQL_FOLIO_DE_LA_FILA
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptEntity
 
 /** Una página de dueños contables, no una segunda libreta ni otro estado financiero. */
@@ -68,7 +69,8 @@ internal fun textoDelCierreBloqueado(operaciones: Int, delPos: Int, sinRespuesta
  *
  * MOTOR (Task 11, §8.5): una venta del motor propio que obliga según `SQL_MOTOR_OBLIGA` (el gemelo de `obligaAlCierre`), con la
  * Caja que el folio congeló al anotar. Un folio que también tiene fila en `payment_attempts` (las ventas de antes de la 48) se
- * cuenta UNA vez, en su rama ATTEMPT de siempre.
+ * cuenta UNA vez, en su rama ATTEMPT de siempre. Hito 3: y la de un cobro de la tablet, sólo aquí: su solicitud (REMOTE) deja de contar en
+ * cuanto el motor la tomó, salvo que todo terminara sin cobro, como con una DESCARTADA (la pantalla todavía puede reintentar).
  */
 internal const val SQL_SHIFT_OBLIGATIONS = """
 SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
@@ -97,6 +99,8 @@ SELECT owner, ownerId, createdAt, membership, localSessionId FROM (
     SELECT 'REMOTE', request_id, created_at, shift_membership, local_shift_session_id, cash_drawer_session_id, NULL, venue_id FROM remote_payment_requests r
     WHERE status = 'PROCESSING' AND r.execution_closed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM payment_attempts a WHERE a.venue_id = r.venue_id AND a.terminal_payment_request_id = r.request_id AND (a.state != 'DESCARTADA' OR a.host_approved = 1 OR a.server_processor_evidence = 'APPROVED' OR a.server_veto IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM intentos i WHERE """ + SQL_FOLIO_DE_LA_FILA + """
+          AND (i.estado NOT IN ('RECHAZADO','NO_SALIO','NO_SE_COBRO') OR i.servidorEvidencia IS 'APROBADO'))
       AND NOT EXISTS (SELECT 1 FROM pending_payments p WHERE p.venue_id = r.venue_id AND p.terminal_payment_request_id = r.request_id)
       AND NOT EXISTS (SELECT 1 FROM local_crypto_operations c WHERE c.venue_id = r.venue_id AND c.terminal_payment_request_id = r.request_id)
     UNION ALL

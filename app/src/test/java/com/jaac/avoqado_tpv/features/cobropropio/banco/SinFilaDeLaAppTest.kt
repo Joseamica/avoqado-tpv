@@ -262,7 +262,7 @@ class SinFilaDeLaAppTest {
                 pase.launch { recuperacion.recoverDelMotor(VENUE, System.currentTimeMillis()) }
                 check(enVuelo.await(T, MILLISECONDS)) { "la pasada no llegó al SERVIDOR" }
             }
-            vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, vm::agendarPasadaDeAprobados, b.reloj::ahora) }
+            vm.fabricaDelCobro = { m, _ -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, vm::agendarPasadaDeAprobados, b.reloj::ahora) }
             // Arreglo r3 (B7): se suelta el POST de la pasada cuando la pantalla YA se unió a su registro: sin suspender (UNDISPATCHED),
             // `registrarYa` corre hasta esperar el registro en vuelo, que sigue detenido en el SERVIDOR. Sin reloj de pared.
             vm.registroDelMotor = { f ->
@@ -389,7 +389,7 @@ internal class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelR
         every { armado.motorDelProceso.libreta() } returns b.libreta
         coEvery { armado.motorDelProceso.motor(any()) } returns b.motor
         vm.monotonicClockMs = b.reloj::ahora
-        vm.fabricaDelCobro = { m -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, {}, b.reloj::ahora) }
+        vm.fabricaDelCobro = { m, _ -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, {}, b.reloj::ahora) }
         vm.registroDelMotor = { RegistradorDelMotor(b.libreta, recuperacion, topeDelRegistro).registrarYa(it) }
         armado.alcance.launch(Dispatchers.Unconfined) { vm.state.collect { historia += it } }
     }

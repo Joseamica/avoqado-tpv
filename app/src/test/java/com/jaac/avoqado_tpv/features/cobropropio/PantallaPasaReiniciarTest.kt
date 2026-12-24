@@ -69,7 +69,7 @@ class PantallaPasaReiniciarTest {
             val vm = File("src/$sabor/java/com/jaac/avoqado_tpv/$cobro/PaymentViewModel.kt").readText()
             for (linea in listOf(
                 "val reiniciar = (final as? FinalDelMotor.NoSeCobroPor)?.causa == CausaDelNoSeCobro.REINICIAR",
-                "canRetry = !reiniciar,",
+                "canRetry = !reiniciar && !enDuda,",
                 "showRestartButton = reiniciar,",
                 "paymentStateHolder.setChargeAttemptActive((s as? PaymentState.Error)?.showRestartButton == true)",
                 "val soloAntena: StateFlow<Boolean> = motorDelProceso?.soloAntena ?: MutableStateFlow(false)",

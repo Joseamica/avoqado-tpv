@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.room.RoomDatabase
 import com.avoqado.cobropropio.blumon.ClaseDelReverso
+import com.avoqado.cobropropio.blumon.TIPO_DE_TARJETA
 import com.avoqado.cobropropio.cripto.Dukpt
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.CierreDelLector
@@ -339,7 +340,9 @@ public class Libreta private constructor(
      * Antes del compromiso (reverso `NINGUNO` o `PENDIENTE`), la aprobación cuenta (`Vigente`): cierra el pendiente y deja el
      * registro `/fast` `PENDIENTE` (Task 6). Después sólo se guarda como evidencia (`Tardia`).
      */
-    internal fun guardarAprobacion(id: AttemptId, operationNumber: Long, autorizacion: String?): Arbitraje = escribir("guardarAprobacion") {
+    internal fun guardarAprobacion(
+        id: AttemptId, operationNumber: Long, autorizacion: String?, tipoDeTarjeta: String? = null,
+    ): Arbitraje = escribir("guardarAprobacion") {
         val f = filaQueExiste(id)
         require(f.operacion == Operacion.VENTA) { "sólo una venta se aprueba" }
         when {
@@ -350,7 +353,7 @@ public class Libreta private constructor(
                     f.copy(
                         estado = EstadoDelIntento.APROBADO, operationNumber = operationNumber, autorizacion = autorizacion,
                         origenDeLaAprobacion = OrigenDeLaAprobacion.BANCO, reverso = EstadoDelReverso.NINGUNO,
-                        registro = EstadoDelRegistro.PENDIENTE,
+                        registro = EstadoDelRegistro.PENDIENTE, tipoDeTarjeta = tipoDeTarjeta,
                     ),
                 )
                 Arbitraje.Vigente
@@ -813,6 +816,7 @@ public class Libreta private constructor(
         forma(i.ultimos4, ULTIMOS_4, "ultimos4")
         forma(i.paisEmisor, PAIS, "paisEmisor")
         forma(i.autorizacion, AUTORIZACION, "autorizacion")
+        forma(i.tipoDeTarjeta, TIPO_DE_TARJETA, "tipoDeTarjeta")
         forma(i.evidenciaTardiaAutorizacion, AUTORIZACION, "evidenciaTardiaAutorizacion")
         forma(i.codigo, CODIGO, "codigo")
         forma(i.ultimoCodigoReverso, CODIGO, "ultimoCodigoReverso")

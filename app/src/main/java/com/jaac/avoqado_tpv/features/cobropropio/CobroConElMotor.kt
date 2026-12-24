@@ -2,12 +2,11 @@ package com.jaac.avoqado_tpv.features.cobropropio
 
 import android.os.SystemClock
 import com.avoqado.cobropropio.dominio.AttemptId
-import com.avoqado.cobropropio.dominio.Entrada
 import com.avoqado.cobropropio.dominio.EventoDeCobro
-import com.avoqado.cobropropio.dominio.Marca
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
+import com.avoqado.cobropropio.libreta.EstadoDelIntento
 import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.TextoDeLaCajera
@@ -40,6 +39,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 /** Lo que la pantalla pinta mientras el motor cobra. «Terminando el cobro anterior…» lo pinta el VM leyendo `motor.ocupacion` (C14). */
 sealed interface PasoDelMotor {
@@ -146,6 +146,7 @@ internal class CobroConElMotor(
     private val agendarPasada: () -> Unit, // MotorDelProceso.pedirPasadaDeAprobados (revisión final A5); lo da PVM
     private val relojMonotonico: () -> Long = SystemClock::elapsedRealtime,
     private val io: CoroutineDispatcher = Dispatchers.IO, // sólo las pruebas lo cambian
+    private val antesDeEnviar: suspend () -> Boolean = { true }, // hito 3: ¿la solicitud de la tablet sigue abierta? (`MotorDeCobro.cobrar`)
 ) {
     /** La venta que corta [cortar]. */
     private val enCurso = AtomicReference<SolicitudDeVenta?>(null)
@@ -185,7 +186,7 @@ internal class CobroConElMotor(
     private suspend fun conElMotor(s: SolicitudDeVenta, reloj: RelojDelCobro, alPaso: (PasoDelMotor) -> Unit): FinalDelMotor {
         val eventos = Channel<EventoDeCobro>(Channel.UNLIMITED)
         val flujo = alcanceDeLaApp.launch {
-            val error = runCatching { motor.cobrar(s, reloj.toque).collect { eventos.send(it) } }.exceptionOrNull()
+            val error = runCatching { motor.cobrar(s, reloj.toque, antesDeEnviar).collect { eventos.send(it) } }.exceptionOrNull()
             eventos.close(error)
         }
         try {
@@ -349,7 +350,8 @@ private fun porElTexto(fila: IntentoEntity?, vivo: Boolean, flujoTerminado: Bool
     if (fila == null) return if (flujoTerminado && !vivo) FinalDelMotor.NoSePudo(antesDelBanco = true) else null
     return when (textoDeLaCajera(fila, vivo).texto) {
         TextoDeLaCajera.COBRADO ->
-            FinalDelMotor.Cobrado(aprobado(fila.marca, fila.bin, fila.ultimos4, fila.entrada, fila.autorizacion, fila.operationNumber, folio))
+            FinalDelMotor.Cobrado(aprobado(tarjetaDelAprobado(fila.marca, fila.bin, fila.ultimos4, fila.entrada, fila.tipoDeTarjeta, fila.paisEmisor),
+                fila.autorizacion, fila.operationNumber, folio))
         TextoDeLaCajera.RECHAZADO -> FinalDelMotor.Rechazado(fila.leyenda.orEmpty())
         TextoDeLaCajera.NO_SE_COBRO -> causaDelNoSeCobro(fila.motivoNoSalio)?.let { FinalDelMotor.NoSeCobroPor(it) } ?: FinalDelMotor.NoSeCobro
         TextoDeLaCajera.LEYENDO, TextoDeLaCajera.AUTORIZANDO -> null
@@ -366,11 +368,9 @@ private fun cobrado(datos: AprobadoDelMotor, agendarPasada: () -> Unit): FinalDe
 }
 
 /** V27: la tarjeta sale de [tarjetaDelAprobado], la misma fórmula que usa el registro de `intentos`. */
-private fun aprobado(
-    marca: Marca?, bin: String?, ultimos4: String?, entrada: Entrada?, autorizacion: String?, operacion: Long?, folio: AttemptId,
-) =
+private fun aprobado(tarjeta: CardDetails, autorizacion: String?, operacion: Long?, folio: AttemptId) =
     AprobadoDelMotor(
-        tarjeta = tarjetaDelAprobado(marca, bin, ultimos4, entrada),
+        tarjeta = tarjeta,
         autorizacion = autorizacion.orEmpty(),
         referencia = folio.valor,
         // D5: el registro en vivo y la recuperación comparan la operación como el `Long` en texto; si no cabe en `Int`, ninguna.
@@ -378,11 +378,24 @@ private fun aprobado(
     )
 
 private fun aprobadoDelEvento(e: EventoDeCobro.Aprobado, folio: AttemptId) =
-    aprobado(e.marca, e.bin, e.ultimos4, e.entrada, e.autorizacion, e.operationNumber, folio)
+    aprobado(tarjetaDelAprobado(e.marca, e.bin, e.ultimos4, e.entrada, e.tipoDeTarjeta, e.paisEmisor), e.autorizacion, e.operationNumber, folio)
+
+/**
+ * Hito 3 (POS → TPV): ¿todavía no se le puede decir a la tablet que esta venta no se cobró? Lo dice la FILA, no la pantalla, que ya dice «No se
+ * cobró» con el reverso mandado y sin confirmar. Sin fila nada salió; una que no se pudo leer cuenta como duda.
+ */
+internal suspend fun quedoEnDuda(
+    libreta: Libreta, folio: AttemptId, alcanceDeLaApp: CoroutineScope, io: CoroutineDispatcher = Dispatchers.IO,
+): Boolean {
+    val lectura = alcanceDeLaApp.async(io) { runCatching { libreta.buscar(folio) } }
+    val fila = (withTimeoutOrNull(LECTURA_MS) { lectura.await() } ?: return true).getOrElse { return true } ?: return false
+    return fila.servidorEvidencia != null ||
+        fila.estado !in setOf(EstadoDelIntento.RECHAZADO, EstadoDelIntento.NO_SALIO, EstadoDelIntento.NO_SE_COBRO)
+}
 
 /** El corte del motor en el alcance de la app, esperado a lo más [CORTE_MS]: `null` = no contestó (o lanzó). */
-private suspend fun cortarConTope(
-    alcanceDeLaApp: CoroutineScope, io: CoroutineDispatcher, cortar: suspend () -> ResultadoDelCorte,
+internal suspend fun cortarConTope(
+    alcanceDeLaApp: CoroutineScope, io: CoroutineContext, cortar: suspend () -> ResultadoDelCorte,
 ): ResultadoDelCorte? {
     val corte = alcanceDeLaApp.async(io) { runCatching { cortar() }.getOrNull() }
     return withTimeoutOrNull(CORTE_MS) { corte.await() }

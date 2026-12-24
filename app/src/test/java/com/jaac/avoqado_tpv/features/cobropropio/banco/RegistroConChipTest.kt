@@ -9,6 +9,7 @@ import com.google.gson.JsonParser
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -44,5 +45,20 @@ class RegistroConChipTest {
             assertEquals(List(envios) { "CHIP" }, modos)
             assertEquals("con el folio original", List(envios) { PostFast(s.venueId, s.id.valor, s.id.valor) }, b.servidor.postsFast.toList())
             assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(s.id)!!.registro)
+        }
+
+    /** Hito 3: el motor registraba todo como crédito nacional. Lo que dijo Blumon y el país de la tarjeta llegan al SERVIDOR desde la fila. */
+    @Test(timeout = 60_000L) fun `un debito llega al SERVIDOR como DEBIT_CARD con el pais de la tarjeta`() =
+        BancoSobreLaBase(carpeta.newFolder(), lector = LectorDeChipDePrueba(), abrirChip = true).use { b ->
+            b.blumon.simulador.tipoDeTarjeta = "DEBITO"
+            val s = ventaConCaja(b, 0)
+            b.esperar(b.cobrar(s))
+            assertEquals(1, registrarAprobados(b))
+
+            val cuerpo = JsonParser.parseString(b.postsFast.single().body.clone().readUtf8()).asJsonObject
+            assertEquals("DEBIT_CARD", cuerpo["method"].asString)
+            val pais = b.fila(s.id)!!.paisEmisor
+            assertNotNull("la lectura de prueba trae país", pais)
+            assertEquals(pais to "EMV_5F28", cuerpo["issuerCountryCode"].asString to cuerpo["issuerCountrySource"].asString)
         }
 }

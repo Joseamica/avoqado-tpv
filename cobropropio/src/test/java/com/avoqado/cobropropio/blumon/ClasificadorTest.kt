@@ -6,6 +6,7 @@ import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.red.Respuesta
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -918,6 +919,22 @@ class ClasificadorTest {
     private val aprobadaDelSandbox = sobreDelSandbox(""""authorization":"1A2B34","renewKey":false,"description":"APROBADA"""")
     private val reversadaDelSandbox = sobreDelSandbox(""""description":"REVERSADA"""")
     private val enSandbox = Esperado(intento, 100, pan, Ambiente.SANDBOX)
+
+    /** Hito 3: débito o crédito va aparte. Lo que venga ahí, o que no venga, nunca cambia si la venta se aprobó. */
+    @Test fun `un tipo de tarjeta raro no cambia el aprobado y no se guarda`() {
+        fun tipo(valor: String) = aprobadaDelSandbox.replace(""""type":"DEBIT"""", valor).also { assertNotEquals(aprobadaDelSandbox, it) }
+        for ((sobre, esperado) in listOf(
+            aprobadaDelSandbox to "DEBIT", tipo(""""type":"CREDITO"""") to "CREDITO", tipo(""""type":"DÉBITO"""") to "DÉBITO",
+            tipo(""""type":null""") to null, tipo(""""type":7""") to null, tipo(""""type":true""") to null, tipo(""""type":""""") to null,
+            tipo(""""type":"DEBITO 4111"""") to null, tipo(""""type":"${pan.take(12)}"""") to null, tipo(""""tipo":"DEBITO"""") to null,
+            tipo(""""type":{"x":"DEBITO"}""") to null, tipo(""""type":"DEBITOINTERNACIONAL"""") to null,
+        )) {
+            assertEquals(sobre, esperado, Clasificador.tipoDeTarjeta(http(200, sobre)))
+            assertEquals(sobre, DesenlaceDeVenta.Aprobada(84678, "1A2B34"), venta(http(200, sobre), enSandbox))
+        }
+        assertNull("sin respuesta no hay tipo", Clasificador.tipoDeTarjeta(Respuesta.SinRespuesta("TIEMPO", false)))
+        assertNull("contradictorio no dice nada", Clasificador.tipoDeTarjeta(http(200, tipo(""""type":"DEBITO","type":"CREDITO""""))))
+    }
 
     @Test fun `venta aprobada con el sobre real del sandbox`() {
         assertEquals(DesenlaceDeVenta.Aprobada(84678, "1A2B34"), venta(http(200, aprobadaDelSandbox), enSandbox))

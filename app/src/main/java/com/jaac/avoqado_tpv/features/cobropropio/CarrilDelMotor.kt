@@ -15,7 +15,6 @@ internal object TextosDelMotor {
     const val SE_ESTA_TERMINANDO = "No se pudo preparar el cobro. Se está terminando el cobro anterior; intenta en un minuto."
     const val NO_SE_PUDO_TERMINAR = "No se pudo terminar el cobro."
     const val SIN_MESES = "Esta terminal todavía no cobra a meses sin intereses. Cobra sin meses o en efectivo."
-    const val SIN_COBROS_DE_LA_TABLET = "Esta terminal todavía no cobra con tarjeta lo que manda la tablet."
     const val SIN_DEVOLUCIONES = "Esta terminal no hace reembolsos con tarjeta."
     /** C14: el motor todavía termina la venta anterior y la siguiente espera a que quede libre. Texto exacto del founder. */
     const val TERMINANDO_EL_ANTERIOR = "Terminando el cobro anterior…"
@@ -74,8 +73,13 @@ internal class VentaDelMotor(
     val cobro: CobroConElMotor,
 )
 
-/** La solicitud de Pago rápido: sin propina ni MSI, el importe en centavos exactos; [tocadoEn] es el del toque; [caja], la pertenencia a la Caja (DP3, Task 16). */
-internal fun solicitudDelMotor(folio: String, venueId: String, total: String, tocadoEn: Long, caja: CajaDelFolio?): SolicitudDeVenta =
-    SolicitudDeVenta(
-        AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(), Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja,
-    )
+/**
+ * La solicitud del motor: el total (con propina) en centavos exactos y sin MSI; [tocadoEn] es el del toque; [caja], la pertenencia a la Caja
+ * (DP3, Task 16); [deLaTablet], si la mandó el POS.
+ */
+internal fun solicitudDelMotor(
+    folio: String, venueId: String, total: String, tocadoEn: Long, caja: CajaDelFolio?, deLaTablet: Boolean = false,
+): SolicitudDeVenta = SolicitudDeVenta(
+    AttemptId(folio), venueId, BigDecimal(total).movePointRight(2).longValueExact(),
+    if (deLaTablet) Origen.VINCULADO_AL_POS else Origen.LOCAL_SIN_SOLICITUD, tocadoEn, caja,
+)

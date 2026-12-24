@@ -46,6 +46,8 @@ import com.jaac.avoqado_tpv.features.payment.data.MultiMerchantSDKManager
 import com.jaac.avoqado_tpv.features.payment.data.SdkTokenRefreshScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.CercaDeSolicitud
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
+import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalAttemptApiService
+import com.jaac.avoqado_tpv.features.payment.data.ledger.TerminalRequestStatusResponse
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.PaymentStateHolder
 import com.jaac.avoqado_tpv.features.payment.domain.AuthWatchdogLevel
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
@@ -260,10 +262,10 @@ class SinSdkConMotorTest {
 
     @Test fun `f cada entrada del SDK da su texto`() {
         assumeElMotorSeOfrece()
-        val textos = mapOf("msi" to TextosDelMotor.SIN_MESES, "pos" to TextosDelMotor.SIN_COBROS_DE_LA_TABLET)
+        val textos = mapOf("msi" to TextosDelMotor.SIN_MESES, "msi de la tablet" to TextosDelMotor.SIN_MESES)
         val entradas: List<Pair<String, ArmadoDelMotor.() -> Unit>> = listOf(
             "msi" to { metodoDePago(); vm.startPayment("100.00", 3) },
-            "pos" to { vm.setSocketPaymentSource("SOCKET", "req-1"); metodoDePago(); vm.startPayment("100.00") },
+            "msi de la tablet" to { vm.setSocketPaymentSource("SOCKET", "req-1"); metodoDePago(); vm.startPayment("100.00", 3) },
         )
         for ((nombre, entrada) in entradas) conArmado {
             entrada()
@@ -275,7 +277,7 @@ class SinSdkConMotorTest {
             assertFalse(nombre, vm.isPaymentInProgress.value)
             sinFila()
             coVerify(exactly = 0) { lector.awaitInitialization(any()) }
-            if (nombre == "pos") {
+            if (nombre == "msi de la tablet") {
                 verify(exactly = 1) { socket.emitTerminalPaymentResult("req-1", "failed", any(), any(), any(), any(), any(), any(), any(), any()) }
             } else {
                 // Fuera del POS, «Cobrar en Efectivo» registra el mismo importe sin tocar el SDK.
@@ -451,7 +453,7 @@ class SinSdkConMotorTest {
                 sinFila()
                 verify { delSdk wasNot Called }
             }
-            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any(), any()) }
+            verify(exactly = 0) { eleccionDelMotor(any(), any(), any(), any(), any(), any()) }
         } finally {
             unmockkStatic("com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotorKt")
         }
@@ -492,7 +494,7 @@ class SinSdkConMotorTest {
     }
 
     @Test fun `l una excepcion antes de cobrar no se pudo preparar`() = conArmado {
-        vm.fabricaDelCobro = { throw IllegalStateException("prueba") }
+        vm.fabricaDelCobro = { _, _ -> throw IllegalStateException("prueba") }
         metodoDePago()
         vm.startPayment("100.00")
 
@@ -1155,6 +1157,14 @@ internal class ArmadoDelMotor(
     val cobro: CobroConElMotor = mockk()
     @Volatile var fabricados = 0
 
+    /** Hito 3: la última pregunta de la pantalla antes de ir al banco (`MotorDeCobro.cobrar`), como se la dio a [cobro]. */
+    @Volatile var antesDeEnviar: (suspend () -> Boolean)? = null
+
+    /** El SERVIDOR deja cobrar cualquier solicitud de la tablet, salvo que la prueba diga otra cosa. */
+    val attemptApi: TerminalAttemptApiService = mockk {
+        coEvery { getRequestStatus(any(), any()) } returns retrofit2.Response.success(TerminalRequestStatusResponse(ejecutable = true))
+    }
+
     private val terminalConfig: TerminalConfigRepository = mockk(relaxed = true) { every { getCachedConfig() } answers { config } }
 
     /** El `Main` del VM: sus `delay` son virtuales y sólo avanzan si una prueba mueve [principal]`.scheduler` (H4). */
@@ -1242,7 +1252,8 @@ internal class ArmadoDelMotor(
             subirVentaGuardadaUseCase = mockk(relaxed = true),
             motorDelProceso = motorDelProceso,
             terminalConfigRepository = terminalConfig,
-        ).also { it.fabricaDelCobro = { fabricados++; cobro } }
+            attemptApi = attemptApi,
+        ).also { it.fabricaDelCobro = { _, antes -> fabricados++; antesDeEnviar = antes; cobro } }
     }
 
     /** «Método de pago» listo (la cuenta única ya quedó elegida), por la entrada que diga la prueba. */

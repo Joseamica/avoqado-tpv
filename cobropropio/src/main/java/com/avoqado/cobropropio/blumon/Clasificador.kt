@@ -11,6 +11,9 @@ import com.avoqado.cobropropio.red.Segmento
 import java.math.BigDecimal
 import java.time.Instant
 
+/** `binInformation.type` (`CREDITO`, `DEBITO`): sólo letras, así nunca puede ser un número de la tarjeta. */
+internal val TIPO_DE_TARJETA = Regex("^\\p{L}{1,12}$")
+
 internal sealed interface DesenlaceDeVenta {
     data class Aprobada(val operationNumber: Long, val autorizacion: String) : DesenlaceDeVenta
     data class Rechazada(val codigo: String, val leyenda: String) : DesenlaceDeVenta
@@ -311,6 +314,14 @@ internal object Clasificador {
      */
     fun pideLlavesNuevas(r: Respuesta): Boolean =
         (r as? Respuesta.Http)?.apariciones()?.takeIf { !it.ambigua }?.en("dataResponse", "renewKey").let { it is Escalar.Booleano && it.v }
+
+    /**
+     * Débito o crédito, como lo dice Blumon en `dataResponse.binInformation.type` (su ruta exacta, en un sobre sin claves repetidas).
+     * Va aparte del desenlace, como [pideLlavesNuevas]: que falte o venga raro sólo deja la venta sin ese dato, nunca en duda.
+     */
+    fun tipoDeTarjeta(r: Respuesta): String? =
+        ((r as? Respuesta.Http)?.apariciones()?.takeIf { !it.ambigua }?.en("dataResponse", "binInformation", "type") as? Escalar.Texto)
+            ?.v?.takeIf(TIPO_DE_TARJETA::matches)
 
     fun venta(r: Respuesta, esperado: Esperado, catalogo: CatalogoDeRechazos): DesenlaceDeVenta {
         val http = when (r) {

@@ -17,6 +17,7 @@ import com.avoqado.cobropropio.libreta.IntentoEntity
 import com.avoqado.cobropropio.libreta.Libreta
 import com.avoqado.cobropropio.libreta.ResultadoParaReportar
 import com.avoqado.cobropropio.motor.MotorDeCobro
+import com.avoqado.cobropropio.motor.ResultadoDelCorte
 import com.avoqado.motorlab.LectorPax
 import com.avoqado.motorlab.Pax
 import com.avoqado.motorlab.RelojesDelLector
@@ -760,6 +761,57 @@ class MotorDelProcesoTest {
 
     private fun insertar(vararg filas: PaymentAttemptEntity) = runBlocking {
         filas.forEach { check(db.paymentAttemptDao().insert(it) > 0) }
+    }
+
+    /** Hito 3 (POS → TPV): lo que contesta «sigo cobrando» a la sonda y al cancel de la tablet. */
+    @Test fun `trabajaEnLaSolicitud solo mientras el motor tiene el folio de esa solicitud`() = runTest {
+        val m = motorDelProceso()
+        val folio = AttemptId.nuevo()
+        every { motorDoble.trabajaEn(folio) } returns true
+        m.solicitudViva = MotorDelProceso.SolicitudViva("req-1", folio) { ResultadoDelCorte.CORTADO }
+        assertFalse("sin motor armado", m.trabajaEnLaSolicitud("req-1"))
+
+        m.motor(AF)
+        assertTrue(m.trabajaEnLaSolicitud("req-1"))
+        assertFalse("otra solicitud", m.trabajaEnLaSolicitud("req-2"))
+        every { motorDoble.trabajaEn(folio) } returns false
+        assertFalse("el motor ya la soltó", m.trabajaEnLaSolicitud("req-1"))
+        m.solicitudViva = null
+        assertFalse("sin solicitud viva", m.trabajaEnLaSolicitud("req-1"))
+    }
+
+    @Test fun `cortarLaSolicitud pide el corte de esa venta y a los 6 s sin respuesta contesta SIN_CONFIRMAR`() = runTest {
+        val m = motorDelProceso()
+        assertNull("nadie la cobra", m.cortarLaSolicitud("req-1"))
+
+        m.solicitudViva = MotorDelProceso.SolicitudViva("req-1", AttemptId.nuevo()) { ResultadoDelCorte.CORTADO }
+        assertNull("otra solicitud", m.cortarLaSolicitud("req-2"))
+        assertEquals(ResultadoDelCorte.CORTADO, m.cortarLaSolicitud("req-1"))
+
+        var termino = false
+        m.solicitudViva = MotorDelProceso.SolicitudViva("req-1", AttemptId.nuevo()) { delay(10_000); termino = true; ResultadoDelCorte.CORTADO }
+        val desde = testScheduler.currentTime
+        assertEquals(ResultadoDelCorte.SIN_CONFIRMAR, m.cortarLaSolicitud("req-1"))
+        assertEquals(6_000L, testScheduler.currentTime - desde)
+        advanceTimeBy(4_001)
+        assertTrue("el corte no se abandona a medias", termino)
+    }
+
+    /** Hito 3: por el mismo `alAnotar` de producción. Una solicitud que la tablet ya canceló no anota la venta. */
+    @Test fun `una solicitud cancelada no anota la venta del motor`() = runTest {
+        val p = motorDelProceso()
+        val dao = db.remotePaymentRequestDao()
+        val venta = ventaDeCaja("NO_SHIFT_SYSTEM", null).copy(contextoJson = """{"venueId":"venue-1","terminalPaymentRequestId":"req-1"}""")
+        runBlocking {
+            dao.insert(com.jaac.avoqado_tpv.core.remotepayment.RemotePaymentRequestEntity(
+                requestId = "req-1", venueId = "venue-1", amountCents = 10_000, tipCents = 0, rating = null, skipReview = true, orderId = null,
+                processedByStaffId = null, senderDeviceName = "POS", sourceTimestamp = "2026-12-23T12:00:00.000Z", status = "PROCESSING",
+                createdAt = 1, updatedAt = 1,
+            ))
+        }
+        assertTrue(p.sesionSigueAbierta(venta))
+        runBlocking { assertEquals(1, dao.aceptarCancelTrasReclamar("req-1", "{}", 5)) }
+        assertFalse(p.sesionSigueAbierta(venta))
     }
 
     // ───────────── Task 16 (DP3, C16): `alAnotar` = la sesión de Caja sigue OPEN ─────────────

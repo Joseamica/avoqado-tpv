@@ -60,7 +60,6 @@ class CarrilDelMotorTest {
         assertThat(TextosDelMotor.NO_SE_PUDO_TERMINAR).isEqualTo("No se pudo terminar el cobro.")
         assertThat(TextosDelMotor.SIN_MESES)
             .isEqualTo("Esta terminal todavía no cobra a meses sin intereses. Cobra sin meses o en efectivo.")
-        assertThat(TextosDelMotor.SIN_COBROS_DE_LA_TABLET).isEqualTo("Esta terminal todavía no cobra con tarjeta lo que manda la tablet.")
         assertThat(TextosDelMotor.SIN_DEVOLUCIONES).isEqualTo("Esta terminal no hace reembolsos con tarjeta.")
     }
 

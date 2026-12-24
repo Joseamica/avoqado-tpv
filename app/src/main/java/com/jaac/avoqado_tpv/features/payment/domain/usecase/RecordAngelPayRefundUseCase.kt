@@ -286,6 +286,8 @@ class RecordAngelPayRefundUseCase @Inject constructor(
                 }
             }
 
+            // AngelPay ya contestó: suelta el lector, que hace esperar a las comandas (hz:a5bfc2b4:D1). Cancelada a media llamada, cuenta hasta el tope.
+            paymentAttemptLedger.sueltaElLector(idempotencyKey)
             return when (val final = desenlace) {
                 is DesenlaceDeDevolucion.Aprobada -> {
                     val ref = final.resultado.reference ?: paymentReference

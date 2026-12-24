@@ -562,11 +562,11 @@ class AngelPayTicketBuilder @Inject constructor() {
     }
 
     private fun formatMoney(value: BigDecimal): String =
-        "$" + String.format(Locale.US, "%.2f", value)
+        "$" + String.format(Locale.US, "%,.2f", value)
 
     /** Overload for [UnifiedTransaction.amount] which uses `Double`. */
     private fun formatMoney(value: Double): String =
-        "$" + String.format(Locale.US, "%.2f", value)
+        "$" + String.format(Locale.US, "%,.2f", value)
 
     /**
      * Build an [PrintTicketItemRequest] with the receipt URL encoded as a

@@ -40,21 +40,30 @@ object TotalesDelCobro {
 
     /** Lo que imprime la PAX antes del divisor y el TOTAL, en el orden de las apps: Subtotal → Descuento → Cargo → leyenda → Propina. */
     fun renglonesPax(p: Papel, leyenda: List<String>, descuentos: List<DescuentoConNombre>? = null): List<String> = buildList {
-        add(renglon("Subtotal:", "$${formato(p.subtotal)} MXN"))
+        add(renglon("Subtotal:", "${ReportPaymentBlock.money(p.subtotal)} MXN"))
         descuentosDelPapel(p, descuentos).forEach { d ->
-            val importe = "-$${formato(d.monto)} MXN"
+            val importe = "-${ReportPaymentBlock.money(d.monto)} MXN"
             // Un nombre que no cabe junto a su importe va arriba, completo, y el importe abajo a la derecha (como el ticket de las apps).
             if (d.nombre.length + 2 + importe.length <= ANCHO) add(renglon("${d.nombre}:", importe))
             else addAll(TextosDelPie.partirComoVino("${d.nombre}:", ANCHO) + importe.padStart(ANCHO))
         }
-        if (p.cargo > BigDecimal.ZERO) add(renglon("Cargo:", "$${formato(p.cargo)} MXN"))
+        if (p.cargo > BigDecimal.ZERO) add(renglon("Cargo:", "${ReportPaymentBlock.money(p.cargo)} MXN"))
         addAll(leyenda)
-        if (p.propina > BigDecimal.ZERO) add(renglon("Propina:", "$${formato(p.propina)} MXN"))
+        if (p.propina > BigDecimal.ZERO) add(renglon("Propina:", "${ReportPaymentBlock.money(p.propina)} MXN"))
     }
+
+    /** El extra de un producto: su nombre cede letras para que el precio quepa. */
+    fun renglonDelExtra(nombre: String, precio: String): String =
+        ReportPaymentBlock.dosColumnas("  + $nombre".take(minOf(22, ANCHO - 1 - precio.length)), precio)
+
+    /** «Tarjeta (3):   $12,500.00», en el papel «RESUMEN DE PAGOS». */
+    fun totalDelResumen(titulo: String, cuantos: Int, total: BigDecimal, unidad: String = ""): String =
+        ReportPaymentBlock.dosColumnas("$titulo ($cuantos$unidad):", ReportPaymentBlock.money(total))
 
     /** «CANT DESCRIPCION IMPORTE» de la PAX. El nombre que no cabe en su columna sigue abajo: dos paquetes parecidos no se confunden. */
     fun renglonesDelProducto(cantidad: String, nombre: String, importe: String): List<String> {
-        val columna = minOf(16, ANCHO - 7 - importe.length) // un importe de siete cifras le quita letras al nombre, nunca se corta
+        // Un importe largo le quita letras al nombre, nunca se corta. Quedan dos espacios: con uno, la Nexgo no separa las columnas.
+        val columna = minOf(16, ANCHO - 8 - importe.length)
         return TextosDelPie.partirComoVino(nombre, columna).mapIndexed { i, parte ->
             if (i == 0) cantidad.padEnd(6, ' ') + parte.padEnd(columna, ' ') + importe.padStart(ANCHO - 6 - columna, ' ') else " ".repeat(6) + parte
         }
@@ -64,6 +73,4 @@ object TotalesDelCobro {
     fun renglonesDeNota(nota: String): List<String> = TextosDelPie.partirComoVino("(${nota.trim()})", ANCHO - 6).map { " ".repeat(6) + it }
 
     private fun renglon(etiqueta: String, importe: String) = etiqueta.padEnd((ANCHO - importe.length).coerceAtLeast(etiqueta.length + 1), ' ') + importe
-
-    private fun formato(v: BigDecimal) = v.setScale(2, RoundingMode.HALF_UP).toPlainString()
 }

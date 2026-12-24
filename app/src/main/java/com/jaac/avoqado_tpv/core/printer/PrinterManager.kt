@@ -369,9 +369,7 @@ class PrinterManager @Inject constructor(
                     // Modifiers (if any) - indented
                     if (item.modifiers.isNotEmpty()) {
                         item.modifiers.forEach { modifier ->
-                            val modDesc = "  + ${modifier.name}".take(22).padEnd(22, ' ')
-                            val modPrice = modifier.formattedPrice.padStart(10, ' ')
-                            printerInstance.printStr("$modDesc$modPrice\n", null)
+                            printerInstance.printStr(TotalesDelCobro.renglonDelExtra(modifier.name, modifier.formattedPrice) + "\n", null)
                         }
                     }
 
@@ -391,9 +389,9 @@ class PrinterManager @Inject constructor(
 
             // 💸 Different display for refunds vs sales
             if (isRefund) {
-                printerInstance.printStr("Reembolso:".padEnd(22, ' ') + "\$${formatDecimal(totalValue)} MXN\n", null)
+                printerInstance.printStr(ReportPaymentBlock.dosColumnas("Reembolso:", "${ReportPaymentBlock.money(totalValue)} MXN") + "\n", null)
                 printerInstance.printStr("================================\n", null)
-                printerInstance.printStr("TOTAL REEMBOLSO:".padEnd(16, ' ') + "\$${formatDecimal(totalValue)} MXN\n", null)
+                printerInstance.printStr(ReportPaymentBlock.dosColumnas("TOTAL REEMBOLSO:", "${ReportPaymentBlock.money(totalValue)} MXN") + "\n", null)
             } else {
                 // IVA por producto, plan 7a (A7-R6): Subtotal BRUTO → Descuento (sólo si > 0) → leyenda del IVA → Propina →
                 // TOTAL = lo cobrado, como el papel de las apps. Antes el subtotal ya era neto y «DESC. C/IMP.» salía siempre: con
@@ -401,7 +399,7 @@ class PrinterManager @Inject constructor(
                 TotalesDelCobro.renglonesPax(requireNotNull(papel), leyenda = LeyendaIva.renglonesDelTicket(esDevolucion = isRefund), descuentos = descuentos)
                     .forEach { printerInstance.printStr("$it\n", null) }
                 printerInstance.printStr("--------------------------------\n", null)
-                printerInstance.printStr(rightAlign("TOTAL: \$${formatDecimal(totalValue)}") + "\n", null)
+                printerInstance.printStr(rightAlign("TOTAL: ${ReportPaymentBlock.money(totalValue)}") + "\n", null)
             }
             printerInstance.printStr("================================\n\n", null)
 
@@ -894,13 +892,6 @@ class PrinterManager @Inject constructor(
             Timber.w(e, "⚠️ [Printer] Could not center bitmap, returning original")
             source
         }
-    }
-
-    /**
-     * Format BigDecimal for receipt display (2 decimal places).
-     */
-    private fun formatDecimal(value: java.math.BigDecimal): String {
-        return value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
     }
 
     /**
@@ -1503,14 +1494,14 @@ class PrinterManager @Inject constructor(
             // ========================================
             // AMOUNTS
             // ========================================
-            printerInstance.printStr(String.format("%-18s %12s\n", "Monto:", "${payment.formatAmount()} MXN"), null)
+            printerInstance.printStr(ReportPaymentBlock.dosColumnas("Monto:", "${payment.formatAmount()} MXN") + "\n", null)
 
             if (payment.tipAmount > java.math.BigDecimal.ZERO) {
-                printerInstance.printStr(String.format("%-18s %12s\n", "Propina:", "${payment.formatTipAmount()} MXN"), null)
+                printerInstance.printStr(ReportPaymentBlock.dosColumnas("Propina:", "${payment.formatTipAmount()} MXN") + "\n", null)
             }
 
             printerInstance.printStr("================================\n", null)
-            printerInstance.printStr(String.format("%-18s %12s\n", "TOTAL:", "${payment.formatTotalAmount()} MXN"), null)
+            printerInstance.printStr(ReportPaymentBlock.dosColumnas("TOTAL:", "${payment.formatTotalAmount()} MXN") + "\n", null)
             printerInstance.printStr("================================\n\n", null)
 
             // ========================================
@@ -1631,8 +1622,8 @@ class PrinterManager @Inject constructor(
                 }
                 val amount = payment.formatTotalAmount()
 
-                // Format: "15 Ene 14:30  Tarjt  $150.50"
-                printerInstance.printStr("$date  $method  $amount\n", null)
+                // Format: "15 Ene 14:30 Tarjt       $150.50"
+                printerInstance.printStr(ReportPaymentBlock.dosColumnas("$date $method", amount) + "\n", null)
             }
 
             printerInstance.printStr("--------------------------------\n\n", null)
@@ -1654,23 +1645,23 @@ class PrinterManager @Inject constructor(
             val otherTotal = otherPayments.sumOf { it.totalAmount }
 
             if (cashPayments.isNotEmpty()) {
-                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Efectivo:", cashTotal.setScale(2, java.math.RoundingMode.HALF_UP), cashPayments.size), null)
+                printerInstance.printStr(TotalesDelCobro.totalDelResumen("Efectivo", cashPayments.size, cashTotal) + "\n", null)
             }
             if (cardPayments.isNotEmpty()) {
-                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Tarjeta:", cardTotal.setScale(2, java.math.RoundingMode.HALF_UP), cardPayments.size), null)
+                printerInstance.printStr(TotalesDelCobro.totalDelResumen("Tarjeta", cardPayments.size, cardTotal) + "\n", null)
             }
             if (voucherPayments.isNotEmpty()) {
-                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Vale:", voucherTotal.setScale(2, java.math.RoundingMode.HALF_UP), voucherPayments.size), null)
+                printerInstance.printStr(TotalesDelCobro.totalDelResumen("Vale", voucherPayments.size, voucherTotal) + "\n", null)
             }
             if (otherPayments.isNotEmpty()) {
-                printerInstance.printStr(String.format("%-12s $%8s  (%d)\n", "Otro:", otherTotal.setScale(2, java.math.RoundingMode.HALF_UP), otherPayments.size), null)
+                printerInstance.printStr(TotalesDelCobro.totalDelResumen("Otro", otherPayments.size, otherTotal) + "\n", null)
             }
 
             printerInstance.printStr("--------------------------------\n", null)
 
             // Grand total
             val grandTotal = payments.sumOf { it.totalAmount }
-            printerInstance.printStr(String.format("%-12s $%8s  (%d pagos)\n\n", "TOTAL:", grandTotal.setScale(2, java.math.RoundingMode.HALF_UP), payments.size), null)
+            printerInstance.printStr(TotalesDelCobro.totalDelResumen("TOTAL", payments.size, grandTotal, " pagos") + "\n\n", null)
 
             // ========================================
             // FOOTER
@@ -1980,12 +1971,12 @@ class PrinterManager @Inject constructor(
 
             // Only show subtotal if there's a tip
             if (tipValue > java.math.BigDecimal.ZERO) {
-                printerInstance.printStr("Subtotal:       \$${subtotal.setScale(2, java.math.RoundingMode.HALF_UP)} MXN\n", null)
-                printerInstance.printStr("Propina:        \$${tipValue.setScale(2, java.math.RoundingMode.HALF_UP)} MXN\n", null)
+                printerInstance.printStr("Subtotal:       ${ReportPaymentBlock.money(subtotal)} MXN\n", null)
+                printerInstance.printStr("Propina:        ${ReportPaymentBlock.money(tipValue)} MXN\n", null)
             }
 
             printerInstance.printStr("================================\n", null)
-            printerInstance.printStr("TOTAL:          \$${amountValue.setScale(2, java.math.RoundingMode.HALF_UP)} MXN\n", null)
+            printerInstance.printStr("TOTAL:          ${ReportPaymentBlock.money(amountValue)} MXN\n", null)
             printerInstance.printStr("================================\n\n", null)
 
             // ========================================
@@ -2099,13 +2090,13 @@ class PrinterManager @Inject constructor(
             printerInstance.printStr("================================\n", null)
             printerInstance.printStr("    MONTO A COBRAR:\n", null)
             printerInstance.printStr("\n", null)
-            printerInstance.printStr("    \$${amountValue.setScale(2, java.math.RoundingMode.HALF_UP)} MXN\n", null)
+            printerInstance.printStr("    ${ReportPaymentBlock.money(amountValue)} MXN\n", null)
             printerInstance.printStr("\n", null)
             printerInstance.printStr("================================\n\n", null)
 
             // Show tip if present
             if (tipValue > java.math.BigDecimal.ZERO) {
-                printerInstance.printStr("Propina incluida: \$${tipValue.setScale(2, java.math.RoundingMode.HALF_UP)} MXN\n\n", null)
+                printerInstance.printStr("Propina incluida: ${ReportPaymentBlock.money(tipValue)} MXN\n\n", null)
             }
 
             // ========================================

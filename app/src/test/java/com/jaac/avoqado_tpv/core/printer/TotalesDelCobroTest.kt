@@ -26,7 +26,7 @@ class TotalesDelCobroTest {
     fun `PAX money at database limits keeps every digit and currency on one line`() {
         val p = TotalesDelCobro.desdeLoCobrado(d("0.01"), d("0"), d("99999999.98"), listOf(d("99999999.99")))
         val rows = TotalesDelCobro.renglonesPax(p, emptyList())
-        assertEquals(listOf("Subtotal: $99999999.99 MXN", "Descuento: -$99999999.98 MXN"), rows.map { it.replace(Regex(" +"), " ") })
+        assertEquals(listOf("Subtotal: $99,999,999.99 MXN", "Descuento: -$99,999,999.98 MXN"), rows.map { it.replace(Regex(" +"), " ") })
         assertTrue("Money would wrap on PAX: $rows", rows.all { it.length <= 32 && it.endsWith(" MXN") })
     }
 
@@ -207,6 +207,8 @@ class TotalesDelCobroTest {
             listOf("1     Maquinaria     \$1000000.00", "      pesada"),
             TotalesDelCobro.renglonesDelProducto("1", "Maquinaria pesada", "\$1000000.00"),
         )
+        // hz:d5513640:D4: con la coma quedaba un solo espacio y la Nexgo juntaba nombre e importe.
+        assertEquals(listOf("1     Corte de         \$1,250.00", "      cabello"), TotalesDelCobro.renglonesDelProducto("1", "Corte de cabello", "\$1,250.00"))
         // Codex r5: un renglón vacío tumba el ticket entero en la Nexgo, y un emoji no se parte a la mitad.
         assertEquals(listOf("Sin cebolla", "Bien cocido"), TextosDelPie.partirComoVino("Sin cebolla\n\n  \nBien cocido\n", 28))
         assertEquals(listOf(" "), TextosDelPie.partirComoVino(" \n", 28))

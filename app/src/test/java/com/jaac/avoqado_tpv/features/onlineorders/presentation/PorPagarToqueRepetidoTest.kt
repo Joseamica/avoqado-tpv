@@ -1,6 +1,8 @@
 package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
 import android.app.Application
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
@@ -145,8 +147,12 @@ class PorPagarToqueRepetidoTest {
         return vm
     }
 
-    /** El centro del primer botón que sólo dice [texto], con la pantalla quieta: antes deja pasar un segundo. */
-    private fun donde(texto: String) = laPantallaAhora().queSeTocan().first { listOf(it).textos() == listOf(texto) }.boundsInRoot.center
+    /** El centro del primer botón que sólo dice [texto], con la pantalla quieta: antes deja pasar un segundo y la acomoda (aquí nadie la dibuja). */
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun donde(texto: String): Offset {
+        laPantallaAhora().first().root!!.measureAndLayoutForTest()
+        return laPantallaAhora().queSeTocan().first { listOf(it).textos() == listOf(texto) }.boundsInRoot.center
+    }
 
     /** Dos en la misma sección y dos toques en el mismo punto: sólo cuenta el primero. Uno más, a propósito, sí marca el que subió, y una sola vez. */
     private fun repetir(boton: String, manda: String, e: EstadoDeFolios, busqueda: String = "") {
@@ -194,16 +200,13 @@ class PorPagarToqueRepetidoTest {
         coVerify(exactly = 1) { folios.listo("v1", "b", "tok2") }
     }
 
-    /** Uno cada 360 ms: la ráfaga dura más que el medio segundo, y cada toque ignorado lo reinicia. */
+    /** Uno cada 200 a 450 ms (la animación del toque corre el reloj): la ráfaga dura más que el medio segundo, y cada toque ignorado lo reinicia. */
     @Test
     fun `cinco toques seguidos marcan uno solo`() {
         for ((boton, manda) in listOf("Entregado" to "entregado", "Listo" to "listo")) {
             abrir(sinNadie.copy(porEntregar = ('a'..'f').map { pagado("$it") }))
             val dedo = donde(boton)
-            repeat(5) {
-                tocarConElDedo(dedo)
-                esperarMs(270)
-            }
+            repeat(5) { tocarConElDedo(dedo) }
             assertWithMessage(boton).that(mandados).containsExactly("$manda a")
         }
     }

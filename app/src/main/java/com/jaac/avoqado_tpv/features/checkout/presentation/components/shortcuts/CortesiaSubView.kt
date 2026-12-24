@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation.components.shortcuts
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -235,6 +236,8 @@ private fun ReasonDialog(
 
 @Composable
 internal fun SubViewHeader(title: String, onBack: () -> Unit) {
+    // hz:2218efb2:D2: «atrás» del aparato es el mismo «Regresar» en las acciones de Atajos; sin esto salía de Cobrar y se perdía la venta.
+    BackHandler(onBack = onBack)
     Column {
         Row(
             modifier = Modifier

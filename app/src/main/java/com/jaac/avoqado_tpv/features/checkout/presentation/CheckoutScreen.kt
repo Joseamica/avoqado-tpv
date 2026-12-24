@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.checkout.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +74,7 @@ import com.jaac.avoqado_tpv.features.checkout.presentation.components.NoteDialog
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.NumericKeypadView
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductDetailSheet
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductGridView
+import com.jaac.avoqado_tpv.features.checkout.presentation.components.ProductosEnElCarritoDialog
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.SearchBarView
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.SearchOverlayView
 import com.jaac.avoqado_tpv.features.checkout.presentation.components.ShortcutsGridView
@@ -212,6 +214,26 @@ fun CheckoutScreen(
     val manualDiscountPlanLocked = !planInfo.allowsFeature(PlanFeatureCatalog.PROMOTIONS)
     val referralPlanLocked = !planInfo.allowsFeature(PlanFeatureCatalog.REFERRAL_PROGRAM)
 
+    // hz:2218efb2:D2: salir (flecha o «atrás» del aparato) con productos pregunta antes, como Mesas. Con «Preparando…» no: esa venta ya
+    // quedó guardada en el aparato y no se puede descartar. Va ANTES del contenido: lo que se abra encima atiende «atrás» primero.
+    var preguntaAlSalir by remember { mutableStateOf(false) }
+    val intentarSalir: () -> Unit = {
+        if (viewModel.cartState.value.isEmpty || viewModel.ventaEnPreparacion.value) onNavigateBack() else preguntaAlSalir = true
+    }
+    BackHandler(onBack = intentarSalir)
+    if (preguntaAlSalir) {
+        ProductosEnElCarritoDialog(
+            cantidad = cartState.itemCount,
+            onVolver = { preguntaAlSalir = false },
+            onDescartar = {
+                preguntaAlSalir = false
+                // También borra la copia del aparato: una venta descartada no vuelve como «Recuperamos la venta…».
+                viewModel.clearCart()
+                onNavigateBack()
+            },
+        )
+    }
+
     Scaffold(
         // Header ("Cobrar" title bar) intentionally removed on this screen to reclaim
         // vertical height on the PAX A910S (640dp tall). Back navigation moves inline,
@@ -229,7 +251,7 @@ fun CheckoutScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onNavigateBack) {
+                IconButton(onClick = intentarSalir) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Volver",
@@ -568,6 +590,11 @@ fun CheckoutScreen(
 
     // Search overlay (full-screen)
     if (showSearch) {
+        val cerrarBusqueda = {
+            viewModel.updateSearchQuery("")
+            showSearch = false
+        }
+        BackHandler(onBack = cerrarBusqueda)
         SearchOverlayView(
             viewModel = viewModel,
             onFamiliaTap = {
@@ -584,10 +611,7 @@ fun CheckoutScreen(
                     else -> viewModel.addProduct(product)
                 }
             },
-            onDismiss = {
-                viewModel.updateSearchQuery("")
-                showSearch = false
-            },
+            onDismiss = cerrarBusqueda,
         )
     }
 
@@ -686,6 +710,7 @@ fun CheckoutScreen(
 
     // Barcode scanner (full-screen camera)
     if (showBarcodeScanner) {
+        BackHandler { showBarcodeScanner = false }
         BarcodeScannerScreen(
             onBarcodeScanned = { barcode, _format ->
                 showBarcodeScanner = false

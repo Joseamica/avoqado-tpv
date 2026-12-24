@@ -7,6 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.avoqado.cobropropio.dominio.AttemptId
+import com.avoqado.cobropropio.dominio.CajaDelFolio
 import com.avoqado.cobropropio.dominio.CierreDelLector
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.LectorDeTarjeta
@@ -14,6 +15,7 @@ import com.avoqado.cobropropio.dominio.Operacion
 import com.avoqado.cobropropio.dominio.Origen
 import com.avoqado.cobropropio.dominio.Red
 import com.avoqado.cobropropio.dominio.ResultadoDeLectura
+import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.fixtures.LecturasDePrueba
@@ -35,6 +37,7 @@ import com.avoqado.cobropropio.red.EnvioObservado
 import com.avoqado.cobropropio.simulador.BlumonSimuladoDispatcher.Companion.VENTA
 import com.avoqado.cobropropio.simulador.ServidorSimuladoDispatcher
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
+import com.jaac.avoqado_tpv.features.cobropropio.guardarLaDevolucion
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -154,9 +157,12 @@ class BancoSobreLaBase private constructor(
     /** Task 16 (DP3): el gancho de `anotar` de la libreta (en producción, la caja de la venta sigue `OPEN`). */
     @Volatile var alAnotar: (IntentoEntity) -> Boolean = { true }
 
+    /** Hito 3 (D-8): el gancho de una cancelación hecha, el MISMO de producción. */
+    @Volatile var alCancelar: (IntentoEntity) -> Unit = { guardarLaDevolucion(db, it) }
+
     val libreta: Libreta = Libreta.sobreParaPruebas(
         db, dao, reloj::ahora, reloj::pared, procesoId, ::alPasar,
-        antesDelCommit = { antesDelCommit(it) }, alAnotar = { alAnotar(it) },
+        antesDelCommit = { antesDelCommit(it) }, alAnotar = { alAnotar(it) }, alCancelar = { alCancelar(it) },
     )
 
     val motor: MotorDeCobro = crearMotorDeCobroParaPruebas(
@@ -204,6 +210,11 @@ class BancoSobreLaBase private constructor(
         SolicitudDeVenta(AttemptId.nuevo(), VENUE, 10_000L + centavos, Origen.VINCULADO_AL_POS, tocadoEn = reloj.ahora())
 
     fun cobrar(s: SolicitudDeVenta): Deferred<List<EventoDeCobro>> = alcance.async { motor.cobrar(s, Toque(s.id, s.tocadoEn)).toList() }
+
+    /** Hito 3: la devolución de [venta], por el mismo motor. */
+    fun cancelar(venta: AttemptId, caja: CajaDelFolio?): Pair<AttemptId, Deferred<List<EventoDeCobro>>> = AttemptId.nuevo().let { folio ->
+        folio to alcance.async { motor.cancelar(SolicitudDeCancelacion(folio, VENUE, venta, caja)).toList() }
+    }
 
     fun recuperar(): List<AttemptId> = esperar(alcance.async { motor.recuperar() })
 
@@ -340,12 +351,16 @@ class BancoSobreLaBase private constructor(
         }
     }
 
-    /** Una Visa de plástico de prueba; cada toque trae otro criptograma, también tras reabrir (si no, «lectura repetida»). */
+    /** Una Visa de plástico de prueba (al devolver, como la leyó la PAX al devolver); cada toque trae otro criptograma, también tras reabrir (si no, «lectura repetida»). */
     private class LectorDePrueba : LectorDeTarjeta {
         private val toques = AtomicInteger()
 
         override suspend fun leer(operacion: Operacion, importeCentavos: Long, espera: Long): ResultadoDeLectura =
-            ResultadoDeLectura.Leida(LecturasDePrueba.visaPlasticoVenta(importeCentavos).toque(toques.incrementAndGet()), CierreDelLector.ACREDITADO)
+            ResultadoDeLectura.Leida(
+                (if (operacion == Operacion.VENTA) LecturasDePrueba.visaPlasticoVenta(importeCentavos) else LecturasDePrueba.visaPlasticoCancelacion(importeCentavos))
+                    .toque(toques.incrementAndGet()),
+                CierreDelLector.ACREDITADO,
+            )
 
         override fun soltar(folio: AttemptId) = CierreDelLector.NO_SE_ABRIO
     }

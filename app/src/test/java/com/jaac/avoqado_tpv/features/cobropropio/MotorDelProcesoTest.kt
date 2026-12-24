@@ -140,7 +140,7 @@ class MotorDelProcesoTest {
     /** `Libreta.sobre` real, envuelta en un espía: la vuelta usa la del proceso, así se cuentan sus llamadas. */
     private fun espiarLaLibreta() {
         mockkObject(Libreta.Companion)
-        every { Libreta.sobre(any(), any(), any(), any()) } answers { spyk(callOriginal()) }
+        every { Libreta.sobre(any(), any(), any(), any(), any()) } answers { spyk(callOriginal()) }
     }
 
     // ---------------------------------------------------------------- v1 (a y d reescritas por K12), g de la v1
@@ -296,13 +296,13 @@ class MotorDelProcesoTest {
     @Test fun `j la libreta del motor es la de la base de la app`() = runTest {
         mockkObject(Libreta.Companion)
         var creada: Libreta? = null
-        every { Libreta.sobre(any(), any(), any(), any()) } answers { callOriginal().also { creada = it } }
+        every { Libreta.sobre(any(), any(), any(), any(), any()) } answers { callOriginal().also { creada = it } }
         val m = motorDelProceso()
 
         assertSame(motorDoble, m.motor(AF))
         val delProceso = m.libreta()
 
-        verify(exactly = 1) { Libreta.sobre(db, any(), any(), any()) }
+        verify(exactly = 1) { Libreta.sobre(db, any(), any(), any(), any()) }
         assertSame(creada, libretaRecibida)
         assertSame(creada, delProceso)
     }

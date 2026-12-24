@@ -290,7 +290,7 @@ class SinSdkConMotorTest {
             }
             verify { delSdk wasNot Called }
         }
-        // La devolución con tarjeta no existe con el lector del motor: sin SDK y sin folio de devolución.
+        // Con el lector del motor tampoco devuelve el SDK: una venta que no es del motor se dice y no se intenta.
         conArmado {
             vm.startRefund(
                 PaymentContext.RefundPayment(
@@ -300,11 +300,10 @@ class SinSdkConMotorTest {
                     blumonSerialNumber = ArmadoDelMotor.SERIE, originalOperationNumber = 75_656,
                 ),
             )
-            val error = vm.state.value as PaymentState.Error
-            assertEquals(TextosDelMotor.SIN_DEVOLUCIONES, error.message)
+            val error = esperarError()
+            assertEquals(TextosDeLaDevolucion.NO_DESDE_AQUI, error.message)
             assertFalse(error.canRetry)
-            assertNull(folioDeDevolucion())
-            verify { refundQueue wasNot Called }
+            coVerify(exactly = 0) { refundQueue.enqueueClaimed(any(), any()) }
             verify { delSdk wasNot Called }
         }
     }
@@ -1056,6 +1055,8 @@ internal class ArmadoDelMotor(
     despachoDelAlcance: CoroutineDispatcher = Dispatchers.IO,
     /** Task 16: la Caja del VM (la de verdad sobre una base, en `SinFilaDeLaAppTest`). */
     val turnos: ShiftRepository = legacyShiftBoundaryFixture(),
+    /** Hito 3: la cola de devoluciones (la de verdad sobre una base, en `DevolverConElMotorTest`). */
+    val refundQueue: RefundQueueRepository = mockk(relaxed = true),
 ) {
     /** Task 16: `isAuthenticated()` del VM; `false` = la sesión se cerró antes de registrar. */
     @Volatile var autenticado = true
@@ -1127,7 +1128,6 @@ internal class ArmadoDelMotor(
         coEvery { ensureEffectivelyActive(any(), any()) } returns Result.success(Unit)
     }
     val socket: SocketManager = mockk(relaxed = true) { every { events } returns MutableSharedFlow() }
-    val refundQueue: RefundQueueRepository = mockk(relaxed = true)
 
     /** Hito 3: la cuenta que se cobra, como la da el SERVIDOR, y su copia en la terminal. */
     val cuentasDelServidor: OrderRepository = mockk(relaxed = true)
@@ -1148,6 +1148,9 @@ internal class ArmadoDelMotor(
         every { alcance } returns this@ArmadoDelMotor.alcance
         every { libreta() } returns this@ArmadoDelMotor.libreta
         coEvery { motor(any()) } returns this@ArmadoDelMotor.motor
+        // Hito 3: la libreta de este armado no tiene ventas del motor.
+        coEvery { ventaParaDevolver(any()) } returns VentaParaDevolver.No(TextosDeLaDevolucion.NO_DESDE_AQUI)
+        coEvery { devolucionQueEstorba(any()) } returns null
     }
 
     /** Las banderas del cobro en curso de la terminal (la de verdad): las pruebas leen `isCharging()`. */

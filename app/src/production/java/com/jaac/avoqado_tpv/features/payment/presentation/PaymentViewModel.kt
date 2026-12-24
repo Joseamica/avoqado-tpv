@@ -23,14 +23,18 @@ import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.features.cobropropio.AprobadoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.CausaDelNoSeCobro
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
+import com.jaac.avoqado_tpv.features.cobropropio.DevolucionConElMotor
 import com.jaac.avoqado_tpv.features.cobropropio.EleccionDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.FinalDeLaDevolucion
 import com.jaac.avoqado_tpv.features.cobropropio.FinalDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.MotorDelProceso
 import com.jaac.avoqado_tpv.features.cobropropio.PasoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.cobropropio.RelojDelCobro
+import com.jaac.avoqado_tpv.features.cobropropio.TextosDeLaDevolucion
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.cajaConSuContexto
 import com.jaac.avoqado_tpv.features.cobropropio.textoDeLaEspera
 import com.jaac.avoqado_tpv.features.cobropropio.VentaDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.eleccionDelMotor
@@ -132,6 +136,9 @@ import com.jaac.avoqado_tpv.features.payment.domain.PhotoUploadStatus
 import com.jaac.avoqado_tpv.core.data.firebase.VerificationUploadManager
 import com.jaac.avoqado_tpv.core.observability.ObservabilityManager
 import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedPayment
+import com.jaac.avoqado_tpv.features.payment.domain.model.QueuedRefund
+import com.jaac.avoqado_tpv.features.payment.domain.model.RefundReceipt
+import com.jaac.avoqado_tpv.features.payment.domain.model.toCardDetails
 import com.jaac.avoqado_tpv.features.payment.domain.model.MerchantAccount
 import com.jaac.avoqado_tpv.features.payment.data.repository.TpvSettingsRepository
 // 📊 Task 6 — local telemetry of authorization attempts (fire-and-forget, rides the heartbeat)
@@ -381,6 +388,8 @@ class PaymentViewModel @Inject constructor(
     /** Ronda 1 (D): el corte que pidió la CAJERA con «Cancelar» o la flecha, y a dónde va la pantalla si sale limpio. */
     @Volatile private var corteDeLaCajera: CorteDeLaCajera? = null
     private class CorteDeLaCajera(val folio: String, val resultado: Deferred<ResultadoDelCorte?>, val salida: () -> Unit)
+    /** Hito 3 (D-8): la devolución del motor de este VM, desde el toque hasta su final. La suelta su propio final, nunca `resetPayment`. */
+    @Volatile private var devolucionDelMotor: DevolucionConElMotor? = null
     /** Ronda 1 (C): la pantalla ya murió (`onCleared`); desde ahí ni los pasos ni los finales del motor tocan `paymentStateHolder`. */
     @Volatile private var despedido = false
     private val candadoDeLaDespedida = Any()
@@ -5063,14 +5072,7 @@ class PaymentViewModel @Inject constructor(
             buildOrderPaymentContext(resolveAttributionStaffId(), merchant?.merchantAccountId, merchant?.serialNumber.orEmpty())
         else buildFastPaymentContext(resolveAttributionStaffId(), merchant?.merchantAccountId, merchant?.serialNumber.orEmpty())
         shiftRepository.guardarNuevaObligacionDeCaja(currentVenueId) { caja ->
-            val json = com.google.gson.Gson().toJsonTree(context).asJsonObject.apply {
-                addProperty("processorAffiliation", merchant?.posId)
-                addProperty("shiftMembership", caja.kind)
-                addProperty("localShiftSessionId", caja.localSessionId)
-                addProperty("cashDrawerSessionId", caja.cashDrawerSessionId)
-                addProperty("shiftId", caja.serverShiftId)
-            }
-            CajaDelFolio(caja.kind, caja.localSessionId, caja.cashDrawerSessionId, caja.serverShiftId, json.toString())
+            cajaConSuContexto(context, caja, merchant?.posId)
         }
     }
 
@@ -7623,6 +7625,7 @@ class PaymentViewModel @Inject constructor(
      * Cancel payment (remove card)
      */
     fun cancelPayment() {
+        if (cortarLaDevolucionDelMotor()) return
         if (cortarLaVentaDelMotor(::cancelarElPagoComoHoy)) return  // K13: la venta del motor viva sólo se corta; su final lo pinta el flujo
         cancelarElPagoComoHoy()
     }
@@ -8301,7 +8304,7 @@ class PaymentViewModel @Inject constructor(
             is PaymentState.DetectingCard -> {
                 if (sessionSnapshot.mode == PaymentMode.REFUND) {
                     Timber.w("⚠️  [Payment Flow] Back from DetectingCard (refund) → Return to previous screen")
-                    false
+                    cortarLaDevolucionDelMotor() // `true` = la del motor sólo se corta y su final saca la pantalla
                 } else if (cortarLaVentaDelMotor { returnToSelectingMerchantFromCardDetection(elMotorNoCobro = true) }) {
                     true  // K13: la venta del motor viva sólo se corta; su final lo pinta el flujo
                 } else {
@@ -10438,17 +10441,19 @@ class PaymentViewModel @Inject constructor(
      * @param context RefundPayment context with original payment info
      */
     fun startRefund(context: PaymentContext.RefundPayment) {
-        // 🧾 SDK propio (punto 6): con el lector del motor no hay devoluciones con tarjeta (sin SDK y sin folio de devolución).
-        if (initializationManager.lectorDelMotor()) {
-            _state.value = PaymentState.Error(TextosDelMotor.SIN_DEVOLUCIONES, canRetry = false)
-            return
-        }
+        // 🧾 SDK propio (hito 3): con el lector del motor también devuelve él, y su folio es la llave del registro.
+        val conElMotor = if (initializationManager.lectorDelMotor()) {
+            if (devolucionDelMotor != null) return // la de este VM sigue viva: no empieza otra
+            DevolucionConElMotor(checkNotNull(motorDelProceso), refundQueueRepository, shiftRepository) { motor -> fabricaDelCobro(motor) { true } }
+        } else null
         _flowOrigin.value = PaymentFlowOrigin.REFUND
-        paymentPhaseTracker.beginAttempt(
-            attemptId = sessionSnapshot.refundAttemptId ?: sessionSnapshot.paymentAttemptId,
-            flowOrigin = _flowOrigin.value.name,
-        )
-        startPhaseObserver()
+        if (conElMotor == null) {
+            paymentPhaseTracker.beginAttempt(
+                attemptId = sessionSnapshot.refundAttemptId ?: sessionSnapshot.paymentAttemptId,
+                flowOrigin = _flowOrigin.value.name,
+            )
+            startPhaseObserver()
+        }
 
         // 🏢 CRITICAL FIX (2025-12-15): Use PAYMENT'S venueId, not auth context!
         // The refund API endpoint is /tpv/venues/{venueId}/refunds
@@ -10474,8 +10479,13 @@ class PaymentViewModel @Inject constructor(
             tipOverride = context.tip.toPlainString(),
             ratingOverride = null,
             refundContextOverride = refundContext,
-            refundAttemptIdClear = true
+            refundAttemptIdOverride = conElMotor?.folio?.valor,
+            refundAttemptIdClear = conElMotor == null
         )
+        if (conElMotor != null) {
+            devolverConElMotor(refundContext, conElMotor)
+            return
+        }
         val refundAttemptId = ensureRefundAttemptId()
 
         // 💸 Copia FUERA del snapshot (auditoría de Codex F2): si `resetPayment()` limpia la sesión
@@ -10507,6 +10517,13 @@ class PaymentViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
+                // Hito 3 (D-8): si el motor ya devolvió esa venta, o no sabe si la devolvió, el SDK no la devuelve otra vez.
+                motorDelProceso?.devolucionQueEstorba(refundContext)?.let { motivo ->
+                    _isPaymentInProgress.value = false
+                    refundContextEnVuelo = null
+                    _state.value = PaymentState.Error(message = motivo, canRetry = false)
+                    return@launch
+                }
                 // ═══════════════════════════════════════════════════════════════════════════
                 // STEP 0: Ensure merchants are loaded (CRITICAL for multi-merchant lookup)
                 // ═══════════════════════════════════════════════════════════════════════════
@@ -11208,6 +11225,119 @@ class PaymentViewModel @Inject constructor(
         handleRefundSuccess(saleData, entryMode)
     }
 
+    /** El desenlace del registro de una devolución que el banco ya hizo (con el SDK o con el motor): cierra su fila y pone el recibo, o dice que falta. */
+    private suspend fun asentarElReembolso(
+        fila: QueuedRefund,
+        claimToken: String,
+        enLaCola: Boolean,
+        result: Result<RefundReceipt>,
+        cardDetails: CardDetails,
+        propina: java.math.BigDecimal = java.math.BigDecimal.ZERO,
+        forzarPermanente: Boolean = false,
+    ) {
+        val refundKey = fila.idempotencyKey
+        result.onSuccess { receipt ->
+            Timber.i("✅ [Refund Recording] Refund recorded successfully | refundId=${receipt.refundId}")
+            Timber.i("📄 [Refund Recording] Receipt URL: ${receipt.receiptUrl}")
+            // 📒 [Libreta] REGISTRADO — el servidor lo tiene.
+            authorizationUnresolved = false
+            paymentAttemptLedger.markRecorded(refundKey)
+            // 3️⃣ La fila write-ahead se cierra con el MISMO token (compare-and-swap).
+            if (enLaCola) {
+                val affected = refundQueueRepository.markSuccess(refundKey, claimToken)
+                if (affected == 0) Timber.w("💸 [Refund Recording] markSuccess no afectó filas (otro dueño del claim) | key=$refundKey")
+            }
+
+            // Update Success state with refund receipt — na16c21f (Codex r1 #3): también si se ve «No se pudo
+            // imprimir» (al éxito que guarda), y sólo si ESTA devolución sigue en pantalla.
+            if (exitoVisible(_state.value) != null) {
+                // Convert RefundReceipt to PaymentReceipt for display
+                val paymentReceipt = PaymentReceipt(
+                    paymentId = receipt.refundId,
+                    receiptUrl = receipt.receiptUrl ?: "", // Fallback to empty if no receipt URL
+                    accessKey = "", // Refunds may not have separate access key
+                    amount = fila.amount.add(propina),
+                    tipAmount = propina,
+                    autofacturaAvailable = receipt.autofacturaAvailable
+                )
+
+                alExitoVisible(refundKey) { currentState ->
+                    currentState.copy(
+                        receipt = paymentReceipt,
+                        cardDetails = cardDetails,
+                        referenceNumber = fila.referenceNumber,
+                        isRefund = true
+                    )
+                }
+                Timber.d("🎫 [Refund Receipt] Updated Success state with refund receipt")
+            }
+        }.onFailure { error ->
+            Timber.e(error, "❌ [Refund Recording] Failed to record refund: ${error.message}")
+            // 📒 [Libreta] REGISTRO_FALLIDO, y de ahí a ENTREGADA_A_COLA si el encolado entra.
+            paymentAttemptLedger.markRecordFailed(refundKey, error.message)
+            settleRefundRecordingFailure(fila, claimToken, enLaCola, error, fila.referenceNumber, forzarPermanente)
+        }
+    }
+
+    /**
+     * Hito 3 (D-8): la devolución con el motor. Corre en el alcance de la app: salir de la pantalla la corta si todavía no sale al banco y, si ya salió, la
+     * deja terminar. El renglón por registrar lo escribe la libreta junto con el «sí» del banco ([guardarLaDevolucion]).
+     */
+    private fun devolverConElMotor(pedido: PaymentContext.RefundPayment, devolucion: DevolucionConElMotor) {
+        devolucionDelMotor = devolucion
+        _state.value = PaymentState.Processing(TextosDeLaDevolucion.PREPARANDO, cancelable = true)
+        checkNotNull(motorDelProceso).alcance.launch {
+            val final = devolucion.devolver(pedido, terminalConfigRepository?.getCachedConfig()) { paso ->
+                if (paso == PasoDelMotor.Autorizando) synchronized(candadoDeLaDespedida) { if (!despedido) paymentStateHolder.setCharging(true) }
+                if (!despedido) _state.value = when (paso) {
+                    PasoDelMotor.PideTarjeta -> PaymentState.DetectingCard(getAmountForFlow())
+                    PasoDelMotor.Autorizando -> PaymentState.Processing(TextosDeLaDevolucion.AUTORIZANDO)
+                }
+            }
+            devolucionDelMotor = null // antes de pintar el final: «Reintentar» empieza otra
+            when {
+                final == FinalDeLaDevolucion.Hecha -> registrarElReembolsoDelMotor(devolucion.folio.valor)
+                despedido -> Unit
+                final is FinalDeLaDevolucion.No -> _state.value = PaymentState.Error(final.texto, canRetry = final.reintentar)
+                else -> _state.value = PaymentState.Cancelled
+            }
+        }
+    }
+
+    /** El banco ya devolvió y el renglón [folio] ya está en la cola. Con la pantalla viva se manda de una vez, para dar el recibo; si no, lo sube la cola. */
+    private suspend fun registrarElReembolsoDelMotor(folio: String) {
+        if (despedido) {
+            PaymentSyncScheduler.runNow(appContext)
+            return
+        }
+        recordingInFlight = true // antes de publicar el éxito: ver `handlePaymentSuccess`
+        try {
+            val fila = runCatching { refundQueueRepository.reclamar(folio) }.getOrNull() // `null` = la cola ya lo tomó
+            // El comprobante lleva la operación del banco, no nuestro folio.
+            _state.value = PaymentState.Success(authCode = fila?.authorizationNumber ?: folio, amount = getAmountForFlow(), isRefund = true)
+            val asentado = fila != null && runCatching {
+                asentarElReembolso(fila, checkNotNull(fila.claimToken), enLaCola = true, refundQueueRepository.registrar(fila), fila.toCardDetails())
+            }.onFailure { Timber.e(it, "💸 [Motor] el registro del reembolso se interrumpió: sigue en la cola | folio=…%s", folio.takeLast(4)) }.isSuccess
+            if (!asentado) { // el renglón sigue ahí con su llave: lo sube la cola
+                alExitoVisible(folio) { if (it.receipt == null) buildRefundPendingSyncState(it, folio) else null }
+                PaymentSyncScheduler.runNow(appContext)
+            }
+        } finally {
+            if (sessionSnapshot.refundAttemptId == folio) {
+                updateSessionSnapshot(reason = "refund-reset", refundContextClear = true, refundAttemptIdClear = true)
+            }
+            recordingInFlight = false
+            paymentStateHolder.soltarBanderasDe(pantallaDeCobro, soltarVentanaDelDinero = true)
+        }
+    }
+
+    /** «Cancelar», la flecha o salir de la pantalla con una devolución del motor viva: sólo se corta, y su final lo pinta ella. `false` = no hay ninguna. */
+    private fun cortarLaDevolucionDelMotor(): Boolean {
+        val devolucion = devolucionDelMotor ?: return false
+        checkNotNull(motorDelProceso).alcance.launch { runCatching { devolucion.cortar() } }
+        return true
+    }
+
     /** El contexto del reembolso en vuelo, fuera del snapshot de sesión (auditoría F2). */
     @Volatile
     private var refundContextEnVuelo: PaymentContext.RefundPayment? = null
@@ -11391,47 +11521,7 @@ class PaymentViewModel @Inject constructor(
                         }
                     }
 
-                    result.onSuccess { receipt ->
-                        Timber.i("✅ [Refund Recording] Refund recorded successfully | refundId=${receipt.refundId}")
-                        Timber.i("📄 [Refund Recording] Receipt URL: ${receipt.receiptUrl}")
-                        // 📒 [Libreta] REGISTRADO — el servidor lo tiene.
-                        authorizationUnresolved = false
-                        paymentAttemptLedger.markRecorded(refundKey)
-                        // 3️⃣ La fila write-ahead se cierra con el MISMO token (compare-and-swap).
-                        if (writeAhead.isSuccess) {
-                            val affected = refundQueueRepository.markSuccess(refundKey, claimToken)
-                            if (affected == 0) Timber.w("💸 [Refund Recording] markSuccess no afectó filas (otro dueño del claim) | key=$refundKey")
-                        }
-
-                        // Update Success state with refund receipt — na16c21f (Codex r1 #3): también si se ve «No se pudo
-                        // imprimir» (al éxito que guarda), y sólo si ESTA devolución sigue en pantalla.
-                        if (exitoVisible(_state.value) != null) {
-                            // Convert RefundReceipt to PaymentReceipt for display
-                            val paymentReceipt = PaymentReceipt(
-                                paymentId = receipt.refundId,
-                                receiptUrl = receipt.receiptUrl ?: "", // Fallback to empty if no receipt URL
-                                accessKey = "", // Refunds may not have separate access key
-                                amount = refundContext.amount.add(refundContext.tip),
-                                tipAmount = refundContext.tip,
-                                autofacturaAvailable = receipt.autofacturaAvailable
-                            )
-
-                            alExitoVisible(refundKey) { currentState ->
-                                currentState.copy(
-                                    receipt = paymentReceipt,
-                                    cardDetails = cardDetails,
-                                    referenceNumber = referenceNumber,
-                                    isRefund = true
-                                )
-                            }
-                            Timber.d("🎫 [Refund Receipt] Updated Success state with refund receipt")
-                        }
-                    }.onFailure { error ->
-                        Timber.e(error, "❌ [Refund Recording] Failed to record refund: ${error.message}")
-                        // 📒 [Libreta] REGISTRO_FALLIDO, y de ahí a ENTREGADA_A_COLA si el encolado entra.
-                        paymentAttemptLedger.markRecordFailed(refundKey, error.message)
-                        settleRefundRecordingFailure(queuedRefund, claimToken, writeAhead.isSuccess, error, referenceNumber, forzarPermanente = sinMerchant)
-                    }
+                    asentarElReembolso(queuedRefund, claimToken, writeAhead.isSuccess, result, cardDetails, refundContext.tip, forzarPermanente = sinMerchant)
                 }
 
                 // Clear refund context after refund completes
@@ -11484,6 +11574,7 @@ class PaymentViewModel @Inject constructor(
         synchronized(candadoDeLaDespedida) { despedido = true }
         val corte = ventaDelMotor?.takeIf { it.reloj.folio.valor == sessionSnapshot.paymentAttemptId && flujoDelCobro?.isCompleted == false }
             ?.let { pedirElCorte(it) }?.also { it.start() }
+        cortarLaDevolucionDelMotor()
         // 🛑 Ruling 96: una salida sin resetPayment() no se lleva el desenlace retenido de un cobro del POS.
         enviarDesenlaceRetenidoAlSalir()
         // 🔓 D26: la pantalla dueña se fue: se suelta la propiedad de SU solicitud (la vinculada, que sobrevive a `resetPayment` y a

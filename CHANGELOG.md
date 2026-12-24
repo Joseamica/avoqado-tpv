@@ -51,6 +51,9 @@
   - **El papel que sale solo espera también a un cobro del motor (hz:4583764e:D4)**: la comanda de un pedido en línea ya esperaba a que el SDK soltara el lector; ahora también al motor propio.
 - **Motor propio: el reembolso con tarjeta (hz:4583764e:D4)**: con el motor prendido (hoy apagado en todas las terminales), una venta que cobró esta terminal se reembolsa completa acercando la misma tarjeta.
   - **El lector ya lee para reembolsar (hz:4583764e:D4)**: prepara la PAX como reembolso y sólo sin contacto. Una Visa de celular le contesta «rechazada» a cualquier reembolso, pero ya dio sus datos: también sirve.
+  - **Queda registrado una sola vez aunque se cierre la app (hz:4583764e:D4)**: en cuanto el banco dice que sí, la terminal lo guarda en ese mismo paso. Si se pierde la respuesta de Avoqado, se va la red o la app se cierra, se manda solo con la misma llave, y la caja lo espera antes de cerrar.
+  - **Si no se sabe si el banco lo hizo, nadie lo repite (hz:4583764e:D4)**: la cajera lee «Estamos verificando el reembolso de esta venta. No lo repitas.», también si la terminal regresa al SDK de Blumon TPV, y la terminal le avisa al SERVIDOR para que alguien lo revise.
+  - **La pantalla dice por qué no se pudo (hz:4583764e:D4)**: no es la misma tarjeta, el banco ya cerró la venta, se cobró en otra terminal o no hay conexión. Sólo se reembolsa la venta completa, y nunca se sugiere regresar en efectivo un cobro con tarjeta.
 
 ### **Changed**
 - **Cobrar: la lista del carrito dice «En el local» en lugar de «En tienda» (hz:7192648a:D3)**: la misma palabra que el POS, y le queda a una estética, un consultorio o un restaurante. Sólo cambia el texto.

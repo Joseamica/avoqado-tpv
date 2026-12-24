@@ -4,6 +4,8 @@ import android.os.SystemClock
 import com.avoqado.cobropropio.dominio.AttemptId
 import com.avoqado.cobropropio.dominio.EventoDeCobro
 import com.avoqado.cobropropio.dominio.MotivoNoSalio
+import com.avoqado.cobropropio.dominio.Solicitud
+import com.avoqado.cobropropio.dominio.SolicitudDeCancelacion
 import com.avoqado.cobropropio.dominio.SolicitudDeVenta
 import com.avoqado.cobropropio.dominio.Toque
 import com.avoqado.cobropropio.libreta.EstadoDelIntento
@@ -129,6 +131,9 @@ private const val PLAZO_MS = 60_000L
 /** Una lectura (la libreta o el ledger): la pantalla la espera a lo más esto, y la de la libreta se repite una vez por segundo. */
 private const val LECTURA_MS = 1_000L
 
+/** Hito 3: lo más que se espera una devolución. Cada paso ya trae su tope en el motor (sesión, permiso, lectura con NIP, banco): éste sólo cuida que nada lo cuelgue. */
+private const val TOPE_DE_LA_DEVOLUCION_MS = 240_000L
+
 /** El corte del motor: la pantalla espera su veto durable a lo más esto (el motor ya no trae tope propio, Task 15). */
 private const val CORTE_MS = 6_000L
 
@@ -170,7 +175,7 @@ internal class CobroConElMotor(
     suspend fun cortar(): ResultadoDelCorte? = enCurso.get()?.let { cortarFolio(it) }
 
     /** El ÚNICO corte de la pantalla (cancelar, los plazos y las reentradas): sin detener al lector, el NIP se quedaría abierto. */
-    suspend fun cortarFolio(s: SolicitudDeVenta): ResultadoDelCorte {
+    suspend fun cortarFolio(s: Solicitud): ResultadoDelCorte {
         withContext(io) { lector.detener(s.id) }
         return try {
             motor.cortar(s)
@@ -180,6 +185,33 @@ internal class CobroConElMotor(
             Timber.w("🧾 [Motor] el corte no contestó | folio=…%s", s.id.valor.takeLast(4))
             ResultadoDelCorte.SIN_CONFIRMAR
         }
+    }
+
+    /**
+     * Hito 3 (D-8): la devolución [s] y su final; no lanza. Quien la llama corre en el alcance de la app. Sin un final del motor se corta: con el
+     * corte limpio nada salió; si no, es duda. El renglón por registrar ya lo escribió la libreta junto con la `CANCELADA`.
+     */
+    suspend fun devolver(s: SolicitudDeCancelacion, alPaso: (PasoDelMotor) -> Unit): FinalDeLaDevolucion {
+        val folio = s.id.valor
+        var final: EventoDeCobro? = null
+        withTimeoutOrNull(TOPE_DE_LA_DEVOLUCION_MS) {
+            try {
+                motor.cancelar(s).collect { e ->
+                    when {
+                        e.esTerminal -> final = e
+                        e == EventoDeCobro.PideTarjeta -> paso(alPaso, folio, PasoDelMotor.PideTarjeta)
+                        e == EventoDeCobro.Autorizando -> paso(alPaso, folio, PasoDelMotor.Autorizando)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w("🧾 [Motor] la devolución se interrumpió | folio=…%s | %s", folio.takeLast(4), e.javaClass.simpleName)
+            }
+        }
+        if (final == null && cortarConTope(alcanceDeLaApp, io) { cortarFolio(s) } == ResultadoDelCorte.CORTADO) final = EventoDeCobro.Cortado
+        val lectura = alcanceDeLaApp.async(io) { runCatching { libreta.buscar(s.id) }.getOrNull() }
+        return finalDeLaDevolucion(final, withTimeoutOrNull(LECTURA_MS) { lectura.await() })
     }
 
     /** El `Flow` se escucha en el alcance de la app y al salir sólo se cancela: el final nunca espera a que termine de cancelarse. */

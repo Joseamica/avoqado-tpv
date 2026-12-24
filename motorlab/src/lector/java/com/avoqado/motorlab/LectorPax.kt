@@ -437,8 +437,8 @@ internal class LectorPax(
     val aviso: StateFlow<AvisoDelLector> = avisoVigente.asStateFlow()
 
     /**
-     * El folio vivo que pidió chip y quedó sólo por antena; null en cualquier otro caso. Aparte de [aviso], que se limpia a media
-     * venta al sacar la tarjeta anterior: esa venta sigue sin chip.
+     * El folio vivo que pidió chip y quedó sólo por antena, o el de una devolución, que sólo se lee así; null en cualquier otro caso.
+     * Aparte de [aviso], que se limpia a media venta al sacar la tarjeta anterior: esa venta sigue sin chip.
      */
     val soloAntena: StateFlow<AttemptId?> = folioSinChip.asStateFlow()
 
@@ -518,6 +518,7 @@ internal class LectorPax(
         if (soloChip && (!chip || operacion != Operacion.VENTA)) return false
         val desde = ahoraMs()
         if (!reservar(folio)) return false
+        if (operacion == Operacion.CANCELACION) synchronized(candado) { if (turno?.folio == folio && !seColgo) folioSinChip.value = folio }
         if (!chip || operacion != Operacion.VENTA) return true
         val lista = CompletableDeferred<Boolean>()
         val t = synchronized(candado) {

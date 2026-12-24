@@ -2123,6 +2123,9 @@ fun AppNavigation(
             val refundVenueId = argumentosDelCobro.get<String>("paymentVenueId")
             // 💸 Explicit tip-split override from RefundConfirmationScreen (null = backend default)
             val refundTipCents = argumentosDelCobro.get<Int>("tipRefundCents")
+            // 🧾 Hito 3: con esto el motor propio encuentra su venta en la terminal.
+            val originalReferenceNumber = argumentosDelCobro.get<String>("originalReferenceNumber")
+            val alreadyRefunded = argumentosDelCobro.get<String>("alreadyRefundedAmount")
 
             // 💳 PAY-LATER CONTEXT PARAMS (from OrderListScreen/OrderDetailsBottomSheet)
             val wasPayLaterOrder = argumentosDelCobro.get<Boolean>("wasPayLaterOrder") ?: false
@@ -2208,6 +2211,8 @@ fun AppNavigation(
                 refundVenueId = refundVenueId,
                 // 💸 Tip-split override propagated from RefundConfirmationScreen
                 refundTipCents = refundTipCents,
+                originalReferenceNumber = originalReferenceNumber,
+                alreadyRefunded = alreadyRefunded,
                 // 💳 PAY-LATER CONTEXT PARAMS
                 wasPayLaterOrder = wasPayLaterOrder,
                 payLaterOrdersCount = payLaterOrdersCount,
@@ -2642,6 +2647,7 @@ fun AppNavigation(
             val paymentVenueId = paymentHandle?.get<String>("paymentVenueId") ?: ""
             val refundScope = rememberCoroutineScope()
             var isNexgoRefundProcessing by remember(paymentId) { mutableStateOf(false) }
+            val devuelveUnaParte = BuildConfig.ENABLE_PAX_SDK && !initializationManager.lectorDelMotor()
 
             RefundConfirmationScreen(
                 paymentId = paymentId,
@@ -2656,10 +2662,11 @@ fun AppNavigation(
                 isProcessing = isNexgoRefundProcessing,
                 // 🛡️ AngelPay SDK refunds are all-or-nothing (it re-uses the ORIGINAL
                 // sale amount) — hide the partial option on Nexgo builds.
-                allowPartialRefund = BuildConfig.ENABLE_PAX_SDK,
+                // 🧾 Hito 3: el motor propio tampoco: Blumon sólo cancela la venta completa.
+                allowPartialRefund = devuelveUnaParte,
                 // AngelPay refunds the full original total before the backend records it;
                 // only PAX can honor "keep the staff tip" by sending a smaller amount.
-                supportsSaleOnlyRefund = BuildConfig.ENABLE_PAX_SDK,
+                supportsSaleOnlyRefund = devuelveUnaParte,
                 onNavigateBack = {
                     navController.safePopBackStack()
                 },
@@ -2825,6 +2832,8 @@ fun AppNavigation(
                             set("originalTipAmount", originalTipAmount.toString())
                             // Explicit tip-split override (null = backend default proportional)
                             set("tipRefundCents", tipRefundCents)
+                            set("originalReferenceNumber", paymentHandle?.get<String>("referenceNumber"))
+                            set("alreadyRefundedAmount", refundedAmount.toString())
 
                             // Merchant data (CRITICAL for multi-merchant refunds)
                             set("merchantAccountId", merchantAccountId)
@@ -3691,6 +3700,8 @@ private fun clearPaymentArgs(handle: SavedStateHandle) {
     handle.remove<String>("blumonSerialNumber")
     handle.remove<Int>("blumonOperationNumber")
     handle.remove<String>("paymentVenueId")
+    handle.remove<String>("originalReferenceNumber")
+    handle.remove<String>("alreadyRefundedAmount")
 
     handle.remove<Boolean>("wasPayLaterOrder")
     handle.remove<Int>("payLaterOrdersCount")
@@ -3885,7 +3896,7 @@ internal val CLAVES_DE_COBRO: List<String> = listOf(
     "splitType", "equalPartsPartySize", "equalPartsPayedFor", "paidProductIds",
     "isRefundMode", "refundAmount", "refundReason", "originalPaymentId", "originalOrderId",
     "originalTotalAmount", "originalTipAmount", "merchantAccountId", "blumonSerialNumber",
-    "blumonOperationNumber", "paymentVenueId", "tipRefundCents",
+    "blumonOperationNumber", "paymentVenueId", "tipRefundCents", "originalReferenceNumber", "alreadyRefundedAmount",
     "wasPayLaterOrder", "payLaterOrdersCount", "isKioskPayment",
     "paymentSource", "socketRequestId", "socketProcessedByStaffId",
     "soloEfectivo", "ventaLocalJson", "folio",

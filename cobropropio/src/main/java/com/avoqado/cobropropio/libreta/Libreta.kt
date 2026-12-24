@@ -139,6 +139,8 @@ public class Libreta private constructor(
     private val compuerta: (Compuerta, String) -> Unit,
     /** DP3: corre DENTRO de la transacción de `anotar` de una VENTA, antes del INSERT; `false` = no se anota (ninguna fila). */
     private val alAnotar: (IntentoEntity) -> Boolean,
+    /** Hito 3 (D-8): corre DENTRO de la transacción que deja una cancelación en `CANCELADA`, después del UPDATE; si lanza, no queda hecha. */
+    private val alCancelar: (IntentoEntity) -> Unit,
 ) {
     /** La de hoy, sobre su propia base ([abrir] y las pruebas): mismo orden y mismos valores por defecto. */
     internal constructor(
@@ -150,7 +152,7 @@ public class Libreta private constructor(
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         antesDelCommit: (operacion: String) -> Unit = {},
     ) : this(
-        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = true, compuerta, SIEMPRE_ANOTA,
+        db, db.dao(), ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = true, compuerta, SIEMPRE_ANOTA, NADA_AL_CANCELAR,
     )
 
     /** Sobre una base ajena (las pruebas nuevas, con argumentos con nombre). La base no se cierra con [cerrar]. */
@@ -164,7 +166,8 @@ public class Libreta private constructor(
         relojDePared: () -> Instant = Instant::now,
         compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
         alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
-    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = false, compuerta, alAnotar)
+        alCancelar: (IntentoEntity) -> Unit = NADA_AL_CANCELAR,
+    ) : this(db, dao, ahora, relojDePared, procesoId, antesDelCommit, cierraLaBase = false, compuerta, alAnotar, alCancelar)
 
     private val dueno = AtomicBoolean(false)
 
@@ -766,7 +769,7 @@ public class Libreta private constructor(
         val pared = if (i.shiftMembership != null) relojDePared().toEpochMilli() else null
         val n = i.copy(procesoId = procesoId, creadoEnMs = t, actualizadoEnMs = t, creadoEnParedMs = pared)
         validar(n)
-        // Sólo la venta: la cancelación no trae Caja y `anotarCancelacion` exige su INSERT.
+        // Sólo la venta: la Caja de una devolución la revisa la app antes de pedirla, y `anotarCancelacion` exige su INSERT.
         if (n.operacion == Operacion.VENTA && !alAnotar(n)) return false
         return dao.insertar(n) != -1L
     }
@@ -784,7 +787,7 @@ public class Libreta private constructor(
      */
     private fun guardar(previa: IntentoEntity, f: IntentoEntity): IntentoEntity {
         require(f.attemptId == previa.attemptId) { "guardar no cambia el id" }
-        val n = f.copy(actualizadoEnMs = ahora())
+        val n = conAvisoDeLaDuda(previa, f).copy(actualizadoEnMs = ahora())
         validar(n)
         check(!previa.pudoEntrar || n.pudoEntrar) { "pudoEntrar sólo sube" }
         // Task 10 (m1): «No se cobró» sólo con el reverso salido. Aquí y no en `validar`: una fila de antes de la columna (DEFAULT 0)
@@ -799,8 +802,19 @@ public class Libreta private constructor(
         // Igualdad a secas: el plazo ya se sabe al anotar, así que tampoco pasa de vacío (de contado) a uno.
         check(previa.meses == n.meses) { "meses se fija al anotar" }
         check(dao.actualizar(n) == 1) { "la fila no existe" }
+        if (n.estado == EstadoDelIntento.CANCELADA && previa.estado != EstadoDelIntento.CANCELADA) alCancelar(n)
         return n
     }
+
+    /**
+     * Hito 3 (D-8): una devolución que salió y no se sabe cómo terminó le avisa al SERVIDOR (`PUDO_ENTRAR` ⇒ `SIN_RESPUESTA`), que abre su caso si
+     * nadie la registra. Aquí y no en cada escritor: así la dejan la respuesta perdida, una falla y [comoHuerfana].
+     */
+    private fun conAvisoDeLaDuda(previa: IntentoEntity, f: IntentoEntity): IntentoEntity =
+        if (f.operacion != Operacion.CANCELACION || f.estado != EstadoDelIntento.NO_SE || previa.estado == EstadoDelIntento.NO_SE) f
+        else f.copy(
+            reporte = EstadoDelReporte.PENDIENTE, resultadoParaReportar = ResultadoParaReportar.PUDO_ENTRAR, horaObservadaIso = relojDePared().toString(),
+        )
 
     private fun esVentaAprobada(o: IntentoEntity) =
         o.operacion == Operacion.VENTA && o.estado == EstadoDelIntento.APROBADO && o.operationNumber != null
@@ -870,6 +884,7 @@ public class Libreta private constructor(
 
         /** DP3: la de [abrir] y la de omisión de [sobre]; una sola instancia, por la misma razón que [SIN_COMPUERTA]. */
         private val SIEMPRE_ANOTA: (IntentoEntity) -> Boolean = { true }
+        private val NADA_AL_CANCELAR: (IntentoEntity) -> Unit = {}
 
         /** Las libretas abiertas del proceso, por ruta canónica del archivo: una por archivo, con un solo dueño (r1 R1-4). */
         private val ABIERTAS = HashMap<String, Libreta>()
@@ -883,15 +898,17 @@ public class Libreta private constructor(
          * de la app: [cerrar] no la cierra. Una por proceso, como la de [abrir]: no hay
          * registro por base, así que la guarda quien la construye (`MotorDelProceso`). Task 4: [compuerta] es sólo para pruebas
          * (ver [Compuerta]); producción no la pasa. DP3: [alAnotar] corre dentro de la transacción de `anotar` de cada venta, antes
-         * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`.
+         * del INSERT: con `false` no se anota (ninguna fila) y el motor contesta `NoSalioAlBanco`. Hito 3 (D-8): [alCancelar] corre dentro
+         * de la que deja una cancelación en `CANCELADA`; si lanza, esa devolución se queda en duda y no se puede repetir.
          */
         public fun sobre(
             db: RoomDatabase,
             dao: LibretaDao,
             compuerta: (Compuerta, String) -> Unit = SIN_COMPUERTA,
             alAnotar: (IntentoEntity) -> Boolean = SIEMPRE_ANOTA,
+            alCancelar: (IntentoEntity) -> Unit = NADA_AL_CANCELAR,
         ): Libreta = Libreta(
-            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, cierraLaBase = false, compuerta, alAnotar,
+            db, dao, SystemClock::elapsedRealtime, Instant::now, PROCESO_ID, {}, cierraLaBase = false, compuerta, alAnotar, alCancelar,
         )
 
         /**

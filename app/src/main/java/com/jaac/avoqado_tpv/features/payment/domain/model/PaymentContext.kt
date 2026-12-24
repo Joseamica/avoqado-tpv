@@ -234,6 +234,11 @@ sealed class PaymentContext {
         // operationNumber comes from Blumon webhook (processorData.blumonOperationNumber)
         val originalOperationNumber: Int, // e.g., 75656 (fits in Integer)
 
+        /** La referencia del cobro original; si lo cobró el motor propio, su folio (32 hex). */
+        val originalReferenceNumber: String? = null,
+        /** Lo que ese cobro ya tiene devuelto en el SERVIDOR. */
+        val alreadyRefunded: BigDecimal = BigDecimal.ZERO,
+
         /**
          * Optional tip portion of the refund (in cents) the caller wants booked
          * against `Payment.tipAmount` instead of `Payment.amount`.

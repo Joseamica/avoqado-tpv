@@ -34,6 +34,8 @@ internal data class ResultadoDelReverso(
     val codigo: String?,
     val operationNumber: Long?,
     val reversadoEn: String,
+    /** Hito 3 (D-8): el folio de la venta, sólo si lo que quedó en duda es su DEVOLUCIÓN y no el reverso de una venta. */
+    val folioOriginal: String? = null,
 ) {
     companion object {
         /**
@@ -46,7 +48,7 @@ internal data class ResultadoDelReverso(
             return when (f.resultadoParaReportar ?: return null) {
                 ResultadoParaReportar.CONFIRMADO -> ResultadoDelReverso(REVERSADA, null, null, hora)
                 ResultadoParaReportar.RECHAZADO -> ResultadoDelReverso(null, f.codigoParaReportar ?: Clasificador.SIN_RESPUESTA, null, hora)
-                ResultadoParaReportar.PUDO_ENTRAR -> ResultadoDelReverso(null, Clasificador.SIN_RESPUESTA, null, hora)
+                ResultadoParaReportar.PUDO_ENTRAR -> ResultadoDelReverso(null, Clasificador.SIN_RESPUESTA, null, hora, f.operacionOriginal)
             }
         }
 

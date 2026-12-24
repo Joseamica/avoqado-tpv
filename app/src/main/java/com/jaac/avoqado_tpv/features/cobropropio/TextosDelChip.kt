@@ -74,11 +74,11 @@ internal fun sigueConElChip(antes: Boolean, aviso: AvisoDelLector): Boolean =
     tarjetaAdentro(aviso) || (antes && aviso !is AvisoDelLector.MeteOtraVez)
 
 /**
- * El texto de la espera de la tarjeta. El reembolso va por el SDK de siempre: su texto no cambia. Con `MeteOtraVez` la antena está apagada
- * hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría.
+ * El texto de la espera de la tarjeta. El reembolso del SDK conserva el suyo; el del motor sólo se lee sin contacto ([soloAntena]). Con
+ * `MeteOtraVez` la antena está apagada hasta que saquen la tarjeta que no contestó: pedir que acerquen una no serviría.
  */
 internal fun textoDeEspera(soloAntena: Boolean, isRefund: Boolean, aviso: AvisoDelLector): String = when {
-    isRefund -> "Acerca o inserta la tarjeta para reembolso"
+    isRefund -> if (soloAntena) TextosDeLaDevolucion.ACERCA_LA_MISMA else "Acerca o inserta la tarjeta para reembolso"
     aviso is AvisoDelLector.MeteOtraVez -> TextosDelChip.METELA_OTRA_VEZ
     soloAntena -> TextosDelChip.ESPERA_SOLO_ANTENA
     else -> "Acerca o inserta la tarjeta"

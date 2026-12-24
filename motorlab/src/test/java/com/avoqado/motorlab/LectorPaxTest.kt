@@ -262,8 +262,11 @@ class LectorPaxTest {
             val pax = PaxDeMentira().also { it.kernel = kernel; it.tags = VISA + (0x9C to byteArrayOf(0x20)) }
             val lector = LectorPax(pax, conRed, ahoraMs = { 0 })
             assertTrue(runBlocking { lector.reservar(folio, Operacion.CANCELACION, IMPORTE, chip = true, soloChip = false) })
+            assertEquals("la pantalla pide acercarla desde antes de leer", folio, lector.soloAntena.value)
 
             val leida = lector.leerYa(Operacion.CANCELACION) as ResultadoDeLectura.Leida
+
+            assertNull("y se suelta al terminar", lector.soloAntena.value)
 
             assertEquals(kernel.codigo, leida.lectura.codigoKernel)
             assertEquals("con su tarjeta", "1111", leida.lectura.ultimos4())

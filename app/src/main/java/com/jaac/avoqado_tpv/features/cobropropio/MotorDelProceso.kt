@@ -28,7 +28,9 @@ import com.jaac.avoqado_tpv.BuildConfig
 import com.jaac.avoqado_tpv.core.data.local.AvoqadoDatabase
 import com.jaac.avoqado_tpv.core.domain.repository.TerminalConfigRepository
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
+import com.jaac.avoqado_tpv.core.util.PaymentSyncScheduler
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
+import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -111,7 +113,7 @@ class MotorDelProceso @Inject constructor(
     private val produccion = BuildConfig.BLUMON_ENV == "PROD"
     private val ambiente = if (produccion) Ambiente.PRODUCCION else Ambiente.SANDBOX
     private val origen by lazy { origenDelServidor(urlBase) }
-    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), alAnotar = ::sesionSigueAbierta) }
+    private val libretaDelProceso by lazy { Libreta.sobre(db, db.libretaDao(), alAnotar = ::sesionSigueAbierta, alCancelar = { guardarLaDevolucion(db, it) }) }
 
     /**
      * Task 16 (DP3, C16): dentro de la transacción de `anotar` de cada venta. Una venta de Caja (`MANAGED`) sólo se anota con SU
@@ -219,6 +221,8 @@ class MotorDelProceso @Inject constructor(
             // Arreglo r2 (B.1): al momento; si la pantalla también registra ese folio, las dos esperan el MISMO registro.
             m.resolucionesTardias.collect { (id, evento) ->
                 if (evento is EventoDeCobro.Aprobado) paso("aprobado tardío") { pedirPasadaDeAprobados(sucursalDe(id)) }
+                // Hito 3 (D-8): el banco devolvió cuando la pantalla ya había dicho su final: el renglón ya está escrito y lo sube la cola.
+                if (evento is EventoDeCobro.Cancelada) paso("reembolso tardío") { PaymentSyncScheduler.runNow(contexto) }
             }
         }
         // Fuera de [candado] (se despacha aparte); si falla, la siguiente vuelta recupera.
@@ -324,6 +328,14 @@ class MotorDelProceso @Inject constructor(
             }
         }
     }
+
+    /** Hito 3 (D-8): ¿esa venta se puede devolver con el motor de esta terminal? */
+    internal suspend fun ventaParaDevolver(pedido: PaymentContext.RefundPayment): VentaParaDevolver =
+        withContext(Dispatchers.IO) { ventaParaDevolver(db.libretaDao(), pedido) }
+
+    /** Con el lector del SDK: por qué no se devuelve esa venta (el motor ya la devolvió o no sabe), o `null`. */
+    internal suspend fun devolucionQueEstorba(pedido: PaymentContext.RefundPayment): String? =
+        withContext(Dispatchers.IO) { devolucionDelMotorQueEstorba(db.libretaDao(), pedido) }
 
     /** La sucursal del folio en `intentos`; si no se puede leer, la del `/config`. Lee la base: fuera del hilo principal. */
     private fun sucursalDe(id: AttemptId): String? =

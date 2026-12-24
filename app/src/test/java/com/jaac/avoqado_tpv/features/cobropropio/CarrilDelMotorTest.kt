@@ -60,12 +60,13 @@ class CarrilDelMotorTest {
         assertThat(TextosDelMotor.NO_SE_PUDO_TERMINAR).isEqualTo("No se pudo terminar el cobro.")
         assertThat(TextosDelMotor.SIN_MESES)
             .isEqualTo("Esta terminal todavía no cobra a meses sin intereses. Cobra sin meses o en efectivo.")
-        assertThat(TextosDelMotor.SIN_DEVOLUCIONES).isEqualTo("Esta terminal no hace reembolsos con tarjeta.")
     }
 
     @Test
     fun `solo el cobro que pudo entrar deja de titularse Error en el Pago`() {
         assertThat(tituloDelError(TextosDelMotor.NO_SE_PUDO_TERMINAR)).isEqualTo("Cobro sin terminar")
+        assertThat(tituloDelError(TextosDeLaDevolucion.VERIFICANDO)).isEqualTo("Reembolso en verificación")
+        assertThat(tituloDelError(TextosDeLaDevolucion.EL_BANCO_YA_CERRO)).isNull()
         assertThat(tituloDelError(TextosDelMotor.NO_SE_PUDO_PREPARAR)).isNull()
         assertThat(tituloDelError(mensajeDelFinal(FinalDelMotor.NoSeCobro)!!)).isNull()
     }

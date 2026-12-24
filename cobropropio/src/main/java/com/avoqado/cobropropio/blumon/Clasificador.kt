@@ -390,6 +390,9 @@ internal object Clasificador {
         return !s.malFormado && exitoPuro(s) && (s.simulation != true || ambiente == Ambiente.SANDBOX) && s.status == true
     }
 
+    /** Hito 3 (D-8): con qué código dijo Blumon que no se puede cancelar, para decirle a la cajera por qué. No decide nada. */
+    fun codigoDelNo(r: Respuesta): String? = (r as? Respuesta.Http)?.sobre()?.codigoDeError
+
     /**
      * El transporte va primero; los códigos se leen sólo en un sobre coherente. `simulation` ausente o `false` acredita
      * el éxito (medido en producción el 16-nov); `true` nunca. La hora sale del reloj de pared al recibir.

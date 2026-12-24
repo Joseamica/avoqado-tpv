@@ -158,6 +158,8 @@ fun PaymentScreen(
     originalOperationNumber: Int? = null,  // 🎫 CRITICAL: Blumon operation number for CancelIcc (from webhook)
     refundVenueId: String? = null,  // 🏢 CRITICAL: Payment's venueId for refund API call (NOT auth context's venue!)
     refundTipCents: Int? = null,  // 💸 Optional explicit tip portion override (null = backend default proportional, 0 = sale-only)
+    originalReferenceNumber: String? = null,  // 🧾 Hito 3: la referencia del cobro original (en uno del motor propio, su folio)
+    alreadyRefunded: String? = null,  // 🧾 Hito 3: lo que ese cobro ya tiene reembolsado
     // 💳 PAY-LATER CONTEXT PARAMS
     wasPayLaterOrder: Boolean = false,  // 💳 True = order had customers (for contextual button)
     payLaterOrdersCount: Int = 0,  // 💳 Remaining pay-later orders count
@@ -709,6 +711,8 @@ fun PaymentScreen(
                                 originalOperationNumber = originalOperationNumber ?: 0,
                                 // Optional tip-split override propagated from RefundConfirmationScreen.
                                 tipRefundCents = refundTipCents,
+                                originalReferenceNumber = originalReferenceNumber,
+                                alreadyRefunded = alreadyRefunded?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO,
                             )
 
                             // Start refund flow

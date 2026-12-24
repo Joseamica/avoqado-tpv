@@ -1111,7 +1111,7 @@ class LibretaTest {
         val f = l.cerrarHuerfana(enviada.id())!!
         assertEquals(EstadoDelIntento.NO_SE, f.estado)
         assertEquals(EstadoDelReverso.NINGUNO, f.reverso)
-        assertEquals(EstadoDelReporte.NO_APLICA, f.reporte)
+        assertEquals("hito 3 (D-8): la duda le avisa al SERVIDOR", EstadoDelReporte.PENDIENTE, f.reporte)
         assertFalse(f.pudoEntrar)
         l.transicionar(enviada.id(), EstadoDelIntento.NO_SE) { it.copy(estado = EstadoDelIntento.RECHAZADO, codigo = "51") }
         val anotada = cancelacionDe(original)

@@ -17,15 +17,19 @@ import com.jaac.avoqado_tpv.core.data.network.ApiService
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.cobropropio.ArmadoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
+import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.assumeElMotorSeOfrece
+import com.jaac.avoqado_tpv.features.cobropropio.devolucionDelMotorQueEstorba
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.sesionDeCajaAbierta
+import com.jaac.avoqado_tpv.features.cobropropio.ventaParaDevolver
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
 import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
+import com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCobro
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.shift.data.task5RoomShiftRepository
@@ -374,9 +378,14 @@ class SinFilaDeLaAppTest {
     }
 }
 
-/** El VM sobre el banco (también lo usa `LogSinTarjetaTest`): el motor, la libreta y el reloj del banco; el registro en vivo, el de producción contra el SERVIDOR simulado. */
-internal class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelRegistro: Long) {
-    val armado = ArmadoDelMotor(ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos)
+/** El VM sobre el banco (también lo usan `LogSinTarjetaTest` y `DevolverConElMotorTest`): el motor, la libreta y el reloj del banco; el registro en vivo, el de producción contra el SERVIDOR simulado. */
+internal class Escena(
+    val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelRegistro: Long,
+    dueno: DuenoDelLector = DuenoDelLector.MOTOR, colaDeReembolsos: RefundQueueRepository = mockk(relaxed = true),
+) {
+    val armado = ArmadoDelMotor(
+        dueno, ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos, refundQueue = colaDeReembolsos,
+    )
     val vm get() = armado.vm
 
     /** Una sola recuperación para la escena, como el `@Singleton` de producción: el registro en vuelo de un folio es uno por proceso. */
@@ -388,6 +397,9 @@ internal class Escena(val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelR
     init {
         every { armado.motorDelProceso.libreta() } returns b.libreta
         coEvery { armado.motorDelProceso.motor(any()) } returns b.motor
+        // Hito 3: la venta por reembolsar se busca en la libreta del banco, como en producción.
+        coEvery { armado.motorDelProceso.ventaParaDevolver(any()) } answers { ventaParaDevolver(b.db.libretaDao(), firstArg()) }
+        coEvery { armado.motorDelProceso.devolucionQueEstorba(any()) } answers { devolucionDelMotorQueEstorba(b.db.libretaDao(), firstArg()) }
         vm.monotonicClockMs = b.reloj::ahora
         vm.fabricaDelCobro = { m, _ -> CobroConElMotor(m, b.libreta, mockk(relaxed = true), armado.alcance, {}, b.reloj::ahora) }
         vm.registroDelMotor = { RegistradorDelMotor(b.libreta, recuperacion, topeDelRegistro).registrarYa(it) }

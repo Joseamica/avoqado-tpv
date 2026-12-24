@@ -110,7 +110,7 @@ class ReportsViewModel @Inject constructor(
     private var currentPeriod: ReportPeriod = ReportPeriod.today(VenueTimeZone.get(secureStorage))  // ← Default: Today's sales
 
     // Cache: Store reports by period type to avoid re-fetching
-    // Note: Cache keys don't include comparison flag - cache is only for non-comparison periods
+    // Note: always stored without the comparison, so turning it off can reuse the figures on screen
     private val reportsCache = mutableMapOf<PeriodType, ReportsState.Success>()
 
     // Staff filter for per-staff sales breakdown
@@ -184,7 +184,9 @@ class ReportsViewModel @Inject constructor(
 
                 // Check cache first (except for comparison mode, which should always refresh)
                 if (period.previousPeriodStart == null) {
-                    reportsCache[period.type]?.let { cachedReport ->
+                    // «Personalizado» y «Hoy» son fechas exactas: lo guardado de otras fechas no sirve (hz:3f3a16d1:D4).
+                    val fechasExactas = period.type == PeriodType.CUSTOM || period.type == PeriodType.TODAY
+                    reportsCache[period.type]?.takeIf { !fechasExactas || it.period == period }?.let { cachedReport ->
                         Timber.d("✅ Using cached report for ${period.type}")
                         _state.value = cachedReport
                         // El filtro se calculó con las ventas del período anterior: aquí también se quita.
@@ -284,10 +286,11 @@ class ReportsViewModel @Inject constructor(
                 // Reset staff filter when period changes
                 clearStaffFilter()
 
-                // Store in cache (only for non-comparison periods)
-                if (period.previousPeriodStart == null) {
-                    reportsCache[period.type] = successState
-                }
+                // Se guarda sin los porcentajes: apagar la comparación deja la cifra que ya se veía, no una anterior, y sin pedir nada.
+                reportsCache[period.type] = successState.copy(
+                    comparison = null,
+                    period = period.copy(previousPeriodStart = null, previousPeriodEnd = null)
+                )
 
                 Timber.i("✅ Reports loaded successfully: ${summary.totalSales} in sales, ${shifts.size} shifts")
 
@@ -316,34 +319,30 @@ class ReportsViewModel @Inject constructor(
             return
         }
 
-        val newPeriod = when (periodType) {
+        loadReports(periodoAlDia(periodType))
+    }
+
+    /**
+     * El periodo con las fechas de ESTE momento. Las de `currentPeriod` son de cuando se eligió: actualizar con ellas deja
+     * fuera el cobro que acaba de entrar en «7, 30 y 90 días», y tras la medianoche pide ayer con el rótulo «Hoy»
+     * (hz:3813e5ba:D2). «Personalizado» conserva el rango elegido.
+     */
+    private fun periodoAlDia(type: PeriodType = currentPeriod.type): ReportPeriod {
+        val base = when (type) {
             PeriodType.TODAY -> ReportPeriod.today(venueZoneId)
             PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
             PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
             PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
-            PeriodType.CUSTOM -> return  // Already handled above
+            PeriodType.CUSTOM -> currentPeriod.copy(previousPeriodStart = null, previousPeriodEnd = null)
         }
-
-        // Apply comparison if enabled
-        val periodToLoad = if (_isComparisonEnabled.value) {
-            Timber.d("📊 Applying comparison to new period: ${newPeriod.getLabel(venueZoneId)}")
-            ReportPeriod.comparison(
-                currentStart = newPeriod.startDate,
-                currentEnd = newPeriod.endDate,
-                periodType = newPeriod.type
-            )
-        } else {
-            newPeriod
-        }
-
-        loadReports(periodToLoad)
+        return if (_isComparisonEnabled.value) ReportPeriod.comparison(base.startDate, base.endDate, type) else base
     }
 
     /**
      * Toggle comparison mode on/off
      *
      * When enabled, reloads current period with comparison vs previous period.
-     * When disabled, reloads current period without comparison.
+     * When disabled, keeps the figures on screen, without the percentages.
      *
      * **Example:**
      * - User viewing "Last 7 days" (Nov 12-19)
@@ -357,25 +356,7 @@ class ReportsViewModel @Inject constructor(
         _isComparisonEnabled.value = enabled
 
         // Reload current period with/without comparison
-        val periodToLoad = if (enabled) {
-            // Enable comparison: Add previous period calculation
-            ReportPeriod.comparison(
-                currentStart = currentPeriod.startDate,
-                currentEnd = currentPeriod.endDate,
-                periodType = currentPeriod.type
-            )
-        } else {
-            // Disable comparison: Use base period without previous dates
-            when (currentPeriod.type) {
-                PeriodType.TODAY -> ReportPeriod.today(venueZoneId)
-                PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
-                PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
-                PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
-                PeriodType.CUSTOM -> currentPeriod  // Keep custom dates
-            }
-        }
-
-        loadReports(periodToLoad)
+        loadReports(periodoAlDia())
     }
 
     /**
@@ -487,9 +468,8 @@ class ReportsViewModel @Inject constructor(
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                // Clear cache to force fresh fetch
-                reportsCache.remove(currentPeriod.type)
-                loadReportsInternal(currentPeriod)
+                reportsCache.clear()
+                loadReportsInternal(periodoAlDia())
             } finally {
                 _isRefreshing.value = false
             }
@@ -529,6 +509,11 @@ class ReportsViewModel @Inject constructor(
     fun loadHistoricalSummaries(resetPagination: Boolean = true) {
         viewModelScope.launch {
             try {
+                // Lista nueva: hasta este momento, o falta lo cobrado después de abrir Reportes. «Cargar más» sigue con el mismo rango.
+                if (resetPagination) {
+                    historicalEndDate = Instant.now()
+                    historicalStartDate = historicalEndDate.minus(30, java.time.temporal.ChronoUnit.DAYS)
+                }
                 Timber.d("📊 Loading historical summaries: grouping=${_historicalGrouping.value}, range=${historicalStartDate}..${historicalEndDate}")
 
                 // Reset pagination if requested (new query)
@@ -647,6 +632,8 @@ class ReportsViewModel @Inject constructor(
      */
     fun changeHistoricalGrouping(grouping: HistoricalGrouping) {
         Timber.d("📊 Changing historical grouping to: $grouping")
+        // Lo elegido eran tarjetas de la otra agrupación: ya no están en la lista.
+        if (grouping != _historicalGrouping.value) clearPeriodSelection()
         _historicalGrouping.value = grouping
 
         // Reload data with new grouping (reset pagination)
@@ -710,6 +697,7 @@ class ReportsViewModel @Inject constructor(
 
         if (currentState !is ReportsState.Success) {
             Timber.w("⚠️ Cannot print - reports not loaded yet")
+            avisarSinReporte(noCargo = currentState is ReportsState.Error)
             return
         }
 
@@ -897,7 +885,7 @@ class ReportsViewModel @Inject constructor(
      * Toggle period selection for printing
      *
      * Add or remove period from print selection.
-     * Uses period.getUniqueKey() for consistent key generation.
+     * Uses period.claveParaImprimir, which survives a total change.
      *
      * **Performance optimization (1GB RAM)**:
      * - Max 20 periods per print batch
@@ -906,7 +894,7 @@ class ReportsViewModel @Inject constructor(
      * @param period Historical period to select/deselect
      */
     fun togglePeriodSelection(period: HistoricalPeriod) {
-        val periodKey = period.getUniqueKey()
+        val periodKey = period.claveParaImprimir
         val currentSelection = _selectedPeriodsForPrint.value.toMutableSet()
 
         if (periodKey in currentSelection) {
@@ -934,7 +922,7 @@ class ReportsViewModel @Inject constructor(
      * @return true if selected, false otherwise
      */
     fun isPeriodSelected(period: HistoricalPeriod): Boolean {
-        val periodKey = period.getUniqueKey()
+        val periodKey = period.claveParaImprimir
         return periodKey in _selectedPeriodsForPrint.value
     }
 
@@ -970,6 +958,15 @@ class ReportsViewModel @Inject constructor(
         _showHistoricalPrintDialog.value = false
     }
 
+    /** «Imprimir» sin un reporte en pantalla: antes no pasaba nada y nadie sabía por qué (hz:3f3a16d1:D5). */
+    private fun avisarSinReporte(noCargo: Boolean) {
+        _avisoDeImpresion.value = if (noCargo) {
+            "El reporte no se pudo cargar. Actualízalo para imprimir."
+        } else {
+            "El reporte se está actualizando. Intenta imprimir otra vez."
+        }
+    }
+
     /**
      * Print selected historical periods
      *
@@ -993,6 +990,7 @@ class ReportsViewModel @Inject constructor(
         val currentState = _historicalState.value
         if (currentState !is HistoricalReportsState.Success) {
             Timber.w("⚠️ Cannot print - historical data not loaded")
+            avisarSinReporte(noCargo = currentState is HistoricalReportsState.Error)
             return
         }
 
@@ -1006,14 +1004,31 @@ class ReportsViewModel @Inject constructor(
                 // Get selected periods from state
                 val selectedKeys = _selectedPeriodsForPrint.value
                 val selectedPeriods = currentState.periods.filter { period ->
-                    period.getUniqueKey() in selectedKeys
+                    period.claveParaImprimir in selectedKeys
                 }
 
                 Timber.d("🖨️ Printing ${selectedPeriods.size} historical periods (mode=$printMode, comparisons=$includeComparisons)")
 
+                // La lista cambió con periodos ya elegidos (un cobro de otra terminal la recarga): se dice antes de imprimir.
+                if (selectedPeriods.size < selectedKeys.size) {
+                    _selectedPeriodsForPrint.value = selectedPeriods.map { it.claveParaImprimir }.toSet()
+                    _avisoDeImpresion.value = if (selectedPeriods.isEmpty()) {
+                        "Los períodos que elegiste ya no están en la lista. Elígelos otra vez."
+                    } else {
+                        "La lista cambió y algunos períodos ya no están. Revisa tu selección e imprime otra vez."
+                    }
+                    return@launch
+                }
+
                 // Get venue info
                 val venueId = secureStorage.getVenueId() ?: ""
                 val venueName = secureStorage.getVenueName()
+
+                // Si algo no sale, se detiene, se dice por qué y sigue elegido sólo lo que faltó (hz:3f3a16d1:D5).
+                fun noSalio(error: Throwable?) {
+                    Timber.e(error, "❌ Failed to print historical reports")
+                    _avisoDeImpresion.value = error?.message?.takeIf { it.isNotBlank() } ?: "No se pudo imprimir el reporte."
+                }
 
                 when (printMode) {
                     HistoricalPrintMode.INDIVIDUAL -> {
@@ -1026,13 +1041,12 @@ class ReportsViewModel @Inject constructor(
                                 venueName = venueName
                             ) }
 
-                            when {
-                                result.isSuccess -> Timber.i("✅ Printed period: ${period.label}")
-                                result.isFailure -> {
-                                    val error = result.exceptionOrNull()
-                                    Timber.e(error, "❌ Failed to print period: ${period.label}")
-                                }
+                            if (result.isFailure) {
+                                noSalio(result.exceptionOrNull())
+                                return@launch
                             }
+                            Timber.i("✅ Printed period: ${period.label}")
+                            _selectedPeriodsForPrint.value -= period.claveParaImprimir
                         }
                     }
 
@@ -1045,13 +1059,11 @@ class ReportsViewModel @Inject constructor(
                             venueName = venueName
                         ) }
 
-                        when {
-                            result.isSuccess -> Timber.i("✅ Printed ${selectedPeriods.size} periods in batch")
-                            result.isFailure -> {
-                                val error = result.exceptionOrNull()
-                                Timber.e(error, "❌ Failed to print batch report")
-                            }
+                        if (result.isFailure) {
+                            noSalio(result.exceptionOrNull())
+                            return@launch
                         }
+                        Timber.i("✅ Printed ${selectedPeriods.size} periods in batch")
                     }
                 }
 
@@ -1059,8 +1071,11 @@ class ReportsViewModel @Inject constructor(
                 _showHistoricalPrintDialog.value = false
                 toggleHistoricalPrintMode(false)
 
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "❌ Failed to print historical reports")
+                _avisoDeImpresion.value = "No se pudo imprimir el reporte."
             }
         }
     }
@@ -1109,7 +1124,10 @@ class ReportsViewModel @Inject constructor(
      * Only refreshes if period includes current time (e.g., "last 7 days" includes today).
      */
     private fun refreshIfViewingCurrentPeriod() {
-        if (currentPeriod.includesCurrentTime()) {
+        // Un cobro cambia todos los periodos que incluyen hoy, no sólo el que se está viendo (hz:3813e5ba:D2).
+        // Lo de «Personalizado» se queda: si el rango incluye hoy y se está viendo, refresh() vacía todo.
+        reportsCache.keys.retainAll(setOf(PeriodType.CUSTOM))
+        if (periodoAlDia().includesCurrentTime()) {
             Timber.d("🔄 Refreshing reports (viewing current period)")
             refresh()
         } else {

@@ -503,6 +503,8 @@ class PorPagarViewModel @Inject constructor(
 
     private data class Local(
         val busqueda: String = "",
+        /** El folio (orderId) por el que «Ver en «Por entregar»» puso [busqueda]; null si la tecleó ella. */
+        val verDe: String? = null,
         val puedeEntregar: Boolean = false,
         val seleccionado: Folio? = null,
         val ocupados: Set<String> = emptySet(),
@@ -543,6 +545,9 @@ class PorPagarViewModel @Inject constructor(
         val coincidencias: BusquedaAlLlegar? = null,
     ) {
         val avisoDePagado get() = avisosDePagados.entries.firstOrNull()?.takeIf { aviso == null && seleccionado == null }
+
+        /** [orderId] salió de la lista: si «Ver en «Por entregar»» la dejó en él, vuelve completa (quedaba en «No encontramos…»). */
+        fun alSalir(orderId: String?) = if (orderId != null && orderId == verDe) copy(busqueda = "", verDe = null) else this
     }
 
     private data class BusquedaAlLlegar(val q: String, val guardados: List<Guardado>, val siguiente: String?, val coincidencias: Int?)
@@ -660,7 +665,7 @@ class PorPagarViewModel @Inject constructor(
                 // R2-6: sólo una lectura BUENA que salió después del «confirmando» dice dónde quedó el pedido (sin red o tras un 4xx, no).
                 val lecturaBuena = !e.sinConexion && !e.desactualizado
                 local.update { l ->
-                    l.copy(
+                    l.alSalir(l.verDe?.takeIf { it !in vivos }).copy(
                         quitados = if (l.quitados.keys.all { it in vivos }) l.quitados else l.quitados.filterKeys { it in vivos },
                         adelantados = if (l.adelantados.all { it in vivos }) l.adelantados else l.adelantados.filterTo(HashSet()) { it in vivos },
                         // D661: lo abierto aquí se olvida cuando el SERVIDOR ya no lo trae por abrir.
@@ -714,7 +719,7 @@ class PorPagarViewModel @Inject constructor(
     }
 
     fun buscar(texto: String) {
-        local.update { it.copy(busqueda = texto) }
+        local.update { it.copy(busqueda = texto, verDe = null) }
         buscarAlLlegar(texto)
     }
 
@@ -738,11 +743,12 @@ class PorPagarViewModel @Inject constructor(
         val pagado = it.avisoDePagado
         when {
             // La lista queda en ese folio (puede ir varias pantallas abajo); si la última lectura todavía no lo trae, completa.
-            pagado != null -> it.copy(
-                avisosDePagados = it.avisosDePagados - pagado.key,
-                busqueda = if (!ver || !pagado.value.irAPorEntregar) it.busqueda
-                else vigia.estado.value.porEntregar.firstOrNull { f -> f.orderId == pagado.key }?.folio.orEmpty(),
-            )
+            pagado != null -> {
+                val queda = it.copy(avisosDePagados = it.avisosDePagados - pagado.key)
+                if (!ver || !pagado.value.irAPorEntregar) return@update queda
+                val folio = vigia.estado.value.porEntregar.firstOrNull { f -> f.orderId == pagado.key }
+                queda.copy(busqueda = folio?.folio.orEmpty(), verDe = folio?.orderId)
+            }
             it.aviso?.irAPorEntregar == true -> it.copy(aviso = null, seleccionado = null, busqueda = "")
             else -> it.copy(aviso = null)
         }
@@ -1456,7 +1462,8 @@ class PorPagarViewModel @Inject constructor(
                         // Cancelar sólo se ofrece por pagar; lo demás, por entregar.
                         l.copy(quitados = l.quitados + (folio.orderId to Quitado(marca, accion.seccion, antes.estado, antes.faltaCentavos)))
                     }
-                    base.copy(
+                    // Con «Listo» no sale: vuelve en la lectura siguiente.
+                    base.alSalir(folio.orderId.takeIf { accion == Accion.ENTREGADO }).copy(
                         seleccionado = l.seleccionado?.takeIf { it.orderId != folio.orderId },
                         toast = when (accion) {
                             Accion.CANCELAR -> TextosPorPagar.cancelado(folio.folio)

@@ -254,13 +254,42 @@ class PorPagarDeSalidaPantallaTest {
         assertThat(textos.filter { "los cobres" in it }).isEmpty()
     }
 
+    private fun dialogo(
+        aviso: AvisoDeFolio,
+        dePagado: Boolean,
+        activity: ComponentActivity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get(),
+    ): Dialog {
+        pantalla(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))).copy(aviso = aviso, avisoDePagado = dePagado), activity = activity)
+        return ShadowDialog.getLatestDialog()
+    }
+
+    private fun pasan(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+
+    @Test
+    fun `un doble toque en el aviso de un pagado no cierra el que sigue`() {
+        fun entregalo(folio: String) = AvisoDeFolio("Folio $folio", "Ya está pagado: entrégalo", boton = "Ver en «Por entregar»", irAPorEntregar = true)
+        val activity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get()
+        val primero = dialogo(entregalo("W3G4D"), dePagado = true, activity)
+        pasan(500)
+        tocar(primero.window!!, "Entendido")
+        assertThat(cierres).containsExactly(false)
+
+        // El que sigue sale en la misma ventana y con los botones en el mismo lugar: el segundo toque del doble cae en él.
+        val segundo = dialogo(entregalo("W5M2D"), dePagado = true, activity)
+        assertThat(segundo).isSameInstanceAs(primero)
+        pasan(50)
+        assertThat(nodos(segundo.window!!).textos()).contains("Folio W5M2D")
+        tocar(segundo.window!!, "Entendido")
+        tocar(segundo.window!!, "Ver en «Por entregar»")
+        assertThat(cierres).containsExactly(false)
+
+        pasan(500)
+        tocar(segundo.window!!, "Ver en «Por entregar»")
+        assertThat(cierres).containsExactly(false, true).inOrder()
+    }
+
     @Test
     fun `el aviso de un pagado no se cierra con un toque fuera y Entendido no manda a Por entregar`() {
-        fun dialogo(aviso: AvisoDeFolio, dePagado: Boolean): Dialog {
-            val activity = Robolectric.buildActivity(SinTextosDeLibrerias::class.java).setup().get()
-            pantalla(lista(alLlegar = listOf(pagadoAlLlegar("W3G4D"))).copy(aviso = aviso, avisoDePagado = dePagado), activity = activity)
-            return ShadowDialog.getLatestDialog()
-        }
         fun Dialog.tocarFuera() = listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { onTouchEvent(MotionEvent.obtain(0, 0, it, -50f, -50f, 0)) }
         val entregalo = AvisoDeFolio("Folio W3G4D", "Ya está pagado: entrégalo", boton = "Ver en «Por entregar»", irAPorEntregar = true)
 
@@ -274,6 +303,7 @@ class PorPagarDeSalidaPantallaTest {
         val dePagado = dialogo(entregalo, dePagado = true)
         assertThat(nodos(dePagado.window!!).textos())
             .containsExactly("Folio W3G4D", "Ya está pagado: entrégalo", "Entendido", "Ver en «Por entregar»")
+        pasan(500)
         dePagado.tocarFuera()
         assertThat(cierres).isEmpty()
         tocar(dePagado.window!!, "Entendido")

@@ -2432,6 +2432,47 @@ class PorPagarViewModelTest {
     }
 
     @Test
+    fun `la busqueda que puso Ver en Por entregar se quita al salir ese folio y la que ella tecleo no`() = runTest {
+        val mio = folio("o1", folio = "W4K7", falta = "0.00", estado = "ACCEPTED")
+        val otro = folio("o8", folio = "W8M2", falta = "0.00", estado = "ACCEPTED")
+        coEvery { folios.yaLlegoPagado("v1", "o1", null) } returns yaPagado
+        coEvery { folios.entregado("v1", "o1") } returns Result.success(Unit)
+        coEvery { folios.cargarMasAlLlegar(any(), any(), any()) } returns Result.failure(java.io.IOException("sin respuesta"))
+        suspend fun trasVer(): PorPagarViewModel {
+            conGuardados(pagado())
+            estado.value = estado.value.copy(porEntregar = listOf(otro, mio))
+            val vm = vm()
+            vm.yaLlego(pagado())
+            vm.cerrarAviso()
+            assertThat(vm.ui.value.busqueda).isEqualTo("W4K7")
+            return vm
+        }
+        fun PorPagarViewModel.enLista() = ui.value.porEntregar.map { it.orderId }
+
+        // Entregado aquí: en cuanto contesta, sin esperar la lectura que sigue.
+        val aqui = trasVer()
+        aqui.entregado(mio)
+        assertThat(aqui.ui.value.busqueda).isEmpty()
+        assertThat(aqui.enLista()).containsExactly("o8")
+
+        // Que salga otro no la toca; entregado en otra caja, sí.
+        val enOtraCaja = trasVer()
+        estado.value = estado.value.copy(porEntregar = listOf(mio), actualizadoEnMs = 2_000L)
+        assertThat(enOtraCaja.ui.value.busqueda).isEqualTo("W4K7")
+        estado.value = estado.value.copy(porEntregar = listOf(otro), actualizadoEnMs = 3_000L)
+        assertThat(enOtraCaja.ui.value.busqueda).isEmpty()
+        assertThat(enOtraCaja.enLista()).containsExactly("o8")
+
+        // La que ella tecleó es suya, aunque sea el mismo folio.
+        val suya = trasVer()
+        suya.buscar("W4K")
+        suya.buscar("W4K7")
+        suya.entregado(mio)
+        estado.value = estado.value.copy(porEntregar = listOf(otro), actualizadoEnMs = 4_000L)
+        assertThat(suya.ui.value.busqueda).isEqualTo("W4K7")
+    }
+
+    @Test
     fun `mientras sale el Ya llego de un guardado el de un pagado espera`() = runTest {
         val g = guardado()
         conGuardados(g, pagado("o2", folio = "W5M2"))

@@ -1,5 +1,6 @@
 package com.jaac.avoqado_tpv.features.onlineorders.presentation
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -222,6 +223,10 @@ internal fun PorPagarContenido(
     }
 
     ui.aviso?.let { aviso ->
+        // Los de pagados salen uno tras otro con los botones en el mismo lugar: en su primer medio segundo no cuentan los toques, o uno doble
+        // cerraba el segundo sin que se leyera.
+        val salio = remember(aviso) { SystemClock.uptimeMillis() }
+        val cerrar = { ver: Boolean -> if (!ui.avisoDePagado || SystemClock.uptimeMillis() - salio >= 500) onCerrarAviso(ver) }
         AlertDialog(
             // El de un pagado llega cuando el SERVIDOR contesta: con toques seguidos, uno fuera lo cerraba sin que se leyera.
             onDismissRequest = { if (!ui.avisoDePagado) onCerrarAviso(true) },
@@ -229,11 +234,11 @@ internal fun PorPagarContenido(
             text = { Text(aviso.cuerpo) },
             // «Ver en «Por entregar»» deja la lista en ese folio: con más gente llegando, «Entendido» la deja donde iba.
             dismissButton = if (!ui.avisoDePagado || !aviso.irAPorEntregar) null else {
-                { TextButton(onClick = { onCerrarAviso(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.ENTENDIDO) } }
+                { TextButton(onClick = { cerrar(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(TextosPorPagar.ENTENDIDO) } }
             },
             confirmButton = {
                 // Un solo botón para los demás, también «No se pudo confirmar si ya llegó…» (Rumbo A: sin «Revisar»).
-                TextButton(onClick = { onCerrarAviso(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
+                TextButton(onClick = { cerrar(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(aviso.boton) }
             },
         )
     }

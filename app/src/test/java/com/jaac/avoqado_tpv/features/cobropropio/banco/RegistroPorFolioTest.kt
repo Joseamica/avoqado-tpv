@@ -28,6 +28,7 @@ import com.jaac.avoqado_tpv.features.payment.data.repository.FastPaymentRecorder
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentContext
 import com.jaac.avoqado_tpv.features.payment.domain.model.PaymentReceipt
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
+import com.jaac.avoqado_tpv.features.payments.domain.models.ResultadoLigaRecibo
 import com.jaac.avoqado_tpv.features.shift.data.repository.ConsultaDelCierreDeCaja
 import com.jaac.avoqado_tpv.features.shift.domain.LocalShiftObligation
 import io.mockk.coEvery
@@ -821,8 +822,43 @@ class RegistroPorFolioTest {
         val otro = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 2)
         val (r2, antes) = conEvidenciaEnVuelo(otro) { "pago-de-otra-fuente" }
         assertEquals("con otro pago, la fila no se toca", antes, b.fila(otro))
-        assertEquals("pago-de-otra-fuente", r2?.paymentId)
-        assertNull(r2?.recibo)
+        assertNull("sin la liga de ese pago (aquí no hay red para pedirla) no hay recibo que pintar", r2)
+    }
+
+    /**
+     * hz:6e9bf65f:D8: el SERVIDOR registró el folio por su cuenta. El ticket es la liga de ESE pago, con el importe y la propina de la fila, y
+     * pedirlo nunca manda el cobro. Sin sesión ni se pregunta; sin red o con un error del SERVIDOR, todavía no hay ticket.
+     */
+    @Test(timeout = T) fun `el ticket de lo que registro el SERVIDOR sale de su liga con el importe de la fila`() = banco { b ->
+        val folio = insertarAprobado(b, VENUE, EstadoDelRegistro.PENDIENTE, creadoEnMs = 1) {
+            it.copy(contextoJson = contexto(AttemptId(it.attemptId), VENUE, propina = BigDecimal("15.00")))
+        }
+        assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, "pago-del-servidor"))
+        var sesion = true
+        var contesta: ResultadoLigaRecibo = ResultadoLigaRecibo.SinRed
+        val pedidas = mutableListOf<Pair<String, String>>()
+        val registrador = RegistradorDelMotor(
+            b.libreta, recuperacion(b, sesion = { sesion }, liga = { venue, pago -> pedidas += venue to pago; contesta }),
+        )
+        fun ticket() = runBlocking { registrador.registrarYa(folio) }
+
+        assertNull("sin red", ticket())
+        contesta = ResultadoLigaRecibo.FalloDelServidor(404)
+        assertNull("con un error del SERVIDOR", ticket())
+        assertEquals(List(2) { VENUE to "pago-del-servidor" }, pedidas)
+        contesta = ResultadoLigaRecibo.Obtenida("https://recibos.ejemplo/r/1?k=llave-1", autofacturaAvailable = true, accessKey = "llave-1")
+        sesion = false
+        assertNull("sin sesión", ticket())
+        assertEquals("sin sesión ni se pregunta", 2, pedidas.size)
+        sesion = true
+        assertEquals(
+            RegistroDelFolio(
+                "pago-del-servidor",
+                PaymentReceipt("pago-del-servidor", "https://recibos.ejemplo/r/1?k=llave-1", "llave-1", BigDecimal("85.00"), BigDecimal("15.00"), true),
+            ),
+            ticket(),
+        )
+        assertEquals("nunca manda el cobro", 0, b.servidor.postsFast.size)
     }
 
     /** Las obligaciones del motor de un cierre, por folio. */
@@ -841,9 +877,10 @@ class RegistroPorFolioTest {
     private fun recuperacion(
         b: BancoSobreLaBase, libreta: Libreta = b.libreta, sesion: () -> Boolean = { true }, reloj: () -> Long = { pared(b) },
         dao: LibretaDao = b.db.libretaDao(), alUnirse: (String) -> Unit = {},
+        liga: suspend (String, String) -> ResultadoLigaRecibo = { _, _ -> ResultadoLigaRecibo.SinRed },
     ) = LedgerApprovalRecovery(
         b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), puedeRegistrar = sesion,
-        libretaDelMotor = { libreta }, daoDelMotor = { dao }, relojDePared = reloj, alUnirse = alUnirse,
+        libretaDelMotor = { libreta }, daoDelMotor = { dao }, relojDePared = reloj, alUnirse = alUnirse, liga = liga,
     )
 
     private fun registrar(
@@ -889,9 +926,9 @@ class RegistroPorFolioTest {
     }
 
     /** El contexto que guarda la Caja al anotar: el `FastPayment` completo, con el folio como llave de idempotencia. */
-    private fun contexto(id: AttemptId, venue: String): String = Gson().toJson(
+    private fun contexto(id: AttemptId, venue: String, propina: BigDecimal = BigDecimal.ZERO): String = Gson().toJson(
         PaymentContext.FastPayment(
-            venueId = venue, staffId = "staff-prueba", amount = BigDecimal(IMPORTE).movePointLeft(2),
+            venueId = venue, staffId = "staff-prueba", amount = BigDecimal(IMPORTE).movePointLeft(2) - propina, tip = propina,
             merchantAccountId = "cuenta-prueba", deviceSerialNumber = "serie-prueba", idempotencyKey = id.valor,
             shiftMembership = "NO_SHIFT_SYSTEM",
         ),

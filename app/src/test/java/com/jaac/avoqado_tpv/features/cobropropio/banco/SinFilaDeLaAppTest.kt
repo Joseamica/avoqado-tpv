@@ -20,11 +20,13 @@ import com.jaac.avoqado_tpv.features.cobropropio.ArmadoDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.CobroConElMotor
 import com.jaac.avoqado_tpv.features.cobropropio.DuenoDelLector
 import com.jaac.avoqado_tpv.features.cobropropio.RegistradorDelMotor
+import com.jaac.avoqado_tpv.features.cobropropio.RegistroDelFolio
 import com.jaac.avoqado_tpv.features.cobropropio.assumeElMotorSeOfrece
 import com.jaac.avoqado_tpv.features.cobropropio.devolucionDelMotorQueEstorba
 import com.jaac.avoqado_tpv.features.cobropropio.TextosDelMotor
 import com.jaac.avoqado_tpv.features.cobropropio.sesionDeCajaAbierta
 import com.jaac.avoqado_tpv.features.cobropropio.ventaParaDevolver
+import com.jaac.avoqado_tpv.features.onlineorders.domain.ComandaDeFolio
 import com.jaac.avoqado_tpv.features.payment.data.api.PaymentApiService
 import com.jaac.avoqado_tpv.features.payment.data.ledger.LedgerApprovalRecovery
 import com.jaac.avoqado_tpv.features.payment.data.ledger.PaymentAttemptLedger
@@ -33,6 +35,7 @@ import com.jaac.avoqado_tpv.features.payment.domain.PaymentState
 import com.jaac.avoqado_tpv.features.payment.domain.repository.RefundQueueRepository
 import com.jaac.avoqado_tpv.features.payment.domain.usecase.RecordPaymentUseCase
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.TextosNoSeCobro
+import com.jaac.avoqado_tpv.features.payments.domain.models.ResultadoLigaRecibo
 import com.jaac.avoqado_tpv.features.shift.data.legacyShiftBoundaryFixture
 import com.jaac.avoqado_tpv.features.shift.data.task5RoomShiftRepository
 import com.jaac.avoqado_tpv.features.shift.data.repository.ShiftRepository
@@ -40,6 +43,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -375,10 +380,108 @@ class SinFilaDeLaAppTest {
         sinFilaDeLaApp(folio.valor, posts = RecordPaymentUseCase.MAX_RETRIES) // sólo los de la primera toma: manda la pausa
     }
 
+    /**
+     * Auditoría r1: el SERVIDOR registra el cobro por su cuenta (el aviso de Blumon) y la evidencia no trae el recibo. La pantalla decía «Total
+     * pagado $0.00», sin QR y sin el aviso: ahora le pide el ticket de ese pago, y mientras no llegue sigue «Ticket pendiente».
+     */
+    @Test(timeout = T) fun `el cobro que registro el SERVIDOR trae su ticket con su importe y nunca en ceros`() {
+        assumeElMotorSeOfrece()
+        fun Escena.traeSuTicket() {
+            hasta("la pantalla trae el recibo") { exito()?.receipt != null }
+            val recibo = exito()!!.receipt!!
+            assertEquals("el total que ve la cajera", 0, BigDecimal("100.00").compareTo(recibo.totalAmount))
+            assertEquals(0, BigDecimal("100.00").compareTo(recibo.baseAmount))
+            assertEquals("el QR es de ESE pago", PAGO to ligaDe(PAGO).receiptUrl, recibo.paymentId to recibo.receiptUrl)
+            assertNull("sin el aviso", exito()!!.pendingSyncMessage)
+            assertTrue("ningún otro recibo antes: $historia", historia.filterIsInstance<PaymentState.Success>().all { it.receipt == null || it.receipt == recibo })
+            vm.resetPayment()
+            assertEquals("salir ya no vuelve a pintar el cobro", PaymentState.Idle, vm.state.value)
+        }
+        // En vivo: la evidencia llega mientras los envíos de la terminal fallan.
+        escena {
+            liga = { _, pago -> ligaDe(pago) }
+            b.servidor.codigoDelFast = 503
+            val folio = AttemptId(cobrar("100.00"))
+            hasta("el envío 1") { b.postsFast.isNotEmpty() }
+            assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, PAGO))
+            for (n in 2..RecordPaymentUseCase.MAX_RETRIES) hasta("el envío $n") { b.postsFast.size >= n }
+            traeSuTicket()
+        }
+        // Minutos después, con «Ticket pendiente» a la vista.
+        escena {
+            val espera = Espera(this)
+            val comanda = ComandaDeFolio("cordendelaprueba000000001", "W-1", nombre = null, nota = null, renglones = emptyList())
+            val folio = ticketPendiente { vm.setFolio(comanda) }
+            assertTrue(b.libreta.guardarEvidenciaDelServidor(folio, PAGO))
+            espera.unaVuelta()
+            assertNull("sin su ticket no se da por completo", exito()!!.receipt)
+            assertNotNull("el aviso sigue", exito()!!.pendingSyncMessage)
+            verify(exactly = 0) { armado.despuesDeCobrarFolio.alConfirmarse(any()) }
+
+            liga = { _, pago -> ligaDe(pago) }
+            espera.unaVuelta()
+            traeSuTicket()
+            verify(exactly = 1) { armado.despuesDeCobrarFolio.alConfirmarse(comanda) }
+            sinFilaDeLaApp(folio.valor, posts = RecordPaymentUseCase.MAX_RETRIES) // pedir el ticket no manda el cobro otra vez
+        }
+    }
+
+    /** Salir con el cobro pendiente vuelve a pintar el éxito y a registrar: con las dos esperas, la de antes le quitaría el aviso a la mitad. */
+    @Test(timeout = T) fun `al volver a pintarse el exito queda una sola espera del recibo`() = escena {
+        assumeElMotorSeOfrece()
+        vm.registroDelMotor = { null }
+        quedaPendiente()
+        val laDeAntes = armado.esperaDelRecibo()!!
+        assertTrue(laDeAntes.isActive)
+        vm.resetPayment()
+        hasta("la espera nueva") { armado.esperaDelRecibo() !== laDeAntes }
+        assertFalse("la de antes se cortó", laDeAntes.isActive)
+        assertTrue(armado.esperaDelRecibo()!!.isActive)
+    }
+
+    /** La pregunta seguía en vuelo cuando la pantalla pasó a otro cobro: su respuesta no lo toca, y ya nadie vuelve a preguntar. */
+    @Test(timeout = T) fun `la respuesta tardia no toca el cobro que ya esta en pantalla`() {
+        assumeElMotorSeOfrece()
+        for (tardia in listOf(RegistroDelFolio("pay-1", ArmadoDelMotor.recibo()), null)) escena {
+            val puerta = CompletableDeferred<RegistroDelFolio?>()
+            val preguntas = AtomicInteger()
+            vm.registroDelMotor = { if (preguntas.incrementAndGet() == 1) null else puerta.await() }
+            quedaPendiente()
+            armado.principal.scheduler.advanceTimeBy(5_001)
+            assertEquals("la pregunta va en vuelo", 2, preguntas.get())
+            armado.otroCobroEnPantalla()
+            puerta.complete(tardia)
+            hasta("la espera terminó") { armado.esperaDelRecibo()!!.isCompleted }
+            assertTrue("el que está en pantalla sigue sin resolver", armado.sinResolver())
+            assertNull(exito()!!.receipt)
+        }
+    }
+
+    /** El recibo puede llegar con esta pantalla tapada (una devolución que pidió el POS): las banderas ya son de la de encima. */
+    @Test(timeout = T) fun `el recibo que llega con la pantalla tapada no suelta la terminal de la de encima`() = escena {
+        assumeElMotorSeOfrece()
+        var registro: RegistroDelFolio? = null
+        vm.registroDelMotor = { registro }
+        quedaPendiente()
+        with(armado.estadoDelCobro) { entraPantallaDeCobro(); setChargeAttemptActive(true); setCharging(true) }
+        registro = RegistroDelFolio("pay-1", ArmadoDelMotor.recibo())
+        armado.principal.scheduler.advanceTimeBy(5_001)
+        hasta("el recibo") { exito()?.receipt != null }
+        assertTrue(armado.estadoDelCobro.isCharging())
+        assertTrue(armado.estadoDelCobro.isChargeAttemptActive())
+    }
+
+    /** «Ticket pendiente» con lo que la prueba puso en `registroDelMotor` (sin red ni envíos): la venta terminó y la espera corre. */
+    private fun Escena.quedaPendiente() {
+        cobrar("100.00")
+        hasta("la espera") { armado.esperaDelRecibo() != null && armado.flujo()?.isActive != true && !armado.estadoDelCobro.isCharging() }
+    }
+
     /** Aprobado con el SERVIDOR caído: la primera toma gasta sus envíos (~7.5 s de pared), queda el aviso y la terminal, libre. */
-    private fun Escena.ticketPendiente(): AttemptId {
+    private fun Escena.ticketPendiente(alCobrar: () -> Unit = {}): AttemptId {
         b.servidor.codigoDelFast = 503
         val folio = AttemptId(cobrar("100.00"))
+        alCobrar()
         for (n in 1..RecordPaymentUseCase.MAX_RETRIES) hasta("el envío $n") { b.postsFast.size >= n }
         hasta("el aviso") { exito()?.pendingSyncMessage != null }
         assertNull(exito()!!.receipt)
@@ -490,6 +593,10 @@ class SinFilaDeLaAppTest {
         const val VENUE = "venue-1"
         const val STAFF = "staff-1"
         const val COMPROMISO = "comprometerYReclamar"
+
+        /** El pago que el SERVIDOR registró por su cuenta y lo que contesta al pedirle su ticket. */
+        const val PAGO = "pago-del-servidor"
+        fun ligaDe(pago: String) = ResultadoLigaRecibo.Obtenida("https://recibos.ejemplo/r/sim/$pago?k=llave-$pago", true, "llave-$pago")
     }
 }
 
@@ -498,8 +605,11 @@ internal class Escena(
     val b: BancoSobreLaBase, turnos: ShiftRepository, topeDelRegistro: Long,
     dueno: DuenoDelLector = DuenoDelLector.MOTOR, colaDeReembolsos: RefundQueueRepository = mockk(relaxed = true),
 ) {
+    /** Lo que contesta el SERVIDOR al pedirle el ticket de un pago; sin red, mientras la prueba no diga otra cosa. */
+    @Volatile var liga: (venueId: String, pagoId: String) -> ResultadoLigaRecibo = { _, _ -> ResultadoLigaRecibo.SinRed }
+
     /** Una sola recuperación para la escena, como el `@Singleton` de producción: el registro en vuelo de un folio es uno por proceso. */
-    val recuperacion = recuperacion(b)
+    val recuperacion = recuperacion(b) { venueId, pagoId -> liga(venueId, pagoId) }
     val armado = ArmadoDelMotor(
         dueno, ledgerReal = PaymentAttemptLedger(b.db.paymentAttemptDao(), mockk(relaxed = true)), turnos = turnos, refundQueue = colaDeReembolsos,
         recuperacion = recuperacion,
@@ -570,8 +680,9 @@ internal class Escena(
     fun cerrar() = armado.cerrar()
 }
 
-private fun recuperacion(b: BancoSobreLaBase) = LedgerApprovalRecovery(
+private fun recuperacion(b: BancoSobreLaBase, liga: suspend (String, String) -> ResultadoLigaRecibo) = LedgerApprovalRecovery(
     b.db.paymentAttemptDao(), FastPaymentRecorder(api(b)), mockk(), libretaDelMotor = { b.libreta }, daoDelMotor = { b.db.libretaDao() },
+    liga = liga,
 )
 
 private fun api(b: BancoSobreLaBase): PaymentApiService = Retrofit.Builder().baseUrl(b.urlDelServidor + "api/v1/")

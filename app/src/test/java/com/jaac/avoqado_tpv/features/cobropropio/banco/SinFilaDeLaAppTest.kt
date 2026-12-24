@@ -319,8 +319,8 @@ class SinFilaDeLaAppTest {
                 runBlocking { recuperacion.recoverDelMotor(VENUE, System.currentTimeMillis() + LedgerApprovalRecovery.pausaBlumon(9)) }
                 b.fila(folio)?.registro == EstadoDelRegistro.REGISTRADO
             }
-            val ultimo = b.postsFast.last().body.clone().readUtf8()
-            assertEquals("con la pantalla ${if (viva) "viva" else "cerrada"}: $ultimo", !viva, "edadDelIntentoMs" in ultimo)
+            val conEdad = b.postsFast.map { "edadDelIntentoMs" in it.body.clone().readUtf8() }
+            assertEquals("con la pantalla ${if (viva) "viva" else "cerrada"}", List(conEdad.size) { !viva }, conEdad)
         }
     }
 

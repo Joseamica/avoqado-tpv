@@ -310,9 +310,7 @@ class LedgerApprovalRecovery(
             // Revisión final A4: la hora al tomar ESTE folio; una pasada larga no le acorta el arriendo a los últimos.
             val ahora = maxOf(now, relojDePared())
             if (!libreta.tomarRegistro(folio, ahora, ahora + pausaBlumon(f.registroIntentos))) return Desenlace(null)
-            val context = contextoDelMotor(f)?.let {
-                if (it is PaymentContext.FastPayment && folio.valor in vistos) it.copy(capturadoEnAparato = null) else it
-            }
+            val context = contextoDelMotor(f)
             if (context == null) {
                 // Revisión final A2: nunca un arriendo eterno. El intento cuenta y vuelve tras su pausa (un arreglo lo destraba solo);
                 // con sus intentos agotados, la Caja manda a soporte ([seRegistraSolaDelMotor]). No es de red.
@@ -369,7 +367,9 @@ class LedgerApprovalRecovery(
         var c = context
         var van = 0
         while (true) {
-            val resultado = (if (c is PaymentContext.OrderPayment) order else fast).recordPayment(c, tarjeta, autorizacion, folio)
+            // [laCajeraLoVio] se mira en cada envío: la pasada que pide el motor puede ganarle a la marca, y una cuenta que ya no existe acaba suelta.
+            val enviado = if (c is PaymentContext.FastPayment && folio in vistos) c.copy(capturadoEnAparato = null) else c
+            val resultado = (if (enviado is PaymentContext.OrderPayment) order else fast).recordPayment(enviado, tarjeta, autorizacion, folio)
             val error = resultado.exceptionOrNull() ?: return resultado
             if (c is PaymentContext.OrderPayment && error is BackendHttpException && error.statusCode == 404 &&
                 error.errorCode == CODIGO_ORDEN_INEXISTENTE

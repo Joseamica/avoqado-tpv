@@ -130,12 +130,13 @@ class RegistroDeCuentaTest {
         val folio = ventaAprobada(b)
         b.servidor.rechazoDeLaOrden = { 404 to "ORDER_NOT_FOUND" }
 
-        assertEquals(1, pasada(b))
+        assertEquals(1, runBlocking { recuperacion(b).apply { laCajeraLoVio(folio) }.recoverDelMotor(VENUE, pared(b)) })
 
         assertEquals(1, b.servidor.postsOrden.size)
         assertEquals(listOf(PostFast(VENUE, folio.valor, folio.valor)), b.servidor.postsFast.toList())
         val cuerpo = JsonParser.parseString(b.postsFast.single().body.clone().readUtf8()).asJsonObject
         assertEquals("con su importe y su propina", 8_500 to 1_500, cuerpo["amount"].asInt to cuerpo["tip"].asInt)
+        assertFalse("la CAJERA la vio cobrada: suelta, tampoco abre el caso de tarjeta tardía", cuerpo.has("edadDelIntentoMs"))
         assertEquals(EstadoDelRegistro.REGISTRADO, b.fila(folio)?.registro)
     }
 

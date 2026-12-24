@@ -107,37 +107,20 @@ data class ReportPeriod(
         }
 
         /**
-         * Create a period for the last N days
+         * Create a period for the last N days, up to now
          */
-        fun last7Days(): ReportPeriod {
-            val end = Instant.now()
-            val start = end.minus(7, ChronoUnit.DAYS)
-            return ReportPeriod(
-                startDate = start,
-                endDate = end,
-                type = PeriodType.LAST_7_DAYS
-            )
-        }
+        fun last7Days(zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO, ahora: Instant = Instant.now()): ReportPeriod =
+            ultimosDias(7, PeriodType.LAST_7_DAYS, zoneId, ahora)
 
-        fun last30Days(): ReportPeriod {
-            val end = Instant.now()
-            val start = end.minus(30, ChronoUnit.DAYS)
-            return ReportPeriod(
-                startDate = start,
-                endDate = end,
-                type = PeriodType.LAST_30_DAYS
-            )
-        }
+        fun last30Days(zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO, ahora: Instant = Instant.now()): ReportPeriod =
+            ultimosDias(30, PeriodType.LAST_30_DAYS, zoneId, ahora)
 
-        fun last90Days(): ReportPeriod {
-            val end = Instant.now()
-            val start = end.minus(90, ChronoUnit.DAYS)
-            return ReportPeriod(
-                startDate = start,
-                endDate = end,
-                type = PeriodType.LAST_90_DAYS
-            )
-        }
+        fun last90Days(zoneId: ZoneId = com.jaac.avoqado_tpv.core.util.VenueTimeZone.MEXICO, ahora: Instant = Instant.now()): ReportPeriod =
+            ultimosDias(90, PeriodType.LAST_90_DAYS, zoneId, ahora)
+
+        /** En días del negocio y no de 24 horas: con un cambio de horario en medio empezaba una hora corrido (hz:3f3a16d1:D6). */
+        private fun ultimosDias(dias: Long, type: PeriodType, zoneId: ZoneId, ahora: Instant) =
+            ReportPeriod(startDate = ahora.atZone(zoneId).minusDays(dias).toInstant(), endDate = ahora, type = type)
 
         /**
          * Create a custom period with specified dates

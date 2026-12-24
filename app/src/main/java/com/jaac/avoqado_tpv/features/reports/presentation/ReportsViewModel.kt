@@ -382,9 +382,9 @@ class ReportsViewModel @Inject constructor(
     private fun periodoAlDia(type: PeriodType = currentPeriod.type): ReportPeriod {
         val base = when (type) {
             PeriodType.TODAY -> ReportPeriod.today(venueZoneId)
-            PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days()
-            PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days()
-            PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days()
+            PeriodType.LAST_7_DAYS -> ReportPeriod.last7Days(venueZoneId)
+            PeriodType.LAST_30_DAYS -> ReportPeriod.last30Days(venueZoneId)
+            PeriodType.LAST_90_DAYS -> ReportPeriod.last90Days(venueZoneId)
             PeriodType.CUSTOM -> currentPeriod.copy(previousPeriodStart = null, previousPeriodEnd = null)
         }
         return if (_isComparisonEnabled.value) ReportPeriod.comparison(base.startDate, base.endDate, type, venueZoneId) else base

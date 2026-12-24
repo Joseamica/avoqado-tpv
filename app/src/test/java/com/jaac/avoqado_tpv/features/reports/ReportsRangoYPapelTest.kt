@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -175,6 +177,30 @@ class ReportsRangoYPapelTest {
         vm.loadCustomDateRange(dia("2026-11-01"), dia("2026-11-15"))
         vm.refresh()
         assertEquals(dia("2026-11-01") to dia("2026-11-15"), ultimoPeriodoPedido().let { it.startDate to it.endDate })
+    }
+
+    // ── Comparación en «Personalizado» (hz:3813e5ba:D1) ──
+
+    @Test
+    fun `apagar la comparacion en Personalizado quita los porcentajes y conserva el rango`() {
+        val vm = negocio.viewModel()
+        val rango = ReportPeriod.custom(dia("2026-11-01"), dia("2026-11-15"))
+        coEvery { negocio.repo.getSalesSummary(any(), match { it.startDate == rango.startDate }) } returns
+            Result.Success(negocio.deTodos.copy(totalSales = BigDecimal("111.00")))
+        fun enPantalla() = vm.state.value as ReportsState.Success
+
+        vm.loadCustomDateRange(rango.startDate, rango.endDate)
+        vm.toggleComparison(true)
+        assertNotNull(enPantalla().comparison)
+
+        vm.toggleComparison(false)
+        assertNull("siguen los porcentajes con la comparación apagada", enPantalla().comparison)
+        assertEquals(rango, enPantalla().period)
+        assertEquals(BigDecimal("111.00"), ventasEnPantalla(vm))
+
+        vm.toggleComparison(true)
+        assertNotNull(enPantalla().comparison)
+        assertEquals(rango.startDate to rango.endDate, enPantalla().period.let { it.startDate to it.endDate })
     }
 
     // ── D5 ──

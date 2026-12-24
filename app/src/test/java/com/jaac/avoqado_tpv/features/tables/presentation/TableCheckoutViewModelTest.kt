@@ -2565,10 +2565,9 @@ class TableCheckoutViewModelTest {
     fun D86_mesa_abierta_sin_red_aqui_cobra_sus_rondas_menos_su_efectivo() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val saldo = SaldoDeMesaSinRed(syncOutbox)
-        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal("65.00"))
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns listOf(
             filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}"""),
-            filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}"""),
+            filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[],"valorLocal":65.00}"""),
             filaD86("c1", SyncIntentTypes.PAY_CASH, """{"localOrderId":"local-1","amountCents":2000,"tipCents":0}"""),
         )
         coEvery { repository.payCash(venueId, "local-1", true, BigDecimal("45.00"), any(), any()) } returns
@@ -2716,10 +2715,9 @@ class TableCheckoutViewModelTest {
     fun D86_r1_1_la_promocion_durante_un_abono_no_lo_da_por_saldado() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val saldo = SaldoDeMesaSinRed(syncOutbox)
-        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal("100.00"))
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns listOf(
             filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}"""),
-            filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}"""),
+            filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[],"valorLocal":100.00}"""),
         )
         every { tableSyncCoordinator.onAck(any(), any(), any(), any(), any()) } returns Unit
         // Mientras el abono de $40 espera, otro camino confirma la apertura.
@@ -2788,8 +2786,7 @@ class TableCheckoutViewModelTest {
     fun D86_r2_2_una_apertura_rechazada_despues_de_pintar_el_saldo_no_deja_cobrar() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val saldo = SaldoDeMesaSinRed(syncOutbox)
-        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal("100.00"))
-        val ronda = filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}""")
+        val ronda = filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[],"valorLocal":100.00}""")
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns
             listOf(filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}"""), ronda)
         val viewModel = createViewModel(saldo)
@@ -2897,8 +2894,7 @@ class TableCheckoutViewModelTest {
     fun D86_r7_H3_un_rechazo_de_la_apertura_vuelve_gris_el_efectivo_sin_tocar_nada() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val saldo = SaldoDeMesaSinRed(syncOutbox)
-        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal("100.00"))
-        val ronda = filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}""")
+        val ronda = filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[],"valorLocal":100.00}""")
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns
             listOf(filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}"""), ronda)
         val viewModel = createViewModel(saldo)
@@ -3259,10 +3255,9 @@ class TableCheckoutViewModelTest {
     fun P1_D19_mesa_abierta_sin_red_aqui_rechazada_no_reofrece_efectivo_con_el_saldo_de_antes() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val saldo = SaldoDeMesaSinRed(syncOutbox)
-        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal("65.00"))
         var filas = listOf(
             filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}"""),
-            filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}"""),
+            filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[],"valorLocal":65.00}"""),
         )
         var espera: CompletableDeferred<Unit>? = null
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } coAnswers { espera?.await(); filas }
@@ -5262,9 +5257,8 @@ class TableCheckoutViewModelTest {
     private fun mesaSinRedEnPartes(total: String): TableCheckoutViewModel {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val saldo = SaldoDeMesaSinRed(syncOutbox)
-        saldo.libreta.anotarRonda("local-1", "r1", BigDecimal(total))
         colaDeLaMesa += filaD86("abrir", SyncIntentTypes.OPEN_TABLE, """{"tableId":"mesa-1","localOrderId":"local-1"}""")
-        colaDeLaMesa += filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[]}""")
+        colaDeLaMesa += filaD86("r1", SyncIntentTypes.ADD_ITEMS, """{"localOrderId":"local-1","items":[],"valorLocal":$total}""")
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } answers { colaDeLaMesa.toList() }
         coEvery { repository.payCash(venueId, "local-1", true, any(), any(), any()) } coAnswers {
             val centavos = arg<BigDecimal>(3).movePointRight(2).toLong()

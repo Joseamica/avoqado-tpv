@@ -178,14 +178,14 @@ data class OpenCheckSummary(
     val waiterId: String? = null,
     val waiterName: String? = null,
     val createdAt: String? = null,
-    /** hz:d9cc7052:D2: lo que falta según el SERVIDOR. `null` con un SERVIDOR viejo o en una cuenta de otro sistema. */
+    /** hz:d9cc7052:D2: lo que falta según el SERVIDOR o, [sinSubir], según la cola. `null` con un SERVIDOR viejo o en una cuenta de otro sistema. */
     val saldo: SaldoDeLaCuenta? = null,
     /** hz:d9cc7052:D2: la cuenta de la que nació por una ronda tardía: el efectivo sin red de ésa puede caer aquí. `null` = no nació así. */
     val cuentaAparteDe: String? = null,
     /** hz:403fe421:D5: la abrió ESTA terminal sin red y todavía no sube: [id] es el local. Nunca viene del SERVIDOR. */
     val sinSubir: Boolean = false,
     /**
-     * hz:403fe421:D5: no se sabe cuánto lleva (sin subir y la app se reinició, o recién subida y el plano nuevo no llega): no se pinta un importe inventado. En negativo a
+     * hz:403fe421:D5: no se sabe cuánto lleva (sin subir y con algo que no es pedir o cobrar, o recién subida y el plano nuevo no llega): no se pinta un importe inventado. En negativo a
      * propósito: Gson no usa los valores por default, y lo que viene del SERVIDOR sin este campo queda en `false`.
      */
     val importeDesconocido: Boolean = false,

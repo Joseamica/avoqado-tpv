@@ -128,7 +128,7 @@ class TableOrderViewModelTest {
         coEvery { syncOutbox.ultimaSecuencia(any()) } coAnswers { secuenciaDeLaCola }
         coEvery { syncOutbox.dismissRejected(any(), any()) } returns true
         saldoDeMesaSinRed = SaldoDeMesaSinRed(syncOutbox)
-        envioDeRondas = EnvioDeRondas(pendingCart, tableSession, repository, syncOutbox, saldoDeMesaSinRed)
+        envioDeRondas = EnvioDeRondas(pendingCart, tableSession, repository, syncOutbox)
     }
 
     @After
@@ -2514,7 +2514,7 @@ class TableOrderViewModelTest {
         coEvery { syncOutbox.enqueue(venueId, SyncIntentTypes.ADD_ITEMS, any(), any()) } returns "r1"
         coEvery { syncOutbox.vivasQueMencionan(venueId, "local-1") } returns listOf(
             SyncIntentEntity(id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}"""),
-            SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[]}"""),
+            SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[],"valorLocal":90.00}"""),
         )
         val viewModel = createViewModel()
         pendingCart.addSimple(productId = "prod-1", name = "Café", unitPrice = BigDecimal("45.00"))
@@ -2603,7 +2603,7 @@ class TableOrderViewModelTest {
     fun D86_r4_un_calculo_viejo_del_saldo_que_llega_tarde_no_esconde_pagar() = runTest {
         tableSession.open(tableId = "mesa-1", localOrderId = "local-1")
         val apertura = SyncIntentEntity(id = "abrir", venueId = venueId, seq = 1, type = SyncIntentTypes.OPEN_TABLE, payloadJson = """{"tableId":"mesa-1","localOrderId":"local-1"}""")
-        val ronda = SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[]}""")
+        val ronda = SyncIntentEntity(id = "r1", venueId = venueId, seq = 2, type = SyncIntentTypes.ADD_ITEMS, payloadJson = """{"localOrderId":"local-1","items":[],"valorLocal":100.00}""")
         val vieja = CompletableDeferred<Unit>()
         var consultas = 0
         // La primera consulta (antes de la ronda) tarda y llega al final, sin la ronda.

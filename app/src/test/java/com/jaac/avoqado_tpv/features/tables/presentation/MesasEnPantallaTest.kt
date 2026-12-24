@@ -846,14 +846,15 @@ class MesasEnPantallaTest {
         assertThat(cobros).isEqualTo(1)
     }
 
-    /** Los que cobran, mandan la ronda o cancelan la cuenta. Uno nuevo que haga eso va aquí, con su seguro. */
+    /** Los que cobran, mandan la ronda o cancelan, separan (hz:14c40593:D5), regresan o juntan la cuenta. Uno nuevo que haga eso va aquí, con su seguro. */
     @Test
-    fun D4_los_seis_botones_delicados_llevan_su_seguro() {
+    fun D4_los_nueve_botones_delicados_llevan_su_seguro() {
         val carpeta = File("src/main/java/com/jaac/avoqado_tpv/features/tables/presentation")
         val conSeguro = carpeta.listFiles()!!.filter { it.name != "SinDobleToque.kt" }
             .associate { it.name to it.readText().split(".sinToquesDeAntes(").size - 1 }.filterValues { it > 0 }
         assertThat(conSeguro).containsExactly(
-            "CalcularElCambio.kt", 1, "CancelOrderSheet.kt", 1, "TableMenuScreen.kt", 1, "TableOrderScreen.kt", 1, "TableCheckoutScreen.kt", 2,
+            "CalcularElCambio.kt", 1, "CancelOrderSheet.kt", 1, "TableMenuScreen.kt", 1, "TableOrderScreen.kt", 1, "TableCheckoutScreen.kt", 4,
+            "SplitOrderSheet.kt", 1,
         )
     }
 

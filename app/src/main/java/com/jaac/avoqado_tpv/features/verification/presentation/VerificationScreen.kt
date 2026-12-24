@@ -31,6 +31,7 @@ import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoSecondaryButton
 import com.jaac.avoqado_tpv.core.presentation.components.LocalResponsiveSizes
 import com.jaac.avoqado_tpv.core.presentation.components.ResponsiveScaffold
 import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
+import com.jaac.avoqado_tpv.core.util.importeConDosDecimales
 import com.jaac.avoqado_tpv.features.payment.domain.ScannedProduct
 import java.io.File
 
@@ -273,7 +274,7 @@ private fun PaymentSummaryCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "$$amount",
+                text = "$${importeConDosDecimales(amount)}",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold

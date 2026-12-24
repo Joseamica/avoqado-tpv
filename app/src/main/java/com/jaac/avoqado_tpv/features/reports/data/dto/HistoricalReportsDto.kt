@@ -91,10 +91,12 @@ data class PaginationDto(
 
 /**
  * Convert DTO to domain model
+ *
+ * @param leidoA A qué hora contestó el SERVIDOR
  */
-fun HistoricalReportsResponse.toDomain(): PaginatedHistoricalData {
+fun HistoricalReportsResponse.toDomain(leidoA: Instant): PaginatedHistoricalData {
     return PaginatedHistoricalData(
-        periods = data.periods.map { it.toDomain() },
+        periods = data.periods.map { it.toDomain().leidoA(leidoA) },
         nextCursor = data.pagination.nextCursor,
         hasMore = data.pagination.hasMore
     )

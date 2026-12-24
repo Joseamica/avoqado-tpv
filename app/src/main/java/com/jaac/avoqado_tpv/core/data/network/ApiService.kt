@@ -1008,13 +1008,16 @@ interface ApiService {
      *
      * Backend-aggregated sales summary including orphan payments (no shift).
      * Works for venues with AND without the shifts module enabled.
+     *
+     * @param soloCompletadasAlCorte `true`: «Órdenes» sin las que se terminaron después de `endTime`. Un SERVIDOR anterior a él lo ignora.
      */
     @GET("tpv/venues/{venueId}/shifts-summary")
     suspend fun getShiftsSummary(
         @Path("venueId") venueId: String,
         @Query("startTime") startTime: String? = null,
         @Query("endTime") endTime: String? = null,
-        @Query("staffId") staffId: String? = null
+        @Query("staffId") staffId: String? = null,
+        @Query("soloCompletadasAlCorte") soloCompletadasAlCorte: Boolean? = null
     ): Response<com.jaac.avoqado_tpv.features.reports.data.dto.ShiftsSummaryResponse>
 
     /**

@@ -1,6 +1,7 @@
 package com.jaac.avoqado_tpv.features.tables.presentation
 
 import com.google.common.truth.Truth.assertThat
+import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_CAMBIOS
 import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.paraSeparar
@@ -404,8 +405,10 @@ class TableOrderScreenStateTest {
     @Test
     fun D4_abierta_sin_internet_o_con_la_ronda_en_camino() {
         val sinInternet = motivos(check = null, isProvisional = true)
-        assertThat(sinInternet.separar).isEqualTo("Necesita internet")
-        assertThat(sinInternet.juntar).isEqualTo("Necesita internet")
+        // La de barra se abre por la cola también con internet: ninguno dice que falta.
+        assertThat(sinInternet.separar).isEqualTo(SEPARAR_CON_CAMBIOS)
+        assertThat(sinInternet.juntar).isEqualTo("Espera a que la mesa se sincronice")
+        assertThat(sinInternet.cortesia).isEqualTo("Espera a que la mesa se sincronice")
         assertThat(sinInternet.cambiar).isNull()
         val enCamino = motivos(enviando = true)
         assertThat(enCamino.juntar).isEqualTo("La ronda se está enviando")

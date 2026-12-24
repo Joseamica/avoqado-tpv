@@ -81,6 +81,7 @@ import com.jaac.avoqado_tpv.core.presentation.theme.AvoqadoTheme
 import com.jaac.avoqado_tpv.core.presentation.theme.Spacing
 import com.jaac.avoqado_tpv.core.presentation.theme.avoqadoColors
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
+import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_CAMBIOS
 import com.jaac.avoqado_tpv.features.tables.data.SEPARAR_CON_COBRO
 import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
@@ -1061,7 +1062,7 @@ internal fun motivosDelMenu(
     // Separar y regalar van contra productos que el SERVIDOR ya conoce.
     val sinEnviados = when {
         enviados.isNotEmpty() -> null
-        isProvisional -> NECESITA_INTERNET
+        isProvisional -> SIN_SINCRONIZAR
         check == null -> SIN_CARGAR
         else -> "Primero envía la ronda a cocina"
     }
@@ -1072,19 +1073,20 @@ internal fun motivosDelMenu(
     return MotivosDelMenu(
         cambiar = ajena,
         separar = ajena ?: conPago ?: when {
-            separable == null -> sinEnviados ?: SIN_CARGAR
+            separable == null -> SEPARAR_CON_CAMBIOS.takeIf { isProvisional } ?: sinEnviados ?: SIN_CARGAR
             // Uno se va y otro se queda: con uno solo la hoja se abría y nunca dejaba confirmar.
             !separable.tieneQueSeparar -> "Necesita dos productos o más"
             else -> separable.motivo
         },
         cortesia = ajena ?: sinEnviados ?: conPago ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
-        // Juntar no resuelve una cuenta con id local (mesa abierta sin internet aquí).
-        juntar = ajena ?: NECESITA_INTERNET.takeIf { isProvisional } ?: conCobro ?: ronda,
+        // Juntar no resuelve una cuenta con id local.
+        juntar = ajena ?: SIN_SINCRONIZAR.takeIf { isProvisional } ?: conCobro ?: ronda,
         cancelar = ajena ?: conPago ?: ronda,
     )
 }
 
-private const val NECESITA_INTERNET = "Necesita internet"
+/** La cuenta todavía tiene la llave de la terminal. También pasa con internet (la de barra se abre por la cola): «Necesita internet» no era cierto. */
+private const val SIN_SINCRONIZAR = "Espera a que la mesa se sincronice"
 private const val SIN_CARGAR = "La cuenta todavía no carga"
 
 /**

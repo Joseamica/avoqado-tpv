@@ -22,6 +22,7 @@ import com.jaac.avoqado_tpv.features.tables.data.SaldoSinRed
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.local.SyncIntentEntity
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes
+import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.ADD_ITEMS
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.COMP_ORDER
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.PAY_CASH
 import com.jaac.avoqado_tpv.features.tables.data.sync.SyncIntentTypes.SPLIT_ORDER
@@ -30,11 +31,13 @@ import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.POZOLE
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.REFRESCO
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.TACOS
+import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.VENUE
 import com.jaac.avoqado_tpv.features.tables.presentation.MesaDePrueba.Companion.seLleva
 import io.mockk.coEvery
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import org.junit.After
@@ -429,6 +432,59 @@ class SepararYCobrarTest {
 
         assertThat(nueva.state.value.separable?.tieneQueSeparar).isTrue()
         assertThat(nueva.state.value.motivoParaNoSeparar).isEqualTo(SEPARAR_CON_CAMBIOS)
+    }
+
+    /**
+     * #265: un lugar de barra se abre por la cola aunque haya internet. Si el SERVIDOR tarda, la cuenta se trabaja con la llave de la terminal, y con esa
+     * llave no se puede separar: espera a que suban la apertura y su ronda. Desde ahí, separar y deshacer van con la cuenta del SERVIDOR.
+     */
+    @Test
+    fun `P1 con internet y la apertura de una cuenta de barra en la cola no se separa, y en cuanto sube sí`() {
+        servidor.ademas = { if (get("id").asString == ORIGINAL) addProperty("customerName", "Ana") }
+        val contesta = CompletableDeferred<Unit>()
+        servidor.alRecibir = { contesta.await() }
+        val abrir = CoroutineScope(Dispatchers.Main).async { mesa.repository.openTable(VENUE, MESA, covers = 2, nombre = "Ana", lugarDeBarra = true) }
+        mesa.hasta("le llega al SERVIDOR") { servidor.peticiones == 1 }
+        mesa.pasan(10)
+        mesa.hasta("a los diez segundos ya se puede trabajar") { abrir.isCompleted }
+        val llave = abrir.getCompleted().getOrThrow()
+        assertThat(llave.isProvisional).isTrue()
+        mesa.session.open(tableId = MESA, localOrderId = llave.orderId, tableNumber = "Barra 3", nombre = "Ana")
+        mesa.encolar(ADD_ITEMS, """{"localOrderId":"${llave.orderId}"}""")
+
+        // Ni en «Cobrar» ni en «Ver cuenta», y no queda ninguna separación guardada con esa llave.
+        val ver = mesa.entrarAVerCuenta()
+        val cobrar = mesa.entrarACobrar()
+        cobrar.abrirSeparar()
+        ver.abrirSeparar()
+        mesa.pasan(2)
+        assertThat(cobrar.state.value.separar).isNull()
+        assertThat(ver.separar.value).isNull()
+        assertThat(motivosDelMenu(ver.check.value, ajenaDe = null, isProvisional = true, enviando = false, separable = ver.separable.value).separar)
+            .isEqualTo(SEPARAR_CON_CAMBIOS)
+        assertThat(mesa.tiposEnLaCola()).containsExactly(SyncIntentTypes.OPEN_TABLE, ADD_ITEMS).inOrder()
+
+        // Sube la apertura y falta su ronda: la cuenta que se lee todavía no la trae.
+        servidor.enCurso = { it.type == ADD_ITEMS }
+        contesta.complete(Unit)
+        mesa.subirLaCola()
+        mesa.hasta("ya es la del SERVIDOR") { mesa.session.current()?.orderId == ORIGINAL }
+        mesa.hasta("dice por qué no") { cobrar.state.value.motivoParaNoSeparar == SEPARAR_CON_CAMBIOS }
+
+        servidor.enCurso = { false }
+        mesa.subirLaCola()
+        val nueva = mesa.separar(cobrar, POZOLE)
+        val separacion = JsonParser.parseString(mesa.cola().single { it.type == SPLIT_ORDER }.payloadJson).asJsonObject
+        assertThat(separacion.get("orderId").asString).isEqualTo(ORIGINAL)
+        assertThat(mesa.session.current()?.label).isEqualTo("Barra 3 - 2")
+        mesa.hasta("lee la nueva") { nueva.state.value.cardPaymentEnabled && nueva.debe() == "89.10" }
+
+        val original = mesa.deshacer(nueva)
+        mesa.hasta("lee la original") { original.state.value.cardPaymentEnabled }
+        assertThat(mesa.session.current()?.orderId).isEqualTo(ORIGINAL)
+        assertThat(mesa.session.current()?.label).isEqualTo("Barra 3 · Ana")
+        assertThat(original.debe()).isEqualTo("247.50")
+        assertThat(mesa.rechazadas()).isEmpty()
     }
 
     @Test

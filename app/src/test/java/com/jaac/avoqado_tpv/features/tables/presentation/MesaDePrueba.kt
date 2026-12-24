@@ -354,8 +354,15 @@ internal class ServidorDeMesas {
             return no("NO_SE_PUDO", texto)
         }
         return when {
+            // La cuenta que se abre es la [ORIGINAL][MesaDePrueba.ORIGINAL], que ya trae lo de su ronda.
+            fila.type == SyncIntentTypes.OPEN_TABLE -> {
+                deLaLlave[datos.get("localOrderId").asString] = MesaDePrueba.ORIGINAL
+                val suya = cuentas.getValue(MesaDePrueba.ORIGINAL)
+                SyncIntentAck(fila.id, "ACKED", result = json("""{"orderId":"${MesaDePrueba.ORIGINAL}","orderNumber":"${suya.folio}","version":${suya.version}}"""))
+            }
             fila.type == SyncIntentTypes.CLEAR_TABLE -> if (cuentas.values.any { it.debe > 0 }) no("TABLE_HAS_OPEN_ORDERS") else SyncIntentAck(fila.id, "ACKED")
             cuenta == null -> no("ORDER_NOT_FOUND")
+            fila.type == SyncIntentTypes.ADD_ITEMS -> SyncIntentAck(fila.id, "ACKED", result = json("""{"orderId":"$id","version":${cuenta.version}}"""))
             fila.type == SyncIntentTypes.PAY_CASH -> {
                 // Se cobra donde quedaron sus productos, y el acuse dice dónde fue.
                 val suya = cuenta.juntadaCon?.let(cuentas::getValue) ?: cuenta

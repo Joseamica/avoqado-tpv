@@ -594,7 +594,7 @@ internal fun TableCheckoutScreenContent(
                             onRemoveDiscount = onRemoveDiscount,
                             isRemovingServiceCharge = isRemovingServiceCharge || ocupada,
                             onRemoveServiceCharge = onRemoveServiceCharge,
-                            conQuitar = !cerrada,
+                            conQuitar = !cerrada && !state.conCobroPorSubir,
                             porConfirmar = state.efectivoPorConfirmar,
                         )
                     }
@@ -617,12 +617,14 @@ internal fun TableCheckoutScreenContent(
                                 AvoqadoSecondaryButton(
                                     text = "Descuento",
                                     onClick = onAddDiscountClick,
+                                    enabled = !state.conCobroPorSubir,
                                     icon = Icons.Default.Add,
                                     modifier = Modifier.weight(1f),
                                 )
                                 AvoqadoSecondaryButton(
                                     text = "Cargo",
                                     onClick = onAddServiceChargeClick,
+                                    enabled = !state.conCobroPorSubir,
                                     icon = Icons.Default.Add,
                                     modifier = Modifier.weight(1f),
                                 )

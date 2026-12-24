@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.jaac.avoqado_tpv.core.data.local.SecureStorage
 import com.jaac.avoqado_tpv.core.data.network.BackendHttpException
 import com.jaac.avoqado_tpv.core.data.network.PermisoRequeridoException
+import com.jaac.avoqado_tpv.features.permissions.presentation.override.Autorizacion
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.AutorizacionDeGerente
 import com.jaac.avoqado_tpv.features.permissions.presentation.override.conGerente
 import com.jaac.avoqado_tpv.core.util.DeviceInfoManager
@@ -1246,7 +1247,11 @@ class TableOrderViewModel @Inject constructor(
                     permiso = "orders:comp",
                     sinConfirmar = TablesRepository.NoConfirmadaException(),
                     alNegar = { _error.value = it },
-                    pedir = { forzar -> autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar) },
+                    // hz:14c40593:D17: antes del PIN, o el gerente lo teclearía en balde.
+                    pedir = { forzar ->
+                        separarCuenta.cobroPorSubir(vId, session, _check.value)?.let { Autorizacion.Negada(it) }
+                            ?: autorizacionDeGerente.paraCortesia(vId, MOTIVO_PIN_CORTESIA, forzar)
+                    },
                     accion = { token -> repository.compOrder(vId, session.orderId, itemIds.toList(), reason, staffId, token) },
                 ) ?: return@launch
                 resultado.fold(
@@ -1497,7 +1502,7 @@ class TableOrderViewModel @Inject constructor(
         _isMerging.value = true
         viewModelScope.launch {
             // hz:14c40593:D5: la lista pudo estar abierta un rato, y de ese cobro el SERVIDOR todavía no sabe: las juntaría.
-            if (separarCuenta.conCobroPorSubir(vId, listOf(session.orderId, sourceOrderId))) {
+            if (separarCuenta.cobroPorSubir(vId, session, _check.value) != null || separarCuenta.conCobroPorSubir(vId, listOf(sourceOrderId))) {
                 _isMerging.value = false
                 _error.value = JUNTAR_CON_COBRO
                 return@launch
@@ -1736,6 +1741,12 @@ class TableOrderViewModel @Inject constructor(
 
         _isUpdatingDetails.value = true
         viewModelScope.launch {
+            // hz:14c40593:D17: con otras personas el SERVIDOR pone o quita solo el cargo por servicio; el nombre no toca el dinero.
+            covers?.let { separarCuenta.cobroPorSubir(vId, session, _check.value) }?.let { conCobro ->
+                _isUpdatingDetails.value = false
+                _error.value = conCobro
+                return@launch
+            }
             repository.updateOrderDetails(vId, session.orderId, session.isProvisional, name, covers).fold(
                 onSuccess = { outcome ->
                     _isUpdatingDetails.value = false

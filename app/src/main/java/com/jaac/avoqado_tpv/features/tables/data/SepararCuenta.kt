@@ -16,6 +16,12 @@ internal const val PERMISO_DE_JUNTAR = "orders:merge"
 internal const val MOTIVO_PIN_JUNTAR = "Para juntar estas cuentas"
 private val EFECTIVO_POR_SUBIR = setOf(MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR)
 
+/** hz:14c40593:D17: lo que contesta un cambio de importe o de personas mientras esta terminal tiene un cobro que el SERVIDOR no conoce. */
+internal const val CAMBIO_CON_COBRO_SIN_SINCRONIZAR =
+    "Esta cuenta tiene un cobro sin sincronizar: espera a que se sincronice para hacer este cambio."
+internal const val CAMBIO_CON_COBRO_POR_REVISAR = "Esta cuenta tiene un cobro por revisar: avisa al gerente antes de hacer este cambio."
+internal const val CAMBIO_SIN_REVISAR = "No se pudo revisar si esta cuenta tiene un cobro sin sincronizar. Intenta de nuevo."
+
 /** hz:14c40593:D5: «Separar cuenta», igual desde «Ver cuenta» y desde «Cobrar»: si se puede, separarla y pasar a la cuenta nueva. Y deshacerlo. */
 class SepararCuenta @Inject constructor(
     private val repository: TablesRepository,
@@ -154,6 +160,27 @@ class SepararCuenta @Inject constructor(
      */
     suspend fun conCobroPorSubir(venueId: String, cuentas: List<String>): Boolean = algunaTiene(cuentas) {
         dineroDeTarjeta.motivo(venueId, it) != null || saldos.pendienteDeSubir(venueId, it) in EFECTIVO_POR_SUBIR
+    }
+
+    /**
+     * hz:14c40593:D17: por qué no sale todavía un cambio que el SERVIDOR rechaza en una cuenta con un pago (cortesía, descuento, cargo, personas):
+     * esta terminal ya cobró la cuenta de [sesion] y él no lo sabe, así que lo aceptaría y al llegar el cobro sobraría dinero. `null` = que salga.
+     * Se pregunta al confirmar. [leida] = su última lectura: con ella encuentra el cobro bajo cualquiera de los ids que tuvo la cuenta.
+     */
+    suspend fun cobroPorSubir(venueId: String, sesion: TableSession.Active, leida: OrderDetail?): String? = try {
+        val efectivo = saldos.pendienteDeSubir(
+            venueId, sesion.orderId, listOfNotNull(sesion.localOrderId), saldos.origenesDelServidor(leida?.tarjeta), sesion.tableId, leida?.clientCreatedAt,
+        )?.takeIf { it in EFECTIVO_POR_SUBIR }
+        when (efectivo ?: dineroDeTarjeta.motivo(venueId, sesion.orderId)) {
+            null -> null
+            MESA_COBRO_POR_REVISAR, TARJETA_SIN_REGISTRAR -> CAMBIO_CON_COBRO_POR_REVISAR
+            else -> CAMBIO_CON_COBRO_SIN_SINCRONIZAR
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.w(e, "⚠️ [Tables] No se pudo revisar si %s tiene un cobro por subir: el cambio no sale", sesion.orderId)
+        CAMBIO_SIN_REVISAR
     }
 
     /** ¿Alguna de [cuentas] tiene ese [cobro]? Si no se puede leer, cuenta como que sí. */

@@ -15,7 +15,11 @@ import com.jaac.avoqado_tpv.features.tables.data.COBRO_CON_LO_DE_ESTA_TERMINAL
 import com.jaac.avoqado_tpv.features.tables.data.SALDO_NO_RECUPERADO
 import com.jaac.avoqado_tpv.features.tables.data.CUENTA_SE_ACTUALIZA
 import com.jaac.avoqado_tpv.features.tables.data.DESHACER_SIN_RED
+import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_POR_REVISAR
 import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SUBIENDOSE
 import com.jaac.avoqado_tpv.features.tables.data.DineroDeTarjetaDeLaCuenta
 import com.jaac.avoqado_tpv.features.tables.data.DineroPropio
 import com.jaac.avoqado_tpv.features.tables.data.laLecturaNoTraeDineroPropio
@@ -278,6 +282,9 @@ data class TableCheckoutState(
     /** Se separó, o se deshizo, y la sesión ya es la de la otra cuenta: la pantalla vuelve a entrar a «Cobrar». */
     val cuentaNueva: Boolean = false,
 ) {
+    /** hz:14c40593:D17: esta terminal ya le cobró y el SERVIDOR no lo sabe: ni descuentos ni cargos. El pie dice por qué ([efectivoBloqueadoPor]). */
+    val conCobroPorSubir: Boolean get() = pendienteSinSubir in COBROS_POR_SUBIR
+
     /** hz:14c40593:D5: esta cuenta es parte de una separación que no ha subido, y se sabe cuánto debe. */
     val separada: Boolean get() = isProvisional && (saldoSinRed as? SaldoSinRed.Conocido)?.separada == true
 
@@ -1035,6 +1042,28 @@ class TableCheckoutViewModel @Inject constructor(
 
     /** D92: con un cobro en curso no se cambia la cuenta (el cobro ya salió con el importe de antes). */
     private fun cobroEnCurso(): Boolean = _state.value.isProcessingCash || _state.value.isHandingOffToCard
+
+    /**
+     * hz:14c40593:D17: la única puerta de lo que cambia el importe de la cuenta desde «Cobrar»; uno nuevo entra por aquí. Con un cobro de esta
+     * terminal que el SERVIDOR no conoce, el [cambio] no sale. [enCurso] lo apaga el cambio al terminar.
+     */
+    private fun cambiarElImporte(enCurso: MutableStateFlow<Boolean>, cambio: suspend (venueId: String, orderId: String) -> Unit) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        if (cobroEnCurso()) return // D92
+        if (enCurso.value) return
+
+        enCurso.value = true
+        empiezaUnCambio()
+        viewModelScope.launch {
+            val conCobro = separarCuenta.cobroPorSubir(vId, session, _state.value.check) ?: return@launch cambio(vId, session.orderId)
+            enCurso.value = false
+            terminaUnCambio()
+            _state.update { it.copy(errorMessage = conCobro, pendienteSinSubir = it.pendienteSinSubir ?: CUENTA_SE_ACTUALIZA) }
+            relecturasSeguidas = 0
+            programarRelectura()
+        }
+    }
 
     private fun programarRelectura() {
         if (relectura?.isActive == true) return
@@ -2364,17 +2393,10 @@ class TableCheckoutViewModel @Inject constructor(
      * reflejen el nuevo total de inmediato.
      */
     fun applyDiscount(discountId: String) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        if (cobroEnCurso()) return // D92
-        if (_isApplyingDiscount.value) return
-
         // D2 (hz:2a215c44:D2): el ámbito viene de la lista que la CAJERA tiene en pantalla; fuera de ella, como antes (de cuenta).
         val deCuenta = _availableDiscounts.value.firstOrNull { it.id == discountId }?.deCuenta ?: true
-        _isApplyingDiscount.value = true
-        empiezaUnCambio()
-        viewModelScope.launch {
-            repository.applyDiscount(vId, session.orderId, discountId, deCuenta).fold(
+        cambiarElImporte(_isApplyingDiscount) { vId, orderId ->
+            repository.applyDiscount(vId, orderId, discountId, deCuenta).fold(
                 onSuccess = { outcome ->
                     _isApplyingDiscount.value = false
                     terminaUnCambio()
@@ -2420,15 +2442,8 @@ class TableCheckoutViewModel @Inject constructor(
      * ya usa la cortesía de artículo puntual (mismo tipo de asimetría).
      */
     fun removeDiscount(orderDiscountId: String) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        if (cobroEnCurso()) return // D92
-        if (_isRemovingDiscount.value) return
-
-        _isRemovingDiscount.value = true
-        empiezaUnCambio()
-        viewModelScope.launch {
-            repository.removeDiscount(vId, session.orderId, orderDiscountId).fold(
+        cambiarElImporte(_isRemovingDiscount) { vId, orderId ->
+            repository.removeDiscount(vId, orderId, orderDiscountId).fold(
                 onSuccess = {
                     _isRemovingDiscount.value = false
                     terminaUnCambio()
@@ -2518,15 +2533,8 @@ class TableCheckoutViewModel @Inject constructor(
      * patrón que [applyDiscount].
      */
     fun applyServiceCharge(serviceChargeId: String) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        if (cobroEnCurso()) return // D92
-        if (_isApplyingServiceCharge.value) return
-
-        _isApplyingServiceCharge.value = true
-        empiezaUnCambio()
-        viewModelScope.launch {
-            repository.applyServiceCharge(vId, session.orderId, serviceChargeId).fold(
+        cambiarElImporte(_isApplyingServiceCharge) { vId, orderId ->
+            repository.applyServiceCharge(vId, orderId, serviceChargeId).fold(
                 onSuccess = { outcome ->
                     _isApplyingServiceCharge.value = false
                     terminaUnCambio()
@@ -2568,15 +2576,8 @@ class TableCheckoutViewModel @Inject constructor(
      * un mensaje explícito por el snackbar compartido.
      */
     fun removeServiceCharge(orderServiceChargeId: String) {
-        val session = tableSession.current() ?: return
-        val vId = venueId ?: return
-        if (cobroEnCurso()) return // D92
-        if (_isRemovingServiceCharge.value) return
-
-        _isRemovingServiceCharge.value = true
-        empiezaUnCambio()
-        viewModelScope.launch {
-            repository.removeServiceCharge(vId, session.orderId, orderServiceChargeId).fold(
+        cambiarElImporte(_isRemovingServiceCharge) { vId, orderId ->
+            repository.removeServiceCharge(vId, orderId, orderServiceChargeId).fold(
                 onSuccess = {
                     _isRemovingServiceCharge.value = false
                     terminaUnCambio()
@@ -2602,6 +2603,9 @@ class TableCheckoutViewModel @Inject constructor(
         }
     }
 }
+
+private val COBROS_POR_SUBIR =
+    setOf(MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR, TARJETA_REGISTRANDOSE, TARJETA_SUBIENDOSE, TARJETA_SIN_REGISTRAR)
 
 /** hz:14c40593:D5: por qué «Tarjeta» espera en una cuenta separada que el SERVIDOR no ha confirmado. */
 internal const val ESPERA_LA_SEPARACION = "Espera a que se confirme la separación"

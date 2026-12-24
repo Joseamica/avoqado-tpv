@@ -1078,7 +1078,7 @@ internal fun motivosDelMenu(
             !separable.tieneQueSeparar -> "Necesita dos productos o más"
             else -> separable.motivo
         },
-        cortesia = ajena ?: sinEnviados ?: conPago ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
+        cortesia = ajena ?: sinEnviados ?: conCobro ?: "Ya todo es cortesía".takeIf { enviados.all { it.isCortesia } },
         // Juntar no resuelve una cuenta con id local.
         juntar = ajena ?: SIN_SINCRONIZAR.takeIf { isProvisional } ?: conCobro ?: ronda,
         cancelar = ajena ?: conPago ?: ronda,

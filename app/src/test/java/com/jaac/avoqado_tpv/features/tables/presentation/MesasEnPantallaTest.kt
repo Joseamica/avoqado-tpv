@@ -39,6 +39,11 @@ import com.jaac.avoqado_tpv.core.domain.variantes.EntradaDeCatalogo
 import com.jaac.avoqado_tpv.core.printer.QrDelRecibo
 import com.jaac.avoqado_tpv.features.payment.data.processor.angelpay.AngelPayAuthState
 import com.jaac.avoqado_tpv.features.payment.presentation.angelpay.AngelPayAuthBanner
+import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_SIN_SINCRONIZAR
+import com.jaac.avoqado_tpv.features.tables.data.MESA_COBRO_POR_REVISAR
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_REGISTRANDOSE
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SUBIENDOSE
+import com.jaac.avoqado_tpv.features.tables.data.TARJETA_SIN_REGISTRAR
 import com.jaac.avoqado_tpv.features.tables.data.PendingRoundCart
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.domain.EsperaDeMesa
@@ -613,6 +618,22 @@ class MesasEnPantallaTest {
 
         assertThat(quitar(conRebaja).apagado()).isFalse()
         assertThat(quitar(conRebaja.copy(lecturasALaVista = 1)).apagado()).isTrue()
+    }
+
+    /** hz:14c40593:D17: el pie ya dice que falta subir el cobro; un cambio de la cuenta le ganaría. */
+    @Test
+    fun D17_con_un_cobro_por_subir_no_se_ofrece_ni_descuento_ni_cargo_ni_quitar() {
+        val conRebaja = TableCheckoutState(
+            isLoading = false, remaining = BigDecimal("90.00"),
+            check = deTres.copy(total = BigDecimal("90.00"), orderDiscounts = listOf(OrderDiscountLine("d1", "Cliente frecuente", BigDecimal("10.00")))),
+        )
+        fun apagados(state: TableCheckoutState) = cobrar(state).queSeTocan()
+            .filter { boton -> listOf("Descuento", "Cargo", "Quitar").any { boton.dice(it) } }.map { it.apagado() }
+
+        assertThat(apagados(conRebaja)).containsExactly(false, false, false)
+        for (cobro in listOf(MESA_COBRO_SIN_SINCRONIZAR, MESA_COBRO_POR_REVISAR, TARJETA_REGISTRANDOSE, TARJETA_SUBIENDOSE, TARJETA_SIN_REGISTRAR)) {
+            assertThat(apagados(conRebaja.copy(pendienteSinSubir = cobro))).containsExactly(true, true) // sin «Quitar»
+        }
     }
 
     @Test

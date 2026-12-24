@@ -1408,6 +1408,7 @@ class TableOrderViewModelTest {
     fun D5_con_un_cobro_sin_subir_de_cualquiera_de_las_dos_no_se_junta_nada() = runTest {
         val viewModel = conCuenta()
         for (cobrada in listOf("orden-1", "orden-2")) {
+            coEvery { separarCuenta.cobroPorSubir(venueId, any(), any()) } returns "Esta cuenta tiene un cobro sin sincronizar".takeIf { cobrada == "orden-1" }
             coEvery { separarCuenta.conCobroPorSubir(venueId, any()) } answers { cobrada in secondArg<List<String>>() }
 
             viewModel.mergeOrders(cuentaDeOtraMesa)

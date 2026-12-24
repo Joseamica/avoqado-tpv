@@ -402,6 +402,15 @@ class TableOrderScreenStateTest {
         assertThat(motivos(noSeSepara = "Esta cuenta tiene un premio aplicado: quítalo para separarla.").juntar).isNull()
     }
 
+    /** hz:14c40593:D17: la cortesía le ganaba al cobro. Cancelar sigue: con uno por revisar es la salida de esa cuenta. */
+    @Test
+    fun D17_con_un_cobro_de_esta_terminal_que_no_ha_subido_tampoco_hay_cortesia() {
+        val m = motivos(noSeSepara = SEPARAR_CON_COBRO)
+        assertThat(m.cortesia).isEqualTo("Ya tiene un pago")
+        assertThat(m.cancelar).isNull()
+        assertThat(m.cambiar).isNull()
+    }
+
     @Test
     fun D4_abierta_sin_internet_o_con_la_ronda_en_camino() {
         val sinInternet = motivos(check = null, isProvisional = true)

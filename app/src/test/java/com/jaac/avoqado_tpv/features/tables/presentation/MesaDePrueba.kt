@@ -31,12 +31,18 @@ import com.jaac.avoqado_tpv.features.tables.data.SepararCuenta
 import com.jaac.avoqado_tpv.features.tables.data.TableSession
 import com.jaac.avoqado_tpv.features.tables.data.TablesRepository
 import com.jaac.avoqado_tpv.features.tables.data.api.TablesApiService
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyDiscountResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.ApplyServiceChargeResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResponse
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.CompOrderResult
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.DiscountApplyResult
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersRequest
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergeOrdersResult
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.MergedOrderSummary
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderDetailResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderMoneySummary
+import com.jaac.avoqado_tpv.features.tables.data.api.dto.OrderTotals
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SimpleSuccessResponse
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentAck
 import com.jaac.avoqado_tpv.features.tables.data.api.dto.SyncIntentInput
@@ -79,6 +85,7 @@ internal fun sinSeparar(): SepararCuenta = mockk {
     coEvery { regresarSiNoSeSeparo(any(), any()) } returns null
     coEvery { paraDeshacer(any(), any(), any()) } returns null
     coEvery { conCobroPorSubir(any(), any()) } returns false
+    coEvery { cobroPorSubir(any(), any(), any()) } returns null
 }
 
 /**
@@ -109,6 +116,12 @@ internal class MesaDePrueba {
         coEvery { api.clearTable(VENUE, any()) } coAnswers { servidor.liberar() }
         coEvery { api.mergeOrders(VENUE, any(), any(), any()) } coAnswers { servidor.juntar(secondArg(), thirdArg(), arg(3)) }
         coEvery { api.getTables(VENUE) } answers { servidor.plano() }
+        coEvery { api.cancelOrder(VENUE, any(), any()) } throws IOException("sin red")
+        coEvery { api.compOrder(VENUE, any(), any(), any()) } coAnswers { servidor.cambiar("cortesía", CompOrderResponse(data = CompOrderResult(secondArg()))) }
+        coEvery { api.applyDiscount(VENUE, any(), any()) } coAnswers { servidor.cambiar("descuento", ApplyDiscountResponse(data = DiscountApplyResult())) }
+        coEvery { api.removeDiscount(VENUE, any(), any()) } coAnswers { servidor.cambiar("sin descuento", ApplyDiscountResponse(data = DiscountApplyResult())) }
+        coEvery { api.applyServiceCharge(VENUE, any(), any()) } coAnswers { servidor.cambiar("cargo", ApplyServiceChargeResponse(data = OrderTotals())) }
+        coEvery { api.removeServiceCharge(VENUE, any(), any()) } coAnswers { servidor.cambiar("sin cargo", ApplyServiceChargeResponse(data = OrderTotals())) }
     }
     private val secureStorage = mockk<SecureStorage>(relaxed = true).also {
         every { it.getSerialNumber() } returns "AVQD-PRUEBA"
@@ -120,7 +133,10 @@ internal class MesaDePrueba {
     val saldos = SaldoDeMesaSinRed(outbox)
     val coordinador = TableSyncCoordinator(outbox, session, pendingCart)
     /** El PIN del gerente: mientras no se diga otra cosa, esta persona no lo necesita. */
-    val gerente = mockk<AutorizacionDeGerente>().also { coEvery { it.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.NoHaceFalta }
+    val gerente = mockk<AutorizacionDeGerente>(relaxed = true).also {
+        coEvery { it.paraPermiso(any(), any(), any(), any(), any(), any()) } returns Autorizacion.NoHaceFalta
+        coEvery { it.paraCortesia(any(), any(), any()) } returns Autorizacion.NoHaceFalta
+    }
     private val separarCuenta = SepararCuenta(repository, saldos, pendingCart, dineroDeTarjeta, session, coordinador, gerente)
     private val cambiosDeRed = MutableSharedFlow<NetworkInfo>(extraBufferCapacity = 8)
     private val red = mockk<NetworkMonitor>().also {
@@ -161,7 +177,7 @@ internal class MesaDePrueba {
 
     fun entrarAVerCuenta() = TableOrderViewModel(
         repository = repository, tableSession = session, pendingCart = pendingCart, tableSyncCoordinator = coordinador, syncOutbox = outbox,
-        deviceInfoManager = aparato, secureStorage = secureStorage, networkMonitor = red, autorizacionDeGerente = mockk(relaxed = true),
+        deviceInfoManager = aparato, secureStorage = secureStorage, networkMonitor = red, autorizacionDeGerente = gerente,
         saldoDeMesaSinRed = saldos, envioDeRondas = EnvioDeRondas(pendingCart, session, repository, outbox), socketManager = socket,
         connectionStateManager = conexion, separarCuenta = separarCuenta,
     ).also { abiertas += it }
@@ -305,6 +321,15 @@ internal class ServidorDeMesas {
 
     /** Lo que se pidió por la ruta directa de juntar, con el PIN de gerente que traía. */
     val juntadas = mutableListOf<Pair<MergeOrdersRequest, String?>>()
+
+    /** Los cambios de importe que llegaron por su ruta directa: cortesía, descuentos y cargos. */
+    val cambios = mutableListOf<String>()
+
+    fun <T : Any> cambiar(cual: String, respuesta: T): Response<T> {
+        if (!conRed) throw IOException("sin red")
+        cambios += cual
+        return Response.success(respuesta)
+    }
 
     /** La respuesta de la ruta directa, ya con el cambio hecho: puede tardar o perderse. */
     var alContestarJuntar: suspend () -> Unit = {}

@@ -586,20 +586,24 @@ class SaldoDeMesaSinRed @Inject constructor(
         mesa: String? = null,
         abiertaEn: String? = null,
     ): String? {
-        val sinAcuse = mesa != null && faltaConfirmarSuApertura(venueId, mesa, abiertaEn)
-        val cuentas = cuentasDe(venueId, orderId, otrosIds, origenes)
-        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { sinAcuse }
+        val sinAcuse = mesa?.let { aperturasSinAcuse(venueId, it, abiertaEn) }.orEmpty()
+        val cuentas = cuentasDe(venueId, orderId, otrosIds + sinAcuse, origenes)
+        return pendienteDeSubirEn(cuentas, vivasDe(venueId, cuentas)) ?: CAMBIOS_SIN_SINCRONIZAR.takeIf { sinAcuse.isNotEmpty() }
     }
 
-    /** Se pregunta ANTES de buscar los ids: si el acuse llega en medio, los ids ya traen el local; al revés no la ve nadie (Codex r14 #1). */
-    private suspend fun faltaConfirmarSuApertura(venueId: String, mesa: String, abiertaEn: String?): Boolean {
+    /**
+     * Los ids locales de las aperturas que pueden ser la suya. Se pregunta ANTES de buscar los demás ids: si el acuse llega en medio, los ids ya
+     * traen el local; al revés no la ve nadie (Codex r14 #1).
+     */
+    private suspend fun aperturasSinAcuse(venueId: String, mesa: String, abiertaEn: String?): List<String> {
         val naceEn = abiertaEn?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
         val sinRed = syncOutbox.vivasQueMencionan(venueId, "localOrderId").filter { it.status == SyncIntentEntity.STATUS_PENDING }
             .mapNotNull { fila -> parsear(fila.payloadJson)?.asJsonObject?.let { fila to it } }
-        return sinRed.any { (apertura, datos) ->
-            apertura.type == SyncIntentTypes.OPEN_TABLE && (apertura.createdAt == naceEn || nombra(datos, mesa)) &&
-                // Una apertura de la que no cuelga nada no le quita nada a nadie.
-                datos.texto("localOrderId")?.let { local -> sinRed.any { (fila, suyo) -> fila.id != apertura.id && nombra(suyo, local) } } == true
+        return sinRed.filter { (apertura, datos) ->
+            apertura.type == SyncIntentTypes.OPEN_TABLE && (apertura.createdAt == naceEn || nombra(datos, mesa))
+        }.mapNotNull { (apertura, datos) ->
+            // Una apertura de la que no cuelga nada no le quita nada a nadie.
+            datos.texto("localOrderId")?.takeIf { local -> sinRed.any { (fila, suyo) -> fila.id != apertura.id && nombra(suyo, local) } }
         }
     }
 
@@ -631,7 +635,7 @@ class SaldoDeMesaSinRed @Inject constructor(
         abiertaEn: String?,
         yaVienen: Set<String> = emptySet(),
     ): Boolean =
-        faltaConfirmarSuApertura(venueId, mesa, abiertaEn) ||
+        aperturasSinAcuse(venueId, mesa, abiertaEn).isNotEmpty() ||
             vivasDe(venueId, idsDe(venueId, orderId, otrosIds))
                 .any { it.type == SyncIntentTypes.ADD_ITEMS && it.status == SyncIntentEntity.STATUS_PENDING && it.id !in yaVienen }
 

@@ -102,7 +102,7 @@ class ReportsComparacionTest {
             }
         }
         val turnos = mockk<ShiftRepository>()
-        coEvery { turnos.getShiftHistory(any(), any(), any()) } answers {
+        coEvery { turnos.getShiftHistory(any(), any(), any(), any()) } answers {
             Result.Success(cortes.mapIndexed { i, (apertura, ventas) ->
                 mockk<Shift>(relaxed = true) {
                     every { id } returns "corte$i"

@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,7 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoLoadingOverlay
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoPullToRefresh
 import com.jaac.avoqado_tpv.core.presentation.components.AvoqadoTopBar
@@ -278,6 +286,11 @@ fun ReportsScreen(
         showHistoricalPrintDialog = showHistoricalPrintDialog,
         onNavigateBack = onNavigateBack,
         onRefresh = { viewModel.refresh() },
+        // Con «Opciones de impresión» abierta espera a que se cierre: el papel sale con lo que se estaba viendo.
+        onPonerAlDia = {
+            snapshotFlow { showPrintOptionsDialog }.first { abierta -> !abierta }
+            viewModel.ponerAlDia()
+        },
         onPeriodSelected = { periodType ->
             if (periodType == PeriodType.CUSTOM) {
                 showDatePicker = true
@@ -367,6 +380,7 @@ private fun ReportsScreenContent(
     showHistoricalPrintDialog: Boolean,
     onNavigateBack: () -> Unit,
     onRefresh: () -> Unit = {},
+    onPonerAlDia: suspend () -> Unit = {},
     onPeriodSelected: (PeriodType) -> Unit,
     onComparisonToggle: (Boolean) -> Unit,
     onToggleStaffSelection: (String) -> Unit = {},
@@ -388,6 +402,23 @@ private fun ReportsScreenContent(
     var selectedTab by remember { mutableStateOf(ReportTab.SUMMARY) }
     // Aquí y no en la ventana ni en la lista: una recarga (entró un cobro) las quita, y al reintentar volvía a «Resumen».
     val historicalPrintMode = remember { mutableStateOf(HistoricalPrintMode.BATCH) }
+
+    // Con el Resumen a la vista la cifra se pone al día sola: al abrir un periodo ya visto y, en «Hoy», cada minuto. Los de 7, 30 y 90 días no
+    // se releen cada minuto: el SERVIDOR vuelve a sumar todos sus cobros (hz:3813e5ba:D3).
+    val periodoALaVista = (state as? ReportsState.Success)?.period?.type.takeIf { selectedTab == ReportTab.SUMMARY }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(periodoALaVista, lifecycleOwner) {
+        if (periodoALaVista == null) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // En Main, el minuto lo cuenta el Looper: así la prueba lo puede adelantar.
+            withContext(Dispatchers.Main) {
+                do {
+                    onPonerAlDia()
+                    delay(50_000) // Más los 10 s en que no se vuelve a pedir: nunca pasa de un minuto.
+                } while (periodoALaVista == PeriodType.TODAY)
+            }
+        }
+    }
 
     Scaffold(
         topBar = {

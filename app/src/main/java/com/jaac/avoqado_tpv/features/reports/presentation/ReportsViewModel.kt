@@ -19,12 +19,14 @@ import com.jaac.avoqado_tpv.features.reports.domain.repository.ReportsRepository
 import com.jaac.avoqado_tpv.core.util.VenueTimeZone
 import com.jaac.avoqado_tpv.features.shift.domain.Shift
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 
@@ -66,6 +68,11 @@ class ReportsViewModel @Inject constructor(
     private val socketManager: SocketManager,
     private val printerManager: com.jaac.avoqado_tpv.core.printer.PrinterManager
 ) : ViewModel() {
+
+    private companion object {
+        /** Lo leído hace menos que esto no se vuelve a pedir: al abrir o cambiar de periodo la cifra acaba de llegar. */
+        const val RECIEN_LEIDO_SEGUNDOS = 10L
+    }
 
     // ══════════════════════════════════════════════════════════════════════
     // STATE - SUMMARY TAB (existing reports functionality)
@@ -201,103 +208,22 @@ class ReportsViewModel @Inject constructor(
                 // Store current period for refresh logic
                 currentPeriod = period
 
-                val venueId = secureStorage.getVenueId()
-                if (venueId == null) {
-                    Timber.e("❌ No venueId found in storage")
-                    _state.value = ReportsState.Error("No se encontró información de la sucursal")
+                val leido = pide(period)
+                _state.value = leido
+                if (leido !is ReportsState.Success) {
+                    Timber.e("❌ Failed to load reports: ${(leido as? ReportsState.Error)?.message}")
                     return@launch
                 }
-
-                // Fetch sales summary
-                val summaryResult = reportsRepository.getSalesSummary(venueId, period)
-                when (summaryResult) {
-                    is Result.Error -> {
-                        Timber.e("❌ Failed to load sales summary: ${summaryResult.exception}")
-                        _state.value = ReportsState.Error(
-                            summaryResult.exception.userMessage
-                        )
-                        return@launch
-                    }
-                    is Result.Success -> {
-                        // Continue to next step
-                    }
-                }
-
-                // Fetch payment breakdown
-                val breakdownResult = reportsRepository.getPaymentMethodBreakdown(venueId, period)
-                when (breakdownResult) {
-                    is Result.Error -> {
-                        Timber.e("❌ Failed to load payment breakdown: ${breakdownResult.exception}")
-                        _state.value = ReportsState.Error(
-                            breakdownResult.exception.userMessage
-                        )
-                        return@launch
-                    }
-                    is Result.Success -> {
-                        // Continue to next step
-                    }
-                }
-
-                // Fetch shift history
-                val shiftsResult = reportsRepository.getShiftHistory(venueId, period)
-                when (shiftsResult) {
-                    is Result.Error -> {
-                        Timber.e("❌ Failed to load shift history: ${shiftsResult.exception}")
-                        _state.value = ReportsState.Error(
-                            shiftsResult.exception.userMessage
-                        )
-                        return@launch
-                    }
-                    is Result.Success -> {
-                        // Continue to next step
-                    }
-                }
-
-                val summary = (summaryResult as Result.Success<SalesSummary>).data
-
-                // El anterior, hasta la misma hora en que se leyeron estas cifras: el %, la pantalla y el papel usan ésta (hz:3f3a16d1:D6).
-                val comparado = period.comparadoHasta(summary.leidoA ?: Instant.now(), venueZoneId)
-
-                // Fetch comparison metrics (if comparison mode enabled)
-                val comparison = if (period.previousPeriodStart != null) {
-                    val comparisonResult = reportsRepository.getComparisonMetrics(venueId, comparado, summary)
-                    when (comparisonResult) {
-                        is Result.Success -> comparisonResult.data
-                        is Result.Error -> {
-                            Timber.w("⚠️ Failed to load comparison, continuing without it")
-                            null
-                        }
-                    }
-                } else {
-                    null
-                }
-
-                // Success - update state and cache
-                val breakdown = (breakdownResult as Result.Success<PaymentMethodBreakdown>).data
-                val shifts = (shiftsResult as Result.Success<List<Shift>>).data
-
-                val successState = ReportsState.Success(
-                    summary = summary,
-                    paymentBreakdown = breakdown,
-                    shifts = shifts,
-                    comparison = comparison,
-                    period = comparado,
-                    lastUpdated = Instant.now()
-                )
-
-                _state.value = successState
 
                 // Reset staff filter when period changes
                 clearStaffFilter()
 
-                // Se guarda sin los porcentajes: apagar la comparación deja la cifra que ya se veía, no una anterior, y sin pedir nada.
-                reportsCache[period.type] = successState.copy(
-                    comparison = null,
-                    period = period.copy(previousPeriodStart = null, previousPeriodEnd = null)
-                )
+                guarda(leido)
 
-                Timber.i("✅ Reports loaded successfully: ${summary.totalSales} in sales, ${shifts.size} shifts")
+                Timber.i("✅ Reports loaded successfully: ${leido.summary.totalSales} in sales, ${leido.shifts.size} shifts")
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "❌ Unexpected error loading reports")
                 _state.value = ReportsState.Error(
@@ -305,6 +231,128 @@ class ReportsViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /** Lee el periodo completo en el SERVIDOR. No toca la pantalla: quien llama decide qué hacer con lo leído. */
+    private suspend fun pide(period: ReportPeriod): ReportsState {
+        val venueId = secureStorage.getVenueId()
+        if (venueId == null) {
+            Timber.e("❌ No venueId found in storage")
+            return ReportsState.Error("No se encontró información de la sucursal")
+        }
+
+        // Fetch sales summary
+        val summaryResult = reportsRepository.getSalesSummary(venueId, period)
+        when (summaryResult) {
+            is Result.Error -> {
+                // Sin «error»: sin red, «Hoy» llenaría Crashlytics cada minuto. Lo anota [loadReports], que es lo que pidió la persona.
+                Timber.w("❌ Failed to load sales summary: ${summaryResult.exception}")
+                return ReportsState.Error(summaryResult.exception.userMessage)
+            }
+            is Result.Success -> {
+                // Continue to next step
+            }
+        }
+
+        // Fetch payment breakdown
+        val breakdownResult = reportsRepository.getPaymentMethodBreakdown(venueId, period)
+        when (breakdownResult) {
+            is Result.Error -> {
+                Timber.e("❌ Failed to load payment breakdown: ${breakdownResult.exception}")
+                return ReportsState.Error(breakdownResult.exception.userMessage)
+            }
+            is Result.Success -> {
+                // Continue to next step
+            }
+        }
+
+        // Fetch shift history
+        val shiftsResult = reportsRepository.getShiftHistory(venueId, period)
+        when (shiftsResult) {
+            is Result.Error -> {
+                Timber.e("❌ Failed to load shift history: ${shiftsResult.exception}")
+                return ReportsState.Error(shiftsResult.exception.userMessage)
+            }
+            is Result.Success -> {
+                // Continue to next step
+            }
+        }
+
+        val summary = (summaryResult as Result.Success<SalesSummary>).data
+
+        // El anterior, hasta la misma hora en que se leyeron estas cifras: el %, la pantalla y el papel usan ésta (hz:3f3a16d1:D6).
+        val comparado = period.comparadoHasta(summary.leidoA ?: Instant.now(), venueZoneId)
+
+        // Fetch comparison metrics (if comparison mode enabled)
+        val comparison = if (period.previousPeriodStart != null) {
+            val comparisonResult = reportsRepository.getComparisonMetrics(venueId, comparado, summary)
+            when (comparisonResult) {
+                is Result.Success -> comparisonResult.data
+                is Result.Error -> {
+                    Timber.w("⚠️ Failed to load comparison, continuing without it")
+                    null
+                }
+            }
+        } else {
+            null
+        }
+
+        // Success - update state and cache
+        val breakdown = (breakdownResult as Result.Success<PaymentMethodBreakdown>).data
+        val shifts = (shiftsResult as Result.Success<List<Shift>>).data
+
+        return ReportsState.Success(
+            summary = summary,
+            paymentBreakdown = breakdown,
+            shifts = shifts,
+            comparison = comparison,
+            period = comparado,
+            lastUpdated = Instant.now()
+        )
+    }
+
+    /** Se guarda sin los porcentajes: apagar la comparación deja la cifra que ya se veía, no una anterior, y sin pedir nada. */
+    private fun guarda(leido: ReportsState.Success) {
+        reportsCache[leido.period.type] = leido.copy(
+            comparison = null,
+            period = leido.period.copy(previousPeriodStart = null, previousPeriodEnd = null)
+        )
+    }
+
+    /**
+     * Vuelve a leer lo que se está viendo, sin «Cargando» y sin quitar el filtro por mesero (hz:3813e5ba:D3). Una devolución, una liga de
+     * pago o un pedido en línea cambian la venta y el SERVIDOR no manda `payment_completed`: sólo lo mandan 6 de los 27 lugares que la cambian.
+     *
+     * La llama la pantalla mientras el Resumen está a la vista; al salir se cancela sola. Si no se pudo leer, se queda la cifra que estaba. Si
+     * mientras tanto cambió lo que se ve (otro periodo, un cobro, jalar), lo leído se descarta.
+     */
+    suspend fun ponerAlDia() {
+        val visto = _state.value as? ReportsState.Success ?: return
+        if (Duration.between(visto.lastUpdated, Instant.now()).seconds in 0 until RECIEN_LEIDO_SEGUNDOS) return
+        val period = periodoAlDia()
+        if (!period.includesCurrentTime()) return
+
+        // Corre dentro de la pantalla: un error aquí cerraría la app.
+        val leido = try {
+            pide(period)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "⚠️ No se pudo poner al día el reporte")
+            null
+        } as? ReportsState.Success ?: return
+        // Una lectura a medias no sustituye a una buena: si algo falla, el repositorio contesta con los cortes de caja, que es otra cuenta, o sin
+        // los porcentajes.
+        if (leido.summary.deCortes && !visto.summary.deCortes) return
+        if (leido.paymentBreakdown.deCortes && !visto.paymentBreakdown.deCortes) return
+        if (leido.comparison == null && visto.comparison != null) return
+        if (!_state.compareAndSet(visto, leido)) return
+
+        currentPeriod = period
+        guarda(leido)
+        recalculateFilteredSummary()
+        // El mesero elegido ya no tiene ventas (p. ej. empezó otro día), o quedó una sola persona y la pantalla ya no enseña con qué quitar el filtro.
+        if (_filteredSummary.value == null || leido.summary.staffSales.size < 2) clearStaffFilter()
     }
 
     /**
@@ -1098,6 +1146,8 @@ class ReportsViewModel @Inject constructor(
      *
      * **Events that trigger refresh:**
      * - `payment_completed` - Payment processed (affects sales totals)
+     *
+     * Refunds, payment links and online orders don't send it: [ponerAlDia] covers those.
      *
      * **Smart Refresh Logic:**
      * - Only refreshes if viewing current period (includesCurrentTime() == true)

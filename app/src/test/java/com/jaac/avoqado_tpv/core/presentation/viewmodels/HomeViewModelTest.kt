@@ -803,7 +803,7 @@ class HomeViewModelTest {
         }
     }
 
-    /** hz:16b4e757:D8: una Nexgo a la que un POS le pide recibos. [lector]: un cobro tiene el lector; [ahora]: el reloj del tope. */
+    /** hz:16b4e757:D8: una Nexgo a la que un POS le pide recibos. [lector]: una venta tiene el lector; [ahora]: el reloj del tope. */
     private inner class ReciboPedidoALaNexgo {
         val lector = AtomicBoolean(false)
         val ahora = java.util.concurrent.atomic.AtomicLong(0)
@@ -818,7 +818,7 @@ class HomeViewModelTest {
             every { printer.startPrint(any(), any()) } answers { saliendo.add(secondArg()); 0 }
             gateway.receiptPrinterFactory = { printer }
             every { angelPaySdkGatewayProvider.get() } returns gateway
-            every { paymentAttemptLedger.hayLectorEnUso(any()) } answers { lector.get() }
+            every { paymentAttemptLedger.hayVentaConElLector() } answers { lector.get() }
             every { socketManager.emitTerminalReceiptPrintResult(any(), any(), any()) } answers {
                 respuestas.add(listOf<String?>(firstArg(), secondArg(), thirdArg())); Unit
             }
